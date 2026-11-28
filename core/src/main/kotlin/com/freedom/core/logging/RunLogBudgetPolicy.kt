@@ -256,6 +256,10 @@ object RunLogBudgetPolicy {
      */
     internal fun isRoutineLegacyObservation(message: String): Boolean {
         val body = legacyObservationBody(message)
+        // M01-F: this exact adapter branch returns RETRY_LATER and releases the avatar
+        // transaction for a fresh observation. It is not a terminal capture fault.
+        // Do not suppress any appended exception, timeout, or explicit producer severity.
+        if (body == "AI 联系人身份采集失败：LEFT_AVATAR_TARGET_INVALID；不可见或边界为空") return true
         // Recognize the exact success producer before scanning free-form failure keywords.
         // The directory is metadata, not an outcome; a suffix is not a directory.
         val startupPrefix = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="

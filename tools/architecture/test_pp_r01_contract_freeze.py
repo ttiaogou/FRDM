@@ -311,6 +311,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-E: retain all earlier exact inventory assertions.
                 self.assertEqual("e04c4ea54b8566c0b53911ce7bf6ef4351e519b1", expected[path])
                 expected[path] = "27f3ffefecde76f13e784d96af56615918f689a5"
+                # M01-F: exact reviewed diagnostic classification, all prior checks retained.
+                self.assertEqual("27f3ffefecde76f13e784d96af56615918f689a5", expected[path])
+                expected[path] = "ac07c0c0d1c2dfa9d58d19ab741a5ad53846123f"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"

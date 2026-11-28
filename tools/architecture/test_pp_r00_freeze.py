@@ -656,6 +656,11 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertNotIn(path, reviewed_s1)
         reviewed_s1[path] = "a3f50c566b301499abf424d1dba9e09a4c09bdff"
+        # M01-F: exact diagnostic-only classification; no source exemptions.
+        path = "core/src/main/kotlin/com/freedom/core/logging/RunLogBudgetPolicy.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("cad41fa48a994af321b98bc4272d2beda5e6887a", reviewed_s1[path])
+        reviewed_s1[path] = "fad6c0787d96293c5792583766d03402fbcf4dd3"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
