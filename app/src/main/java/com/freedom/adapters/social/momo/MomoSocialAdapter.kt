@@ -6026,17 +6026,32 @@ internal class MomoSocialAdapter(
                     sessionComponents.inboxIdentity.cachedPlatformId(key)
                 }
             }
-            val identities = sessionComponents.contactIdentityManager.resolveSnapshot(
+            // M02: resolve private-list rows before navigation; verified profile capture stays the fallback.
+            val observations = chatListExtraction.candidates.mapIndexed { index, candidate ->
+                ContactIdentityObservation(
+                    displayName = candidate.nameText,
+                    isPrivateChat = candidate.selectionClass == "PRIVATE_CHAT",
+                    platformUserId = cachedPlatformIds[index]
+                )
+            }
+            val nicknameReuseBlockedIndices = chatListExtraction.candidates.indices.filter { index ->
+                val candidate = chatListExtraction.candidates[index]
+                isSessionIdentityBlocked(ChatSessionManagementPolicy.stableSessionKeyForTitle(candidate.nameText)) ||
+                    createInboxIdentityAnchor(candidate)?.opaqueKey()?.let {
+                        sessionComponents.inboxIdentity.isNicknameReuseBlocked(it)
+                    } == true
+            }.toSet()
+            val identities = sessionComponents.contactIdentityManager.resolvePrivateInboxSnapshot(
                 snapshotId = snapshotId,
-                observations = chatListExtraction.candidates.mapIndexed { index, candidate ->
-                    ContactIdentityObservation(
-                        displayName = candidate.nameText,
-                        isPrivateChat = candidate.selectionClass == "PRIVATE_CHAT",
-                        platformUserId = cachedPlatformIds[index]
-                    )
-                },
-                observedAtMillis = observedAt
+                observations = observations,
+                observedAtMillis = observedAt,
+                nicknameReuseBlockedIndices = nicknameReuseBlockedIndices
             )
+            // One redacted aggregate per list observation, not a new ID cache or capture transaction.
+            val reusedCount = identities.count { it.reusedFromNickname }
+            if (reusedCount > 0) {
+                onLog("IDENTITY_REUSED_BY_NICKNAME source=LOCAL_PLATFORM_CONTACT;count=$reusedCount;freshProfileRead=false;nextAction=LOAD_HISTORY")
+            }
             chatListExtraction.candidates.zip(identities).forEachIndexed { index, (candidate, identity) ->
                 candidate.contactIdentity = identity
                 val verificationResult = classifyMomoIdentityVerification(

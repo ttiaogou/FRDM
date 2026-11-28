@@ -13,6 +13,8 @@ CI_ROOT_INVERSE = [[410,["                    val stillUnclassified = if (!recog
 
 def restore_r10b_source(path, source):
     from tools.architecture.test_pp_r00_freeze import git_blob
+    from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_adapter
+    source = restore_m01c_adapter(path, source)
     lines = source.split("\n")
     if path == CI_ROOT:
         for index, current, previous in CI_ROOT_INVERSE:
@@ -35,7 +37,8 @@ class R10bAnomalyNodeEvidenceTest(unittest.TestCase):
         from tools.architecture.test_pp_r00_freeze import git_blob
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
-            self.assertEqual(AFTER[path], git_blob(source.encode("utf-8")))
+            from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_adapter
+            self.assertEqual(AFTER[path], git_blob(restore_m01c_adapter(path, source).encode("utf-8")))
             self.assertEqual(BEFORE[path], git_blob(restore_r10b_source(path, source).encode("utf-8")))
 
     def test_live_read_only_shared_path_and_sealed_evidence(self):

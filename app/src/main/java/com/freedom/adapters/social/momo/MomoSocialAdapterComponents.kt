@@ -346,6 +346,13 @@ internal class MomoInboxIdentityCaptureState(
         private const val MAX_INBOX_VERIFIED_IDENTITY_CACHE_ENTRIES = 256
     }
 
+    /** Do not use a name lookup to bypass an already blocked or active profile capture. */
+    fun isNicknameReuseBlocked(key: String): Boolean =
+        synchronized(inboxIdentityCaptureLock) {
+            key in failedInboxIdentityCaptureKeys ||
+                pendingInboxIdentityCapture?.anchor?.opaqueKey() == key
+        }
+
     fun transitionAvatarClickState(
         pending: PendingInboxIdentityCapture?,
         next: MomoAvatarClickTransactionState,

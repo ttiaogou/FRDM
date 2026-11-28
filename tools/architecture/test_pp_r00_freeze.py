@@ -603,6 +603,16 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M02: opt-in private inbox identity reuse, exact production blobs only.
+        for path, (previous, current) in {
+            "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentity.kt": ("e7effc97e5c35fa90804b072bd492fc4c0609f70", "2c48d95e4654dfcb949c1e18e47a551970c36650"),
+            "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt": ("9b8dc5c465bf2c336c8b8d68f98e852d47834eb2", "7bc64ad3952220596bb27fe3a7a4e3d58baf1060"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("9234f23e0b5b1409999fb1c3acc352a6464d40cf", "e74e5858460f4179a01a80a5c249708ca66c29d8"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt": ("808407dd637949c040408ba5101e0849d7075cf2", "f38b3ac6d5fe5edf527f90a458723627127fa5a6"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

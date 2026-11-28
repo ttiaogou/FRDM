@@ -293,6 +293,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-C: exact new source pins with every historical assertion retained.
                 self.assertEqual("4aaddc3a795d9dcbe08c777e13ada929d68b5719", expected[path])
                 expected[path] = "77885690640607670baa6c2c26e3f1dbd45c8f5a"
+                # M02: register exact identity reuse blobs; original source inventory retained.
+                self.assertEqual("77885690640607670baa6c2c26e3f1dbd45c8f5a", expected[path])
+                expected[path] = "d422fe6bdf37180a49ab54f1feb31dec80bfb97e"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -785,6 +788,20 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_d01f_single_export_entry.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "a2f7262125273c3deaa42f363d026bda256852c7"
+        # M02: all original inverse gates remain pinned through the exact new adapter hunk.
+        for path, (previous, current) in {
+            "tools/architecture/test_pp_r10b_anomaly_node_evidence.py": ("c1ddb6fc807b820a262664c9be3723099e5b04f3", "125043feebc3a1077f5129e18d4feee6633f62de"),
+            "tools/architecture/test_pp_r10a_child_component_evidence.py": ("fc0f64ee9a4d1fdfb32dd51ab21cd7603d084e1d", "daf5d4fc0697429497bca076c1b459ad1f7d849f"),
+            "tools/architecture/test_pp_d01d3_legacy_node_cache_retirement.py": ("858fc5406a128aa2382c8fb7f075748eaa48b439", "4ab47ad8261fe1f25bee19b7c8cc7a7c4a1ed973"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        for path, current in {
+            "tools/architecture/test_pp_m02_private_identity_reuse.py": "0f1dc070b187c21a74820a402ee262ef27a75074",
+            "business/src/test/kotlin/com/freedom/features/conversation/M02PrivateInboxIdentityReuseTest.kt": "2c0d9592ec4f5243c2ef1ce48008632e6418ae65",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = current
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

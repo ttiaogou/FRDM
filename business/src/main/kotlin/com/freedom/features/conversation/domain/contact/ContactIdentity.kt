@@ -31,5 +31,7 @@ data class ContactRowIdentity(
     val snapshotId: String,
     val temporaryUserId: String,
     val contactId: String?,
-    val confidence: ContactIdentityConfidence
+    val confidence: ContactIdentityConfidence,
+    /** The stored profile has verified platform evidence; this row was matched by nickname, not a new profile read. */
+    val reusedFromNickname: Boolean = false
 )
