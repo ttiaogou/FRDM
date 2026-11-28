@@ -557,6 +557,12 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertEqual("3b603612443eed6f1c7a6dca237e937e056b7e45", reviewed_s1[path])
         reviewed_s1[path] = "20887848ccfe9a0741eedb8fdfa9648086e43ece"
         source = (ROOT / path).read_text(encoding="utf-8")
+        # M01-F: verify the exact live source and reverse only the approved insertion.
+        self.assertEqual("fad6c0787d96293c5792583766d03402fbcf4dd3", git_blob(source.encode("utf-8")))
+        avatar_retry_observation = "        // M01-F: this exact adapter branch returns RETRY_LATER and releases the avatar\n        // transaction for a fresh observation. It is not a terminal capture fault.\n        // Do not suppress any appended exception, timeout, or explicit producer severity.\n        if (body == \"AI 联系人身份采集失败：LEFT_AVATAR_TARGET_INVALID；不可见或边界为空\") return true\n"
+        self.assertEqual(1, source.count(avatar_retry_observation))
+        source = source.replace(avatar_retry_observation, "", 1)
+        self.assertEqual("cad41fa48a994af321b98bc4272d2beda5e6887a", git_blob(source.encode("utf-8")))
         # R11 second CI fix: exact relocation before the generic keyword scan.
         self.assertEqual("20887848ccfe9a0741eedb8fdfa9648086e43ece", reviewed_s1[path])
         reviewed_s1[path] = "44f8dbf3b1a36ad7db09fd0f043882947b22946e"
