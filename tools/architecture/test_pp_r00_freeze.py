@@ -585,6 +585,16 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M01-B: exact effective-sequence migration, with physical send proof unchanged.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReader.kt": ("5058c2c0e5e441b00b394b8706e60369c08b8ce4", "daa724cee3e3e64e8384f19b60bafa531df75cb5"),
+            "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt": ("887d70c4a1488c93506ff1c5380d2552a6a5e355", "674e9feddcbe9d4d60778d83b0829f24ed3a6281"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ai/VisibleDraftContext.kt": ("efb12fcc23edb31ecf0d46125b343dc2e273b7ba", "7b54431dfd2991d72fe429b7f43e23eee20fa9db"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ai/AiSafeConversationText.kt": ("e6ec335e48b334fc529ccc1b9faaa6d6df1db836", "f47446bea85e655691bc17d4228aadc6bab3dcf1"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

@@ -44,7 +44,7 @@ internal object AiSafeConversationText {
 
     /** Only genuine OCR row evidence may upgrade AMBIGUOUS content to a safe partial projection. */
     fun visible(batch: ChatMessageBatch, message: ChatMessage): String? {
-        if (message.type != ChatMessageType.TEXT ||
+        if (!batch.hasConfirmedChatRow(message) || message.type != ChatMessageType.TEXT ||
             message.direction == ChatMessageDirection.UNKNOWN ||
             message.directionEvidence == DirectionEvidence.AMBIGUOUS ||
             message.contentQuality !in setOf(MessageContentQuality.VERIFIED, MessageContentQuality.AMBIGUOUS)
@@ -66,6 +66,7 @@ internal object AiSafeConversationText {
 
     /** Diagnostic explanation only, called after visible() has rejected the row. */
     fun diagnosticRejectionReason(batch: ChatMessageBatch, message: ChatMessage): String {
+        if (!batch.hasConfirmedChatRow(message)) return "MESSAGE_ROW_OWNERSHIP_UNCONFIRMED"
         if (message.type != ChatMessageType.TEXT) return "UNSUPPORTED_MESSAGE_TYPE"
         if (message.direction == ChatMessageDirection.UNKNOWN ||
             message.directionEvidence == DirectionEvidence.AMBIGUOUS) return "DIRECTION_UNVERIFIED"

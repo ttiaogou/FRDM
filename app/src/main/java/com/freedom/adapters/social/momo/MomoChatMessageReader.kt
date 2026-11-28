@@ -97,7 +97,8 @@ internal class MomoChatMessageReader(
         val messageListUnavailableReason: String? = null,
         val ocrTargets: List<ChatMessageOcrTarget> = emptyList(),
         val completeTailRowBounds: ScreenRect? = null,
-        val rowClassifications: List<ChatMessageRowClassification> = emptyList()
+        val rowClassifications: List<ChatMessageRowClassification> = emptyList(),
+        val completeEffectiveTailRowBounds: ScreenRect? = null
     )
 
     init {
@@ -238,6 +239,7 @@ internal class MomoChatMessageReader(
             ocrTargets = readResult.ocrTargets,
             completeTailRowBounds = readResult.completeTailRowBounds,
             rowClassifications = readResult.rowClassifications,
+            completeEffectiveTailRowBounds = readResult.completeEffectiveTailRowBounds,
             observationBatchId = ChatMessageIdentity.observationBatchId(
                 readResult.windowSessionKey, timestamp,
                 (readResult.messages.map { it.bounds } + readResult.ocrTargets.map { it.rowBounds })
@@ -368,6 +370,7 @@ internal class MomoChatMessageReader(
         val messageStructureEvidence = ArrayList<ChatMessageStructureEvidence>()
         val ocrTargets = ArrayList<ChatMessageOcrTarget>()
         val rowClassifications = ArrayList<ChatMessageRowClassification>()
+        val completeChatRows = HashMap<Int, ScreenRect>()
 
         // RecyclerView exposes visible rows as direct children. A row can contain several wrapper
         // layers, so traversal below is bounded but deep enough for nested Momo message layouts.
@@ -382,21 +385,30 @@ internal class MomoChatMessageReader(
             val rowRead = readRow(row, index, listBounds, coordinateSpaceReliable)
             rowClassifications += rowRead.classification
             truncated = truncated || rowRead.wasTruncated
-            if (index == childCount - 1 && !rowRead.wasTruncated && coordinateSpaceReliable) {
+            if (!rowRead.wasTruncated && coordinateSpaceReliable) {
                 val tailBounds = rowRead.candidate?.rowBounds ?: rowRead.ocrTarget?.rowBounds
                 if (tailBounds != null && !tailBounds.isEmpty &&
                     tailBounds.top >= listBounds.top && tailBounds.bottom <= listBounds.bottom &&
                     tailBounds.left >= listBounds.left && tailBounds.right <= listBounds.right &&
                     (rowRead.candidate?.text?.length ?: 0) <= 4_000) {
-                    completeTailRowBounds = tailBounds
+                    // Physical-tail send proof is unchanged. Effective-tail proof uses the
+                    // same full-row evidence, plus the classified raw suffix below.
+                    if (index == childCount - 1) completeTailRowBounds = tailBounds
+                    if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {
+                        completeChatRows[index] = tailBounds
+                    }
                 }
             }
             textEvidenceNodes += rowRead.textEvidenceCount
             descriptionEvidenceNodes += rowRead.descriptionEvidenceCount
             unexposedMessageTextViews += rowRead.unexposedMessageTextViewCount
-            rowRead.structureEvidence?.let(messageStructureEvidence::add)
-            rowRead.ocrTarget?.let(ocrTargets::add)
-            rowRead.candidate?.let(candidates::add)
+            // Known auxiliary UI must not enter the message/OCR stream. Unknown rows
+            // retain existing diagnostic/read evidence and remain effective-sequence barriers.
+            if (!rowRead.classification.isConfirmedNonMessage) {
+                rowRead.structureEvidence?.let(messageStructureEvidence::add)
+                rowRead.ocrTarget?.let(ocrTargets::add)
+                rowRead.candidate?.let(candidates::add)
+            }
         }
 
         // Assign neighborhood evidence only after the complete visible batch is known. This
@@ -446,7 +458,9 @@ internal class MomoChatMessageReader(
             messageStructureEvidence = messageStructureEvidence.take(MAX_STRUCTURE_DIAGNOSTICS),
             ocrTargets = normalizedOcrTargets.takeLast(MAX_OCR_TARGETS),
             completeTailRowBounds = completeTailRowBounds,
-            rowClassifications = rowClassifications
+            rowClassifications = rowClassifications,
+            completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
+                rowClassifications, childCount - 1, completeChatRows, listBounds, coordinateSpaceReliable)
         )
     }
 

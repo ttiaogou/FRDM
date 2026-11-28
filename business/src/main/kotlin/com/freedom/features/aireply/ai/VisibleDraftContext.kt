@@ -32,13 +32,13 @@ internal object VisibleDraftContext {
             batch.ocrAdmissionDeferred || batch.ocrFailedTargetCount != 0 ||
             (batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted)
         ) return null
-        val rows = batch.messagesBottomToTop
+        val rows = batch.effectiveMessagesBottomToTop
         val latest = rows.firstOrNull() ?: return null
-        if (!isolatedIncomingVisual(latest) || latest.bounds != batch.completeTailRowBounds) return null
+        if (!isolatedIncomingVisual(latest) || latest.bounds != batch.effectiveTailRowBounds ||
+            !batch.isLatestEffectiveMessage(latest) || !batch.hasCompleteEffectiveMessageSequence()) return null
         if (rows.any { it.observationRowIndex == null || it.bounds.isEmpty } ||
             rows.zipWithNext().any { (newer, older) ->
-                older.observationRowIndex != newer.observationRowIndex!! - 1 ||
-                    older.bounds.bottom > newer.bounds.top
+                !batch.areConsecutiveEffectiveMessages(newer, older)
             } ||
             batch.ocrTargets.any { target -> target.isMessageTextTarget &&
                 rows.none { it.observationRowIndex == target.rowIndex && it.bounds == target.rowBounds } }
@@ -63,7 +63,7 @@ internal object VisibleDraftContext {
         if (batch.windowSessionKey.isNullOrBlank() || !batch.coordinateSpaceReliable) return retry("WINDOW_OR_GEOMETRY_UNCONFIRMED")
         if (batch.status !in setOf(MessageReadStatus.SUCCESS, MessageReadStatus.OCR_PARTIAL,
                 MessageReadStatus.DIRECTION_UNKNOWN, MessageReadStatus.MESSAGE_TEXT_NOT_EXPOSED)) return retry("MESSAGE_READ_INCOMPLETE")
-        val latest = batch.messagesBottomToTop.firstOrNull()
+        val latest = batch.effectiveMessagesBottomToTop.firstOrNull()
             ?: return retry(
                 if (batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted) {
                     "MESSAGE_TEXT_PENDING_OCR"
@@ -78,6 +78,7 @@ internal object VisibleDraftContext {
         // 会话发生变化。写入器会在 SET_TEXT 前后重新检查
         // 当前会话及可编辑输入框。
         if (batch.truncated) return retry("MESSAGE_LIST_TRUNCATED")
+        if (!batch.isLatestEffectiveMessage(latest)) return retry("LATEST_EFFECTIVE_ROW_UNCONFIRMED")
         if (latest.type == ChatMessageType.UNKNOWN && !isolatedIncomingVisual(latest))
             return retry("CLASSIFIED_VISUAL_PENDING_CONTEXT")
         if (latest.direction == ChatMessageDirection.OUTGOING)
@@ -86,15 +87,13 @@ internal object VisibleDraftContext {
         if (isolatedIncomingVisual(latest)) {
             // Crossing a visual tail is a NEW admission path: require complete current
             // tail geometry and consecutive row indices, not arbitrary historical text.
-            if (batch.completeTailRowBounds != latest.bounds || latest.bounds.isEmpty ||
+            if (batch.effectiveTailRowBounds != latest.bounds || latest.bounds.isEmpty ||
                 batch.ocrAdmissionDeferred || latest.observationRowIndex == null
             ) return retry("CLASSIFIED_VISUAL_PENDING_CONTEXT")
             var newer = latest
             var selected: ChatMessage? = null
-            for (row in batch.messagesBottomToTop.drop(1)) {
-                val newerIndex = newer.observationRowIndex ?: break
-                if (row.observationRowIndex != newerIndex - 1 || row.bounds.isEmpty ||
-                    row.bounds.bottom > newer.bounds.top ||
+            for (row in batch.effectiveMessagesBottomToTop.drop(1)) {
+                if (!batch.areConsecutiveEffectiveMessages(newer, row) ||
                     row.direction != ChatMessageDirection.INCOMING ||
                     row.directionEvidence == DirectionEvidence.AMBIGUOUS
                 ) break
@@ -111,7 +110,7 @@ internal object VisibleDraftContext {
             // Retain the previous fail-closed gate for legacy/non-classified payloads.
             if (target.type in setOf(ChatMessageType.EMOJI, ChatMessageType.IMAGE,
                     ChatMessageType.VOICE, ChatMessageType.VIDEO) &&
-                batch.messagesBottomToTop.drop(1).takeWhile { it.direction == ChatMessageDirection.INCOMING }
+                batch.effectiveMessagesBottomToTop.drop(1).takeWhile { it.direction == ChatMessageDirection.INCOMING }
                     .any { it.type == ChatMessageType.TEXT }
             ) return retry("CLASSIFIED_VISUAL_PENDING_CONTEXT")
             return Admission(false, false, "LATEST_MESSAGE_UNSUPPORTED")
@@ -125,7 +124,7 @@ internal object VisibleDraftContext {
     fun build(batch: ChatMessageBatch, visitToken: String = batch.windowSessionKey.orEmpty()): ConversationContext? {
         if (!assess(batch).accepted || visitToken.isBlank()) return null
         val key = batch.windowSessionKey.orEmpty()
-        val messages = batch.messagesBottomToTop.asReversed().mapNotNull { message ->
+        val messages = batch.effectiveMessagesBottomToTop.asReversed().mapNotNull { message ->
             AiSafeConversationText.visible(batch, message)?.let { safeText ->
                 AiModelMessage(
                     if (message.direction == ChatMessageDirection.INCOMING) AiModelMessage.Role.USER else AiModelMessage.Role.ASSISTANT,

@@ -48,7 +48,15 @@ data class ChatMessageRowClassification(
     val direction: ChatMessageDirection? = null,
     val directionEvidence: DirectionEvidence? = null,
     val contentQuality: MessageContentQuality? = null
-)
+) {
+    /** Only positively identified auxiliary UI may be omitted from the effective sequence. */
+    val isConfirmedNonMessage: Boolean get() = when (kind) {
+        ChatMessageRowKind.SYSTEM_NOTICE -> reason == ChatMessageRowReason.NOTICE_LAYOUT
+        ChatMessageRowKind.SYSTEM_CARD -> reason == ChatMessageRowReason.SYSTEM_CARD_LAYOUT
+        ChatMessageRowKind.TIME_SEPARATOR -> reason == ChatMessageRowReason.TIMESTAMP_LAYOUT
+        else -> false
+    }
+}
 
 /** Content trust is independent from whether a message row was structurally parsed. */
 enum class MessageContentQuality {
@@ -240,7 +248,7 @@ data class ChatMessageBatch(
     /** Plugin confidence values are diagnostics, not verified recognition accuracy. */
     val ocrConfidenceByRowIndex: Map<Int, Float> = emptyMap(),
     val ocrLineCountByRowIndex: Map<Int, Int> = emptyMap(),
-    /** 适配器确认已读取列表末行且行内完整；null 表示末尾仍存在缺口。 */
+    /** Physical last raw row proof. Retained unchanged for strict send confirmation. */
     val completeTailRowBounds: ScreenRect? = null,
     val observationBatchId: String = "",
     val windowSnapshotSignature: String = "",
@@ -251,8 +259,86 @@ data class ChatMessageBatch(
     /** Process OCR worker still occupied; no OCR was attempted and no result may be consumed. */
     val ocrAdmissionDeferred: Boolean = false,
     /** Raw-index classifications, including confirmed non-messages and unconfirmed slots. */
-    val rowClassifications: List<ChatMessageRowClassification> = emptyList()
+    val rowClassifications: List<ChatMessageRowClassification> = emptyList(),
+    /** Complete last effective chat row, proved by the adapter against every raw suffix row.
+     * Separate from the physical-last-row proof used by send confirmation.
+     */
+    val completeEffectiveTailRowBounds: ScreenRect? = null
 ) {
+    /** No new row numbering: unknown or unrecognized chat slots remain sequence barriers. */
+    val effectiveRows: List<ChatMessageRowClassification>
+        get() = rowClassifications.filterNot { it.isConfirmedNonMessage }.sortedBy { it.rowIndex }
+
+    /** Legacy adapters/tests without classified rows retain their original contract. */
+    val effectiveTailRowBounds: ScreenRect?
+        get() = if (rowClassifications.isEmpty()) completeTailRowBounds else completeEffectiveTailRowBounds
+
+    private fun confirmedRow(message: ChatMessage): ChatMessageRowClassification? =
+        rowClassifications.singleOrNull { it.rowIndex == message.observationRowIndex }
+            ?.takeIf { it.kind == ChatMessageRowKind.CHAT_MESSAGE && it.rowBounds == message.bounds }
+
+    fun hasConfirmedChatRow(message: ChatMessage): Boolean {
+        if (rowClassifications.isEmpty()) return true
+        val row = confirmedRow(message) ?: return false
+        if (message.type == ChatMessageType.SYSTEM ||
+            messages.count { it.observationRowIndex == message.observationRowIndex } != 1) return false
+        // Structural-only media may still use the existing independent geometry fallback.
+        // OCR-enriched classification, however, must agree with the parsed payload. A
+        // conflict downgraded to UNKNOWN by the merge must not re-enter model context.
+        val ocrBacked = ocrAttempted && ocrTargets.any {
+            it.isMessageTextTarget && it.rowIndex == row.rowIndex && it.rowBounds == row.rowBounds
+        }
+        if (ocrBacked && row.direction != null && row.direction != message.direction) return false
+        if (row.direction != null && row.direction != ChatMessageDirection.UNKNOWN &&
+            row.direction != message.direction) return false
+        if (ocrBacked && row.contentType != null && row.contentType != message.type) return false
+        return true
+    }
+
+    /** Use the same parsed payloads; do not copy, renumber or synthesize missing messages. */
+    val effectiveMessagesBottomToTop: List<ChatMessage>
+        get() = messagesBottomToTop.filter(::hasConfirmedChatRow)
+
+    /** An unrecognized or unread effective suffix cannot be mistaken for an older reply target. */
+    fun isLatestEffectiveMessage(message: ChatMessage): Boolean {
+        if (rowClassifications.isEmpty()) return true
+        if (!hasConfirmedChatRow(message)) return false
+        val row = confirmedRow(message) ?: return false
+        if (effectiveRows.lastOrNull() != row) return false
+        val lastRaw = rowClassifications.maxOf { it.rowIndex }
+        return consecutiveRawRows(rowClassifications, row.rowIndex, lastRaw)?.let { suffix ->
+            suffix.first() == row && suffix.drop(1).all { it.isConfirmedNonMessage } &&
+                orderedNonOverlapping(suffix)
+        } == true
+    }
+
+    /** Two actual message payloads are adjacent only across positively classified auxiliary rows.
+     * An unread message, unknown row, missing index, duplicate or overlap is never a shortcut.
+     */
+    fun areConsecutiveEffectiveMessages(newer: ChatMessage, older: ChatMessage): Boolean {
+        val newerIndex = newer.observationRowIndex ?: return false
+        val olderIndex = older.observationRowIndex ?: return false
+        if (olderIndex < 0 || newerIndex <= olderIndex || newer.bounds.isEmpty ||
+            older.bounds.isEmpty || older.bounds.bottom > newer.bounds.top) return false
+        if (rowClassifications.isEmpty()) return olderIndex == newerIndex - 1
+        if (!hasConfirmedChatRow(newer) || !hasConfirmedChatRow(older)) return false
+        val newerRow = confirmedRow(newer) ?: return false
+        val olderRow = confirmedRow(older) ?: return false
+        val interval = consecutiveRawRows(rowClassifications, olderIndex, newerIndex) ?: return false
+        return interval.first() == olderRow && interval.last() == newerRow &&
+            interval.drop(1).dropLast(1).all { it.isConfirmedNonMessage } &&
+            orderedNonOverlapping(interval)
+    }
+
+    /** Deferral proof must not omit an unknown or unread effective slot. */
+    fun hasCompleteEffectiveMessageSequence(): Boolean {
+        if (rowClassifications.isEmpty()) return true
+        val rows = effectiveRows
+        val observed = effectiveMessagesBottomToTop
+        return rows.isNotEmpty() && observed.size == rows.size &&
+            observed.asReversed().zip(rows).all { (message, row) -> confirmedRow(message) == row }
+    }
+
     val effectiveObservationBatchId: String
         get() = observationBatchId.ifBlank { "${windowSessionKey.orEmpty()}@${capturedAtMillis}" }
     /** Backward-compatible name, but still enforces the automatic-input quality gate. */
@@ -263,7 +349,7 @@ data class ChatMessageBatch(
 
     /** The only message collection permitted as automatic AI context. */
     val aiInputMessages: List<ChatMessage>
-        get() = messages.filter(ChatMessage::isAiInputEligible)
+        get() = messages.filter { hasConfirmedChatRow(it) && it.isAiInputEligible }
 
     /**
      * Visible messages ordered from the bottom of the chat viewport to the top.
@@ -281,7 +367,7 @@ data class ChatMessageBatch(
 
     /** Eligible incoming text in the requested bottom-to-top processing order. */
     val aiInputMessagesBottomToTop: List<ChatMessage>
-        get() = messagesBottomToTop.filter(ChatMessage::isAiInputEligible)
+        get() = effectiveMessagesBottomToTop.filter(ChatMessage::isAiInputEligible)
 
     /** Incoming, verified text only; this is the ordered work queue for any future reply sender. */
     val incomingMessagesBottomToTop: List<ChatMessage>
@@ -317,7 +403,8 @@ data class ChatMessageBatch(
                     "；系统提示=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_NOTICE }}" +
                     "；系统卡片=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_CARD }}" +
                     "；时间分隔=${rowClassifications.count { it.kind == ChatMessageRowKind.TIME_SEPARATOR }}" +
-                    "；待核实=${rowClassifications.count { it.kind == ChatMessageRowKind.UNKNOWN }}"
+                    "；待核实=${rowClassifications.count { it.kind == ChatMessageRowKind.UNKNOWN }}" +
+                    "；有效序列槽位=${effectiveRows.size}；有效末行=${if (effectiveTailRowBounds == null) "未确认" else "已确认"}"
             } else "") +
             (if (ocrTargets.isNotEmpty()) "；OCR候选区域=${ocrTargets.size}" else "") +
             (if (ocrAttempted) {
@@ -345,4 +432,54 @@ data class ChatMessageBatch(
     override fun toString(): String =
         "ChatMessageBatch(status=$status,windowSessionKey=$windowSessionKey," +
             "messages=${messages.size},summary=${summary()},capturedAtMillis=$capturedAtMillis)"
+
+    companion object {
+        /**
+         * Resolve the last effective chat row from the same raw observation used for OCR.
+         * The adapter supplies the existing full-row geometry/content-size proof for candidate
+         * rows, not a guessed tail based on the list of successful OCR results.
+         */
+        fun resolveCompleteEffectiveTail(
+            rows: List<ChatMessageRowClassification>,
+            lastRawIndex: Int,
+            completeChatRows: Map<Int, ScreenRect>,
+            listBounds: ScreenRect,
+            coordinateSpaceReliable: Boolean
+        ): ScreenRect? {
+            if (!coordinateSpaceReliable || listBounds.isEmpty || lastRawIndex < 0) return null
+            val tail = rows.filterNot { it.isConfirmedNonMessage }.maxByOrNull { it.rowIndex }
+                ?: return null
+            if (tail.kind != ChatMessageRowKind.CHAT_MESSAGE) return null
+            val bounds = tail.rowBounds ?: return null
+            if (completeChatRows[tail.rowIndex] != bounds) return null
+            val suffix = consecutiveRawRows(rows, tail.rowIndex, lastRawIndex) ?: return null
+            if (suffix.first() != tail || suffix.drop(1).any { !it.isConfirmedNonMessage } ||
+                !orderedNonOverlapping(suffix)) return null
+            if (suffix.any { row ->
+                    val rect = row.rowBounds
+                    rect == null || rect.left < listBounds.left || rect.top < listBounds.top ||
+                        rect.right > listBounds.right || rect.bottom > listBounds.bottom
+                }) return null
+            return bounds
+        }
+
+        private fun consecutiveRawRows(
+            rows: List<ChatMessageRowClassification>, first: Int, last: Int
+        ): List<ChatMessageRowClassification>? {
+            if (first < 0 || last < first) return null
+            val count = last.toLong() - first + 1
+            if (count > rows.size) return null
+            val interval = rows.filter { it.rowIndex in first..last }.sortedBy { it.rowIndex }
+            if (interval.size.toLong() != count ||
+                interval.withIndex().any { (offset, row) -> row.rowIndex.toLong() != first.toLong() + offset })
+                return null
+            return interval
+        }
+
+        private fun orderedNonOverlapping(rows: List<ChatMessageRowClassification>): Boolean =
+            rows.all { it.rowBounds?.isEmpty == false } &&
+                rows.zipWithNext().all { (older, newer) ->
+                    older.rowBounds!!.bottom <= newer.rowBounds!!.top
+                }
+    }
 }

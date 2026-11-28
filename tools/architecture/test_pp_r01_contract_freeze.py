@@ -287,6 +287,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-A: pin the exact reviewed R00 gate, including the previous diagnostic registration.
                 self.assertEqual("a7b0c1814dd63d7068648491c8f8b5433fbcdad2", expected[path])
                 expected[path] = "da007be71e0690977d4cafb45309856bc6ede80a"
+                # M01-B: preserve all original source pins and add exact sequence migration.
+                self.assertEqual("da007be71e0690977d4cafb45309856bc6ede80a", expected[path])
+                expected[path] = "4aaddc3a795d9dcbe08c777e13ada929d68b5719"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -634,6 +637,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r08_momo_read_fallback_convergence.py"
         self.assertEqual("4cb01a2609b86c0d3d6ab4bc4ae310b49dd7ca5b", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "277f2406b4f4cbb6ed6615d275e1ad5e9f050b1c"
+        # M01-B: add the exact inverse to reconstruct M01-A before R08-H.
+        self.assertEqual("277f2406b4f4cbb6ed6615d275e1ad5e9f050b1c", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "3c0500fd34eb3a3821b1641f10e54d3a3bcfa9fe"
         # R09-A: additional whole-checkout coverage and domain ownership evidence.
         path = "tools/architecture/test_pp_r09a_repository_acceptance.py"
         self.assertNotIn(path, reviewed_migration_evidence)

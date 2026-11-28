@@ -78,6 +78,16 @@ M01_A_READER_INVERSE = [
     ("import com.freedom.features.aireply.domain.message.ChatMessageBatch\nimport com.freedom.features.aireply.domain.message.ChatMessageRowClassification\nimport com.freedom.features.aireply.domain.message.ChatMessageRowKind\nimport com.freedom.features.aireply.domain.message.ChatMessageRowReason\n", "import com.freedom.features.aireply.domain.message.ChatMessageBatch\n"),
 ]
 
+# M01-B: first restore the exact M01-A reader, then execute both original inverses.
+M01_B_READER_INVERSE = [
+    ("            rowClassifications = rowClassifications,\n            completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(\n                rowClassifications, childCount - 1, completeChatRows, listBounds, coordinateSpaceReliable)\n        )", "            rowClassifications = rowClassifications\n        )"),
+    ("            // Known auxiliary UI must not enter the message/OCR stream. Unknown rows\n            // retain existing diagnostic/read evidence and remain effective-sequence barriers.\n            if (!rowRead.classification.isConfirmedNonMessage) {\n                rowRead.structureEvidence?.let(messageStructureEvidence::add)\n                rowRead.ocrTarget?.let(ocrTargets::add)\n                rowRead.candidate?.let(candidates::add)\n            }", "            rowRead.structureEvidence?.let(messageStructureEvidence::add)\n            rowRead.ocrTarget?.let(ocrTargets::add)\n            rowRead.candidate?.let(candidates::add)"),
+    ("            if (!rowRead.wasTruncated && coordinateSpaceReliable) {\n                val tailBounds = rowRead.candidate?.rowBounds ?: rowRead.ocrTarget?.rowBounds\n                if (tailBounds != null && !tailBounds.isEmpty &&\n                    tailBounds.top >= listBounds.top && tailBounds.bottom <= listBounds.bottom &&\n                    tailBounds.left >= listBounds.left && tailBounds.right <= listBounds.right &&\n                    (rowRead.candidate?.text?.length ?: 0) <= 4_000) {\n                    // Physical-tail send proof is unchanged. Effective-tail proof uses the\n                    // same full-row evidence, plus the classified raw suffix below.\n                    if (index == childCount - 1) completeTailRowBounds = tailBounds\n                    if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {\n                        completeChatRows[index] = tailBounds\n                    }\n                }\n            }", "            if (index == childCount - 1 && !rowRead.wasTruncated && coordinateSpaceReliable) {\n                val tailBounds = rowRead.candidate?.rowBounds ?: rowRead.ocrTarget?.rowBounds\n                if (tailBounds != null && !tailBounds.isEmpty &&\n                    tailBounds.top >= listBounds.top && tailBounds.bottom <= listBounds.bottom &&\n                    tailBounds.left >= listBounds.left && tailBounds.right <= listBounds.right &&\n                    (rowRead.candidate?.text?.length ?: 0) <= 4_000) {\n                    completeTailRowBounds = tailBounds\n                }\n            }"),
+    ("        val rowClassifications = ArrayList<ChatMessageRowClassification>()\n        val completeChatRows = HashMap<Int, ScreenRect>()\n\n        // RecyclerView", "        val rowClassifications = ArrayList<ChatMessageRowClassification>()\n\n        // RecyclerView"),
+    ("            rowClassifications = readResult.rowClassifications,\n            completeEffectiveTailRowBounds = readResult.completeEffectiveTailRowBounds,\n            observationBatchId", "            rowClassifications = readResult.rowClassifications,\n            observationBatchId"),
+    ("        val rowClassifications: List<ChatMessageRowClassification> = emptyList(),\n        val completeEffectiveTailRowBounds: ScreenRect? = null\n    )", "        val rowClassifications: List<ChatMessageRowClassification> = emptyList()\n    )"),
+]
+
 def restore_sources(sources, shared):
     if git_blob(shared.encode("utf-8")) != SHARED_BLOB:
         raise AssertionError("R08-H shared read fallback changed")
@@ -85,6 +95,12 @@ def restore_sources(sources, shared):
     for path, edits in INVERSE.items():
         current = sources[path]
         if path.endswith("MomoChatMessageReader.kt"):
+            for new, old in M01_B_READER_INVERSE:
+                if current.count(new) != 1:
+                    raise AssertionError("M01-B inverse anchor changed: " + path)
+                current = current.replace(new, old, 1)
+            if git_blob(current.encode("utf-8")) != "5058c2c0e5e441b00b394b8706e60369c08b8ce4":
+                raise AssertionError("M01-B reader baseline not reconstructed")
             for new, old in M01_A_READER_INVERSE:
                 if current.count(new) != 1:
                     raise AssertionError("M01-A inverse anchor changed: " + path)
