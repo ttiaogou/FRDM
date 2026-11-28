@@ -3,6 +3,7 @@ import re
 import subprocess
 import unittest
 from pathlib import Path, PurePosixPath
+from tools.architecture.test_pp_d01f_single_export_entry import restore_d01f_source
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = "app/src/main/java/com/freedom/"
@@ -103,10 +104,13 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.createExportBundle("))
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.cleanupAfterVerifiedExport("))
         self.assertEqual(1, manager.count("fun createExportBundle("))
+        historical_activity = restore_d01f_source(APP + "MainActivity.kt", activity)
         for call in ("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)",
                      "beginSessionSampleExport(emptyList(), includeAllDiagnostics = true, displayLogs = snapshot)",
                      "beginSessionSampleExport(archives)"):
-            self.assertIn(call, activity)
+            self.assertIn(call, historical_activity)
+        self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
+        self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]
         order = [transaction.index(token) for token in ("output.use {", "contentResolver.openInputStream(destinationUri)",
                 "SessionSampleArchiveManager.cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(")]

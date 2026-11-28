@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | a8dbf9f0e62f34db9819868db9fabc77b657d3c4 |
-| reviewedTree | d33426a9a6b3146b8a5a5f9a3fc6aa61e6c1c152 |
+| reviewedHead | 04d704ef6137465f23c46768fe1fb5d4274e850a |
+| reviewedTree | 872ef9a3bb3a56555623878071110284df387dfe |
 | 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
-| 当前任务 | R11-B 正常观察日志分级及异常日志取证准入 |
-| 当前状态 | IMPLEMENTED / VERIFY_PENDING；R11-A/R11-B 新 CI 待验 |
-| 验证策略 | R10-B Kotlin 异常取证、容量、去重、脱敏和留存测试；精确逆向、源码门禁与历史保护；新 CI 和真机待验 |
+| 当前任务 | D01-F 统一导出入口最终收敛 |
+| 当前状态 | IMPLEMENTED / COMMIT_CI_PENDING；R11-A/B 基线 CI 46155874225 初查运行中；单按钮真机待验 |
+| 验证策略 | 精确单入口迁移及历史逆向、全模块生产遗留引用检测、活动封存/全量导出/回读清理保护；保留 R11-A/B 验证；新 CI 待验 |
 | 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | RunLogBudgetPolicy、RunIncidentEvidencePolicy、原日志测试、冻结 pin 及治理记录；原业务、节点/日志存储、预算、清单、S0、CI、规则不变 |
-| 下一阶段 | R11-A/R11-B 完整 CI；真机复测动态加热边界和异常日志取证；保留此前其他待验证项 |
+| 改动范围 | MainActivity、LogRecordsDialog 仅删除独立导出 UI 及专属入口；相关测试、R00/R01 精确证据和治理记录；底层导出、业务、R10-A/B、R11-A/B、S0、原清单和 CI 配置不改 |
+| 下一阶段 | 核验 D01-F 及 R11-A/B 完整 CI；真机 E02 单按钮及 E06–E10 综合范围/封存/取消/回读清理；R11 边界及异常取证原待复测不变 |
 
 ## R11-B 证据
 
@@ -146,6 +146,13 @@
 | E10 | 成功回读及清理 | 只清理校验且符合资格的已导出源；保留活动、变化、被引用数据及新日志，业务运行不受意外影响 | NOT_RUN |
 
 真机状态需由实际设备证据更新；原 R09-F F01–F12 不被此专项替代。当前记录提交不自引用 SHA/CI，也不为记录其成功反复制造提交。
+
+## D01-F 本轮证据
+
+- 施工初始 R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68，[CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) 五项全部 success。提交前 PP 前进 R11-A/B，最终基线 04d704ef6137465f23c46768fe1fb5d4274e850a，[CI 46155874225](https://github.com/ttiaogou/FRDM/actions/runs/46155874225) 初查运行中。完整 tree 重新核对并保留 R11 变更及历史证据。用户截图显示三个按钮；授权唯一综合入口。
+- MainActivity 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c → 775008a3cc80927a913e569aa438c8e038dbad59；LogRecordsDialog cc26e51c6a2fb3788359b189ca23f979e1371f4f → 468cbf7f53b5cd88fed715847b09392d25fbabae。仅删独立诊断/归档按钮、launchLogExport、showArchiveExportActions、showSessionSampleArchiveExportPicker、confirmSessionSampleExport（含专属对话框），移除旧 picker 默认回调并更新封存提示。综合导出仍明确 includeAllDiagnostics=true、最近展示日志及全部已封存样本；有活动采集时保留仅导出已封存/确认停止并等待封存两种操作，不停止任务的默认选择不变。底层打包/回读/清理、诊断 writer、异常节点证据、布局保存及节点可视化不改。
+- [D01-F 精确迁移与单入口检测](../../tools/architecture/test_pp_d01f_single_export_entry.py)；原 D01-B/C/D4、R08-D 历史逆向继续核验，Kotlin 浮窗两个测试文件迁移过期 UI 契约；原 S0 与冻结清单不改。新 CI 待验，无本地 Gradle 或真机验收。
+- E02 现行预期改为主界面/悬浮入口均仅一个综合导出按钮。原 E06/E07 独立导出入口已退役，改为验证综合 ZIP 中对应采集/诊断子目录及内容；E08–E10 仍按原安全约束。保留 R11-A/B 最新真机证据及待验证项。
 
 ## 接续维护
 

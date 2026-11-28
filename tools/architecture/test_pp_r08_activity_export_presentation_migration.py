@@ -2,6 +2,7 @@
 import unittest
 from pathlib import Path
 from tools.architecture.test_pp_r00_freeze import git_blob
+from tools.architecture.test_pp_d01f_single_export_entry import restore_d01f_source
 from tools.architecture.test_pp_d01b_node_zip_retirement import restore_d01b_activity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,6 +34,7 @@ FORMATTER_BLOCK = "    fun buildLogExportContent(records: List<String>): String 
 
 def restore_sources(activity, dialog, formatter):
     activity = restore_d01b_activity(activity)
+    dialog = restore_d01f_source(DIALOG, dialog)
     def inverse(source, edits):
         for current, previous in edits:
             if source.count(current) != 1:
@@ -57,7 +59,9 @@ class PpR08ActivityExportPresentationMigrationTest(unittest.TestCase):
 
     def test_exact_inverse_and_single_export_authority(self):
         restore_sources(self.activity, self.dialog, self.formatter)
-        self.assertIn("CollectionExportDialog.confirmSessionSampleExport(this, ::dp, archives)", self.activity)
+        historical_activity = restore_d01f_source(ACTIVITY, self.activity)
+        self.assertIn("CollectionExportDialog.confirmSessionSampleExport(this, ::dp, archives)", historical_activity)
+        self.assertIn("private fun confirmCombinedExport(", self.activity)
         self.assertIn("LogTextFormatter.buildLogExportContent(records)", self.activity)
         for token in ("pendingSessionSampleExport", "sessionSampleExportRunning",
                       "archiveSealWaitRunnable", "contentResolver", "clearExportedDisplayLogs(",
@@ -80,10 +84,24 @@ class PpR08ActivityExportPresentationMigrationTest(unittest.TestCase):
             self.assertIn(old, self.formatter)
             with self.subTest(old=old), self.assertRaises(AssertionError):
                 restore_sources(self.activity, self.dialog, self.formatter.replace(old, new, 1))
+        # Retired archive-only confirmation remains recoverable; verify the live confirmation instead.
+        historical_dialog = restore_d01f_source(DIALOG, self.dialog)
+        for token in ('setPositiveButton("导出 ZIP") { _, _ -> onConfirm() }',
+                      "导出的内容可能包含聊天文本、截图及其他个人信息，请注意隐私与数据安全。",
+                      "isEnabled = false"):
+            self.assertIn(token, historical_dialog)
         for old, new in (
-            ('setPositiveButton("导出 ZIP") { _, _ -> onConfirm() }', 'setPositiveButton("导出 ZIP", null)'),
-            ("导出的内容可能包含聊天文本、截图及其他个人信息，请注意隐私与数据安全。", ""),
-            ("isEnabled = false", "isEnabled = true"),
+            ('setPositiveButton("导出 ZIP") { _, _ ->', 'setPositiveButton("导出 ZIP", null) { _, _ ->'),
+            ("内容可能包含聊天文本、截图及其他个人信息。", ""),
+            ("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)",
+             "beginSessionSampleExport(archives)"),
+        ):
+            self.assertIn(old, self.activity)
+            with self.subTest(old=old), self.assertRaises(AssertionError):
+                restore_sources(self.activity.replace(old, new, 1), self.dialog, self.formatter)
+        for old, new in (
+            ("action.onClick()", "Unit"),
+            ('setNegativeButton("关闭", null)', 'setNegativeButton("关闭") { _, _ -> action.onClick() }'),
         ):
             self.assertIn(old, self.dialog)
             with self.subTest(old=old), self.assertRaises(AssertionError):

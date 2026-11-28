@@ -543,6 +543,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # D01-F: exact user-authorized UI-only convergence; no change to S0 or original manifests.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/MainActivity.kt": ("099ca52fb0d6dcf1ae9d394fa624725f5d233a3c", "775008a3cc80927a913e569aa438c8e038dbad59"),
+            "app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt": ("cc26e51c6a2fb3788359b189ca23f979e1371f4f", "468cbf7f53b5cd88fed715847b09392d25fbabae"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

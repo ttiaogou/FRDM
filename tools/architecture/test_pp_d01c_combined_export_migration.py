@@ -2,6 +2,7 @@
 import unittest
 from pathlib import Path
 from tools.architecture.test_pp_r00_freeze import git_blob
+from tools.architecture.test_pp_d01f_single_export_entry import restore_d01f_source
 from tools.architecture.test_pp_d01d1_batch_packager_retirement import restore_d01d1_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,8 @@ EDITS = {
 
 
 def restore_d01c_source(path, source):
+    if path in (ACTIVITY, FLOATING_TEST):
+        source = restore_d01f_source(path, source)
     if path == MANAGER:
         source = restore_d01d1_source(path, source)
     for current, previous in EDITS[path]:
@@ -33,12 +36,13 @@ class D01cCombinedExportMigrationTest(unittest.TestCase):
     def test_exact_authorized_changes(self):
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
-            reviewed_source = restore_d01d1_source(path, source) if path == MANAGER else source
+            reviewed_source = restore_d01d1_source(path, source) if path == MANAGER else restore_d01f_source(path, source)
             self.assertEqual(CURRENT[path], git_blob(reviewed_source.encode("utf-8")))
             self.assertEqual(PREVIOUS[path], git_blob(restore_d01c_source(path, source).encode("utf-8")))
 
     def test_single_transaction_and_default_comprehensive_scope(self):
-        activity = (ROOT / ACTIVITY).read_text(encoding="utf-8")
+        # D01-C three-choice behavior is historical; D01-F gates the current single entry.
+        activity = restore_d01f_source(ACTIVITY, (ROOT / ACTIVITY).read_text(encoding="utf-8"))
         manager = (ROOT / MANAGER).read_text(encoding="utf-8")
         entry = activity.split("private fun showCollectionExportActions()", 1)[1].split("private fun showCombinedExportActions()", 1)[0]
         self.assertEqual(3, entry.count("CollectionExportDialog.Action("))

@@ -1771,17 +1771,9 @@ class MainActivity : Activity() {
             actions = listOf(
                 CollectionExportDialog.Action(
                     label = "综合导出 ZIP",
-                    description = "默认打包全部可用已封存采集归档、运行诊断及最近展示日志",
+                    description = "统一打包全部可用已封存采集归档（含会话样本、截图、OCR、节点树）、运行诊断、异常证据及最近展示日志",
                     primary = true
                 ) { showCombinedExportActions() },
-                CollectionExportDialog.Action(
-                    label = "导出运行诊断 ZIP",
-                    description = "运行日志、诊断报告、已封存异常证据"
-                ) { launchLogExport() },
-                CollectionExportDialog.Action(
-                    label = "导出完整采集归档 ZIP",
-                    description = "会话样本、截图、OCR、节点树及关联运行诊断；可选择归档或等待封存"
-                ) { showArchiveExportActions() },
             ),
             message = "导出可能包含个人信息。保存并回读校验成功后，符合保护条件的源数据及已导出的展示日志将被清理；取消或保存失败保留原始数据。"
         )
@@ -1833,77 +1825,10 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showArchiveExportActions() {
-        val sealedArchives = listSessionSampleArchives()
-        val runsDirectory = sessionSampleRunsDirectory()
-        val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(runsDirectory)
-        val runRequested = monitorRepository.isRunRequested()
-        val actions = ArrayList<CollectionExportDialog.Action>()
-        if (sealedArchives.isNotEmpty()) {
-            actions += CollectionExportDialog.Action(
-                label = "选择已封存采集归档 ZIP（${sealedArchives.size}）",
-                description = "可选择一条或多条采集归档",
-                primary = true
-            ) { showSessionSampleArchiveExportPicker() }
-        }
-        when {
-            runRequested -> {
-                actions += CollectionExportDialog.Action(
-                    label = if (activeRunIds.isNotEmpty()) "停止当前采集、封存后导出 ZIP" else "停止当前运行并检查采集归档",
-                    description = "确认停止后等待完整封存，不会导出活动目录"
-                ) { confirmStopCurrentRunAndExport(activeRunIds) }
-            }
-            activeRunIds.isNotEmpty() -> {
-                actions += CollectionExportDialog.Action(
-                    label = "等待当前采集封存完成并导出 ZIP"
-                ) { beginWaitingForSessionArchiveSeal(activeRunIds) }
-            }
-        }
-        CollectionExportDialog.show(
-            activity = this,
-            dp = ::dp,
-            title = "已封存采集归档 ZIP",
-            actions = actions,
-            message = if (sealedArchives.isEmpty()) "暂无已封存的采集任务；运行结束后会自动归档。" else null
-        )
-    }
-
-    private fun showSessionSampleArchiveExportPicker(preselectedRunIds: Set<String> = emptySet()) {
-        val archives = listSessionSampleArchives()
-        if (archives.isEmpty()) {
-            Toast.makeText(this, "暂无已封存的采集归档；正在采集的任务需要先停止并完成封存", Toast.LENGTH_LONG).show()
-            return
-        }
-        val labels = archives.map { archive ->
-            val integrity = archive.archiveIntegrityStatus ?: "未检测"
-            val warnings = archive.captureWarnings.joinToString("、").ifBlank { "无" }
-            "${archive.runId} · ${archive.durationLabel()} · ${archive.sampleCountLabel()}\n" +
-                "归档完整性：$integrity · 采集告警：$warnings\n" +
-                (if (archive.nodeTreeCaptureCount > 0) "节点树已采集 ${archive.nodeTreeCaptureCount} 份" else "节点树未采集") + "\n" +
-                archive.contentLabels.joinToString("、").ifBlank { "归档内容未识别" }
-        }.toTypedArray()
-        val checked = BooleanArray(archives.size) { index -> archives[index].runId in preselectedRunIds }
-        AlertDialog.Builder(this)
-            .setTitle("选择要导出的采集归档")
-            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
-                checked[index] = isChecked
-            }
-            .setNegativeButton("取消", null)
-            .setPositiveButton("下一步") { _, _ ->
-                val selected = archives.filterIndexed { index, _ -> checked[index] }
-                if (selected.isEmpty()) {
-                    Toast.makeText(this, "请至少选择一条采集归档", Toast.LENGTH_SHORT).show()
-                } else {
-                    confirmSessionSampleExport(selected)
-                }
-            }
-            .show()
-    }
-
-    /** Stopping the run is explicit and confirmed; sealing is observed before opening the picker. */
+    /** Stopping the run is explicit and confirmed; sealing is observed before comprehensive export confirmation. */
     private fun confirmStopCurrentRunAndExport(
         activeRunIds: Set<String>,
-        onSealed: (Set<String>) -> Unit = { showSessionSampleArchiveExportPicker(it) }
+        onSealed: (Set<String>) -> Unit
     ) {
         val runRequested = monitorRepository.isRunRequested()
         val message = buildString {
@@ -1917,7 +1842,7 @@ class MainActivity : Activity() {
             } else {
                 append("当前尚未发现活动采集标记；停止后会检查是否实际生成了本轮 ZIP。\n\n")
             }
-            append("只有检测到完整生成的 ZIP 后，才会进入导出选择。")
+            append("只有检测到完整生成的 ZIP 后，才会进入综合导出确认。")
         }
         AlertDialog.Builder(this)
             .setTitle(if (runRequested) "停止当前运行并封存采集" else "等待采集归档封存")
@@ -1956,7 +1881,7 @@ class MainActivity : Activity() {
             ?.toSet()
             .orEmpty(),
         requestedAtMillis: Long = System.currentTimeMillis(),
-        onSealed: (Set<String>) -> Unit = { showSessionSampleArchiveExportPicker(it) }
+        onSealed: (Set<String>) -> Unit
     ) {
         archiveSealWaitRunnable?.let { archiveSealHandler.removeCallbacks(it) }
         val startedAtMillis = System.currentTimeMillis()
@@ -1996,7 +1921,7 @@ class MainActivity : Activity() {
                 monitorRepository.addLog(
                     timestamp() + "  采集导出：本轮 ZIP 已完成封存；runIds=${sealedIds.joinToString(",")}"
                 )
-                Toast.makeText(this, "采集 ZIP 已封存，请选择要导出的归档", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "采集 ZIP 已封存，请确认综合导出", Toast.LENGTH_LONG).show()
                 onSealed(sealedIds)
                 return@Runnable
             }
@@ -2010,7 +1935,7 @@ class MainActivity : Activity() {
                             (targetRunIds.isEmpty() || archive.runId in targetRunIds)
                     }
                 if (newlySealed.isNotEmpty()) {
-                    Toast.makeText(this, "已发现封存归档，请选择导出", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "已发现封存归档，请确认综合导出", Toast.LENGTH_LONG).show()
                     onSealed(newlySealed.map { it.runId }.toSet())
                 } else {
                     monitorRepository.addLog(
@@ -2029,22 +1954,6 @@ class MainActivity : Activity() {
         }
         archiveSealWaitRunnable = poll
         archiveSealHandler.post(poll)
-    }
-
-    private fun launchLogExport() {
-        val snapshot = monitorRepository.snapshotDisplayLogsForExport()
-        beginSessionSampleExport(emptyList(), includeAllDiagnostics = true, displayLogs = snapshot)
-    }
-
-    /** Confirms a single-run or multi-run export before opening the Android document picker. */
-    private fun confirmSessionSampleExport(archives: List<SessionSampleArchive>) {
-        if (archives.isEmpty()) {
-            Toast.makeText(this, "请先选择已封存的采集任务", Toast.LENGTH_SHORT).show()
-            return
-        }
-        CollectionExportDialog.confirmSessionSampleExport(this, ::dp, archives) {
-            beginSessionSampleExport(archives)
-        }
     }
 
     private fun beginSessionSampleExport(

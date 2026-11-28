@@ -277,6 +277,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "aa89673d39d93a02b573d0edc6ad788a77c26990"
                 self.assertEqual("aa89673d39d93a02b573d0edc6ad788a77c26990", expected[path])
                 expected[path] = "ec2f239a14fdac7c5dc033b66c933290286d63b0"
+                # D01-F: precise single-entry retirement on top of R11-B.
+                self.assertEqual("ec2f239a14fdac7c5dc033b66c933290286d63b0", expected[path])
+                expected[path] = "3dcfc3c2158aea0d4115a60eff5f6e48e2ed6466"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -409,6 +412,14 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                     "app/src/test/java/com/freedom/application/monitor/AccessibilityTreePreviewUseCaseTest.kt": ("417e63bb7d8e5c608211a9e3e099f9dce7c995a1", "2a5e14313b881369cf894e2f5cbe3545402b0e92"),
                     "app/src/test/java/com/freedom/architecture/AccessibilityInspectorPipelineBoundaryTest.kt": ("8acfe58fc2d9d9f6f6d6e0958a794c8b4b0e8bbb", "36011d6f7db2726e0b056c0ad9a8e72c54dbe258"),
                     "app/src/test/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCaseTest.kt": ("9534769443d7ca8376b72829b2da0fe5d3b9a5eb", "906ff57e562b332da26a31e2c4c3a42363fe90e9"),
+                }.items():
+                    self.assertEqual(previous, expected[path])
+                    expected[path] = current
+            if field == "protected_test_files":
+                # D01-F: migrate only the superseded independent export UI contracts.
+                for path, (previous, current) in {
+                    "app/src/test/java/com/freedom/architecture/FloatingWindowLifecycleBoundaryTest.kt": ("0d3ac1e093e9a90f10290a2d11c463a94bcfe160", "8d4163a5a7394a238e917bbc787403fc47f6698a"),
+                    "app/src/test/java/com/freedom/architecture/FloatingActionEntryPointBoundaryTest.kt": ("27416bcc19dae641b198dd575cea612ad668d5d2", "5546d264f456e81737a5d43718866171626a3625"),
                 }.items():
                     self.assertEqual(previous, expected[path])
                     expected[path] = current
@@ -727,6 +738,18 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r10b_anomaly_node_evidence.py"
         self.assertEqual("2553cece41e3f6c65d9ccc36e20701d1d2ec5c48", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "c1ddb6fc807b820a262664c9be3723099e5b04f3"
+        # D01-F keeps historical exact inverse checks and adds the single live entry regression.
+        for path, (previous, current) in {
+            "tools/architecture/test_pp_d01c_combined_export_migration.py": ("311ad0b9c0537385fbe7c5b53087cf89c9942d30", "ced936c57ed9f9c19a787147cd2dafc4257bb049"),
+            "tools/architecture/test_pp_d01b_node_zip_retirement.py": ("f0ed49a254ff293e198ac44eb15ae19b64e3c8c3", "b1b3a2158beb780fdd140d97fc43c3bfbcc5a59d"),
+            "tools/architecture/test_pp_r08_activity_export_presentation_migration.py": ("4e9b6e41c6368cc2719b20600ff4a58389a57d17", "48e1e72f0f354ff28369745df37df4652a7bfa7b"),
+            "tools/architecture/test_pp_d01d4_node_export_reference_regression.py": ("d069e1b60408b2cb4789286d4b62be93bc091cc2", "acb11817e0b5f5970e1eafc3c7342a572a4b447a"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        path = "tools/architecture/test_pp_d01f_single_export_entry.py"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "a2f7262125273c3deaa42f363d026bda256852c7"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
