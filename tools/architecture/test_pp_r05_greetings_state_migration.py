@@ -32,7 +32,8 @@ def replace_once(s, old, new):
 
 def restore_r05a_adapter(adapter):
     adapter = restore_r05b_adapter(adapter)
-    nav = source("MomoSayHiNavigationFlowController.kt")
+    from tools.architecture.test_pp_l09b_entry_navigation import NAV, restore_l09b_source
+    nav = restore_l09b_source(NAV, source("MomoSayHiNavigationFlowController.kt"))
     search = source("MomoReceivedGreetingsEntrySearchController.kt")
     traversal = source("MomoSayHiTraversalState.kt")
     nav_pending = close_fields(region(nav, "    @Volatile var receivedGreetingsEntryTapPending:",
@@ -99,6 +100,9 @@ class PpR05GreetingsStateMigrationTest(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 current = source(name)
+                if name == "MomoSayHiNavigationFlowController.kt":
+                    from tools.architecture.test_pp_l09b_entry_navigation import NAV, restore_l09b_source
+                    current = restore_l09b_source(NAV, current)
                 if name == "MomoReceivedGreetingsEntrySearchController.kt":
                     from tools.architecture.test_pp_l09_entry_position_repair import SEARCH, restore_entry_position_source
                     current = restore_entry_position_source(SEARCH, current)

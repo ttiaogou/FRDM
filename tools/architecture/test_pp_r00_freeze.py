@@ -684,6 +684,16 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # L09-B: reviewed entry transaction changes only; preserve exact earlier pins.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("5440fe5cad77651ad69cd2c4165a08f4639b24d0", "570c7cbf49c880c5c603dc90d2bfa96ec08965af"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt": ("a879a36bc84e4a7533a2ada6987c88494d023d21", "9f8b980a6244c0066f9d0b7746fa89b50e48466a"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPagePort.kt": ("e7bbace419e928f0b850c4b8175cbd9acd901076", "a563ca21d434f897c7cdd9ac5ec5270f7338919e"),
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("44bf93021c4cfce698797d05376c8e47e9e4b341", "5082f3e5dbecb49cf46abd01759869c11c7c0ae0"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

@@ -1984,8 +1984,26 @@ class AiReplyObservationRuntime(
             return
         }
 
+        // Ordinary inbox is the verified source of this admitted greetings entry transaction.
+        // A fresh source or transient UNKNOWN on the same Activity cannot become an unrelated
+        // private checkpoint. UNKNOWN still cannot authorize writes; wait for a fresh route.
+        val awaitingEntrySource = activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
+            receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
+            !recoveryContext.pending && !awaitingNormalInboxAfterGreetingsReturn &&
+            !isSendConfirmationPending() && !isConversationDraftPending() &&
+            inspection.packageName == targetPackage() && chatPagePort.isReceivedGreetingsEntryNavigationPending()
+        if (awaitingEntrySource && inspection.pageKind == ChatPageKind.UNKNOWN &&
+            previous != null && previous.packageName == inspection.packageName &&
+            previous.activityClass == inspection.activityClass
+        ) {
+            scheduleReceivedGreetingsRecoveryRetry("入口源页面暂不可确认；仅重新读取，保留导航意图")
+            return
+        }
+        val verifiedEntrySource = awaitingEntrySource &&
+            observation.status == ObservationStatus.CONFIRMED_PAGE &&
+            inspection.pageKind == ChatPageKind.CHAT_LIST && matchedRouteId == messageListRecoveryRoute.routeId
         val shouldCreateRouteRecovery = sessionRunStarted && activeTaskId != null &&
-            !recoveryContext.pending && selfInitiatedTransition == null &&
+            !verifiedEntrySource && !recoveryContext.pending && selfInitiatedTransition == null &&
             !openingPrivateSessionDetail && !activePrivateChatDetail && !receivedGreetingsWorkflowTransition &&
             !verifiedGreetingsInboxReturn && !verifiedGreetingsReturnIntermediate &&
             previous != null && matchedRouteId != activeRouteId &&
@@ -4318,8 +4336,9 @@ class AiReplyObservationRuntime(
                 // proof that a newly visible ordinary inbox belongs to greetings.
                 (taskOwnership.privateToGreetingsHandoff != null && !recoveryContext.pending &&
                     !awaitingNormalInboxAfterGreetingsReturn &&
-                    pageObservationCoordinator.lastPageInspection?.pageKind == ChatPageKind.CHAT_LIST &&
-                    receivedGreetingsTaskFlow.traversalStatus() == ReceivedGreetingsTraversalStatus.NAVIGATING))
+                    (chatPagePort.isReceivedGreetingsEntryNavigationPending() ||
+                        (pageObservationCoordinator.lastPageInspection?.pageKind == ChatPageKind.CHAT_LIST &&
+                            receivedGreetingsTaskFlow.traversalStatus() == ReceivedGreetingsTraversalStatus.NAVIGATING))))
 
     fun requestPageRouteObservation() {
         if (isPrivateFollowUpActive()) {

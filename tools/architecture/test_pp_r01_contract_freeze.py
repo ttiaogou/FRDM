@@ -321,6 +321,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "c45f82562a6c34ab6aadd84759cd42f6538800fe"
                 self.assertEqual("c45f82562a6c34ab6aadd84759cd42f6538800fe", expected[path])
                 expected[path] = "ba59ee7ba8084abba32bf024dd2f024bf2d12da4"
+                self.assertEqual("ba59ee7ba8084abba32bf024dd2f024bf2d12da4", expected[path])
+                expected[path] = "cfd3ae63d61c6068d2104a0df93bdfba87a48e33"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -436,6 +438,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-E2 retains prior checks and tests structural-only recovery search.
                 self.assertEqual("7e8de26954ace0052989e53c2661fcbb343f5810", expected[path])
                 expected[path] = "26999857b0c9354839d198f07568399dcfbfbdd4"
+                self.assertEqual("26999857b0c9354839d198f07568399dcfbfbdd4", expected[path])
+                expected[path] = "72ebbb13b8d73846466dad0dc545b872944a740e"
                 # L09: retain live safety tests; migrate authorized initial direction assertions.
                 for path, (previous, current) in {
                     "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
@@ -526,6 +530,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r05_greetings_state_migration.py"
         self.assertEqual("88c59b0c367dd8fa211c038755c81dbf9e77b6bd", r05_greetings_evidence[path])
         r05_greetings_evidence[path] = "fbc05d78d20c0197d6da3af339ac2a63f06b7ef7"
+        self.assertEqual("fbc05d78d20c0197d6da3af339ac2a63f06b7ef7", r05_greetings_evidence[path])
+        r05_greetings_evidence[path] = "8a61eccef7788539cb0b0f6630020b3eba7e5928"
         issues.extend(evidence_violations(ROOT, r05_greetings_evidence))
         # M02 CI: reconstruct the exact previous owner before the original R05-C checks.
         r05_avatar_evidence = {
@@ -923,6 +929,17 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_m01e2_recovered_detail_search.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "ffc2d1583e8b8fe0dfcd86af8312ab46b500ef5c"
+        # L09-B exact inverses feed all predecessor checks, with live entry contract tests.
+        for path, (previous, current) in {
+            "tools/architecture/test_pp_l09_entry_position_repair.py": ("6f363b601051dd411e39433f9ecb835447199c7e", "2cb32c6c5b8708abd1448a9b72aef1fd3de5869b"),
+            "tools/architecture/test_pp_m01e2_recovered_detail_search.py": ("ffc2d1583e8b8fe0dfcd86af8312ab46b500ef5c", "6753fee531efde49654d8eb9b9c24808da921955"),
+            "tools/architecture/test_pp_r08_chat_page_contract_migration.py": ("45252af931dc11bcff7f934e36d111abb857dae1", "184b96832093269a64a7cb6ffb753439fab4f9ad"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        path = "tools/architecture/test_pp_l09b_entry_navigation.py"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "fa203f66637628bd38480602a17e926d8c6b25e8"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

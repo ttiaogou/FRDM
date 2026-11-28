@@ -7,6 +7,7 @@ package com.freedom.adapters.social.momo
  */
 internal enum class MomoSayHiNavigationPhase {
     IDLE,
+    LOCATING_ENTRY,
     WAITING_FOR_PROFILE_CARD,
     STABILIZING_PROFILE_CARD,
     WAITING_FOR_RECEIVED_LIST,
@@ -25,6 +26,7 @@ internal class MomoSayHiNavigationFlowController(
     private var stableTargetSignature: String = ""
     private var stableSampleCount: Int = 0
     private var lastStableSampleAtMs: Long = 0L
+    private var entryRequestId: String? = null
 
     @Volatile var receivedGreetingsEntryTapPending: Boolean = false
     /** Scoped to one read-only probe; it enables manual-list stability, never navigation. */
@@ -55,6 +57,68 @@ internal class MomoSayHiNavigationFlowController(
     init {
         require(requiredStableSamples >= 2)
         require(minimumStableSampleIntervalMs >= 0L)
+    }
+
+    /** The navigation intent survives transient evidence and individual tap failures. */
+    @Synchronized
+    fun beginEntrySearch(preserveDispatchedCooldown: Boolean = false) {
+        clearStableEvidence()
+        entryRequestId = null
+        receivedGreetingsEntryTapPending = false
+        receivedGreetingsEntryTapAtMs = 0L
+        if (!preserveDispatchedCooldown) lastReceivedGreetingsEntryTapAtMs = 0L
+        phase = MomoSayHiNavigationPhase.LOCATING_ENTRY
+    }
+
+    @Synchronized
+    fun isEntryNavigationPending(): Boolean =
+        phase == MomoSayHiNavigationPhase.LOCATING_ENTRY ||
+            phase == MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD
+
+    @Synchronized
+    fun observeStableEntryTarget(windowKey: String, signature: String, capturedAtMs: Long): Boolean =
+        phase == MomoSayHiNavigationPhase.LOCATING_ENTRY &&
+            recordStableSample(windowKey, signature, capturedAtMs)
+
+    @Synchronized
+    fun invalidateEntryStability() {
+        if (phase == MomoSayHiNavigationPhase.LOCATING_ENTRY) clearStableEvidence()
+    }
+
+    @Synchronized
+    fun reserveEntryTap(requestId: String): Boolean {
+        if (phase != MomoSayHiNavigationPhase.LOCATING_ENTRY || entryRequestId != null ||
+            requestId.isBlank() || stableSampleCount < requiredStableSamples) return false
+        beginEntryNavigation()
+        entryRequestId = requestId
+        receivedGreetingsEntryTapPending = true
+        receivedGreetingsEntryTapAtMs = 0L
+        return true
+    }
+
+    @Synchronized
+    fun isEntryRequestCurrent(requestId: String): Boolean = entryRequestId == requestId
+
+    @Synchronized
+    fun recordEntryDispatch(requestId: String, nowMs: Long): Boolean {
+        if (!isEntryRequestCurrent(requestId) || nowMs <= 0L) return false
+        receivedGreetingsEntryTapAtMs = nowMs
+        lastReceivedGreetingsEntryTapAtMs = nowMs
+        return true
+    }
+
+    @Synchronized
+    fun finishEntryTap(requestId: String, awaitPageEvidence: Boolean, nowMs: Long): Boolean {
+        if (!isEntryRequestCurrent(requestId)) return false
+        entryRequestId = null
+        if (awaitPageEvidence) {
+            if (receivedGreetingsEntryTapAtMs <= 0L) receivedGreetingsEntryTapAtMs = nowMs
+            // A terminal result starts a full page-verification interval, not a blind retry.
+            receivedGreetingsEntryTapAtMs = nowMs
+        } else {
+            beginEntrySearch()
+        }
+        return true
     }
 
     @Synchronized
@@ -156,6 +220,7 @@ internal class MomoSayHiNavigationFlowController(
     @Synchronized
     fun reset() {
         clearStableEvidence()
+        entryRequestId = null
         phase = MomoSayHiNavigationPhase.IDLE
     }
 

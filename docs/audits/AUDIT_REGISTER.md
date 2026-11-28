@@ -96,3 +96,5 @@ R10-003 取证复核：上传的 22:24:31 综合 ZIP 包含 incidents/page_nodes
 R11-001/002 CI 修复：PP 17358ab84e595eb89467e69d6d1b5757ab326bf3（包含 D01-F）CI 46156120864 架构、Freedom APK、OCR APK success；单测和 CodeQL 失败。测试 fixture 对普通 ChatListCandidateSnapshot 调用不存在的 copy()，改为现有构造器参数，所有原断言保留；core 287 项中 1 项失败，启动样本预期 INFO 实际 WARN，改为固定启动前缀与独立路径字符校验，保留真实异常后缀负向断言并补充单独测试。未改变业务边界、日志取证预算或 D01-F UI。精确 pin/逆向，新 CI 待验；未穷尽启动旧正则在 CI 中未匹配的内部原因。
 
 R11-002 第二次 CI 修复：1ece9c3cc23f5537260202655f751528cf340c93，CI 46157001787 core 288 项中 2 项失败（同一启动记录 INFO/WARN、直接 isRoutineLegacyObservation 断言），架构与两 APK job success，CodeQL 复核时未结束；旧 app fixture copy 编译错误未再出现。固定成功句和受限目录匹配从通用整行关键词筛选后移至筛选前，非法目录/后缀仍返回 false 走原分级。路径内关键词按元数据处理，实际异常后缀保护新增测试，旧断言不删。仅独立 Kotlin 启动匹配片段验证，不冒充完整 core/Gradle 测试；新 CI 待验。精确逆向恢复前一 blob 与历史 pin。
+
+L09-B 补证（VERIFY_PENDING）：PP d40505ec658f1fd1f63ee18a181f61828b252c06 上述 03:33:36–38 入口点击拒绝及导航状态退役造成错误任务接管，关联现有入口、租约、手势及业务恢复职责。复用原导航 owner 增加入口定位/尝试事务和派发前复核，保护真实写入门禁及原双向边界搜索；新增基于故障时序的联合组件测试，非实际 Android 设备回放。新 CI 和真机待验，未唯一定位 Android 底层拒绝原因。

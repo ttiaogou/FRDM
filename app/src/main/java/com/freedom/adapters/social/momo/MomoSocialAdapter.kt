@@ -1197,14 +1197,20 @@ internal class MomoSocialAdapter(
         // The run-local inbox position memory survives this task handoff; only the
         // previous navigation sweep is retired. The next live inbox read revalidates it.
         resetReceivedGreetingsEntrySearch()
+        sayHiNavigationFlowController.beginEntrySearch()
         sayHiTraversalState.prepareForListReentry()
     }
+
+    override fun isReceivedGreetingsEntryNavigationPending(): Boolean =
+        sayHiNavigationFlowController.isEntryNavigationPending()
 
     override fun performReceivedGreetingsIdleStep(): Boolean {
         // Do not inspect/tap a candidate while the bounded discovery swipe is still running.
         // The next fresh page snapshot owns the next decision; this also prevents a recycled
         // row or transiently visible label from racing the gesture callback.
-        if (receivedGreetingsEntrySearchGestureInFlight || hasSayHiVerifiedReturnReceipts()) return true
+        if (receivedGreetingsEntrySearchGestureInFlight || hasSayHiVerifiedReturnReceipts() ||
+            (sayHiNavigationFlowController.receivedGreetingsEntryTapPending && sayHiNonSearchGestureInFlight)
+        ) return true
 
         val currentActivity = activityClass()
         when (sayHiReadOnlyStage) {
@@ -1530,14 +1536,24 @@ internal class MomoSocialAdapter(
                 }
                 return true
             }
-            sayHiNavigationFlowController.receivedGreetingsEntryTapPending = false
+            // A timeout is not proof of non-delivery. Only a freshly confirmed source inbox
+            // may retire this attempt; a late card or unknown page must not trigger another tap.
+            val sourceConfirmed = rootAccess.withActiveTargetRoot { root, window ->
+                window.packageName == targetPackage && window.windowId >= 0 &&
+                    accessibilityGateway.isWindowCurrent(window) &&
+                    chatComponents.pageInspector.inspectRoot(
+                        AccessibilityNodeInfo.obtain(root), targetPackage, window.activityClass
+                    ).pageType == MomoChatPageType.CHAT_LIST &&
+                    accessibilityGateway.isWindowCurrent(window)
+            } == true
+            if (!sourceConfirmed) {
+                logReceivedGreetingsEntrySkip("ENTRY_RESULT_UNKNOWN_WAIT_FOR_SOURCE_OR_CARD")
+                return false
+            }
             sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass = ""
-            sayHiNavigationFlowController.reset()
+            sayHiNavigationFlowController.beginEntrySearch(preserveDispatchedCooldown = true)
             logReceivedGreetingsEntrySkip("PAGE_SWITCH_NOT_CONFIRMED_WITHIN_TIMEOUT")
-            onLog(
-                "收到的招呼入口点击后未能在限定时间内验证资料卡页面切换；" +
-                    "本轮不自动重复点击；elapsed=${elapsedMs}ms"
-            )
+            onLog("收到的招呼入口[RETRY_SOURCE_CONFIRMED]：限定时间后仍为已确认普通消息列表；重新稳定及定位入口；elapsed=${elapsedMs}ms")
             return false
         }
         if (currentActivity == MomoSayHiPageContract.CARD_ACTIVITY) {
@@ -1638,6 +1654,19 @@ internal class MomoSocialAdapter(
         // generic page classifier a prerequisite: a fresh, unique label plus its clickable
         // item_layout is stronger evidence for this entry than a transient CHAT_LIST result.
 
+        // Keep read-only observation alive, but never reserve a write while the shared
+        // route/lease gate is closed. A fresh classified inbox can reopen it independently.
+        if (!isAiReplyUiOperationOwned()) {
+            sayHiNavigationFlowController.invalidateEntryStability()
+            logReceivedGreetingsEntrySkip("ENTRY_WRITE_AUTHORIZATION_NOT_READY")
+            return false
+        }
+        // The same admitted navigation may retry after a card/list transition returned to
+        // the verified source. Do not treat a new unknown Activity as the source.
+        if (!sayHiNavigationFlowController.isEntryNavigationPending()) {
+            if (currentMainPageType != MomoChatPageType.CHAT_LIST) return false
+            sayHiNavigationFlowController.beginEntrySearch()
+        }
         val now = System.currentTimeMillis()
         if (now - sayHiNavigationFlowController.lastReceivedGreetingsEntryTapAtMs < RECEIVED_GREETINGS_ENTRY_RETRY_COOLDOWN_MS) {
             logReceivedGreetingsEntrySkip("ENTRY_RETRY_COOLDOWN_ACTIVE")
@@ -1647,6 +1676,7 @@ internal class MomoSocialAdapter(
         val firstInspection = inspectReceivedGreetingsTapTarget()
         if (firstInspection !is ReceivedGreetingsTapInspection.Ready) {
             val reason = (firstInspection as ReceivedGreetingsTapInspection.Rejected).reason
+            sayHiNavigationFlowController.invalidateEntryStability()
             logReceivedGreetingsEntrySkip(reason)
             return if (reason.contains("ENTRY_LABEL_COUNT=0")) {
                 performReceivedGreetingsEntrySearchStep()
@@ -1658,6 +1688,19 @@ internal class MomoSocialAdapter(
             }
         }
         resetReceivedGreetingsEntrySearch()
+        val entrySignature = listOf(
+            firstInspection.target.labelPath, firstInspection.target.clickableAncestorPath,
+            firstInspection.target.tapBounds, firstInspection.target.clickableAncestorBounds
+        ).joinToString("|")
+        val entryWindow = firstInspection.tree.window
+        if (!sayHiNavigationFlowController.observeStableEntryTarget(
+                "${entryWindow.packageName}|${entryWindow.activityClass}|${entryWindow.windowId}|${entryWindow.generation}",
+                entrySignature, firstInspection.tree.capturedAtEpochMs
+            )
+        ) {
+            logReceivedGreetingsEntrySkip("ENTRY_TARGET_STABILITY_WAIT")
+            return false
+        }
 
         // This second tree is acquired immediately before dispatch. It must still identify the
         // same window and exactly the same label/clickable-parent geometry; otherwise the list
@@ -1668,6 +1711,7 @@ internal class MomoSocialAdapter(
         )
         if (latestInspection !is ReceivedGreetingsTapInspection.Ready) {
             val reason = (latestInspection as ReceivedGreetingsTapInspection.Rejected).reason
+            sayHiNavigationFlowController.invalidateEntryStability()
             logReceivedGreetingsEntrySkip(reason)
             return true
         }
@@ -1678,6 +1722,7 @@ internal class MomoSocialAdapter(
                 latest = latestInspection.target
             )
         ) {
+            sayHiNavigationFlowController.invalidateEntryStability()
             logReceivedGreetingsEntrySkip("TARGET_POSITION_CHANGED_BETWEEN_FRESH_SNAPSHOTS")
             onLog(
                 "收到的招呼入口：点击前两次独立快照的标签/可点击父控件位置不一致；" +
@@ -1719,15 +1764,16 @@ internal class MomoSocialAdapter(
             logReceivedGreetingsEntrySkip("WINDOW_OR_DISPLAY_CONTEXT_CHANGED_AT_GESTURE_BIND")
             return true
         }
+        val entryReadiness = runCatching(inspectReceivedGreetingsReadiness).getOrNull()
+        if (entryReadiness?.isReadyForWindow(tree.window, RunMode.AI_REPLY) != true ||
+            !isAiReplyUiOperationOwned() || !isBoundAiReplyUiOperationOwned(executionContext.taskLease)
+        ) {
+            sayHiNavigationFlowController.invalidateEntryStability()
+            logReceivedGreetingsEntrySkip("ENTRY_WRITE_AUTHORIZATION_NOT_READY")
+            return false
+        }
         resetSayHiListSnapshotState()
         resetReceivedGreetingsEntrySearch()
-        sayHiNavigationFlowController.beginEntryNavigation()
-        sayHiNavigationFlowController.receivedGreetingsEntryTapPending = true
-        sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass = ""
-        sayHiNonSearchGestureInFlight = true
-        sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs = tapSubmittedAt
-        sayHiNavigationFlowController.lastReceivedGreetingsEntryTapAtMs = tapSubmittedAt
-        sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnostic = ""
         val tapRequest = GestureIntentRequest(
             id = "momo-sayhi-entry-${tapSubmittedAt}-${System.nanoTime()}",
             intent = GestureIntent.Tap(
@@ -1740,41 +1786,62 @@ internal class MomoSocialAdapter(
             description = "陌陌收到的招呼入口安全点击",
             executionContext = executionContext
         )
+        if (!sayHiNavigationFlowController.reserveEntryTap(tapRequest.id)) return false
+        sayHiNavigationFlowController.lastReceivedGreetingsNavigationWaitActivityClass = ""
+        sayHiNavigationFlowController.lastReceivedGreetingsEntryDiagnostic = ""
+        sayHiNonSearchGestureInFlight = true
         val callbackGeneration = sayHiRunGenerationGuard.capture()
-        val submission = gesturePolicy.execute(tapRequest, GestureExecutionListener { result ->
-            if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
-            sayHiNonSearchGestureInFlight = false
-            val completed = result.status == GestureExecutionStatus.COMPLETED
-            onLog(
-                if (completed) {
-                    "收到的招呼入口：统一手势策略已完成标签安全区域点击；" +
-                        "标签路径=${tapTarget.labelPath.joinToString("/")}；" +
-                        "点击祖先=${tapTarget.clickableAncestorPath.joinToString("/")}；等待新页面身份验证"
-                } else {
-                    sayHiNavigationFlowController.receivedGreetingsEntryTapPending = false
-                    sayHiNavigationFlowController.reset()
-                    "收到的招呼入口：协调器手势未完成；status=${result.status}；reason=${result.reason}；不尝试其他坐标"
+        fun attemptCurrent(commandId: String): Boolean =
+            sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
+                sayHiNavigationFlowController.isEntryRequestCurrent(commandId)
+        val submission = runCatching {
+            gesturePolicy.execute(tapRequest, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean {
+                    if (!attemptCurrent(commandId) || !isAiReplyUiOperationOwned() ||
+                        !isBoundAiReplyUiOperationOwned(executionContext.taskLease)
+                    ) {
+                        logReceivedGreetingsEntrySkip("ENTRY_FINAL_WRITE_AUTHORIZATION_REJECTED")
+                        return false
+                    }
+                    val current = inspectReceivedGreetingsTapTarget(tree.window, tree.windowId)
+                    val verified = current is ReceivedGreetingsTapInspection.Ready &&
+                        MomoReceivedGreetingsEntryTapPolicy.hasStableTargetPosition(
+                            tree, tapTarget, current.tree, current.target
+                        ) && accessibilityGateway.isWindowCurrent(tree.window)
+                    if (!verified) logReceivedGreetingsEntrySkip("ENTRY_FINAL_TARGET_CHANGED")
+                    return verified
                 }
-            )
-        })
+
+                override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
+                    if (!attemptCurrent(commandId)) return
+                    if (sayHiNavigationFlowController.recordEntryDispatch(commandId, System.currentTimeMillis())) {
+                        onLog("收到的招呼入口[PLATFORM_DISPATCH_ATTEMPT]：commandId=$commandId；uptime=$dispatchedAtUptimeMs")
+                    }
+                }
+
+                override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
+                    if (!attemptCurrent(result.commandId)) return
+                    val platformAttempted = sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs > 0L
+                    val awaitEvidence = result.status == GestureExecutionStatus.COMPLETED ||
+                        (platformAttempted && result.status != GestureExecutionStatus.REJECTED &&
+                            result.status != GestureExecutionStatus.DEFERRED)
+                    if (!sayHiNavigationFlowController.finishEntryTap(
+                            result.commandId, awaitEvidence, System.currentTimeMillis()
+                        )
+                    ) return
+                    sayHiNonSearchGestureInFlight = false
+                    onLog("收到的招呼入口[TERMINAL]：status=${result.status}；reason=${result.reason}；" +
+                        "platformAttempted=$platformAttempted；awaitPageEvidence=$awaitEvidence；" +
+                        "next=${if (awaitEvidence) "VERIFY_PAGE" else "REACQUIRE_ENTRY"}")
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
         if (submission == GestureSubmission.ACCEPTED) {
-            onLog(
-                "收到的招呼入口：主聊天列表已唯一识别入口；已在 item_layout 安全区域提交一次点击；" +
-                    "不再只点击文字节点，未触碰资料卡拒绝/通过操作"
-            )
-        } else if (submission == GestureSubmission.DEFERRED_NOT_READY) {
-            // No tap was dispatched. Restore the entry phase so the next idle inspection can
-            // reacquire the same list entry after the overlay/startup guard clears.
+            onLog("收到的招呼入口：已预留安全点击；实际派发前仍须复核最新入口位置和写入授权")
+        } else if (attemptCurrent(tapRequest.id)) {
+            sayHiNavigationFlowController.finishEntryTap(tapRequest.id, false, System.currentTimeMillis())
             sayHiNonSearchGestureInFlight = false
-            sayHiNavigationFlowController.receivedGreetingsEntryTapPending = false
-            sayHiNavigationFlowController.reset()
-            onLog("收到的招呼入口[DEFERRED_NOT_READY]：页面暂不可操作，未派发点击、未消耗入口重试；保留导航意图并等待新快照")
-        } else {
-            sayHiNonSearchGestureInFlight = false
-            sayHiNavigationFlowController.receivedGreetingsEntryTapPending = false
-            sayHiNavigationFlowController.reset()
-            logReceivedGreetingsEntrySkip("GESTURE_SUBMISSION_REJECTED")
-            onLog("收到的招呼入口：统一手势协调器未接受精确入口点击；保持待机，不执行坐标兜底")
+            logReceivedGreetingsEntrySkip("ENTRY_SUBMISSION_NOT_ACCEPTED:$submission")
         }
         return true
     }
@@ -1989,6 +2056,13 @@ internal class MomoSocialAdapter(
         // ordinary-inbox observation. A task handoff resets only search progress, not the hint.
         // Never infer an action from the handoff's previous snapshot or saved tap coordinates.
         val observedEntryPosition = receivedGreetingsEntryPositionMemory.position
+        if (receivedGreetingsEntryPositionMemory.reason == MomoReceivedGreetingsPositionReason.AMBIGUOUS_ENTRY ||
+            receivedGreetingsEntryPositionMemory.reason == MomoReceivedGreetingsPositionReason.INCOMPLETE_VIEWPORT
+        ) {
+            receivedGreetingsEntrySearchController.invalidateObservation()
+            logReceivedGreetingsEntrySkip("ENTRY_SEARCH_EVIDENCE_INCOMPLETE")
+            return false
+        }
         val entryPosition = receivedGreetingsEntryPositionMemory.searchPosition()
         if (entryPosition == MomoReceivedGreetingsEntryPosition.VISIBLE ||
             !receivedGreetingsEntrySearchController.isActive() || receivedGreetingsEntrySearchController.receivedGreetingsEntrySearchWindowIdentity != windowIdentity
@@ -2188,8 +2262,16 @@ internal class MomoSocialAdapter(
             screenHeight = metrics.heightPixels
         )
         if (decision is MomoReceivedGreetingsEntryTapDecision.Rejected) {
+            // The evidence inspector filters invisible nodes. A temporarily hidden label
+            // inside the screen is not affirmative proof of absence from this viewport.
+            val hiddenInViewport = decision.reason == "ENTRY_LABEL_COUNT=0" && tree.nodes.any { node ->
+                !node.visible && !node.bounds.isEmpty && node.bounds.left < metrics.widthPixels &&
+                    node.bounds.right > 0 && node.bounds.top < metrics.heightPixels && node.bounds.bottom > 0 &&
+                    listOfNotNull(node.text, node.contentDescription).any { it.contains("收到的招呼") }
+            }
             return ReceivedGreetingsTapInspection.Rejected(
-                "PRE_TAP_TARGET_REJECTED:${decision.reason};入口候选=${evidence.receivedGreetingsEntryTargets.size}"
+                if (hiddenInViewport) "ENTRY_LABEL_PRESENT_BUT_NOT_VISIBLE"
+                else "PRE_TAP_TARGET_REJECTED:${decision.reason};入口候选=${evidence.receivedGreetingsEntryTargets.size}"
             )
         }
         return ReceivedGreetingsTapInspection.Ready(
@@ -4212,6 +4294,7 @@ internal class MomoSocialAdapter(
             return ReceivedGreetingsTraversalStatus.NAVIGATING
         }
         if (receivedGreetingsEntrySearchController.isComplete()) return ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
+        if (sayHiNavigationFlowController.isEntryNavigationPending()) return ReceivedGreetingsTraversalStatus.NAVIGATING
         if (sayHiReadOnlyStage == SayHiReadOnlyStage.WAITING_DETAIL &&
             sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.REJECTED
         ) {

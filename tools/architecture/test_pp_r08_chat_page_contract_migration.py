@@ -16,6 +16,8 @@ MODEL_TYPES = ["ChatPageKind","ChatNodeTextSource","ChatUnreadStatus","ChatFireS
 METHOD_COUNT = 42
 
 def restore_source(port, snapshot):
+    from tools.architecture.test_pp_l09b_entry_navigation import restore_l09b_source
+    port = restore_l09b_source(PORT, port)
     if not port.startswith(PORT_HEADER) or not snapshot.startswith(MODEL_HEADER):
         raise AssertionError("R08-G package or import boundary changed")
     if git_blob(port.encode("utf-8")) != PORT_BLOB:
@@ -34,7 +36,8 @@ class PpR08ChatPageContractMigrationTest(unittest.TestCase):
 
     def test_exact_contract_and_single_model_declarations(self):
         restore_source(self.port, self.snapshot)
-        self.assertEqual(METHOD_COUNT, len(re.findall(r"^    fun ", self.port, re.M)))
+        self.assertEqual(METHOD_COUNT + 1, len(re.findall(r"^    fun ", self.port, re.M)))
+        self.assertIn("fun isReceivedGreetingsEntryNavigationPending(): Boolean = false", self.port)
         self.assertEqual(1, self.port.count("interface ChatPagePort {"))
         for name in MODEL_TYPES:
             pattern = r"(?m)^(?:data |enum )?class " + name + r"\b"

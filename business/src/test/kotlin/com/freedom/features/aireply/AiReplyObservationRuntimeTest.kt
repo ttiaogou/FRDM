@@ -1293,6 +1293,32 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun l09bEntryRetryRetainsAdmittedSourceAcrossUnknownAndFailedTap() {
+        val fixture = preScrollPageRecoveryFixture()
+        cancelFixtureStartupObservation(fixture)
+        val port = fixture.port
+        port.receivedGreetingsWorkflowEnabled = true
+        port.provideMessageTabPositionEvidence = true
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.UNKNOWN
+        port.receivedGreetingsIdleStepAccepted = false
+        port.entryNavigationPending = true
+        invokeSafeSessionBoundaryHandoff(fixture)
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        val owner = pageObservationOwner(fixture.runtime)
+        owner.lastPageInspection = fixture.listPage.copy(pageKind = ChatPageKind.UNKNOWN)
+        repeat(3) {
+            assertTrue(fixture.runtime.isVerifiedGreetingsNavigationPending())
+            assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+            assertEquals(0, port.receivedGreetingsPriorityReturns)
+            assertEquals(0, fixture.dispatchedGestures())
+        }
+        // Only the entry phase protects this shared source; a different route must not
+        // borrow the earlier admission after entry navigation is retired.
+        port.entryNavigationPending = false
+        assertFalse(fixture.runtime.isVerifiedGreetingsNavigationPending())
+    }
+
+    @Test
     fun p1RelocationTimerIsIntentOnlyAndReusesExistingScrollAfterFreshProof() {
         val fixture = preScrollPageRecoveryFixture()
         // The startup observation and the relocation timer both use 500ms. Isolate
@@ -11151,6 +11177,8 @@ class AiReplyObservationRuntimeTest {
             receivedGreetingsPageObservations++
             return receivedGreetingsPageObservationResult
         }
+        var entryNavigationPending = false
+        override fun isReceivedGreetingsEntryNavigationPending(): Boolean = entryNavigationPending
         override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus =
             receivedGreetingsTraversalStatusValue
         override fun isReceivedGreetingsWaitingForSafeTargetEvidence(): Boolean =

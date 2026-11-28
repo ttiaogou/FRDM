@@ -106,6 +106,8 @@ interface ChatPagePort {
 
     /** Resets adapter-owned entry-search state before a new received-greetings navigation task. */
     fun beginReceivedGreetingsNavigationTask() = Unit
+    /** Read-only evidence of an admitted entry navigation, not a page or write permit. */
+    fun isReceivedGreetingsEntryNavigationPending(): Boolean = false
 
     /** Performs one bounded, page-verified received-greetings entry/inspection step. */
     fun performReceivedGreetingsIdleStep(): Boolean = false
