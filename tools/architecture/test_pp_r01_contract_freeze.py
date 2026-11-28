@@ -302,6 +302,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-D2-A: exact ownership/payload admission changes only.
                 self.assertEqual("18001bb0aac4d57c1be2df57a001960aeff3e7b7", expected[path])
                 expected[path] = "7df8058d27f92a1d24cf3cb98267f1e0dc5bd50c"
+                # M01-D2-B: exact sequence contract change without altering physical send proof.
+                self.assertEqual("7df8058d27f92a1d24cf3cb98267f1e0dc5bd50c", expected[path])
+                expected[path] = "6bd3738ced95cdbb1452e178cd0b1c1273a4a3f8"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -834,6 +837,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = current
+        # M01-D2-B: pin the sequence regression tests and retain previous evidence inventory.
+        path = "business/src/test/kotlin/com/freedom/features/aireply/ai/EffectiveChatMessageSequenceTest.kt"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "78b7d3334caf7d40ea7eec3bc4e4112d5fe68b10"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

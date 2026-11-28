@@ -61,14 +61,17 @@ class EffectiveChatMessageSequenceTest {
         assertEquals(payloads[1], VisibleDraftContext.replyTarget(value))
     }
 
-    @Test fun tailProofRequiresExactCompleteGeometryAndEveryRawSuffixSlot() {
+    @Test fun tailProofRequiresRealMessageGeometryAndCompleteObservationNotAuxiliaryGeometry() {
         assertNull(resolve(observedRows.map { if (it.rowIndex == 6) unknown(6) else it }))
         assertNull(resolve(observedRows.filterNot { it.rowIndex == 5 }))
         assertNull(resolve(observedRows + card(6)))
-        assertNull(resolve(observedRows.map { if (it.rowIndex == 6) card(6).copy(rowBounds =
+        // Auxiliary UI geometry is not part of message order or tail proof.
+        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 6) card(6).copy(rowBounds =
             ScreenRect(0, 600, 720, 1500)) else it }))
-        assertNull(resolve(observedRows.map { if (it.rowIndex == 5) notice(5).copy(rowBounds =
+        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 5) notice(5).copy(rowBounds =
             ScreenRect(0, 450, 720, 600)) else it }))
+        assertNull(resolve(observedRows.map { if (it.rowIndex == 4) chat(4).copy(rowBounds =
+            ScreenRect(0, 400, 720, 1500)) else it }, mapOf(4 to ScreenRect(0, 400, 720, 1500))))
         assertNull(resolve(observedRows, emptyMap()))
         assertNull(resolve(observedRows, reliable = false))
         assertNull(resolve(observedRows, last = 7))
@@ -79,7 +82,8 @@ class EffectiveChatMessageSequenceTest {
         for (replacement in listOf(unknown(2), chat(2), time(2).copy(reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE))) {
             val value = batch(observedRows.map { if (it.rowIndex == 2) replacement else it })
             assertFalse(value.areConsecutiveEffectiveMessages(text(3), text(1)))
-            assertTrue(value.effectiveRows.any { it.rowIndex == 2 })
+            assertEquals(replacement.kind == ChatMessageRowKind.CHAT_MESSAGE,
+                value.effectiveRows.any { it.rowIndex == 2 })
         }
         assertFalse(batch(observedRows.filterNot { it.rowIndex == 2 }).areConsecutiveEffectiveMessages(text(3), text(1)))
         val gap = batch(observedRows.map { if (it.rowIndex == 3) unknown(3) else it })
@@ -126,6 +130,54 @@ class EffectiveChatMessageSequenceTest {
         val duplicate = batch(messages = listOf(text(1), text(3), latest, latest.copy(id = "duplicate")))
         assertFalse(duplicate.hasConfirmedChatRow(latest))
         assertNull(VisibleDraftContext.replyTarget(duplicate))
+    }
+
+    @Test fun genericAuxiliaryRowsDoNotParticipateInMessageSequenceOrDraftAdmission() {
+        val auxiliary = (0..8).map { index ->
+            row(index, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+                .copy(rowBounds = ScreenRect(0, 0, 720, 1500))
+        }
+        val rows = auxiliary.map { if (it.rowIndex == 1 || it.rowIndex == 4) chat(it.rowIndex) else it }
+        val messages = listOf(text(1), text(4))
+        val tail = resolve(rows, last = 8)
+        val value = batch(rows, messages).copy(completeEffectiveTailRowBounds = tail)
+        assertEquals(listOf(1, 4), value.effectiveRows.map { it.rowIndex })
+        assertEquals(listOf(4, 1), value.effectiveMessagesBottomToTop.map { it.observationRowIndex })
+        assertTrue(value.areConsecutiveEffectiveMessages(messages[1], messages[0]))
+        assertTrue(value.hasCompleteEffectiveMessageSequence())
+        assertTrue(value.isLatestEffectiveMessage(messages[1]))
+        assertEquals(bounds(4), tail)
+        assertEquals(messages[1], VisibleDraftContext.replyTarget(value))
+        assertEquals(2, VisibleDraftContext.build(value)!!.messages.size)
+        assertNull(value.completeTailRowBounds)
+        // Auxiliary content cannot be promoted into the genuine sequence.
+        val fake = text(8)
+        val injected = value.copy(messages = messages + fake)
+        assertFalse(injected.hasConfirmedChatRow(fake))
+        assertEquals(messages[1], VisibleDraftContext.replyTarget(injected))
+        assertNull(AiSafeConversationText.visible(injected, fake))
+    }
+
+    @Test fun observationFailureIsNotAnAuxiliaryRowAndUnreadRealMessageIsNotSkipped() {
+        val generic = row(6, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+        val rows = observedRows.dropLast(1) + generic
+        val value = batch(rows, listOf(text(1), text(3), text(4)))
+        assertEquals(text(4), VisibleDraftContext.replyTarget(value))
+        for (reason in listOf(ChatMessageRowReason.ROW_UNAVAILABLE, ChatMessageRowReason.ROW_NOT_VISIBLE,
+            ChatMessageRowReason.INCOMPLETE_STRUCTURE, ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)) {
+            val unresolved = generic.copy(kind = ChatMessageRowKind.UNKNOWN, reason = reason)
+            val failed = value.copy(rowClassifications = rows.dropLast(1) + unresolved)
+            assertEquals(value.effectiveRows, failed.effectiveRows)
+            assertFalse(failed.isLatestEffectiveMessage(text(4)))
+            assertFalse(failed.hasCompleteEffectiveMessageSequence())
+            assertNull(VisibleDraftContext.replyTarget(failed))
+        }
+        val unread = value.copy(rowClassifications = rows.dropLast(1) + chat(6))
+        assertFalse(unread.isLatestEffectiveMessage(text(4)))
+        assertNull(VisibleDraftContext.replyTarget(unread))
+        val outgoing = value.copy(messages = listOf(text(1), text(3),
+            text(4).copy(direction = ChatMessageDirection.OUTGOING)))
+        assertEquals("LATEST_MESSAGE_OUTGOING", VisibleDraftContext.assess(outgoing).reason)
     }
 
     @Test fun rawIndicesAndOcrEvidenceAreNotRenumberedOrUpgraded() {

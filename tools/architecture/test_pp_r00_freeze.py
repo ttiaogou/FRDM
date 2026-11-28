@@ -627,6 +627,11 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M01-D2-B: exact independent real-message sequence, separate observation coverage.
+        path = "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("91af953813f8cb79f15ba380ddb5cfd48e5b4f3a", reviewed_s1[path])
+        reviewed_s1[path] = "2cb5a35fa4d79a38ed687e4b2b40e28b80ff046a"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
