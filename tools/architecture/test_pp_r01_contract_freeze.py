@@ -290,6 +290,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-B: preserve all original source pins and add exact sequence migration.
                 self.assertEqual("da007be71e0690977d4cafb45309856bc6ede80a", expected[path])
                 expected[path] = "4aaddc3a795d9dcbe08c777e13ada929d68b5719"
+                # M01-C: exact new source pins with every historical assertion retained.
+                self.assertEqual("4aaddc3a795d9dcbe08c777e13ada929d68b5719", expected[path])
+                expected[path] = "77885690640607670baa6c2c26e3f1dbd45c8f5a"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -659,6 +662,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r09b_legacy_cleanup.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "4822d269aa6e799b72111f6ac386858e853c5ae5"
+        # M01-C: original R09-B inverse still reconstructs the exact prior runtime.
+        self.assertEqual("4822d269aa6e799b72111f6ac386858e853c5ae5", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "99e0fd5d1484a35ef5e3fe86283c1e6da1562f6d"
         path = "tools/architecture/test_pp_r09b_legacy_inventory.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "3e5c5d0e7f913113749e72133e101cb28091ccea"

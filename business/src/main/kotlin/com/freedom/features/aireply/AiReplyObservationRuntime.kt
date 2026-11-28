@@ -5798,6 +5798,7 @@ class AiReplyObservationRuntime(
             }.getOrDefault(false)
             onLog("OBSERVED_PRIVATE_BUSINESS_STATUS reason=${draftAdmission.reason};" +
                 "replyEligible=${draftAdmission.accepted};retryable=${draftAdmission.retryable};" +
+                "detail=${draftAdmission.detail};nextAction=${draftAdmission.recoveryAction};" +
                 "identityVerified=true;journalAdmitted=$journalAdmitted")
             if (!journalAdmitted) {
                 schedulePrivatePreSendReadRetry("OBSERVED_PRIVATE_JOURNAL_WAIT")
@@ -5821,7 +5822,8 @@ class AiReplyObservationRuntime(
                 messageReadCoordinator.draftReadRetries++
                 val visit = messageReadCoordinator.draftVisitToken
                 val run = sessionActionGeneration
-                onLog("AI 消息复读：${draftAdmission.reason}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面")
+                onLog("AI 消息复读：${draftAdmission.reason}；detail=${draftAdmission.detail}；" +
+                    "nextAction=${draftAdmission.recoveryAction}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面")
                 messageReadCoordinator.draftRetryTask = scheduler.schedule(700L * messageReadCoordinator.draftReadRetries) {
                     messageReadCoordinator.draftRetryTask = null
                     if (visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration || !isAiReplyActive()) return@schedule
@@ -5834,12 +5836,15 @@ class AiReplyObservationRuntime(
                 }
                 return
             }
-            onLog("AI 消息复读停止：${draftAdmission.reason}；已达两次快速重试上限，不猜测内容")
+            onLog("AI 消息复读停止：${draftAdmission.reason}；detail=${draftAdmission.detail}；" +
+                "nextAction=${draftAdmission.recoveryAction}；已达两次快速重试上限，不猜测内容")
             onLog("AI 会话返回门禁[OCR_READ_NOT_CONFIRMED]：消息证据仍不完整；保留当前聊天页")
             if (privateDetail && !receivedGreetingsTaskActive) {
                 schedulePrivatePreSendReadRetry("OCR_READ_NOT_CONFIRMED")
-            } else if (greetingDetail && stableVisual) {
-                scheduleReceivedGreetingsRecoveryRetry("非文本延期返回暂未准入；保留原招呼")
+            } else if (greetingDetail) {
+                // No terminal outcome or UI permit: keep the original greeting and re-observe.
+                scheduleReceivedGreetingsRecoveryRetry(if (stableVisual) "非文本延期返回暂未准入；保留原招呼"
+                    else "草稿读取未准入；reason=${draftAdmission.detail}；保留原招呼")
             }
             return
         }
@@ -5944,7 +5949,9 @@ class AiReplyObservationRuntime(
                 invokeDraft()
             }
         } else {
-            onLog("AI 草稿未准入：${if (!draftTargetConfirmed) "CHAT_ENTRY_NOT_BOUND" else draftAdmission.reason}")
+            onLog("AI 草稿未准入：${if (!draftTargetConfirmed) "CHAT_ENTRY_NOT_BOUND" else draftAdmission.reason}；" +
+                "detail=${if (!draftTargetConfirmed) "CHAT_ENTRY_NOT_BOUND" else draftAdmission.detail}；" +
+                "nextAction=${if (!draftTargetConfirmed) "NONE" else draftAdmission.recoveryAction.name}")
             false
         } || isConversationDraftPending()
         if (privateDetail && messageReadCoordinator.privateModelRetryAwaitingDraft && draftAdmission.accepted) {

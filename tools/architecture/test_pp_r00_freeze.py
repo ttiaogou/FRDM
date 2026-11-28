@@ -595,6 +595,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M01-C: exact draft admission and recovery diagnostics, no physical send-proof change.
+        for path, (previous, current) in {
+            "business/src/main/kotlin/com/freedom/features/aireply/ai/VisibleDraftContext.kt": ("7b54431dfd2991d72fe429b7f43e23eee20fa9db", "5fb688bde2b959698ecf4a0d9eb02be09473fe3c"),
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("6f48cd1414f94402bc5332ab81895ea565865eac", "d3c90ccc1b1acb248a6854428fda026102753a8b"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

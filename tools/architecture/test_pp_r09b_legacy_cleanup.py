@@ -28,8 +28,26 @@ def restore_exact(source, removals, previous):
         raise AssertionError("R09-B exact historical reconstruction failed")
     return restored
 
+# M01-C: reverse exactly the authorized draft-read logging and greeting retry hunks.
+M01_C_RUNTIME_INVERSE = [
+    ("            onLog(\"AI 草稿未准入：${if (!draftTargetConfirmed) \"CHAT_ENTRY_NOT_BOUND\" else draftAdmission.reason}；\" +\n                \"detail=${if (!draftTargetConfirmed) \"CHAT_ENTRY_NOT_BOUND\" else draftAdmission.detail}；\" +\n                \"nextAction=${if (!draftTargetConfirmed) \"NONE\" else draftAdmission.recoveryAction.name}\")", "            onLog(\"AI 草稿未准入：${if (!draftTargetConfirmed) \"CHAT_ENTRY_NOT_BOUND\" else draftAdmission.reason}\")"),
+    ("            } else if (greetingDetail) {\n                // No terminal outcome or UI permit: keep the original greeting and re-observe.\n                scheduleReceivedGreetingsRecoveryRetry(if (stableVisual) \"非文本延期返回暂未准入；保留原招呼\"\n                    else \"草稿读取未准入；reason=${draftAdmission.detail}；保留原招呼\")\n            }", "            } else if (greetingDetail && stableVisual) {\n                scheduleReceivedGreetingsRecoveryRetry(\"非文本延期返回暂未准入；保留原招呼\")\n            }"),
+    ("            onLog(\"AI 消息复读停止：${draftAdmission.reason}；detail=${draftAdmission.detail}；\" +\n                \"nextAction=${draftAdmission.recoveryAction}；已达两次快速重试上限，不猜测内容\")", "            onLog(\"AI 消息复读停止：${draftAdmission.reason}；已达两次快速重试上限，不猜测内容\")"),
+    ("                onLog(\"AI 消息复读：${draftAdmission.reason}；detail=${draftAdmission.detail}；\" +\n                    \"nextAction=${draftAdmission.recoveryAction}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面\")", "                onLog(\"AI 消息复读：${draftAdmission.reason}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面\")"),
+    ("                \"replyEligible=${draftAdmission.accepted};retryable=${draftAdmission.retryable};\" +\n                \"detail=${draftAdmission.detail};nextAction=${draftAdmission.recoveryAction};\" +", "                \"replyEligible=${draftAdmission.accepted};retryable=${draftAdmission.retryable};\" +"),
+]
+
+def restore_m01b_runtime(source):
+    for current, previous in M01_C_RUNTIME_INVERSE:
+        if source.count(current) != 1:
+            raise AssertionError("M01-C runtime inverse anchor changed")
+        source = source.replace(current, previous, 1)
+    if blob(source) != "6f48cd1414f94402bc5332ab81895ea565865eac":
+        raise AssertionError("M01-C did not reconstruct exact M01-B runtime")
+    return source
+
 def restore_r09a_runtime(source):
-    return restore_exact(source, RUNTIME_REMOVALS, "7f5d99bcfccf80e2404880fcdfd5341c73a19014")
+    return restore_exact(restore_m01b_runtime(source), RUNTIME_REMOVALS, "7f5d99bcfccf80e2404880fcdfd5341c73a19014")
 
 def restore_r09a_page_owner(source):
     return restore_exact(source, OWNER_REMOVALS, "26ee9be133eb554f0b08bd000dd055f0164a95b8")
@@ -38,7 +56,7 @@ class PpR09bLegacyCleanupTest(unittest.TestCase):
     def test_only_exact_legacy_deletions(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         owner = (ROOT / OWNER).read_text(encoding="utf-8")
-        self.assertEqual("6f48cd1414f94402bc5332ab81895ea565865eac", blob(runtime))
+        self.assertEqual("6f48cd1414f94402bc5332ab81895ea565865eac", blob(restore_m01b_runtime(runtime)))
         self.assertEqual("d6e9a30f6c4094172d271dc066cf158e0d201cb0", blob(owner))
         self.assertEqual("7f5d99bcfccf80e2404880fcdfd5341c73a19014", blob(restore_r09a_runtime(runtime)))
         self.assertEqual("26ee9be133eb554f0b08bd000dd055f0164a95b8", blob(restore_r09a_page_owner(owner)))
