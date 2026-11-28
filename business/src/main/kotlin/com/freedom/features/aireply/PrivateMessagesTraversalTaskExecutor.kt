@@ -255,6 +255,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         cancelledScrollRecoveryCount = 0
         unreadBoundarySignature = ""
         unreadBoundaryStabilityCount = 0
+        emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
         capturedSessionListFingerprints.clear()
         pendingBoundaryConfirmationKeys = null
         pendingBoundaryConfirmationToTop = false
@@ -405,6 +406,9 @@ internal class PrivateMessagesTraversalTaskExecutor {
     /** Same round; require a newly verified READ boundary or physical end, not old coordinates. */
     fun beginScanContinuityRecovery() {
         scanContinuityRecoveryPending = true
+        if (emptyTopScanEvidence == EmptyTopScanEvidence.VERIFIED) {
+            emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
+        }
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         incompleteUnreadRelocationActive = false
@@ -802,6 +806,10 @@ internal class PrivateMessagesTraversalTaskExecutor {
         private set
     private var unreadBoundarySignature: String = ""
     private var unreadBoundaryStabilityCount: Int = 0
+    // A known partial top with no unread prefix is not a proven READ suffix.
+    // This observation-only proof is never restored from a durable checkpoint.
+    private enum class EmptyTopScanEvidence { UNVERIFIED, SEARCHING_LOWER, VERIFIED }
+    private var emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
 
     var normalInboxHadUnread: Boolean = false
     var normalInboxUnreadStateUnknown: Boolean = false
@@ -1128,6 +1136,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
     }
 
     fun confirmPhysicalEndForReturnTraversal() {
+        emptyTopScanEvidence = EmptyTopScanEvidence.VERIFIED
         scanContinuityRecoveryPending = false
         phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
         atTop = false
@@ -1247,6 +1256,15 @@ internal class PrivateMessagesTraversalTaskExecutor {
         unreadBoundaryStabilityCount = 0
     }
 
+    /** Negative evidence only: a known top cannot stand in for the unseen lower list. */
+    private fun topHasUnprovenLowerRange(snapshot: ChatPageSnapshot): Boolean {
+        val rows = collectionRows(snapshot)
+        val knownTop = rows?.firstOrNull() == 0 || (rows == null &&
+            snapshot.chatListCanScrollForward == true &&
+            (atTop || snapshot.chatListCanScrollBackward == false))
+        return knownTop && collectionBoundaryEvidence(snapshot, toTop = false) != true
+    }
+
     /** Same complete, visible row evidence for admission and stability. System badges
      * are READ for this task only; clipped holders never supply positive boundary proof. */
     private fun completeUnreadBoundaryRows(snapshot: ChatPageSnapshot): List<ChatListCandidateSnapshot> =
@@ -1356,6 +1374,16 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 visibleKeys = visibleKeys,
                 snapshot = snapshot
             )
+        }
+        // A restored/legacy empty scan may carry a finalized flag without lower-list proof.
+        // Reuse same-round positioning only when no live unread work would be displaced.
+        if (!viewportPositionInvalidated && !wasWaitingForUnread && !hadPendingScrollBaseline &&
+            phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP && lockedUnreadSetFinalized &&
+            !normalInboxHadUnread && !hasPendingRoundWork() && !unreadEvidence(snapshot).hasUnread &&
+            emptyTopScanEvidence != EmptyTopScanEvidence.VERIFIED && topHasUnprovenLowerRange(snapshot)
+        ) {
+            beginScanContinuityRecovery()
+            emptyTopScanEvidence = EmptyTopScanEvidence.SEARCHING_LOWER
         }
         // Do not supersede an existing viewport recovery decision. Reuse the independent
         // boundary verifier only within the current valid traversal.
@@ -1527,7 +1555,15 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 (it.unreadStatus == ChatUnreadStatus.UNREAD || it.statusNewNodePresent ||
                     it.unreadNodeEvidence.isNotEmpty())
         }
-        val cleanReadViewport = hasReadAnchor && !snapshot.chatListExtractionTruncated &&
+        val physicalEndVerified = collectionBoundaryEvidence(snapshot, toTop = false) == true
+        val topHasUnverifiedTail = topHasUnprovenLowerRange(snapshot)
+        if (topHasUnverifiedTail && !normalInboxHadUnread) {
+            emptyTopScanEvidence = EmptyTopScanEvidence.SEARCHING_LOWER
+        }
+        val lowerSearchRequired = topHasUnverifiedTail ||
+            (emptyTopScanEvidence == EmptyTopScanEvidence.SEARCHING_LOWER &&
+                !normalInboxHadUnread && !physicalEndVerified)
+        val cleanReadViewport = hasReadAnchor && !lowerSearchRequired && !snapshot.chatListExtractionTruncated &&
             snapshot.chatListInvalidRowBoundsCount == 0 && !unresolvedUnclassifiedBadge &&
             completeRows.all {
                 ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
@@ -1619,10 +1655,15 @@ internal class PrivateMessagesTraversalTaskExecutor {
             phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
             lockedUnreadSetFinalized = true
         }
+        // A repaired READ origin is not necessarily a physical end. In the empty case,
+        // do not let a later top observation turn it into proof of the unseen tail.
+        emptyTopScanEvidence = if (physicalEndVerified) EmptyTopScanEvidence.VERIFIED
+            else EmptyTopScanEvidence.UNVERIFIED
         resetUnreadBoundaryObservation()
         // A no-work handoff is possible only at the independently verified top.
         // A READ suffix in the middle is a scan origin, never exhaustion.
-        if (atTop && lockedUnreadSessionKeys.isEmpty() && !normalInboxHadUnread &&
+        if (atTop && collectionBoundaryEvidence(snapshot, toTop = true) != false &&
+            lockedUnreadSessionKeys.isEmpty() && !normalInboxHadUnread &&
             !hasPendingRoundWork() && snapshot.chatListCandidates.none { canRecoverInterruptedRow(snapshot, it) }
         ) return PrivateMessagesUnreadAdmissionDecision.NO_UNREAD
         return PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED
@@ -1850,6 +1891,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         lockedUnreadSetFinalized = false
         incompleteUnreadRelocationActive = false
         scanContinuityRecoveryPending = false
+        emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
         resetUnreadBoundaryObservation()
         normalInboxHadUnread = false
         normalInboxUnreadStateUnknown = false
@@ -1885,6 +1927,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         lockedUnreadSetFinalized = false
         incompleteUnreadRelocationActive = false
         scanContinuityRecoveryPending = false
+        emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
         resetUnreadBoundaryObservation()
         attemptedSessionKeys.clear()
         initialInboxPositionCheckCompleted = true

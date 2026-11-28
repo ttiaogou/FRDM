@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 1ece9c3cc23f5537260202655f751528cf340c93 |
-| reviewedTree | 731a9c282685152e3b9817445ff3ef972cf4690d |
-| 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
-| 当前任务 | R11-B CI 第二次修复：启动记录专用判定顺序 |
-| 当前状态 | CI_CORRECTED / VERIFY_PENDING；46157001787 core 两项失败，架构与两 APK 已通过，CodeQL 初查运行中；新 CI 待验 |
-| 验证策略 | R11-B 保留启动正负向断言及新增路径元数据/后缀保护；独立 Kotlin 片段通过，完整 CI 待验 |
-| 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
+| reviewedHead | 17a443a049af28f3f0ac1056b1cf966d72fc99c8 |
+| reviewedTree | 40502e3363256f38730fdba05f55c052ac1f604b |
+| 已验收工程基线 | PP 17a443a049af28f3f0ac1056b1cf966d72fc99c8；[完整 CI 46186752602](https://github.com/ttiaogou/FRDM/actions/runs/46186752602) completed/success |
+| 当前任务 | L10-A 私人消息已读边界与遍历耗尽（第一批） |
+| 当前状态 | VERIFY_PENDING；修复提交待完整 CI 和真机验收 |
+| 验证策略 | 保留 R00/R01 原清单、全部历史逆向及断言；新增私聊多视口边界、隐藏未读、旧空检查点、单视口及矛盾证据专项回归 |
+| 设备验收 | 044721-403 真机一个视口提前耗尽；修复后真机未验证；历史拦截、图片和诊断事项保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
+| 台账 | 38 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 18 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | RunLogBudgetPolicy、原日志单测、R00/R01 精确 pin 及治理记录；D01-F、R11-A、业务边界、S0、原清单和 CI 配置不改 |
-| 下一阶段 | 核验修复后完整 CI；原 D01-F 单按钮及综合导出、R11 边界及异常取证真机事项保留 |
+| 改动范围 | PrivateMessagesTraversalTaskExecutor、独立业务回归、R00/R01 精确 pin、R08-C 精确逆向及治理记录；页面指纹、手势、平台未读分类、检查点格式、配额及招呼业务不改 |
+| 下一阶段 | 核验本提交完整 CI 和实际 APK；第一批真机多视口及交接验证；招呼卡片和配额问题另批处理 |
 
 ## R11-B 证据
 
@@ -178,3 +178,9 @@
 
 - 基线 PP d40505ec658f1fd1f63ee18a181f61828b252c06，完整 CI 46180870257 success。真机 03:33:36.445 UNKNOWN_WRITE_HOLD，03:33:37.590 已预留入口点击，延迟中仍滚动，03:33:38.042 REJECTED；旧导航 reset 后被独立私聊路由接管。实际拒绝位于授权门禁还是平台未能由旧分类唯一证明。
 - 复用导航 phase、原稳定采样间隔、原写入授权预检/最终授权、Android READY 与唯一 Gesture API；入口新鲜稳定证据、真实派发前精确目标复核、请求 ID 和代次终态、未派发不消耗冷却、实际完成/取消后核验源页面，暂时 UNKNOWN 只读恢复。仅入口期共享普通列表路由，非入口业务门禁不改。位置记忆与双向搜索控制器、物理边界算法、指纹及手势配置未改；暧昧/不完整入口证据等待而非滑过。新增联合导航/写权回归、业务路由回归、精确历史逆向。新 CI/APK/真机待核验。
+
+## L10-A 私聊边界证据
+
+- 17a443a049af28f3f0ac1056b1cf966d72fc99c8 完整 CI 46186752602 success。044721-403 seq879/886/888/892/902；当前视口 4 个 READ 私聊及末尾裁剪系统行，未记录向下搜索，后续直接顶部复核及 TRAVERSAL_EXHAUSTED。导出无集合总行数/方向字段，不能独立确认遗漏未读。
+- 复用 OWN-09 现有 owner、collection evidence、定位和双快照；仅已知非完整顶部不得建立空扫描原点。无未读前缀时保留下方搜索义务；已确认物理边界后仍可从下至上返回，正常中间已读边界/已有未读处理路径保持；旧空检查点在已知部分顶部补证，保留业务账本。无新持久化字段。
+- 新增六个业务组件测试，R08-C 旧逆向先精确复原原 owner，R00/R01 原清单、既有检测及 CI 配置保持。当前无本地 checkout 或本地 Gradle 验证，CI/APK/真机以实际结果为准。卡片及配额另批处理。

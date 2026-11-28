@@ -700,6 +700,11 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("e5aa87f79d66080baba9956bc5ac2eed0f5e84b6", reviewed_s1[path])
         reviewed_s1[path] = "10b7e9aaf10245cbd58ddd2a79d9881c36ab84ac"
+        # L10-A: exact private traversal evidence fix; original manifests and all prior pins remain.
+        path = "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("a1fd5cff7c8ea79204658ea942b2e8e2a5048cb4", reviewed_s1[path])
+        reviewed_s1[path] = "a28a33cd55188a5bcd9eec719ca173c5ce57d9d2"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

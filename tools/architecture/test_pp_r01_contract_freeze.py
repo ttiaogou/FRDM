@@ -326,6 +326,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # OCR binding repair: exact R00 append-only pin, no historical gate removed.
                 self.assertEqual("cfd3ae63d61c6068d2104a0df93bdfba87a48e33", expected[path])
                 expected[path] = "63f99bc27dd754e52d22d85ef064d812534671a0"
+                # L10-A: exact reviewed private traversal source change; keep every prior pin.
+                self.assertEqual("63f99bc27dd754e52d22d85ef064d812534671a0", expected[path])
+                expected[path] = "c44de266dd0328da71d9387557a305ff1bf5b110"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -947,6 +950,13 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "app/src/test/java/com/freedom/ocr/OcrBindingRegistrationTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "00e00cf803b9539ae38d1994f0e090cd8fa14bea"
+        # L10-A: preserve the complete R08-C historical inverse and add live regressions.
+        path = "tools/architecture/test_pp_r08_private_viewport_policy_migration.py"
+        self.assertEqual("5fbe0ee152b30e1f05e67d3bb07c6e21f8ed1347", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "7fba5b07777614ed5104427ea9844c73dc1e4bb1"
+        path = "business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesUnreadBoundaryCoverageTest.kt"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "43114333e73ac1f0f7b697a52b85a0e2890e8fa5"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
