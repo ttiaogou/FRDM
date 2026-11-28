@@ -370,6 +370,41 @@ class RunLogBudgetPolicyTest {
     }
 
     @Test
+    fun acceptedRecoveryProgressDoesNotCreateAnotherIncident() {
+        val transitions = listOf(
+            Triple("CheckpointLoaded", "ACTIVE", "RECOVERING"),
+            Triple("VerificationStarted", "RECOVERING", "VERIFYING"),
+            Triple("VerificationSample", "VERIFYING", "VERIFYING"),
+            Triple("ResumeRequested", "VERIFYING", "RESUMING"),
+            Triple("ResumeCompleted", "RESUMING", "ACTIVE")
+        )
+        for (reason in listOf("GESTURE_SCROLL_CANCELLED", "EMPTY_SNAPSHOT")) {
+            for ((outcome, before, after) in transitions) {
+                val message = "23:13:47.409  recoveryType=recovery_event; outcome=$outcome; " +
+                    "taskId=AI_REPLY_PRIVATE_MESSAGES; routeId=AI_REPLY_PRIVATE_MESSAGES; runGeneration=1; " +
+                    "checkpointId=AI_REPLY_PRIVATE_MESSAGES:CHECKPOINT:1795878826784; observationGeneration=10; " +
+                    "unknownReason=$reason; stateBefore=$before; stateAfter=$after; accepted=true"
+                val event = RunLogBudgetPolicy.toEvent(message, "run", 1, 100, 100)
+                assertEquals(message, RunLogLevel.INFO, event.level)
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(event))
+                val legacyWarning = event.copy(level = RunLogLevel.WARN)
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(legacyWarning))
+                assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                    legacyWarning.copy(severitySource = RunLogSeveritySource.PRODUCER_DECLARED)
+                ))
+                assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(message.replace("accepted=true", "accepted=false")))
+                assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(message + ";TIMEOUT"))
+                assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel(message + ";读取失败"))
+            }
+        }
+        val opening = "23:13:46.796  recoveryType=recovery_event; outcome=UnknownPage; " +
+            "taskId=AI_REPLY_PRIVATE_MESSAGES; routeId=AI_REPLY_PRIVATE_MESSAGES; runGeneration=1; " +
+            "checkpointId=AI_REPLY_PRIVATE_MESSAGES:CHECKPOINT:1795878826784; observationGeneration=9; " +
+            "unknownReason=GESTURE_SCROLL_CANCELLED; stateBefore=ACTIVE; stateAfter=RECOVERING; accepted=true"
+        assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(opening))
+    }
+
+    @Test
     fun inferLevelAndCategoryAreDeterministic() {
         assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("OCR 解析失败：IllegalStateException"))
         assertEquals(RunLogCategory.ERROR, RunLogBudgetPolicy.inferCategory("节点检索失败"))

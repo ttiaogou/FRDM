@@ -4,6 +4,7 @@ import org.autojs.plugin.paddle.ocr.api.OcrPerformanceDiagnostics
 import org.autojs.plugin.paddle.ocr.api.OcrPluginDiagnosticWire
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.OcrSlowCallObservation
+import com.freedom.core.logging.RunLogLevel
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -18,6 +19,60 @@ class OcrPerformanceDiagnosticsTest {
         assertNull(OcrPluginDiagnosticWire.encode("INFO", 0, "OCR_STAGE " + "x".repeat(2048)))
         assertNull(OcrPluginDiagnosticWire.decode("INFO|0|unrelated text"))
         assertNull(OcrPluginDiagnosticWire.decode("INFO|0|OCR_STAGE;message=private"))
+    }
+
+    @Test fun terminalDiagnosticFrameEndsDrainWithoutWaitingForEof() {
+        val records = mutableListOf<Pair<RunLogLevel, String>>()
+        val drain = OcrPluginDiagnosticDrain { level, message -> records.add(level to message) }
+        drain.read(sequence {
+            yield("INFO|10|OCR_STAGE stage=REQUEST_SUCCESS")
+            yield("INFO|11|OCR_PLUGIN_DIAGNOSTIC_END dropped=0")
+            error("Reader must not wait for EOF after a terminal frame")
+        })
+        drain.finish(interrupted = false)
+        assertEquals(2, drain.received)
+        assertEquals(RunLogLevel.INFO to
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=PLUGIN_END;received=2;rejected=0;pluginEndSeen=true",
+            records.last())
+    }
+
+    @Test fun diagnosticDrainStillReportsMissingEndInterruptionAndRejectedFrames() {
+        fun result(lines: Sequence<String>, interrupted: Boolean = false): Pair<RunLogLevel, String> {
+            val records = mutableListOf<Pair<RunLogLevel, String>>()
+            val drain = OcrPluginDiagnosticDrain { level, message -> records.add(level to message) }
+            try {
+                drain.read(lines)
+            } catch (_: IllegalStateException) {
+                drain.finish(interrupted = true)
+                return records.last()
+            }
+            drain.finish(interrupted)
+            return records.last()
+        }
+        val missing = result(sequenceOf("INFO|10|OCR_STAGE stage=REQUEST_SUCCESS"))
+        assertEquals(RunLogLevel.WARN, missing.first)
+        assertTrue(missing.second.contains("status=EOF_WITHOUT_PLUGIN_END"))
+        val invalidEnd = result(sequenceOf("INFO|10|OCR_PLUGIN_DIAGNOSTIC_END dropped=invalid"))
+        assertEquals(RunLogLevel.WARN, invalidEnd.first)
+        assertTrue(invalidEnd.second.contains("pluginEndSeen=false"))
+        val interrupted = result(sequence {
+            yield("INFO|10|OCR_STAGE stage=REQUEST_RECEIVED")
+            error("pipe interrupted")
+        })
+        assertEquals(RunLogLevel.WARN, interrupted.first)
+        assertTrue(interrupted.second.contains("status=READ_INTERRUPTED"))
+        val rejected = result(sequenceOf("invalid frame", "INFO|11|OCR_PLUGIN_DIAGNOSTIC_END dropped=0"))
+        assertEquals(RunLogLevel.WARN, rejected.first)
+        assertTrue(rejected.second.contains("rejected=1;pluginEndSeen=true"))
+    }
+
+    @Test fun pluginDroppedEvidenceWarningIsPreservedEvenWithValidTerminalFrame() {
+        val records = mutableListOf<Pair<RunLogLevel, String>>()
+        val drain = OcrPluginDiagnosticDrain { level, message -> records.add(level to message) }
+        drain.read(sequenceOf("WARN|11|OCR_PLUGIN_DIAGNOSTIC_END dropped=3"))
+        drain.finish(interrupted = false)
+        assertEquals(RunLogLevel.WARN to "pluginElapsedMs=11;OCR_PLUGIN_DIAGNOSTIC_END dropped=3", records.first())
+        assertTrue(records.last().second.contains("status=PLUGIN_END"))
     }
 
     @Test fun missingMetricsAreNotZeroAndOldPluginStillWorks() {

@@ -286,6 +286,22 @@ object RunLogBudgetPolicy {
             if (listOf("UNKNOWN", "未确认", "未找到", "截断", "DEDUP", "耗尽").none(remaining::contains)) return true
         }
 
+        // An accepted legacy progress record carries the original UNKNOWN reason as
+        // checkpoint metadata. The structured recovery manager owns the actual incident.
+        // Match only the observed progress transitions, never rejected/unknown openings.
+        val recoveryProgress = Regex("""^recoveryType=recovery_event; outcome=(CheckpointLoaded|VerificationStarted|VerificationSample|ResumeRequested|ResumeCompleted); taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=(GESTURE_SCROLL_CANCELLED|EMPTY_SNAPSHOT); stateBefore=([A-Z]+); stateAfter=([A-Z]+); accepted=true$""").matchEntire(body)
+        if (recoveryProgress != null) {
+            val (outcome, _, before, after) = recoveryProgress.destructured
+            if (when (outcome) {
+                "CheckpointLoaded" -> before == "ACTIVE" && after == "RECOVERING"
+                "VerificationStarted" -> before == "RECOVERING" && after == "VERIFYING"
+                "VerificationSample" -> before == "VERIFYING" && after == "VERIFYING"
+                "ResumeRequested" -> before == "VERIFYING" && after == "RESUMING"
+                "ResumeCompleted" -> before == "RESUMING" && after == "ACTIVE"
+                else -> false
+            }) return true
+        }
+
         // A navigation attribution miss alone is not a failed navigation or a recovery outcome.
         if (Regex("""^导航事务\[UNMATCHED\]：未找到唯一来源点击；package=[A-Za-z0-9_.]+；targetActivity=[A-Za-z0-9_.$]+；sourcePageGeneration=-?\d+；targetPageGeneration=-?\d+；targetWindowId=-?\d+；transitionAtUptimeMs=\d+$""").matches(body)) return true
         if (Regex("""^统一页面恢复\[UNMATCHED_OBSERVATION\]：未登记导航；targetActivity=[A-Za-z0-9_.$]+；等待目标页面指纹，不直接判定UNKNOWN或恢复$""").matches(body)) return true

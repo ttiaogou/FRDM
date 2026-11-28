@@ -14,30 +14,15 @@ internal class OcrPluginDiagnosticChannel private constructor(
     val writeEnd: ParcelFileDescriptor,
     private val record: (RunLogLevel, String) -> Unit
 ) : Closeable {
-    private val received = AtomicInteger()
+    private val drain = OcrPluginDiagnosticDrain(record)
     private val reader = thread(isDaemon = true, name = "Freedom-OCR-DiagnosticPipe") {
-        var rejected = 0
-        var status = "EOF"
-        var pluginEndSeen = false
+        var interrupted = false
         try {
-            ParcelFileDescriptor.AutoCloseInputStream(readEnd).bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.forEach { line ->
-                    val event = OcrPluginDiagnosticWire.decode(line)
-                    if (event == null || received.get() >= OcrPluginDiagnosticWire.MAX_RECORDS + 1) {
-                        rejected++
-                    } else {
-                        received.incrementAndGet()
-                        if (event.message.startsWith("OCR_PLUGIN_DIAGNOSTIC_END dropped=")) pluginEndSeen = true
-                        record(RunLogLevel.valueOf(event.level), "pluginElapsedMs=${event.elapsedMs};${event.message}")
-                    }
-                }
-            }
+            ParcelFileDescriptor.AutoCloseInputStream(readEnd).bufferedReader(Charsets.UTF_8).useLines(drain::read)
         } catch (_: Exception) {
-            status = "READ_INTERRUPTED"
+            interrupted = true
         } finally {
-            if (status == "EOF" && !pluginEndSeen) status = "EOF_WITHOUT_PLUGIN_END"
-            record(if (status == "EOF" && received.get() > 0 && rejected == 0) RunLogLevel.INFO else RunLogLevel.WARN,
-                "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=${received.get()};rejected=$rejected;pluginEndSeen=$pluginEndSeen")
+            drain.finish(interrupted)
         }
     }
 
@@ -51,7 +36,7 @@ internal class OcrPluginDiagnosticChannel private constructor(
         } finally {
             if (reader.isAlive) {
                 runCatching { readEnd.close() }
-                record(RunLogLevel.WARN, "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=${received.get()}")
+                record(RunLogLevel.WARN, "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_DRAIN_INCOMPLETE received=${drain.received}")
             }
         }
     }
@@ -84,5 +69,42 @@ internal class OcrPluginDiagnosticChannel private constructor(
                 null
             }
         }
+    }
+}
+
+/** A valid plugin terminal frame is the protocol boundary, even if a Binder FD copy delays EOF. */
+internal class OcrPluginDiagnosticDrain(private val record: (RunLogLevel, String) -> Unit) {
+    private val count = AtomicInteger()
+    val received: Int get() = count.get()
+    private var rejected = 0
+    private var pluginEndSeen = false
+
+    fun read(lines: Sequence<String>) {
+        for (line in lines) {
+            val event = OcrPluginDiagnosticWire.decode(line)
+            if (event == null || received >= OcrPluginDiagnosticWire.MAX_RECORDS + 1) {
+                rejected++
+                continue
+            }
+            count.incrementAndGet()
+            val endPrefix = "OCR_PLUGIN_DIAGNOSTIC_END dropped="
+            val terminal = event.message.startsWith(endPrefix) &&
+                event.message.substring(endPrefix.length).toIntOrNull()?.let { it >= 0 } == true
+            if (terminal) pluginEndSeen = true
+            record(RunLogLevel.valueOf(event.level), "pluginElapsedMs=${event.elapsedMs};${event.message}")
+            if (terminal) return
+        }
+    }
+
+    fun finish(interrupted: Boolean) {
+        val status = when {
+            interrupted -> "READ_INTERRUPTED"
+            pluginEndSeen -> "PLUGIN_END"
+            else -> "EOF_WITHOUT_PLUGIN_END"
+        }
+        record(
+            if (status == "PLUGIN_END" && received > 0 && rejected == 0) RunLogLevel.INFO else RunLogLevel.WARN,
+            "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_END status=$status;received=$received;rejected=$rejected;pluginEndSeen=$pluginEndSeen"
+        )
     }
 }
