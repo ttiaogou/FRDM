@@ -1702,7 +1702,10 @@ class AiReplyObservationRuntimeTest {
         assertNull(fixture.recoveryManager?.snapshot("AI_REPLY_PRIVATE_MESSAGES"))
         assertEquals(original, fixture.savedCheckpoint())
         assertEquals(1, fixture.dispatchedGestures())
-        assertEquals(0, fixture.port.messageReads)
+        assertTrue(fixture.port.messageReads > 0)
+        assertEquals(0, fixture.port.ocrAsyncReadRequests)
+        assertEquals(0, fixture.port.persistedChatSamples)
+        val preparationReads = fixture.port.messageReads
         assertFalse(fixture.logs.any { it.contains("RECOVERY_EXECUTION_READY") })
 
         // Leaving before identity confirmation must re-arm the original list fault.
@@ -1712,8 +1715,49 @@ class AiReplyObservationRuntimeTest {
             fixture.logs.any { it.contains("RECOVERY_EXECUTION_READY") && it.contains("目标路由=AI_REPLY_PRIVATE_MESSAGES") }
         }
         assertNull(fixture.port.observedDetailTarget)
-        assertEquals(0, fixture.port.messageReads)
+        assertEquals(preparationReads, fixture.port.messageReads)
+        assertEquals(0, fixture.port.ocrAsyncReadRequests)
+        assertEquals(0, fixture.port.persistedChatSamples)
         assertTrue(fixture.logs.any { it.contains("GESTURE_SCROLL_CANCELLED") })
+        fixture.runtime.reset("test stop")
+    }
+
+    @Test
+    fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness() {
+        val fixture = capturedScrollRecoveryFixture(observedDetail = true)
+        fixture.listener.onResult(GestureExecutionResult(fixture.request.id, GestureExecutionStatus.CANCELLED))
+        runUntilShortestDelay(fixture.scheduler, 40) {
+            fixture.logs.any { it.contains("PAUSED_CHECKPOINT_SAVED") && it.contains("GESTURE_SCROLL_CANCELLED") }
+        }
+        fixture.port.detailSearchViewport = M01EPrivateDetailMessageSearchTest.listBounds
+        fixture.port.detailSearchBatchOverride = { snapshot ->
+            val window = requireNotNull(snapshot.messageListTarget).window
+            val key = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${snapshot.conversationIdentityKey()}"
+            M01EPrivateDetailMessageSearchTest.cardOnlyBatch(key)
+        }
+        fixture.port.page = chatDetailSnapshot()
+        fixture.runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
+        runUntilShortestDelay(fixture.scheduler, 80) {
+            fixture.latestRequest()?.id?.startsWith("private-detail-search-") == true
+        }
+        val search = requireNotNull(fixture.latestRequest())
+        assertEquals(2, fixture.dispatchedGestures())
+        assertEquals(VerticalSwipeDirection.DOWN, (search.intent as GestureIntent.VerticalSwipe).direction)
+        assertNull(fixture.port.observedDetailTarget)
+        assertEquals(0, fixture.port.identityCaptureRequests)
+        assertEquals(0, fixture.port.ocrAsyncReadRequests)
+        assertEquals(0, fixture.port.persistedChatSamples)
+        val original = requireNotNull(fixture.savedCheckpoint())
+        fixture.port.detailSearchBatchOverride = null
+        requireNotNull(fixture.latestListener()).onResult(
+            GestureExecutionResult(search.id, GestureExecutionStatus.COMPLETED)
+        )
+        runUntilShortestDelay(fixture.scheduler, 80) { fixture.port.observedDetailTarget != null }
+        assertEquals(original, fixture.savedCheckpoint())
+        assertEquals(2, fixture.dispatchedGestures())
+        assertEquals(0, fixture.port.ocrAsyncReadRequests)
+        assertEquals(0, fixture.port.persistedChatSamples)
+        assertFalse(fixture.logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
         fixture.runtime.reset("test stop")
     }
 

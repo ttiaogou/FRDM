@@ -186,14 +186,17 @@ internal class ChatMessageReadCoordinator(
      * The same read owner validates the live window and never starts OCR or delivers a draft.
      * Do not race an in-flight structural/OCR request or reuse its queued snapshot.
      */
-    fun readFreshStructureForSearch(snapshot: ChatPageSnapshot): ChatMessageBatch? {
+    fun readFreshStructureForSearch(
+        snapshot: ChatPageSnapshot,
+        validateSearchResult: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = isResultCurrent
+    ): ChatMessageBatch? {
         if (!isReadRequestAllowed() || requestInFlight) return null
         val generation = requestGeneration
         val batch = runCatching { messagePort.readRecentMessages(snapshot, messageLimit) }.getOrNull()
             ?: return null
         val active = runCatching { inspectActivePage() }.getOrNull() ?: return null
         if (generation != requestGeneration || requestInFlight || !isReadRequestAllowed() ||
-            !isResultCurrent(snapshot, batch, active)
+            !validateSearchResult(snapshot, batch, active)
         ) return null
         return batch
     }

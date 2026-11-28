@@ -36,10 +36,12 @@ def _restore(source, after, before, inverse):
     return source
 
 def restore_m01d2c_runtime(source):
-    return _restore(source, RUNTIME_AFTER, RUNTIME_BEFORE, RUNTIME_INVERSE)
+    from tools.architecture.test_pp_m01e2_recovered_detail_search import restore_m01e_source
+    return _restore(restore_m01e_source(RUNTIME, source), RUNTIME_AFTER, RUNTIME_BEFORE, RUNTIME_INVERSE)
 
 def restore_m01d2c_read_owner(source):
-    return _restore(source, READ_OWNER_AFTER, READ_OWNER_BEFORE, READ_OWNER_INVERSE)
+    from tools.architecture.test_pp_m01e2_recovered_detail_search import restore_m01e_source
+    return _restore(restore_m01e_source(READ_OWNER, source), READ_OWNER_AFTER, READ_OWNER_BEFORE, READ_OWNER_INVERSE)
 
 def restore_m01d2c_adapter(source):
     return _restore(source, ADAPTER_AFTER, ADAPTER_BEFORE, ADAPTER_INVERSE)
@@ -61,8 +63,9 @@ class M01EPrivateDetailSearchBoundaryTest(unittest.TestCase):
                 restore(source + "\n// unauthorized change\n")
 
     def test_search_precedes_identity_and_uses_single_read_and_gesture_owners(self):
-        runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
-        reader = (ROOT / READ_OWNER).read_text(encoding="utf-8")
+        from tools.architecture.test_pp_m01e2_recovered_detail_search import restore_m01e_source
+        runtime = restore_m01e_source(RUNTIME, (ROOT / RUNTIME).read_text(encoding="utf-8"))
+        reader = restore_m01e_source(READ_OWNER, (ROOT / READ_OWNER).read_text(encoding="utf-8"))
         adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
         search = runtime[runtime.index("    private fun trySearchUnreadPrivateDetail("):
                          runtime.index("    private fun handleMessageReadBatch(")]

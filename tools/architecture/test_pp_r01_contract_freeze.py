@@ -316,6 +316,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "ac07c0c0d1c2dfa9d58d19ab741a5ad53846123f"
                 self.assertEqual("ac07c0c0d1c2dfa9d58d19ab741a5ad53846123f", expected[path])
                 expected[path] = "79c69439ccf206a8eb4501534531a9ee2b1143d2"
+                # M01-E2: authorized exact source pin update, no inventory exemptions.
+                self.assertEqual("79c69439ccf206a8eb4501534531a9ee2b1143d2", expected[path])
+                expected[path] = "c45f82562a6c34ab6aadd84759cd42f6538800fe"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -428,6 +431,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "141287073659ea627d52443d2f8c9310c065dd21"
                 self.assertEqual("141287073659ea627d52443d2f8c9310c065dd21", expected[path])
                 expected[path] = "7e8de26954ace0052989e53c2661fcbb343f5810"
+                # M01-E2 retains prior checks and tests structural-only recovery search.
+                self.assertEqual("7e8de26954ace0052989e53c2661fcbb343f5810", expected[path])
+                expected[path] = "26999857b0c9354839d198f07568399dcfbfbdd4"
             if field == "protected_test_files":
                 # R08-B: source assertions follow the actual Feature owner; all platform gates remain.
                 path = "app/src/test/java/com/freedom/architecture/AccountBrowseManualHandoffBoundaryTest.kt"
@@ -889,6 +895,12 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = current
+        path = "tools/architecture/test_pp_m01e_private_detail_message_search.py"
+        self.assertEqual("343f30cc8862010e6660c54aed7299a55fb0697b", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "ff3f138b77a69be3b528b71edde64d77ec534d9b"
+        path = "tools/architecture/test_pp_m01e2_recovered_detail_search.py"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "ffc2d1583e8b8fe0dfcd86af8312ab46b500ef5c"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

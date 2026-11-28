@@ -667,6 +667,14 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("cad41fa48a994af321b98bc4272d2beda5e6887a", reviewed_s1[path])
         reviewed_s1[path] = "fad6c0787d96293c5792583766d03402fbcf4dd3"
+        # M01-E2: exact source pins for the authorized recovery search preparation.
+        for path, (previous, current) in {
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("49d4fba701b5d90e04a6495d204f4a17eada7e86", "44bf93021c4cfce698797d05376c8e47e9e4b341"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt": ("372c87e65518eb01d8628a5b34651da0e5e33b4b", "51b6968f771a90e054803d3a9610d4523762a4ca"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
