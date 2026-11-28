@@ -323,6 +323,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "ba59ee7ba8084abba32bf024dd2f024bf2d12da4"
                 self.assertEqual("ba59ee7ba8084abba32bf024dd2f024bf2d12da4", expected[path])
                 expected[path] = "cfd3ae63d61c6068d2104a0df93bdfba87a48e33"
+                # OCR binding repair: exact R00 append-only pin, no historical gate removed.
+                self.assertEqual("cfd3ae63d61c6068d2104a0df93bdfba87a48e33", expected[path])
+                expected[path] = "63f99bc27dd754e52d22d85ef064d812534671a0"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -940,6 +943,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_l09b_entry_navigation.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "fa203f66637628bd38480602a17e926d8c6b25e8"
+        # Protect the new OCR binding lifecycle regression against future removal.
+        path = "app/src/test/java/com/freedom/ocr/OcrBindingRegistrationTest.kt"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "00e00cf803b9539ae38d1994f0e090cd8fa14bea"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
