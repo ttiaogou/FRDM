@@ -12,11 +12,29 @@ AFTER = "e74e5858460f4179a01a80a5c249708ca66c29d8"
 PREVIOUS_ADAPTER = "            val identities = sessionComponents.contactIdentityManager.resolveSnapshot(\n                snapshotId = snapshotId,\n                observations = chatListExtraction.candidates.mapIndexed { index, candidate ->\n                    ContactIdentityObservation(\n                        displayName = candidate.nameText,\n                        isPrivateChat = candidate.selectionClass == \"PRIVATE_CHAT\",\n                        platformUserId = cachedPlatformIds[index]\n                    )\n                },\n                observedAtMillis = observedAt\n            )"
 CURRENT_ADAPTER = "            // M02: resolve private-list rows before navigation; verified profile capture stays the fallback.\n            val observations = chatListExtraction.candidates.mapIndexed { index, candidate ->\n                ContactIdentityObservation(\n                    displayName = candidate.nameText,\n                    isPrivateChat = candidate.selectionClass == \"PRIVATE_CHAT\",\n                    platformUserId = cachedPlatformIds[index]\n                )\n            }\n            val nicknameReuseBlockedIndices = chatListExtraction.candidates.indices.filter { index ->\n                val candidate = chatListExtraction.candidates[index]\n                isSessionIdentityBlocked(ChatSessionManagementPolicy.stableSessionKeyForTitle(candidate.nameText)) ||\n                    createInboxIdentityAnchor(candidate)?.opaqueKey()?.let {\n                        sessionComponents.inboxIdentity.isNicknameReuseBlocked(it)\n                    } == true\n            }.toSet()\n            val identities = sessionComponents.contactIdentityManager.resolvePrivateInboxSnapshot(\n                snapshotId = snapshotId,\n                observations = observations,\n                observedAtMillis = observedAt,\n                nicknameReuseBlockedIndices = nicknameReuseBlockedIndices\n            )\n            // One redacted aggregate per list observation, not a new ID cache or capture transaction.\n            val reusedCount = identities.count { it.reusedFromNickname }\n            if (reusedCount > 0) {\n                onLog(\"IDENTITY_REUSED_BY_NICKNAME source=LOCAL_PLATFORM_CONTACT;count=$reusedCount;freshProfileRead=false;nextAction=LOAD_HISTORY\")\n            }"
 
+D2C_ADAPTER_AFTER = "92ab53265a42ee556c1e8715a1b91bb12b44d93a"
+D2C_PERSIST_BEFORE = "        if (batch.windowSessionKey.isNullOrBlank() || batch.messages.isEmpty()) return\n\n        val inputs = batch.messages.map { message ->"
+D2C_PERSIST_AFTER = "        if (batch.windowSessionKey.isNullOrBlank()) return\n        // Persist only payloads admitted by the collection owner's exact row evidence.\n        val confirmedMessages = batch.messages.filter(batch::hasConfirmedChatRow)\n        if (confirmedMessages.isEmpty()) return\n\n        val inputs = confirmedMessages.map { message ->"
+
+def restore_m02_adapter(source):
+    """Reverse exactly the D2-C history admission hunk before the existing M02 proof."""
+    from tools.architecture.test_pp_r00_freeze import git_blob
+    if source.count(D2C_PERSIST_AFTER) != 1:
+        raise AssertionError("D2-C history admission hunk changed")
+    if git_blob(source.encode("utf-8")) != D2C_ADAPTER_AFTER:
+        raise AssertionError("D2-C live adapter changed")
+    restored = source.replace(D2C_PERSIST_AFTER, D2C_PERSIST_BEFORE, 1)
+    if git_blob(restored.encode("utf-8")) != AFTER:
+        raise AssertionError("D2-C did not reconstruct exact M02 adapter")
+    return restored
+
 def restore_m01c_adapter(path, source):
     """Reverse only the reviewed M02 hunk; historical inverses remain exact."""
     from tools.architecture.test_pp_r00_freeze import git_blob
     if path != ADAPTER:
         return source
+    if D2C_PERSIST_AFTER in source:
+        source = restore_m02_adapter(source)
     if CURRENT_ADAPTER not in source:
         # Older historical sources are passed through; their own exact gates still check them.
         return source
@@ -61,7 +79,8 @@ class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
     def test_exact_adapter_and_unchanged_capture_paths(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / ADAPTER).read_text(encoding="utf-8")
-        self.assertEqual(AFTER, git_blob(source.encode("utf-8")))
+        self.assertEqual(D2C_ADAPTER_AFTER, git_blob(source.encode("utf-8")))
+        self.assertEqual(AFTER, git_blob(restore_m02_adapter(source).encode("utf-8")))
         self.assertEqual(BEFORE, git_blob(restore_m01c_adapter(ADAPTER, source).encode("utf-8")))
         self.assertEqual(1, source.count("contactIdentityManager.resolvePrivateInboxSnapshot("))
         self.assertIn('isSessionIdentityBlocked(ChatSessionManagementPolicy.stableSessionKeyForTitle(candidate.nameText))', source)

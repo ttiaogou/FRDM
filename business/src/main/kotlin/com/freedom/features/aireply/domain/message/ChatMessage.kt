@@ -26,12 +26,12 @@ enum class ChatMessageType {
 
 /** Row ownership is independent from the payload type, direction and OCR quality. */
 enum class ChatMessageRowKind {
-    CHAT_MESSAGE, SYSTEM_NOTICE, SYSTEM_CARD, TIME_SEPARATOR, UNKNOWN, NON_MESSAGE
+    CHAT_MESSAGE, NON_MESSAGE, UNKNOWN
 }
 
 enum class ChatMessageRowReason {
-    FORMAL_MESSAGE_BODY, CLASSIFIED_MEDIA_BODY, NOTICE_LAYOUT, SYSTEM_CARD_LAYOUT,
-    TIMESTAMP_LAYOUT, ROW_UNAVAILABLE, ROW_NOT_VISIBLE, INCOMPLETE_STRUCTURE,
+    FORMAL_MESSAGE_BODY, CLASSIFIED_MEDIA_BODY,
+    ROW_UNAVAILABLE, ROW_NOT_VISIBLE, INCOMPLETE_STRUCTURE,
     UNRECOGNIZED_STRUCTURE, NO_CHAT_MESSAGE_OWNERSHIP
 }
 
@@ -50,13 +50,8 @@ data class ChatMessageRowClassification(
     val contentQuality: MessageContentQuality? = null
 ) {
     /** Complete structure with no message ownership is sufficient; auxiliary subtype is irrelevant. */
-    val isConfirmedNonMessage: Boolean get() = when (kind) {
-        ChatMessageRowKind.SYSTEM_NOTICE -> reason == ChatMessageRowReason.NOTICE_LAYOUT
-        ChatMessageRowKind.SYSTEM_CARD -> reason == ChatMessageRowReason.SYSTEM_CARD_LAYOUT
-        ChatMessageRowKind.TIME_SEPARATOR -> reason == ChatMessageRowReason.TIMESTAMP_LAYOUT
-        ChatMessageRowKind.NON_MESSAGE -> reason == ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
-        else -> false
-    }
+    val isConfirmedNonMessage: Boolean get() =
+        kind == ChatMessageRowKind.NON_MESSAGE && reason == ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
 }
 
 /** Content trust is independent from whether a message row was structurally parsed. */
@@ -406,9 +401,7 @@ data class ChatMessageBatch(
             } else "") +
             (if (rowClassifications.isNotEmpty()) {
                 "；消息行分类：聊天=${rowClassifications.count { it.kind == ChatMessageRowKind.CHAT_MESSAGE }}" +
-                    "；系统提示=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_NOTICE }}" +
-                    "；系统卡片=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_CARD }}" +
-                    "；时间分隔=${rowClassifications.count { it.kind == ChatMessageRowKind.TIME_SEPARATOR }}" +
+                    "；非消息=${rowClassifications.count { it.isConfirmedNonMessage }}" +
                     "；待核实=${rowClassifications.count { it.kind == ChatMessageRowKind.UNKNOWN }}" +
                     "；有效序列槽位=${effectiveRows.size}；有效末行=${if (effectiveTailRowBounds == null) "未确认" else "已确认"}"
             } else "") +
@@ -468,7 +461,7 @@ data class ChatMessageBatch(
 
         /** Raw indices prove that collection did not omit/duplicate a slot. They do not
          * define business adjacency or require auxiliary layout/subtype/geometry matching.
-         * Legacy known-non-message classifications and D2-A generic NON_MESSAGE are both resolved.
+         * Complete generic non-message observations are resolved without any subtype contract.
          */
         private fun hasResolvedObservationRange(
             rows: List<ChatMessageRowClassification>, first: Int, last: Int

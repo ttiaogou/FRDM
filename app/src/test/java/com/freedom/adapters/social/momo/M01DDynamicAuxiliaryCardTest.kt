@@ -73,8 +73,8 @@ class M01DDynamicAuxiliaryCardTest {
 
     @Test fun capturedFeedIsAuxiliaryBeforeAndAfterManualScroll() {
         for (row in listOf(classify(), classify(index = 1, bounds = beforeManualScroll))) {
-            assertEquals(ChatMessageRowKind.SYSTEM_CARD, row.kind)
-            assertEquals(ChatMessageRowReason.SYSTEM_CARD_LAYOUT, row.reason)
+            assertEquals(ChatMessageRowKind.NON_MESSAGE, row.kind)
+            assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, row.reason)
             assertTrue(row.isConfirmedNonMessage)
             assertNull(row.contentType)
             assertNull(row.contentQuality)
@@ -165,7 +165,7 @@ class M01DDynamicAuxiliaryCardTest {
             classify(notice, index = 4, bounds = raw[4])
         )
         assertEquals(listOf(ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowKind.CHAT_MESSAGE,
-            ChatMessageRowKind.SYSTEM_NOTICE, ChatMessageRowKind.SYSTEM_CARD, ChatMessageRowKind.SYSTEM_NOTICE),
+            ChatMessageRowKind.NON_MESSAGE, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowKind.NON_MESSAGE),
             rows.map { it.kind })
         // Synthetic verified OCR payloads for the original two message slots; no real chat text.
         val messages = (0..1).map { index ->

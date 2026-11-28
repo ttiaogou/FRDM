@@ -7115,9 +7115,12 @@ internal class MomoSocialAdapter(
     ) {
         val contactId = identity?.contactId?.takeIf(String::isNotBlank) ?: return
         if (identity.confidence != ContactIdentityConfidence.PLATFORM_ID_VERIFIED) return
-        if (batch.windowSessionKey.isNullOrBlank() || batch.messages.isEmpty()) return
+        if (batch.windowSessionKey.isNullOrBlank()) return
+        // Persist only payloads admitted by the collection owner's exact row evidence.
+        val confirmedMessages = batch.messages.filter(batch::hasConfirmedChatRow)
+        if (confirmedMessages.isEmpty()) return
 
-        val inputs = batch.messages.map { message ->
+        val inputs = confirmedMessages.map { message ->
             ConversationMessageInput(
                 messageFingerprint = message.stableLogicalMessageId,
                 direction = message.direction.name,

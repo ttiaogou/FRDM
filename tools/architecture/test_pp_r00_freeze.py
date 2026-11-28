@@ -632,6 +632,16 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("91af953813f8cb79f15ba380ddb5cfd48e5b4f3a", reviewed_s1[path])
         reviewed_s1[path] = "2cb5a35fa4d79a38ed687e4b2b40e28b80ff046a"
+        # M01-D2-C: remove auxiliary subtype recognizers; reuse confirmed-row ownership at storage.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt": ("97e417a5aee70343ff327226708fe34dcbc974ec", "96867c0facbeb7a4320a84e608d548489a522a2a"),
+            "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt": ("2cb5a35fa4d79a38ed687e4b2b40e28b80ff046a", "15e3b41b51ead85a82a3e7e6fd875b899f6c1ed4"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("e74e5858460f4179a01a80a5c249708ca66c29d8", "92ab53265a42ee556c1e8715a1b91bb12b44d93a"),
+            "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndex.kt": ("51e035debbe11de7615168263ca7372e7218e809", "377d12300e31f9cd909a51484f0b6ac43da296c9"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

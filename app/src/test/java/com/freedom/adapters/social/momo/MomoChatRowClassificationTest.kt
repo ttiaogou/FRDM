@@ -47,7 +47,7 @@ class MomoChatRowClassificationTest {
         assertEquals(ChatMessageDirection.OUTGOING, row.direction)
     }
 
-    @Test fun capturedNoticeTimeAndEmbeddedGameCardHaveDistinctOwnership() {
+    @Test fun capturedNoticeTimeAndEmbeddedGameCardShareGenericNonMessageOwnership() {
         val wrapper = node(emptyList(), "", "LinearLayout", "")
         val notice = node(listOf(0), "message_tv_noticemessage", "TextView", "", "message_tv_noticemessage")
         val time = node(listOf(0), "message_tv_timestamp", "TextView", "", "message_tv_timestamp")
@@ -57,10 +57,12 @@ class MomoChatRowClassificationTest {
         val game = node(listOf(1, 1), "game_content", "FrameLayout", "", "message_layout_messagecontainer", "game_content")
         fun classify(nodes: List<MomoChatMessageLayoutNodeEvidence>, complete: Boolean = true) =
             MomoChatRowCandidatePolicy.classifyCollectedRow(6, bounds, nodes, emptyList(), complete)
-        assertEquals(ChatMessageRowKind.SYSTEM_NOTICE, classify(listOf(wrapper, notice)).kind)
-        assertEquals(ChatMessageRowKind.TIME_SEPARATOR, classify(listOf(wrapper, time)).kind)
+        assertEquals(ChatMessageRowKind.NON_MESSAGE, classify(listOf(wrapper, notice)).kind)
+        assertEquals(ChatMessageRowKind.NON_MESSAGE, classify(listOf(wrapper, time)).kind)
         val card = classify(listOf(wrapper, time, container, web, webView, game))
-        assertEquals(ChatMessageRowKind.SYSTEM_CARD, card.kind)
+        assertEquals(ChatMessageRowKind.NON_MESSAGE, card.kind)
+        assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, card.reason)
+        assertTrue(card.isConfirmedNonMessage)
         assertNull(card.direction)
         assertNull(card.contentType)
         assertNull(card.contentQuality)
@@ -90,8 +92,8 @@ class MomoChatRowClassificationTest {
             listOf(root, body, avatar), listOf(body), true)
         val unknown = chat.copy(rowIndex = 5, kind = ChatMessageRowKind.UNKNOWN,
             reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
-        val notice = ChatMessageRowClassification(6, bounds, ChatMessageRowKind.SYSTEM_NOTICE,
-            ChatMessageRowReason.NOTICE_LAYOUT)
+        val notice = ChatMessageRowClassification(6, bounds, ChatMessageRowKind.NON_MESSAGE,
+            ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
         val targets = (4..6).map { ChatMessageOcrTarget(it, bounds, bounds, null, null) }
         val messages = (4..6).map { ChatMessage("m$it", ChatMessageDirection.INCOMING,
             ChatMessageType.EMOJI, null, bounds, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,

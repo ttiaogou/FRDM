@@ -19,13 +19,13 @@ class M01CDraftRecoveryTest {
     private fun row(i: Int, kind: ChatMessageRowKind, reason: ChatMessageRowReason) =
         ChatMessageRowClassification(i, raw[i], kind, reason)
     private val rows = listOf(
-        row(0, ChatMessageRowKind.SYSTEM_NOTICE, ChatMessageRowReason.NOTICE_LAYOUT),
+        row(0, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
         row(1, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
-        row(2, ChatMessageRowKind.SYSTEM_NOTICE, ChatMessageRowReason.NOTICE_LAYOUT),
+        row(2, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
         row(3, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
         row(4, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
-        row(5, ChatMessageRowKind.SYSTEM_NOTICE, ChatMessageRowReason.NOTICE_LAYOUT),
-        row(6, ChatMessageRowKind.SYSTEM_CARD, ChatMessageRowReason.SYSTEM_CARD_LAYOUT))
+        row(5, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
+        row(6, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP))
     private fun text(i: Int, direction: ChatMessageDirection = ChatMessageDirection.INCOMING) =
         ChatMessage("m$i", direction, ChatMessageType.TEXT, "你好", raw[i],
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, observationRowIndex = i)

@@ -305,6 +305,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-D2-B: exact sequence contract change without altering physical send proof.
                 self.assertEqual("7df8058d27f92a1d24cf3cb98267f1e0dc5bd50c", expected[path])
                 expected[path] = "6bd3738ced95cdbb1452e178cd0b1c1273a4a3f8"
+                # M01-D2-C: exact source pins; original safety inventory unchanged.
+                self.assertEqual("6bd3738ced95cdbb1452e178cd0b1c1273a4a3f8", expected[path])
+                expected[path] = "e04c4ea54b8566c0b53911ce7bf6ef4351e519b1"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -466,6 +469,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 path = "AGENTS.md"
                 self.assertEqual("e0879a754be35699d0cc8741caa4e31cccd1aa1b", expected[path])
                 expected[path] = "edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f"
+            if field == "protected_test_files":
+                # M01-D2-C: append confirmed-row index regression; retain historical tests.
+                path = "business/src/test/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndexTest.kt"
+                self.assertEqual("11f70a6154b4a1bb5bee6de70d5ef14342b90c25", expected[path])
+                expected[path] = "55f730721f135061e30871922fb77a8ebf9f7a9d"
             issues.extend(evidence_violations(ROOT, expected))
         # New R04 regression evidence is pinned independently of the historical inventory.
         issues.extend(evidence_violations(ROOT, {
@@ -841,6 +849,22 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "business/src/test/kotlin/com/freedom/features/aireply/ai/EffectiveChatMessageSequenceTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "78b7d3334caf7d40ea7eec3bc4e4112d5fe68b10"
+        # M01-D2-C: retain every migrated test, replace only retired subtype fixtures.
+        for path, (previous, current) in {
+            "app/src/test/java/com/freedom/adapters/social/momo/M01DDynamicAuxiliaryCardTest.kt": ("9215e22cf11352802431d1ada39e3ddeccb30f9e", "67ab24abff18247517568cdb411332a8fa361641"),
+            "app/src/test/java/com/freedom/adapters/social/momo/MomoChatRowClassificationTest.kt": ("fd83701cc541f75ac8c8e00699b7619b81b857b7", "d377bcbac99d1247c6e8c2e09e919357b577998b"),
+            "business/src/test/kotlin/com/freedom/features/aireply/ai/EffectiveChatMessageSequenceTest.kt": ("78b7d3334caf7d40ea7eec3bc4e4112d5fe68b10", "e8ddfdd2787314f592202173ad32b6f77eae7579"),
+            "tools/architecture/test_pp_m02_private_identity_reuse.py": ("237eec5763e1e1169bfc2241af185e47dd98db63", "21cb01f4d72775c09339220e20be5e0d5e9edb44"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        for path, current in {
+            "business/src/test/kotlin/com/freedom/features/aireply/ai/M01CDraftRecoveryTest.kt": "3ca28399724314fb0aa3f728ae43dd51ae896c47",
+            "business/src/test/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndexTest.kt": "55f730721f135061e30871922fb77a8ebf9f7a9d",
+            "tools/architecture/test_pp_m01d2c_positive_message_boundary.py": "743abaac0f02baace1fda61efc53abe221fb9254",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = current
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

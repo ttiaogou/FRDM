@@ -11,15 +11,13 @@ class EffectiveChatMessageSequenceTest {
     private fun row(index: Int, kind: ChatMessageRowKind, reason: ChatMessageRowReason) =
         ChatMessageRowClassification(index, bounds(index), kind, reason)
     private fun chat(index: Int) = row(index, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY)
-    private fun notice(index: Int) = row(index, ChatMessageRowKind.SYSTEM_NOTICE, ChatMessageRowReason.NOTICE_LAYOUT)
-    private fun card(index: Int) = row(index, ChatMessageRowKind.SYSTEM_CARD, ChatMessageRowReason.SYSTEM_CARD_LAYOUT)
-    private fun time(index: Int) = row(index, ChatMessageRowKind.TIME_SEPARATOR, ChatMessageRowReason.TIMESTAMP_LAYOUT)
+    private fun auxiliary(index: Int) = row(index, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
     private fun unknown(index: Int) = row(index, ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
     private fun text(index: Int) = ChatMessage("m$index", ChatMessageDirection.INCOMING, ChatMessageType.TEXT,
         "你好", bounds(index), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, observationRowIndex = index)
     private fun visual(index: Int) = text(index).copy(type = ChatMessageType.EMOJI, content = null,
         contentQuality = MessageContentQuality.AMBIGUOUS)
-    private val observedRows = listOf(notice(0), chat(1), notice(2), chat(3), chat(4), notice(5), card(6))
+    private val observedRows = listOf(auxiliary(0), chat(1), auxiliary(2), chat(3), chat(4), auxiliary(5), auxiliary(6))
     private fun resolve(rows: List<ChatMessageRowClassification>, complete: Map<Int, ScreenRect> = mapOf(4 to bounds(4)),
         reliable: Boolean = true, last: Int = 6) =
         ChatMessageBatch.resolveCompleteEffectiveTail(rows, last, complete, viewport, reliable)
@@ -64,22 +62,22 @@ class EffectiveChatMessageSequenceTest {
     @Test fun tailProofRequiresRealMessageGeometryAndCompleteObservationNotAuxiliaryGeometry() {
         assertNull(resolve(observedRows.map { if (it.rowIndex == 6) unknown(6) else it }))
         assertNull(resolve(observedRows.filterNot { it.rowIndex == 5 }))
-        assertNull(resolve(observedRows + card(6)))
+        assertNull(resolve(observedRows + auxiliary(6)))
         // Auxiliary UI geometry is not part of message order or tail proof.
-        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 6) card(6).copy(rowBounds =
+        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 6) auxiliary(6).copy(rowBounds =
             ScreenRect(0, 600, 720, 1500)) else it }))
-        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 5) notice(5).copy(rowBounds =
+        assertEquals(bounds(4), resolve(observedRows.map { if (it.rowIndex == 5) auxiliary(5).copy(rowBounds =
             ScreenRect(0, 450, 720, 600)) else it }))
         assertNull(resolve(observedRows.map { if (it.rowIndex == 4) chat(4).copy(rowBounds =
             ScreenRect(0, 400, 720, 1500)) else it }, mapOf(4 to ScreenRect(0, 400, 720, 1500))))
         assertNull(resolve(observedRows, emptyMap()))
         assertNull(resolve(observedRows, reliable = false))
         assertNull(resolve(observedRows, last = 7))
-        assertNull(resolve(listOf(notice(0), card(1)), last = 1))
+        assertNull(resolve(listOf(auxiliary(0), auxiliary(1)), last = 1))
     }
 
     @Test fun unknownMissingAndUnreadRealRowsAreNotRemovedFromContinuityProof() {
-        for (replacement in listOf(unknown(2), chat(2), time(2).copy(reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE))) {
+        for (replacement in listOf(unknown(2), chat(2), auxiliary(2).copy(reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE))) {
             val value = batch(observedRows.map { if (it.rowIndex == 2) replacement else it })
             assertFalse(value.areConsecutiveEffectiveMessages(text(3), text(1)))
             assertEquals(replacement.kind == ChatMessageRowKind.CHAT_MESSAGE,
