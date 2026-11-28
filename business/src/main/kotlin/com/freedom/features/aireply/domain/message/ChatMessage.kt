@@ -24,6 +24,32 @@ enum class ChatMessageType {
 }
 
 
+/** Row ownership is independent from the payload type, direction and OCR quality. */
+enum class ChatMessageRowKind {
+    CHAT_MESSAGE, SYSTEM_NOTICE, SYSTEM_CARD, TIME_SEPARATOR, UNKNOWN
+}
+
+enum class ChatMessageRowReason {
+    FORMAL_MESSAGE_BODY, CLASSIFIED_MEDIA_BODY, NOTICE_LAYOUT, SYSTEM_CARD_LAYOUT,
+    TIMESTAMP_LAYOUT, ROW_UNAVAILABLE, ROW_NOT_VISIBLE, INCOMPLETE_STRUCTURE,
+    UNRECOGNIZED_STRUCTURE
+}
+
+/** One bounded raw-list observation. No message text, Android node, contact ID or send authority.
+ * Null direction/type/quality means not applicable to a positively classified non-message row.
+ * UNKNOWN ownership is not permission to skip the row or to use it as model input.
+ */
+data class ChatMessageRowClassification(
+    val rowIndex: Int,
+    val rowBounds: ScreenRect?,
+    val kind: ChatMessageRowKind,
+    val reason: ChatMessageRowReason,
+    val contentType: ChatMessageType? = null,
+    val direction: ChatMessageDirection? = null,
+    val directionEvidence: DirectionEvidence? = null,
+    val contentQuality: MessageContentQuality? = null
+)
+
 /** Content trust is independent from whether a message row was structurally parsed. */
 enum class MessageContentQuality {
     /** Text admitted for model input after the message-read structural checks. */
@@ -223,7 +249,9 @@ data class ChatMessageBatch(
     /** P2 text evidence only. P0 admission and message content are intentionally unchanged. */
     val ocrTextProjectionsByRowIndex: Map<Int, OcrTextProjection> = emptyMap(),
     /** Process OCR worker still occupied; no OCR was attempted and no result may be consumed. */
-    val ocrAdmissionDeferred: Boolean = false
+    val ocrAdmissionDeferred: Boolean = false,
+    /** Raw-index classifications, including confirmed non-messages and unconfirmed slots. */
+    val rowClassifications: List<ChatMessageRowClassification> = emptyList()
 ) {
     val effectiveObservationBatchId: String
         get() = observationBatchId.ifBlank { "${windowSessionKey.orEmpty()}@${capturedAtMillis}" }
@@ -283,6 +311,13 @@ data class ChatMessageBatch(
             (messageListUnavailableReason?.takeIf { it.isNotBlank() }?.let { "；列表不可用原因=$it" } ?: "") +
             (if (messageStructureEvidence.isNotEmpty()) {
                 "；结构消息行=${messageStructureEvidence.size}"
+            } else "") +
+            (if (rowClassifications.isNotEmpty()) {
+                "；消息行分类：聊天=${rowClassifications.count { it.kind == ChatMessageRowKind.CHAT_MESSAGE }}" +
+                    "；系统提示=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_NOTICE }}" +
+                    "；系统卡片=${rowClassifications.count { it.kind == ChatMessageRowKind.SYSTEM_CARD }}" +
+                    "；时间分隔=${rowClassifications.count { it.kind == ChatMessageRowKind.TIME_SEPARATOR }}" +
+                    "；待核实=${rowClassifications.count { it.kind == ChatMessageRowKind.UNKNOWN }}"
             } else "") +
             (if (ocrTargets.isNotEmpty()) "；OCR候选区域=${ocrTargets.size}" else "") +
             (if (ocrAttempted) {

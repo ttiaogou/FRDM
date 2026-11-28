@@ -56,12 +56,41 @@ INVERSE = {
   ]
 }
 
+# M01-A: reverse only the exact authorized row-classification hunks before replaying
+# R08-H's original fallback migration. Any other change still fails the old blob proof.
+M01_A_READER_INVERSE = [
+    ("            structureEvidence,\n            ocrTarget,\n            classification = classify(candidate, ocrTarget)\n        )", "            structureEvidence,\n            ocrTarget\n        )"),
+    ("                unexposedMessageTextViews.size, structureEvidence, ocrTarget,\n                classification = classify(target = ocrTarget)\n            )", "                unexposedMessageTextViews.size, structureEvidence, ocrTarget\n            )"),
+    ("        fun classify(candidate: ChatMessageCandidate? = null, target: ChatMessageOcrTarget? = null) =\n            MomoChatRowCandidatePolicy.classifyCollectedRow(rowIndex, rowBounds, layoutNodeEvidence,\n                visibleFormalBodies, !truncated && !classificationIncomplete && coordinateSpaceReliable, candidate, target)\n        if (!hasFormalContainer && !hasMediaContainer) {\n            // Preserve the existing message read/counter behavior for non-candidates.\n            return RowRead(null, false, 0, 0, classification = classify())\n        }\n\n        val rowViewIds = signatures.map { signature ->", "        val rowViewIds = signatures.map { signature ->"),
+    ("                        val child = safeNode { node.getChild(childIndex) }\n                        if (child == null) {\n                            classificationIncomplete = true\n                            continue\n                        }\n                        queue.add(", "                        val child = safeNode { node.getChild(childIndex) } ?: continue\n                        queue.add("),
+    ("                    val layoutNode = MomoChatMessageLayoutNodeEvidence(\n                        viewId = viewId,\n                        className = normalizedClass,\n                        path = pending.path,\n                        viewIdTrail = idTrail\n                    )\n                    layoutNodeEvidence += layoutNode\n                    if (hasFormalContainer && MomoChatRowCandidatePolicy.isFormalTextContainer(viewId) &&\n                        !bounds.isEmpty && intersects(bounds, listBounds) && intersects(bounds, rowBounds)) {\n                        visibleFormalBodies += layoutNode\n                    }\n\n                    if ((hasFormalContainer || hasMediaContainer) && !bounds.isEmpty && intersects(bounds, listBounds) &&", "                    layoutNodeEvidence += MomoChatMessageLayoutNodeEvidence(\n                        viewId = viewId,\n                        className = normalizedClass,\n                        path = pending.path,\n                        viewIdTrail = idTrail\n                    )\n\n                    if (!bounds.isEmpty && intersects(bounds, listBounds) &&"),
+    ("                    val contentDescription = if (hasFormalContainer || hasMediaContainer)\n                        safeString { node.contentDescription?.toString().orEmpty() }.trim() else \"\"\n                    val text = if (hasFormalContainer || hasMediaContainer)\n                        safeString { node.text?.toString().orEmpty() }.trim() else \"\"", "                    val contentDescription = safeString { node.contentDescription?.toString().orEmpty() }.trim()\n                    val text = safeString { node.text?.toString().orEmpty() }.trim()"),
+    ("        val layoutNodeEvidence = ArrayList<MomoChatMessageLayoutNodeEvidence>()\n        val visibleFormalBodies = ArrayList<MomoChatMessageLayoutNodeEvidence>()\n        var classificationIncomplete = false\n        val signatures", "        val layoutNodeEvidence = ArrayList<MomoChatMessageLayoutNodeEvidence>()\n        val signatures"),
+    ("        // Collect bounded structure for every visible row, including non-message UI.\n        // Only the existing formal/media paths may collect payload evidence or OCR targets.\n        val queue", "        if (!hasFormalContainer && !hasMediaContainer) {\n            recycle(row)\n            return RowRead(null, false, 0, 0)\n        }\n\n        val queue"),
+    ("            return RowRead(null, false, 0, 0, classification = ChatMessageRowClassification(\n                rowIndex, rowBounds, ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.ROW_NOT_VISIBLE))\n        }\n\n        // 仅对正式文本容器", "            return RowRead(null, false, 0, 0)\n        }\n\n        // 仅对正式文本容器"),
+    ("            completeTailRowBounds = completeTailRowBounds,\n            rowClassifications = rowClassifications\n        )", "            completeTailRowBounds = completeTailRowBounds\n        )"),
+    ("            val row = safeNode { listNode.getChild(index) }\n            if (row == null) {\n                rowClassifications += ChatMessageRowClassification(index, null,\n                    ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.ROW_UNAVAILABLE)\n                continue\n            }\n            scannedRows++\n            val rowRead = readRow(row, index, listBounds, coordinateSpaceReliable)\n            rowClassifications += rowRead.classification\n", "            val row = safeNode { listNode.getChild(index) } ?: continue\n            scannedRows++\n            val rowRead = readRow(row, index, listBounds, coordinateSpaceReliable)\n"),
+    ("        val ocrTargets = ArrayList<ChatMessageOcrTarget>()\n        val rowClassifications = ArrayList<ChatMessageRowClassification>()\n", "        val ocrTargets = ArrayList<ChatMessageOcrTarget>()\n"),
+    ("            ocrTextProjectionsByRowIndex = result.textProjectionsByRowIndex,\n            rowClassifications = if (result.invalidated || result.admissionDeferred) batch.rowClassifications\n                else MomoChatRowCandidatePolicy.mergeOcrClassifications(batch.rowClassifications,\n                    ocrMessages, batch.ocrTargets, result.qualityByRowIndex)\n        )", "            ocrTextProjectionsByRowIndex = result.textProjectionsByRowIndex\n        )"),
+    ("            completeTailRowBounds = readResult.completeTailRowBounds,\n            rowClassifications = readResult.rowClassifications,\n", "            completeTailRowBounds = readResult.completeTailRowBounds,\n"),
+    ("        val completeTailRowBounds: ScreenRect? = null,\n        val rowClassifications: List<ChatMessageRowClassification> = emptyList()\n    )", "        val completeTailRowBounds: ScreenRect? = null\n    )"),
+    ("        val ocrTarget: ChatMessageOcrTarget? = null,\n        val classification: ChatMessageRowClassification\n    )", "        val ocrTarget: ChatMessageOcrTarget? = null\n    )"),
+    ("import com.freedom.features.aireply.domain.message.ChatMessageBatch\nimport com.freedom.features.aireply.domain.message.ChatMessageRowClassification\nimport com.freedom.features.aireply.domain.message.ChatMessageRowKind\nimport com.freedom.features.aireply.domain.message.ChatMessageRowReason\n", "import com.freedom.features.aireply.domain.message.ChatMessageBatch\n"),
+]
+
 def restore_sources(sources, shared):
     if git_blob(shared.encode("utf-8")) != SHARED_BLOB:
         raise AssertionError("R08-H shared read fallback changed")
     restored = {}
     for path, edits in INVERSE.items():
         current = sources[path]
+        if path.endswith("MomoChatMessageReader.kt"):
+            for new, old in M01_A_READER_INVERSE:
+                if current.count(new) != 1:
+                    raise AssertionError("M01-A inverse anchor changed: " + path)
+                current = current.replace(new, old, 1)
+            if git_blob(current.encode("utf-8")) != "2eeddb722db9e09ccd8ff0b7a141ae6973b537f1":
+                raise AssertionError("M01-A reader baseline not reconstructed")
         for new, old in edits:
             if current.count(new) != 1:
                 raise AssertionError("R08-H inverse anchor changed: " + path)

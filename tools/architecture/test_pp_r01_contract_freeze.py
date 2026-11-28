@@ -284,6 +284,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "08924d4e4e5f53e5bf92cbe4491d8f86140a6a83"
                 self.assertEqual("08924d4e4e5f53e5bf92cbe4491d8f86140a6a83", expected[path])
                 expected[path] = "a7b0c1814dd63d7068648491c8f8b5433fbcdad2"
+                # M01-A: pin the exact reviewed R00 gate, including the previous diagnostic registration.
+                self.assertEqual("a7b0c1814dd63d7068648491c8f8b5433fbcdad2", expected[path])
+                expected[path] = "da007be71e0690977d4cafb45309856bc6ede80a"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -321,6 +324,12 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "f04e2799da2692d1a3a6a754915cb04914e84684"
                 self.assertEqual("f04e2799da2692d1a3a6a754915cb04914e84684", expected[path])
                 expected[path] = "8037c1a237bd0ca8ac14962497656bf6fcf830fb"
+                # Prior diagnostic fix only added tests; keep the exact predecessor and replacement.
+                self.assertEqual("8037c1a237bd0ca8ac14962497656bf6fcf830fb", expected[path])
+                expected[path] = "ba4e51ba175f49ede147183ec4814a731afd1492"
+                path = "app/src/test/java/com/freedom/ocr/OcrPerformanceDiagnosticsTest.kt"
+                self.assertEqual("31a85b6d8a8ea69ac157a75c14d1f1d4c0f6133c", expected[path])
+                expected[path] = "9746039d29c2f414d61435ed612c9094bc3f1db6"
             if field == "protected_test_files":
                 # R11-A retains all prior tests and adds the device-observed system label case.
                 path = "app/src/test/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicyTest.kt"
