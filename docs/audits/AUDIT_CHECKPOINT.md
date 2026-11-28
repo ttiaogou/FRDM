@@ -5,17 +5,17 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 17358ab84e595eb89467e69d6d1b5757ab326bf3 |
-| reviewedTree | 32a3e30ffee67221aeaa6fcfa04dc4b777f13717 |
+| reviewedHead | 1ece9c3cc23f5537260202655f751528cf340c93 |
+| reviewedTree | 731a9c282685152e3b9817445ff3ef972cf4690d |
 | 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
-| 当前任务 | R11-A/B CI 修复（保留 D01-F） |
-| 当前状态 | CI_CORRECTED / VERIFY_PENDING；46156120864 两项失败，其他三项成功；新 CI 待验 |
-| 验证策略 | R11-A 原测试断言不变，R11-B 精确启动正负向测试，原架构与 D01-F 检测不变；新 CI 待验 |
+| 当前任务 | R11-B CI 第二次修复：启动记录专用判定顺序 |
+| 当前状态 | CI_CORRECTED / VERIFY_PENDING；46157001787 core 两项失败，架构与两 APK 已通过，CodeQL 初查运行中；新 CI 待验 |
+| 验证策略 | R11-B 保留启动正负向断言及新增路径元数据/后缀保护；独立 Kotlin 片段通过，完整 CI 待验 |
 | 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | RunLogBudgetPolicy、两个现有单测、R00/R01 精确 pin 及治理记录；D01-F、业务边界、S0、原清单和 CI 配置不改 |
+| 改动范围 | RunLogBudgetPolicy、原日志单测、R00/R01 精确 pin 及治理记录；D01-F、R11-A、业务边界、S0、原清单和 CI 配置不改 |
 | 下一阶段 | 核验修复后完整 CI；原 D01-F 单按钮及综合导出、R11 边界及异常取证真机事项保留 |
 
 ## R11-B 证据

@@ -359,6 +359,12 @@ class RunLogBudgetPolicyTest {
             assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel("$message；TIMEOUT"))
             assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；读取失败"))
         }
+        // Path components are metadata, even if they resemble failure keywords.
+        val keywordDirectory = directory.replace("/Documents/", "/Documents/ERROR/")
+        assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.inferLevel(startup + keywordDirectory))
+        assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel(startup + keywordDirectory + "；读取失败"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + " TIMEOUT"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + "；取消"))
         assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + "；状态=UNKNOWN"))
         assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + ""))
     }

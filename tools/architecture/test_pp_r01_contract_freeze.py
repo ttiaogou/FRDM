@@ -282,6 +282,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "3dcfc3c2158aea0d4115a60eff5f6e48e2ed6466"
                 self.assertEqual("3dcfc3c2158aea0d4115a60eff5f6e48e2ed6466", expected[path])
                 expected[path] = "08924d4e4e5f53e5bf92cbe4491d8f86140a6a83"
+                self.assertEqual("08924d4e4e5f53e5bf92cbe4491d8f86140a6a83", expected[path])
+                expected[path] = "a7b0c1814dd63d7068648491c8f8b5433fbcdad2"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -317,6 +319,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "851f840a31195a7b9c468783e25917ccecc505c4"
                 self.assertEqual("851f840a31195a7b9c468783e25917ccecc505c4", expected[path])
                 expected[path] = "f04e2799da2692d1a3a6a754915cb04914e84684"
+                self.assertEqual("f04e2799da2692d1a3a6a754915cb04914e84684", expected[path])
+                expected[path] = "8037c1a237bd0ca8ac14962497656bf6fcf830fb"
             if field == "protected_test_files":
                 # R11-A retains all prior tests and adds the device-observed system label case.
                 path = "app/src/test/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicyTest.kt"

@@ -256,6 +256,16 @@ object RunLogBudgetPolicy {
      */
     internal fun isRoutineLegacyObservation(message: String): Boolean {
         val body = legacyObservationBody(message)
+        // Recognize the exact success producer before scanning free-form failure keywords.
+        // The directory is metadata, not an outcome; a suffix is not a directory.
+        val startupPrefix = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
+        if (body.startsWith(startupPrefix)) {
+            val directory = body.substring(startupPrefix.length)
+            return directory.startsWith("/") && directory.length > 1 &&
+                directory.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||
+                    it == '/' || it == '_' || it == '.' || it == '-' }
+        }
+
         val value = body.uppercase(Locale.ROOT)
         if (listOf("FATAL", "致命", "CRASH", "崩溃", "ERROR", "EXCEPTION", "异常", "失败",
                 "TIMEOUT", "超时", "REJECTED", "DEFERRED_NOT_READY", "FAILED", "取消", "丢弃")
@@ -280,16 +290,6 @@ object RunLogBudgetPolicy {
         if (Regex("""^导航事务\[UNMATCHED\]：未找到唯一来源点击；package=[A-Za-z0-9_.]+；targetActivity=[A-Za-z0-9_.$]+；sourcePageGeneration=-?\d+；targetPageGeneration=-?\d+；targetWindowId=-?\d+；transitionAtUptimeMs=\d+$""").matches(body)) return true
         if (Regex("""^统一页面恢复\[UNMATCHED_OBSERVATION\]：未登记导航；targetActivity=[A-Za-z0-9_.$]+；等待目标页面指纹，不直接判定UNKNOWN或恢复$""").matches(body)) return true
         if (Regex("""^收到的招呼入口位置记忆\[OBSERVED\]：previous=(?:UNKNOWN|VISIBLE);position=(?:UNKNOWN;reason=NO_CONFIRMED_BASELINE|VISIBLE;reason=ENTRY_VISIBLE)$""").matches(body)) return true
-        // This producer emits a fixed success sentence followed by a directory, not a
-        // free-form failure reason. Validate the directory separately; never allow suffixes.
-        val startupPrefix = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
-        if (body.startsWith(startupPrefix)) {
-            val directory = body.substring(startupPrefix.length)
-            if (directory.startsWith("/") && directory.length > 1 &&
-                directory.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||
-                    it == '/' || it == '_' || it == '.' || it == '-' }) return true
-        }
-
         val readiness = Regex("""^目标应用就绪状态\[TRANSITION\]：([A-Z]+)->([A-Z]+)；MODE=[A-Z_]+；PACKAGE=[A-Z0-9_.]+；ACTIVITY=[A-Z0-9_.$]+；WINDOWID=-?\d+；PAGEGENERATION=-?\d+；REASON=(.+)$""").matchEntire(value)
             ?: return false
         val (previous, current, reason) = readiness.destructured

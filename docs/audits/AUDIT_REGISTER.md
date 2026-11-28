@@ -94,3 +94,5 @@ R10-003 追加 CI 证据：基线 0839659c0824bf77bc0c0136ca550090f0ae4f84，CI 
 R10-003 取证复核：上传的 22:24:31 综合 ZIP 包含 incidents/page_nodes/page-1.json；对应运行目录 diagnostic_manifest.json 的相对路径、35138 字节及 SHA256 80340e9ab49778cd2e11638b75209751f7c752b186999e1ff8f51f79cd060d43 均与实际文件一致。此前误认为缺少清单项，现纠正；不修改清单格式。R10-B 完整 CI 46153406059 success；本次拦截及异常节点真机通过，容量等场景未穷尽。
 
 R11-001/002 CI 修复：PP 17358ab84e595eb89467e69d6d1b5757ab326bf3（包含 D01-F）CI 46156120864 架构、Freedom APK、OCR APK success；单测和 CodeQL 失败。测试 fixture 对普通 ChatListCandidateSnapshot 调用不存在的 copy()，改为现有构造器参数，所有原断言保留；core 287 项中 1 项失败，启动样本预期 INFO 实际 WARN，改为固定启动前缀与独立路径字符校验，保留真实异常后缀负向断言并补充单独测试。未改变业务边界、日志取证预算或 D01-F UI。精确 pin/逆向，新 CI 待验；未穷尽启动旧正则在 CI 中未匹配的内部原因。
+
+R11-002 第二次 CI 修复：1ece9c3cc23f5537260202655f751528cf340c93，CI 46157001787 core 288 项中 2 项失败（同一启动记录 INFO/WARN、直接 isRoutineLegacyObservation 断言），架构与两 APK job success，CodeQL 复核时未结束；旧 app fixture copy 编译错误未再出现。固定成功句和受限目录匹配从通用整行关键词筛选后移至筛选前，非法目录/后缀仍返回 false 走原分级。路径内关键词按元数据处理，实际异常后缀保护新增测试，旧断言不删。仅独立 Kotlin 启动匹配片段验证，不冒充完整 core/Gradle 测试；新 CI 待验。精确逆向恢复前一 blob 与历史 pin。
