@@ -92,3 +92,5 @@ R10-A 基线 aa68a9894146bab0d83a5cc6b7ff19ade398ed23 完整 CI 46151140749 succ
 R10-003 追加 CI 证据：基线 0839659c0824bf77bc0c0136ca550090f0ae4f84，CI 46152556918 三项 PP reduction 测试同因失败（AppCompositionRoot PageRuntimeLifecycle 4 > 2），其他任务跳过；本次将持续未确认的观察结果归还现有 RunSessionCoordinator，组装层不重复判定，原阈值不变，新增回归断言。状态仍 VERIFY_PENDING，新 CI 及真机取证待验。
 
 R10-003 取证复核：上传的 22:24:31 综合 ZIP 包含 incidents/page_nodes/page-1.json；对应运行目录 diagnostic_manifest.json 的相对路径、35138 字节及 SHA256 80340e9ab49778cd2e11638b75209751f7c752b186999e1ff8f51f79cd060d43 均与实际文件一致。此前误认为缺少清单项，现纠正；不修改清单格式。R10-B 完整 CI 46153406059 success；本次拦截及异常节点真机通过，容量等场景未穷尽。
+
+R11-001/002 CI 修复：PP 17358ab84e595eb89467e69d6d1b5757ab326bf3（包含 D01-F）CI 46156120864 架构、Freedom APK、OCR APK success；单测和 CodeQL 失败。测试 fixture 对普通 ChatListCandidateSnapshot 调用不存在的 copy()，改为现有构造器参数，所有原断言保留；core 287 项中 1 项失败，启动样本预期 INFO 实际 WARN，改为固定启动前缀与独立路径字符校验，保留真实异常后缀负向断言并补充单独测试。未改变业务边界、日志取证预算或 D01-F UI。精确 pin/逆向，新 CI 待验；未穷尽启动旧正则在 CI 中未匹配的内部原因。

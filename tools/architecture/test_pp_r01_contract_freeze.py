@@ -280,6 +280,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # D01-F: precise single-entry retirement on top of R11-B.
                 self.assertEqual("ec2f239a14fdac7c5dc033b66c933290286d63b0", expected[path])
                 expected[path] = "3dcfc3c2158aea0d4115a60eff5f6e48e2ed6466"
+                self.assertEqual("3dcfc3c2158aea0d4115a60eff5f6e48e2ed6466", expected[path])
+                expected[path] = "08924d4e4e5f53e5bf92cbe4491d8f86140a6a83"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -313,11 +315,15 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 path = "core/src/test/kotlin/com/freedom/core/logging/RunLogBudgetPolicyTest.kt"
                 self.assertEqual("b8decb728682de10decf67103ec03c024c4c8fde", expected[path])
                 expected[path] = "851f840a31195a7b9c468783e25917ccecc505c4"
+                self.assertEqual("851f840a31195a7b9c468783e25917ccecc505c4", expected[path])
+                expected[path] = "f04e2799da2692d1a3a6a754915cb04914e84684"
             if field == "protected_test_files":
                 # R11-A retains all prior tests and adds the device-observed system label case.
                 path = "app/src/test/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicyTest.kt"
                 self.assertEqual("e2ffffc1ccc11b2d32e3c1d1e2fe675bd3544d93", expected[path])
                 expected[path] = "bc6cbe8d17b26658565caa954ffbd88152bdc786"
+                self.assertEqual("bc6cbe8d17b26658565caa954ffbd88152bdc786", expected[path])
+                expected[path] = "24f00e8cbc0040b01ba8c4d8769d7d5253ec9497"
             if field == "protected_test_files":
                 # R10-B CI adds assertions without removing existing recovery coverage.
                 path = "app/src/test/java/com/freedom/application/runtime/RunSessionCoordinatorTest.kt"

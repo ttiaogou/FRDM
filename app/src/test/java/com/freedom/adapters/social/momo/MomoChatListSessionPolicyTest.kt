@@ -275,7 +275,12 @@ class MomoChatListSessionPolicyTest {
         preview: ScreenRect = ScreenRect(157, 460, 600, 500),
         previewFullyInside: Boolean = true,
         selectionClass: String = "PRIVATE_CHAT",
-        rowVisible: Boolean = true
+        rowVisible: Boolean = true,
+        nameText: String = "Contact",
+        unreadStatus: ChatUnreadStatus = ChatUnreadStatus.UNKNOWN,
+        unreadCount: Int? = null,
+        statusNewNodePresent: Boolean = false,
+        statusNewNodeObservationCount: Int = 0
     ) = ChatListCandidateSnapshot(
         rowIndex = 0,
         rowTarget = NodeTarget(WindowRef("com.immomo.momo", "MainActivity", 1), NodePath(listOf(1))),
@@ -286,7 +291,7 @@ class MomoChatListSessionPolicyTest {
         rowBoundsValid = row.right > row.left && row.bottom > row.top,
         avatarBounds = null,
         avatarPath = null,
-        nameText = "Contact",
+        nameText = nameText,
         nameSource = ChatNodeTextSource.NODE_TEXT,
         nameNodePath = NodePath(listOf(1, 0)),
         nameBounds = name,
@@ -307,7 +312,11 @@ class MomoChatListSessionPolicyTest {
         timestampNodePath = null,
         timestampBounds = null,
         timestampNodeVisibleToUser = false,
-        selectionClass = selectionClass
+        selectionClass = selectionClass,
+        unreadStatus = unreadStatus,
+        unreadCount = unreadCount,
+        statusNewNodePresent = statusNewNodePresent,
+        statusNewNodeObservationCount = statusNewNodeObservationCount
     )
 
     @Test
@@ -1263,7 +1272,8 @@ class MomoChatListSessionPolicyTest {
         )
         assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, classification.selectionClass)
         assertFalse(classification.selectable)
-        val row = boundaryCandidate(selectionClass = classification.selectionClass).copy(
+        val row = boundaryCandidate(
+            selectionClass = classification.selectionClass,
             nameText = "动态加热", unreadStatus = ChatUnreadStatus.UNREAD, unreadCount = 1,
             statusNewNodePresent = true, statusNewNodeObservationCount = 1
         )

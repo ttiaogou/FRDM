@@ -551,6 +551,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # R11 CI: fix the normal-startup producer classification, not the original gate.
+        path = "core/src/main/kotlin/com/freedom/core/logging/RunLogBudgetPolicy.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("3b603612443eed6f1c7a6dca237e937e056b7e45", reviewed_s1[path])
+        reviewed_s1[path] = "20887848ccfe9a0741eedb8fdfa9648086e43ece"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        self.assertEqual(1, source.count("        // This producer emits a fixed success sentence followed by a directory, not a\n        // free-form failure reason. Validate the directory separately; never allow suffixes.\n        val startupPrefix = \"AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=\"\n        if (body.startsWith(startupPrefix)) {\n            val directory = body.substring(startupPrefix.length)\n            if (directory.startsWith(\"/\") && directory.length > 1 &&\n                directory.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||\n                    it == '/' || it == '_' || it == '.' || it == '-' }) return true\n        }"))
+        self.assertEqual("3b603612443eed6f1c7a6dca237e937e056b7e45", git_blob(source.replace("        // This producer emits a fixed success sentence followed by a directory, not a\n        // free-form failure reason. Validate the directory separately; never allow suffixes.\n        val startupPrefix = \"AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=\"\n        if (body.startsWith(startupPrefix)) {\n            val directory = body.substring(startupPrefix.length)\n            if (directory.startsWith(\"/\") && directory.length > 1 &&\n                directory.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||\n                    it == '/' || it == '_' || it == '.' || it == '-' }) return true\n        }", "        if (Regex(\"\"\"^AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=[A-Za-z0-9/_.-]+$\"\"\").matches(body)) return true", 1).encode("utf-8")))
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 04d704ef6137465f23c46768fe1fb5d4274e850a |
-| reviewedTree | 872ef9a3bb3a56555623878071110284df387dfe |
+| reviewedHead | 17358ab84e595eb89467e69d6d1b5757ab326bf3 |
+| reviewedTree | 32a3e30ffee67221aeaa6fcfa04dc4b777f13717 |
 | 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
-| 当前任务 | D01-F 统一导出入口最终收敛 |
-| 当前状态 | IMPLEMENTED / COMMIT_CI_PENDING；R11-A/B 基线 CI 46155874225 初查运行中；单按钮真机待验 |
-| 验证策略 | 精确单入口迁移及历史逆向、全模块生产遗留引用检测、活动封存/全量导出/回读清理保护；保留 R11-A/B 验证；新 CI 待验 |
+| 当前任务 | R11-A/B CI 修复（保留 D01-F） |
+| 当前状态 | CI_CORRECTED / VERIFY_PENDING；46156120864 两项失败，其他三项成功；新 CI 待验 |
+| 验证策略 | R11-A 原测试断言不变，R11-B 精确启动正负向测试，原架构与 D01-F 检测不变；新 CI 待验 |
 | 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | MainActivity、LogRecordsDialog 仅删除独立导出 UI 及专属入口；相关测试、R00/R01 精确证据和治理记录；底层导出、业务、R10-A/B、R11-A/B、S0、原清单和 CI 配置不改 |
-| 下一阶段 | 核验 D01-F 及 R11-A/B 完整 CI；真机 E02 单按钮及 E06–E10 综合范围/封存/取消/回读清理；R11 边界及异常取证原待复测不变 |
+| 改动范围 | RunLogBudgetPolicy、两个现有单测、R00/R01 精确 pin 及治理记录；D01-F、业务边界、S0、原清单和 CI 配置不改 |
+| 下一阶段 | 核验修复后完整 CI；原 D01-F 单按钮及综合导出、R11 边界及异常取证真机事项保留 |
 
 ## R11-B 证据
 

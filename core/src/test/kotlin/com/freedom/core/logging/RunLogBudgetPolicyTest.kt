@@ -349,6 +349,21 @@ class RunLogBudgetPolicyTest {
     }
 
     @Test
+    fun normalStartupDirectoryIsMetadataAndAppendedFailureIsNotHidden() {
+        val startup = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
+        val directory = "/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083"
+        for (message in listOf(startup + directory, "22:22:51.822  " + startup + directory)) {
+            assertTrue(RunLogBudgetPolicy.isRoutineLegacyObservation(message))
+            assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.inferLevel(message))
+            assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.toEvent(message, "run", 1, 100, 100).level)
+            assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel("$message；TIMEOUT"))
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；读取失败"))
+        }
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + "；状态=UNKNOWN"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + ""))
+    }
+
+    @Test
     fun inferLevelAndCategoryAreDeterministic() {
         assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("OCR 解析失败：IllegalStateException"))
         assertEquals(RunLogCategory.ERROR, RunLogBudgetPolicy.inferCategory("节点检索失败"))
