@@ -296,6 +296,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M02: register exact identity reuse blobs; original source inventory retained.
                 self.assertEqual("77885690640607670baa6c2c26e3f1dbd45c8f5a", expected[path])
                 expected[path] = "d422fe6bdf37180a49ab54f1feb31dec80bfb97e"
+                # M01-D: retain the original inventory and exact reviewed classifier pin.
+                self.assertEqual("d422fe6bdf37180a49ab54f1feb31dec80bfb97e", expected[path])
+                expected[path] = "18001bb0aac4d57c1be2df57a001960aeff3e7b7"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -811,6 +814,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_m02_private_identity_reuse.py"
         self.assertEqual("0f1dc070b187c21a74820a402ee262ef27a75074", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "237eec5763e1e1169bfc2241af185e47dd98db63"
+        # M01-D: pin the redacted real-device row projection and regression assertions.
+        path = "app/src/test/java/com/freedom/adapters/social/momo/M01DDynamicAuxiliaryCardTest.kt"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "e7a360fbfa247d9644492781b77e4e05f4af029a"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

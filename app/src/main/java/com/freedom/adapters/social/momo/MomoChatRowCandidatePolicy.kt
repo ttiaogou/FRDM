@@ -158,6 +158,12 @@ internal object MomoChatRowCandidatePolicy {
                 return result(ChatMessageRowKind.TIME_SEPARATOR, ChatMessageRowReason.TIMESTAMP_LAYOUT)
         }
 
+        // M01-D: a feed inserted by the platform is not a user-shared chat card.
+        // Require the observed notice + feed hierarchy and no competing message evidence.
+        if (rowCandidate == null && rowTarget == null &&
+            isObservedAuxiliaryFeedCard(rowNodes, timestamp, notice))
+            return result(ChatMessageRowKind.SYSTEM_CARD, ChatMessageRowReason.SYSTEM_CARD_LAYOUT)
+
         // Device-observed auxiliary card hierarchy (page_026). A WebView or a label
         // alone is insufficient; require the dedicated container and both scoped markers.
         val cardContainers = rowNodes.filter { normalizedId(it.viewId) == "message_layout_messagecontainer" }
@@ -204,6 +210,64 @@ internal object MomoChatRowCandidatePolicy {
             direction = if (conflictingDirection) ChatMessageDirection.UNKNOWN else message.direction,
             directionEvidence = if (conflictingDirection) DirectionEvidence.AMBIGUOUS else message.directionEvidence,
             contentQuality = message.contentQuality)
+    }
+
+    /**
+     * Device-observed native auxiliary feed (page_009/010/012). Match the same-row
+     * resource/class/parent structure, not text labels, card_view alone, or fixed coordinates.
+     * An unrecognized branch or a message-body/row anchor must remain UNKNOWN.
+     */
+    private fun isObservedAuxiliaryFeedCard(
+        nodes: List<MomoChatMessageLayoutNodeEvidence>,
+        timestamp: String,
+        notice: String
+    ): Boolean {
+        val byPath = nodes.associateBy { it.path }
+        if (byPath.size != nodes.size) return false
+        val row = byPath[emptyList()] ?: return false
+        if (normalizedId(row.viewId).isNotEmpty() || classEntry(row) != "linearlayout") return false
+        if (nodes.any { node ->
+                node.path.size + 1 != node.viewIdTrail.size ||
+                    node.viewIdTrail.indices.any { depth ->
+                        val ancestor = byPath[node.path.take(depth)]
+                        ancestor == null || normalizedId(ancestor.viewId) != normalizedId(node.viewIdTrail[depth])
+                    }
+            }) return false
+        fun child(parent: MomoChatMessageLayoutNodeEvidence, id: String, clazz: String) =
+            nodes.singleOrNull { it.path.size == parent.path.size + 1 &&
+                it.path.dropLast(1) == parent.path &&
+                normalizedId(it.viewId) == id && classEntry(it) == clazz }
+
+        val time = child(row, timestamp, "textview") ?: return false
+        val label = child(row, notice, "textview") ?: return false
+        val container = child(row, "message_layout_messagecontainer", "linearlayout") ?: return false
+        val group = child(container, "", "viewgroup") ?: return false
+        val frame = child(group, "", "framelayout") ?: return false
+        val feed = child(frame, "layout_parent", "linearlayout") ?: return false
+        val content = child(feed, "view_content", "view") ?: return false
+        val timeSite = child(feed, "feed_time_site_parent", "linearlayout") ?: return false
+        val feedTime = child(timeSite, "feed_time_site", "textview") ?: return false
+        val card = child(feed, "card_view", "framelayout") ?: return false
+        val media = child(card, "", "relativelayout") ?: return false
+        val pager = child(media, "img_pics", "viewpager") ?: return false
+        val options = child(media, "option_layout", "linearlayout") ?: return false
+        val comment = child(options, "layout_msg", "imageview") ?: return false
+        val like = child(options, "layout_like", "imageview") ?: return false
+        val required = setOf(row, time, label, container, group, frame, feed, content,
+            timeSite, feedTime, card, media, pager, options, comment, like)
+        // Only the observed decorative branches may supplement the required structure.
+        // Reject unknown siblings even inside the card; this is not a generic feed allowlist.
+        return nodes.all { node ->
+            node in required || when (normalizedId(node.viewId)) {
+                "svga_like" -> classEntry(node) == "imageview" && node.path.dropLast(1) == group.path
+                "view_top_bg", "view_bottom_bg" ->
+                    classEntry(node) == "view" && node.path.dropLast(1) == media.path
+                "" -> classEntry(node) == "framelayout" && inside(node, pager)
+                "bg_view" -> classEntry(node) == "view" && inside(node, pager)
+                "imageview" -> classEntry(node) == "imageview" && inside(node, pager)
+                else -> false
+            }
+        }
     }
 
     private fun classEntry(node: MomoChatMessageLayoutNodeEvidence): String =

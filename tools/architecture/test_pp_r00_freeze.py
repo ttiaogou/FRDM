@@ -613,6 +613,11 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M01-D: exact reviewed native auxiliary feed classifier, no reader/send changes.
+        path = "app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("c4263dcc932c392b767e0d751c924bc706beda16", reviewed_s1[path])
+        reviewed_s1[path] = "d7bbecd44ae657714efd4e28cec1429290c47288"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
