@@ -630,6 +630,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = replacement
+        # M01-A: preserve R08-H's original inverse and add the exact reader migration inverse.
+        path = "tools/architecture/test_pp_r08_momo_read_fallback_convergence.py"
+        self.assertEqual("4cb01a2609b86c0d3d6ab4bc4ae310b49dd7ca5b", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "277f2406b4f4cbb6ed6615d275e1ad5e9f050b1c"
         # R09-A: additional whole-checkout coverage and domain ownership evidence.
         path = "tools/architecture/test_pp_r09a_repository_acceptance.py"
         self.assertNotIn(path, reviewed_migration_evidence)
