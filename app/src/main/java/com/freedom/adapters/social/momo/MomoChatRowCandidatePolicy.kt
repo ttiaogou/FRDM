@@ -70,9 +70,9 @@ internal object MomoChatRowCandidatePolicy {
 
     fun isFormalTextContainer(viewId: String): Boolean = normalizedId(viewId) in explicitMessageBodyIds
 
-    /** Single row-ownership decision at collection time. Never use payload text to
-     * classify system UI, and never turn the absence of a body into a known non-message.
-     * Existing candidate/OCR admission is intentionally unchanged in M01-A.
+    /** Single row-ownership decision at collection time. Confirm chat by its own
+     * formal text/media structure, never by payload text or a list of auxiliary card types.
+     * Incomplete observations or possible chat ownership without a readable body stay unresolved.
      */
     fun classifyCollectedRow(
         rowIndex: Int,
@@ -136,12 +136,22 @@ internal object MomoChatRowCandidatePolicy {
                     type, direction, directionEvidence, MessageContentQuality.UNVERIFIED)
             }
         }
-        // Unrecognized message roots, body-like descendants and incomplete structures are barriers.
-        if (roots.isNotEmpty() || visibleFormalBodies.isNotEmpty() ||
-            rowNodes.any { isFormalTextContainer(it.viewId) ||
-                normalizedId(it.viewId) in MomoChatMessageTextEvidencePolicy.classifiedMediaBodyIds() })
+        // A possible real message with missing body or conflicting ownership is not auxiliary.
+        // An already generated candidate/target without matching ownership also fails closed.
+        if (candidate != null || ocrTarget != null || visibleFormalBodies.isNotEmpty() ||
+            rowNodes.any { node ->
+                val id = normalizedId(node.viewId)
+                id in messageRowAnchorIds || id in messageContentContainerIds ||
+                    id in setOf("message_iv_avatar_container", "message_layout_avatarcontainer") ||
+                    isFormalTextContainer(id) ||
+                    id in MomoChatMessageTextEvidencePolicy.classifiedMediaBodyIds()
+            })
             return unknown(ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+        if (!hasCompleteRowHierarchy(rowNodes))
+            return unknown(ChatMessageRowReason.INCOMPLETE_STRUCTURE)
 
+        // Legacy auxiliary labels below are retained temporarily for diagnostic compatibility.
+        // They are not prerequisites for excluding a complete non-message row.
         val timestamp = "message_tv_timestamp"
         val notice = "message_tv_noticemessage"
         val labelsOnly = rowNodes.all { node ->
@@ -183,7 +193,24 @@ internal object MomoChatRowCandidatePolicy {
                 rowNodes.any { classEntry(it) == "webview" && inside(it, web) })
                 return result(ChatMessageRowKind.SYSTEM_CARD, ChatMessageRowReason.SYSTEM_CARD_LAYOUT)
         }
-        return unknown(ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+        return result(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+    }
+
+    /** A generic non-message decision requires a coherent, bounded observed row.
+     * Missing parents, duplicate paths or inconsistent trails are observation failures,
+     * not proof of absent message ownership. No auxiliary IDs/classes are enumerated here.
+     */
+    private fun hasCompleteRowHierarchy(nodes: List<MomoChatMessageLayoutNodeEvidence>): Boolean {
+        val byPath = nodes.associateBy { it.path }
+        if (byPath.size != nodes.size || emptyList<Int>() !in byPath) return false
+        return nodes.all { node ->
+            node.path.size + 1 == node.viewIdTrail.size &&
+                node.viewIdTrail.indices.all { depth ->
+                    byPath[node.path.take(depth)]?.let { ancestor ->
+                        normalizedId(ancestor.viewId) == normalizedId(node.viewIdTrail[depth])
+                    } == true
+                }
+        }
     }
 
     /** OCR can enrich only an already classified chat slot of the exact raw index/bounds.

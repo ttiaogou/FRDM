@@ -618,6 +618,15 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("c4263dcc932c392b767e0d751c924bc706beda16", reviewed_s1[path])
         reviewed_s1[path] = "d7bbecd44ae657714efd4e28cec1429290c47288"
+        # M01-D2-A: exact positive ownership and payload admission; no send-proof migration.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt": ("d7bbecd44ae657714efd4e28cec1429290c47288", "97e417a5aee70343ff327226708fe34dcbc974ec"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReader.kt": ("daa724cee3e3e64e8384f19b60bafa531df75cb5", "05c85f7a7ca264e442dfaa705a4e76408c3f8922"),
+            "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt": ("674e9feddcbe9d4d60778d83b0829f24ed3a6281", "91af953813f8cb79f15ba380ddb5cfd48e5b4f3a"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

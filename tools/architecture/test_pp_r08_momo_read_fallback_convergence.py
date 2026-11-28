@@ -95,6 +95,14 @@ def restore_sources(sources, shared):
     for path, edits in INVERSE.items():
         current = sources[path]
         if path.endswith("MomoChatMessageReader.kt"):
+            # M01-D2-A: reverse exactly the reviewed positive payload admission.
+            new = "            // Positive ownership is the only admission to payload/OCR. Unresolved rows\n            // remain in rowClassifications for recovery; auxiliary subtype is irrelevant.\n            if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {\n                rowRead.structureEvidence?.let(messageStructureEvidence::add)\n                rowRead.ocrTarget?.let(ocrTargets::add)\n                rowRead.candidate?.let(candidates::add)\n            }"
+            old = "            // Known auxiliary UI must not enter the message/OCR stream. Unknown rows\n            // retain existing diagnostic/read evidence and remain effective-sequence barriers.\n            if (!rowRead.classification.isConfirmedNonMessage) {\n                rowRead.structureEvidence?.let(messageStructureEvidence::add)\n                rowRead.ocrTarget?.let(ocrTargets::add)\n                rowRead.candidate?.let(candidates::add)\n            }"
+            if current.count(new) != 1:
+                raise AssertionError("M01-D2-A reader inverse anchor changed")
+            current = current.replace(new, old, 1)
+            if git_blob(current.encode("utf-8")) != "daa724cee3e3e64e8384f19b60bafa531df75cb5":
+                raise AssertionError("M01-D2-A did not reconstruct exact previous reader")
             for new, old in M01_B_READER_INVERSE:
                 if current.count(new) != 1:
                     raise AssertionError("M01-B inverse anchor changed: " + path)

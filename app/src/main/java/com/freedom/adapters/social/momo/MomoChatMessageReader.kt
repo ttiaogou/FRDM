@@ -402,9 +402,9 @@ internal class MomoChatMessageReader(
             textEvidenceNodes += rowRead.textEvidenceCount
             descriptionEvidenceNodes += rowRead.descriptionEvidenceCount
             unexposedMessageTextViews += rowRead.unexposedMessageTextViewCount
-            // Known auxiliary UI must not enter the message/OCR stream. Unknown rows
-            // retain existing diagnostic/read evidence and remain effective-sequence barriers.
-            if (!rowRead.classification.isConfirmedNonMessage) {
+            // Positive ownership is the only admission to payload/OCR. Unresolved rows
+            // remain in rowClassifications for recovery; auxiliary subtype is irrelevant.
+            if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {
                 rowRead.structureEvidence?.let(messageStructureEvidence::add)
                 rowRead.ocrTarget?.let(ocrTargets::add)
                 rowRead.candidate?.let(candidates::add)

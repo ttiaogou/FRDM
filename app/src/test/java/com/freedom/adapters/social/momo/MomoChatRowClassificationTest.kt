@@ -68,8 +68,10 @@ class MomoChatRowClassificationTest {
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(listOf(wrapper, time, container, web, webView, game), false).kind)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(listOf(wrapper, notice, webView)).kind)
         val unrecognizedSibling = node(listOf(2), "unknown_payload", "View", "", "unknown_payload")
-        assertEquals(ChatMessageRowKind.UNKNOWN,
-            classify(listOf(wrapper, time, container, web, webView, game, unrecognizedSibling)).kind)
+        val genericAuxiliary = classify(listOf(wrapper, time, container, web, webView, game, unrecognizedSibling))
+        assertEquals(ChatMessageRowKind.NON_MESSAGE, genericAuxiliary.kind)
+        assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, genericAuxiliary.reason)
+        assertTrue(genericAuxiliary.isConfirmedNonMessage)
     }
 
     @Test fun incompleteOrUnanchoredBodyCannotBecomeKnownNonMessage() {

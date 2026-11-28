@@ -299,6 +299,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-D: retain the original inventory and exact reviewed classifier pin.
                 self.assertEqual("d422fe6bdf37180a49ab54f1feb31dec80bfb97e", expected[path])
                 expected[path] = "18001bb0aac4d57c1be2df57a001960aeff3e7b7"
+                # M01-D2-A: exact ownership/payload admission changes only.
+                self.assertEqual("18001bb0aac4d57c1be2df57a001960aeff3e7b7", expected[path])
+                expected[path] = "7df8058d27f92a1d24cf3cb98267f1e0dc5bd50c"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -818,6 +821,19 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "app/src/test/java/com/freedom/adapters/social/momo/M01DDynamicAuxiliaryCardTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "e7a360fbfa247d9644492781b77e4e05f4af029a"
+        # M01-D2-A: retain historical inverse and pin revised auxiliary ownership assertions.
+        for path, (previous, current) in {
+            "app/src/test/java/com/freedom/adapters/social/momo/M01DDynamicAuxiliaryCardTest.kt": ("e7a360fbfa247d9644492781b77e4e05f4af029a", "9215e22cf11352802431d1ada39e3ddeccb30f9e"),
+            "tools/architecture/test_pp_r08_momo_read_fallback_convergence.py": ("3c0500fd34eb3a3821b1641f10e54d3a3bcfa9fe", "ae95b66303f5dce65caabdfcceca85af3dd998ac"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        for path, current in {
+            "app/src/test/java/com/freedom/adapters/social/momo/MomoChatRowClassificationTest.kt": "fd83701cc541f75ac8c8e00699b7619b81b857b7",
+            "app/src/test/java/com/freedom/adapters/social/momo/M01D2APositiveMessageOwnershipTest.kt": "7c24f139ec527e0750ba61fc7b276379e50079c4",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = current
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

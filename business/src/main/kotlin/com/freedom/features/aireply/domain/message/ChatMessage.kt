@@ -26,13 +26,13 @@ enum class ChatMessageType {
 
 /** Row ownership is independent from the payload type, direction and OCR quality. */
 enum class ChatMessageRowKind {
-    CHAT_MESSAGE, SYSTEM_NOTICE, SYSTEM_CARD, TIME_SEPARATOR, UNKNOWN
+    CHAT_MESSAGE, SYSTEM_NOTICE, SYSTEM_CARD, TIME_SEPARATOR, UNKNOWN, NON_MESSAGE
 }
 
 enum class ChatMessageRowReason {
     FORMAL_MESSAGE_BODY, CLASSIFIED_MEDIA_BODY, NOTICE_LAYOUT, SYSTEM_CARD_LAYOUT,
     TIMESTAMP_LAYOUT, ROW_UNAVAILABLE, ROW_NOT_VISIBLE, INCOMPLETE_STRUCTURE,
-    UNRECOGNIZED_STRUCTURE
+    UNRECOGNIZED_STRUCTURE, NO_CHAT_MESSAGE_OWNERSHIP
 }
 
 /** One bounded raw-list observation. No message text, Android node, contact ID or send authority.
@@ -49,11 +49,12 @@ data class ChatMessageRowClassification(
     val directionEvidence: DirectionEvidence? = null,
     val contentQuality: MessageContentQuality? = null
 ) {
-    /** Only positively identified auxiliary UI may be omitted from the effective sequence. */
+    /** Complete structure with no message ownership is sufficient; auxiliary subtype is irrelevant. */
     val isConfirmedNonMessage: Boolean get() = when (kind) {
         ChatMessageRowKind.SYSTEM_NOTICE -> reason == ChatMessageRowReason.NOTICE_LAYOUT
         ChatMessageRowKind.SYSTEM_CARD -> reason == ChatMessageRowReason.SYSTEM_CARD_LAYOUT
         ChatMessageRowKind.TIME_SEPARATOR -> reason == ChatMessageRowReason.TIMESTAMP_LAYOUT
+        ChatMessageRowKind.NON_MESSAGE -> reason == ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
         else -> false
     }
 }

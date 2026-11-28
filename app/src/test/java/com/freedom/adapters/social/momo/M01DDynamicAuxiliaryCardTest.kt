@@ -84,14 +84,23 @@ class M01DDynamicAuxiliaryCardTest {
         assertEquals(classify(), classify(dynamicNodes.reversed()))
     }
 
-    @Test fun partialDuplicateOrUnrelatedStructureRemainsUnknown() {
+    @Test fun auxiliarySubtypeChangesDoNotBlockButIncompleteObservationRemainsUnknown() {
         val like = dynamicNodes.single { it.viewId.endsWith("/layout_like") }
         val content = dynamicNodes.single { it.viewId.endsWith("/view_content") }
         val options = dynamicNodes.single { it.viewId.endsWith("/option_layout") }
+        // A different auxiliary subtype is still a fully observed non-message.
+        for (evidence in listOf(dynamicNodes - like, dynamicNodes - content,
+            dynamicNodes.map { if (it == like) it.copy(className = "TextView") else it })) {
+            val row = classify(evidence)
+            assertEquals(ChatMessageRowKind.NON_MESSAGE, row.kind)
+            assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, row.reason)
+            assertTrue(row.isConfirmedNonMessage)
+            assertNull(row.contentType)
+        }
+        // Orphan paths, duplicate nodes and inconsistent ancestry remain observation failures.
         val incomplete = listOf(
-            dynamicNodes - like, dynamicNodes - content, dynamicNodes - options,
+            dynamicNodes - options,
             dynamicNodes + like,
-            dynamicNodes.map { if (it == like) it.copy(className = "TextView") else it },
             dynamicNodes.map { if (it == like) it.copy(viewIdTrail = it.viewIdTrail.dropLast(1)) else it },
             dynamicNodes.map { if (it == content) it.copy(viewId = "unrecognized_body") else it }
         )
@@ -104,10 +113,11 @@ class M01DDynamicAuxiliaryCardTest {
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(bounds = ScreenRect(0, 0, 0, 0)).kind)
     }
 
-    @Test fun messageOrUnknownSiblingCannotBeHiddenByFeedMarkers() {
+    @Test fun arbitraryAuxiliarySiblingIsIgnoredButMessageEvidenceCannotBeHidden() {
         val unknown = MomoChatMessageLayoutNodeEvidence("unknown_payload", "View",
             listOf(3), listOf("", "unknown_payload"))
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(dynamicNodes + unknown).kind)
+        assertEquals(ChatMessageRowKind.NON_MESSAGE, classify(dynamicNodes + unknown).kind)
+        assertTrue(classify(dynamicNodes + unknown).isConfirmedNonMessage)
         val body = unknown.copy(viewId = "message_tv_layouttextview",
             viewIdTrail = listOf("", "message_tv_layouttextview"))
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(dynamicNodes + body).kind)
