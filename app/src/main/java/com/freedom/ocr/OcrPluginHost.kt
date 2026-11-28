@@ -532,6 +532,31 @@ class BoundOcrPlugin internal constructor(
     override fun close() = binding.close()
 }
 
+/**
+ * A bind attempt owns a ServiceConnection even if Android returns false or throws.
+ * The enclosing binding closes it on every unsuccessful initialization.
+ */
+internal class OcrBindingRegistration(private val unbind: () -> Unit) : Closeable {
+    private var attempted = false
+
+    fun <T> initialize(closeBinding: () -> Unit, block: () -> T): T {
+        check(!attempted)
+        attempted = true
+        try {
+            return block()
+        } catch (error: Throwable) {
+            closeBinding()
+            throw error
+        }
+    }
+
+    override fun close() {
+        if (!attempted) return
+        attempted = false
+        unbind()
+    }
+}
+
 internal class OcrPluginBinding(
     context: Context,
     private val serviceInfo: ServiceInfo,
@@ -546,7 +571,7 @@ internal class OcrPluginBinding(
     private var failure: Throwable? = null
     private var closed = false
     private val connection: ServiceConnection
-    private var bound = false
+    private val registration: OcrBindingRegistration
     lateinit var service: IOcrPlugin
         private set
 
@@ -576,7 +601,7 @@ internal class OcrPluginBinding(
                     return
                 }
                 synchronized(stateLock) {
-                    if (closed) {
+                    if (closed || failure != null) {
                         runCatching { binder.unlinkToDeath(recipient, 0) }
                         return
                     }
@@ -604,6 +629,10 @@ internal class OcrPluginBinding(
             }
         }
 
+        registration = OcrBindingRegistration {
+            runCatching { appContext.unbindService(connection) }
+        }
+
         // Explicit component binding avoids a second implicit resolution step after PackageManager
         // has already identified the service. The action is retained because OcrPluginService.onBind
         // uses it to select the AutoJs-compatible AIDL Binder.
@@ -613,44 +642,45 @@ internal class OcrPluginBinding(
             "serviceEnabled=${serviceInfo.enabled};packageEnabled=${appInfo.enabled};" +
             "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"}"
         onDiagnostic("OCR_BIND_ATTEMPT $serviceFacts")
-        bound = try {
-            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        } catch (error: SecurityException) {
-            throw OcrPluginUnavailableException(
-                "Android 拒绝 OCR Service 绑定（SecurityException）：$serviceFacts；${error.message ?: "无异常消息"}",
-                failureKind = OcrPluginFailureKind.PERMISSION_DENIED,
-                cause = error,
-            )
-        } catch (error: Exception) {
-            throw OcrPluginException(
-                "调用 bindService 异常：$serviceFacts；${error.javaClass.simpleName}:${error.message ?: "无异常消息"}",
-                error,
-                OcrPluginFailureKind.BIND_REJECTED,
-            )
-        }
-        onDiagnostic("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$bound")
-        if (!bound) {
-            throw OcrPluginUnavailableException(
-                "Android bindService 返回 false；$serviceFacts；检查服务是否仍启用、组件名是否有效及插件 APK 是否刚更新",
-                failureKind = OcrPluginFailureKind.BIND_REJECTED,
-            )
-        }
-        if (!latch.await(connectTimeoutSeconds, TimeUnit.SECONDS)) {
-            close()
-            throw OcrPluginException(
-                "bindService 已接受，但 onServiceConnected 在 ${connectTimeoutSeconds}s 内未到达；$serviceFacts",
-                failureKind = OcrPluginFailureKind.BIND_TIMEOUT,
-            )
-        }
-        failure?.let { error ->
-            close()
-            if (error is OcrPluginException) throw error
-            throw OcrPluginException("OCR 插件连接失败：${error.message}", error, OcrPluginFailureKind.BINDER_DIED)
+        registration.initialize(::close) {
+            val accepted = try {
+                appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            } catch (error: SecurityException) {
+                throw OcrPluginUnavailableException(
+                    "Android 拒绝 OCR Service 绑定（SecurityException）：$serviceFacts；${error.message ?: "无异常消息"}",
+                    failureKind = OcrPluginFailureKind.PERMISSION_DENIED,
+                    cause = error,
+                )
+            } catch (error: Exception) {
+                throw OcrPluginException(
+                    "调用 bindService 异常：$serviceFacts；${error.javaClass.simpleName}:${error.message ?: "无异常消息"}",
+                    error,
+                    OcrPluginFailureKind.BIND_REJECTED,
+                )
+            }
+            onDiagnostic("OCR_BIND_RESULT component=${component.flattenToShortString()};accepted=$accepted")
+            if (!accepted) {
+                throw OcrPluginUnavailableException(
+                    "Android bindService 返回 false；$serviceFacts；检查服务是否仍启用、组件名是否有效及插件 APK 是否刚更新",
+                    failureKind = OcrPluginFailureKind.BIND_REJECTED,
+                )
+            }
+            if (!latch.await(connectTimeoutSeconds, TimeUnit.SECONDS)) {
+                throw OcrPluginException(
+                    "bindService 已接受，但 onServiceConnected 在 ${connectTimeoutSeconds}s 内未到达；$serviceFacts",
+                    failureKind = OcrPluginFailureKind.BIND_TIMEOUT,
+                )
+            }
+            synchronized(stateLock) { failure }?.let { error ->
+                if (error is OcrPluginException) throw error
+                throw OcrPluginException("OCR 插件连接失败：${error.message}", error, OcrPluginFailureKind.BINDER_DIED)
+            }
         }
     }
 
     private fun fail(error: Throwable) {
         synchronized(stateLock) {
+            if (closed) return
             if (failure == null) failure = error
             latch.countDown()
         }
@@ -659,7 +689,6 @@ internal class OcrPluginBinding(
     override fun close() {
         val binder: IBinder?
         val recipient: IBinder.DeathRecipient?
-        val shouldUnbind: Boolean
         synchronized(stateLock) {
             if (closed) return
             closed = true
@@ -667,11 +696,9 @@ internal class OcrPluginBinding(
             recipient = deathRecipient
             connectedBinder = null
             deathRecipient = null
-            shouldUnbind = bound
-            bound = false
         }
         if (binder != null && recipient != null) runCatching { binder.unlinkToDeath(recipient, 0) }
-        if (shouldUnbind) runCatching { appContext.unbindService(connection) }
+        registration.close()
     }
 }
 
