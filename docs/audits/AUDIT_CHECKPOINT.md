@@ -5,18 +5,23 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 0839659c0824bf77bc0c0136ca550090f0ae4f84 |
-| reviewedTree | 1c6878caa23e698549805c696518bd4288825498 |
-| 已验收工程基线 | R10-A aa68a9894146bab0d83a5cc6b7ff19ade398ed23；[完整 CI 46151140749](https://github.com/ttiaogou/FRDM/actions/runs/46151140749) completed/success |
-| 当前任务 | R10-B CI 修复：复用页面状态所有者的只读观察结果 |
-| 当前状态 | CI_CORRECTED / VERIFY_PENDING；CI 46152556918 架构 243 项中 3 项同根因失败，其余构建任务跳过；新 CI 待验 |
+| reviewedHead | fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68 |
+| reviewedTree | 887b62860c7bda90b57d9c89d33b52ae56056870 |
+| 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
+| 当前任务 | R11-A 动态加热系统入口分类及私聊已读边界 |
+| 当前状态 | IMPLEMENTED / VERIFY_PENDING；R10-B CI 已通过；新 CI 待验 |
 | 验证策略 | R10-B Kotlin 异常取证、容量、去重、脱敏和留存测试；精确逆向、源码门禁与历史保护；新 CI 和真机待验 |
-| 设备验收 | 用户独立执行；F08 拦截进入设置页后卡住（FAIL），图片发送部分仍待测，其他设备场景不推断 PASS；F08/F09 修复后待复测 |
+| 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 35 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 15 |
+| 台账 | 36 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 16 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | AppCompositionRoot、RunSessionCoordinator、原协调器测试及 R10-B 精确逆向、冻结 pin、治理记录；诊断存储、容量、业务动作、S0、CI、架构检测阈值和原清单不变 |
-| 下一阶段 | 核验 R10-B 完整 CI；设备复测拦截/图片和异常节点导出；D01 候选及其他真机事项保留 |
+| 改动范围 | MomoChatListSessionPolicy 精确系统入口名称、对应测试及冻结 pin、治理记录；原遍历、手势、S0、CI、规则不变 |
+| 下一阶段 | R11-B 全局异常日志分级与取证准入；完整 CI 及两项真机专项复测 |
+
+## R11-A 证据
+
+- 用户照片显示动态加热为系统通知行，有红色 1 徽标且无普通时间戳。原分类器精确系统名称名单遗漏，可能被归为 UNCLASSIFIED；seq1431 私人未读=0、未分类=2、全体未读=1，随后滑动到 seq1477/1481 才出现边界候选；无同次行名称证明，不宣称唯一因果。
+- 仅新增精确名称，复用既有 privateBoundaryReadStatus(SYSTEM_ENTRY)=READ，原始未读徽标仍 UNREAD，禁止点击入私聊。原真实私人未读及未知未分类、稳定两次、恢复账本等保护不改。新增分类到业务边界回归断言，既有 l07cSystemBadgesAreReadForBoundaryWithoutChangingRawStateOrEligibility 等仍执行。新 CI/真机未验。
 
 ## R10-B CI 修复证据
 

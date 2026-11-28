@@ -527,6 +527,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # R11-A: exact known system-entry label addition; no traversal changes.
+        path = "app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicy.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("491b4e888cc045b2c170b48b16b11924682a1663", reviewed_s1[path])
+        reviewed_s1[path] = "d680b3b6d3cd3f4e90cc76336ab35fef2e7d8b6b"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        self.assertEqual(1, source.count("        \"超级抢车位\",\n        \"动态加热\"\n    )"))
+        self.assertEqual("491b4e888cc045b2c170b48b16b11924682a1663", git_blob(source.replace("        \"超级抢车位\",\n        \"动态加热\"\n    )", "        \"超级抢车位\"\n    )", 1).encode("utf-8")))
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

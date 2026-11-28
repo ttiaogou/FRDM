@@ -1257,6 +1257,28 @@ class MomoChatListSessionPolicyTest {
     }
 
     @Test
+    fun dynamicHeatingBadgeIsSystemReadEvidenceWithoutChangingActualUnread() {
+        val classification = MomoChatListSessionPolicy.classifyRow(
+            "动态加热", "你的动态曝光太低啦，加热一下", null, timestampBoundsValid = false
+        )
+        assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, classification.selectionClass)
+        assertFalse(classification.selectable)
+        val row = boundaryCandidate(selectionClass = classification.selectionClass).copy(
+            nameText = "动态加热", unreadStatus = ChatUnreadStatus.UNREAD, unreadCount = 1,
+            statusNewNodePresent = true, statusNewNodeObservationCount = 1
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, row.unreadStatus)
+        assertEquals(1, row.unreadCount)
+        assertFalse(ChatSessionManagementPolicy.isEligible(row))
+        assertEquals(ChatUnreadStatus.READ, ChatSessionManagementPolicy.privateBoundaryReadStatus(row))
+        assertTrue(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, ScreenRect(0, 156, 720, 1486)))
+        val ordinary = MomoChatListSessionPolicy.classifyRow(
+            "动态加热爱好者", "你好", "03:52", timestampBoundsValid = true
+        )
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, ordinary.selectionClass)
+    }
+
+    @Test
     fun arbitraryTextInTimestampSlotDoesNotQualifyAsPrivateChat() {
         val result = MomoChatListSessionPolicy.classifyRow(
             "普通联系人", "你好", "2.82km·在想什么啊", timestampBoundsValid = true

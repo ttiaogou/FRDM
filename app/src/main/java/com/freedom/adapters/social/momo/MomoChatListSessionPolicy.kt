@@ -571,7 +571,8 @@ internal object MomoChatListSessionPolicy {
         "收到的招呼",
         "谁看过我",
         "猜你喜欢",
-        "超级抢车位"
+        "超级抢车位",
+        "动态加热"
     )
     private val TIMESTAMP_PATTERNS = listOf(
         Regex("\\d{1,2}:\\d{2}"),
