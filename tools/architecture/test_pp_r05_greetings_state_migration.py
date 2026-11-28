@@ -99,6 +99,9 @@ class PpR05GreetingsStateMigrationTest(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 current = source(name)
+                if name == "MomoReceivedGreetingsEntrySearchController.kt":
+                    from tools.architecture.test_pp_l09_entry_position_repair import SEARCH, restore_entry_position_source
+                    current = restore_entry_position_source(SEARCH, current)
                 inserted = region(current, start, end)
                 previous = replace_once(current, inserted + "\n\n", "")
                 self.assertEqual(expected, git_blob(previous.encode("utf-8")))

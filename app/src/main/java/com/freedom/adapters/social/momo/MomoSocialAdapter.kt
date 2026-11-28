@@ -1988,7 +1988,8 @@ internal class MomoSocialAdapter(
         // inspectChatPage() already revalidated the shared run-local memory using this fresh
         // ordinary-inbox observation. A task handoff resets only search progress, not the hint.
         // Never infer an action from the handoff's previous snapshot or saved tap coordinates.
-        val entryPosition = receivedGreetingsEntryPositionMemory.position
+        val observedEntryPosition = receivedGreetingsEntryPositionMemory.position
+        val entryPosition = receivedGreetingsEntryPositionMemory.searchPosition()
         if (entryPosition == MomoReceivedGreetingsEntryPosition.VISIBLE ||
             !receivedGreetingsEntrySearchController.isActive() || receivedGreetingsEntrySearchController.receivedGreetingsEntrySearchWindowIdentity != windowIdentity
         ) {
@@ -2001,7 +2002,11 @@ internal class MomoSocialAdapter(
             val initialDirection = receivedGreetingsEntrySearchController.direction()
             onLog(
                 "收到的招呼入口搜索开始：已确认普通消息列表窗口=$windowIdentity；" +
-                    "position=${entryPosition.name}；initialSwipe=${initialDirection.name}；" +
+                    "position=${entryPosition.name}；observedPosition=${observedEntryPosition.name}；" +
+                    "hintSource=${if (observedEntryPosition == MomoReceivedGreetingsEntryPosition.UNKNOWN &&
+                        entryPosition != MomoReceivedGreetingsEntryPosition.UNKNOWN) "LAST_CONFIRMED_SIDE" else if (
+                        entryPosition == MomoReceivedGreetingsEntryPosition.UNKNOWN) "DEFAULT_TOP" else "CURRENT_OBSERVATION"}；" +
+                    "initialSwipe=${initialDirection.name}；" +
                     "initialListDirection=${if (initialDirection == VerticalSwipeDirection.DOWN) "TOWARD_START" else "TOWARD_END"}；" +
                     "当前方向到达边界仍未发现时，再反向复核全列表"
             )
@@ -6208,7 +6213,8 @@ internal class MomoSocialAdapter(
         if (previousEntryPosition != observedEntryPosition || previousEntryPositionReason != observedEntryPositionReason) {
             onLog("收到的招呼入口位置记忆[OBSERVED]：" +
                 "previous=" + previousEntryPosition.name + ";position=" + observedEntryPosition.name +
-                ";reason=" + observedEntryPositionReason.name)
+                ";reason=" + observedEntryPositionReason.name +
+                ";searchPosition=" + receivedGreetingsEntryPositionMemory.searchPosition().name)
         }
         if (result.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
             sessionComponents.inboxIdentity.pendingInboxIdentityCapture == null

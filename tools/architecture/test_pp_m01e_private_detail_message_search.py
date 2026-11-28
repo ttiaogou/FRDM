@@ -44,7 +44,8 @@ def restore_m01d2c_read_owner(source):
     return _restore(restore_m01e_source(READ_OWNER, source), READ_OWNER_AFTER, READ_OWNER_BEFORE, READ_OWNER_INVERSE)
 
 def restore_m01d2c_adapter(source):
-    return _restore(source, ADAPTER_AFTER, ADAPTER_BEFORE, ADAPTER_INVERSE)
+    from tools.architecture.test_pp_l09_entry_position_repair import restore_entry_position_source
+    return _restore(restore_entry_position_source(ADAPTER, source), ADAPTER_AFTER, ADAPTER_BEFORE, ADAPTER_INVERSE)
 
 def restore_m01d2c_port(source):
     return _restore(source, PORT_AFTER, PORT_BEFORE, PORT_INVERSE)

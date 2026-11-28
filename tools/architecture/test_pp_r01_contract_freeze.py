@@ -319,6 +319,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-E2: authorized exact source pin update, no inventory exemptions.
                 self.assertEqual("79c69439ccf206a8eb4501534531a9ee2b1143d2", expected[path])
                 expected[path] = "c45f82562a6c34ab6aadd84759cd42f6538800fe"
+                self.assertEqual("c45f82562a6c34ab6aadd84759cd42f6538800fe", expected[path])
+                expected[path] = "ba59ee7ba8084abba32bf024dd2f024bf2d12da4"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -434,6 +436,13 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-E2 retains prior checks and tests structural-only recovery search.
                 self.assertEqual("7e8de26954ace0052989e53c2661fcbb343f5810", expected[path])
                 expected[path] = "26999857b0c9354839d198f07568399dcfbfbdd4"
+                # L09: retain live safety tests; migrate authorized initial direction assertions.
+                for path, (previous, current) in {
+                    "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
+                    "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchControllerTest.kt": ("9059e0331d3196c3733df780317e5cc1e8929a97", "0c3544202c7b105384f2434a3790e4ada620b8b0"),
+                }.items():
+                    self.assertEqual(previous, expected[path])
+                    expected[path] = current
             if field == "protected_test_files":
                 # R08-B: source assertions follow the actual Feature owner; all platform gates remain.
                 path = "app/src/test/java/com/freedom/architecture/AccountBrowseManualHandoffBoundaryTest.kt"
@@ -510,10 +519,14 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             "tools/architecture/test_pp_r05_inbox_identity_migration.py": "df493ddb2d84b33685aa4eeb4e0d745dcff1f18f",
             "app/src/test/java/com/freedom/adapters/social/momo/R05InboxIdentityStateTest.kt": "8980b617f388e0c6db11ffe13ce85d86d81ad4fa",
         }))
-        issues.extend(evidence_violations(ROOT, {
+        r05_greetings_evidence = {
             "tools/architecture/test_pp_r05_greetings_state_migration.py": "88c59b0c367dd8fa211c038755c81dbf9e77b6bd",
             "app/src/test/java/com/freedom/adapters/social/momo/R05GreetingsStateTest.kt": "0668e9b39fa6add20b716eb4493c9f0e05726b2d",
-        }))
+        }
+        path = "tools/architecture/test_pp_r05_greetings_state_migration.py"
+        self.assertEqual("88c59b0c367dd8fa211c038755c81dbf9e77b6bd", r05_greetings_evidence[path])
+        r05_greetings_evidence[path] = "fbc05d78d20c0197d6da3af339ac2a63f06b7ef7"
+        issues.extend(evidence_violations(ROOT, r05_greetings_evidence))
         # M02 CI: reconstruct the exact previous owner before the original R05-C checks.
         r05_avatar_evidence = {
             "tools/architecture/test_pp_r05_avatar_transaction_migration.py": "bc2f436b5719fdf40b0c78b13d04c8f87823266b",
@@ -898,6 +911,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_m01e_private_detail_message_search.py"
         self.assertEqual("343f30cc8862010e6660c54aed7299a55fb0697b", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "ff3f138b77a69be3b528b71edde64d77ec534d9b"
+        self.assertEqual("ff3f138b77a69be3b528b71edde64d77ec534d9b", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "141a8c4ef1c861154b366f9f11952a16196392e5"
+        path = "tools/architecture/test_pp_l09_entry_position_repair.py"
+        self.assertNotIn(path, reviewed_migration_evidence)
+        reviewed_migration_evidence[path] = "6f363b601051dd411e39433f9ecb835447199c7e"
         path = "tools/architecture/test_pp_m01e2_recovered_detail_search.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "ffc2d1583e8b8fe0dfcd86af8312ab46b500ef5c"

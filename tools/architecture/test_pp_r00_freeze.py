@@ -675,6 +675,15 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # L09: exact approved entry-direction repair; all earlier source pins retained.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemory.kt": ("356ae4d8defcb009c9c4c34f08ac10ac31477040", "239198300ed50d3bbe24aa1f5ff2dbe098fdecae"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchController.kt": ("45683b9237ef35a3ab7c767fb646f814f2ee3629", "d41d70af4fd507dec8f82e4404699c5c10c9467f"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("55f778d24ed6a4878416d4638c9e0496bc9e394c", "5440fe5cad77651ad69cd2c4165a08f4639b24d0"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

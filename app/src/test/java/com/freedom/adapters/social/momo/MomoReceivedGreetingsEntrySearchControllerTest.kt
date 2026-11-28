@@ -47,15 +47,15 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
     }
 
     @Test
-    fun startsBySearchingLaterRowsAndReversesAfterTwoIndependentEdgeConfirmations() {
+    fun startsBySearchingEarlierRowsAndReversesAfterTwoIndependentEdgeConfirmations() {
         val controller = MomoReceivedGreetingsEntrySearchController()
         controller.start()
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
-        completeGesture(controller, "top-viewport")
-        assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
-            observe(controller, "lower-viewport"))
-        confirmEdge(controller, "bottom-viewport", MomoReceivedGreetingsEntrySearchController.Observation.REVERSED)
         assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
+        completeGesture(controller, "lower-viewport")
+        assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
+            observe(controller, "top-viewport"))
+        confirmEdge(controller, "top-edge", MomoReceivedGreetingsEntrySearchController.Observation.REVERSED)
+        assertEquals(VerticalSwipeDirection.UP, controller.direction())
         assertTrue(controller.isActive())
     }
 
@@ -77,13 +77,14 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
     }
 
     @Test
-    fun knownBelowAndUnknownStartTowardLaterRows() {
+    fun knownBelowAndUnknownUseExpectedInitialDirectionAndReverseAtEdge() {
         for (position in listOf(MomoReceivedGreetingsEntryPosition.BELOW, MomoReceivedGreetingsEntryPosition.UNKNOWN)) {
             val controller = MomoReceivedGreetingsEntrySearchController()
             assertTrue(controller.start(position))
-            assertEquals(VerticalSwipeDirection.UP, controller.direction())
-            confirmEdge(controller, "bottom", MomoReceivedGreetingsEntrySearchController.Observation.REVERSED)
-            assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
+            val first = if (position == MomoReceivedGreetingsEntryPosition.BELOW) VerticalSwipeDirection.UP else VerticalSwipeDirection.DOWN
+            assertEquals(first, controller.direction())
+            confirmEdge(controller, "edge", MomoReceivedGreetingsEntrySearchController.Observation.REVERSED)
+            assertEquals(if (first == VerticalSwipeDirection.UP) VerticalSwipeDirection.DOWN else VerticalSwipeDirection.UP, controller.direction())
             assertTrue(controller.isActive())
             assertFalse(controller.isComplete())
         }
@@ -128,11 +129,11 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         observe(controller, "old")
         controller.reset()
         controller.start(MomoReceivedGreetingsEntryPosition.UNKNOWN)
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
         completeGesture(controller, "new")
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "new"))
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
     }
 
     @Test
@@ -155,7 +156,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
             MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "viewport-b")
         )
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
     }
 
     @Test
@@ -163,7 +164,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         val controller = MomoReceivedGreetingsEntrySearchController()
         controller.start()
         confirmEdge(controller, "start", MomoReceivedGreetingsEntrySearchController.Observation.REVERSED)
-        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
+        assertEquals(VerticalSwipeDirection.UP, controller.direction())
         completeGesture(controller, "start")
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE, observe(controller, "end"))
         confirmEdge(controller, "end", MomoReceivedGreetingsEntrySearchController.Observation.COMPLETE)
@@ -180,7 +181,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
             MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "same")
         )
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
     }
 
     @Test
@@ -195,7 +196,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
             assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.WAIT_FOR_OBSERVATION,
                 observe(controller, "same", edge))
             assertEquals(1, controller.retryAttempt())
-            assertEquals(VerticalSwipeDirection.UP, controller.direction())
+            assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
             assertFalse(controller.isComplete())
             assertFalse(controller.tryBeginGesture(controller.captureSearchGeneration(), "blocked"))
         }
@@ -264,28 +265,28 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         controller.reset()
         controller.start()
         assertEquals(0, controller.retryAttempt())
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
     }
 
     @Test
-    fun intermediateViewportMissesKeepSearchingLaterRowsBeforeBoundaryConfirmation() {
+    fun intermediateViewportMissesKeepSearchingEarlierRowsBeforeBoundaryConfirmation() {
         val controller = MomoReceivedGreetingsEntrySearchController()
         controller.start()
 
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
-        completeGesture(controller, "top-viewport")
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
+        completeGesture(controller, "lower-viewport")
         assertEquals(
             MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "middle-viewport")
         )
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
 
         completeGesture(controller, "middle-viewport")
         assertEquals(
             MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
-            observe(controller, "lower-viewport")
+            observe(controller, "top-viewport")
         )
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
         assertTrue(controller.isActive())
     }
 
@@ -314,7 +315,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         assertTrue(controller.finishGesture(newRequest, "new-viewport", clockMs))
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "new-viewport"))
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
         assertFalse(controller.isGestureInFlight())
     }
 
@@ -336,7 +337,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         assertFalse(controller.finishGesture(newRequest, "same", clockMs))
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "same"))
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
     }
 
     @Test
@@ -352,7 +353,7 @@ class MomoReceivedGreetingsEntrySearchControllerTest {
         assertFalse(controller.isActive())
         controller.start()
         assertTrue(controller.isActive())
-        assertEquals(VerticalSwipeDirection.UP, controller.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, controller.direction())
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(controller, "same"))
     }

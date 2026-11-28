@@ -52,6 +52,13 @@ internal class MomoReceivedGreetingsEntryPositionMemory {
 
     private var active = false
     private var lastConfirmed: Viewport? = null
+    // Only a run-local directional hint, never a current position or tap authorization.
+    private var lastSearchSide = MomoReceivedGreetingsEntryPosition.UNKNOWN
+    private var lastSearchSurface: Pair<String, String>? = null
+
+    @Synchronized
+    fun searchPosition(): MomoReceivedGreetingsEntryPosition =
+        if (position != MomoReceivedGreetingsEntryPosition.UNKNOWN) position else lastSearchSide
 
     @Volatile
     var position: MomoReceivedGreetingsEntryPosition = MomoReceivedGreetingsEntryPosition.UNKNOWN
@@ -78,6 +85,11 @@ internal class MomoReceivedGreetingsEntryPositionMemory {
         // Child pages and temporary UNKNOWN observations neither establish nor erase a list position.
         if (!active || snapshot.pageKind != ChatPageKind.CHAT_LIST) return position
 
+        val surface = snapshot.packageName to snapshot.activityClass
+        if (lastSearchSurface != null && lastSearchSurface != surface) {
+            lastSearchSide = MomoReceivedGreetingsEntryPosition.UNKNOWN
+            lastSearchSurface = null
+        }
         val bounds = snapshot.chatListViewport
         val windowKey = snapshot.windowIdentityKey()
         if (bounds == null || bounds.isEmpty || windowKey == null ||
@@ -94,7 +106,9 @@ internal class MomoReceivedGreetingsEntryPositionMemory {
         val candidates = snapshot.chatListCandidates
         val entries = candidates.filter(::isEntry)
         if (entries.size > 1 || (entries.size == 1 && !hasVisibleName(entries.single()))) {
-            clear()
+            // Ambiguity invalidates the live baseline, not the last directional hint.
+            lastConfirmed = null
+            position = MomoReceivedGreetingsEntryPosition.UNKNOWN
             reason = MomoReceivedGreetingsPositionReason.AMBIGUOUS_ENTRY
             return position
         }
@@ -146,6 +160,19 @@ internal class MomoReceivedGreetingsEntryPositionMemory {
         }
         reason = inference.reason
         position = inference.position
+        when (position) {
+            MomoReceivedGreetingsEntryPosition.ABOVE, MomoReceivedGreetingsEntryPosition.BELOW -> {
+                lastSearchSide = position
+                lastSearchSurface = surface
+            }
+            MomoReceivedGreetingsEntryPosition.VISIBLE -> {
+                // The newest direct observation supersedes the old side; never retain VISIBLE
+                // as a fallback. A later proven crossing establishes a new directional hint.
+                lastSearchSide = MomoReceivedGreetingsEntryPosition.UNKNOWN
+                lastSearchSurface = null
+            }
+            MomoReceivedGreetingsEntryPosition.UNKNOWN -> Unit
+        }
         return position
     }
 
@@ -251,6 +278,8 @@ internal class MomoReceivedGreetingsEntryPositionMemory {
 
     private fun clear() {
         lastConfirmed = null
+        lastSearchSide = MomoReceivedGreetingsEntryPosition.UNKNOWN
+        lastSearchSurface = null
         reason = MomoReceivedGreetingsPositionReason.RUN_RESET
         position = MomoReceivedGreetingsEntryPosition.UNKNOWN
     }

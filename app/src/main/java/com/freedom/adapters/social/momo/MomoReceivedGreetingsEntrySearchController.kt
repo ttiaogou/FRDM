@@ -6,7 +6,7 @@ import com.freedom.features.recovery.RecoveryScheduler
 /**
  * Controls a bounded, two-direction sweep of the ordinary Message list when the received-
  * greetings entry is not present in the current viewport. The run-local inbox observation
- * selects the initial direction only; a missing or stale hint defaults to later rows.
+ * selects the initial direction only; no directional hint defaults to earlier rows.
  * Completed gestures provide movement evidence only. A physical edge requires independent,
  * stable live collection/action evidence; failed or stationary swipes alone never prove an edge.
  * Failure recovery uses the existing read-only retry cadence and spaced fresh READY evidence.
@@ -22,7 +22,7 @@ internal class MomoReceivedGreetingsEntrySearchController(
     }
 
     private var active = false
-    private var direction = VerticalSwipeDirection.UP
+    private var direction = VerticalSwipeDirection.DOWN
     private var reversed = false
     private var unchangedCount = 0
     private var pendingBaseline: String? = null
@@ -54,7 +54,8 @@ internal class MomoReceivedGreetingsEntrySearchController(
         searchGeneration++
         active = true
         // UP/DOWN describe finger movement, not list-content direction.
-        direction = if (initialPosition == MomoReceivedGreetingsEntryPosition.ABOVE) {
+        direction = if (initialPosition == MomoReceivedGreetingsEntryPosition.ABOVE ||
+            initialPosition == MomoReceivedGreetingsEntryPosition.UNKNOWN) {
             VerticalSwipeDirection.DOWN
         } else {
             VerticalSwipeDirection.UP
@@ -220,7 +221,7 @@ internal class MomoReceivedGreetingsEntrySearchController(
     fun reset() {
         searchGeneration++
         active = false
-        direction = VerticalSwipeDirection.UP
+        direction = VerticalSwipeDirection.DOWN
         reversed = false
         unchangedCount = 0
         pendingBaseline = null

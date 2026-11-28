@@ -44,19 +44,20 @@ class MomoReceivedGreetingsEntryPositionMemoryTest {
     }
 
     @Test
-    fun noEntryObservedBeforeHandoffStartsTowardLaterRowsAndInvalidatedHintAlsoFallsBack() {
+    fun noEntryObservedBeforeHandoffStartsTowardTopAndInvalidatedHintRemainsAvailable() {
         val search = MomoReceivedGreetingsEntrySearchController()
         memory.observe(page("A", "B", "C", "D"))
         val unknown = memory.observe(page("C", "D", "E", "F"))
         assertEquals(true, search.start(unknown))
-        assertEquals(VerticalSwipeDirection.UP, search.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, search.direction())
         memory.observe(page("A", ENTRY, "B", "C"))
         memory.observe(page("B", "C", "D", "E"))
         search.reset()
         val disjoint = memory.observe(page("W", "X", "Y", "Z"))
         assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, disjoint)
-        assertEquals(true, search.start(disjoint))
-        assertEquals(VerticalSwipeDirection.UP, search.direction())
+        assertEquals(MomoReceivedGreetingsEntryPosition.ABOVE, memory.searchPosition())
+        assertEquals(true, search.start(memory.searchPosition()))
+        assertEquals(VerticalSwipeDirection.DOWN, search.direction())
     }
 
     @Test
@@ -237,31 +238,70 @@ class MomoReceivedGreetingsEntryPositionMemoryTest {
     }
 
     @Test
-    fun l09UnknownHandoffSweepsToPhysicalBottomThenTopWithoutUsingPrivateReadBoundary() {
+    fun l09UnknownHandoffSweepsToPhysicalTopThenBottomWithoutUsingPrivateReadBoundary() {
         val search = MomoReceivedGreetingsEntrySearchController()
         val middle = physicalPage(4, 12, true, true, "A", "B", "C", "D")
         assertTrue(search.start(memory.observe(middle)))
-        assertEquals(VerticalSwipeDirection.UP, search.direction())
+        assertEquals(VerticalSwipeDirection.DOWN, search.direction())
         fun observe(page: ChatPageSnapshot, key: String, time: Long) =
             search.observeAfterGesture(key, ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(
                 page, toTop = search.direction() == VerticalSwipeDirection.DOWN
             ), time)
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(middle, "middle", 500L))
-        val bottom = physicalPage(8, 12, false, true, "E", "F", "G", "H")
+        val top = physicalPage(0, 12, true, false, "E", "F", "G", "H")
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.WAIT_FOR_OBSERVATION,
-            observe(bottom, "bottom", 1000L))
+            observe(top, "top", 1000L))
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.REVERSED,
-            observe(bottom, "bottom", 1500L))
-        assertEquals(VerticalSwipeDirection.DOWN, search.direction())
+            observe(top, "top", 1500L))
+        assertEquals(VerticalSwipeDirection.UP, search.direction())
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.CONTINUE,
             observe(middle, "middle", 2000L))
-        val top = physicalPage(0, 12, true, false, "I", "J", "K", "L")
+        val bottom = physicalPage(8, 12, false, true, "I", "J", "K", "L")
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.WAIT_FOR_OBSERVATION,
-            observe(top, "top", 2500L))
+            observe(bottom, "bottom", 2500L))
         assertEquals(MomoReceivedGreetingsEntrySearchController.Observation.COMPLETE,
-            observe(top, "top", 3000L))
+            observe(bottom, "bottom", 3000L))
         assertTrue(search.isComplete())
+    }
+
+    @Test
+    fun reorderedReturnRetainsLastSideWithoutClaimingCurrentPosition() {
+        memory.observe(page("A", ENTRY, "B", "C"))
+        assertEquals(MomoReceivedGreetingsEntryPosition.ABOVE, memory.observe(page("B", "C", "D", "E")))
+        memory.observe(page("B", "C", "D", "E").copy(pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE))
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN,
+            memory.observe(page("B", "D", "E", "F", generation = 2L)))
+        assertEquals(MomoReceivedGreetingsPositionReason.MOVEMENT_UNPROVEN, memory.reason)
+        assertEquals(MomoReceivedGreetingsEntryPosition.ABOVE, memory.searchPosition())
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, memory.observe(page("W", "X", "Y", "Z")))
+        assertEquals(MomoReceivedGreetingsEntryPosition.ABOVE, memory.searchPosition())
+        val search = MomoReceivedGreetingsEntrySearchController()
+        assertTrue(search.start(memory.searchPosition()))
+        assertEquals(VerticalSwipeDirection.DOWN, search.direction())
+        assertEquals(MomoReceivedGreetingsEntryPosition.VISIBLE, memory.observe(page("A", "B", ENTRY, "C")))
+        assertEquals(MomoReceivedGreetingsEntryPosition.VISIBLE, memory.searchPosition())
+        assertFalse(search.start(memory.searchPosition()))
+        assertEquals(MomoReceivedGreetingsEntryPosition.BELOW, memory.observe(page("X", "Y", "A", "B")))
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, memory.observe(page("W", "X", "Y", "Z")))
+        assertEquals(MomoReceivedGreetingsEntryPosition.BELOW, memory.searchPosition())
+        assertTrue(search.start(memory.searchPosition()))
+        assertEquals(VerticalSwipeDirection.UP, search.direction())
+        memory.endRun()
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, memory.searchPosition())
+    }
+
+    @Test
+    fun incompleteAmbiguousAndForeignSurfaceNeverPromoteStaleSideToCurrentPosition() {
+        memory.observe(page("A", "B", ENTRY, "C"))
+        memory.observe(page("X", "Y", "A", "B"))
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN,
+            memory.observe(page("X", "Y", "A", "B").copy(chatListExtractionTruncated = true)))
+        assertEquals(MomoReceivedGreetingsEntryPosition.BELOW, memory.searchPosition())
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, memory.observe(page(ENTRY, ENTRY, "A", "B")))
+        assertEquals(MomoReceivedGreetingsEntryPosition.BELOW, memory.searchPosition())
+        memory.observe(page("W", "X", "Y", "Z").copy(activityClass = "OtherList"))
+        assertEquals(MomoReceivedGreetingsEntryPosition.UNKNOWN, memory.searchPosition())
     }
 
     private fun physicalPage(
