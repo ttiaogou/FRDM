@@ -6297,6 +6297,111 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun unreadCardOnlyDetailSearchesOnceBeforeIdentityOrOcrAndReobservesAfterCallback() {
+        // Exercise a new contact, an M02-reused contact, and a completed but no-progress swipe.
+        for ((reuseIdentity, revealMessages) in listOf(false to true, true to true, false to false)) {
+            val scheduler = FakeScheduler()
+            val candidate = sessionCandidate(completeBoundaryEvidence = true).apply {
+                if (reuseIdentity) contactIdentity = ContactRowIdentity(
+                    "fixture", "temporary", "local-contact", ContactIdentityConfidence.PLATFORM_ID_VERIFIED,
+                    reusedFromNickname = true
+                )
+            }
+            val viewport = ScreenRect(0, 293, 720, 1359)
+            var visible = false
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                resolvedTapBounds = candidate.rowBounds
+                simulateStructureThenOcr = true
+                ocrDebugTextByRowIndex = mapOf(1 to "OCR_CONFIRMED_BODY")
+                identityCaptureOutcomeOverride = ContactIdentityCaptureOutcome.waiting(
+                    ContactIdentityCaptureRequestResult.RETRY_LATER
+                )
+                detailSearchViewport = viewport
+                detailSearchBatchOverride = { snapshot ->
+                    if (visible) null else {
+                        val window = requireNotNull(snapshot.messageListTarget).window
+                        val key = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${snapshot.conversationIdentityKey()}"
+                        M01EPrivateDetailMessageSearchTest.cardOnlyBatch(key)
+                    }
+                }
+                page = ChatPageSnapshot(
+                    packageName = "com.immomo.momo",
+                    activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                    pageKind = ChatPageKind.CHAT_LIST,
+                    scannedNodeCount = 80, editableInputCount = 0, messageListCount = 0,
+                    sendActionCount = 0, messageRelatedViewIdCount = 0, hasChatTab = true,
+                    messageListTarget = null, inputFieldTarget = null,
+                    chatListViewport = ScreenRect(0, 120, 720, 1480),
+                    chatListCandidates = listOf(candidate), windowGeneration = 1L
+                )
+            }
+            val searches = ArrayList<GestureIntentRequest>()
+            var searchListener: GestureExecutionListener? = null
+            var draftCalls = 0
+            val logs = ArrayList<String>()
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler,
+                sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
+                        if (command.id.startsWith("private-detail-search-")) {
+                            searches += command
+                            searchListener = listener
+                            return GestureSubmission.ACCEPTED
+                        }
+                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()
+                        listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true },
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                onLog = logs::add, fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
+                onDraftConversationObserved = { _, _, _, _ -> draftCalls++; true }
+            )
+            runtime.scheduleInitialObservation()
+            runUntilShortestDelay(scheduler, 240) { searches.isNotEmpty() }
+            assertEquals(1, searches.size)
+            assertEquals(viewport, (searches.single().intent as GestureIntent.VerticalSwipe).viewport)
+            assertEquals(VerticalSwipeDirection.DOWN, (searches.single().intent as GestureIntent.VerticalSwipe).direction)
+            assertEquals(0, port.identityCaptureRequests)
+            assertEquals(0, port.ocrAsyncReadRequests)
+            assertEquals(0, draftCalls)
+            assertEquals(0, port.persistedChatSamples)
+            val readMethod = runtime.javaClass.getDeclaredMethod("readVisibleMessages", ChatPageSnapshot::class.java)
+                .apply { isAccessible = true }
+            val readsBeforeCallback = port.messageReads
+            readMethod.invoke(runtime, port.page)
+            assertEquals(readsBeforeCallback, port.messageReads)
+            visible = revealMessages
+            requireNotNull(searchListener).onResult(
+                GestureExecutionResult(searches.single().id, GestureExecutionStatus.COMPLETED)
+            )
+            runUntilShortestDelay(scheduler, 240) {
+                if (reuseIdentity) draftCalls > 0 else port.identityCaptureRequests > 0
+            }
+            assertTrue(port.messageReads > readsBeforeCallback)
+            assertEquals(1, searches.size)
+            assertEquals(0, port.navigateBackCalls)
+            if (reuseIdentity) {
+                assertEquals(0, port.identityCaptureRequests)
+                assertTrue(port.ocrAsyncReadRequests > 0)
+                assertEquals(1, draftCalls)
+            } else {
+                assertEquals(0, port.ocrAsyncReadRequests)
+                assertEquals(0, draftCalls)
+                // A no-progress swipe must not be resubmitted on the same visit.
+                readMethod.invoke(runtime, port.page)
+                assertEquals(1, searches.size)
+            }
+            assertTrue(logs.any { it.contains("PRIVATE_DETAIL_SEARCH RESULT;status=COMPLETED") })
+            runtime.reset("M01-E test finished", preservePendingRecovery = false)
+        }
+    }
+
+    @Test
     fun boundPrivateDetailEmptySnapshotRecoversOnlyAfterFreshTargetAndIdentityReturnProof() {
         val scheduler = FakeScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
@@ -10779,6 +10884,9 @@ class AiReplyObservationRuntimeTest {
         var lastRefreshInput: ChatPageSnapshot? = null
         var messageReads = 0
         var identityCaptureOutcomeOverride: ContactIdentityCaptureOutcome? = null
+        var identityCaptureRequests = 0
+        var detailSearchViewport: ScreenRect? = null
+        var detailSearchBatchOverride: ((ChatPageSnapshot) -> ChatMessageBatch?)? = null
         var observedDetailIdentityEnabled = false
         var observedDetailTarget: ObservedPrivateChatIdentityTarget? = null
         var observedDetailReturnPending = false
@@ -10889,9 +10997,13 @@ class AiReplyObservationRuntimeTest {
         override fun hasPendingIdentityReturnReinspectionRequest(): Boolean = pendingIdentityReturnReinspection
         override fun consumeIdentityReturnReinspectionRequest(): Boolean =
             pendingIdentityReturnReinspection.also { pendingIdentityReturnReinspection = false }
-        override fun observeContactIdentityCapture(candidate: ChatListCandidateSnapshot): ContactIdentityCaptureOutcome =
-            identityCaptureOutcomeOverride
+        override fun observeContactIdentityCapture(candidate: ChatListCandidateSnapshot): ContactIdentityCaptureOutcome {
+            identityCaptureRequests++
+            return identityCaptureOutcomeOverride
                 ?: super<ChatSessionManagementPort>.observeContactIdentityCapture(candidate)
+        }
+        override fun resolveChatDetailSearchSwipeViewport(snapshot: ChatPageSnapshot, observedListBounds: ScreenRect): ScreenRect? =
+            detailSearchViewport
         override fun supportsObservedPrivateChatIdentityCapture(): Boolean = observedDetailIdentityEnabled
         override fun observeContactIdentityCapture(target: ObservedPrivateChatIdentityTarget): ContactIdentityCaptureOutcome {
             observedDetailTarget = target
@@ -11161,6 +11273,7 @@ class AiReplyObservationRuntimeTest {
             lastMessagePage = page
             lastMessageLimit = limit
             check(!throwOnMessageRead) { "test adapter failure" }
+            detailSearchBatchOverride?.invoke(page)?.let { return it }
             val message = ChatMessage(
                 id = "fake-message-id",
                 direction = messageDirection,

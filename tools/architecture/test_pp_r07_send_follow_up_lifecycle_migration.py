@@ -102,6 +102,9 @@ def restore_r07e_private_owner(owner):
     return _restore_owner(owner, PRIVATE_OWNER, PRIVATE_PREVIOUS, PRIVATE_INVERSE)
 
 def restore_r07e_read_owner(owner):
+    from tools.architecture.test_pp_m01e_private_detail_message_search import restore_m01d2c_read_owner
+    if "    fun readFreshStructureForSearch(" in owner:
+        owner = restore_m01d2c_read_owner(owner)
     return _restore_owner(owner, READ_OWNER, READ_PREVIOUS, READ_INVERSE)
 
 def restore_r07e_runtime(runtime, private_owner=None, read_owner=None):

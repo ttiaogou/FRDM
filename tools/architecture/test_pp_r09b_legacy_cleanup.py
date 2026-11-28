@@ -38,6 +38,9 @@ M01_C_RUNTIME_INVERSE = [
 ]
 
 def restore_m01b_runtime(source):
+    from tools.architecture.test_pp_m01e_private_detail_message_search import restore_m01d2c_runtime
+    if "    private fun trySearchUnreadPrivateDetail(" in source:
+        source = restore_m01d2c_runtime(source)
     for current, previous in M01_C_RUNTIME_INVERSE:
         if source.count(current) != 1:
             raise AssertionError("M01-C runtime inverse anchor changed")

@@ -7016,6 +7016,69 @@ internal class MomoSocialAdapter(
         }
     }
 
+    override fun resolveChatDetailSearchSwipeViewport(
+        snapshot: ChatPageSnapshot,
+        observedListBounds: ScreenRect
+    ): ScreenRect? {
+        if (snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.packageName != targetPackage || observedListBounds.isEmpty ||
+            sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null ||
+            sayHiGestureInFlight || receivedGreetingsEntrySearchGestureInFlight ||
+            sayHiNavigationFlowController.receivedGreetingsEntryTapPending ||
+            sayHiNavigationFlowController.sayHiCardListTapPending
+        ) return null
+        val target = snapshot.messageListTarget ?: return null
+        val expectedWindow = target.window
+        if (snapshot.inputFieldTarget?.window != expectedWindow ||
+            target.expectedViewId != MomoChatPageContract.MESSAGE_LIST_VIEW_ID ||
+            target.expectedClassName != MomoChatPageContract.MESSAGE_LIST_CLASS_NAME
+        ) return null
+        return rootAccess.withActiveTargetRoot { root, window ->
+            if (!sameMomoWindowGeneration(window, expectedWindow) ||
+                !accessibilityGateway.isWindowCurrent(window) ||
+                safeString { root.packageName?.toString().orEmpty() } != targetPackage ||
+                sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
+            ) return@withActiveTargetRoot null
+            val inspection = chatComponents.pageInspector.inspectRoot(
+                root = AccessibilityNodeInfo.obtain(root), targetPackage = targetPackage,
+                activityClass = window.activityClass
+            )
+            val expectedPeer = extractChatPeerName(snapshot.chatTitleText)
+            if (inspection.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE ||
+                !inspection.hasStableChatDetailFingerprint || expectedPeer.isBlank() ||
+                extractChatPeerName(inspection.chatTitleText) != expectedPeer
+            ) return@withActiveTargetRoot null
+            // Resolve the canonical live list again; never use a stored path or avatar.
+            val matches = runCatching {
+                root.findAccessibilityNodeInfosByViewId(MomoChatPageContract.MESSAGE_LIST_VIEW_ID)
+            }.getOrNull() ?: return@withActiveTargetRoot null
+            val viewport = try {
+                val node = matches.filter {
+                    safeBoolean { it.isVisibleToUser } &&
+                        safeString { it.viewIdResourceName.orEmpty() } == MomoChatPageContract.MESSAGE_LIST_VIEW_ID &&
+                        safeString { it.className?.toString().orEmpty() } == MomoChatPageContract.MESSAGE_LIST_CLASS_NAME
+                }.singleOrNull() ?: return@withActiveTargetRoot null
+                if (!safeBoolean { node.isScrollable }) return@withActiveTargetRoot null
+                val rect = Rect()
+                if (runCatching { node.getBoundsInScreen(rect) }.isFailure) return@withActiveTargetRoot null
+                ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
+            } finally {
+                matches.forEach { runCatching { it.recycle() } }
+            }
+            if (viewport != observedListBounds || viewport.width < MIN_SAFE_SESSION_SWIPE_WIDTH_PX ||
+                viewport.height < MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+            ) return@withActiveTargetRoot null
+            val overlay = chatComponents.listSessionExtractor.inspectAiFinderFloatingOverlay(root, targetPackage)
+            if (!overlay.complete) return@withActiveTargetRoot null
+            if (!overlay.foundVisible) viewport else MomoChatListSessionPolicy.largestSafeSubRect(
+                bounds = viewport,
+                excludedBounds = overlay.bounds,
+                minimumWidth = MIN_SAFE_SESSION_SWIPE_WIDTH_PX,
+                minimumHeight = MIN_SAFE_SESSION_SWIPE_HEIGHT_PX
+            )
+        }
+    }
+
     override fun resolveSessionListSwipeViewport(snapshot: ChatPageSnapshot): ScreenRect? {
         if (snapshot.pageKind != ChatPageKind.CHAT_LIST ||
             snapshot.packageName != targetPackage

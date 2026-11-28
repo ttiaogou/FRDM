@@ -308,6 +308,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # M01-D2-C: exact source pins; original safety inventory unchanged.
                 self.assertEqual("6bd3738ced95cdbb1452e178cd0b1c1273a4a3f8", expected[path])
                 expected[path] = "e04c4ea54b8566c0b53911ce7bf6ef4351e519b1"
+                # M01-E: retain all earlier exact inventory assertions.
+                self.assertEqual("e04c4ea54b8566c0b53911ce7bf6ef4351e519b1", expected[path])
+                expected[path] = "27f3ffefecde76f13e784d96af56615918f689a5"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -418,6 +421,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 path = "business/src/test/kotlin/com/freedom/features/aireply/AiReplyObservationRuntimeTest.kt"
                 self.assertEqual("e42a0caa2871b9661ace38bef5019bfd32397fe5", expected[path])
                 expected[path] = "141287073659ea627d52443d2f8c9310c065dd21"
+                self.assertEqual("141287073659ea627d52443d2f8c9310c065dd21", expected[path])
+                expected[path] = "7e8de26954ace0052989e53c2661fcbb343f5810"
             if field == "protected_test_files":
                 # R08-B: source assertions follow the actual Feature owner; all platform gates remain.
                 path = "app/src/test/java/com/freedom/architecture/AccountBrowseManualHandoffBoundaryTest.kt"
@@ -862,6 +867,20 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             "business/src/test/kotlin/com/freedom/features/aireply/ai/M01CDraftRecoveryTest.kt": "3ca28399724314fb0aa3f728ae43dd51ae896c47",
             "business/src/test/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndexTest.kt": "55f730721f135061e30871922fb77a8ebf9f7a9d",
             "tools/architecture/test_pp_m01d2c_positive_message_boundary.py": "743abaac0f02baace1fda61efc53abe221fb9254",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = current
+        # M01-E: exact inverse bridges preserve all earlier migration proofs.
+        for path, (previous, current) in {
+            "tools/architecture/test_pp_r09b_legacy_cleanup.py": ("99e0fd5d1484a35ef5e3fe86283c1e6da1562f6d", "b2e29437d7a2eea9b3b9fc7a2fa63b9438eaeb4d"),
+            "tools/architecture/test_pp_r07_send_follow_up_lifecycle_migration.py": ("9aeb3c8b2a21a49276e1d330dec8faf102fd5e7e", "7d138834ad3645626fb4224d8449868f98079aac"),
+            "tools/architecture/test_pp_m02_private_identity_reuse.py": ("21cb01f4d72775c09339220e20be5e0d5e9edb44", "5d10f3f6afc480208034208591278616c0d30a69"),
+        }.items():
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
+        for path, current in {
+            "business/src/test/kotlin/com/freedom/features/aireply/M01EPrivateDetailMessageSearchTest.kt": "22603587c80faab79abb277a7d108275607d44d8",
+            "tools/architecture/test_pp_m01e_private_detail_message_search.py": "343f30cc8862010e6660c54aed7299a55fb0697b",
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = current

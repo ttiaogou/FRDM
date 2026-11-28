@@ -183,6 +183,9 @@ interface ChatSessionManagementPort {
     fun resolveSessionListSwipeViewport(snapshot: ChatPageSnapshot): ScreenRect? =
         snapshot.chatListViewport
 
+    /** Fresh, read-only detail-list swipe region; unsupported adapters cannot authorize a search. */
+    fun resolveChatDetailSearchSwipeViewport(snapshot: ChatPageSnapshot, observedListBounds: ScreenRect): ScreenRect? = null
+
     /** Persists the validated, read-only message batch and its associated OCR/sample metadata. */
     fun persistChatSample(
         snapshot: ChatPageSnapshot,

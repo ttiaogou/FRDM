@@ -19,6 +19,9 @@ D2C_PERSIST_AFTER = "        if (batch.windowSessionKey.isNullOrBlank()) return\
 def restore_m02_adapter(source):
     """Reverse exactly the D2-C history admission hunk before the existing M02 proof."""
     from tools.architecture.test_pp_r00_freeze import git_blob
+    from tools.architecture.test_pp_m01e_private_detail_message_search import restore_m01d2c_adapter
+    if "    override fun resolveChatDetailSearchSwipeViewport(" in source:
+        source = restore_m01d2c_adapter(source)
     if source.count(D2C_PERSIST_AFTER) != 1:
         raise AssertionError("D2-C history admission hunk changed")
     if git_blob(source.encode("utf-8")) != D2C_ADAPTER_AFTER:
@@ -79,7 +82,9 @@ class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
     def test_exact_adapter_and_unchanged_capture_paths(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / ADAPTER).read_text(encoding="utf-8")
-        self.assertEqual(D2C_ADAPTER_AFTER, git_blob(source.encode("utf-8")))
+        from tools.architecture.test_pp_m01e_private_detail_message_search import ADAPTER_AFTER, restore_m01d2c_adapter
+        self.assertEqual(ADAPTER_AFTER, git_blob(source.encode("utf-8")))
+        self.assertEqual(D2C_ADAPTER_AFTER, git_blob(restore_m01d2c_adapter(source).encode("utf-8")))
         self.assertEqual(AFTER, git_blob(restore_m02_adapter(source).encode("utf-8")))
         self.assertEqual(BEFORE, git_blob(restore_m01c_adapter(ADAPTER, source).encode("utf-8")))
         self.assertEqual(1, source.count("contactIdentityManager.resolvePrivateInboxSnapshot("))

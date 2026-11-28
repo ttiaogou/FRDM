@@ -182,6 +182,22 @@ internal class ChatMessageReadCoordinator(
         }
     }
 
+    /** A synchronous, bounded, structure-only recheck before a search gesture.
+     * The same read owner validates the live window and never starts OCR or delivers a draft.
+     * Do not race an in-flight structural/OCR request or reuse its queued snapshot.
+     */
+    fun readFreshStructureForSearch(snapshot: ChatPageSnapshot): ChatMessageBatch? {
+        if (!isReadRequestAllowed() || requestInFlight) return null
+        val generation = requestGeneration
+        val batch = runCatching { messagePort.readRecentMessages(snapshot, messageLimit) }.getOrNull()
+            ?: return null
+        val active = runCatching { inspectActivePage() }.getOrNull() ?: return null
+        if (generation != requestGeneration || requestInFlight || !isReadRequestAllowed() ||
+            !isResultCurrent(snapshot, batch, active)
+        ) return null
+        return batch
+    }
+
     /** Continuation after identity or send-proof admission. Shares the structural single-flight. */
     fun requestOcr(
         snapshot: ChatPageSnapshot,

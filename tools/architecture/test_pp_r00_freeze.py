@@ -642,6 +642,20 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # M01-E: one unread-detail search; keep the historical inventory intact.
+        for path, (previous, current) in {
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("d3c90ccc1b1acb248a6854428fda026102753a8b", "49d4fba701b5d90e04a6495d204f4a17eada7e86"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt": ("0f8ba84a23f83d0f62c7a757d82183c5a8b88fa7", "372c87e65518eb01d8628a5b34651da0e5e33b4b"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPort.kt": ("b05ef89627f76af47992aa81059ea8e2b01cc897", "db78c60e258950f70689c9aa4ce0161dfb47993b"),
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("92ab53265a42ee556c1e8715a1b91bb12b44d93a", "55f778d24ed6a4878416d4638c9e0496bc9e394c"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
+        path = "business/src/main/kotlin/com/freedom/features/aireply/PrivateDetailMessageSearchPolicy.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertNotIn(path, reviewed_s1)
+        reviewed_s1[path] = "a3f50c566b301499abf424d1dba9e09a4c09bdff"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
