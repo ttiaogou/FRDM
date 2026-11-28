@@ -694,6 +694,12 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # OCR binding lifecycle repair: pin the exact reviewed host implementation.
+        # The original manifest, S0 and all other S1 pins remain unchanged.
+        path = "app/src/main/java/com/freedom/ocr/OcrPluginHost.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("e5aa87f79d66080baba9956bc5ac2eed0f5e84b6", reviewed_s1[path])
+        reviewed_s1[path] = "10b7e9aaf10245cbd58ddd2a79d9881c36ab84ac"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
