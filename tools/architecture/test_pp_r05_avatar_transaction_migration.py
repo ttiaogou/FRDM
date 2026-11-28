@@ -71,6 +71,8 @@ REVERSE_PATCH = [
 
 def verify_relocated_owner():
     component = (MOMO / "MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
+    from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_components
+    component = restore_m01c_components(component)
     start = component.index("    fun transitionAvatarClickState(")
     body = component[start:]
     if git_blob(body.encode("utf-8")) != RELOCATED_BODY:

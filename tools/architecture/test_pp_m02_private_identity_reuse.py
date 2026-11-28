@@ -27,7 +27,37 @@ def restore_m01c_adapter(path, source):
         raise AssertionError("M02 did not reconstruct exact M01-C adapter")
     return restored
 
+COMPONENT_BEFORE = "808407dd637949c040408ba5101e0849d7075cf2"
+COMPONENT_AFTER = "f38b3ac6d5fe5edf527f90a458723627127fa5a6"
+COMPONENT_INSERTION = "    /** Do not use a name lookup to bypass an already blocked or active profile capture. */\n    fun isNicknameReuseBlocked(key: String): Boolean =\n        synchronized(inboxIdentityCaptureLock) {\n            key in failedInboxIdentityCaptureKeys ||\n                pendingInboxIdentityCapture?.anchor?.opaqueKey() == key\n        }\n\n"
+
+def restore_m01c_components(source):
+    """Reverse only the M02 read-only query, checking both exact owner versions."""
+    from tools.architecture.test_pp_r00_freeze import git_blob
+    if git_blob(source.encode("utf-8")) != COMPONENT_AFTER:
+        raise AssertionError("M02 live identity owner changed")
+    if source.count(COMPONENT_INSERTION) != 1:
+        raise AssertionError("M02 identity owner insertion changed")
+    restored = source.replace(COMPONENT_INSERTION, "", 1)
+    if git_blob(restored.encode("utf-8")) != COMPONENT_BEFORE:
+        raise AssertionError("M02 did not reconstruct exact M01-C identity owner")
+    return restored
+
+
 class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
+    def test_exact_component_inverse_rejects_guard_and_other_owner_mutations(self):
+        from tools.architecture.test_pp_r00_freeze import git_blob
+        source = (ROOT / COMPONENTS).read_text(encoding="utf-8")
+        self.assertEqual(COMPONENT_BEFORE, git_blob(restore_m01c_components(source).encode("utf-8")))
+        for old, new in (
+            ("key in failedInboxIdentityCaptureKeys ||", "false ||"),
+            ("pendingInboxIdentityCapture?.anchor?.opaqueKey() == key", "false"),
+            ("fun transitionAvatarClickState(", "fun changedAvatarClickState("),
+        ):
+            self.assertIn(old, source)
+            with self.subTest(token=old), self.assertRaises(AssertionError):
+                restore_m01c_components(source.replace(old, new, 1))
+
     def test_exact_adapter_and_unchanged_capture_paths(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / ADAPTER).read_text(encoding="utf-8")

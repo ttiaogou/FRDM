@@ -481,10 +481,15 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             "tools/architecture/test_pp_r05_greetings_state_migration.py": "88c59b0c367dd8fa211c038755c81dbf9e77b6bd",
             "app/src/test/java/com/freedom/adapters/social/momo/R05GreetingsStateTest.kt": "0668e9b39fa6add20b716eb4493c9f0e05726b2d",
         }))
-        issues.extend(evidence_violations(ROOT, {
+        # M02 CI: reconstruct the exact previous owner before the original R05-C checks.
+        r05_avatar_evidence = {
             "tools/architecture/test_pp_r05_avatar_transaction_migration.py": "bc2f436b5719fdf40b0c78b13d04c8f87823266b",
             "app/src/test/java/com/freedom/adapters/social/momo/R05AvatarTransactionMigrationTest.kt": "79598dad5eb51d53187a91dbf97d48dc89b0d8fa",
-        }))
+        }
+        path = "tools/architecture/test_pp_r05_avatar_transaction_migration.py"
+        self.assertEqual("bc2f436b5719fdf40b0c78b13d04c8f87823266b", r05_avatar_evidence[path])
+        r05_avatar_evidence[path] = "d6e7ebd1a89ebca991a440b30617d9c4c9d49437"
+        issues.extend(evidence_violations(ROOT, r05_avatar_evidence))
         # R05-D adds an exact inverse reconstruction of the prior R05-C source.
         reviewed_migration_evidence = {
             "tools/architecture/test_pp_r05_draft_transaction_migration.py": "624e2df6d11189e26cbde371e413a12287cdb096",
@@ -802,6 +807,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = current
+        # M02 CI: pin the additional exact identity-owner inverse and mutation test.
+        path = "tools/architecture/test_pp_m02_private_identity_reuse.py"
+        self.assertEqual("0f1dc070b187c21a74820a402ee262ef27a75074", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "237eec5763e1e1169bfc2241af185e47dd98db63"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
