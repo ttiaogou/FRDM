@@ -3,6 +3,11 @@ package com.freedom.ui.logs
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,6 +91,138 @@ internal data class SessionSampleArchive(
 
 /** Reads the sealed per-run ZIPs and builds a combined ZIP without modifying source archives. */
 internal object SessionSampleArchiveManager {
+    enum class SourceKind { SAMPLE, DIAGNOSTIC, RETAINED_INCIDENT }
+    data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
+    data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
+    data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
+
+    private fun sha256(input: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count > 0) digest.update(buffer, 0, count)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun fingerprint(file: File): String {
+        check(!Files.isSymbolicLink(file.toPath())) { "导出源不能是符号链接" }
+        if (file.isFile) return file.inputStream().use(::sha256)
+        check(file.isDirectory) { "导出源已不存在" }
+        val root = file.canonicalFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        root.walkTopDown().onFail { _, error -> throw error }.toList()
+            .sortedBy { it.relativeTo(root).invariantSeparatorsPath }.forEach { child ->
+                check(!Files.isSymbolicLink(child.toPath())) { "导出源包含符号链接" }
+                check(child.canonicalFile == root || child.canonicalPath.startsWith(root.path + File.separator)) { "导出源路径越界" }
+                val relative = child.relativeTo(root).invariantSeparatorsPath
+                val identity = if (child.isDirectory) "D" else {
+                    check(child.isFile) { "导出源包含未知文件类型" }
+                    "F:" + child.inputStream().use(::sha256)
+                }
+                digest.update("$relative\u0000$identity\u0000".toByteArray(Charsets.UTF_8))
+            }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun sourceSnapshot(file: File, id: String, kind: SourceKind): ExportSource =
+        ExportSource(file, id, kind, fingerprint(file))
+
+    private fun verifyZip(file: File) {
+        ZipFile(file).use { zip ->
+            check(zip.getEntry("EXPORT-MANIFEST.txt") != null) { "导出 ZIP 缺少清单" }
+            val buffer = ByteArray(64 * 1024)
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                CheckedInputStream(zip.getInputStream(entry), CRC32()).use { input ->
+                    var size = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        size += count
+                    }
+                    check(size == entry.size && input.checksum.value == entry.crc) { "导出 ZIP 内容校验失败" }
+                }
+            }
+        }
+    }
+
+    private fun directChild(root: File, file: File): Boolean =
+        !Files.isSymbolicLink(file.toPath()) && file.canonicalFile.parentFile == root.canonicalFile
+
+    private fun sampleIsSealed(root: File, source: ExportSource): Boolean =
+        safeDiagnosticId(source.runId) && directChild(root, source.file) &&
+            source.file.extension.equals("zip", true) &&
+            !File(root, source.runId).exists() && !File(root, ".${source.runId}.active.json").exists()
+
+    /** Only a byte-identical reopened external ZIP authorizes destructive cleanup.
+     * The history-owner lock serializes cleanup against retention.
+     */
+    fun cleanupAfterVerifiedExport(
+        receipt: ExportReceipt,
+        savedZip: InputStream,
+        sampleRoot: File,
+        diagnosticsRunsDirectory: File,
+        withSealedHistory: ((Set<String>) -> Unit) -> Unit
+    ): CleanupResult {
+        check(savedZip.use(::sha256) == receipt.zipSha256) { "已保存 ZIP 回读校验失败，原始数据未清理" }
+        var deleted = 0
+        var retained = 0
+        var failed = 0
+        fun cleanup(source: ExportSource, eligible: () -> Boolean) {
+            try {
+                if (!source.file.exists()) return
+                if (!eligible() || fingerprint(source.file) != source.fingerprint) { retained++; return }
+                val removed = if (source.kind == SourceKind.SAMPLE) source.file.delete()
+                    else source.file.deleteRecursively()
+                if (removed || !source.file.exists()) deleted++ else failed++
+            } catch (_: Exception) { failed++ }
+        }
+        withSealedHistory { excluded ->
+            receipt.sources.filter { it.kind == SourceKind.SAMPLE }.forEach { source ->
+                cleanup(source) { sampleIsSealed(sampleRoot, source) }
+            }
+            // An unreadable archive or unfinished directory with unknown ownership blocks
+            // diagnostic deletion; unselected archives keep their diagnostic dependencies.
+            val referenced = mutableSetOf<String>()
+            var unknownReference = false
+            val remaining = if (sampleRoot.exists()) sampleRoot.listFiles() else emptyArray()
+            if (remaining == null) unknownReference = true
+            remaining.orEmpty().forEach { file ->
+                if (file.isFile && file.extension.equals("zip", true)) {
+                    val archive = inspect(file)
+                    if (archive == null || ("run.jsonl" !in archive.entryNames && "run_manifest.json" !in archive.entryNames)) {
+                        unknownReference = true
+                    } else archive.diagnosticRunId?.let(referenced::add)
+                } else if (file.isDirectory) {
+                    val metadata = runCatching { File(file, "run.jsonl").bufferedReader().use { it.readLine() } }.getOrNull()
+                    val id = metadata?.let { jsonString(it, "diagnosticRunId") }
+                    if (id == null) unknownReference = true else referenced.add(id)
+                } else if (file.name.endsWith(".active.json") || file.name.endsWith(".active.json.tmp")) {
+                    val id = file.name.removePrefix(".").substringBefore(".active.json")
+                    if (!File(sampleRoot, id).isDirectory) unknownReference = true
+                }
+            }
+            val historyRoot = File(diagnosticsRunsDirectory.parentFile, "incident_history")
+            receipt.sources.filter { it.kind != SourceKind.SAMPLE }.forEach { source ->
+                val root = if (source.kind == SourceKind.DIAGNOSTIC) diagnosticsRunsDirectory else historyRoot
+                val marker = if (source.kind == SourceKind.DIAGNOSTIC) "diagnostic_manifest.json" else "incident_retention.json"
+                cleanup(source) {
+                    val omittedEvidence = File(source.file, "events.jsonl.sealing").exists() ||
+                        (File(source.file, "events.jsonl").isFile && File(source.file, "event_segments").exists())
+                    !unknownReference && source.runId !in excluded && source.runId !in referenced &&
+                        safeDiagnosticId(source.runId) && directChild(root, source.file) &&
+                        source.file.name == source.runId && File(source.file, marker).isFile && !omittedEvidence
+                }
+            }
+        }
+        return CleanupResult(deleted, retained, failed)
+    }
+
     /** Active marker files are maintained by the sample store until a verified ZIP is published. */
     fun listActiveRunIds(runsDirectory: File): Set<String> {
         if (!runsDirectory.isDirectory) return emptySet()
@@ -207,9 +344,13 @@ internal object SessionSampleArchiveManager {
     fun createExportBundle(
         archives: List<SessionSampleArchive>,
         diagnosticsRunsDirectory: File,
-        destination: File
-    ) {
-        require(archives.isNotEmpty()) { "至少需要选择一条已封存采集任务" }
+        destination: File,
+        includeAllDiagnostics: Boolean = false,
+        recentLogText: String? = null,
+        withSealedHistory: ((Set<String>) -> Unit) -> Unit = { copy -> copy(emptySet()) }
+    ): ExportReceipt {
+        val exportedSources = ArrayList<ExportSource>()
+        require(archives.isNotEmpty() || includeAllDiagnostics) { "至少需要选择一条已封存采集任务" }
         require(archives.all { it.file.isFile }) { "部分采集归档已不存在，请刷新列表" }
         destination.parentFile?.let { parent ->
             check(parent.isDirectory || parent.mkdirs()) { "无法创建运行诊断导出临时目录" }
@@ -224,10 +365,10 @@ internal object SessionSampleArchiveManager {
                     .append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
                     .append("\n采集任务数量：").append(archives.size).append("\n\n")
                 val usedSampleNames = linkedSetOf<String>()
-                val copiedDiagnosticIds = linkedSetOf<String>()
-                val copiedDiagnosticReports = linkedMapOf<String, Boolean>()
-
-                archives.forEachIndexed { index, archive ->
+                val sampleCounts = mutableListOf<Int>()
+                archives.forEach { archive ->
+                    val snapshot = sourceSnapshot(archive.file, archive.runId, SourceKind.SAMPLE)
+                    check(sampleIsSealed(archive.file.parentFile, snapshot)) { "采集归档尚未完成封存" }
                     val baseName = safePathSegment(archive.runId)
                     var sampleName = baseName
                     var suffix = 2
@@ -242,143 +383,150 @@ internal object SessionSampleArchiveManager {
                             val entry = entries.nextElement()
                             if (entry.isDirectory) continue
                             val entryName = safeEntryPath(entry.name)
-                            val targetName = "samples/$sampleName/$entryName"
-                            output.putNextEntry(ZipEntry(targetName).apply {
+                            output.putNextEntry(ZipEntry("samples/$sampleName/$entryName").apply {
                                 if (entry.time > 0L) time = entry.time
                             })
-                            source.getInputStream(entry).use { input -> input.copyTo(output) }
+                            CheckedInputStream(source.getInputStream(entry), CRC32()).use { input ->
+                                val size = input.copyTo(output)
+                                check(size == entry.size && input.checksum.value == entry.crc) { "采集归档内容校验失败" }
+                            }
                             output.closeEntry()
                             sampleEntries++
                         }
                     }
+                    check(fingerprint(archive.file) == snapshot.fingerprint && sampleIsSealed(archive.file.parentFile, snapshot)) { "导出期间采集归档发生变化" }
+                    exportedSources += snapshot
+                    sampleCounts += sampleEntries
+                }
 
-                    val diagnosticId = archive.diagnosticRunId
-                        ?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,120}")) && it != "." && it != ".." }
-                    var reportIncluded = false
-                    var diagnosticStatus = "未关联诊断运行 ID"
-                    if (diagnosticId != null) {
-                        val diagnosticDirectory = File(diagnosticsRunsDirectory, diagnosticId)
-                        val canonicalRoot = diagnosticsRunsDirectory.canonicalFile
-                        val canonicalDirectory = diagnosticDirectory.canonicalFile
-                        if (canonicalDirectory.path.startsWith(canonicalRoot.path + File.separator) &&
-                            canonicalDirectory.isDirectory
-                        ) {
-                            if (copiedDiagnosticIds.add(diagnosticId)) {
-                                val canonicalRunRoot = canonicalDirectory
-                                canonicalDirectory.walkTopDown()
-                                    .filter { it.isFile }
-                                    .sortedBy { it.relativeTo(canonicalDirectory).invariantSeparatorsPath }
-                                    .forEach { file ->
-                                        val canonicalFile = file.canonicalFile
-                                        if (!canonicalFile.path.startsWith(canonicalRunRoot.path + File.separator)) return@forEach
-                                        val relative = safeEntryPath(file.relativeTo(canonicalDirectory).invariantSeparatorsPath)
-                                        val targetName = "diagnostics/$diagnosticId/$relative"
-                                        output.putNextEntry(ZipEntry(targetName).apply {
-                                            time = file.lastModified()
-                                        })
-                                        file.inputStream().use { it.copyTo(output) }
-                                        output.closeEntry()
-                                        if (relative == "diagnostic_report.txt") reportIncluded = true
-                                    }
-                                copiedDiagnosticReports[diagnosticId] = reportIncluded
-                            } else {
-                                // The same diagnostic run is included once for safety and size.
-                                reportIncluded = copiedDiagnosticReports[diagnosticId] == true
-                                diagnosticStatus = if (reportIncluded) {
-                                    "与前一采集任务共享诊断运行，诊断报告已在前项中打包"
-                                } else {
-                                    "与前一采集任务共享诊断运行，但前项未包含报告"
-                                }
-                            }
-                            if (diagnosticStatus == "未关联诊断运行 ID") {
-                                diagnosticStatus = when {
-                                    reportIncluded -> "诊断报告及运行记录已打包"
-                                    File(canonicalDirectory, "diagnostic_report.txt").isFile -> "诊断报告存在但未能安全读取或打包"
-                                    else -> "诊断目录存在，但报告文件尚未生成"
-                                }
-                            }
-                        } else {
-                            diagnosticStatus = "未找到匹配的诊断运行目录"
+                // The owner locks only diagnostic copying, never the potentially large sample ZIPs.
+                withSealedHistory { excluded ->
+                    val historyRoot = File(diagnosticsRunsDirectory.parentFile, "incident_history")
+                    val linkedIds = archives.mapNotNull { it.diagnosticRunId?.takeIf(::safeDiagnosticId) }
+                    val allIds = linkedSetOf<String>().apply {
+                        addAll(linkedIds)
+                        if (includeAllDiagnostics) {
+                            addAll(diagnosticsRunsDirectory.listFiles().orEmpty().filter(File::isDirectory).map { it.name }.filter(::safeDiagnosticId).sorted())
+                            addAll(historyRoot.listFiles().orEmpty().filter { it.isDirectory && File(it, "incident_retention.json").isFile }.map { it.name }.filter(::safeDiagnosticId).sorted())
                         }
                     }
-                    manifest.append(index + 1).append(". 采集运行=").append(archive.runId)
-                        .append(" | 诊断运行=").append(diagnosticId ?: "无")
-                        .append(" | 采集文件=").append(sampleEntries)
-                        .append(" | 诊断状态=").append(diagnosticStatus)
-                        .append(" | 报告已包含=").append(if (reportIncluded) "是" else "否")
-                        .append('\n')
+                    val statuses = linkedMapOf<String, Pair<String, Boolean>>()
+                    manifest.append("\n诊断历史范围：").append(if (includeAllDiagnostics) "全部已封存运行及独立异常历史" else "关联运行").append('\n')
+                    fun copyAndRecord(directory: File, prefix: String, id: String, kind: SourceKind): Boolean {
+                        val snapshot = sourceSnapshot(directory, id, kind)
+                        val report = copyDiagnosticDirectory(output, directory, prefix)
+                        check(fingerprint(directory) == snapshot.fingerprint) { "导出期间诊断历史发生变化" }
+                        exportedSources += snapshot
+                        return report
+                    }
+                    for (id in allIds) {
+                        val primary = File(diagnosticsRunsDirectory, id)
+                        val retained = File(historyRoot, id)
+                        val primarySealed = id !in excluded &&
+                            (File(primary, "diagnostic_manifest.json").isFile ||
+                                (id in linkedIds && (File(primary, "diagnostic_report.json").isFile || File(primary, "diagnostic_report.txt").isFile)))
+                        val retainedSealed = File(retained, "incident_retention.json").isFile
+                        var reportIncluded = false
+                        val status = when {
+                            primarySealed && isContainedDirectory(diagnosticsRunsDirectory, primary) -> {
+                                reportIncluded = copyAndRecord(primary, "diagnostics/$id", id, SourceKind.DIAGNOSTIC)
+                                // A partial failed normal-history deletion must not hide the
+                                // independently retained incident files. Verified identical copies
+                                // are not exported twice.
+                                val retainedSeparately = retainedSealed && isContainedDirectory(historyRoot, retained) &&
+                                    !retainedEvidenceMatches(primary, retained)
+                                if (retainedSeparately) {
+                                    copyAndRecord(retained, "incident_history/$id", id, SourceKind.RETAINED_INCIDENT)
+                                } else if (retainedSealed && isContainedDirectory(historyRoot, retained)) {
+                                    val snapshot = sourceSnapshot(retained, id, SourceKind.RETAINED_INCIDENT)
+                                    val paths = retained.walkTopDown().filter(File::isFile)
+                                        .map { it.relativeTo(retained).invariantSeparatorsPath }.toList()
+                                    if (paths.any { it.startsWith("incidents/") } &&
+                                        paths.all { it.startsWith("incidents/") || it == "diagnostic_manifest.json" || it == "incident_retention.json" } &&
+                                        retainedEvidenceMatches(primary, retained) && fingerprint(retained) == snapshot.fingerprint) {
+                                        exportedSources += snapshot
+                                    }
+                                }
+                                val primaryStatus = if (reportIncluded) "诊断报告及运行记录已打包" else "诊断记录已打包，TXT 报告不存在"
+                                if (retainedSeparately) "$primaryStatus；独立异常副本存在差异，已另行保留" else primaryStatus
+                            }
+                            retainedSealed && isContainedDirectory(historyRoot, retained) -> {
+                                copyAndRecord(retained, "diagnostics/$id", id, SourceKind.RETAINED_INCIDENT)
+                                "普通运行历史已淘汰或不可用；独立异常证据已打包"
+                            }
+                            id in excluded -> "运行尚未封存，本次未打包"
+                            else -> "未找到已封存的诊断运行目录"
+                        }
+                        statuses[id] = status to reportIncluded
+                        manifest.append("诊断运行=").append(id).append(" | ").append(status).append('\n')
+                    }
+                    archives.forEachIndexed { index, archive ->
+                        val id = archive.diagnosticRunId?.takeIf(::safeDiagnosticId)
+                        val (status, report) = id?.let { statuses[it] } ?: ("未关联诊断运行 ID" to false)
+                        manifest.append(index + 1).append(". 采集运行=").append(archive.runId)
+                            .append(" | 诊断运行=").append(id ?: "无")
+                            .append(" | 采集文件=").append(sampleCounts[index])
+                            .append(" | 诊断状态=").append(status)
+                            .append(" | 报告已包含=").append(if (report) "是" else "否").append('\n')
+                    }
+                }
+                // Readable UI projection is generated only on demand, not persisted by a second writer.
+                recentLogText?.let { text ->
+                    output.putNextEntry(ZipEntry("recent-display.txt"))
+                    output.write(text.toByteArray(Charsets.UTF_8))
+                    output.closeEntry()
+                    manifest.append("\nrecent-display.txt 为最近展示记录，不是完整诊断事件；运行中的诊断目录不参与封存导出。\n")
                 }
                 output.putNextEntry(ZipEntry("EXPORT-MANIFEST.txt"))
                 output.write(manifest.toString().toByteArray(Charsets.UTF_8))
                 output.closeEntry()
             }
             check(destination.isFile && destination.length() > 0L) { "运行诊断与采集 ZIP 生成失败" }
+            verifyZip(destination)
+            return ExportReceipt(destination.inputStream().use(::sha256), exportedSources.toList())
         } catch (error: Exception) {
             runCatching { destination.delete() }
             throw error
         }
     }
 
-    /** Writes one aggregate ZIP. Each source run is isolated under its own runId directory. */
-    fun createBatchArchive(
-        archives: List<SessionSampleArchive>,
-        destination: File
-    ) {
-        require(archives.size >= 2) { "批量导出至少需要选择两条采集任务" }
-        require(archives.all { it.file.isFile }) { "部分采集归档已不存在，请刷新列表" }
-        destination.parentFile?.let { parent ->
-            check(parent.isDirectory || parent.mkdirs()) { "无法创建批量导出临时目录" }
-        }
-        if (destination.exists()) check(destination.delete()) { "无法覆盖临时导出文件" }
+    private fun safeDiagnosticId(id: String): Boolean =
+        id.matches(Regex("[A-Za-z0-9._-]{1,120}")) && id != "." && id != ".." && !id.startsWith(".")
 
-        try {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(destination))).use { output ->
-                val manifest = StringBuilder()
-                    .append("Freedom 会话采集批量导出\n")
-                    .append("导出时间：")
-                    .append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
-                    .append("\n采集任务数量：").append(archives.size).append("\n\n")
-                val usedRunDirectoryNames = linkedSetOf<String>()
-                archives.forEachIndexed { index, archive ->
-                    val baseRunDirectoryName = safePathSegment(archive.runId)
-                    var safeRunId = baseRunDirectoryName
-                    var suffix = 2
-                    while (!usedRunDirectoryNames.add(safeRunId)) {
-                        safeRunId = "$baseRunDirectoryName-$suffix"
-                        suffix += 1
-                    }
-                    manifest.append(index + 1).append(". ").append(archive.runId)
-                        .append(" | ").append(archive.durationLabel())
-                        .append(" | ").append(archive.sampleCountLabel())
-                        .append(" | 完整性清单=").append(archive.archiveIntegrityStatus ?: "无")
-                        .append(" | 中断恢复=").append(if (archive.recoveredAfterProcessRestart) "是" else "否")
-                        .append(" | 采集告警=").append(archive.captureWarnings.joinToString(",").ifBlank { "无" })
-                        .append('\n')
-                    ZipFile(archive.file).use { source ->
-                        val entries = source.entries()
-                        while (entries.hasMoreElements()) {
-                            val entry = entries.nextElement()
-                            if (entry.isDirectory) continue
-                            val safeEntryName = safeEntryPath(entry.name)
-                            val targetName = "$safeRunId/$safeEntryName"
-                            output.putNextEntry(ZipEntry(targetName).apply {
-                                if (entry.time > 0L) time = entry.time
-                            })
-                            source.getInputStream(entry).use { input -> input.copyTo(output) }
-                            output.closeEntry()
-                        }
-                    }
-                }
-                output.putNextEntry(ZipEntry("EXPORT-MANIFEST.txt"))
-                output.write(manifest.toString().toByteArray(Charsets.UTF_8))
-                output.closeEntry()
+    private fun isContainedDirectory(root: File, directory: File): Boolean =
+        directory.isDirectory && directory.canonicalFile.path.startsWith(root.canonicalPath + File.separator)
+
+    private fun copyDiagnosticDirectory(output: ZipOutputStream, directory: File, prefix: String): Boolean {
+        val canonicalRoot = directory.canonicalFile
+        var reportIncluded = false
+        val canonicalEventsExist = File(canonicalRoot, "events.jsonl").isFile
+        canonicalRoot.walkTopDown().filter(File::isFile)
+            .filterNot { file ->
+                val relative = file.relativeTo(canonicalRoot).invariantSeparatorsPath
+                relative == "events.jsonl.sealing" ||
+                    (canonicalEventsExist && relative.startsWith("event_segments/"))
             }
-            check(destination.isFile && destination.length() > 0L) { "批量 ZIP 生成失败" }
-        } catch (error: Exception) {
-            runCatching { destination.delete() }
-            throw error
-        }
+            .sortedBy { it.relativeTo(canonicalRoot).invariantSeparatorsPath }
+            .forEach { file ->
+                check(file.canonicalPath.startsWith(canonicalRoot.path + File.separator)) { "诊断文件路径越界" }
+                val relative = safeEntryPath(file.relativeTo(canonicalRoot).invariantSeparatorsPath)
+                output.putNextEntry(ZipEntry("$prefix/$relative").apply { time = file.lastModified() })
+                file.inputStream().use { it.copyTo(output) }
+                output.closeEntry()
+                if (relative == "diagnostic_report.txt") reportIncluded = true
+            }
+        return reportIncluded
     }
+
+    private fun retainedEvidenceMatches(primary: File, retained: File): Boolean =
+        retained.walkTopDown().filter(File::isFile)
+            .filter { it.relativeTo(retained).invariantSeparatorsPath.startsWith("incidents/") }
+            .all { file ->
+                val original = File(primary, file.relativeTo(retained).invariantSeparatorsPath)
+                file.canonicalPath.startsWith(retained.canonicalPath + File.separator) &&
+                    original.isFile && original.canonicalPath.startsWith(primary.canonicalPath + File.separator) &&
+                    original.length() == file.length() && original.readBytes().contentEquals(file.readBytes())
+            }
 
     private fun jsonString(line: String, key: String): String? {
         val match = Regex("\\\"${Regex.escape(key)}\\\"\\s*:\\s*\\\"([^\\\"]*)\\\"").find(line)

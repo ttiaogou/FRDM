@@ -25,6 +25,139 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
             guard.automatic_recovery_hard_boundary_violations(self.recovery_code), []
         )
 
+    def test_paired_ai_task_boundary_accepts_current_production_graph(self):
+        self.assertEqual(guard.paired_ai_task_boundary_violations(self.recovery_code), [])
+
+    def test_paired_ai_task_boundary_rejects_completion_gates_and_missing_checkpoint(self):
+        runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        adapter = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+        for path, old, new in (
+            (runtime, "val executor = privateMessagesTraversalTaskExecutor\n        if (!canPerformPrivateMessagesUiAction()",
+             "val executor = privateMessagesTraversalTaskExecutor\n        if (!executor.atTop || !canPerformPrivateMessagesUiAction()"),
+            (runtime, "repository?.save(executor.checkpoint())", "Unit"),
+            (adapter, "persistSayHiTraversalCheckpoint()", "Unit"),
+            (adapter, "sayHiTraversalState.suspendTraversal(preserveTraversal)", "sayHiTraversalState.clear()"),
+        ):
+            with self.subTest(path=path, old=old):
+                code = dict(self.recovery_code)
+                self.assertIn(old, code[path])
+                code[path] = code[path].replace(old, new)
+                self.assertTrue(guard.paired_ai_task_boundary_violations(code))
+
+    def test_l07_guard_rejects_child_and_recovery_lifecycle_bypasses(self):
+        runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        traversal = "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt"
+        adapter = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+        for path, old, new in (
+            (runtime, "checkpoint.reconciliationRequired || checkpoint.revision != 0L || sendId == null",
+             "false"),
+            (runtime, "val fresh = privateFollowUpReturnedSnapshot(child) ?: run {",
+             "val fresh = inspectFreshPageSnapshot() ?: run {"),
+            (runtime, "if (!checkpointWritten) {", "if (false) {"),
+            (runtime, "if (isPrivateFollowUpActive() || pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())) {",
+             "if (false) {"),
+            (traversal, "if (scanContinuityRecoveryPending && !cleanReadViewport) {",
+             "if (scanContinuityRecoveryPending) {"),
+            (traversal, "unreadBoundaryStabilityCount < UNREAD_BOUNDARY_STABILITY_CONFIRMATIONS",
+             "false"),
+            ("app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt", "if (!persistPrivateFollowUpStep(child, previous)) {",
+             "if (false) {"),
+            ("app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt", "!isBoundAiReplyUiOperationOwned(child.target.taskLease)", "false"),
+            ("app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt", "if (child.inFlight)", "if (false)"),
+            (adapter, "privateFollowUpController.submitPrivateFollowUpStep(child, next)", "uncheckedSubmission(child, next)"),
+            (adapter, "submitPrivateFollowUpStep = privateFollowUpController::submitPrivateFollowUpStep", "submitPrivateFollowUpStep = unchecked"),
+            (adapter, "followUpCurrent = privateFollowUpController::followUpCurrent", "followUpCurrent = unchecked"),
+            (adapter, "privateFollowUpController.submitPrivateFollowUpStep(child, PrivateFollowUpStage.WAIT_SEND_RESULT)", "uncheckedSubmission(child, PrivateFollowUpStage.WAIT_SEND_RESULT)"),
+        ):
+            with self.subTest(path=path, old=old):
+                code = dict(self.recovery_code)
+                self.assertIn(old, code[path])
+                code[path] = code[path].replace(old, new)
+                self.assertTrue(guard.paired_ai_task_boundary_violations(code))
+
+    def test_l09_guard_rejects_position_lifecycle_and_search_gate_bypasses(self):
+        momo = "app/src/main/java/com/freedom/adapters/social/momo/"
+        adapter = momo + "MomoSocialAdapter.kt"
+        search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
+        memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
+        runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        policy = "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPolicy.kt"
+        for path, old, new in (
+            (adapter, "receivedGreetingsEntryPositionMemory.observe(result)", "receivedGreetingsEntryPositionMemory.position"),
+            (adapter, "override fun beginReceivedGreetingsNavigationTask() {",
+             "override fun beginReceivedGreetingsNavigationTask() {\n        receivedGreetingsEntryPositionMemory.endRun()"),
+            (adapter, "receivedGreetingsEntrySearchController.start(entryPosition)", "receivedGreetingsEntrySearchController.start()"),
+            (adapter, "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)", "true"),
+            (adapter, "ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(", "unverifiedBoundary("),
+            (adapter, "receivedGreetingsEntrySearchController.mayDispatch(", "uncheckedDispatch("),
+            (adapter, "receivedGreetingsEntrySearchController.tryBeginGesture(", "uncheckedBegin("),
+            (search, "retryAttempt > 0 && !retryAdmitted", "false"),
+            (search, "holdForObservation(nowMs)", "Unit"),
+            (search, "nowMs < retryNotBeforeMs", "false"),
+            (search, "edgeConfirmation.observe(currentFingerprint, nowMs)", "true"),
+            (policy, "if (canScroll == true) return false", "if (canScroll == true) return true"),
+            (runtime, "privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()", "privateMessagesTraversalTaskExecutor.reset()"),
+        ):
+            with self.subTest(path=path, old=old):
+                code = dict(self.recovery_code)
+                self.assertIn(old, code[path])
+                code[path] = code[path].replace(old, new)
+                self.assertTrue(guard.paired_ai_task_boundary_violations(code))
+
+        for path, addition in (
+            (adapter, "\nval duplicate = MomoReceivedGreetingsEntryPositionMemory()\n"),
+            (memory, "\nval forbiddenScheduler: TaskScheduler? = null\n"),
+        ):
+            with self.subTest(path=path, addition=addition):
+                code = dict(self.recovery_code)
+                code[path] += addition
+                self.assertTrue(guard.paired_ai_task_boundary_violations(code))
+
+    def test_l10_ocr_recovery_guard_accepts_current_graph(self):
+        self.assertEqual(guard.ocr_recovery_boundary_violations(self.recovery_code), [])
+
+    def test_l10_ocr_recovery_guard_rejects_unsafe_bypasses(self):
+        plugin = "ocr-plugin/src/main/java/"
+        host = "app/src/main/java/com/freedom/"
+        business = "business/src/main/kotlin/com/freedom/features/aireply/"
+        ort = plugin + "com/paddle/ocr/engine/ORTSessionManager.kt"
+        service = plugin + "com/freedom/ocr/plugin/OcrPluginService.kt"
+        holder = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt"
+        processor = host + "adapters/social/momo/MomoChatMessageOcrProcessor.kt"
+        manager = host + "ocr/OcrManager.kt"
+        runtime = business + "AiReplyObservationRuntime.kt"
+        coordinator = business + "ChatMessageReadCoordinator.kt"
+        for path, old, new in (
+            (ort, "options.setTerminate(true)", "Unit"),
+            (ort, "session.run(mapOf(inputName to tensor), scope.options)", "session.run(mapOf(inputName to tensor))"),
+            (ort, "deadline.complete()", "Unit"),
+            (service, "android.os.Process.killProcess(android.os.Process.myPid())", "android.os.Process.killProcess(1)"),
+            (service, "engineHolder.isolateAfterTimeout(acquisition)", "true"),
+            (service, "if (!released) recovery.escalateReleaseFailure()", "Unit"),
+            (service, "if (!safeExit) throw OcrInferenceTimeout()", "Unit"),
+            (service, "val acquisition = withColdLoadRecovery(requestId)", "val acquisition = run"),
+            (service, "OcrEngineRecoveryGuard.Phase.COLD_LOAD", "OcrEngineRecoveryGuard.Phase.INFERENCE"),
+            (service, "if (!safeExit) throw OcrColdLoadTimeout()", "Unit"),
+            (manager, "isColdLoadTimeoutSignal(this)", "false"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "if (!finished && !escalated) escalateIfDue()", "Unit"),
+            (holder, "cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount", "true"),
+            (manager, "typed.failureKind.requiresFreshOcrObservation()", "false"),
+            (processor, "timeoutRunnable = Runnable {", "timeoutRunnable = Runnable {\\n                    batchLease.close()"),
+            (processor, "failure.failureKind.requiresFreshOcrObservation()", "false"),
+            (coordinator, "else if (onRejectedResult())", "else if (false)"),
+            (runtime, "if (batch.status == MessageReadStatus.WINDOW_STALE) return false", "Unit"),
+            (runtime, "if (hasProtectedSendInspection()) return", "Unit"),
+            (runtime, "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "true"),
+            (runtime, "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED", "false"),
+            (runtime, "checkpointNextCursorKey = currentSessionKey", "checkpointNextCursorKey = null"),
+        ):
+            with self.subTest(path=path, old=old):
+                code = dict(self.recovery_code)
+                self.assertIn(old, code[path])
+                code[path] = code[path].replace(old, new)
+                self.assertTrue(guard.ocr_recovery_boundary_violations(code))
+
     def test_automatic_recovery_hard_guards_reject_old_handoff_interfaces_and_files(self):
         runtime = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
         for token in (
@@ -288,8 +421,9 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
     def test_p2_observation_guard_rejects_legacy_timers_and_missing_runtime_wiring(self):
         changed = dict(self.recovery_code)
         runtime = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
-        changed[runtime] = changed[runtime].replace(
-            "pageInspectionTask = sharedPageObservationCoordinator.scheduleReadOnlyObservation",
+        momo = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        changed[momo] = changed[momo].replace(
+            "pageInspectionTask = observationCoordinator.scheduleReadOnlyObservation",
             "pageInspectionTask = scheduler.schedule"
         )
         self.assertTrue(any("bypasses common scheduler" in item

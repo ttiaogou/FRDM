@@ -16,6 +16,45 @@ import org.junit.Test
 
 class ReceivedGreetingsTaskFlowControllerTest {
     @Test
+    fun replacingVisitRetiresOnlyPriorReceiptBeforeCreatingNewBinding() {
+        val flow = createFlow(FakePagePort())
+        val first = GreetingChatBinding("row-a", "id-a", "Alice", "chat-a", "window-a", 1L, "visit-a", null)
+        val second = first.copy(rowKeyHash = "row-b", contactId = "id-b", visitToken = "visit-b")
+        flow.replaceGreetingVisit { first }
+        flow.retainConfirmedGreetingSend(first, "receipt-a")
+        val receipt = requireNotNull(flow.confirmedGreetingSend)
+        receipt.sendJournalSaved = true
+        receipt.finalSampleSaved = true
+        flow.replaceGreetingVisit {
+            assertTrue(flow.confirmedGreetingSend == null)
+            assertTrue(flow.greetingChatBinding === first)
+            second
+        }
+        assertTrue(flow.greetingChatBinding === second)
+        assertTrue(flow.confirmedGreetingSend == null)
+        flow.retainConfirmedGreetingSend(second, "receipt-b")
+        val next = requireNotNull(flow.confirmedGreetingSend)
+        assertTrue(next.binding === second)
+        assertEquals("receipt-b", next.confirmationId)
+        assertFalse(next.sendJournalSaved)
+        assertFalse(next.finalSampleSaved)
+    }
+
+    @Test
+    fun clearingVisitDropsInMemoryReceiptWithoutCompletingAdapterRow() {
+        val port = FakePagePort()
+        val flow = createFlow(port)
+        val binding = GreetingChatBinding("row", "id", "Alice", "chat", "window", 1L, "visit", null)
+        flow.replaceGreetingVisit { binding }
+        flow.retainConfirmedGreetingSend(binding, "receipt")
+        flow.clearGreetingVisit()
+        assertTrue(flow.greetingChatBinding == null)
+        assertTrue(flow.confirmedGreetingSend == null)
+        assertFalse(flow.isActive)
+        assertEquals(0, port.idleSteps)
+    }
+
+    @Test
     fun navigationStartAndConfirmedListStartKeepLifecycleTransitionsInOneOwner() {
         val port = FakePagePort()
         val flow = createFlow(port)
@@ -64,6 +103,8 @@ class ReceivedGreetingsTaskFlowControllerTest {
     fun classifiedPageSnapshotProducesStableProgressDecisions() {
         val port = FakePagePort()
         val flow = createFlow(port)
+        assertTrue(flow.claimOwnership("test"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
         assertEquals(
@@ -93,6 +134,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
         val port = FakePagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
         assertEquals(
@@ -120,6 +162,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
         val port = FakePagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
         port.stepAccepted = false
@@ -160,18 +203,21 @@ class ReceivedGreetingsTaskFlowControllerTest {
         assertTrue(flow.claimOwnership("start"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
-        flow.markTraversalCompleted()
+        flow.requestExhaustedReturn()
         assertTrue(flow.isActive)
         assertTrue(flow.awaitingNormalInboxAfterReturn)
         assertTrue(flow.ownsTask())
         assertFalse(flow.returnRequested)
         flow.markReturnRequested()
         port.status = ReceivedGreetingsTraversalStatus.UNKNOWN
-        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.COMPLETE,
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING,
             flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT).kind)
         assertTrue(flow.returnRequested)
         assertEquals(0, port.idleSteps)
-        flow.markTraversalReturnedToInbox()
+        assertFalse(flow.finishVerifiedHandoff())
+        assertTrue(flow.isActive)
+        assertTrue(flow.confirmCompletionReturn())
+        assertTrue(flow.finishVerifiedHandoff())
         assertFalse(flow.isActive)
         assertFalse(flow.awaitingNormalInboxAfterReturn)
         assertFalse(flow.returnRequested)
@@ -183,17 +229,109 @@ class ReceivedGreetingsTaskFlowControllerTest {
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("start"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
-        flow.markTraversalCompleted()
+        flow.requestExhaustedReturn()
         flow.markReturnRequested()
         assertTrue(flow.confirmCompletionReturn())
         assertTrue(flow.confirmCompletionReturn())
         assertEquals(1, port.confirmedReturns)
+        assertFalse(port.preservedTraversal)
         assertTrue(flow.isActive)
         assertTrue(flow.awaitingNormalInboxAfterReturn)
         assertEquals(ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION, flow.returnForPriorityCheck())
-        flow.markTraversalReturnedToInbox()
+        flow.finishVerifiedHandoff()
         assertFalse(flow.confirmCompletionReturn())
         assertFalse(flow.isActive)
+    }
+
+    @Test
+    fun safeHandoffReturnsWhileStillScanningWithoutFakingTraversalCompletion() {
+        val port = FakePagePort()
+        val flow = createFlow(port)
+        assertTrue(flow.claimOwnership("start"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        assertEquals(ReceivedGreetingsBackResult.SOURCE_UNVERIFIED, flow.returnForPriorityCheck())
+        assertEquals(0, port.backCalls)
+
+        assertTrue(flow.requestSafeHandoffReturn())
+        val decision = flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT)
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING, decision.kind)
+        assertEquals(ReceivedGreetingsTraversalStatus.SCANNING, decision.status)
+        assertEquals(0, port.idleSteps)
+        assertTrue(flow.ownsTask())
+        assertEquals(ReceivedGreetingsBackResult.BACK_SUBMITTED, flow.returnForPriorityCheck())
+        flow.markReturnRequested()
+        assertTrue(flow.confirmCompletionReturn())
+        assertTrue(port.preservedTraversal)
+        assertEquals(1, port.confirmedReturns)
+        assertEquals(1, port.backCalls)
+        flow.finishVerifiedHandoff()
+        assertFalse(flow.isActive)
+    }
+
+    @Test
+    fun deferredYieldPreservesCheckpointAndCannotBeOverwrittenByExhaustion() {
+        val port = FakePagePort()
+        val flow = createFlow(port)
+        assertTrue(flow.claimOwnership("start"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        assertTrue(flow.requestSafeHandoffReturn(AiReplyTaskYieldReason.DEFERRED_WORK))
+        flow.requestExhaustedReturn()
+        assertEquals(AiReplyTaskYieldReason.DEFERRED_WORK, flow.returnReason)
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING,
+            flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT).kind)
+        assertEquals(0, port.idleSteps)
+        assertEquals(ReceivedGreetingsBackResult.BACK_SUBMITTED, flow.returnForPriorityCheck())
+        flow.markReturnRequested()
+        assertTrue(flow.confirmCompletionReturn())
+        assertTrue(port.preservedTraversal)
+    }
+
+    @Test
+    fun retainedLeaseCannotAdvanceSuspendedOrReturningTask() {
+        val port = FakePagePort()
+        val flow = createFlow(port)
+        assertTrue(flow.claimOwnership("test"))
+        assertFalse(flow.performInitialIdleStep())
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETRY_REQUIRED,
+            flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT).kind)
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        flow.suspendForRecovery()
+        assertTrue(flow.ownsTask())
+        assertFalse(flow.performInitialIdleStep())
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETRY_REQUIRED,
+            flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT).kind)
+        assertEquals(0, port.idleSteps)
+
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        assertTrue(flow.performInitialIdleStep())
+        assertTrue(flow.requestSafeHandoffReturn())
+        assertFalse(flow.performInitialIdleStep())
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.RETURN_PENDING,
+            flow.evaluatePageSnapshot(ChatPageKind.NON_CHAT).kind)
+        assertEquals(1, port.idleSteps)
+    }
+
+    @Test
+    fun safeHandoffRequiresActiveLeaseAndIdleListProgress() {
+        val port = FakePagePort()
+        val flow = createFlow(port)
+        assertFalse(flow.requestSafeHandoffReturn())
+        assertTrue(flow.claimOwnership("start"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        for (status in listOf(
+            ReceivedGreetingsTraversalStatus.NAVIGATING,
+            ReceivedGreetingsTraversalStatus.DETAIL_READY,
+            ReceivedGreetingsTraversalStatus.UNKNOWN,
+            ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        )) {
+            port.status = status
+            assertFalse(flow.requestSafeHandoffReturn())
+            assertFalse(flow.awaitingNormalInboxAfterReturn)
+        }
+        assertEquals(0, port.backCalls)
+        assertTrue(flow.releaseOwnership("test lease loss"))
+        port.status = ReceivedGreetingsTraversalStatus.SCANNING
+        assertFalse(flow.requestSafeHandoffReturn())
     }
 
     private fun createFlow(port: FakePagePort): ReceivedGreetingsTaskFlowController {
@@ -211,6 +349,8 @@ class ReceivedGreetingsTaskFlowControllerTest {
         var idleSteps = 0
         var currentListStarts = 0
         var confirmedReturns = 0
+        var preservedTraversal = false
+        var backCalls = 0
         var status = ReceivedGreetingsTraversalStatus.SCANNING
         var stepAccepted = true
         var workflowSupported = true
@@ -226,10 +366,13 @@ class ReceivedGreetingsTaskFlowControllerTest {
             currentListStarts++
             return currentListStartAccepted
         }
-        override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult =
-            ReceivedGreetingsBackResult.BACK_SUBMITTED
-        override fun confirmReceivedGreetingsCompletionReturn(): Boolean {
+        override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
+            backCalls++
+            return ReceivedGreetingsBackResult.BACK_SUBMITTED
+        }
+        override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean {
             confirmedReturns++
+            preservedTraversal = preserveTraversal
             return true
         }
         override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = true

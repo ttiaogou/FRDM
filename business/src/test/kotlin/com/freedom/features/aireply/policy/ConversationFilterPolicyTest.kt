@@ -4,8 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConversationFilterPolicyTest {
-    @Test fun defaultIsSixtyAndInclusive() {
+    @Test fun defaultIsZeroAndDoesNotRequireActivityEvidence() {
         val settings = ConversationFilterSettings()
+        assertEquals(0, settings.maxLastActiveMinutes)
+        assertFalse(settings.hasEnabledConditions)
+        assertEquals(ConversationFilterResult.ALLOW,
+            ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence()).result)
+        assertEquals(ConversationFilterResult.ALLOW,
+            ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence(lastActiveMinutes = 960L)).result)
+    }
+
+    @Test fun explicitSixtyMinuteThresholdIsInclusive() {
+        val settings = ConversationFilterSettings(maxLastActiveMinutes = 60)
         assertEquals(60, settings.maxLastActiveMinutes)
         for (minutes in listOf(0L, 1L, 38L, 60L)) {
             assertEquals(ConversationFilterResult.ALLOW,
@@ -13,6 +23,20 @@ class ConversationFilterPolicyTest {
         }
         assertEquals(ConversationFilterResult.EXCLUDE,
             ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence(lastActiveMinutes = 61)).result)
+        assertEquals(ConversationFilterResult.UNKNOWN,
+            ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence()).result)
+    }
+
+    @Test fun threeHourThresholdIsInclusiveAndIndependentOfOtherConditions() {
+        val settings = ConversationFilterSettings(maxLastActiveMinutes = 180)
+        for (minutes in listOf(0L, 10L, 52L, 120L, 179L, 180L)) {
+            assertEquals(ConversationFilterResult.ALLOW,
+                ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence(lastActiveMinutes = minutes)).result)
+        }
+        for (minutes in listOf(181L, 240L, 960L)) {
+            assertEquals(ConversationFilterResult.EXCLUDE,
+                ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence(lastActiveMinutes = minutes)).result)
+        }
         assertEquals(ConversationFilterResult.UNKNOWN,
             ConversationFilterPolicy.evaluate(settings, ConversationFilterEvidence()).result)
     }
@@ -61,7 +85,7 @@ class ConversationFilterPolicyTest {
         assertEquals(ConversationFilterResult.ALLOW,
             ConversationFilterPolicy.evaluate(ConversationFilterSettings(60, 10, 25, 40), evidence).result)
         assertEquals(ConversationFilterResult.UNKNOWN,
-            ConversationFilterPolicy.evaluate(ConversationFilterSettings(), returnedRow).result)
+            ConversationFilterPolicy.evaluate(ConversationFilterSettings(maxLastActiveMinutes = 60), returnedRow).result)
         assertFalse(ConversationFilterSettings(maxLastActiveMinutes = 0).hasEnabledConditions)
         assertTrue(ConversationFilterSettings(maxLastActiveMinutes = 0, minAge = 18).hasEnabledConditions)
         assertTrue(ConversationFilterSettings(maxLastActiveMinutes = -1).hasEnabledConditions)

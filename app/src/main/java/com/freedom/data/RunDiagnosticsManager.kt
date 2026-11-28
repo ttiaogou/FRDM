@@ -1,10 +1,16 @@
 package com.freedom.data
 
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeTextCapture
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogSeveritySource
 import android.content.Context
 import android.os.SystemClock
 import com.freedom.core.logging.RunDiagnosticAnalyzer
 import com.freedom.core.logging.RunDiagnosticCounters
 import com.freedom.core.logging.RunDiagnosticEvent
+import com.freedom.core.logging.RunIncidentEvidencePolicy
 import com.freedom.core.logging.RunDiagnosticReport
 import com.freedom.core.logging.RunDiagnosticHistoryAnalyzer
 import com.freedom.core.logging.RunLogBudgetPolicy
@@ -14,7 +20,6 @@ import com.freedom.application.ports.RunDiagnosticsPort
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.ArrayDeque
@@ -36,6 +41,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private const val HISTORY_LIMIT = 20
     private const val HISTORY_TOTAL_BYTES = 64L * 1024L * 1024L
     private const val MAX_RECENT_EVENTS = 512
+    private const val WRITER_QUEUE_CAPACITY = 1024
     private const val DEDUP_WINDOW_MS = RunLogBudgetPolicy.DEDUPLICATION_WINDOW_MS
     private const val MARKER_FILE = "active_run.json"
     private const val AI_CONTEXT_RECORD_LIMIT = 512 * 1024
@@ -54,8 +60,18 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val startedAt: Long,
         val directory: File,
         var nextSequence: Long = 1L,
-        var reservedEventBytes: Long = 0L,
+        val rollingStore: RunEventRollingStore = RunEventRollingStore(directory),
+        val incidentStore: RunIncidentEvidenceStore = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode),
+        var incidentQueueRejected: Long = 0,
+        var pendingPageAnomaly: RunDiagnosticEvent? = null,
+        var lastPageAnomalyAttemptMs: Long = -1_000L,
+        var pageAnomalyWritePending: Boolean = false,
+        var incidentUnexpectedFailures: Long = 0,
         var writtenEventBytes: Long = 0L,
+        var normalEvictedEvents: Long = 0L,
+        var normalEvictedBytes: Long = 0L,
+        var queueDroppedEvents: Long = 0L,
+        var budgetDroppedEvents: Long = 0L,
         var acceptedEvents: Long = 0L,
         var writtenEvents: Long = 0L,
         var errorEvents: Long = 0L,
@@ -90,7 +106,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val appContext = context.applicationContext
     private val rootDirectory = File(appContext.filesDir, "freedom_diagnostics")
     private val runsDirectory = File(rootDirectory, "runs")
+    private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
     private val markerFile = File(rootDirectory, MARKER_FILE)
+    private val historyLock = Any()
     private val finishScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "Freedom-RunDiagnosticsFinish").apply { isDaemon = true }
     }
@@ -99,7 +117,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         1,
         0L,
         TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1024),
+        ArrayBlockingQueue(WRITER_QUEUE_CAPACITY),
         { runnable -> Thread(runnable, "Freedom-RunDiagnosticsWriter").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -125,7 +143,6 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun awaitFinalizedRun(runId: String, timeoutMillis: Long): Boolean {
         if (!isSafeRunId(runId)) return false
         val report = File(File(runsDirectory, runId), "diagnostic_report.txt")
-        if (report.isFile) return true
         val (state, shouldRequestFinalization) = synchronized(this) {
             val active = activeRun?.takeIf { it.runId == runId }
             val finalizing = finalizingRun?.takeIf { it.runId == runId }
@@ -140,6 +157,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             .getOrDefault(false)
         if (!completed) return false
         return report.isFile
+    }
+
+    override fun withSealedHistoryForExport(copy: (Set<String>) -> Unit) {
+        synchronized(historyLock) {
+            // No task is stopped for export. Skip active/finalizing directories, and
+            // serialize the copy with history retention rather than the event writer lock.
+            copy(setOfNotNull(activeRun?.runId, finalizingRun?.runId))
+        }
     }
 
     private fun isSafeRunId(value: String): Boolean =
@@ -234,6 +259,89 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
     }
 
+    /** Typed producers share the same sequence, storage and lifecycle as legacy logs. */
+    @Synchronized
+    override fun recordInput(input: RunDiagnosticInput) {
+        val current = activeRun ?: return
+        val event = input.toEvent(
+            current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime()
+        )
+        recordInternal(current, event,
+            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
+    }
+
+    /** A page-related warning is useful only with explicit matching live window evidence. */
+    @Synchronized
+    override fun pendingPageAnomaly(window: WindowRef, taskId: String): String? {
+        val state = activeRun?.takeUnless { it.finishRequested } ?: return null
+        val event = state.pendingPageAnomaly ?: return null
+        if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L ||
+            event.packageName != window.packageName || event.windowId != window.windowId ||
+            event.pageGeneration != window.generation ||
+            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass) ||
+            (event.taskId != "UNKNOWN" && event.taskId != state.runId && event.taskId != taskId)) return null
+        val code = Regex("[A-Za-z0-9_.:-]{1,100}")
+        val component = event.component.takeIf { code.matches(it) } ?: "PAGE"
+        val type = event.eventType.takeIf { code.matches(it) } ?: "ANOMALY"
+        val reason = event.reason?.takeIf { code.matches(it) } ?: "UNCONFIRMED"
+        return "$component:$type:$reason"
+    }
+
+    /** Bound even unsuccessful reads; the writer owns the actual count and structure dedup. */
+    @Synchronized
+    override fun claimPageAnomaly(runId: String): Boolean {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return false
+        val now = SystemClock.elapsedRealtime()
+        if (state.pageAnomalyWritePending || !state.incidentStore.hasPageEvidenceCapacity ||
+            now - state.lastPageAnomalyAttemptMs < 1_000L ||
+            !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return false
+        state.lastPageAnomalyAttemptMs = now
+        return true
+    }
+
+    /** FIFO writer, same run seal barrier and incident retention as other anomaly evidence. */
+    @Synchronized
+    override fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,
+                                   snapshot: AccessibilityTreeSnapshot) {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
+        if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.isEmpty() ||
+            snapshot.nodes.size > 480 || snapshot.windowId < 0 ||
+            snapshot.windowId != snapshot.window.windowId || state.pageAnomalyWritePending ||
+            !state.incidentStore.hasPageEvidenceCapacity) return
+        if (!Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
+            !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return
+        try {
+            if (!hasQueueRoom(RunEventRollingStore.Lane.WARNING)) throw RejectedExecutionException("page evidence queue reserve")
+            state.pageAnomalyWritePending = true
+            writer.execute {
+                try {
+                    state.incidentStore.recordPageEvidence(taskId, runGeneration, reason, snapshot)
+                } catch (_: Exception) {
+                    synchronized(this) { state.incidentUnexpectedFailures++ }
+                } finally {
+                    synchronized(this) { state.pageAnomalyWritePending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            state.pageAnomalyWritePending = false
+            state.incidentQueueRejected++
+        }
+    }
+
+    /** The plugin pipe is bound to the run that issued the OCR request, never a later run. */
+    @Synchronized
+    internal fun recordOcrPluginDiagnostic(runId: String, requestId: String, attempt: Int, level: RunLogLevel, message: String) {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        recordStructured(
+            eventType = "ocr_plugin_diagnostic",
+            category = RunLogCategory.COLLECTION,
+            level = level,
+            component = "OcrPlugin",
+            message = "requestId=$requestId;attempt=$attempt;$message",
+            actionId = "$requestId-attempt-$attempt"
+        )
+    }
+
     /** The caller binds the sink to the original run; late callbacks cannot enter another run. */
     @Synchronized
     override fun recordAiContextDiagnostic(runId: String, jsonLine: String) {
@@ -242,6 +350,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         if (bytes > AI_CONTEXT_RECORD_LIMIT || state.aiContextReservedBytes + bytes > AI_CONTEXT_RUN_LIMIT ||
             jsonLine.isBlank() || '\n' in jsonLine || '\r' in jsonLine
         ) {
+            state.aiContextDroppedRecords++
+            return
+        }
+        if (!hasQueueRoom(RunEventRollingStore.Lane.NORMAL)) {
             state.aiContextDroppedRecords++
             return
         }
@@ -260,6 +372,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 }
             }
         } catch (_: RejectedExecutionException) {
+            state.aiContextReservedBytes -= bytes
             state.aiContextDroppedRecords++
         }
     }
@@ -289,35 +402,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     ) {
         val state = activeRun ?: return
         val event = synchronized(this) {
-            val current = activeRun ?: return
-            RunDiagnosticEvent(
-                sequence = current.nextSequence++,
-                eventId = UUID.randomUUID().toString(),
-                runId = current.runId,
-                taskId = current.runId,
-                traceId = actionId ?: current.runId,
-                timestampEpochMs = System.currentTimeMillis(),
-                elapsedRealtimeMs = SystemClock.elapsedRealtime(),
-                level = level,
-                category = category,
-                component = component,
-                eventType = eventType,
-                message = RunLogBudgetPolicy.redactSensitivePayload(message),
-                actionId = actionId,
-                windowId = windowId,
-                packageName = packageName,
-                activityClass = activityClass,
-                pageGeneration = pageGeneration,
-                inputOrigin = inputOrigin,
-                inputOriginEvidence = inputOriginEvidence,
-                viewId = viewId,
-                previousState = previousState,
-                currentState = currentState,
-                result = result,
-                reason = reason,
-                errorType = errorType,
-                errorDetail = errorDetail
-            )
+            if (activeRun !== state) return
+            RunDiagnosticInput(
+                eventType = eventType, level = level, category = category,
+                component = component, message = message, actionId = actionId,
+                windowId = windowId, previousState = previousState, currentState = currentState,
+                result = result, reason = reason, errorType = errorType, errorDetail = errorDetail,
+                packageName = packageName, activityClass = activityClass, pageGeneration = pageGeneration,
+                inputOrigin = inputOrigin, inputOriginEvidence = inputOriginEvidence, viewId = viewId
+            ).toEvent(state.runId, state.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime())
         }
         recordInternal(state, event, allowDedup = result == "DEDUPLICATED")
     }
@@ -398,16 +491,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 result = result,
                 reason = reason
             )
-            state.reservedEventBytes += RunDiagnosticEventJsonCodec.encode(finishEvent).toByteArray(Charsets.UTF_8).size.toLong() + 1L
             state.acceptedEvents++
-            addRecent(state, finishEvent)
-            activeRun = null
             finalizingRun = state
+            activeRun = null
             finalizationPending = true
         }
         val finalize = Runnable {
             try {
                 appendEventLine(state, finishEvent)
+                finishIncidentEvidence(state)
+                sealEvents(state.directory)
                 val finishedAt = System.currentTimeMillis()
                 val storedEvents = readEvents(state.directory)
                 val reportEvents = if (storedEvents.isNotEmpty()) storedEvents else state.recentEvents.toList()
@@ -419,9 +512,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         it.level == RunLogLevel.WARN && !RunDiagnosticAnalyzer.isPreviousRunRecoveryEvent(it)
                     }.toLong()
                 )
-                File(state.directory, "diagnostic_counters.json").writeText(
-                    RunDiagnosticEventJsonCodec.counters(reportCounters).toString(), Charsets.UTF_8
-                )
+                writeCounterSnapshot(state.directory, RunDiagnosticEventJsonCodec.counters(reportCounters).toString())
                 val baseReport = RunDiagnosticAnalyzer.analyze(
                     runId = state.runId,
                     result = result,
@@ -460,16 +551,17 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         .put("directory", state.runId)
                 )
                 runCatching { appendCompletionSummary(report) }
-                runCatching { pruneHistory() }
+                runCatching { pruneHistory(state.runId) }
             } catch (error: Exception) {
                 synchronized(this) { state.writeFailures++ }
+                finishIncidentEvidence(state)
                 runCatching {
                     val fallback = RunDiagnosticAnalyzer.analyze(
                         runId = state.runId,
                         result = "DIAGNOSTIC_FINALIZATION_FAILED",
                         startedAtEpochMs = state.startedAt,
                         finishedAtEpochMs = System.currentTimeMillis(),
-                        events = state.recentEvents.toList(),
+                        events = readEvents(state.directory).ifEmpty { state.recentEvents.toList() },
                         counters = counters(state)
                     ).copy(
                         conclusion = "诊断封存过程发生异常：${error.javaClass.simpleName}。原始运行事件仍保留在本地目录，报告可能不完整。"
@@ -512,9 +604,24 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         safeDirectory.mkdirs()
         val startedAt = marker.optLong("startedAtEpochMs", safeDirectory.lastModified())
         val finishedAt = System.currentTimeMillis()
-        appendRecoveryEvent(safeDirectory, runId, finishedAt)
+        // The process may have stopped before the canonical compatibility file was sealed.
+        val sealed = runCatching { sealEvents(safeDirectory) }.isSuccess
+        // Never create a canonical file containing only a recovery marker if segment sealing
+        // failed: that would hide the original spool. Analyze surviving sources instead.
+        val recoveryMarkerWritten = sealed && runCatching {
+            if (readEvents(safeDirectory).none { it.eventType == "previous_run_recovered_uncleanly" }) {
+                appendRecoveryEvent(safeDirectory, runId, finishedAt)
+            }
+        }.isSuccess
         val recoveredEvents = readEvents(safeDirectory)
-        val reconstructed = countersFromEvents(safeDirectory, recoveredEvents)
+        val incidentRecoveryFailures = RunIncidentEvidenceStore.recoverInterrupted(safeDirectory) +
+            if (runCatching { writeIncidentIndex(safeDirectory) }.isSuccess) 0L else 1L
+        val reconstructed = countersFromEvents(safeDirectory, recoveredEvents).let {
+            it.copy(
+                writeFailures = it.writeFailures + if (recoveryMarkerWritten) 0L else 1L,
+                incidentWriteFailures = it.incidentWriteFailures + incidentRecoveryFailures
+            )
+        }
         val baseReport = RunDiagnosticAnalyzer.analyze(
             runId = runId,
             result = "ABORTED_UNCLEANLY",
@@ -523,13 +630,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             events = recoveredEvents,
             counters = reconstructed
         ).copy(
-            conclusion = "上一次进程未留下正常结束标记。此报告由下次启动时恢复生成；进程终止前尚在异步队列中的少量记录可能未落盘。"
+            conclusion = "上一次进程未留下正常结束标记。此报告由下次启动时恢复生成；异步队列及最近计数检查点可能不完整。" +
+                if (recoveryMarkerWritten) "" else "分段封存或恢复标记写入失败，保留可读取的原始证据。"
         )
         val report = RunDiagnosticHistoryAnalyzer.enrich(
             baseReport,
             loadHistoricalIssueCodes(excludingRunId = runId)
         )
         writeReport(safeDirectory, report)
+        writeCounterSnapshot(safeDirectory, RunDiagnosticEventJsonCodec.counters(report.counters).toString())
         writeDiagnosticManifest(safeDirectory, runId)
         writeMarker(
             JSONObject()
@@ -542,7 +651,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 .put("result", "ABORTED_UNCLEANLY")
                 .put("directory", runId)
         )
-        pruneHistory()
+        pruneHistory(runId)
         return true
     }
 
@@ -586,8 +695,19 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun recordInternal(state: ActiveRun, event: RunDiagnosticEvent, allowDedup: Boolean) {
         synchronized(this) {
             if (activeRun !== state) return
-            if (allowDedup) {
-                val signature = "${event.category}|${event.eventType}|${event.message}"
+            // Count each admitted strongly identified anomaly in its incident transaction.
+            // Ordinary/legacy dedup remains unchanged.
+            if ((event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
+                !event.packageName.isNullOrBlank() &&
+                event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+                    RunLogCategory.TASK, RunLogCategory.INPUT) &&
+                RunIncidentEvidencePolicy.triggerLevel(event) != null) {
+                state.pendingPageAnomaly = event
+            }
+            val mergeableTrigger = RunIncidentEvidencePolicy.triggerLevel(event) != null &&
+                RunIncidentEvidencePolicy.transactionKey(event) != null
+            if (allowDedup && !mergeableTrigger) {
+                val signature = "${event.level}|${event.category}|${event.eventType}|${event.taskId}|${event.traceId}|${event.actionId}|${event.windowId}|${event.pageGeneration}|${event.requestGeneration}|${event.result}|${event.reason}|${event.message}"
                 val now = event.timestampEpochMs
                 if (signature == state.lastSignature && now - state.lastEventAt in 0..DEDUP_WINDOW_MS) {
                     state.deduplicatedEvents++
@@ -634,20 +754,6 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             val jsonLine = RunDiagnosticEventJsonCodec.encode(boundedEvent)
             val originalBytes = RunDiagnosticEventJsonCodec.encode(event).toByteArray(Charsets.UTF_8).size + 1
             val safeBytes = jsonLine.toByteArray(Charsets.UTF_8).size + 1
-            val critical = event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL
-            val limit = RunLogBudgetPolicy.MAX_RUN_EVENT_BYTES.toLong() +
-                if (critical) RunLogBudgetPolicy.MAX_CRITICAL_EVENT_EXTRA_BYTES.toLong() else 0L
-            if (state.reservedEventBytes + safeBytes > limit) {
-                state.droppedEvents++
-                state.droppedBytes += originalBytes
-                if (detailBytesToReserve > 0L) {
-                    state.errorDetailDroppedCount++
-                    state.errorDetailDroppedBytes += RunLogBudgetPolicy.utf8Size(event.errorDetail.orEmpty()).toLong()
-                }
-                persistCountersSnapshot(state, force = state.droppedEvents == 1L || state.droppedEvents % 25L == 0L)
-                return
-            }
-            state.reservedEventBytes += safeBytes
             state.reservedErrorDetailBytes += detailBytesToReserve
             state.acceptedEvents++
             if (event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL) state.errorEvents++
@@ -656,8 +762,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 state.truncatedRecords++
                 state.truncatedBytes += (originalBytes - safeBytes).toLong()
             }
-            addRecent(state, boundedEvent)
-            enqueueEvent(state, boundedEvent, critical)
+            enqueueEvent(state, boundedEvent)
             if (state.acceptedEvents % 50L == 0L) persistCountersSnapshot(state, force = true)
         }
     }
@@ -673,8 +778,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             traceId = state.runId,
             timestampEpochMs = state.lastEventAt,
             elapsedRealtimeMs = SystemClock.elapsedRealtime(),
-            level = RunLogLevel.WARN,
+            level = RunLogLevel.INFO,
             category = RunLogCategory.DATA_QUALITY,
+            severitySource = RunLogSeveritySource.PRODUCER_DECLARED,
             component = "RunLogProcessor",
             eventType = "event_dedup_summary",
             message = "重复事件已提纯合并；type=${state.pendingDuplicateType}；repeatCount=$count；windowMs=$DEDUP_WINDOW_MS",
@@ -682,98 +788,192 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
         state.pendingDuplicateCount = 0L
         state.pendingDuplicateType = ""
-        val bytes = RunDiagnosticEventJsonCodec.encode(summary).toByteArray(Charsets.UTF_8).size + 1
-        if (state.reservedEventBytes + bytes <= RunLogBudgetPolicy.MAX_RUN_EVENT_BYTES.toLong()) {
-            state.reservedEventBytes += bytes
-            state.acceptedEvents++
-            state.warningEvents++
-            addRecent(state, summary)
-            enqueueEvent(state, summary, false)
-        } else {
-            state.droppedEvents++
-            state.droppedBytes += bytes
-            persistCountersSnapshot(state, force = state.droppedEvents == 1L || state.droppedEvents % 25L == 0L)
-        }
+        state.acceptedEvents++
+        enqueueEvent(state, summary)
     }
 
-    private fun enqueueEvent(state: ActiveRun, event: RunDiagnosticEvent, critical: Boolean) {
+    private fun lane(event: RunDiagnosticEvent): RunEventRollingStore.Lane = when {
+        event.eventType == "run_started" || event.eventType == "run_finished" ->
+            RunEventRollingStore.Lane.LIFECYCLE
+        event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL ->
+            RunEventRollingStore.Lane.CRITICAL
+        event.level == RunLogLevel.WARN -> RunEventRollingStore.Lane.WARNING
+        else -> RunEventRollingStore.Lane.NORMAL
+    }
+
+    /** One bounded FIFO writer; reserve capacity for more severe events and the seal barrier. */
+    private fun hasQueueRoom(lane: RunEventRollingStore.Lane): Boolean =
+        RunEventRollingStore.canEnqueue(lane, writer.queue.remainingCapacity())
+
+    private fun enqueueEvent(state: ActiveRun, event: RunDiagnosticEvent) {
         val task = Runnable {
-            appendEventLine(state, event)
-            event.errorDetail?.let { appendErrorDetailLine(state, event, it) }
+            if (appendEventLine(state, event)) {
+                event.errorDetail?.let { appendErrorDetailLine(state, event, it) }
+            }
         }
+        // All producers use the existing manager lock. Neither budget pressure nor a full
+        // queue is allowed to run a file write on the accessibility/business caller.
         try {
+            if (!hasQueueRoom(lane(event))) throw RejectedExecutionException("diagnostic queue reserve")
             writer.execute(task)
         } catch (_: RejectedExecutionException) {
-            if (critical) {
-                // Critical evidence takes priority over normal queue pressure.
-                task.run()
-            } else {
-                synchronized(this) {
-                    state.droppedEvents++
-                    state.droppedBytes += RunDiagnosticEventJsonCodec.encode(event).toByteArray(Charsets.UTF_8).size + 1
-                    persistCountersSnapshot(state, force = true)
-                }
+            synchronized(this) {
+                state.queueDroppedEvents++
+                if (RunIncidentEvidencePolicy.triggerLevel(event) != null) state.incidentQueueRejected++
+                recordDroppedEvent(state, event)
             }
         }
     }
 
+    private fun recordDroppedEvent(state: ActiveRun, event: RunDiagnosticEvent) {
+        state.droppedEvents++
+        state.droppedBytes += RunDiagnosticEventJsonCodec.encode(event).toByteArray(Charsets.UTF_8).size + 1L
+        event.errorDetail?.let { detail ->
+            state.errorDetailDroppedCount++
+            state.errorDetailDroppedBytes += RunLogBudgetPolicy.utf8Size(detail)
+            val reserved = errorDetailLine(event, detail).toByteArray(Charsets.UTF_8).size + 1L
+            state.reservedErrorDetailBytes = (state.reservedErrorDetailBytes - reserved).coerceAtLeast(0L)
+        }
+    }
+
     private fun enqueueFinalizer(task: Runnable) {
+        // The active run is already detached; no new run can enter while finalization is
+        // pending. The reserved slot normally suffices. Only the finish scheduler may wait
+        // for queue space, never execute the finalizer concurrently with the writer.
         try {
             writer.execute(task)
         } catch (_: RejectedExecutionException) {
-            Thread({
-                runCatching { writer.queue.put(task) }
-                    .onFailure { task.run() }
-            }, "Freedom-Diagnostics-Finalizer").apply { isDaemon = true; start() }
+            var interrupted = false
+            while (true) {
+                try {
+                    writer.queue.put(task)
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
     private fun persistCountersSnapshot(state: ActiveRun, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - state.lastCounterPersistAtMs < 2_000L) return
+        if (!hasQueueRoom(RunEventRollingStore.Lane.NORMAL)) return
         state.lastCounterPersistAtMs = now
         val snapshot = RunDiagnosticEventJsonCodec.counters(counters(state)).toString()
         try {
             // Never perform counter-file I/O on the accessibility callback/UI thread.
             writer.execute {
                 runCatching {
-                    File(state.directory, "diagnostic_counters.json").writeText(snapshot, Charsets.UTF_8)
+                    writeCounterSnapshot(state.directory, snapshot)
                 }.onFailure {
                     synchronized(this) { state.writeFailures++ }
                 }
             }
         } catch (_: RejectedExecutionException) {
+            // A deferred optional checkpoint is not a disk write failure.
             // The finalizer writes a fresh snapshot after draining the writer queue.
-            state.writeFailures++
         }
     }
 
-    private fun appendEventLine(state: ActiveRun, event: RunDiagnosticEvent) {
-        val file = File(state.directory, "events.jsonl")
+    private fun writeCounterSnapshot(directory: File, snapshot: String) {
+        val temporary = File(directory, "diagnostic_counters.json.tmp")
+        try {
+            temporary.writeText(snapshot, Charsets.UTF_8)
+            java.nio.file.Files.move(temporary.toPath(), File(directory, "diagnostic_counters.json").toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun appendEventLine(state: ActiveRun, event: RunDiagnosticEvent): Boolean {
+        val bounded = boundEventFields(event)
+        val incidentStatsBefore = state.incidentStore.stats
+        // Freeze before rolling storage can evict anything. Even a main-lane budget
+        // rejection does not prevent independent incident evidence capture.
+        runCatching { state.incidentStore.observe(bounded, state.recentEvents) }
+            .onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
+        addRecent(state, bounded)
+        val line = RunDiagnosticEventJsonCodec.encode(bounded)
+        val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
+        val outcome = state.rollingStore.append(lane(event), line)
+        synchronized(this) {
+            state.normalEvictedEvents += outcome.evictedRecords
+            state.normalEvictedBytes += outcome.evictedBytes
+            state.writtenEventBytes = (state.writtenEventBytes - outcome.evictedBytes).coerceAtLeast(0L)
+            when (outcome.status) {
+                RunEventRollingStore.Status.WRITTEN -> {
+                    state.writtenEvents++
+                    state.writtenEventBytes += bytes
+                }
+                RunEventRollingStore.Status.BUDGET_REJECTED -> {
+                    state.budgetDroppedEvents++
+                    recordDroppedEvent(state, event)
+                }
+                RunEventRollingStore.Status.WRITE_FAILED -> {
+                    state.writeFailures++
+                    recordDroppedEvent(state, event)
+                }
+            }
+            if (outcome.evictedRecords > 0L || outcome.status != RunEventRollingStore.Status.WRITTEN ||
+                incidentStatsBefore != state.incidentStore.stats
+            ) {
+                // Called by the writer. The optional snapshot remains asynchronous and
+                // is suppressed after detachment so it cannot follow the seal barrier.
+                if (activeRun === state) persistCountersSnapshot(state)
+            }
+        }
+        return outcome.status == RunEventRollingStore.Status.WRITTEN
+    }
+
+    private fun finishIncidentEvidence(state: ActiveRun) {
         runCatching {
-            val line = RunDiagnosticEventJsonCodec.encode(event) + "\n"
-            val bytes = line.toByteArray(Charsets.UTF_8).size.toLong()
-            FileOutputStream(file, true).use { stream -> stream.write(line.toByteArray(Charsets.UTF_8)) }
-            synchronized(this) {
-                state.writtenEvents++
-                state.writtenEventBytes += bytes
-            }
-        }.onFailure {
-            synchronized(this) {
-                state.writeFailures++
-                state.droppedEvents++
-                state.droppedBytes += RunDiagnosticEventJsonCodec.encode(event).toByteArray(Charsets.UTF_8).size + 1L
-            }
+            state.incidentStore.finish()
+            writeIncidentIndex(state.directory)
+        }.onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
+    }
+
+    private fun writeIncidentIndex(directory: File) {
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        if (incidents.isEmpty()) return
+        val entries = JSONArray()
+        for (incident in incidents) {
+            val capture = runCatching { JSONObject(File(incident, "capture.json").readText()) }.getOrNull()
+            val end = runCatching { JSONObject(File(incident, "capture_end.json").readText()) }.getOrNull()
+            val transaction = runCatching { JSONObject(File(incident, "transaction.json").readText()) }.getOrNull()
+            entries.put(JSONObject()
+                .put("id", incident.name)
+                .put("path", "incidents/${incident.name}")
+                .put("capture", capture ?: JSONObject.NULL)
+                .put("end", end ?: JSONObject.NULL)
+                .put("transaction", transaction ?: JSONObject.NULL)
+                .put("businessRecoveryOutcome", transaction?.optString("state") ?: "NOT_EVALUATED")
+                .put("captureStatus", if (capture == null || !File(incident, "timeline.jsonl").isFile)
+                    "INCOMPLETE_START" else end?.optString("captureStatus") ?: "INCOMPLETE")
+            )
+        }
+        val file = File(directory, "incidents/index.json")
+        val temporary = File(directory, "incidents/index.json.tmp")
+        try {
+            temporary.writeText(JSONObject().put("schemaVersion", 2)
+                .put("entries", entries).toString(), Charsets.UTF_8)
+            java.nio.file.Files.move(temporary.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
         }
     }
 
-    private fun errorDetailLine(event: RunDiagnosticEvent, detail: String): String = JSONObject()
-        .put("sequence", event.sequence)
-        .put("eventId", event.eventId)
-        .put("capturedAtEpochMs", event.timestampEpochMs)
-        .put("errorType", event.errorType ?: "UNKNOWN")
-        .put("detail", detail)
-        .toString()
+    private fun sealEvents(directory: File) {
+        RunEventRollingStore.seal(directory) { line ->
+            runCatching { JSONObject(line).getLong("sequence") }.getOrDefault(Long.MAX_VALUE)
+        }
+    }
+
+    private fun errorDetailLine(event: RunDiagnosticEvent, detail: String): String =
+        RunDiagnosticEventJsonCodec.errorDetailLine(event, detail)
 
     private fun appendErrorDetailLine(state: ActiveRun, event: RunDiagnosticEvent, detail: String) {
         val line = errorDetailLine(event, detail) + "\n"
@@ -790,31 +990,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     private fun writeReport(directory: File, report: RunDiagnosticReport) {
-        val json = RunDiagnosticReportFormatter.toJson(report).toString(2)
-        val boundedJson = if (RunLogBudgetPolicy.utf8Size(json) <= RunLogBudgetPolicy.MAX_DIAGNOSTIC_REPORT_BYTES) {
-            json
-        } else {
-            JSONObject()
-                .put("schemaVersion", 1)
-                .put("runId", report.runId)
-                .put("result", report.result)
-                .put("conclusion", "诊断 JSON 达到容量上限；请查看同目录的精简 TXT 报告。")
-                .put("issuesOmitted", report.issues.size)
-                .toString(2)
-        }
+        val boundedJson = RunDiagnosticReportFormatter.toBoundedJson(report)
         File(directory, "diagnostic_report.json").writeText(boundedJson, Charsets.UTF_8)
         val text = RunDiagnosticReportFormatter.toText(report)
         File(directory, "diagnostic_report.txt").writeText(
             RunLogBudgetPolicy.truncateUtf8(text, RunLogBudgetPolicy.MAX_DIAGNOSTIC_REPORT_BYTES),
             Charsets.UTF_8
         )
-        val summary = buildString {
-            append("Freedom 任务诊断摘要\n")
-            append("Run ID：").append(report.runId).append('\n')
-            append("任务结果：").append(report.result).append('\n')
-            append("问题数量：").append(report.issues.size).append('\n')
-            append("结论：").append(report.conclusion)
-        }
+        val summary = RunDiagnosticReportFormatter.toSummaryText(report)
         File(directory, "diagnostic_summary.txt").writeText(
             RunLogBudgetPolicy.truncateUtf8(summary, RunLogBudgetPolicy.MAX_DIAGNOSTIC_SUMMARY_BYTES),
             Charsets.UTF_8
@@ -831,12 +1014,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             "diagnostic_counters.json",
             "diagnostic_report.json",
             "diagnostic_report.txt",
-            "diagnostic_summary.txt"
+            "diagnostic_summary.txt",
+            "incidents/index.json",
+            RunIncidentHistoryStore.RETENTION_MARKER
         )
         val files = JSONArray()
-        names.map { File(directory, it) }.filter(File::isFile).forEach { file ->
+        (names.map { File(directory, it) } + RunEventRollingStore.sources(directory) +
+            RunIncidentEvidenceStore.files(directory))
+            .filter(File::isFile).distinctBy { it.absolutePath }.forEach { file ->
             files.put(JSONObject()
-                .put("path", file.name)
+                .put("path", file.relativeTo(directory).invariantSeparatorsPath)
                 .put("sizeBytes", file.length())
                 .put("sha256", sha256(file)))
         }
@@ -848,6 +1035,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 .put("integrityScope", "listed_files_only_not_event_capture_completeness")
                 .put("byteBudgets", JSONObject()
                     .put("eventLogMaxBytes", RunLogBudgetPolicy.MAX_RUN_EVENT_BYTES + RunLogBudgetPolicy.MAX_CRITICAL_EVENT_EXTRA_BYTES)
+                    .put("normalRollingMaxBytes", RunLogBudgetPolicy.MAX_NORMAL_EVENT_BYTES)
+                    .put("normalSegmentMaxBytes", RunLogBudgetPolicy.NORMAL_EVENT_SEGMENT_BYTES)
+                    .put("warningMaxBytes", RunLogBudgetPolicy.MAX_WARNING_EVENT_BYTES)
+                    .put("criticalMaxBytes", RunLogBudgetPolicy.MAX_CRITICAL_EVENT_EXTRA_BYTES)
+                    .put("lifecycleMaxBytes", RunLogBudgetPolicy.MAX_LIFECYCLE_EVENT_BYTES)
+                    .put("incidentMaxCaptures", RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES)
+                    .put("incidentTriggerMaxBytes", RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+                    .put("incidentBeforeMaxBytes", RunLogBudgetPolicy.MAX_INCIDENT_BEFORE_BYTES)
+                    .put("incidentAfterMaxBytes", RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES)
                     .put("eventRecordMaxBytes", RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES)
                     .put("errorDetailMaxBytesPerEntry", RunLogBudgetPolicy.MAX_ERROR_DETAIL_BYTES)
                     .put("errorDetailMaxBytesTotal", RunLogBudgetPolicy.MAX_ERROR_DETAILS_TOTAL_BYTES)
@@ -886,14 +1082,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         eventBytes = state.writtenEventBytes,
         errorDetailBytes = state.writtenErrorDetailBytes,
         errorDetailDroppedCount = state.errorDetailDroppedCount,
-        errorDetailDroppedBytes = state.errorDetailDroppedBytes
+        errorDetailDroppedBytes = state.errorDetailDroppedBytes,
+        normalEvictedEvents = state.normalEvictedEvents,
+        normalEvictedBytes = state.normalEvictedBytes,
+        retainedEvents = (state.writtenEvents - state.normalEvictedEvents).coerceAtLeast(0L),
+        queueDroppedEvents = state.queueDroppedEvents,
+        budgetDroppedEvents = state.budgetDroppedEvents,
+        incidentCaptured = state.incidentStore.stats.captured,
+        incidentRejected = state.incidentStore.stats.rejected + state.incidentQueueRejected,
+        incidentWriteFailures = state.incidentStore.stats.writeFailures + state.incidentUnexpectedFailures,
+        incidentPostLimited = state.incidentStore.stats.postLimited,
+        incidentMerged = state.incidentStore.stats.merged,
+        incidentResolved = state.incidentStore.stats.resolved,
+        incidentUnresolved = state.incidentStore.stats.unresolved,
+        incidentInterrupted = state.incidentStore.stats.interrupted
     )
 
     private fun countersFromEvents(directory: File, events: List<RunDiagnosticEvent>): RunDiagnosticCounters {
         val markerCounts = runCatching { JSONObject(File(directory, "diagnostic_counters.json").readText()) }.getOrNull()
         return RunDiagnosticCounters(
-            acceptedEvents = events.size.toLong(),
-            writtenEvents = events.size.toLong(),
+            acceptedEvents = maxOf(events.size.toLong(), markerCounts?.optLong("acceptedEvents") ?: 0L),
+            writtenEvents = maxOf(events.size.toLong() + (markerCounts?.optLong("normalEvictedEvents") ?: 0L),
+                markerCounts?.optLong("writtenEvents") ?: 0L),
             errorEvents = events.count(RunDiagnosticAnalyzer::isRuntimeFailureEvent).toLong(),
             warningEvents = events.count {
                 it.level == RunLogLevel.WARN && !RunDiagnosticAnalyzer.isPreviousRunRecoveryEvent(it)
@@ -906,77 +1116,66 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             truncatedRecords = markerCounts?.optLong("truncatedRecords") ?: 0L,
             truncatedBytes = markerCounts?.optLong("truncatedBytes") ?: 0L,
             writeFailures = markerCounts?.optLong("writeFailures") ?: 0L,
-            eventBytes = File(directory, "events.jsonl").length(),
+            eventBytes = RunEventRollingStore.sources(directory).sumOf(File::length),
             errorDetailBytes = File(directory, "errors.jsonl").length(),
             errorDetailDroppedCount = markerCounts?.optLong("errorDetailDroppedCount") ?: 0L,
-            errorDetailDroppedBytes = markerCounts?.optLong("errorDetailDroppedBytes") ?: 0L
+            errorDetailDroppedBytes = markerCounts?.optLong("errorDetailDroppedBytes") ?: 0L,
+            normalEvictedEvents = markerCounts?.optLong("normalEvictedEvents") ?: 0L,
+            normalEvictedBytes = markerCounts?.optLong("normalEvictedBytes") ?: 0L,
+            retainedEvents = events.size.toLong(),
+            queueDroppedEvents = markerCounts?.optLong("queueDroppedEvents") ?: 0L,
+            budgetDroppedEvents = markerCounts?.optLong("budgetDroppedEvents") ?: 0L,
+            incidentCaptured = RunIncidentEvidenceStore.directories(directory).count {
+                File(it, "capture.json").isFile && File(it, "timeline.jsonl").isFile
+            }.toLong(),
+            incidentRejected = markerCounts?.optLong("incidentRejected") ?: 0L,
+            incidentWriteFailures = maxOf(markerCounts?.optLong("incidentWriteFailures") ?: 0L,
+                RunIncidentEvidenceStore.directories(directory).count {
+                    !File(it, "capture.json").isFile || !File(it, "timeline.jsonl").isFile
+                }.toLong()),
+            incidentPostLimited = maxOf(markerCounts?.optLong("incidentPostLimited") ?: 0L,
+                RunIncidentEvidenceStore.directories(directory).count {
+                    val status = runCatching { JSONObject(File(it, "capture_end.json").readText()).optString("captureStatus") }.getOrNull()
+                    status == "POST_WINDOW_LIMIT" || status == "POST_BYTE_LIMIT"
+                }.toLong()),
+            incidentMerged = RunIncidentEvidenceStore.directories(directory).sumOf {
+                RunIncidentEvidenceStore.mergedOccurrences(it)
+            },
+            incidentResolved = RunIncidentEvidenceStore.directories(directory).count {
+                RunIncidentEvidenceStore.transactionState(it) == RunIncidentEvidencePolicy.Outcome.RESOLVED
+            }.toLong(),
+            incidentInterrupted = RunIncidentEvidenceStore.directories(directory).count {
+                RunIncidentEvidenceStore.transactionState(it) == RunIncidentEvidencePolicy.Outcome.INTERRUPTED
+            }.toLong(),
+            incidentUnresolved = RunIncidentEvidenceStore.directories(directory).count {
+                RunIncidentEvidenceStore.transactionState(it) !in setOf(
+                    RunIncidentEvidencePolicy.Outcome.RESOLVED, RunIncidentEvidencePolicy.Outcome.INTERRUPTED)
+            }.toLong()
         )
     }
 
     private fun readEvents(directory: File): List<RunDiagnosticEvent> {
-        val file = File(directory, "events.jsonl")
-        if (!file.isFile) return emptyList()
         val result = ArrayList<RunDiagnosticEvent>()
-        runCatching {
-            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.forEach { line ->
-                    if (line.isBlank() || result.size >= 20_000) return@forEach
-                    runCatching { RunDiagnosticEventJsonCodec.decode(JSONObject(line)) }.getOrNull()?.let(result::add)
+        RunEventRollingStore.sources(directory).forEach { file ->
+            runCatching {
+                file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        if (line.isNotBlank()) {
+                            runCatching { RunDiagnosticEventJsonCodec.decode(JSONObject(line)) }.getOrNull()?.let(result::add)
+                        }
+                    }
                 }
             }
         }
         return result
     }
 
-    private fun boundEventFields(event: RunDiagnosticEvent): RunDiagnosticEvent {
-        var bounded = event.copy(
-            runId = event.runId.take(96),
-            taskId = event.taskId.take(96),
-            traceId = event.traceId.take(128),
-            component = event.component.take(80),
-            eventType = event.eventType.take(100),
-            message = RunLogBudgetPolicy.truncateUtf8(
-                event.message,
-                RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES - 5 * 1024
-            ),
-            actionId = event.actionId?.take(128),
-            packageName = event.packageName?.take(160),
-            activityClass = event.activityClass?.take(180),
-            inputOrigin = event.inputOrigin?.take(40),
-            inputOriginEvidence = event.inputOriginEvidence?.take(80),
-            viewId = event.viewId?.take(240),
-            previousState = event.previousState?.take(100),
-            currentState = event.currentState?.take(100),
-            result = event.result?.take(100),
-            reason = event.reason?.let { RunLogBudgetPolicy.truncateUtf8(it, 512) },
-            errorType = event.errorType?.take(160)
-        )
-        var messageBudget = RunLogBudgetPolicy.utf8Size(bounded.message)
-        while (RunLogBudgetPolicy.utf8Size(RunDiagnosticEventJsonCodec.encode(bounded)) > RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES &&
-            messageBudget > 0
-        ) {
-            messageBudget = (messageBudget * 3 / 4).coerceAtLeast(0)
-            bounded = bounded.copy(message = RunLogBudgetPolicy.truncateUtf8(bounded.message, messageBudget))
-        }
-        if (RunLogBudgetPolicy.utf8Size(RunDiagnosticEventJsonCodec.encode(bounded)) > RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES) {
-            bounded = bounded.copy(
-                component = bounded.component.take(32),
-                eventType = bounded.eventType.take(40),
-                actionId = bounded.actionId?.take(48),
-                packageName = bounded.packageName?.take(64),
-                activityClass = bounded.activityClass?.take(64),
-                inputOriginEvidence = bounded.inputOriginEvidence?.take(32),
-                viewId = bounded.viewId?.take(64),
-                reason = bounded.reason?.let { RunLogBudgetPolicy.truncateUtf8(it, 96) },
-                errorType = bounded.errorType?.take(64)
-            )
-        }
-        return bounded
-    }
+    private fun boundEventFields(event: RunDiagnosticEvent): RunDiagnosticEvent =
+        RunDiagnosticEventJsonCodec.boundEventFields(event)
 
     private fun appendRecoveryEvent(directory: File, runId: String, finishedAt: Long) {
         val event = RunDiagnosticEvent(
-            sequence = 0L,
+            sequence = (readEvents(directory).maxOfOrNull { it.sequence } ?: -1L) + 1L,
             eventId = UUID.randomUUID().toString(),
             runId = runId,
             taskId = runId,
@@ -1017,16 +1216,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
     }
 
-    private fun pruneHistory() {
+    private fun pruneHistory(protectedRunId: String): Unit = synchronized(historyLock) {
         val directories = runsDirectory.listFiles().orEmpty()
             .filter { it.isDirectory }
-            .sortedByDescending(File::lastModified)
+            .sortedBy { File(it, "diagnostic_report.json").lastModified().takeIf { time -> time > 0L } ?: it.lastModified() }
+        var remaining = directories.size
         var totalBytes = directories.sumOf { dir -> dir.walkTopDown().filter(File::isFile).sumOf(File::length) }
-        directories.forEachIndexed { index, directory ->
-            if (index >= HISTORY_LIMIT || totalBytes > HISTORY_TOTAL_BYTES) {
-                val size = directory.walkTopDown().filter(File::isFile).sumOf(File::length)
-                if (directory.deleteRecursively()) totalBytes = (totalBytes - size).coerceAtLeast(0L)
+        for (directory in directories) {
+            if (remaining <= HISTORY_LIMIT && totalBytes <= HISTORY_TOTAL_BYTES) break
+            if (directory.name == protectedRunId || directory.name == activeRun?.runId ||
+                directory.name == finalizingRun?.runId || !File(directory, "diagnostic_report.json").isFile) continue
+            val size = directory.walkTopDown().filter(File::isFile).sumOf(File::length)
+            // Normal history must never erase unarchived incident evidence. The history
+            // store has its own cap and prefers keeping unresolved transactions.
+            if (!incidentHistory.preserve(directory) { archived -> writeDiagnosticManifest(archived, directory.name) }) continue
+            if (directory.deleteRecursively()) {
+                remaining--
+                totalBytes = (totalBytes - size).coerceAtLeast(0L)
             }
+        }
+        val removedIncidentRuns = incidentHistory.prune()
+        if (removedIncidentRuns > 0) {
+            android.util.Log.i("RunDiagnostics", "INCIDENT_HISTORY_RETENTION_EVICTED runs=$removedIncidentRuns")
         }
     }
 

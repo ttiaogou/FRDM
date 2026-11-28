@@ -1,5 +1,8 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.aireply.policy.ConversationFilterDecision
+import com.freedom.features.aireply.policy.ConversationFilterEvidence
+import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
 /**
@@ -15,11 +18,50 @@ internal class MomoSayHiTraversalState(
     private val maxRetryBackoffStage: Int = DEFAULT_MAX_RETRY_BACKOFF_STAGE,
     private val safeTargetFailureReasonPrefix: String = DEFAULT_SAFE_TARGET_FAILURE_REASON_PREFIX
 ) {
+    /** Business-visible read-only wait; never a permission to click or mark a row complete. */
+    @Volatile var sayHiDeferredSafeEvidenceOnlyWait = false
+    var sayHiFilterSettingsUnavailableLogged = false
+    var sayHiPendingVerifiedReturnRow: String? = null
+    // Only sends admitted in this run earn scheduling credit; restored historical sends
+    // still repair their durable journal but never increment a new run's quota.
+    private val sayHiRunSendReceipts = LinkedHashSet<String>()
+    private val sayHiVerifiedReturnReceipts = LinkedHashSet<String>()
+
+    // These run-local credits are guarded by the original adapter monitor at the call sites.
+    // They are not checkpointed and restored historical sends never receive new-run credit.
+    fun consumeVerifiedReturnReceipts(): List<String> =
+        sayHiVerifiedReturnReceipts.toList().also { sayHiVerifiedReturnReceipts.clear() }
+
+    fun recordRunSendReceipt(receipt: String) {
+        sayHiRunSendReceipts.add(receipt)
+    }
+
+    fun recordVerifiedReturnReceipt(receipt: String) {
+        if (sayHiRunSendReceipts.remove(receipt)) sayHiVerifiedReturnReceipts.add(receipt)
+    }
+
+    fun hasVerifiedReturnReceipts(): Boolean = sayHiVerifiedReturnReceipts.isNotEmpty()
+
+    fun clearRunReturnReceipts() {
+        sayHiRunSendReceipts.clear()
+        sayHiVerifiedReturnReceipts.clear()
+    }
+
     private val processedRowKeys = LinkedHashSet<String>()
     private val processedContactIdHashes = LinkedHashSet<String>()
     private val deferredRowKeys = LinkedHashSet<String>()
-    // Filter skips belong only to this scan, never to the durable processed/deferred ledger.
-    private val filterSkippedRowKeys = LinkedHashSet<String>()
+    // Visit-local filter observations, never part of the durable processed/deferred ledger.
+    // The current normalized list evidence must still match before a prior decision can skip.
+    private data class FilterObservation(
+        val listEvidence: ConversationFilterEvidence,
+        val decision: ConversationFilterDecision,
+        val profileReturn: Boolean
+    ) {
+        val skipsCurrentEvidence: Boolean
+            get() = decision.result == ConversationFilterResult.EXCLUDE ||
+                (profileReturn && decision.result == ConversationFilterResult.UNKNOWN)
+    }
+    private val filterObservations = LinkedHashMap<String, FilterObservation>()
     private var filterSettings: ConversationFilterSettings? = null
     private val retryCounts = LinkedHashMap<String, Int>()
     private val retryAfterEpochMs = LinkedHashMap<String, Long>()
@@ -38,6 +80,15 @@ internal class MomoSayHiTraversalState(
         private set
     var deferredReplayStarted: Boolean = false
         private set
+
+    // Durable logical cursor; window identity, geometry and boundary samples are never persisted.
+    private var lastVisibleRowKeys: List<String> = emptyList()
+    private var resumeViewportPending = false
+    var reanchorToTopPending: Boolean = false
+        private set
+    val isReverseTraversal: Boolean get() = reanchorToTopPending || deferredReturnToTopActive
+
+    enum class ViewportResume { CONTINUE, REANCHOR_TO_TOP, FRESH_SCAN }
 
     val processedRowCount: Int get() = processedRowKeys.size
     val processedContactCount: Int get() = processedContactIdHashes.size
@@ -59,8 +110,9 @@ internal class MomoSayHiTraversalState(
         val safeTargetRetryExhausted: Boolean
     )
 
-    /** Restores only hashed/content-derived identities and retry metadata, never list position. */
+    /** Restore logical progress only; every resumed viewport must be independently reacquired. */
     fun restore(): RestoreSummary? {
+        resetFilterSkips()
         val checkpoint = checkpointStore.load() ?: run {
             hasRestorableCheckpoint = false
             return null
@@ -83,29 +135,142 @@ internal class MomoSayHiTraversalState(
             }
         }
         recoveryEvidenceCandidates.clear()
-        // A platform scroll position is never restored; every run starts a fresh forward pass.
+        lastVisibleRowKeys = validViewportKeys(checkpoint.lastVisibleRowKeys)
+        reanchorToTopPending = checkpoint.reanchorToTopPending
+        // A legacy record without an anchor cannot prove continuity or reverse direction.
+        deferredReturnToTopActive = lastVisibleRowKeys.isNotEmpty() && checkpoint.deferredReturnToTopActive
+        deferredReplayStarted = lastVisibleRowKeys.isNotEmpty() && checkpoint.deferredReplayStarted
+        resumeViewportPending = true
+        return RestoreSummary(processedRowKeys.size, deferredRowKeys.size, processedContactIdHashes.size)
+    }
+
+    private fun validViewportKeys(keys: List<String>): List<String> =
+        keys.takeIf { it.size <= 64 && it.distinct().size == it.size &&
+            it.all { key -> key.matches(Regex("[0-9a-f]{64}")) } }.orEmpty()
+
+    /** Reentry invalidates old evidence even when navigation was initiated manually. */
+    fun prepareForListReentry() {
+        resetFilterSkips()
+        recoveryEvidenceCandidates.clear()
+        resumeViewportPending = lastVisibleRowKeys.isNotEmpty() || reanchorToTopPending ||
+            processedRowKeys.isNotEmpty() || deferredRowKeys.isNotEmpty()
+    }
+
+    /**
+     * Suspend business progress without retaining any window-scoped observation.
+     * Exhaustion starts a new scan later, but does not erase processed or deferred work.
+     */
+    fun suspendTraversal(preserveTraversal: Boolean) {
+        resetFilterSkips()
+        recoveryEvidenceCandidates.clear()
+        if (!preserveTraversal) {
+            lastVisibleRowKeys = emptyList()
+            reanchorToTopPending = false
+            deferredReturnToTopActive = false
+            deferredReplayStarted = false
+        }
+        resumeViewportPending = true
+        persist()
+    }
+
+    /** Reentry must compare fresh ordered row identities, not an old position or coordinate. */
+    fun observeVerifiedViewport(rowKeys: List<String>): ViewportResume {
+        val fresh = validViewportKeys(rowKeys)
+        val previousKeys = lastVisibleRowKeys
+        val previousResumePending = resumeViewportPending
+        val previousReanchor = reanchorToTopPending
+        val previousReverse = deferredReturnToTopActive
+        val previousReplay = deferredReplayStarted
+        val result = if (!resumeViewportPending) ViewportResume.CONTINUE else {
+            resumeViewportPending = false
+            when {
+                reanchorToTopPending -> ViewportResume.REANCHOR_TO_TOP
+                lastVisibleRowKeys.isNotEmpty() && lastVisibleRowKeys == fresh -> ViewportResume.CONTINUE
+                lastVisibleRowKeys.isEmpty() && processedRowKeys.isEmpty() && deferredRowKeys.isEmpty() ->
+                    ViewportResume.FRESH_SCAN
+                else -> {
+                    // Missing, reordered or ambiguous anchor: reuse the safe reverse sweep.
+                    // Keep all row obligations; no old boundary samples are carried over.
+                    reanchorToTopPending = true
+                    deferredReturnToTopActive = false
+                    deferredReplayStarted = false
+                    ViewportResume.REANCHOR_TO_TOP
+                }
+            }
+        }
+        if (fresh != lastVisibleRowKeys || result != ViewportResume.CONTINUE) {
+            lastVisibleRowKeys = fresh
+            try {
+                persist()
+            } catch (failure: Throwable) {
+                lastVisibleRowKeys = previousKeys
+                resumeViewportPending = previousResumePending
+                reanchorToTopPending = previousReanchor
+                deferredReturnToTopActive = previousReverse
+                deferredReplayStarted = previousReplay
+                throw failure
+            }
+        }
+        return result
+    }
+
+    /** Called only by the existing confirmed boundary controller, never by a timer. */
+    fun completeTopReanchor(): Boolean {
+        if (!reanchorToTopPending) return false
+        val previousReverse = deferredReturnToTopActive
+        val previousReplay = deferredReplayStarted
+        reanchorToTopPending = false
         deferredReturnToTopActive = false
         deferredReplayStarted = false
-        return RestoreSummary(processedRowKeys.size, deferredRowKeys.size, processedContactIdHashes.size)
+        try {
+            persist()
+        } catch (failure: Throwable) {
+            reanchorToTopPending = true
+            deferredReturnToTopActive = previousReverse
+            deferredReplayStarted = previousReplay
+            throw failure
+        }
+        return true
     }
 
     fun updateFilterSettings(settings: ConversationFilterSettings) {
         if (settings != filterSettings) {
-            filterSkippedRowKeys.clear()
+            filterObservations.clear()
             filterSettings = settings
         }
     }
 
-    fun isFilterSkipped(rowKey: String): Boolean =
-        rowKey in filterSkippedRowKeys && !isDeferredRow(rowKey)
+    /** Recheck changed evidence; an UNKNOWN list observation alone never suppresses admission. */
+    fun isFilterSkipped(rowKey: String, listEvidence: ConversationFilterEvidence): Boolean {
+        if (isDeferredRow(rowKey)) return false
+        val previous = filterObservations[rowKey] ?: return false
+        if (previous.listEvidence != listEvidence) {
+            filterObservations.remove(rowKey)
+            return false
+        }
+        return previous.skipsCurrentEvidence
+    }
 
-    /** Never suppress a recovery row. This is intentionally not a checkpoint write. */
-    fun markFilterSkipped(rowKey: String): Boolean =
-        filterSettings?.hasEnabledConditions == true && !isDeferredRow(rowKey) &&
-            filterSkippedRowKeys.add(rowKey)
+    /** Record list decisions for diagnostics and skip only an explicit exclusion. */
+    fun recordListFilterDecision(
+        rowKey: String, listEvidence: ConversationFilterEvidence, decision: ConversationFilterDecision
+    ): Boolean = recordFilterObservation(rowKey, FilterObservation(listEvidence, decision, false))
+
+    /** Final non-admission (including missing profile evidence) is only a visit-local skip. */
+    fun markFilterSkipped(
+        rowKey: String, listEvidence: ConversationFilterEvidence, decision: ConversationFilterDecision
+    ): Boolean = decision.result != ConversationFilterResult.ALLOW &&
+        recordFilterObservation(rowKey, FilterObservation(listEvidence, decision, true))
+
+    private fun recordFilterObservation(rowKey: String, observation: FilterObservation): Boolean {
+        if (filterSettings?.hasEnabledConditions != true || isDeferredRow(rowKey) ||
+            isProcessedRow(rowKey)
+        ) return false
+        return filterObservations.put(rowKey, observation) != observation
+    }
 
     fun resetFilterSkips() {
-        filterSkippedRowKeys.clear()
+        filterObservations.clear()
         filterSettings = null
     }
 
@@ -183,6 +348,7 @@ internal class MomoSayHiTraversalState(
     }
 
     fun markProcessedRow(rowKey: String) {
+        filterObservations.remove(rowKey)
         rememberBounded(processedRowKeys, rowKey)
         persist()
     }
@@ -197,6 +363,7 @@ internal class MomoSayHiTraversalState(
         rowKey: String, reason: String, nowEpochMs: Long,
         failureEvidenceHash: String? = null
     ): DeferralResult {
+        filterObservations.remove(rowKey)
         rememberBounded(deferredRowKeys, rowKey)
         val attempts = ((retryCounts[rowKey] ?: 0) + 1).coerceAtMost(maxRetryBackoffStage)
         retryCounts[rowKey] = attempts
@@ -273,9 +440,12 @@ internal class MomoSayHiTraversalState(
                 deferredRows = deferred,
                 deferredReturnToTopActive = deferredReturnToTopActive,
                 deferredReplayStarted = deferredReplayStarted,
-                savedAtEpochMs = nowEpochMs
+                savedAtEpochMs = nowEpochMs,
+                lastVisibleRowKeys = lastVisibleRowKeys,
+                reanchorToTopPending = reanchorToTopPending
             )
         )
+        hasRestorableCheckpoint = true
     }
 
     /** Clears both in-memory traversal state and its persisted checkpoint after explicit exit. */
@@ -292,6 +462,9 @@ internal class MomoSayHiTraversalState(
         recoveryEvidenceCandidates.clear()
         deferredReturnToTopActive = false
         deferredReplayStarted = false
+        lastVisibleRowKeys = emptyList()
+        reanchorToTopPending = false
+        resumeViewportPending = false
         hasRestorableCheckpoint = false
         checkpointStore.clear()
     }

@@ -1,5 +1,6 @@
 package com.freedom.app
 
+import com.freedom.core.logging.RunDiagnosticInput
 import android.app.Activity
 import android.content.Context
 import android.os.Handler
@@ -20,7 +21,6 @@ import com.freedom.adapters.accessibility.android.AndroidOverlayPort
 import com.freedom.adapters.accessibility.android.AndroidServiceReceiverRegistry
 import com.freedom.adapters.accessibility.android.AndroidWindowContextTracker
 import com.freedom.adapters.accessibility.android.MonitorOverlay
-import com.freedom.adapters.accessibility.diagnostics.LatestAccessibilityNodeDump
 import com.freedom.adapters.android.AndroidAppLabelResolver
 import com.freedom.adapters.android.MonitorActions
 import com.freedom.adapters.android.gestures.MomoGesturePolicySettingsProvider
@@ -53,7 +53,6 @@ import com.freedom.application.runtime.RunSessionCoordinator
 import com.freedom.application.runtime.EntryPageObservationRetry
 import com.freedom.core.accessibility.api.UnifiedAccessibilityEntry
 import com.freedom.core.accessibility.api.UnifiedAccessibilityEvent
-import com.freedom.core.accessibility.diagnostics.NodeCaptureSource
 import com.freedom.core.accessibility.events.InputOriginClassifier
 import com.freedom.core.accessibility.events.TouchInteractionMonitor
 import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
@@ -102,6 +101,7 @@ import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepositor
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.contact.ContactHistoryResolver
 import com.freedom.features.conversation.ports.ConversationRepository
 import com.freedom.gesture.api.GestureApi as PublicGestureApi
 import com.freedom.application.gesture.GestureRuntimeFactory
@@ -223,7 +223,8 @@ class AppCompositionRoot(context: Context) {
     val recoveryTransactionManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         UnifiedRecoveryTransactionManager(
             currentRunGeneration = runGenerationClock::current,
-            onLog = monitorRepository::addLog
+            onLog = monitorRepository::addLog,
+            onDiagnosticLog = diagnostics::recordInput
         )
     }
     val monitorSnapshotRepository: MonitorSnapshotRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -257,16 +258,16 @@ class AppCompositionRoot(context: Context) {
         service: FreedomAccessibilityService,
         mainHandler: Handler,
         addLog: (String) -> Unit,
+        addDiagnosticLog: (RunDiagnosticInput) -> Unit,
         dp: (Int) -> Int,
-        requestScreenOff: () -> Boolean,
         refreshViews: () -> Unit
     ): AccessibilityServiceDependencies = AccessibilityServiceDependencies(
         root = this,
         service = service,
         mainHandler = mainHandler,
         addLog = addLog,
+        addDiagnosticLog = addDiagnosticLog,
         dp = dp,
-        requestScreenOff = requestScreenOff,
         refreshViews = refreshViews
     )
 }
@@ -292,8 +293,8 @@ internal class AccessibilityServiceDependencies internal constructor(
     private val service: FreedomAccessibilityService,
     private val mainHandler: Handler,
     private val addLog: (String) -> Unit,
+    private val addDiagnosticLog: (RunDiagnosticInput) -> Unit,
     private val dp: (Int) -> Int,
-    private val requestScreenOff: () -> Boolean,
     private val refreshViews: () -> Unit
 ) {
     val monitorRepository: MonitorControlRepository = root.monitorRepository
@@ -407,15 +408,28 @@ internal class AccessibilityServiceDependencies internal constructor(
                         addLog("统一入口观察[READ_RETRY]：type=${it.javaClass.simpleName}；保留运行授权")
                     }.getOrDefault(false)
                     val session = runSessionCoordinator.currentPageRuntimeSession()
-                    if (!recognized && session != null && generation == runSessionCoordinator.currentRunGeneration()) {
+                    val stillUnclassified = if (!recognized && session != null &&
+                        generation == runSessionCoordinator.currentRunGeneration()) {
                         runSessionCoordinator.reconcileUnclassifiedPage(
                             generation, ownedNestedPage && session.taskId == currentTaskId
                         )
+                    } else false
+                    // Reuse the route owner's observation result; never decide its lifecycle here.
+                    if (session != null && generation == runSessionCoordinator.currentRunGeneration() &&
+                        runSessionCoordinator.isPageObservationAllowed()) {
+                        val reason = if (stillUnclassified && !ownedNestedPage &&
+                            session == runSessionCoordinator.currentPageRuntimeSession())
+                            "PAGE_ROUTE_UNCLASSIFIED" else null
+                        momoSocialAdapter.captureAnomalyPage(session.taskId, generation, reason)
                     }
                     // Explicitly wake the existing business observer after route reconciliation.
                     // This also covers a quiet chat with no further accessibility events.
                     if (aiReplyObservationRuntime.isPrivateFollowUpActive() &&
-                        (recognized || ownedNestedPage)) {
+                        generation == runSessionCoordinator.currentRunGeneration() &&
+                        session?.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
+                        runSessionCoordinator.isPageObservationAllowed()) {
+                        // Unknown is also an observation signal, never a write grant.
+                        if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness()
                         aiReplyObservationRuntime.requestPageRouteObservation()
                     }
                     // Keep the independent observation alive even in READY. Unknown,
@@ -480,7 +494,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                     (route.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
                         aiReplyObservationRuntime.isReceivedGreetingsRecoveryPending()) ||
                         (route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-                            aiReplyObservationRuntime.isObservedPrivateRecoveryPending())
+                            (aiReplyObservationRuntime.isObservedPrivateRecoveryPending() ||
+                                aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()))
                 }
             }
         )
@@ -498,6 +513,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             inspectBoundPageReadiness = { root, activity, mode, commandId ->
                 momoSocialAdapter.inspectGesturePageReadiness(root, activity, mode, commandId)
+            },
+            inspectObservedChildPageReadiness = { root, activity, mode ->
+                momoSocialAdapter.inspectObservedPrivateFollowUpReadiness(root, activity, mode)
             },
             targetAppReadinessController = targetAppReadinessController,
             inputOriginClassifier = inputOriginClassifier,
@@ -555,9 +573,6 @@ internal class AccessibilityServiceDependencies internal constructor(
             gestureSettingsRepository = root.gestureSettingsRepository,
             screenshotCapture = accessibilityGateway,
             gesturePolicy = gesturePolicy,
-            onNodeTreeSnapshot = { snapshot ->
-                LatestAccessibilityNodeDump.update(snapshot, NodeCaptureSource.AUTOMATIC)
-            },
             latestDialogWindowObservation = windowContextTracker::currentDialogWindowObservation,
             conversationRepository = root.conversationRepository,
             diagnostics = diagnostics,
@@ -590,6 +605,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             scheduler = taskScheduler,
             isAiReplyActive = { runSessionCoordinator.isRuntimeReady(RunMode.AI_REPLY) },
             onLog = addLog,
+            onDiagnosticLog = addDiagnosticLog,
             createGateway = { configuration ->
                 // Development evidence is automatic for an active diagnostic run. The sink is
                 // bound once, so a response from an old run cannot be written into a new one.
@@ -649,10 +665,12 @@ internal class AccessibilityServiceDependencies internal constructor(
     }
     val aiReplyDraftCoordinator: AiReplyDraftCoordinator by aiReplyDraftCoordinatorDelegate
     val aiReplyObservationRuntime: AiReplyObservationRuntime by lazy(LazyThreadSafetyMode.NONE) {
-        // The history preloaded before OCR is consumed by the later draft callback. Keeping this
-        // cache at the single runtime composition boundary avoids reading the same repository
-        // rows again after OCR completes.
-        var preparedDraftHistory: com.freedom.features.aireply.ai.VerifiedDraftHistory? = null
+        val draftHistoryPreload = ContactHistoryResolver.DraftHistoryPreload(
+            loadHistory = { identity, title ->
+                ContactHistoryResolver(root.conversationRepository).loadDraftHistory(identity, title)
+            },
+            addLog = addLog
+        )
         AiReplyObservationRuntime(
             scheduler = taskScheduler,
             chatPagePort = momoSocialAdapter,
@@ -670,6 +688,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 } else 0L
             },
             onLog = addLog,
+            onDiagnosticLog = addDiagnosticLog,
             fullInspectionDebounceMs = FreedomAccessibilityService.AI_CHAT_INSPECT_DEBOUNCE_MS,
             regionRefreshDebounceMs = FreedomAccessibilityService.AI_CHAT_REGION_DEBOUNCE_MS,
             draftStartupFailure = { aiReplyDraftCoordinator.startupFailure() },
@@ -678,23 +697,13 @@ internal class AccessibilityServiceDependencies internal constructor(
                     .resolve(identity, title)
             },
             prepareDraftHistory = { identity, snapshot ->
-                preparedDraftHistory = null
+                draftHistoryPreload.clear()
                 val privatePolicy = requireNotNull(root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)) {
                     "Private messages policy is not registered"
                 }
                 val verifiedIdentity = privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)
                 if (verifiedIdentity != null) {
-                    val history = com.freedom.features.conversation.domain.contact.ContactHistoryResolver(
-                        root.conversationRepository
-                    ).loadDraftHistory(verifiedIdentity, snapshot.chatTitleText)
-                    preparedDraftHistory = history
-                    addLog(
-                        if (history != null) {
-                            "AI 草稿历史预加载：已验证联系人历史=${history.messages.size}条；OCR 尚未启动"
-                        } else {
-                            "AI 草稿历史预加载：未找到可用历史；OCR 尚未启动"
-                        }
-                    )
+                    draftHistoryPreload.prepare(verifiedIdentity, snapshot.chatTitleText)
                 }
             },
             onDraftConversationObserved = { batch, snapshot, identity, visitToken ->
@@ -702,25 +711,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                     "Private messages policy is not registered"
                 }
                 val verifiedIdentity = privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)
-                val history = if (verifiedIdentity != null) {
-                    preparedDraftHistory?.also {
-                        preparedDraftHistory = null
-                        addLog("AI 草稿历史读取：复用 OCR 前已完成的历史预加载；不重复查询")
-                    } ?: runCatching {
-                        com.freedom.features.conversation.domain.contact.ContactHistoryResolver(root.conversationRepository)
-                            .loadDraftHistory(verifiedIdentity, snapshot.chatTitleText)
-                    }.onFailure {
-                        addLog(
-                            "AI 草稿历史读取失败：CONTACT_HISTORY_READ_FAILED；" +
-                                "contactIdVerified=true；exception=${it.javaClass.simpleName}；" +
-                                "降级为仅当前窗口上下文"
-                        )
-                    }.getOrNull()
-                } else {
-                    preparedDraftHistory = null
-                    addLog("AI 草稿上下文：身份未达到 PLATFORM_ID_VERIFIED；不加载联系人历史；仅当前窗口上下文")
-                    null
-                }
+                val history = draftHistoryPreload.consume(verifiedIdentity, snapshot.chatTitleText)
                 addLog(
                     if (history != null) {
                         "AI 草稿上下文合并顺序：已验证联系人历史=${history.messages.size}条；" +
@@ -740,7 +731,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken ->
                 // Greeting contacts are new conversations: use the verified current-window OCR
                 // only. Never reuse a private-chat preload or query stored contact history.
-                preparedDraftHistory = null
+                draftHistoryPreload.clear()
                 val greetingPolicy = requireNotNull(root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)) {
                     "Received greetings policy is not registered"
                 }
@@ -870,7 +861,6 @@ internal class AccessibilityServiceDependencies internal constructor(
                 "当前识别应用=${snapshot.appLabel}；当前识别页面=${snapshot.pageLabel}"
             },
             onLog = addLog,
-            onRequestScreenOff = requestScreenOff,
             pageObservationCoordinator = pageObservationCoordinator,
             accountBrowseCheckpointRepository = root.accountBrowseCheckpointRepository,
             recoveryScheduleRepository = root.recoveryScheduleRepository,
@@ -979,7 +969,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 diagnostics.recordStructured(
                     eventType = "accessibility_duplicate_suppressed",
                     category = RunLogCategory.DATA_QUALITY,
-                    level = RunLogLevel.WARN,
+                    level = RunLogLevel.INFO,
                     component = "AndroidAccessibilityEventPipeline",
                     message = "重复无障碍事件合并；type=${event.type}；package=${event.packageName}; class=${event.className.substringAfterLast('.')}; windowId=${event.windowId}",
                     actionId = decision?.actionId,
@@ -1004,11 +994,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             isRunning = { monitorRepository.isRunRequested() },
             snapshotRepository = monitorSnapshotRepository,
             onLog = addLog,
-            onRefresh = refreshViews,
-            onSnapshotCaptured = { snapshot, source -> LatestAccessibilityNodeDump.update(snapshot, source) },
-            onSnapshotsCaptured = { snapshots, source ->
-                if (source == NodeCaptureSource.MANUAL) LatestAccessibilityNodeDump.updateAll(snapshots, source)
-            }
+            onRefresh = refreshViews
         )
     }
     val monitorPreviewSchedulerDelegate = lazy(LazyThreadSafetyMode.NONE) {

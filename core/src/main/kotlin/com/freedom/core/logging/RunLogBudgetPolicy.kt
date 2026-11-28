@@ -10,6 +10,17 @@ object RunLogBudgetPolicy {
     const val MAX_RUN_EVENT_BYTES = 8 * 1024 * 1024
     const val MAX_RUN_EVENT_RECORD_BYTES = 20 * 1024
     const val MAX_CRITICAL_EVENT_EXTRA_BYTES = 2 * 1024 * 1024
+    // Reallocate the existing total event budget; do not increase it.
+    const val MAX_WARNING_EVENT_BYTES = 2 * 1024 * 1024
+    const val MAX_LIFECYCLE_EVENT_BYTES = 64 * 1024
+    const val MAX_NORMAL_EVENT_BYTES = MAX_RUN_EVENT_BYTES - MAX_WARNING_EVENT_BYTES - MAX_LIFECYCLE_EVENT_BYTES
+    const val NORMAL_EVENT_SEGMENT_BYTES = 256 * 1024
+    // Separate evidence budget: 32 bounded captures, at most 144 KiB of payload each
+    // including one replaceable latest transaction proof, never an unbounded retry log.
+    const val MAX_INCIDENT_CAPTURES = 32
+    const val MAX_INCIDENT_TRIGGER_BYTES = 24 * 1024
+    const val MAX_INCIDENT_BEFORE_BYTES = 32 * 1024
+    const val MAX_INCIDENT_AFTER_BYTES = 32 * 1024
     const val MAX_ERROR_DETAIL_BYTES = 32 * 1024
     const val MAX_ERROR_DETAILS_TOTAL_BYTES = 2 * 1024 * 1024
     const val MAX_DIAGNOSTIC_REPORT_BYTES = 256 * 1024
@@ -224,8 +235,103 @@ object RunLogBudgetPolicy {
             message.contains("不返回失败原因") &&
             inferLevel(message) == RunLogLevel.INFO
 
+    /** Successful/started recovery transitions, not new observation failures.
+     * Exact matching prevents an appended timeout, exception or write failure
+     * from inheriting the informational level of the transition.
+     */
+    fun isBenignPrivateRowRecoveryTransition(message: String): Boolean =
+        message.trim() in setOf(
+            "AI 私聊异常会话[RELOCATION_ORIGIN_VERIFIED]：已重新找到目标或确认已读边界；保留未解决身份",
+            "AI 私聊异常会话[RELOCATION_STARTED]：保留原轮次、已处理记录与未决身份；重新寻找待处理目标，找到后立即反向处理",
+            "AI 私聊异常会话[DEFERRED_WORK_HANDOFF]：局部待复核身份不计为完成；保留检查点并安全交接"
+        )
+
+    private val legacyDisplayTime = Regex("""^\d{2}:\d{2}:\d{2}\.\d{3}\s+""")
+    private fun legacyObservationBody(message: String): String =
+        message.trim().replaceFirst(legacyDisplayTime, "")
+
+    /**
+     * Match observed normal producer records, not arbitrary UNKNOWN substrings. This is a
+     * diagnostic-only classification; explicit producer levels and real failures remain intact.
+     */
+    internal fun isRoutineLegacyObservation(message: String): Boolean {
+        val body = legacyObservationBody(message)
+        // M01-F: this exact adapter branch returns RETRY_LATER and releases the avatar
+        // transaction for a fresh observation. It is not a terminal capture fault.
+        // Do not suppress any appended exception, timeout, or explicit producer severity.
+        if (body == "AI 联系人身份采集失败：LEFT_AVATAR_TARGET_INVALID；不可见或边界为空") return true
+        // Recognize the exact success producer before scanning free-form failure keywords.
+        // The directory is metadata, not an outcome; a suffix is not a directory.
+        val startupPrefix = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
+        if (body.startsWith(startupPrefix)) {
+            val directory = body.substring(startupPrefix.length)
+            return directory.startsWith("/") && directory.length > 1 &&
+                directory.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' ||
+                    it == '/' || it == '_' || it == '.' || it == '-' }
+        }
+
+        val value = body.uppercase(Locale.ROOT)
+        if (listOf("FATAL", "致命", "CRASH", "崩溃", "ERROR", "EXCEPTION", "异常", "失败",
+                "TIMEOUT", "超时", "REJECTED", "DEFERRED_NOT_READY", "FAILED", "取消", "丢弃")
+                .any(value::contains)) return false
+
+        val rawType = when (body.substringBefore(" 操作区域：")) {
+            "列表滚动" -> "TYPE_VIEW_SCROLLED"
+            "控件点击" -> "TYPE_VIEW_CLICKED"
+            "文字选区变化" -> "TYPE_VIEW_TEXT_SELECTION_CHANGED"
+            "文字内容变化" -> "TYPE_VIEW_TEXT_CHANGED"
+            else -> null
+        }
+        val observationNote = "；AI Reply 仅将目标事件用于页面结构观察；UNKNOWN 不参与任务调度"
+        if (rawType != null && body.contains("\u001f原始事件名=$rawType；") &&
+            body.contains(observationNote) &&
+            body.endsWith("；注意：这是控件边界，不是手指触摸坐标")) {
+            val remaining = value.replace(observationNote.uppercase(Locale.ROOT), "")
+            if (listOf("UNKNOWN", "未确认", "未找到", "截断", "DEDUP", "耗尽").none(remaining::contains)) return true
+        }
+
+        // An accepted legacy progress record carries the original UNKNOWN reason as
+        // checkpoint metadata. The structured recovery manager owns the actual incident.
+        // Match only the observed progress transitions, never rejected/unknown openings.
+        val recoveryProgress = Regex("""^recoveryType=recovery_event; outcome=(CheckpointLoaded|VerificationStarted|VerificationSample|ResumeRequested|ResumeCompleted); taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=(GESTURE_SCROLL_CANCELLED|EMPTY_SNAPSHOT); stateBefore=([A-Z]+); stateAfter=([A-Z]+); accepted=true$""").matchEntire(body)
+        if (recoveryProgress != null) {
+            val (outcome, _, before, after) = recoveryProgress.destructured
+            if (when (outcome) {
+                "CheckpointLoaded" -> before == "ACTIVE" && after == "RECOVERING"
+                "VerificationStarted" -> before == "RECOVERING" && after == "VERIFYING"
+                "VerificationSample" -> before == "VERIFYING" && after == "VERIFYING"
+                "ResumeRequested" -> before == "VERIFYING" && after == "RESUMING"
+                "ResumeCompleted" -> before == "RESUMING" && after == "ACTIVE"
+                else -> false
+            }) return true
+        }
+
+        // A navigation attribution miss alone is not a failed navigation or a recovery outcome.
+        if (Regex("""^导航事务\[UNMATCHED\]：未找到唯一来源点击；package=[A-Za-z0-9_.]+；targetActivity=[A-Za-z0-9_.$]+；sourcePageGeneration=-?\d+；targetPageGeneration=-?\d+；targetWindowId=-?\d+；transitionAtUptimeMs=\d+$""").matches(body)) return true
+        if (Regex("""^统一页面恢复\[UNMATCHED_OBSERVATION\]：未登记导航；targetActivity=[A-Za-z0-9_.$]+；等待目标页面指纹，不直接判定UNKNOWN或恢复$""").matches(body)) return true
+        if (Regex("""^收到的招呼入口位置记忆\[OBSERVED\]：previous=(?:UNKNOWN|VISIBLE);position=(?:UNKNOWN;reason=NO_CONFIRMED_BASELINE|VISIBLE;reason=ENTRY_VISIBLE)$""").matches(body)) return true
+        val readiness = Regex("""^目标应用就绪状态\[TRANSITION\]：([A-Z]+)->([A-Z]+)；MODE=[A-Z_]+；PACKAGE=[A-Z0-9_.]+；ACTIVITY=[A-Z0-9_.$]+；WINDOWID=-?\d+；PAGEGENERATION=-?\d+；REASON=(.+)$""").matchEntire(value)
+            ?: return false
+        val (previous, current, reason) = readiness.destructured
+        return when (current) {
+            "STARTING" -> reason in setOf(
+                "当前 ACTIVITY 身份尚未确认", "当前活动窗口身份尚未确认",
+                "尚未取得当前活动窗口；等待目标应用完成前台启动",
+                "AI REPLY 页面运行时启动；等待目标应用正式就绪"
+            ) || Regex("""目标应用已进入前台；启动保护静默观察中；剩余=\d+MS；禁止自主手势""").matches(reason)
+            "UNKNOWN" -> previous in setOf("READY", "STARTING") &&
+                reason in setOf("检测到窗口或ACTIVITY变化；必须重新确认目标应用和业务页面就绪",
+                    "AI REPLY 已停止：运行请求已变化")
+            "READY" -> Regex("""目标应用前台静默\d+MS已完成，ACTIVITY、窗口及业务页面条件均已确认""").matches(reason)
+            else -> false
+        }
+    }
+
     fun inferLevel(message: String): RunLogLevel {
-        val value = message.uppercase(Locale.ROOT)
+        if (isRoutineLegacyObservation(message)) return RunLogLevel.INFO
+        val body = legacyObservationBody(message)
+        if (isBenignPrivateRowRecoveryTransition(body)) return RunLogLevel.INFO
+        val value = body.uppercase(Locale.ROOT)
         val observationValue = if (value.contains("AI 联系人身份采集[OBSERVE_WAITING]")) {
             value.replace("不返回失败原因", "")
         } else value
@@ -251,13 +357,6 @@ object RunLogBudgetPolicy {
             return RunLogLevel.INFO
         }
         if (isNonFatalQualityWarningMessage(severityValue)) return RunLogLevel.WARN
-        // A routine STARTING observation is not a failed action. Only the exact
-        // established transition and normal wait reasons are informational; any
-        // extra failure or timeout evidence stays on the general severity path.
-        val normalReadinessWait = Regex(
-            "^目标应用就绪状态\\[TRANSITION\\]：[A-Z]+->STARTING；MODE=[A-Z_]+；PACKAGE=[^；]+；ACTIVITY=[^；]+；WINDOWID=-?\\d+；PAGEGENERATION=-?\\d+；REASON=(?:当前 ACTIVITY 身份尚未确认|当前活动窗口身份尚未确认|尚未取得当前活动窗口；等待目标应用完成前台启动|目标应用已进入前台；启动保护静默观察中；剩余=\\d+MS；禁止自主手势)$"
-        ).matches(severityValue)
-        if (normalReadinessWait) return RunLogLevel.INFO
         return when {
             listOf("FATAL", "致命", "CRASH", "崩溃").any(severityValue::contains) -> RunLogLevel.FATAL
             listOf("ERROR", "异常", "失败", "WRITE_FAILURE", "写入失败").any(severityValue::contains) -> RunLogLevel.ERROR

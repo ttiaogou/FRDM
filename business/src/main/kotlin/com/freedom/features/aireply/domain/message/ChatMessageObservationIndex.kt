@@ -56,10 +56,12 @@ class ChatMessageObservationIndex {
     @Synchronized
     fun observe(sessionKey: String?, batch: ChatMessageBatch): ChatMessageObservationSummary? {
         val normalizedKey = sessionKey?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        if (batch.windowSessionKey.isNullOrBlank() || batch.messages.isEmpty()) return summary()
+        if (batch.windowSessionKey.isNullOrBlank()) return summary()
+        val confirmedMessages = batch.messages.filter(batch::hasConfirmedChatRow)
+        if (confirmedMessages.isEmpty()) return summary()
 
         val sessionRecords = recordsBySession.getOrPut(normalizedKey) { LinkedHashMap() }
-        batch.messages.forEach { message ->
+        confirmedMessages.forEach { message ->
             val fingerprint = message.stableLogicalMessageId.trim()
             if (fingerprint.isEmpty()) return@forEach
 

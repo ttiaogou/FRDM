@@ -217,6 +217,29 @@ class VisibleDraftFlowTest {
             privateMessage.decisionRequests.single().outputContract)
     }
 
+    @Test fun l08bVisualTailUsesSameReplyKeyAndDoesNotDuplicateDraftForEitherTask() {
+        for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+            val f = Fixture()
+            val incoming = f.batch.messages.single().copy(observationRowIndex = 0)
+            val graphic = incoming.copy(id = "graphic", type = ChatMessageType.UNKNOWN,
+                content = null, contentQuality = MessageContentQuality.AMBIGUOUS,
+                observationRowIndex = 1, bounds = ScreenRect(0, 40, 100, 70))
+            val original = f.batch.copy(messages = listOf(incoming), completeTailRowBounds = incoming.bounds)
+            val batch = original.copy(messages = listOf(incoming, graphic), scannedRowCount = 2,
+                candidateRowCount = 2, completeTailRowBounds = graphic.bounds)
+            assertEquals(f.coordinator.privateVisibleReplyRequestKey(original, f.snapshot),
+                f.coordinator.privateVisibleReplyRequestKey(batch, f.snapshot))
+            assertTrue(f.coordinator.generateVisibleDraft(batch, f.snapshot, taskId = taskId))
+            assertEquals(listOf("你好"), f.requests.single().conversation.map { it.content })
+            assertFalse(f.coordinator.generateVisibleDraft(original, f.snapshot, taskId = taskId))
+            f.drain()
+            assertEquals(1, f.calls)
+            assertFalse(f.coordinator.generateVisibleDraft(batch, f.snapshot, taskId = taskId))
+            assertTrue(f.logs.any { it.startsWith("AI_CONTEXT_ADMISSION ") &&
+                it.contains("type=UNKNOWN;") && it.contains("accepted=false;reason=UNSUPPORTED_MESSAGE_TYPE") })
+        }
+    }
+
     @Test fun contextDiagnosticsExplainRejectedRowsWithoutChangingModelInput() {
         val f = Fixture()
         val latest = f.batch.messages.single().copy(observationRowIndex = 2,
@@ -419,13 +442,40 @@ class VisibleDraftFlowTest {
             taskId = AiDecisionTaskIds.PRIVATE_MESSAGES, generation = 11,
             eventType = "MESSAGE_SEND_UNCERTAIN", reasonCode = secret,
             sendAttemptId = secret, sendConfirmationId = secret, sendStatus = "UNKNOWN"
-        )
+        ).message
         assertFalse(log.contains(secret))
         assertFalse(log.contains("sk-example-secret"))
         assertFalse(log.contains("\n"))
         assertEquals("UNKNOWN", traceField(log, "requestId"))
         assertEquals("UNKNOWN", traceField(log, "reasonCode"))
         assertTrue(log.length < 1024)
+    }
+
+    @Test fun l11bTraceUsesBusinessOutcomeInsteadOfUnknownOptionalFields() {
+        fun event(type: String, outcome: String? = null, final: String? = null, send: String? = null) =
+            AiReplyTraceContract.format(
+                component = if (type.startsWith("MODEL_")) "MODEL" else "SEND",
+                requestId = "request-1", taskId = AiDecisionTaskIds.PRIVATE_MESSAGES,
+                generation = 11, eventType = type, outcomeCategory = outcome,
+                finalState = final, sendStatus = send
+            )
+        for (item in listOf(
+            event("MODEL_ATTEMPT_FINISHED", "VALID_DECISION"),
+            event("MODEL_REQUEST_FINISHED", final = "SUCCEEDED"),
+            event("MESSAGE_SEND_CONFIRMED", send = "CONFIRMED"),
+            event("MESSAGE_SEND_COMPLETED", send = "CONFIRMED")
+        )) {
+            assertEquals(com.freedom.core.logging.RunLogLevel.INFO, item.level)
+            assertTrue(item.message.contains("UNKNOWN"))
+            assertEquals("request-1", item.traceId)
+            assertEquals(11L, item.requestGeneration)
+        }
+        assertEquals(com.freedom.core.logging.RunLogLevel.WARN,
+            event("MODEL_ATTEMPT_FINISHED", "EMPTY_MODEL_OUTPUT").level)
+        assertEquals(com.freedom.core.logging.RunLogLevel.ERROR,
+            event("MODEL_REQUEST_FINISHED", final = "FAILED").level)
+        assertEquals(com.freedom.core.logging.RunLogLevel.WARN,
+            event("MESSAGE_SEND_UNCERTAIN", send = "UNKNOWN").level)
     }
 
     @Test fun registeredTasksOnlyReleaseSendGateAfterConfirmedBubbleWithoutDuplicateReceipt() {

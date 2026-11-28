@@ -2,7 +2,11 @@ package com.freedom.adapters.social.momo
 
 /** Pure state reconciliation for the existing private interception child. */
 internal object MomoInterceptionRecoveryPolicy {
-    enum class Page { ORIGINAL_CHAT, SETTINGS_OFF, SETTINGS_ON, POPUP_OFF, POPUP_ON, UNKNOWN }
+    enum class Page {
+        ORIGINAL_CHAT, SETTINGS_OFF, SETTINGS_ON, POPUP_OFF, POPUP_ON,
+        SETTINGS_IDENTITY_UNCONFIRMED, SETTINGS_STATE_UNKNOWN,
+        POPUP_SOURCE_UNCONFIRMED, POPUP_STATE_UNKNOWN, UNKNOWN
+    }
     enum class Action { OPEN_SETTINGS, OPEN_CONTROL, ENABLE, DISMISS, BACK, COMPLETE, WAIT }
     data class Decision(val action: Action, val verifiedOn: Boolean)
 
@@ -19,6 +23,11 @@ internal object MomoInterceptionRecoveryPolicy {
         Page.SETTINGS_ON -> Decision(Action.BACK, true)
         Page.POPUP_OFF -> Decision(Action.ENABLE, false)
         Page.POPUP_ON -> Decision(Action.DISMISS, true)
+        // A confirmed row can open the popup even without a status label. After a
+        // positive switch read, a missing status label does not invalidate that proof.
+        Page.SETTINGS_STATE_UNKNOWN -> Decision(if (verifiedOn) Action.BACK else Action.OPEN_CONTROL, verifiedOn)
+        Page.SETTINGS_IDENTITY_UNCONFIRMED,
+        Page.POPUP_SOURCE_UNCONFIRMED, Page.POPUP_STATE_UNKNOWN,
         Page.UNKNOWN -> Decision(Action.WAIT, verifiedOn)
     }
 }

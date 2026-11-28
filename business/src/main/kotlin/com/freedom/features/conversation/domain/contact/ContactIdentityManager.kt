@@ -1,6 +1,7 @@
 package com.freedom.features.conversation.domain.contact
 
 import com.freedom.features.conversation.ports.ConversationRepository
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -12,8 +13,9 @@ import java.util.UUID
  *
  * A display name is not a person identifier. Momo's ordinary inbox currently exposes no stable
  * platform user ID, so name-only rows receive snapshot-scoped temporary IDs and are never
- * persisted as contacts. Durable IDs are created/reused only for an explicitly verified platform
- * user ID (for example, one read from the profile page).
+ * persisted as contacts. Durable IDs are created only for an explicitly verified platform ID.
+ * The private inbox alone may reuse an existing verified profile by a unique exact nickname;
+ * the ordinary resolver and profile-capture paths retain their original behavior.
  */
 class ContactIdentityManager(
     private val repository: ConversationRepository,
@@ -101,6 +103,47 @@ class ContactIdentityManager(
         }
         repository.upsertContacts(profilesToPersist.values.toList())
         return resolved
+    }
+
+    /**
+     * Private inbox business policy: the greeting workflow already collected the platform ID.
+     * Reuse the existing record only for an exact, unique nickname in the current rows and
+     * repository. Do not create a profile, cache a raw ID, or claim a fresh profile read.
+     * Existing row/transaction conflict evidence takes precedence over reuse.
+     */
+    @Synchronized
+    fun resolvePrivateInboxSnapshot(
+        snapshotId: String,
+        observations: List<ContactIdentityObservation>,
+        observedAtMillis: Long,
+        nicknameReuseBlockedIndices: Set<Int> = emptySet()
+    ): List<ContactRowIdentity> {
+        val resolved = resolveSnapshot(snapshotId, observations, observedAtMillis)
+        val names = observations.map {
+            if (it.isPrivateChat) ChatSessionManagementPolicy.normalizeSessionTitle(it.displayName) else ""
+        }
+        // Count all private rows, including rows which already have platform-ID evidence.
+        val counts = names.filter(String::isNotBlank).groupingBy { it }.eachCount()
+        val candidates = resolved.indices.filter { index ->
+            observations[index].platformUserId.isNullOrBlank() &&
+                resolved[index].confidence == ContactIdentityConfidence.DISPLAY_NAME_PROVISIONAL &&
+                names[index].isNotBlank() && index !in nicknameReuseBlockedIndices
+        }
+        if (candidates.isEmpty()) return resolved
+        val profilesByName = repository.contactsSnapshot()
+            .filter { it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED && it.contactId.isNotBlank() }
+            .groupBy { ChatSessionManagementPolicy.normalizeSessionTitle(it.displayName) }
+        val candidateIndices = candidates.toSet()
+        return resolved.mapIndexed { index, row ->
+            if (index !in candidateIndices) return@mapIndexed row
+            val name = names[index]
+            val matches = profilesByName[name].orEmpty()
+            if (counts[name] != 1 || matches.size > 1)
+                return@mapIndexed row.copy(confidence = ContactIdentityConfidence.AMBIGUOUS_DUPLICATE_NAME)
+            val profile = matches.singleOrNull() ?: return@mapIndexed row
+            row.copy(contactId = profile.contactId, confidence = profile.confidence,
+                reusedFromNickname = true)
+        }
     }
 
     private companion object {

@@ -1,11 +1,36 @@
 package com.freedom.features.aireply
 
+import com.freedom.core.runtime.TaskLease
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPagePort
 import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
 import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
 import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+
+/**
+ * Source-anchored greeting chat binding. This is evidence, not a UI-operation lease:
+ * every OCR callback must still revalidate its live window and the exact task lease.
+ * Contact IDs and titles remain ephemeral and must never be written to diagnostics.
+ */
+internal data class GreetingChatBinding(
+    val rowKeyHash: String,
+    val contactId: String,
+    val normalizedDisplayName: String,
+    val chatTitleKey: String,
+    val windowSessionKey: String,
+    val runGeneration: Long,
+    val visitToken: String,
+    val taskLease: TaskLease?
+)
+
+/** A complete greeting send is not a completed row until its final chat sample and safe BACK. */
+internal data class ConfirmedGreetingSend(
+    val binding: GreetingChatBinding,
+    val confirmationId: String,
+    var finalSampleSaved: Boolean = false,
+    var sendJournalSaved: Boolean = false
+)
 
 /**
  * 收到招呼业务流程控制器。
@@ -22,6 +47,7 @@ internal class ReceivedGreetingsTaskFlowController(
     enum class DecisionKind {
         ENTRY_NOT_FOUND,
         COMPLETE,
+        RETURN_PENDING,
         WAIT_FOR_DETAIL_PAGE,
         DETAIL_READY,
         RETRY_REQUIRED,
@@ -45,12 +71,35 @@ internal class ReceivedGreetingsTaskFlowController(
     private val lifecycle = ReceivedGreetingsTaskController(ownership)
     private val executor = ReceivedGreetingsTaskExecutor(pagePort) { lifecycle.ownsTask() }
 
+    // The Runtime supplies freshly verified evidence; this owner holds only the visit and
+    // its send receipt. The existing shared invalidation boundary controls when to clear them.
+    var greetingChatBinding: GreetingChatBinding? = null
+        private set
+    var confirmedGreetingSend: ConfirmedGreetingSend? = null
+        private set
+
+    fun replaceGreetingVisit(createBinding: () -> GreetingChatBinding) {
+        confirmedGreetingSend = null
+        greetingChatBinding = createBinding()
+    }
+
+    fun retainConfirmedGreetingSend(binding: GreetingChatBinding, confirmationId: String) {
+        confirmedGreetingSend = ConfirmedGreetingSend(binding, confirmationId)
+    }
+
+    fun clearGreetingVisit() {
+        greetingChatBinding = null
+        confirmedGreetingSend = null
+    }
+
     val isActive: Boolean
         get() = lifecycle.isActive
     val awaitingNormalInboxAfterReturn: Boolean
         get() = lifecycle.awaitingNormalInboxAfterReturn
     val returnRequested: Boolean
         get() = lifecycle.returnRequested
+    val returnReason: AiReplyTaskYieldReason?
+        get() = lifecycle.returnReason
 
     fun claimOwnership(reason: String): Boolean = lifecycle.claimOwnership(reason)
 
@@ -117,11 +166,15 @@ internal class ReceivedGreetingsTaskFlowController(
 
     fun markStarted() = lifecycle.markStarted()
 
-    fun performInitialIdleStep(): Boolean = executor.performIdleStep()
+    fun performInitialIdleStep(): Boolean =
+        lifecycle.isActive && !lifecycle.awaitingNormalInboxAfterReturn && executor.performIdleStep()
 
-    fun returnForPriorityCheck(): ReceivedGreetingsBackResult =
-        if (lifecycle.inboxConfirmed) ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
-        else executor.returnForPriorityCheck()
+    fun returnForPriorityCheck(): ReceivedGreetingsBackResult = when {
+        !lifecycle.ownsTask() -> ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
+        !lifecycle.awaitingNormalInboxAfterReturn -> ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        lifecycle.inboxConfirmed -> ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
+        else -> executor.returnForPriorityCheck()
+    }
 
     fun isCompletionReturnIntermediate(): Boolean =
         lifecycle.awaitingNormalInboxAfterReturn && lifecycle.returnRequested &&
@@ -130,7 +183,8 @@ internal class ReceivedGreetingsTaskFlowController(
     fun confirmCompletionReturn(): Boolean {
         if (!lifecycle.awaitingNormalInboxAfterReturn || !lifecycle.ownsTask()) return false
         if (lifecycle.inboxConfirmed) return true
-        if (!executor.confirmCompletionReturn()) return false
+        val preserveTraversal = lifecycle.returnReason != AiReplyTaskYieldReason.TRAVERSAL_EXHAUSTED
+        if (!executor.confirmCompletionReturn(preserveTraversal)) return false
         lifecycle.markInboxConfirmed()
         return true
     }
@@ -140,16 +194,36 @@ internal class ReceivedGreetingsTaskFlowController(
 
     fun deferAfterModelFailure(): Boolean = executor.deferAfterModelFailure()
 
+    fun deferAfterUnreadableContent(): Boolean =
+        lifecycle.isActive && lifecycle.ownsTask() && executor.deferAfterUnreadableContent()
+
     fun deferReceivedGreetingAfterManualReturn(): Boolean =
         executor.deferReceivedGreetingAfterManualReturn()
 
-    fun markTraversalCompleted() = lifecycle.markTraversalCompleted()
+    fun requestExhaustedReturn() = lifecycle.requestExhaustedReturn()
+
+    /** A safe list boundary yields without declaring exhaustion. */
+    fun requestSafeHandoffReturn(
+        reason: AiReplyTaskYieldReason = AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY
+    ): Boolean {
+        if (reason == AiReplyTaskYieldReason.TRAVERSAL_EXHAUSTED ||
+            !lifecycle.ownsTask() || !lifecycle.isActive
+        ) return false
+        if (lifecycle.awaitingNormalInboxAfterReturn) {
+            return lifecycle.returnReason == reason
+        }
+        if (executor.traversalStatus() !in setOf(
+                ReceivedGreetingsTraversalStatus.SCANNING, ReceivedGreetingsTraversalStatus.COMPLETE
+            )
+        ) return false
+        return lifecycle.requestReturn(reason)
+    }
 
     fun markReturnRequested() = lifecycle.markReturnRequested()
 
-    fun markTraversalReturnedToInbox() = lifecycle.markTraversalReturnedToInbox()
+    fun finishVerifiedHandoff() = lifecycle.finishVerifiedHandoff()
 
-    fun pauseForBusinessSwitch() = lifecycle.pauseForBusinessSwitch()
+    fun suspendForRecovery() = lifecycle.suspendForRecovery()
 
     /**
      * Converts a fresh classified page snapshot into one stable task decision. A classified
@@ -158,7 +232,12 @@ internal class ReceivedGreetingsTaskFlowController(
      */
     fun evaluatePageSnapshot(pageKind: ChatPageKind): Decision {
         if (lifecycle.awaitingNormalInboxAfterReturn) {
-            return Decision(DecisionKind.COMPLETE, ReceivedGreetingsTraversalStatus.COMPLETE, DecisionOrigin.PAGE_PROGRESS)
+            return Decision(DecisionKind.RETURN_PENDING, executor.traversalStatus(), DecisionOrigin.PAGE_PROGRESS)
+        }
+        // A retained lease during recovery is not permission to advance a suspended
+        // or not-yet-admitted task. Old callbacks must not restart list navigation.
+        if (!lifecycle.isActive || !lifecycle.ownsTask()) {
+            return Decision(DecisionKind.RETRY_REQUIRED, executor.traversalStatus(), DecisionOrigin.PAGE_PROGRESS)
         }
         val progress = executor.evaluatePageProgress(pageKind)
         return when (progress.decision) {
@@ -171,7 +250,7 @@ internal class ReceivedGreetingsTaskFlowController(
             ReceivedGreetingsTaskExecutor.PageDecision.DETAIL_READY ->
                 Decision(DecisionKind.DETAIL_READY, progress.status, DecisionOrigin.PAGE_PROGRESS)
             ReceivedGreetingsTaskExecutor.PageDecision.ADVANCE_REQUIRED ->
-                evaluateAdapterStep(classifiedPage = true)
+                evaluateClassifiedAdapterStep()
         }
     }
 
@@ -179,12 +258,10 @@ internal class ReceivedGreetingsTaskFlowController(
     fun evaluateUnclassifiedPageSnapshot(): Decision =
         Decision(DecisionKind.RETRY_REQUIRED, executor.traversalStatus(), DecisionOrigin.PAGE_PROGRESS)
 
-    private fun evaluateAdapterStep(classifiedPage: Boolean): Decision {
+    private fun evaluateClassifiedAdapterStep(): Decision {
         val observation = executor.performIdleStepAndInspect()
         if (!observation.accepted) {
-            if (classifiedPage &&
-                observation.status == ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
-            ) {
+            if (observation.status == ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND) {
                 return Decision(DecisionKind.ENTRY_NOT_FOUND, observation.status, DecisionOrigin.ADAPTER_STEP)
             }
             return Decision(DecisionKind.RETRY_REQUIRED, observation.status, DecisionOrigin.ADAPTER_STEP)
@@ -192,14 +269,11 @@ internal class ReceivedGreetingsTaskFlowController(
 
         val kind = when (observation.decision) {
             ReceivedGreetingsTaskExecutor.StepDecision.RETRY_REQUIRED -> DecisionKind.RETRY_REQUIRED
-            ReceivedGreetingsTaskExecutor.StepDecision.ENTRY_NOT_FOUND_RECHECK ->
-                if (classifiedPage) DecisionKind.ENTRY_NOT_FOUND_RECHECK else DecisionKind.RETRY_REQUIRED
+            ReceivedGreetingsTaskExecutor.StepDecision.ENTRY_NOT_FOUND_RECHECK -> DecisionKind.ENTRY_NOT_FOUND_RECHECK
             ReceivedGreetingsTaskExecutor.StepDecision.COMPLETE -> DecisionKind.COMPLETE
             ReceivedGreetingsTaskExecutor.StepDecision.LIST_CONTINUES -> DecisionKind.LIST_CONTINUES
-            ReceivedGreetingsTaskExecutor.StepDecision.PROFILE_CARD_PENDING ->
-                if (classifiedPage) DecisionKind.PROFILE_CARD_PENDING else DecisionKind.RETRY_REQUIRED
-            ReceivedGreetingsTaskExecutor.StepDecision.PAGE_TRANSITION_PENDING ->
-                if (classifiedPage) DecisionKind.PAGE_TRANSITION_PENDING else DecisionKind.RETRY_REQUIRED
+            ReceivedGreetingsTaskExecutor.StepDecision.PROFILE_CARD_PENDING -> DecisionKind.PROFILE_CARD_PENDING
+            ReceivedGreetingsTaskExecutor.StepDecision.PAGE_TRANSITION_PENDING -> DecisionKind.PAGE_TRANSITION_PENDING
         }
         return Decision(kind, observation.status, DecisionOrigin.ADAPTER_STEP)
     }

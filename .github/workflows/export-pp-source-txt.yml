@@ -1,0 +1,183 @@
+name: PP Complete Source TXT Export
+
+on:
+  push:
+    branches:
+      - PP
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Bundle original source code into four TXT files
+    if: github.ref == 'refs/heads/PP'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PP
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Merge categorized production source files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          import subprocess
+          from collections import Counter
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+
+          origin = git('remote', 'get-url', 'origin').removesuffix('.git').rstrip('/')
+          if origin not in ('https://github.com/ttiaogou/FRDM', 'git@github.com:ttiaogou/FRDM'):
+              raise RuntimeError('Unexpected repository: ' + origin)
+          if os.environ.get('GITHUB_REF_NAME') != 'PP':
+              raise RuntimeError('Refusing to export a non-PP branch')
+          head = git('rev-parse', 'HEAD')
+          if head != os.environ.get('GITHUB_SHA'):
+              raise RuntimeError('Checkout is not the expected PP HEAD')
+          if git('status', '--porcelain'):
+              raise RuntimeError('Refusing dirty checkout')
+
+          outputs = {
+              'data': '01_数据采集.txt',
+              'system': '02_系统运行.txt',
+              'errors': '03_异常与报错处理.txt',
+              'logs': '04_日志系统.txt',
+          }
+          error_terms = re.compile(r'(recovery|recover|retry|failure|exception|incident|unknown|timeout|crash|error|verificationgate)', re.I)
+          logs_terms = re.compile(r'(log|logging|diagnostic|telemetry)', re.I)
+          data_terms = re.compile(r'(capture|snapshot|ocr|sample|archive|export|evidence|inspector|node(?:tree|dump|selector|layout|hierarchy|query|locator|inspection)|image(?:store|decoder)|message(?:read|observation)|monitorpreview)', re.I)
+          system_terms = re.compile(r'(accessibilityevent|system|service|pipeline|coordinator|lifecycle|runtime|statemachine|readiness|foreground|windowcontext|displaycontext|taskexecution|taskcoordinator|pageobservation|uiwrite|uioperation)', re.I)
+
+          error_names = {'RunDiagnosticAnalyzer', 'RunDiagnosticHistoryAnalyzer', 'RunIncidentEvidencePolicy', 'KeepAliveStartGate'}
+          logs_names = {'RunDiagnosticsManager', 'RunDiagnosticEventJsonCodec', 'RunDiagnosticReportFormatter',
+                        'MonitorStore', 'MonitorStoreRepository', 'AndroidMonitorLogPresenter',
+                        'FloatingRunLogWindow', 'LogRecordsDialog', 'RunDiagnosticsPort',
+                        'AiModelCallDiagnostics', 'AiReplyPageDiagnostics', 'OcrPluginDiagnosticChannel',
+                        'OcrPluginDiagnosticRelay', 'OcrPluginDiagnosticWire', 'OcrPerformanceDiagnostics',
+                        'MomoChatNodeDiagnosticPolicy', 'MomoReceivedGreetingsAdmissionDiagnostic'}
+          data_names = {'SessionSampleArchiveManager', 'SessionSampleArchivePort', 'NodeTreeCaptureBudgetPolicy',
+                        'AccessibilityTreePreviewUseCase', 'GlobalNodeLayoutVisualizationUseCase',
+                        'AndroidNodeSnapshotReader', 'AndroidScreenshotCaptureCoordinator',
+                        'AndroidUsageActivityEvidenceReader', 'NodeLayoutSnapshotExporter',
+                        'NodeHierarchyOverlay', 'NodeBoundsHighlightOverlay', 'MomoChatNodeTreeDiagnosticInspector',
+                        'MomoChatMessageTextEvidencePolicy', 'MomoChatMessageOcrProcessor',
+                        'ChatMessageReadCoordinator', 'ChatMessageReadEvidence',
+                        'MomoSayHiAccessibilityInspector', 'MomoSayHiNavigationEvidenceInspector',
+                        'ChatPageSnapshot', 'AndroidMonitorPreviewScheduler', 'MonitorSnapshotRepository',
+                        'MonitorDataPorts', 'OcrReviewRepository', 'OcrReviewStore',
+                        'MomoSayHiListSnapshotCoordinator'}
+          system_names = {'FreedomApplication', 'FreedomAccessibilityService',
+                          'AndroidAccessibilityGateway', 'AndroidAccessibilityEventForwarder',
+                          'AndroidAccessibilityEventNormalizer', 'AndroidAccessibilityEventPipeline',
+                          'AndroidAccountBrowseWorkflow', 'AndroidAccessibilitySubscriptionPolicy',
+                          'AndroidDisplayContextTracker', 'AndroidWindowContextTracker',
+                          'AndroidServiceReceiverRegistry', 'MonitorOverlay',
+                          'MonitorOverlayMenuViewFactory', 'AndroidOverlayPort', 'FloatingWindowHostService',
+                          'RunSessionCoordinator', 'RunSessionCommandUseCase', 'AiReplyObservationRuntime',
+                          'AccountBrowseRuntime', 'MomoPageObservationCoordinator',
+                          'AiReplyStartupReadinessCoordinator', 'AiReplyPageObservationSemantics',
+                          'AiReplyPageReadCoordinator', 'AiReplyPageStability',
+                          'AiReplySessionTraversalCoordinator', 'AccountBrowseTask',
+                          'AccountBrowseStateMachine', 'MonitorControlRepository',
+                          'AccessibilityEventPipelinePort', 'MonitorActions',
+                          'ObservationOverlayVisibilityState', 'ObservationVisibilityLeaseRegistry'}
+
+          def classify(path):
+              p, name = path.as_posix(), path.stem
+              if '/features/recovery/' in p or error_terms.search(name) or name in error_names:
+                  return 'errors'
+              if (('/core/logging/' in p and name != 'NodeTreeCaptureBudgetPolicy')
+                      or name in logs_names or logs_terms.search(name)):
+                  return 'logs'
+              if (p.startswith(('ocr-plugin/', 'ocr-plugin-api/')) or '/ocr/' in p
+                      or '/data/samples/' in p
+                      or '/core/accessibility/inspector/' in p
+                      or '/core/accessibility/query/' in p
+                      or '/core/accessibility/diagnostics/' in p
+                      or '/features/aireply/domain/message/' in p
+                      or '/features/conversation/domain/message/' in p
+                      or name in data_names or data_terms.search(name)):
+                  return 'data'
+              if ('/core/runtime/' in p or '/core/accessibility/api/' in p
+                      or '/core/accessibility/event' in p
+                      or '/application/runtime/' in p or '/stability/' in p
+                      or '/adapters/runtime/' in p or name in system_names
+                      or system_terms.search(name)):
+                  return 'system'
+              return None
+
+          entries = subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0')
+          files = []
+          for item in entries:
+              if not item:
+                  continue
+              path = Path(os.fsdecode(item))
+              if (path.suffix not in ('.kt', '.java')
+                  or len(path.parts) < 5
+                  or path.parts[0] not in ('app', 'business', 'core', 'gesture', 'ocr-plugin', 'ocr-plugin-api')
+                  or 'src' not in path.parts or 'main' not in path.parts
+                  or 'test' in path.parts or 'androidTest' in path.parts):
+                  continue
+              section = classify(path)
+              if section:
+                  if not path.is_file() or path.is_symlink():
+                      raise RuntimeError('Tracked source unavailable: ' + str(path))
+                  files.append((section, path))
+          files.sort(key=lambda pair: (list(outputs).index(pair[0]), pair[1].as_posix()))
+          counts = Counter(section for section, _ in files)
+          if len(files) < 40 or any(counts[section] < 5 for section in outputs):
+              raise RuntimeError('Insufficient source code: ' + str(counts))
+
+          destination = Path('pp-export')
+          destination.mkdir()
+          for section, filename in outputs.items():
+              selected = [path for group, path in files if group == section]
+              text = [
+                  'FRDM PP — ' + filename + '\n',
+                  'Source commit SHA: ' + head + '\n',
+                  'Complete original source files: ' + str(len(selected)) + '\n',
+                  'Source directory hierarchy removed; one complete code body per section.\n\n',
+              ]
+              for index, path in enumerate(selected, 1):
+                  raw = path.read_bytes()
+                  source = raw.decode('utf-8')
+                  if not source.strip():
+                      raise RuntimeError('Empty code: ' + path.name)
+                  text.extend([
+                      '\n' + '=' * 88 + '\n',
+                      'SOURCE ' + str(index) + '/' + str(len(selected)) + ': ' + path.name + '\n',
+                      'Original SHA256: ' + hashlib.sha256(raw).hexdigest() + '\n',
+                      '=' * 88 + '\n',
+                      source,
+                      '' if source.endswith('\n') else '\n',
+                      '\n' + '=' * 88 + ' END SOURCE ' + '=' * 10 + '\n',
+                  ])
+              output = destination / filename
+              output.write_text(''.join(text), encoding='utf-8')
+              if output.stat().st_size <= 1024:
+                  raise RuntimeError('Too-small export: ' + filename)
+              print('EXPORT', filename, 'source_files=', len(selected), 'bytes=', output.stat().st_size,
+                    'sha256=', hashlib.sha256(output.read_bytes()).hexdigest())
+
+          if {item.name for item in destination.iterdir()} != set(outputs.values()):
+              raise RuntimeError('Unexpected output files')
+          print('VERIFIED: repo=ttiaogou/FRDM branch=PP sha=', head, 'files=', len(files),
+                'group_counts=', dict(counts))
+          PY
+
+      - name: Upload single ZIP containing four TXT source-code files
+        uses: actions/upload-artifact@v4
+        with:
+          name: FRDM-PP-source-code-four-TXT
+          path: pp-export/*.txt
+          if-no-files-found: error
+          retention-days: 30

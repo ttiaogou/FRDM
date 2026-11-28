@@ -40,6 +40,35 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
+    fun privateFollowUpRouteProofDoesNotAuthorizeUnboundDispatch() {
+        val gateway = projectFile("app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt").readText()
+        val recovery = gateway.substringAfter("fun inspectRecoveryReadiness()").substringBefore("private fun inspectAutonomousDispatchReadiness()")
+        val dispatch = gateway.substringAfter("private fun inspectAutonomousDispatchReadiness()").substringBefore("private fun evaluateCurrentReadiness()")
+        assertTrue(recovery.contains("observeChildPage = true"))
+        assertFalse(dispatch.contains("observeChildPage = true"))
+        val adapter = projectFile("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").readText()
+        val proof = adapter.substringAfter("private fun inspectPrivateFollowUpOwnedPage(").substringBefore("override fun beginPrivateFollowUp(")
+        assertTrue(proof.contains("interceptionSettingsPage(root, child)"))
+        assertTrue(proof.contains("MomoAlbumArrivalInspector.isConfirmed"))
+        assertTrue(proof.contains("accessibilityGateway.currentGestureWindow() == live"))
+        assertTrue(proof.contains("observedOwnedChildPage = true"))
+        val dispatchReadiness = adapter.substringAfter("fun inspectGesturePageReadiness(").substringBefore("private val activeAlbumSelectorPermit")
+        assertFalse(dispatchReadiness.contains("observedOwnedChildPage"))
+    }
+
+    @Test
+    fun privateFollowUpSurvivesTemporaryWriteVetoWithoutRemovingTheVeto() {
+        val runtime = projectFile("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt").readText()
+        val ownership = runtime.substringAfter("private fun ownsPrivateFollowUp(").substringBefore("fun isPrivateFollowUpWriteBlocked()")
+        assertTrue(ownership.contains("taskCoordinator?.isCurrent(it)"))
+        assertFalse(ownership.contains("canPerformPrivateMessagesUiAction()"))
+        val begin = runtime.substringAfter("private fun startPrivateFollowUp(").substringBefore("private fun privateFollowUpReturnedSnapshot(")
+        assertTrue(begin.contains("!ownsPrivateFollowUp(child) || !canPerformPrivateMessagesUiAction()"))
+        val root = projectFile("app/src/main/java/com/freedom/app/AppCompositionRoot.kt").readText()
+        assertTrue(root.contains("aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()"))
+    }
+
+    @Test
     fun avatarScreenshotDiagnosticsCannotWriteIdentityBlockCache() {
         val imageStore = projectFile("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleImageStore.kt").readText()
         assertTrue("Avatar difference evidence must remain observable", imageStore.contains("visualConflictCandidate"))
@@ -358,6 +387,29 @@ class ArchitectureBoundaryTest {
         assertTrue(evidence > profile.indexOf("if (isReceivedGreetingsListConfirmed())"))
         assertTrue(evidence < profile.indexOf("return dispatchSayHiProfileIdentityScroll(tree)"))
         assertTrue(composition.contains("root.taskLaunchParametersRepository.read().conversationFilterSettings()"))
+    }
+
+    @Test
+    fun greetingFilterDoesNotEnterPrivateMessagesOrSharedDraftRuntime() {
+        val adapter = projectFile("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").readText()
+        val processing = adapter.substringAfter("private fun processReceivedGreetingRows(")
+            .substringBefore("private fun readSayHiFilterSettings(")
+        val listFilter = adapter.substringAfter("private fun passesSayHiListFilter(")
+            .substringBefore("private fun logSayHiFilterDecision(")
+        assertEquals(2, Regex("ConversationFilterPolicy\\.evaluate\\(").findAll(adapter).count())
+        assertTrue(processing.contains("ConversationFilterPolicy.evaluate(settings, evidence)"))
+        assertTrue(listFilter.contains("ConversationFilterPolicy.evaluate(settings, evidence)"))
+        assertTrue(listFilter.contains("isFilterSkipped(rowKey, evidence)"))
+        val runtimePaths = listOf(
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt"
+        )
+        for (path in runtimePaths) {
+            val source = projectFile(path).readText()
+            assertFalse("Greeting filter must not enter $path", source.contains("ConversationFilterPolicy"))
+            assertFalse("Greeting filter state must not enter $path", source.contains("MomoSayHiTraversalState"))
+        }
     }
 
     private val forbiddenTouchAction = Regex(
@@ -831,7 +883,18 @@ class ArchitectureBoundaryTest {
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
         assertTrue("CI must build the OCR plugin debug APK", ocrJob.contains(":ocr-plugin:assembleDebug"))
         assertTrue("Freedom APK must be uploaded", freedomJob.contains("Freedom-debug-apk"))
-        assertTrue("OCR APK must be uploaded", ocrJob.contains("Freedom-OCR-plugin-debug-apk"))
+        assertTrue("OCR APK must be uploaded", freedomJob.contains("Freedom-OCR-plugin-debug-apk"))
+        assertTrue("CI must independently test the OCR plugin", ocrJob.contains(":ocr-plugin:testDebugUnitTest"))
+        assertTrue("CI must build the matching OCR delivery APK on the Freedom runner",
+            freedomJob.contains(":ocr-plugin:assembleDebug"))
+        val signatureGate = freedomJob.indexOf("      - name: Verify all delivery APK signatures before upload".trimStart())
+        assertTrue("CI must verify delivery signatures", signatureGate >= 0)
+        for (upload in listOf("Upload Freedom debug APK", "Upload shrink-only Freedom debug APK", "Upload OCR plugin debug APK")) {
+            assertTrue("$upload must follow the signing gate",
+                freedomJob.indexOf("- name: $upload") > signatureGate)
+        }
+        assertFalse("Independent OCR runner must not upload an unpaired delivery APK",
+            ocrJob.contains("Freedom-OCR-plugin-debug-apk"))
 
         val codeqlJob = jobBody("codeql")
         assertTrue(

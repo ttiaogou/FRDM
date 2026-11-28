@@ -1,14 +1,33 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.domain.contact.ContactFollowUpCheckpoint
+import com.freedom.features.aireply.ports.ChatDraftInputTarget
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.runtime.ScheduledTask
+import com.freedom.core.runtime.TaskLease
+import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy.COLLECTION_POSITION_PREFIX
 import com.freedom.features.aireply.ports.ChatUnreadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
+
+// Ephemeral binding for the existing adapter execution; the ledger remains the durable owner.
+internal class PrivateFollowUp(
+    val contactKey: String,
+    val sendConfirmationId: String?,
+    val target: ChatDraftInputTarget,
+    @Volatile var checkpoint: ContactFollowUpCheckpoint
+) {
+    var observationCount = 0L
+    var unconfirmedReported = false
+}
 
 /**
  * Owns the private-message list traversal state and pure list decisions.
@@ -27,7 +46,6 @@ internal enum class SessionListTraversalPhase {
 /** 高层私聊会话流程状态。执行器持有状态，运行时仅负责调度外部副作用。 */
 internal enum class SessionManagerState {
     STOPPED,
-    POSITIONING_SESSION_LIST_AT_TOP,
     POSITIONING_SESSION_LIST_AT_BOTTOM,
     SCANNING_SESSION_LIST_BOTTOM_TO_TOP,
     WAITING_FOR_SESSION_LIST,
@@ -47,7 +65,6 @@ internal data class PrivateMessagesUnreadEvidence(
 )
 
 internal enum class PrivateMessagesUnreadAdmissionDecision {
-    WAIT_FOR_TOP_CONFIRMATION,
     UNKNOWN_BLOCKED,
     NO_UNREAD,
     CONTINUE_BOTTOM_POSITIONING,
@@ -123,7 +140,6 @@ internal fun assessPrivateListRecoveryFault(
 }
 
 private const val UNREAD_BOUNDARY_STABILITY_CONFIRMATIONS = 2
-private const val COLLECTION_POSITION_PREFIX = "collection-position:"
 
 /** A complete, read-only decision packet for one fresh inbox snapshot. */
 internal data class PrivateMessagesListSnapshotEvaluation(
@@ -145,6 +161,51 @@ internal data class PrivateMessagesListSnapshotEvaluation(
     val structuralFingerprint: String
 )
 
+/** Captures the self-initiated list-to-detail navigation awaiting page verification. */
+internal data class ExpectedPrivateSessionDetailNavigation(
+    val sessionKey: String,
+    val sessionName: String?,
+    val sourceWindowKey: String,
+    val startedAtUptimeMs: Long
+)
+
+/** Intent only: the timer never authorizes a gesture or stores a row locator. */
+internal data class IncompleteUnreadRelocationWait(
+    val runGeneration: Long,
+    val actionGeneration: Long,
+    val windowIdentity: String,
+    val visibleKeys: List<String>,
+    var due: Boolean = false
+)
+
+internal data class CurrentSessionBinding(
+    val sourceWindowKey: String,
+    val sourceRowPath: String?,
+    val sourceRowBounds: ScreenRect?,
+    val sourceAvatarBounds: ScreenRect?,
+    val chatWindowKey: String,
+    val chatSurfaceKey: String,
+    val observedDetailTarget: ObservedPrivateChatIdentityTarget? = null,
+    val observedVerifiedIdentity: ContactRowIdentity? = null,
+    val observedTaskLease: TaskLease? = null,
+    val observedBusinessAdmitted: Boolean = false
+) {
+    fun matches(snapshot: ChatPageSnapshot, currentChatWindowKey: String?): Boolean =
+        currentChatWindowKey == chatWindowKey &&
+            com.freedom.features.aireply.chatSurfaceKey(snapshot) == chatSurfaceKey
+
+    /**
+     * Profile navigation may recreate the chat window and rebuild both child paths.
+     * Once a platform ID is verified, use the restored chat surface plus the caller's
+     * auxiliary header check; do not require the old window generation or node paths.
+     */
+    fun matchesRestoredChatSurface(snapshot: ChatPageSnapshot): Boolean =
+        snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+            snapshot.packageName.isNotBlank() &&
+            snapshot.inputFieldTarget != null
+
+}
+
 internal class PrivateMessagesTraversalTaskExecutor {
     var checkpointRunGeneration: Long = 0L
     var checkpointLastSuccessfulTaskId: String? = null
@@ -162,7 +223,6 @@ internal class PrivateMessagesTraversalTaskExecutor {
         phase = phase.name,
         atTop = atTop,
         initialInboxPositionCheckCompleted = initialInboxPositionCheckCompleted,
-        initialInboxTopPositioningCompleted = initialInboxTopPositioningCompleted,
         initialUnreadGateSwipeCompleted = initialUnreadGateSwipeCompleted,
         lockedUnreadSetFinalized = lockedUnreadSetFinalized,
         normalInboxHadUnread = normalInboxHadUnread,
@@ -175,7 +235,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         traversalDirection = checkpointTraversalDirection,
         unresolvedUnknownUnreadKeys = unresolvedUnknownUnreadKeys.toSet(),
         unknownUnreadViewportKeys = unknownUnreadViewportKeys.toList(),
-        fullListPollingRoundRequired = fullListPollingRoundRequired,
+        fullListPollingRoundRequired = incompleteUnreadRelocationActive,
         unresolvedIncompleteUnreadKeys = unresolvedIncompleteUnreadKeys.toSet(),
         scanContinuityRecoveryPending = scanContinuityRecoveryPending,
         unfinishedSessions = unfinishedSessions.values.toList()
@@ -211,7 +271,6 @@ internal class PrivateMessagesTraversalTaskExecutor {
             .getOrDefault(SessionListTraversalPhase.POSITIONING_AT_BOTTOM)
         atTop = checkpoint.atTop
         initialInboxPositionCheckCompleted = checkpoint.initialInboxPositionCheckCompleted
-        initialInboxTopPositioningCompleted = checkpoint.initialInboxTopPositioningCompleted
         initialUnreadGateSwipeCompleted = checkpoint.initialUnreadGateSwipeCompleted
         lockedUnreadSetFinalized = checkpoint.lockedUnreadSetFinalized
         normalInboxHadUnread = checkpoint.normalInboxHadUnread
@@ -234,7 +293,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         checkpointTraversalDirection = checkpoint.traversalDirection
         // Old ordinary polling checkpoints must not resurrect forced bottom positioning.
         // A same-round anomaly relocation always starts with finalized locked membership.
-        fullListPollingRoundRequired = checkpoint.fullListPollingRoundRequired && checkpoint.lockedUnreadSetFinalized
+        incompleteUnreadRelocationActive = checkpoint.fullListPollingRoundRequired && checkpoint.lockedUnreadSetFinalized
         unresolvedIncompleteUnreadKeys.clear()
         unresolvedIncompleteUnreadKeys += checkpoint.unresolvedIncompleteUnreadKeys
         unfinishedSessions.clear()
@@ -243,6 +302,9 @@ internal class PrivateMessagesTraversalTaskExecutor {
         recoveringUnfinishedSession = false
         scanContinuityRecoveryPending = checkpoint.scanContinuityRecoveryPending
         if (scanContinuityRecoveryPending) {
+            // Continuity repair and named relocation are distinct obligations. A legacy
+            // checkpoint containing both must not grant early candidate selection.
+            incompleteUnreadRelocationActive = false
             phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
             atTop = false
         }
@@ -340,14 +402,13 @@ internal class PrivateMessagesTraversalTaskExecutor {
         return before.filter { it in common } == after.filter { it in common }
     }
 
-    /** Same round, but the scan must start from a newly verified physical bottom. */
+    /** Same round; require a newly verified READ boundary or physical end, not old coordinates. */
     fun beginScanContinuityRecovery() {
         scanContinuityRecoveryPending = true
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
-        fullListPollingRoundRequired = false
+        incompleteUnreadRelocationActive = false
         clearRecoveryViewportEvidence()
-        resetUnreadBoundaryObservation()
     }
 
     /** Retire transient scroll/boundary evidence, not saved business progress. */
@@ -359,6 +420,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         boundaryStabilityConfirmationCount = 0
         noProgressScrollCount = 0
         sessionListStabilityRetryCount = 0
+        resetUnreadBoundaryObservation()
     }
 
     private data class IdentityReturn(
@@ -437,17 +499,122 @@ internal class PrivateMessagesTraversalTaskExecutor {
     var currentSessionCandidate: ChatListCandidateSnapshot? = null
     var currentSessionReadCaptured: Boolean = false
     var currentSessionWindowKey: String? = null
+    // R07-F: run-local completion and child binding; durable facts remain in the ledger.
+    // Run-local receipt for the current confirmed visit only. Durable send/follow-up
+    // facts remain in their existing journals and ledger.
+    var confirmedPrivateCompletionReceipt: String? = null
+        private set
+    var currentSessionSendConfirmed = false
+        set(value) {
+            field = value
+            if (!value) confirmedPrivateCompletionReceipt = null
+        }
+
+    @Volatile var activePrivateFollowUp: PrivateFollowUp? = null
+        private set
+
+    fun beginPrivateFollowUpBinding(
+        contactKey: String, sendId: String?, target: ChatDraftInputTarget, checkpoint: ContactFollowUpCheckpoint
+    ): PrivateFollowUp {
+        val child = PrivateFollowUp(contactKey, sendId, target, checkpoint)
+        activePrivateFollowUp = child
+        return child
+    }
+
+    fun clearPrivateFollowUpBinding() {
+        activePrivateFollowUp = null
+    }
+
+    fun retainPrivateCompletionReceipt(sendConfirmationId: String) {
+        confirmedPrivateCompletionReceipt = sendConfirmationId
+    }
+
     val headerMismatchGuard = Any()
     var headerMismatchRecordedForCurrentAttempt: Boolean = false
+
+    // R07-C: visit-local evidence and retry state. Runtime still owns external scheduling,
+    // checkpoint persistence, admission, recovery transitions and UI operation authorization.
+    var expectedPrivateSessionDetailNavigation: ExpectedPrivateSessionDetailNavigation? = null
+    var incompleteUnreadRelocationWait: IncompleteUnreadRelocationWait? = null
+    /** A submitted session tap is not a completed visit until the intended detail is verified. */
+    var missedPrivateSessionTapKey: String? = null
+    var missedPrivateSessionTapCount = 0
+    /** Count only re-dispatched BACK actions, never the read-only verification samples. */
+    var confirmedPrivateReturnBackRetryCount = 0
+    /** A unified list recovery after confirmed send must finish the old return before traversal. */
+    var confirmedPrivateReturnAwaitingRecovery = false
+    /** Retains the scroll direction while the live mf_view exclusion leaves no safe rectangle. */
+    var sessionSafeViewportRetryTask: ScheduledTask? = null
+    var sessionSafeViewportRetryCount = 0
+    var sessionSafeViewportRetryGeneration = 0L
+    var currentSessionBinding: CurrentSessionBinding? = null
+    var identityCaptureSessionKey: String? = null
+    var identityCaptureStartedAtMs = 0L
+    var identityCaptureRetryCount = 0
+    var identityCaptureTerminalSessionKey: String? = null
+    var identityCaptureTimeoutTask: ScheduledTask? = null
+
+
+    fun bindVerifiedDetail(selected: ChatListCandidateSnapshot, chatWindowKey: String, snapshot: ChatPageSnapshot) {
+        currentSessionBinding = CurrentSessionBinding(
+            sourceWindowKey = listOf(
+                selected.rowTarget.window.packageName,
+                selected.rowTarget.window.windowId,
+                selected.rowTarget.window.generation
+            ).joinToString("|"),
+            sourceRowPath = selected.rowTarget.path.childIndices.joinToString("."),
+            sourceRowBounds = selected.rowBounds,
+            sourceAvatarBounds = selected.avatarBounds,
+            chatWindowKey = chatWindowKey,
+            chatSurfaceKey = chatSurfaceKey(snapshot).orEmpty()
+        )
+        // Only a verified detail binding retires a no-navigation retry sequence.
+        if (missedPrivateSessionTapKey == currentSessionKey) {
+            missedPrivateSessionTapKey = null
+            missedPrivateSessionTapCount = 0
+        }
+    }
+
+    fun rebindVerifiedDetail(original: CurrentSessionBinding, freshWindowKey: String, freshSurfaceKey: String) {
+        currentSessionBinding = original.copy(
+            chatWindowKey = freshWindowKey,
+            chatSurfaceKey = freshSurfaceKey
+        )
+        currentSessionWindowKey = freshWindowKey
+    }
+
+    /**
+     * A submitted tap is provisional. No-op navigation and page-route recovery must
+     * not persist its selected key as a completed/attempted session. Preserve the
+     * existing traversal checkpoint; only the attempted marker and tentative detail
+     * binding are rolled back, before the unified read-only recovery is saved.
+     */
+    internal fun rememberUnverifiedPrivateTap(selectedKey: String) {
+        missedPrivateSessionTapCount = if (missedPrivateSessionTapKey == selectedKey) {
+            missedPrivateSessionTapCount + 1
+        } else {
+            missedPrivateSessionTapKey = selectedKey
+            1
+        }
+    }
+
+    fun rollbackProvisionalVisit(selectedKey: String) {
+        if (attemptedSessionKeys.remove(selectedKey)) {
+            sessionActionCount =
+                (sessionActionCount - 1).coerceAtLeast(0)
+        }
+        rememberUnverifiedPrivateTap(selectedKey)
+        clearCurrentSession()
+        expectedPrivateSessionDetailNavigation = null
+        currentSessionBinding = null
+    }
 
     var phase: SessionListTraversalPhase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
     var atTop: Boolean = false
 
     var initialInboxPositionCheckCompleted: Boolean = false
-    /** True only after the startup list-top boundary has been independently confirmed. */
-    var initialInboxTopPositioningCompleted: Boolean = false
-    // Legacy checkpoint field name: true after unread admission observes the confirmed top.
-    // No gesture completion is required or implied by this flag.
+    // Legacy checkpoint field name: true after unread admission observes the current list.
+    // No initial top proof or gesture completion is required or implied by this flag.
     var initialUnreadGateSwipeCompleted: Boolean = false
 
     val attemptedSessionKeys: MutableSet<String> = LinkedHashSet()
@@ -522,7 +689,16 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 (key == entry.sourceKey || key == entry.verifiedKey || key == entry.titleKey)
         }
 
-    fun deferCurrentUnfinishedSend(): Boolean {
+    fun deferCurrentUnfinishedSend(): Boolean = parkCurrentUnfinishedSession()
+
+    /** Reuse the serialized round-local parking state, only before any linked reply request. */
+    fun deferCurrentUnfinishedRead(): Boolean {
+        val entry = currentUnfinishedSession() ?: return false
+        if (entry.replyRequestKey != null) return false
+        return parkCurrentUnfinishedSession()
+    }
+
+    private fun parkCurrentUnfinishedSession(): Boolean {
         val entry = currentUnfinishedSession() ?: return false
         unfinishedSessions[entry.sourceKey] = entry.copy(
             disposition = UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND
@@ -618,8 +794,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
     val lockedUnreadSessionKeys: MutableSet<String> = LinkedHashSet()
     var lockedUnreadSetFinalized: Boolean = false
     /** Legacy checkpoint field: an exceptional same-round search for pending identities.
-     * Stop as soon as an actionable target is rediscovered; physical end is a fallback. */
-    var fullListPollingRoundRequired: Boolean = false
+     * Stop at a rediscovered target or verified READ boundary; physical end is a fallback. */
+    var incompleteUnreadRelocationActive: Boolean = false
         private set
     /** Durable obligation to prove a safe scan origin after a discontinuous return. */
     var scanContinuityRecoveryPending: Boolean = false
@@ -664,38 +840,12 @@ internal class PrivateMessagesTraversalTaskExecutor {
 
     /** Derives visible, complete row identities in the established bottom-to-top order. */
     fun visibleSessionKeys(snapshot: ChatPageSnapshot): List<String> =
-        ChatSessionManagementPolicy.orderBottomToTop(
-            snapshot.chatListCandidates.filter {
-                ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
-            }
-        ).mapNotNull { candidate ->
-            val identityKey = ChatSessionManagementPolicy.stableSessionKey(candidate)
-            if (identityKey.isBlank()) return@mapNotNull null
-            // Keep exact geometry for boundary, identity-return and checkpoint proof.
-            // Position continuity is evaluated separately; row indexes are not identities.
-            "$identityKey@${candidate.rowBounds.left},${candidate.rowBounds.top}," +
-                "${candidate.rowBounds.right},${candidate.rowBounds.bottom}"
-        }
+        ChatSessionManagementPolicy.visibleSessionKeys(snapshot)
 
     // A collection range is only position evidence. Keep the old identity/geometry keys
     // unchanged for checkpoint restoration, identity return and incomplete-row safety gates.
-    private fun collectionRows(snapshot: ChatPageSnapshot): List<Int>? {
-        if (snapshot.pageKind != ChatPageKind.CHAT_LIST || snapshot.chatListExtractionTruncated ||
-            snapshot.chatListViewport?.isEmpty != false || snapshot.windowGeneration <= 0L ||
-            snapshot.windowIdentityKey() == null
-        ) return null
-        val count = snapshot.chatListCollectionRowCount ?: return null
-        val rows = snapshot.chatListVisibleCollectionRows
-        return rows.takeIf {
-            count > 0 && it.isNotEmpty() && it.all { row -> row in 0 until count } &&
-                it.zipWithNext().all { (a, b) -> b == a + 1 }
-        }
-    }
-
-    private fun collectionPositionKey(snapshot: ChatPageSnapshot): String? =
-        collectionRows(snapshot)?.let { rows ->
-            "$COLLECTION_POSITION_PREFIX${snapshot.windowIdentityKey()}:${rows.first()}:${rows.last()}"
-        }
+    private fun collectionRows(snapshot: ChatPageSnapshot): List<Int>? =
+        ChatSessionManagementPolicy.validatedCollectionRows(snapshot)
 
     /** Record only an independently observed list, never a stale coordinate or row target. */
     fun recordVerifiedViewport(snapshot: ChatPageSnapshot) {
@@ -706,49 +856,24 @@ internal class PrivateMessagesTraversalTaskExecutor {
         lastObservedViewportPosition = window to collectionRows(snapshot)?.let { it.first()..it.last() }
     }
 
-    private fun collectionPositionFromKey(key: String?): Pair<String, IntRange>? {
-        if (key == null || !key.startsWith(COLLECTION_POSITION_PREFIX)) return null
-        val last = key.substringAfterLast(':').toIntOrNull() ?: return null
-        val prefix = key.substringBeforeLast(':')
-        val first = prefix.substringAfterLast(':').toIntOrNull() ?: return null
-        if (first < 0 || last < first) return null
-        return prefix.substringBeforeLast(':') to (first..last)
-    }
+    private fun collectionPositionFromKey(key: String?): Pair<String, IntRange>? =
+        ChatSessionManagementPolicy.collectionPositionFromKey(key)
 
     private fun orderedIdentityKeys(keys: List<String>): List<String> =
-        keys.filterNot { it.startsWith(COLLECTION_POSITION_PREFIX) }
-            .map { it.substringBefore('@') }.filter(String::isNotBlank)
+        ChatSessionManagementPolicy.orderedIdentityKeys(keys)
 
     /** Null means no independent boundary evidence; false prevents a false no-motion boundary. */
-    fun collectionBoundaryEvidence(snapshot: ChatPageSnapshot, toTop: Boolean): Boolean? {
-        val rows = collectionRows(snapshot) ?: return null
-        val count = snapshot.chatListCollectionRowCount ?: return null
-        val atEdge = if (toTop) rows.first() == 0 else rows.last() == count - 1
-        val canScroll = if (toTop) snapshot.chatListCanScrollBackward else snapshot.chatListCanScrollForward
-        if (!atEdge || canScroll == true) return false
-        if (canScroll == null) return null
-        // A missing pair of scroll actions on a multi-viewport list is not proof of an edge.
-        val opposite = if (toTop) snapshot.chatListCanScrollForward else snapshot.chatListCanScrollBackward
-        if (rows.size < count && opposite != true) return null
-        return true
-    }
+    fun collectionBoundaryEvidence(snapshot: ChatPageSnapshot, toTop: Boolean): Boolean? =
+        ChatSessionManagementPolicy.physicalCollectionBoundaryEvidence(snapshot, toTop)
 
     /** Transient scroll baseline: compare row range first; retain old evidence as fallback. */
-    fun scrollPositionKeys(snapshot: ChatPageSnapshot): List<String> {
-        val legacy = visibleSessionKeys(snapshot)
-        if (legacy.isEmpty()) return legacy
-        return collectionPositionKey(snapshot)?.let { listOf(it) + legacy } ?: legacy
-    }
+    fun scrollPositionKeys(snapshot: ChatPageSnapshot): List<String> =
+        ChatSessionManagementPolicy.scrollPositionKeys(snapshot)
 
     /** Keep the independent, complete-row boundary stability check; never downgrade a
      * collection-proven boundary to an identity-only observation when evidence disappears. */
-    fun boundaryConfirmationKeys(snapshot: ChatPageSnapshot): List<String> {
-        val legacy = visibleSessionKeys(snapshot)
-        if (legacy.isEmpty()) return legacy
-        val position = collectionPositionKey(snapshot) ?: return legacy
-        return listOf("$position:${snapshot.chatListCollectionRowCount}:" +
-            "${snapshot.chatListCanScrollForward}:${snapshot.chatListCanScrollBackward}") + legacy
-    }
+    fun boundaryConfirmationKeys(snapshot: ChatPageSnapshot): List<String> =
+        ChatSessionManagementPolicy.boundaryConfirmationKeys(snapshot)
 
     fun ambiguousIdentityKeys(candidates: List<ChatListCandidateSnapshot>): Set<String> {
         val fullyVisible = candidates.filter {
@@ -787,7 +912,11 @@ internal class PrivateMessagesTraversalTaskExecutor {
         }
         val incomplete = rows.filter {
             it.unreadStatus != ChatUnreadStatus.READ &&
-                (!ChatSessionManagementPolicy.isEligible(it) || it.rowClippedAtViewportEdge)
+                (!ChatSessionManagementPolicy.isEligible(it) || it.rowClippedAtViewportEdge ||
+                    // Admission and retirement both require complete boundary evidence.
+                    // An eligible row with invisible/out-of-viewport child evidence
+                    // must enter the same recovery ledger rather than disappear from selection.
+                    !ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport))
         }
         // A named clipped row with positive/uncertain badge evidence is not READ,
         // even when it is not geometrically eligible. Never use its geometry as identity.
@@ -798,22 +927,43 @@ internal class PrivateMessagesTraversalTaskExecutor {
         }
         val activeIncompleteHints = (incomplete + namedClipped).map(::incompleteUnreadHint).toSet()
         unresolvedIncompleteUnreadKeys += activeIncompleteHints
-        if (!snapshot.chatListExtractionTruncated && unresolvedIncompleteUnreadKeys.isNotEmpty()) {
+        val currentWindow = snapshot.windowIdentityKey()
+        if (snapshot.pageKind == ChatPageKind.CHAT_LIST && !snapshot.chatListExtractionTruncated &&
+            currentWindow != null && snapshot.chatListViewport?.isEmpty == false &&
+            unresolvedIncompleteUnreadKeys.isNotEmpty()
+        ) {
             unresolvedIncompleteUnreadKeys.removeAll { saved ->
                 if (saved in activeIncompleteHints) return@removeAll false
-                val matches = rows.filter { row ->
-                    if (saved.startsWith("unnamed:")) anonymousUnreadHint(row) == saved
-                    else incompleteUnreadHint(row) == saved
+                // A clipped or otherwise incomplete same-key row must not disappear from
+                // identity comparison merely because it cannot supply repair evidence.
+                val matches = if (saved.startsWith("unnamed:")) {
+                    rows.filter { anonymousUnreadHint(it) == saved }
+                } else {
+                    snapshot.chatListCandidates.filter { incompleteUnreadHint(it) == saved }
                 }
-                val allExplicit = matches.isNotEmpty() && matches.all {
-                    ChatSessionManagementPolicy.isEligible(it) && !it.rowClippedAtViewportEdge &&
-                        ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport) &&
-                        it.unreadStatus != ChatUnreadStatus.UNKNOWN
+                val allExplicit = matches.isNotEmpty() && matches.all { row ->
+                    val window = row.rowTarget.window
+                    val rowWindow = "${window.packageName}|windowId=${window.windowId}|generation=${window.generation}"
+                    row in rows && window.generation > 0L && rowWindow == currentWindow &&
+                        ChatSessionManagementPolicy.isEligible(row) && !row.rowClippedAtViewportEdge &&
+                        ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, snapshot.chatListViewport) &&
+                        row.unreadStatus != ChatUnreadStatus.UNKNOWN
                 }
                 val identityConflictStillBlocked = matches.size > 1 && matches.all {
                     ChatSessionManagementPolicy.stableSessionKey(it) in ambiguousSessionIdentityKeys
                 }
-                val resolved = allExplicit && (matches.size == 1 || identityConflictStillBlocked)
+                // Weak title keys require the same uniqueness proof as ordinary admission.
+                // Keep the existing explicitly recorded collision repair path, which retires
+                // only the structural fault and never the durable identity conflict.
+                val uniqueRepair = matches.singleOrNull()?.let { row ->
+                    val key = ChatSessionManagementPolicy.stableSessionKey(row)
+                    val titleKey = ChatSessionManagementPolicy.stableSessionKeyForTitle(row.nameText)
+                    key.isNotBlank() && (key != titleKey || snapshot.chatListCandidates.count {
+                        it.selectionClass != "SYSTEM_ENTRY" &&
+                            ChatSessionManagementPolicy.stableSessionKeyForTitle(it.nameText) == titleKey
+                    } == 1)
+                } == true
+                val resolved = allExplicit && (uniqueRepair || identityConflictStillBlocked)
                 // A named anomaly was never admitted as unread while its row was incomplete.
                 // If it repairs after the ordinary unread set froze, retain that original
                 // pending work in the same round; never admit anonymous geometry as identity.
@@ -956,8 +1106,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
      * in the SAME round. Never treat a saved hint as an actionable row or a coordinate.
      */
     fun canBeginIncompleteUnreadRelocation(snapshot: ChatPageSnapshot): Boolean =
-        initialInboxPositionCheckCompleted && initialInboxTopPositioningCompleted &&
-            initialUnreadGateSwipeCompleted && lockedUnreadSetFinalized &&
+        initialInboxPositionCheckCompleted && initialUnreadGateSwipeCompleted && lockedUnreadSetFinalized &&
             phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP && atTop &&
             pendingScrollBaseline == null && pendingBoundaryConfirmationKeys == null &&
             currentSessionKey == null && !identityReturnPending &&
@@ -969,7 +1118,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         if (!canBeginIncompleteUnreadRelocation(snapshot)) return false
         // Reuse the original traversal, stopping at a rediscovered pending target.
         // Do not begin a new polling round or clear any attempt or send receipt.
-        fullListPollingRoundRequired = true
+        incompleteUnreadRelocationActive = true
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         noProgressScrollCount = 0
@@ -983,7 +1132,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
         atTop = false
         lockedUnreadSetFinalized = true
-        fullListPollingRoundRequired = false
+        incompleteUnreadRelocationActive = false
     }
 
     private fun isPendingIncompleteRow(row: ChatListCandidateSnapshot): Boolean =
@@ -1098,13 +1247,18 @@ internal class PrivateMessagesTraversalTaskExecutor {
         unreadBoundaryStabilityCount = 0
     }
 
+    /** Same complete, visible row evidence for admission and stability. System badges
+     * are READ for this task only; clipped holders never supply positive boundary proof. */
+    private fun completeUnreadBoundaryRows(snapshot: ChatPageSnapshot): List<ChatListCandidateSnapshot> =
+        snapshot.chatListCandidates.filter {
+            ChatSessionManagementPolicy.privateBoundaryReadStatus(it) != null &&
+                (it.selectionClass == "SYSTEM_ENTRY" || ChatSessionManagementPolicy.isEligible(it)) &&
+                !isClippedAtViewportEdge(snapshot, it) && !it.rowClippedAtViewportEdge &&
+                ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
+        }
+
     private fun buildUnreadBoundarySignature(snapshot: ChatPageSnapshot): String {
-        val rows = snapshot.chatListCandidates
-            .filter { ChatSessionManagementPolicy.isEligible(it) }
-            .filter {
-                !it.rowClippedAtViewportEdge &&
-                    ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
-            }
+        val rows = completeUnreadBoundaryRows(snapshot)
             .sortedWith(
                 compareBy<ChatListCandidateSnapshot> { it.rowBounds.top }
                     .thenBy { it.rowBounds.bottom }
@@ -1115,7 +1269,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 .takeIf(String::isNotBlank)
                 ?.let { key ->
                     "$key@${row.rowBounds.left},${row.rowBounds.top}," +
-                        "${row.rowBounds.right},${row.rowBounds.bottom}:${row.unreadStatus.name}"
+                        "${row.rowBounds.right},${row.rowBounds.bottom}:" +
+                        "${row.selectionClass}:${ChatSessionManagementPolicy.privateBoundaryReadStatus(row)?.name}"
                 }
         }
         return if (rows.isNotEmpty() && keys.size == rows.size) "$window|${keys.joinToString("|")}" else ""
@@ -1153,14 +1308,11 @@ internal class PrivateMessagesTraversalTaskExecutor {
         preferredRetryKey: String? = null
     ): PrivateMessagesListSnapshotEvaluation {
         val snapshotAmbiguousKeys = ambiguousIdentityKeys(snapshot.chatListCandidates)
-        val incompleteUnreadEvidenceBlocked = observeIncompleteUnreadEvidence(snapshot)
+        observeIncompleteUnreadEvidence(snapshot)
         val newlyAmbiguousKeys = snapshotAmbiguousKeys - ambiguousSessionIdentityKeys
         if (snapshotAmbiguousKeys.isNotEmpty()) {
             ambiguousSessionIdentityKeys += snapshotAmbiguousKeys
         }
-
-        val incompleteUnreadAllowsIndependentTraversal =
-            incompleteUnreadEvidenceBlocked && canContinueWithIncompleteUnread(snapshot)
 
         // Diagnostic counters are deliberately not part of stableKey(), so audit updates cannot
         // invalidate a pending row or gesture operation.
@@ -1210,14 +1362,13 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val scrollDecision = if (allowCollectionTopConfirmation && !viewportPositionInvalidated &&
             !wasWaitingForUnread && !atTop && visibleKeys.isNotEmpty() &&
             (!hadPendingScrollBaseline || wasScrollingToTop) &&
-            (!initialInboxTopPositioningCompleted || phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP) &&
+            phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP && lockedUnreadSetFinalized &&
             collectionBoundaryEvidence(snapshot, toTop = true) == true
         ) PrivateMessagesScrollObservationDecision.TOP_BOUNDARY_CANDIDATE
         else observedScrollDecision
         if (!viewportPositionInvalidated) {
             recordVerifiedViewport(snapshot)
-            if (initialInboxTopPositioningCompleted && !wasWaitingForUnread &&
-                phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+            if (!wasWaitingForUnread && phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
             ) {
                 observeUnreadBlockers(snapshot)
                 reconcileAdmittedUnread(snapshot)
@@ -1227,7 +1378,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val candidatesEmpty = snapshot.chatListCandidates.isEmpty()
         if (!candidatesEmpty) sessionListStabilityRetryCount = 0
 
-        val unreadAdmissionDecision = if (!viewportPositionInvalidated && initialInboxTopPositioningCompleted && !candidatesEmpty &&
+        val unreadAdmissionDecision = if (!viewportPositionInvalidated && !candidatesEmpty &&
             (phase == SessionListTraversalPhase.POSITIONING_AT_BOTTOM ||
                 phase == SessionListTraversalPhase.SEEKING_UNREAD_BOUNDARY) && !wasWaitingForUnread
         ) {
@@ -1236,11 +1387,18 @@ internal class PrivateMessagesTraversalTaskExecutor {
             null
         }
 
+        // observeUnreadBlockers (including the call in evaluateUnreadAdmission) can
+        // add a named badge anomaly to the incomplete ledger during this very observation.
+        // Derive the packet from the final ledger, not the earlier structural probe.
+        val incompleteUnreadEvidenceBlocked = unresolvedIncompleteUnreadKeys.isNotEmpty()
+        val incompleteUnreadAllowsIndependentTraversal =
+            incompleteUnreadEvidenceBlocked && canContinueWithIncompleteUnread(snapshot)
         val explicitUnreadWhileWaiting = wasWaitingForUnread && hasUnparkedUnread(snapshot)
         // A viewport observation is not a round transition. Keep the previous round's
         // attempted identities intact until the runtime has independently confirmed
-        // a fresh inbox and explicitly calls beginNextPollingRound().
-        val nextCandidate = if (!viewportPositionInvalidated && initialInboxTopPositioningCompleted &&
+        // a fresh inbox and explicitly calls renewExhaustedPrivateSelection().
+        val nextCandidate = if (!viewportPositionInvalidated &&
+            phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP && lockedUnreadSetFinalized &&
             !wasWaitingForUnread && !candidatesEmpty && !snapshot.chatListExtractionTruncated &&
             (!incompleteUnreadEvidenceBlocked || incompleteUnreadAllowsIndependentTraversal) &&
             (!normalInboxUnreadStateUnknown || canContinueWithUnknownUnread(snapshot)) &&
@@ -1338,65 +1496,78 @@ internal class PrivateMessagesTraversalTaskExecutor {
                     row.unreadEvidenceSource == com.freedom.features.aireply.ports.ChatUnreadEvidenceSource.NONE &&
                     row.unreadNodeEvidence.isEmpty()))
 
-    /** Admit the current confirmed-top snapshot itself; no compulsory swipe. */
+    /** Admit the current verified viewport; search the READ suffix before returning upward. */
     fun evaluateUnreadAdmission(snapshot: ChatPageSnapshot): PrivateMessagesUnreadAdmissionDecision {
-        if (!initialInboxTopPositioningCompleted) {
-            return PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_TOP_CONFIRMATION
-        }
         initialUnreadGateSwipeCompleted = true
         val unknownBlocked = observeUnreadBlockers(snapshot)
         reconcileAdmittedUnread(snapshot)
         val viewportUnread = snapshot.chatListCandidates.filter {
-            it.unreadStatus == ChatUnreadStatus.UNREAD && ChatSessionManagementPolicy.isEligible(it)
+            it.rowVisibleToUser && it.intersectsViewport &&
+                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.UNREAD &&
+                ChatSessionManagementPolicy.isEligible(it)
         }
         if (unknownBlocked && !canContinueWithUnknownUnread(snapshot)) {
             resetUnreadBoundaryObservation()
             return PrivateMessagesUnreadAdmissionDecision.UNKNOWN_BLOCKED
         }
-        // A continuity repair is not a named-row relocation. Even a clean READ
-        // viewport or a rediscovered pending row cannot terminate this positioning.
-        if (scanContinuityRecoveryPending) {
+        val visibleRows = snapshot.chatListCandidates.filter { it.rowVisibleToUser && it.intersectsViewport }
+        val privateRows = visibleRows.filter { it.selectionClass == "PRIVATE_CHAT" }
+        val completeRows = completeUnreadBoundaryRows(snapshot)
+        // System-only rows count as READ but cannot prove that an unobserved private
+        // unread region does not exist below a system-only viewport. Require either
+        // complete private READ evidence or independent physical-bottom evidence.
+        val hasReadAnchor = completeRows.any {
+            it.selectionClass == "PRIVATE_CHAT" &&
+                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
+        } || (completeRows.isNotEmpty() && collectionBoundaryEvidence(snapshot, toTop = false) == true)
+        // Clipped holders may lose the timestamp/name and be UNCLASSIFIED. A visible
+        // unread marker on such a row is not evidence of a clean read viewport.
+        val unresolvedUnclassifiedBadge = visibleRows.any {
+            it.selectionClass == "UNCLASSIFIED" && it.unreadStatus != ChatUnreadStatus.READ &&
+                (it.unreadStatus == ChatUnreadStatus.UNREAD || it.statusNewNodePresent ||
+                    it.unreadNodeEvidence.isNotEmpty())
+        }
+        val cleanReadViewport = hasReadAnchor && !snapshot.chatListExtractionTruncated &&
+            snapshot.chatListInvalidRowBoundsCount == 0 && !unresolvedUnclassifiedBadge &&
+            completeRows.all {
+                ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ
+            } && privateRows.all {
+                (ChatSessionManagementPolicy.privateBoundaryReadStatus(it) == ChatUnreadStatus.READ &&
+                    it in completeRows) || isNonContributingClippedEdge(snapshot, it)
+            }
+        // Continuity repair cannot expose candidates until a new scan origin is proven.
+        // A complete current READ suffix is that origin, just as in ordinary traversal;
+        // do not let an old rescan flag force further scrolling past it.
+        if (scanContinuityRecoveryPending && !cleanReadViewport) {
             phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
             atTop = false
+            resetUnreadBoundaryObservation()
             return PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING
         }
-        // An exceptional same-round search may stop at the first newly actionable
-        // pending identity instead of forcing a full physical-bottom scan.
-        if (fullListPollingRoundRequired && lockedUnreadSetFinalized) {
+        // Named relocation can finish early at a newly actionable identity. Otherwise
+        // use the same READ-boundary verifier; unresolved offscreen identities remain
+        // pending for the existing deferred-work handoff, never counted as completed.
+        if (!scanContinuityRecoveryPending && incompleteUnreadRelocationActive && lockedUnreadSetFinalized) {
             val pendingKeys = pendingKnownUnreadKeys()
             val targets = snapshot.chatListCandidates.filter {
                 (ChatSessionManagementPolicy.stableSessionKey(it) in pendingKeys ||
                     canRecoverInterruptedRow(snapshot, it)) &&
                     isUniqueCompletePrivateRow(snapshot, it, ambiguousSessionIdentityKeys)
             }
-            if (!hasPendingRoundWork() || selectNextCandidate(targets, pendingKeys) != null) {
-                fullListPollingRoundRequired = false
+            if (!snapshot.chatListExtractionTruncated && snapshot.windowIdentityKey() != null &&
+                selectNextCandidate(targets, pendingKeys) != null
+            ) {
+                incompleteUnreadRelocationActive = false
                 phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
                 resetUnreadBoundaryObservation()
                 return PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED
             }
-            phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
-            resetUnreadBoundaryObservation()
-            return PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING
-        }
-        val privateRows = snapshot.chatListCandidates.filter { it.selectionClass == "PRIVATE_CHAT" }
-        val completePrivateRows = privateRows.filter {
-            !it.rowClippedAtViewportEdge &&
-                ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)
-        }
-        // Clipped holders may lose the timestamp/name and be UNCLASSIFIED. An observed
-        // unread marker on such a row is not evidence of a clean read viewport.
-        val unresolvedUnclassifiedBadge = snapshot.chatListCandidates.any {
-            it.selectionClass == "UNCLASSIFIED" && it.unreadStatus != ChatUnreadStatus.READ &&
-                (it.unreadStatus == ChatUnreadStatus.UNREAD || it.statusNewNodePresent ||
-                    it.unreadNodeEvidence.isNotEmpty())
-        }
-        val cleanReadViewport = completePrivateRows.isNotEmpty() && !snapshot.chatListExtractionTruncated &&
-            snapshot.chatListInvalidRowBoundsCount == 0 && !unresolvedUnclassifiedBadge &&
-            privateRows.all {
-                (it.unreadStatus == ChatUnreadStatus.READ && it in completePrivateRows) ||
-                    isNonContributingClippedEdge(snapshot, it)
+            if (!cleanReadViewport) {
+                phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
+                resetUnreadBoundaryObservation()
+                return PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING
             }
+        }
         if (canContinueWithIncompleteUnread(snapshot) && !cleanReadViewport) {
             // Pending named evidence is not an empty inbox or a proven read suffix.
             // Continue only the existing list positioning path; the completion gate
@@ -1438,11 +1609,19 @@ internal class PrivateMessagesTraversalTaskExecutor {
             return PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION
         }
 
-        phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        lockedUnreadSetFinalized = true
+        val repairingOrigin = scanContinuityRecoveryPending || incompleteUnreadRelocationActive
+        if (repairingOrigin) {
+            // Same transition as the independently confirmed physical end. Retire only
+            // the positioning obligation, not the round, receipt, cursor or pending rows.
+            confirmPhysicalEndForReturnTraversal()
+            recordVerifiedViewport(snapshot)
+        } else {
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+            lockedUnreadSetFinalized = true
+        }
         resetUnreadBoundaryObservation()
-        // A no-work handoff is possible only at the verified top, after the same
-        // full-read viewport proof used by a non-empty unread round.
+        // A no-work handoff is possible only at the independently verified top.
+        // A READ suffix in the middle is a scan origin, never exhaustion.
         if (atTop && lockedUnreadSessionKeys.isEmpty() && !normalInboxHadUnread &&
             !hasPendingRoundWork() && snapshot.chatListCandidates.none { canRecoverInterruptedRow(snapshot, it) }
         ) return PrivateMessagesUnreadAdmissionDecision.NO_UNREAD
@@ -1661,7 +1840,6 @@ internal class PrivateMessagesTraversalTaskExecutor {
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         initialInboxPositionCheckCompleted = false
-        initialInboxTopPositioningCompleted = false
         initialUnreadGateSwipeCompleted = false
         attemptedSessionKeys.clear()
         unfinishedSessions.clear()
@@ -1670,7 +1848,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         ambiguousSessionIdentityKeys.clear()
         lockedUnreadSessionKeys.clear()
         lockedUnreadSetFinalized = false
-        fullListPollingRoundRequired = false
+        incompleteUnreadRelocationActive = false
         scanContinuityRecoveryPending = false
         resetUnreadBoundaryObservation()
         normalInboxHadUnread = false
@@ -1696,16 +1874,16 @@ internal class PrivateMessagesTraversalTaskExecutor {
     }
 
     /**
-     * Begins a new ordinary-inbox pass after the greetings branch returns to the inbox.
-     * The inbox context was already established; no startup probe gesture is required.
+     * Retires exhausted private selection only. Task handoff and same-cursor recovery
+     * must never call this method.
      */
-    fun resetForReturnedInbox() {
+    fun resetSelectionForNewPass() {
         clearIdentityReturn()
         executionState = SessionManagerState.POSITIONING_SESSION_LIST_AT_BOTTOM
         clearCurrentSession()
         lockedUnreadSessionKeys.clear()
         lockedUnreadSetFinalized = false
-        fullListPollingRoundRequired = false
+        incompleteUnreadRelocationActive = false
         scanContinuityRecoveryPending = false
         resetUnreadBoundaryObservation()
         attemptedSessionKeys.clear()
@@ -1727,17 +1905,17 @@ internal class PrivateMessagesTraversalTaskExecutor {
     }
 
     /**
-     * Start only after a completed pair of tasks and new inbox proof. Re-run the
-     * established admission sequence, preserving run-scoped identity blocks and send audit.
+     * Renew only the exhausted private task's selection after new inbox proof.
+     * Greetings completion is not a prerequisite; preserve identity blocks and send audit.
      */
-    fun beginNextPollingRound() {
+    fun renewExhaustedPrivateSelection() {
         check(!scanContinuityRecoveryPending && !normalInboxUnreadStateUnknown && unresolvedUnknownUnreadKeys.isEmpty() &&
             unresolvedIncompleteUnreadKeys.isEmpty())
         // Only an admitted NEW round retires old viewport capture deduplication.
         // A resumeAfterReturnedInbox() or restored same-round checkpoint must keep it.
         // Without this clear, repeated A/B viewport fingerprints are silently treated
         // as already captured in the next complete scan.
-        resetForReturnedInbox()
+        resetSelectionForNewPass()
         unfinishedSessions.entries.forEach { item ->
             val entry = item.value
             if (entry.disposition == UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND) {
@@ -1746,7 +1924,6 @@ internal class PrivateMessagesTraversalTaskExecutor {
         }
         capturedSessionListFingerprints.clear()
         initialInboxPositionCheckCompleted = false
-        initialInboxTopPositioningCompleted = false
         initialUnreadGateSwipeCompleted = false
         pendingBoundaryConfirmationKeys = null
         pendingBoundaryConfirmationToTop = false
@@ -1768,8 +1945,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
     fun resumeAfterReturnedInbox() {
         clearCurrentSession()
         executionState = SessionManagerState.WAITING_FOR_SESSION_LIST
-        pendingScrollBaseline = null
-        pendingScrollToTop = false
+        clearRecoveryViewportEvidence()
         // Retain the original same-round position until the fresh inbox proves continuity.
     }
 

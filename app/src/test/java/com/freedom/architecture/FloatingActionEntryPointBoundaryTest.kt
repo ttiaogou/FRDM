@@ -1,11 +1,12 @@
 package com.freedom.architecture
 
 import java.io.File
+import com.freedom.ui.theme.FreedomUi
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Guards the three-entry floating menu, global collector entry, and in-place target-app overlays. */
+/** Guards the two-entry floating menu, global collector entry, and in-place target-app overlays. */
 class FloatingActionEntryPointBoundaryTest {
     private val projectRoot: File
         get() = File(System.getProperty("user.dir")).let { start ->
@@ -41,21 +42,21 @@ class FloatingActionEntryPointBoundaryTest {
     }
 
     @Test
-    fun threeFloatingActionsUseDistinctIconsAndSemiCircularGeometry() {
+    fun twoFloatingActionsUseDistinctIconsAndSemiCircularGeometry() {
         val overlay = source("app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt")
         val menuFactory = source("app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt")
         val createMenu = menuFactory.substringAfter("fun create(context: Context): FrameLayout")
-            .substringBefore("/** Places the three icon-only actions")
+            .substringBefore("/** Places the two icon-only actions")
 
         assertTrue(createMenu.contains("icon = R.drawable.ic_floating_visualizer"))
         assertTrue(createMenu.contains("requestNodeBounds(context)"))
         assertTrue(createMenu.contains("icon = R.drawable.ic_floating_export"))
         assertTrue(createMenu.contains("openCollectionExport(context)"))
-        assertTrue(createMenu.contains("icon = R.drawable.ic_floating_logs"))
-        assertTrue("The logs action must invoke its injected callback", createMenu.contains("showRunLog(context)"))
-        assertTrue("Window owner must connect logs to the existing repository-backed view", overlay.contains("showRunLog = { context -> FloatingRunLogWindow.show(context, repository(context)) }"))
-        assertTrue("Exactly three real entries should be attached", createMenu.split("menu.addView(").size - 1 == 3)
-        assertTrue(overlay.contains("MENU_ACTION_ANGLES = listOf(-90f, 0f, 90f)"))
+        assertFalse(createMenu.contains("ic_floating_logs"))
+        assertFalse(createMenu.contains("showRunLog"))
+        assertFalse("The former window must not be reachable from the overlay", overlay.contains("FloatingRunLogWindow"))
+        assertTrue("Exactly two real entries should be attached", createMenu.split("menu.addView(").size - 1 == 2)
+        assertTrue(overlay.contains("MENU_ACTION_ANGLES = listOf(-45f, 45f)"))
         assertTrue(overlay.contains("actionAngles = MENU_ACTION_ANGLES"))
         assertTrue(menuFactory.contains("RadialMenuGeometry.fanPositions("))
         assertTrue(overlay.contains("MENU_ACTION_SIZE_DP = 60"))
@@ -111,12 +112,12 @@ class FloatingActionEntryPointBoundaryTest {
         val main = source("app/src/main/java/com/freedom/MainActivity.kt")
         val actions = source("app/src/main/java/com/freedom/adapters/android/MonitorActions.kt")
         val menu = menuFactory.substringAfter("fun create(context: Context): FrameLayout")
-            .substringBefore("/** Places the three icon-only actions")
+            .substringBefore("/** Places the two icon-only actions")
 
         assertTrue(menu.contains("R.drawable.ic_floating_visualizer"))
         assertTrue(menu.contains("R.drawable.ic_floating_export"))
         assertTrue(menu.contains("openCollectionExport(context)"))
-        assertTrue(menu.contains("R.drawable.ic_floating_logs"))
+        assertFalse(menu.contains("R.drawable.ic_floating_logs"))
         assertFalse(menu.substringAfter("ic_floating_export").substringBefore("menu.addView(")
             .contains("requestGlobalNodeLayoutBounds(context)"))
         assertTrue(overlay.contains("Intent(MonitorActions.ACTION_OPEN_CAPTURE_EXPORT)"))
@@ -134,10 +135,12 @@ class FloatingActionEntryPointBoundaryTest {
         val main = source("app/src/main/java/com/freedom/MainActivity.kt")
         val archiveManager = source("app/src/main/java/com/freedom/ui/logs/SessionSampleArchiveManager.kt")
 
-        assertTrue(main.contains("停止当前采集、封存后导出 ZIP"))
-        assertTrue(main.contains("等待当前采集封存完成并导出 ZIP"))
+        assertTrue(main.contains("停止当前采集、封存后综合导出"))
+        assertTrue(main.contains("等待当前采集封存后综合导出"))
         assertTrue(main.contains("confirmStopCurrentRunAndExport(activeRunIds)"))
-        assertTrue(main.contains("beginWaitingForSessionArchiveSeal(activeRunIds)"))
+        assertTrue(main.contains("targetRunIds = activeRunIds"))
+        assertTrue(main.contains("onSealed = onSealed"))
+        assertTrue(main.contains("confirmCombinedExport(listSessionSampleArchives())"))
         assertTrue(main.contains("SessionSampleArchiveManager.listSealedArchives(runsDirectory)"))
         assertTrue(main.contains("SessionSampleArchiveManager.listActiveRunIds(runsDirectory)"))
         assertTrue(main.contains("Intent.ACTION_CREATE_DOCUMENT"))
@@ -163,17 +166,26 @@ class FloatingActionEntryPointBoundaryTest {
     }
 
     @Test
-    fun floatingRunLogUsesTheExistingRuntimeLogRepository() {
+    fun collectionExportUsesTheExistingRuntimeLogRepositoryWithoutLiveLogWindows() {
         val overlay = source("app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt")
-        val floatingLog = source("app/src/main/java/com/freedom/adapters/accessibility/android/FloatingRunLogWindow.kt")
-        assertTrue(overlay.contains("FloatingRunLogWindow.show(context, repository(context))"))
-        assertTrue(floatingLog.contains("source.logs()"))
-        assertTrue(floatingLog.contains("TYPE_APPLICATION_OVERLAY"))
-        assertTrue(floatingLog.contains("POLL_INTERVAL_MS"))
+        val main = source("app/src/main/java/com/freedom/MainActivity.kt")
+        val dialog = source("app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt")
+        val home = source("app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt")
+        assertFalse(overlay.contains("FloatingRunLogWindow"))
+        assertFalse(main.contains("LogRecordsDialog.show("))
+        assertFalse(main.contains("diagnostics.latestReportText()"))
+        assertFalse(dialog.contains("onShowDiagnosticReport"))
+        assertFalse(dialog.contains("onCleared"))
+        assertFalse(main.contains("launchLogExport()"))
+        assertTrue(main.contains("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)"))
+        assertTrue(main.contains("monitorRepository.snapshotDisplayLogsForExport()"))
+        assertTrue(main.contains("onCollectionExport = ::showCollectionExportActions"))
+        assertTrue(home.contains("callbacks.onCollectionExport()"))
+        assertTrue(dialog.contains("stylePrimaryExportButton"))
     }
 
     @Test
-    fun imageAndInterceptionThresholdsLiveInPersonalizationAndPersistAsPreferences() {
+    fun imageAndInterceptionThresholdsLiveInLauncherAndPersistAsPreferences() {
         val home = source("app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt")
         val homeOnly = home
         val personalization = source("app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt")
@@ -181,16 +193,36 @@ class FloatingActionEntryPointBoundaryTest {
         val store = source("app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt")
 
         assertFalse(homeOnly.contains("回复数量限制"))
-        assertTrue(personalization.contains("messageInterceptionPreferenceRow()"))
-        assertTrue(personalization.contains("图片预回复"))
+        assertTrue(home.contains("messageInterceptionPreferenceRow()"))
+        assertTrue(home.contains("图片预回复"))
+        assertFalse(personalization.contains("messageInterceptionPreferenceRow()"))
+        assertFalse(personalization.contains("图片预回复"))
+        assertFalse(personalization.contains("回复行为设置"))
+        val layout = home.substringAfter("fun create(): View").substringBefore("private fun installLeftEdgeGesture")
+        val order = listOf("content.addView(buildTargetSection()", "content.addView(buildPersonalizationRow(), spaced(18))",
+            "content.addView(messageInterceptionPreferenceRow()", "content.addView(imagePreReplyPreferenceRow()",
+            "content.addView(buildFilterPanel()", "root.addView(buildRunFooter()")
+        assertTrue(order.all { layout.contains(it) })
+        assertTrue(order.zipWithNext().all { (a, b) -> layout.indexOf(a) < layout.indexOf(b) })
+        assertTrue(layout.contains("isFillViewport = true"))
+        assertTrue(layout.contains("content.addView(View(activity), LinearLayout.LayoutParams(-1, 0, 1f))"))
+        val footer = home.substringAfter("private fun buildRunFooter()").substringBefore("private fun buildTargetSection()")
+        assertTrue(footer.contains("R.drawable.ic_run_start"))
+        assertTrue(footer.contains("LinearLayout.LayoutParams(dp(68), dp(68))"))
+        assertTrue(footer.contains("callbacks.onRunClick()"))
+        val main = source("app/src/main/java/com/freedom/MainActivity.kt")
+        assertTrue(main.contains("onImageResourceImportRequested = ::launchImageResourceImport"))
+        assertTrue(main.contains("onImageResourceClearRequested = ::clearImportedImageResources"))
+        assertTrue(main.split("configurationHome?.refreshTaskParameters()").size - 1 == 2)
         assertTrue(model.contains("messageInterceptionThreshold"))
         assertTrue(model.contains("imageSendThreshold"))
         assertTrue(model.contains("imageResourceUris"))
         assertTrue(store.contains("KEY_MESSAGE_INTERCEPTION_THRESHOLD"))
         assertTrue(store.contains("KEY_IMAGE_SEND_THRESHOLD"))
         assertTrue(store.contains("KEY_IMAGE_RESOURCE_URIS"))
-        assertTrue(personalization.contains("回复消息满足后发送图片 / 0 不开启"))
-        assertTrue(personalization.contains("onImageResourceImportRequested"))
+        assertTrue(home.contains("回复消息满足后发送图片 / 0 不开启"))
+        assertTrue(home.contains("callbacks.onImageResourceImportRequested()"))
+        assertTrue(home.contains("callbacks.onImageResourceClearRequested()"))
     }
 
     @Test
@@ -277,6 +309,46 @@ class FloatingActionEntryPointBoundaryTest {
     }
 
     @Test
+    fun modalIntegerEditorParsesBlankAsZeroWithoutCoercingInvalidInput() {
+        listOf("", " ", "\t\n", "　").forEach { assertTrue(FreedomUi.parseEditorInteger(it) == 0) }
+        assertTrue(FreedomUi.parseEditorInteger(" 12 ") == 12)
+        assertTrue(FreedomUi.parseEditorInteger("-1") == -1)
+        assertTrue(FreedomUi.parseEditorInteger("2147483647") == Int.MAX_VALUE)
+        listOf("abc", "1.2", "2147483648", "1 2").forEach {
+            assertTrue(FreedomUi.parseEditorInteger(it) == null)
+        }
+    }
+
+    @Test
+    fun modalEditorsSharePresentationButKeepFieldSpecificValidation() {
+        val ui = source("app/src/main/java/com/freedom/ui/theme/FreedomUi.kt")
+        val home = source("app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt")
+        val personalization = source("app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt")
+        val model = source("app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt")
+        val target = source("app/src/main/java/com/freedom/ui/config/TargetAppEditor.kt")
+        val main = source("app/src/main/java/com/freedom/MainActivity.kt")
+        listOf(home, model, target, main).forEach {
+            assertTrue(it.contains("FreedomUi.editorInput("))
+            assertTrue(it.contains("FreedomUi.createEditorDialog("))
+            assertTrue(it.contains("FreedomUi.showEditorDialog("))
+        }
+        assertTrue(ui.contains("SOFT_INPUT_ADJUST_RESIZE"))
+        assertTrue(ui.contains(".setPositiveButton(positiveLabel, null)"))
+        assertTrue(home.split("FreedomUi.parseEditorInteger(").size - 1 == 3)
+        assertFalse(personalization.contains("FreedomUi.parseEditorInteger("))
+        assertTrue(home.contains("imageSendThresholdValidationError(parsed)"))
+        assertTrue(home.contains("parameters.imageSendThreshold > parsed"))
+        assertTrue(model.contains("apiKey = input.text.toString().trim()"))
+        assertTrue(model.contains("isSaveEnabled = false"))
+        assertTrue(model.contains("View.IMPORTANT_FOR_AUTOFILL_NO"))
+        assertTrue(model.contains("模型名称不能为空"))
+        assertTrue(target.contains("packagePattern.matches(value)"))
+        assertTrue(main.contains("multiline = true"))
+        assertFalse(model.contains("parseEditorInteger("))
+        assertFalse(target.contains("parseEditorInteger("))
+    }
+
+    @Test
     fun filterPanelPersistsActivityTimeAlongsideDistanceAndAgePreferences() {
         val home = source("app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt")
         val model = source("app/src/main/java/com/freedom/application/TaskLaunchParameters.kt")
@@ -298,11 +370,13 @@ class FloatingActionEntryPointBoundaryTest {
         assertTrue(home.contains("text = updated.maxLastActiveMinutes.toString()"))
         assertTrue(home.contains("callbacks.onTaskParametersChanged(updated)"))
         assertTrue(home.contains("private fun showNumberEditor("))
-        assertTrue(home.contains("AlertDialog.Builder(activity)"))
+        assertTrue(home.contains("FreedomUi.createEditorDialog(activity, title, content)"))
+        assertTrue(home.contains("FreedomUi.showEditorDialog(dialog, activity, ::dp, input)"))
+        assertTrue(home.contains("FreedomUi.parseEditorInteger(input.text.toString())"))
         assertTrue(home.contains("onSave(parsed)"))
 
         assertTrue(model.contains("val maxLastActiveMinutes: Int = ConversationFilterSettings.DEFAULT_MAX_LAST_ACTIVE_MINUTES"))
-        assertTrue(policy.contains("const val DEFAULT_MAX_LAST_ACTIVE_MINUTES = 60"))
+        assertTrue(policy.contains("const val DEFAULT_MAX_LAST_ACTIVE_MINUTES = 0"))
         assertTrue(store.contains("KEY_MAX_LAST_ACTIVE_MINUTES = \"max_last_active_minutes\""))
         assertTrue(store.contains("maxLastActiveMinutes = readMaxLastActiveMinutes()"))
         assertTrue(store.contains("val default = ConversationFilterSettings.DEFAULT_MAX_LAST_ACTIVE_MINUTES"))

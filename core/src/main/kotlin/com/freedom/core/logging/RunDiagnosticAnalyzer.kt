@@ -26,7 +26,7 @@ object RunDiagnosticAnalyzer {
         // old run is not permanently reported as a runtime failure.
         val errorEvents = persistedErrorLevelEvents.filter(::isRuntimeFailureEvent)
         val downgradedQualityEvents = persistedErrorLevelEvents.filterNot(::isRuntimeFailureEvent)
-            .filterNot(::isLegacyBenignIdentityWait)
+            .filterNot(::isLegacyBenignObservation)
         val persistedWarningEvents = sorted.filter {
             it.level == RunLogLevel.WARN && !isPreviousRunRecoveryEvent(it)
         }
@@ -106,6 +106,15 @@ object RunDiagnosticAnalyzer {
             )
         }
 
+        if (counters.incidentRejected > 0 || counters.incidentWriteFailures > 0 || counters.incidentPostLimited > 0) {
+            issues += RunDiagnosticIssue(
+                code = "INCIDENT_EVIDENCE_INCOMPLETE",
+                level = RunLogLevel.WARN,
+                title = "异常专项取证受限",
+                description = "拒绝 ${counters.incidentRejected} 次，写入失败 ${counters.incidentWriteFailures} 次，后置窗口受限 ${counters.incidentPostLimited} 次；不能据此判定异常已恢复。",
+                suggestedAction = "查看 incidents 中实际保留的触发及关联证据，并核对容量和队列统计。"
+            )
+        }
         if (counters.droppedEvents > 0 || counters.truncatedRecords > 0 || counters.writeFailures > 0 ||
             counters.errorDetailDroppedCount > 0
         ) {
@@ -122,12 +131,18 @@ object RunDiagnosticAnalyzer {
         val unknownOriginEvents = sorted.filter {
             val text = it.message.uppercase()
             it.inputOrigin.equals("UNKNOWN", ignoreCase = true) ||
-                text.contains("ORIGIN=UNKNOWN") || text.contains("INPUTORIGIN=UNKNOWN") ||
                 it.inputOriginEvidence.equals("NO_MATCHING_FREEDOM_ACTION", ignoreCase = true) ||
-                text.contains("NO_MATCHING_FREEDOM_ACTION")
+                (it.severitySource == RunLogSeveritySource.LEGACY_INFERRED &&
+                    !it.eventType.startsWith("MODEL_") && !it.eventType.startsWith("MESSAGE_SEND_") &&
+                    (Regex("(?:^|[;；\\s])(?:INPUTORIGIN|ORIGIN)=UNKNOWN(?:$|[;；\\s])").containsMatchIn(text) ||
+                        text.contains("NO_MATCHING_FREEDOM_ACTION")))
         }
         if (unknownOriginEvents.isNotEmpty()) {
-            val relatedActionEvents = sorted.filter { it.actionId != null }
+            val relatedActionEvents = sorted.filter {
+                it.actionId != null &&
+                    (it.severitySource == RunLogSeveritySource.LEGACY_INFERRED ||
+                        it.category in setOf(RunLogCategory.INPUT, RunLogCategory.GESTURE, RunLogCategory.NAVIGATION))
+            }
             val evidence = (unknownOriginEvents.take(10) + relatedActionEvents.takeLast(10))
                 .map { it.sequence }.distinct().sorted()
             val crossWindowHint = unknownOriginEvents.any { unknown ->
@@ -262,13 +277,21 @@ object RunDiagnosticAnalyzer {
             event.errorType.isNullOrBlank() && event.errorDetail.isNullOrBlank() &&
             RunLogBudgetPolicy.isBenignIdentityObservationWait(event.message)
 
+    private fun isLegacyBenignObservation(event: RunDiagnosticEvent): Boolean =
+        isLegacyBenignIdentityWait(event) ||
+            (event.level == RunLogLevel.ERROR && event.result == "FAILED_OR_EXCEPTION" &&
+                event.errorType.isNullOrBlank() && event.errorDetail.isNullOrBlank() &&
+                RunLogBudgetPolicy.isBenignPrivateRowRecoveryTransition(event.message))
+
     /** True only for a confirmed error/fatal event belonging to the run being diagnosed. */
     fun isRuntimeFailureEvent(event: RunDiagnosticEvent): Boolean =
         !isPreviousRunRecoveryEvent(event) && (
             event.level == RunLogLevel.FATAL ||
                 (event.level == RunLogLevel.ERROR &&
-                    !isLegacyBenignIdentityWait(event) &&
-                    !RunLogBudgetPolicy.isNonFatalQualityWarningMessage(event.message))
+                    (event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED ||
+                        (!isLegacyBenignObservation(event) &&
+                            (!event.errorType.isNullOrBlank() || !event.errorDetail.isNullOrBlank() ||
+                                !RunLogBudgetPolicy.isNonFatalQualityWarningMessage(event.message)))))
             )
 
     private fun isMessageDirectionUnresolvedEvent(event: RunDiagnosticEvent): Boolean =

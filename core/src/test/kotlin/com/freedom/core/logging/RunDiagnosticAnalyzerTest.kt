@@ -371,6 +371,23 @@ class RunDiagnosticAnalyzerTest {
     }
 
     @Test
+    fun t05LegacyRecoveryTransitionDoesNotCountAsErrorButTypedFailureDoes() {
+        val legacy = event(1, 1, "private_recovery",
+            "AI 私聊异常会话[RELOCATION_ORIGIN_VERIFIED]：已重新找到目标或确认已读边界；保留未解决身份"
+        ).copy(level = RunLogLevel.ERROR, result = "FAILED_OR_EXCEPTION")
+        val quality = event(2, 2, "private_recovery",
+            "AI 私聊异常会话[INCOMPLETE_UNREAD_RETRYABLE]：unresolved=1；cacheWrite=false；保持检查点"
+        ).copy(level = RunLogLevel.ERROR, result = "FAILED_OR_EXCEPTION")
+        val actual = quality.copy(sequence = 3, errorType = "IllegalStateException")
+        val detail = legacy.copy(sequence = 4, errorDetail = "actual failure")
+        val report = RunDiagnosticAnalyzer.analyze("RUN_T05", "STOPPED", 0, 5,
+            listOf(legacy, quality, actual, detail), RunDiagnosticCounters(errorEvents = 4))
+        assertEquals(2L, report.counters.errorEvents)
+        assertEquals(1L, report.counters.warningEvents)
+        assertEquals(listOf(3L, 4L), report.issues.first { it.code == "RUNTIME_ERRORS_PRESENT" }.evidenceSequences)
+    }
+
+    @Test
     fun zeroDirectionUnknownSummaryDoesNotCreateFalseDirectionIssue() {
         val warningSummary = event(
             1, 1, "chat_batch_summary", "AI 模式消息批次摘要：状态=WARN；方向不明=0；OCR失败区域=0"
@@ -424,6 +441,68 @@ class RunDiagnosticAnalyzerTest {
         )
 
         assertTrue(report.issues.none { it.code == "MESSAGE_DIRECTION_UNRESOLVED" })
+    }
+
+    @Test
+    fun l11bProducerSeverityIsAuthoritativeAndLegacyUnknownSendOriginIsNotInput() {
+        val normal = RunDiagnosticInput(
+            "MODEL_REQUEST_FINISHED", RunLogLevel.INFO, RunLogCategory.TASK,
+            "AiModel", "origin=UNKNOWN; error=0; sendAttemptOrigin=UNKNOWN",
+            taskId = "AI_REPLY_PRIVATE_MESSAGES", traceId = "request-1", result = "SUCCEEDED",
+            requestGeneration = 7
+        ).toEvent("RUN", 1, 1, 1)
+        val declaredFailure = RunDiagnosticInput(
+            "explicit_failure", RunLogLevel.ERROR, RunLogCategory.DATA_QUALITY,
+            "Test", "AI 模式消息读取：状态=OCR_PARTIAL；OCR失败区域=1"
+        ).toEvent("RUN", 2, 2, 2)
+        val legacySend = event(3, 3, "MESSAGE_SEND_COMPLETED", "sendAttemptOrigin=UNKNOWN")
+        assertEquals(RunLogSeveritySource.PRODUCER_DECLARED, normal.severitySource)
+        assertEquals("AI_REPLY_PRIVATE_MESSAGES", normal.taskId)
+        assertEquals(7L, normal.requestGeneration)
+        assertTrue(RunDiagnosticAnalyzer.isRuntimeFailureEvent(declaredFailure))
+        val report = RunDiagnosticAnalyzer.analyze("RUN", "STOPPED", 0, 4,
+            listOf(normal, declaredFailure, legacySend), RunDiagnosticCounters(errorEvents = 1))
+        assertEquals(1L, report.counters.errorEvents)
+        assertEquals(0L, report.counters.warningEvents)
+        assertTrue(report.issues.none { it.code == "INPUT_ORIGIN_UNRESOLVED" ||
+            it.code == "POSSIBLE_CROSS_PAGE_ACTION_TRACE_GAP" })
+    }
+
+    @Test
+    fun l11bDeclaredOcrRequestIsNotCrossPageGestureEvidence() {
+        val ocr = RunDiagnosticInput(
+            "ocr_plugin_diagnostic", RunLogLevel.INFO, RunLogCategory.COLLECTION,
+            "OcrPlugin", "OCR request", actionId = "OCR-1"
+        ).toEvent("RUN", 1, 100, 100)
+        val input = RunDiagnosticInput(
+            "accessibility_event", RunLogLevel.WARN, RunLogCategory.INPUT,
+            "InputClassifier", "source unknown", inputOrigin = "UNKNOWN"
+        ).toEvent("RUN", 2, 200, 200)
+        val report = RunDiagnosticAnalyzer.analyze("RUN", "STOPPED", 0, 300,
+            listOf(ocr, input), RunDiagnosticCounters(warningEvents = 1))
+        assertTrue(report.issues.any { it.code == "INPUT_ORIGIN_UNRESOLVED" })
+        assertTrue(report.issues.none { it.code == "POSSIBLE_CROSS_PAGE_ACTION_TRACE_GAP" })
+    }
+
+    @Test
+    fun l11cIntentionalNormalRotationIsNotDiagnosticDataLoss() {
+        val report = RunDiagnosticAnalyzer.analyze("RUN", "STOPPED", 0, 10,
+            emptyList(), RunDiagnosticCounters(acceptedEvents = 100, writtenEvents = 100,
+                normalEvictedEvents = 90, normalEvictedBytes = 9000, retainedEvents = 10))
+        assertTrue(report.issues.none { it.code == "DIAGNOSTIC_DATA_INCOMPLETE" })
+        assertEquals(90L, report.counters.normalEvictedEvents)
+        val lost = RunDiagnosticAnalyzer.analyze("RUN", "STOPPED", 0, 10,
+            emptyList(), RunDiagnosticCounters(droppedEvents = 1, queueDroppedEvents = 1))
+        assertTrue(lost.issues.any { it.code == "DIAGNOSTIC_DATA_INCOMPLETE" })
+    }
+
+    @Test
+    fun l11dIncidentEvidenceLimitIsReportedSeparatelyFromNormalRotation() {
+        val report = RunDiagnosticAnalyzer.analyze("RUN", "STOPPED", 0, 10,
+            emptyList(), RunDiagnosticCounters(normalEvictedEvents = 100,
+                incidentCaptured = 16, incidentRejected = 1, incidentPostLimited = 2))
+        assertTrue(report.issues.any { it.code == "INCIDENT_EVIDENCE_INCOMPLETE" })
+        assertTrue(report.issues.none { it.code == "DIAGNOSTIC_DATA_INCOMPLETE" })
     }
 
     private fun event(

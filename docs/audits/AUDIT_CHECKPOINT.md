@@ -1,0 +1,161 @@
+# AUDIT_CHECKPOINT — PP 当前治理检查点
+
+仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
+
+| 字段 | 当前记录 |
+| --- | --- |
+| repository / branch | ttiaogou/FRDM / PP |
+| reviewedHead | 1ece9c3cc23f5537260202655f751528cf340c93 |
+| reviewedTree | 731a9c282685152e3b9817445ff3ef972cf4690d |
+| 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
+| 当前任务 | R11-B CI 第二次修复：启动记录专用判定顺序 |
+| 当前状态 | CI_CORRECTED / VERIFY_PENDING；46157001787 core 两项失败，架构与两 APK 已通过，CodeQL 初查运行中；新 CI 待验 |
+| 验证策略 | R11-B 保留启动正负向断言及新增路径元数据/后缀保护；独立 Kotlin 片段通过，完整 CI 待验 |
+| 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
+| 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
+| 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
+| 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
+| 改动范围 | RunLogBudgetPolicy、原日志单测、R00/R01 精确 pin 及治理记录；D01-F、R11-A、业务边界、S0、原清单和 CI 配置不改 |
+| 下一阶段 | 核验修复后完整 CI；原 D01-F 单按钮及综合导出、R11 边界及异常取证真机事项保留 |
+
+## R11-B 证据
+
+- 真机日志 169 条 WARN，16 份 incident，153 次拒绝。正常滚动的固定 UNKNOWN 说明、常规就绪转换等被旧关键词分级当作警告。原日志保留，只对已观测的精确正常 legacy 记录识别时间前缀及结构化说明；WARN 取证入口复用同一分类。真实未知页面、超时、失败和明确声明级别不降级，原有事件容量/高严重级别预留不改。新增真机样例正负向测试。
+- 原 ZIP 清单复核：incidents/page_nodes/page-1.json 已登记相对路径、大小和 SHA256，实际哈希相符；不改导出或 manifest。诊断节点文件及日志证据分开保留。新 CI/设备验证未执行完成，不推断全部告警为误判。
+
+## R11-A 证据
+
+- 用户照片显示动态加热为系统通知行，有红色 1 徽标且无普通时间戳。原分类器精确系统名称名单遗漏，可能被归为 UNCLASSIFIED；seq1431 私人未读=0、未分类=2、全体未读=1，随后滑动到 seq1477/1481 才出现边界候选；无同次行名称证明，不宣称唯一因果。
+- 仅新增精确名称，复用既有 privateBoundaryReadStatus(SYSTEM_ENTRY)=READ，原始未读徽标仍 UNREAD，禁止点击入私聊。原真实私人未读及未知未分类、稳定两次、恢复账本等保护不改。新增分类到业务边界回归断言，既有 l07cSystemBadgesAreReadForBoundaryWithoutChangingRawStateOrEligibility 等仍执行。新 CI/真机未验。
+
+## R10-B CI 修复证据
+
+- CI 46152556918 架构 job 141002125916：243 tests，3 failures；同一 PP reduction 规则指出 AppCompositionRoot 的 PageRuntimeLifecycle 引用 4 > 2。其他四个 job 跳过，不推断编译通过。
+- 将原 reconcileUnclassifiedPage 返回值改为只读观察结果：仅同代次、允许观察、未处于交接或 STOPPING、且仍然未确认时返回 true；首次转入未确认、已确认、旧代次返回 false。原状态转移及写权门禁不变。组装层复用返回值并校验同一 session，不自行增加生命周期判定。实际文本引用：AppCompositionRoot 4→2，RunSessionCoordinator 33→33；原架构 verifier 和阈值不改。
+- 原协调器回归增强首次/持续/旧代次/恢复断言，原测试仍保留；精确逆向复原前一 CI 源码，R00/R01 原清单不变。完整 CI 和真机待验证。
+
+## R10-B 本轮证据
+
+- 全局统一观察入口覆盖私聊、招呼、动态任务；连续观察仍 UNCLASSIFIED 才触发通用取证，准确包名/窗口 ID/代次匹配且 5 秒内的页面类告警可以触发；拦截/图片现有子事务明确证据失败在原 wait 回调触发，正常发送中、手势等待和退避不触发。无新调度器/任务授权。
+- 共用 MomoSocialAdapter 只读 captureAnomalyPage；目标包、当前窗口、runId 重验，NONE 文本模式，480 节点、48 深度、300ms；每轮至少间隔 1s、单份写入在途、诊断 warning lane 容量检查。重复结构及原因在 writer 去重；窗口/运行代次或原因变化可保留新证据。
+- RunIncidentEvidenceStore 原 writer 内独立异常节点保留 16 份、每份 128 KiB（最多 2 MiB/轮），结构 JSON 原子写入 incidents/page_nodes/page-N.json；普通 64 份预算/标准 16 份不变。超限不覆盖既有现场，过大缩减节点并保留截断信息；故障时也可能因窗口切换、无根、写队列满或容量耗尽未采到，不把取证变成业务前置条件。
+- 原诊断 manifest、ZIP 组合以及 incident history 复制校验包含异常节点文件，只有节点证据没有日志 incident 的轮次也保留；原历史 20 轮/16 MiB 上限仍生效。仅有精确窗口证据的告警才参与，未覆盖每个无上下文错误或崩溃后的页面；不为故障而持续采样所有节点。
+- 原 R05/R08/D01/R10-A 精确逆向经 R10-B 归一后继续核验，原 R00/R01 清单和 S0 不修改。新源码/测试未本地 Gradle 执行；真机、实际 ZIP 尚待验。
+
+## R10-A 本轮证据
+
+- 拦截设置页行已确认时不再读取 tv_user_name/原聊天标题；缺少状态标签可打开弹窗，不视为 OFF 或成功；实际 switch OFF 才切换，ON 才确认，之后允许已验证开关的返回路径。状态明确 OFF 则仍重新核验，不盲目切换。
+- 统一入口对非独立业务页面优先复用当前子事务的实际组件证据；独立页面匹配优先、原聊天身份返回确认、父租约/运行代次、窗口、实际命令 permit、检查点、用户触摸及 UNKNOWN 门禁全部保留。MomoPrivateFollowUpController 和 RunSessionCoordinator 不新增或改变权威状态。
+- 图片发送审计：WAIT_FREEDOM/WAIT_SELECTION 补用原 ownedSelectionTarget/ownedSendTarget（后者保持原相册 windowId 和代次条件）；保留原相册/目录/重试弹窗证据及具体发送防重复门禁。图片发送没有本次真机复现证据。
+- R10-A 精确修改指纹及逆向可恢复全部四个前置源码/测试 blob，D01-D3 与 R05-F 历史重建保持；M04 冻结动作解析器不改。原 SETTING_STATE_UNKNOWN 等待断言仅按已授权的确认行可打开/已验证可返回规则更新；未知页面和弹窗证据不足仍 WAIT。
+- 无本地 Gradle 或真机执行结果；本次报告不宣称通过。异常节点采集另一个已约定提交，不扩大本次。
+
+## 批次进度
+
+| 批次 | 状态及证据 |
+| --- | --- |
+| G01-A | 完成：[引用及冻结核查](FRDM-PP-G01-A-DOCUMENT-INTEGRITY-AUDIT.md)，46134802486 success |
+| G01-B | 完成：[现行架构说明](FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md)，46135597745 架构 gate success |
+| G01-C | 完成：[历史归档](FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md)，46136302512 架构 gate success |
+| G01-D | 完成：三文档已建，46136977140 架构 gate success |
+| G01-E | 完成：导航及精确保护接入，46137618668 完整 CI success |
+| G01-F | 累计差异、规范、归档、结构及已验收基线复核完成；完整 CI 46139876328 success |
+| D01-A | 只读核心链路审计；遗留引用未穷尽 |
+| D01-B | 独立节点 ZIP 退役子项实施，修复提交完整 CI 46142186044 success；剩余缓存/旧接收器未收敛 |
+| D01-C | 三范围统一导出已实施；完整 CI 46143262439 success |
+| D01-D1 | 旧批量 ZIP 打包器退役；完整 CI 46144656958 success |
+| D01-D2 | 旧节点检查器四个专属组件退役；完整 CI 46145903809 success |
+| D01-D3 | 用户专项授权 S0 节点旧广播及重复缓存退役；完整 CI 46147357411 success |
+| D01-D4 | 扩展全仓引用及专项回归；完整 CI 46148339153 success |
+| D01-E | 工程验收通过；真机未执行；候选问题保留 |
+
+## G01-F 复核及验收证据
+
+- G01-A 前基线 a61a7cf736a5e98d98b1325f7a244865e59b8805 与 G01-E HEAD 完整未截断 tree 比较：925 → 936 blob；Git compare 5 commits ahead、0 behind、50 renamed / 11 added / 10 modified（Git rename 为相似性分类）。仅两份非 Markdown 差异：G01-A 新增文档扫描器、G01-E 原 R01 测试追加；778 个原源码/规范/冻结清单/CI/Gradle 等保护范围文件 blob 一致，436 个物理 main Kotlin 文件不变。没有生产源码、业务测试、构建及工作流变更。
+- AGENTS 旧 blob e0879a754be35699d0cc8741caa4e31cccd1aa1b、新 blob edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f；原全文 7238 bytes 为新全文 9563 bytes 的完整前缀。十份规则 blob 与原 R01 一致；R01 原清单 033bb92c5bc369ba7d7e315ac11fd3bfc9b513a7，INTEGRITY.json 718949976c8ec98598f247fdd5d854e815101c03 均未变。现有 R01 精确迁移保留全部旧测试，新增三项结构/逆向验证。
+- 归档索引 53 项逐一比对：52 项原 blob 完全一致，旧 ARCHITECTURE.original.md 的 7 处链接反向恢复后全文与原文完全一致。重点检查 AGENTS、三份治理文档、归档索引 218 处仓库内部路径链接，无缺失目标；全仓词法扫描不证明外部 URL、锚点或动态路径有效。
+- [G01-E 架构 job 140956354191](https://github.com/ttiaogou/FRDM/actions/runs/46137618668/job/140956354191)：216 Python tests、三项新增测试均 ok、ARCHITECTURE CHECK PASSED；936 tracked / 934 text / 2 PNG / 110 文档及配套 / 0 链接异常候选。Unit tests and reports、Build Freedom debug APK、Build OCR plugin debug APK、CodeQL 均 completed/success。
+- [G01-E APK job 140956846775](https://github.com/ttiaogou/FRDM/actions/runs/46137618668/job/140956846775) 实际日志三次 BUILD SUCCESSFUL，R09F_APK_SIGNING_PAIR_VERIFIED SHA256=716ffba13bbb5019717d9eecfc21b793353005138a31ea1cdbafe607954b7220。普通、精简、OCR 工件均存在且查询时未过期；为同 run debug 配套，不是长期正式签名合同。
+- 台账 DOC-007/008 依据 G01-E 完整 CI 与 G01-F 实际复审关闭；其余 R09G-G01～09 及 GOV-001 保留原分类。职责表 A/B/C 不改变；尚未穷尽逐方法状态读写、动态调用图及全仓语义去重，不将结构验证当作全部 AI 合规或设备通过。用户延期真机 F01–F12 仍有效。
+- 此为治理工程基础设施验收，不是新增生产架构，不是对任何历史候选代码的删除授权。历史索引见 [归档](../archive/README.md)。
+
+## D01-B 本轮证据
+
+- 基线 S0 Service blob 2ee39d722c21947e1a73305ec8559e1f0226cdc8；其旧高亮接收器仍读取 LatestAccessibilityNodeDump。禁止为清理缓存而擅改 S0。
+- MainActivity 7e4148b1006924f66b11308f394b7752279f0984 → 94a8c122f60d52f24d59b4edb96d212a7d6a295d；LatestAccessibilityNodeDump 0373e7e20e2d921aebb2559fe910a6c7aed22c67 → 2d636faa98ed11fdecae133692ab3b4ff720905e。两文件均仅删 70 行，精确逆向重建原文。新检测 [D01-B](../../tools/architecture/test_pp_d01b_node_zip_retirement.py) 保留原 R08-D 历史逆向，R00/R01 追加准确 S1/证据 pin，未删减原断言。
+- 保留现有运行诊断、归档导出、可视化布局保存、自动监控摘要及缓存读写；D01-C 未施工。无本地 Gradle/真机结果；新提交 CI 状态以后续实际 Actions 为准。
+
+## D01-B CI 修复证据
+
+- [CI 46140766984](https://github.com/ttiaogou/FRDM/actions/runs/46140766984) 对 6dc090025ab32234804efe415b6f7bf295416056 completed/failure：架构及资源、Freedom APK、OCR APK、CodeQL 均 success；[单测 job 140966463064](https://github.com/ttiaogou/FRDM/actions/runs/46140766984/job/140966463064) App 961 项中 1 项失败，FloatingWindowLifecycleBoundaryTest.runRecordsZipExportRemainsIndependentOfTheFloatingWindow 第 106 行仍要求已授权退役的 launchNodeDumpExport() 存在。
+- 仅把旧存在性断言迁移为禁止入口及方法存在，更新 logExport 方法截取边界；原有悬浮生命周期、保存、回读、清理及其他断言不变。原测试 blob b7e725a22c349128aa720bf32fa8e13f95336ca9 → 9dc38c8285e88d2d30f033f414f46b7111e6eab2；R01 保留原清单并追加精确新 pin 与逆向重建检查。生产源码不变，新 CI 待验证。
+
+## D01-C 本轮证据
+
+- MainActivity 94a8c122f60d52f24d59b4edb96d212a7d6a295d → 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c；综合范围默认全部已封存样本，选择等待封存时复用原确认、轮询，保留原归档选择路径。诊断、归档、综合共用 createExportBundle、SAF、回读和保护性清理；未改请求码及保存事务。
+- SessionSampleArchiveManager 7840a6f0f279bd4b6f33bc6814c6e053eed059ae → c1527cfb178dffd2b429924f0a245cb6327edde3；只修正关联历史报告兼容条件，排除 active/finalizing、未关联历史封存要求与删除授权不变。
+- [D01-C 精确迁移测试](../../tools/architecture/test_pp_d01c_combined_export_migration.py) 接入原 R00/R01/D01-B/R08-D 历史链；[组合导出测试](../../app/src/test/java/com/freedom/ui/logs/D01cCombinedExportTest.kt) 覆盖双样本共享关联诊断、未封存、旧关联与未关联历史、独立异常、无样本情形、清理保护。新 CI 待验证，未本地构建/真机测试。
+
+## D01-D1 本轮证据
+
+- 基线 2f5a7a4aa0325cf14cc1163ffc280f56d8d2122a；[CI 46143262439](https://github.com/ttiaogou/FRDM/actions/runs/46143262439) 五个 job 全部 success。分批扫描同一 Git Tree 中 App main 239 个 Kotlin/Java/XML/AIDL/JSON/properties 文件，旧方法仅自身定义，明确已见两处单测调用；不将词法扫描冒充全仓动态调用分析。
+- SessionSampleArchiveManager c1527cfb178dffd2b429924f0a245cb6327edde3 → f64aa840ffb36e8ae9a679af9bbcb2af7fc1efe5，精确删除旧方法 61 行；现行 createExportBundle、cleanupAfterVerifiedExport、源指纹与封存保护逐字节不变。
+- SessionSampleArchiveManagerTest 755a8f1aa7c51037e3c1036223ea9e733d313423 → efbc15dfc2c46e3c976caa10270e07c34aa2fa25；旧多归档隔离、内容和源保护迁移至当前 samples/runId 结构，旧至少两条限制退役，验证单条有效及空选择无诊断拒绝。新增 [D01-D1 精确迁移与全模块引用门禁](../../tools/architecture/test_pp_d01d1_batch_packager_retirement.py)，串接 D01-C 历史逆向，原清单及 S0 不变。新 CI 待验，无本地 Gradle/真机结果。
+
+## D01-D2 本轮证据
+
+- 基线 080fcd17a43f919898435a720806b1d9b8440cb4；[CI 46144656958](https://github.com/ttiaogou/FRDM/actions/runs/46144656958) 五个 job 全部 success。接续 D01-D 首段 App 112 个文件引用扫描，对 D01-D1 基线其余 127 个 App main 文件扫描；四个候选标识仅在四个专属文件自身/组内出现，未声称穷尽动态调用。
+- 退役 S1 旧检查器文件及 blob：NodeInspectorDialog.kt 4ed1964e5f932df8ce3a02c72821e7e801f0d648；NodeInspectorBoundsMap.kt ab0dff47ab04ea956eede8d2ba9345177f577629；NodeInspectorTextFormatter.kt a6c7dbb92e20257fc41ad774ea6a4519a8d7b631；NodeCapturePresentationPort.kt dcea2c8aefabbd712435273a9262fcd51ec75f2d。原 manifest 与 S0 不变，R00 校验旧 pin、精确缺失与其它全部源码；新增 [D01-D2 检测](../../tools/architecture/test_pp_d01d2_legacy_inspector_retirement.py)。
+- AccessibilityInspectorPipelineBoundaryTest 14aa980f91bd9478b45b95790593439bd27167aa → 8acfe58fc2d9d9f6f6d6e0958a794c8b4b0e8bbb；只迁移旧 Activity 两项展示测试，逆向可恢复原文件，剩余 Service/窗口/预算/触摸/隐私测试原文不变。现行浮动搜索同步计算，旧 Activity 的 160ms 独立 executor 契约不再适用；不宣称性能等价、不改动现行搜索，后续独立性能评估。现行悬浮可视化、归档、Service、缓存、监控及共享 core 工具均未修改。新 CI 待验，无本地 Gradle/真机结果。
+
+## D01-D3 本轮证据
+
+- 基线 880aed8170612c9947caeca18e94301c9c8c089f；[CI 46145903809](https://github.com/ttiaogou/FRDM/actions/runs/46145903809) completed/success。接续 App main 235 文件引用扫描，旧四广播无其他发送者；仅作用于已授权节点旧链路，不将词法扫描等同动态可达性全证明。
+- S0 FreedomAccessibilityService 2ee39d722c21947e1a73305ec8559e1f0226cdc8 → 22d1c7743405d93be4f89013c927bc6f74ba5c0f，精确删除旧手动 receiver、两个旧高亮处理器、旧分支/注册/缓存引用及专属 imports/getter；原 manifest 不改、其余 75 个 S0 pin 不改。保留现行三个广播、统一事件入口、生命周期及手势校准。
+- MonitorActions 7178c1ab450d2f907654ca99b18074380b85d4ce → 33ba225388dd5db5cfc82fcbec2cb8d056c27ce9；AppCompositionRoot 0aed30d8527e25c3ac9d732b194a1f9aaf145b6f → 2611f7d457dbff02c2c4aef116714b86dfa8c7ef；MomoSocialAdapter e92cb4a3348146fa055fd3aa2b6abda2dac80824 → 8af64ca8d467e4d1eea9e8b2a7cdd411b2cee95f；AccessibilityTreePreviewUseCase 0ae9544e71ac944c2090b643ea755ddfedfe6f27 → ea7326f8099a31a976ead6904155fe63f37fc3e7。旧缓存 2d636faa98ed11fdecae133692ab3b4ff720905e 完整退役；监控运行门禁、350ms 防抖、串行扫描及结构化摘要原行为保留；归档记录原文不改。
+- 新增 [D01-D3 精确迁移检测](../../tools/architecture/test_pp_d01d3_legacy_node_cache_retirement.py)，八个修改的生产/单测源码可逆向恢复；历史缓存内容仅在测试证据中保留，继续串接 D01-B、D01-D2、R05-H、R08-F 旧逆向。原安全断言仍作用于现行链路或历史精确证据，不把旧单节点重新定位机制宣称为现行功能。完整新 CI 待验，无本地 Gradle/真机结果。
+
+## D01-D4 本轮证据
+
+- 8b51829fd256af52559bfba5c0549dc80a05c028 对应 CI 46147357411，五个 job 全部 success，233 项 Python 测试，D01-B/C/D1/D2/D3 16 项专项及 R00/R01 冻结门禁全部通过。Git Tree 937 个 tracked 文件，459 个 main 源码及文本资源（app 234、business 118、core 58、gesture 21、ocr-plugin-api 11、ocr-plugin 17）。已有门禁覆盖各自范围，不将全部 tracked 文件宣称为已逐个读取。
+- 新增 [D01-D4 全仓引用及专项回归](../../tools/architecture/test_pp_d01d4_node_export_reference_regression.py)，基于 git ls-files 检查运行源码、构建配置、旧广播字面量/参数、旧组件测试 import；保留历史证据及合法负向断言。检查三范围唯一打包、回读再清理、源数据保护、节点职责、窗口变化及生命周期；输出共享候选引用，不禁止合理使用。新 CI 待验，无本地 Gradle 或真机结果。
+- D01-013/014 新增候选：可视化失败分支保留当前快照的契约需决议；共享类型/工具引用待新门禁输出及语义核验。生产源码未改。D01-001～012 仍待真机，历史状态原样保留。
+
+## D01-E 最终集成验收证据
+
+- PP de167db5ca40c4b12dd12b541229b88434a52586 对应 [CI 46148339153](https://github.com/ttiaogou/FRDM/actions/runs/46148339153) completed/success，Architecture 140989188803、Unit 140989567134、Freedom APK 140989567094、OCR APK 140989567207、CodeQL 140989567126 全部成功。实际日志：237 Python tests（D01 专项 20 项），R00/R01 通过；新增扫描 runtime/config=476、test-source=279、tracked=938，通过其限定词法覆盖及负向检测。并非全仓动态调用穷尽。
+- 与 D01-A 基线 285c3d123d533e26aa68f3d2fab5d5b968329504 比较，两棵完整 Git Tree 未截断，7 commits ahead/0 behind，32 个文件变化（新增7、删除5、修改20）；生产涉及12文件，新增97行、删除1684行、净减1587行，含 D01-C 新功能；不是前述仅清理阶段的累计净减数。原 R00/R01 manifest、AGENTS、android-build workflow 原 blob 不变；S0 唯一获授权 Service 迁移受精确 pin 及逆向保护。
+- 三范围入口共享 MainActivity 唯一导出事务，SessionSampleArchiveManager 唯一打包/回读校验/保护性清理；GlobalNodeLayoutVisualizationUseCase 实时快照、自动 MonitorStore 结构摘要、MomoChatSampleNodeTreeStore 历史证据各自独立。D01-001～012 工程通过但 VERIFY_PENDING；D01-013 可视化失败仍保留快照待契约/设备复核；D01-014 NodeCaptureSource 仍供 NodeInspectorValidationReport 使用，planner 仅见定义/单测，独立审计；NodeTargetResolver/NodeTreeIndex 有有效生产引用，保留。
+- CI APK 工件：[普通版](https://github.com/ttiaogou/FRDM/actions/runs/46148339153/artifacts/15264847619)、[精简版](https://github.com/ttiaogou/FRDM/actions/runs/46148339153/artifacts/15264986392)、[配套 OCR](https://github.com/ttiaogou/FRDM/actions/runs/46148339153/artifacts/15264877229)、[测试报告](https://github.com/ttiaogou/FRDM/actions/runs/46148339153/artifacts/15265175016)，复核时均未过期；构建日志签名配对验证通过。未实际下载/安装工件或执行本地 Gradle/adb；不得把 CI 签名门禁等同设备验签。
+
+### D01-E 真机专项清单（全部 NOT_RUN）
+
+使用同一 CI 的配套 APK、授权测试设备/账号及脱敏样本。先备份需要保留的数据：导出成功回读后会清理符合条件的源数据。记录 APK/系统/目标应用版本、设备/时间、runId、实际操作、脱敏 ZIP 清单及日志；不要上传原始会话正文。
+
+| 编号 | 场景 | 预期 | 状态 |
+|---|---|---|---|
+| E01 | 普通版及配套 OCR 安装、授权、绑定；精简版单独复测 | 服务/悬浮窗、OCR 正常 | NOT_RUN |
+| E02 | 主界面及悬浮采集与导出 | 三范围一致，综合默认，独立节点 ZIP 不再出现 | NOT_RUN |
+| E03 | 实时节点边界、层级、多窗口、搜索与布局保存 | 只读当前目标，JSON 不含文本/描述；检查同步搜索响应 | NOT_RUN |
+| E04 | 页面/目标切换、清除、中断/断连；无可见边界及浮层附加失败 | 正常生命周期清空旧快照；失败后层级留存行为记录供 D01-013 决议 | NOT_RUN |
+| E05 | 动态浏览与停止 | 自动预览摘要、调度停止及业务隔离，无旧缓存入口 | NOT_RUN |
+| E06 | 正常采集封存、完整采集归档 ZIP | 历史节点、样本、截图/OCR及关联诊断按实际采集存在，运行 ID 隔离 | NOT_RUN |
+| E07 | 仅运行诊断 ZIP | 日志、已封存诊断和异常证据，不复制活动目录或停止任务 | NOT_RUN |
+| E08 | 综合 ZIP（空样本、多样本、活动采集） | 已封存全量、关联历史兼容、证据去重；当前采集需明确停止并完成封存或仅导出已有封存 | NOT_RUN |
+| E09 | SAF 取消、保存失败、回读失败 | 原始数据保留，失败提示明确 | NOT_RUN |
+| E10 | 成功回读及清理 | 只清理校验且符合资格的已导出源；保留活动、变化、被引用数据及新日志，业务运行不受意外影响 | NOT_RUN |
+
+真机状态需由实际设备证据更新；原 R09-F F01–F12 不被此专项替代。当前记录提交不自引用 SHA/CI，也不为记录其成功反复制造提交。
+
+## D01-F 本轮证据
+
+- 施工初始 R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68，[CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) 五项全部 success。提交前 PP 前进 R11-A/B，最终基线 04d704ef6137465f23c46768fe1fb5d4274e850a，[CI 46155874225](https://github.com/ttiaogou/FRDM/actions/runs/46155874225) 初查运行中。完整 tree 重新核对并保留 R11 变更及历史证据。用户截图显示三个按钮；授权唯一综合入口。
+- MainActivity 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c → 775008a3cc80927a913e569aa438c8e038dbad59；LogRecordsDialog cc26e51c6a2fb3788359b189ca23f979e1371f4f → 468cbf7f53b5cd88fed715847b09392d25fbabae。仅删独立诊断/归档按钮、launchLogExport、showArchiveExportActions、showSessionSampleArchiveExportPicker、confirmSessionSampleExport（含专属对话框），移除旧 picker 默认回调并更新封存提示。综合导出仍明确 includeAllDiagnostics=true、最近展示日志及全部已封存样本；有活动采集时保留仅导出已封存/确认停止并等待封存两种操作，不停止任务的默认选择不变。底层打包/回读/清理、诊断 writer、异常节点证据、布局保存及节点可视化不改。
+- [D01-F 精确迁移与单入口检测](../../tools/architecture/test_pp_d01f_single_export_entry.py)；原 D01-B/C/D4、R08-D 历史逆向继续核验，Kotlin 浮窗两个测试文件迁移过期 UI 契约；原 S0 与冻结清单不改。新 CI 待验，无本地 Gradle 或真机验收。
+- E02 现行预期改为主界面/悬浮入口均仅一个综合导出按钮。原 E06/E07 独立导出入口已退役，改为验证综合 ZIP 中对应采集/诊断子目录及内容；E08–E10 仍按原安全约束。保留 R11-A/B 最新真机证据及待验证项。
+
+## 接续维护
+
+- 每次获授权施工先读现行规范、[职责表](RESPONSIBILITY_MAP.md)、[台账](AUDIT_REGISTER.md) 和本检查点，核实实际 PP HEAD；只读或禁止写入任务不擅自维护文件。
+- 更新真实受影响职责/问题及证据；如无职责或问题变化，不强制改写对应文档。检查点在下一次获授权任务核实前一提交实际 CI 后更新；不把未知结果填 PASS、不为追写结果反复触发无意义提交。
+- 继续复用原有架构和业务测试。现有治理结构门禁保护编号、记录及导航，不证明所有业务无重复。GOV-001 与 R09-G 候选按独立授权逐项处理；F01–F12 设备结果仅在有实际证据后更新。

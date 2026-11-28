@@ -2,6 +2,10 @@ package com.freedom.adapters.social.momo
 
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.adapters.social.momo.momoReadBooleanOrFalse as safeBoolean
+import com.freedom.adapters.social.momo.momoReadIntOrZero as safeInt
+import com.freedom.adapters.social.momo.momoReadNodeOrNull as safeNode
+import com.freedom.adapters.social.momo.momoReadBounds as boundsOf
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
 import com.freedom.core.accessibility.api.ScreenRect
@@ -82,6 +86,115 @@ internal class MomoChatListSessionExtractor(
         val fullyInsideViewport: Boolean,
         val boundsValid: Boolean
     )
+
+    data class AiFinderOverlayInspection(
+        val bounds: ScreenRect?,
+        val foundVisible: Boolean,
+        val complete: Boolean
+    )
+
+    /**
+     * Nested active_rv widgets are horizontal recommendation carousels inside the inbox. Exclude
+     * their vertical bands from main-list swipes; otherwise a swipe may be consumed by a nested
+     * RecyclerView while the main inbox fingerprint remains unchanged.
+     */
+    fun findVisibleAuxiliaryRecyclerBounds(
+        root: AccessibilityNodeInfo,
+        viewport: ScreenRect,
+        targetPackage: String
+    ): List<ScreenRect>? {
+        val matches = runCatching {
+            root.findAccessibilityNodeInfosByViewId("$targetPackage:id/active_rv")
+        }.getOrNull() ?: return null
+        val bounds = ArrayList<ScreenRect>()
+        var invalidVisibleAuxiliaryBounds = false
+        try {
+            matches.forEach { node ->
+                val rect = Rect()
+                try {
+                    if (safeBoolean { node.isVisibleToUser } && safeBoolean { node.isScrollable }) {
+                        node.getBoundsInScreen(rect)
+                        val candidate = ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
+                        if (MomoChatListSessionPolicy.intersectsViewport(candidate, viewport) &&
+                            candidate.width >= viewport.width * 0.60f
+                        ) {
+                            if (!MomoChatListSessionPolicy.hasValidBounds(candidate)) {
+                                invalidVisibleAuxiliaryBounds = true
+                            } else {
+                                bounds += candidate
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // If the auxiliary node cannot be inspected, we cannot prove the swipe
+                    // path avoids it. Fail closed instead of risking a nested-list gesture.
+                    invalidVisibleAuxiliaryBounds = true
+                }
+            }
+        } finally {
+            matches.forEach { runCatching { it.recycle() } }
+        }
+        if (invalidVisibleAuxiliaryBounds) return null
+        return bounds.distinct()
+    }
+
+    /**
+     * Reads the exact mf_view overlay from the freshly acquired active root. The view-ID lookup
+     * is available because the AccessibilityService enables FLAG_REPORT_VIEW_IDS. Its children
+     * are deliberately not traversed: the FrameLayout bounds cover the complete control.
+     */
+    fun inspectAiFinderFloatingOverlay(root: AccessibilityNodeInfo, targetPackage: String): AiFinderOverlayInspection {
+        val matches = runCatching {
+            root.findAccessibilityNodeInfosByViewId("$targetPackage:id/mf_view")
+        }.getOrNull() ?: return AiFinderOverlayInspection(null, foundVisible = false, complete = false)
+        var foundVisible = false
+        var invalidVisibleBounds = false
+        var unionBounds: ScreenRect? = null
+        matches.forEach { node ->
+            try {
+                val viewId = safeString { node.viewIdResourceName?.toString().orEmpty() }
+                if (!MomoChatListSessionPolicy.isAiFinderFloatingView(viewId) ||
+                    !safeBoolean { node.isVisibleToUser }
+                ) return@forEach
+                foundVisible = true
+                val rect = Rect()
+                val readSucceeded = runCatching { node.getBoundsInScreen(rect) }.isSuccess
+                if (!readSucceeded || rect.right <= rect.left || rect.bottom <= rect.top) {
+                    invalidVisibleBounds = true
+                } else {
+                    val next = ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
+                    val previous = unionBounds
+                    unionBounds = if (previous == null) next else ScreenRect(
+                        left = minOf(previous.left, next.left),
+                        top = minOf(previous.top, next.top),
+                        right = maxOf(previous.right, next.right),
+                        bottom = maxOf(previous.bottom, next.bottom)
+                    )
+                }
+            } finally {
+                runCatching { node.recycle() }
+            }
+        }
+        return AiFinderOverlayInspection(
+            bounds = unionBounds,
+            foundVisible = foundVisible,
+            complete = !invalidVisibleBounds && (!foundVisible || unionBounds != null)
+        )
+    }
+
+    fun resolveLocalPath(
+        root: AccessibilityNodeInfo,
+        relativePath: List<Int>
+    ): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(root)
+        for (index in relativePath) {
+            val parent = current ?: return null
+            val child = safeNode { parent.getChild(index) }
+            runCatching { parent.recycle() }
+            current = child ?: return null
+        }
+        return current
+    }
 
     fun extractRoot(
         root: AccessibilityNodeInfo,
@@ -197,10 +310,13 @@ internal class MomoChatListSessionExtractor(
                 }
                 val itemLayout = userContainer.node
                 val rowBounds = boundsOf(itemLayout)
-                val rowVisibleToUser = safeBoolean { itemLayout.isVisibleToUser }
+                val visibility = runCatching { itemLayout.isVisibleToUser }.getOrNull()
+                val rowVisibleToUser = visibility == true
                 val rowBoundsValid = MomoChatListSessionPolicy.hasValidBounds(rowBounds)
                 val inViewport = MomoChatListSessionPolicy.intersectsViewport(rowBounds, viewport)
-                if (!rowBoundsValid) invalidRowBoundsCount++
+                // A confirmed invisible recycled holder supplies no boundary evidence.
+                // Unknown visibility remains fail-closed, just like a visible invalid row.
+                if (!rowBoundsValid && visibility != false) invalidRowBoundsCount++
                 if (!rowBoundsValid || !inViewport) {
                     recycle(itemLayout)
                     continue
@@ -934,12 +1050,6 @@ internal class MomoChatListSessionExtractor(
         }.getOrDefault(false)
     }
 
-    private fun boundsOf(node: AccessibilityNodeInfo): ScreenRect {
-        val rect = Rect()
-        runCatching { node.getBoundsInScreen(rect) }
-        return ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
-    }
-
     private fun empty(reason: String) = MomoChatListSessionExtraction(
         viewport = null,
         candidates = emptyList(),
@@ -954,10 +1064,6 @@ internal class MomoChatListSessionExtractor(
 
     private inline fun safeString(block: () -> String?): String =
         runCatching { block().orEmpty() }.getOrDefault("")
-    private fun safeBoolean(block: () -> Boolean): Boolean = runCatching(block).getOrDefault(false)
-    private fun safeInt(block: () -> Int): Int = runCatching(block).getOrDefault(0)
-    private fun safeNode(block: () -> AccessibilityNodeInfo?): AccessibilityNodeInfo? = runCatching(block).getOrNull()
-
     companion object {
         private const val STATUS_NEW_VIEW_ID = "chatlist_item_tv_status_new"
         private const val ITEM_LAYOUT_VIEW_ID = "item_layout"

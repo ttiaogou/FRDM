@@ -1,6 +1,7 @@
 package com.freedom.data
 
 import com.freedom.core.logging.RunDiagnosticReport
+import com.freedom.core.logging.RunLogBudgetPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +38,30 @@ internal object RunDiagnosticReportFormatter {
             }
         })
 
+    /** The existing JSON size ceiling and compatibility fallback, without file ownership. */
+    fun toBoundedJson(report: RunDiagnosticReport): String {
+        val json = toJson(report).toString(2)
+        return if (RunLogBudgetPolicy.utf8Size(json) <= RunLogBudgetPolicy.MAX_DIAGNOSTIC_REPORT_BYTES) {
+            json
+        } else {
+            JSONObject()
+                .put("schemaVersion", 1)
+                .put("runId", report.runId)
+                .put("result", report.result)
+                .put("conclusion", "诊断 JSON 达到容量上限；请查看同目录的精简 TXT 报告。")
+                .put("issuesOmitted", report.issues.size)
+                .toString(2)
+        }
+    }
+
+    fun toSummaryText(report: RunDiagnosticReport): String = buildString {
+        append("Freedom 任务诊断摘要\n")
+        append("Run ID：").append(report.runId).append('\n')
+        append("任务结果：").append(report.result).append('\n')
+        append("问题数量：").append(report.issues.size).append('\n')
+        append("结论：").append(report.conclusion)
+    }
+
     fun toText(report: RunDiagnosticReport): String = buildString {
         append("Freedom 自主运行诊断报告\n")
         append("=".repeat(54)).append('\n')
@@ -49,6 +74,19 @@ internal object RunDiagnosticReportFormatter {
         append("容量与完整性统计\n")
         append("已接收事件：").append(report.counters.acceptedEvents).append('\n')
         append("成功写入事件：").append(report.counters.writtenEvents).append('\n')
+        append("当前保留事件：").append(report.counters.retainedEvents).append('\n')
+        append("正常滚动淘汰：").append(report.counters.normalEvictedEvents).append(" 条 / ")
+            .append(report.counters.normalEvictedBytes).append(" 字节（非采集失败）\n")
+        append("队列丢弃：").append(report.counters.queueDroppedEvents)
+            .append("；预算拒绝：").append(report.counters.budgetDroppedEvents).append('\n')
+        append("异常专项取证：").append(report.counters.incidentCaptured)
+            .append("；拒绝=").append(report.counters.incidentRejected)
+            .append("；写入失败=").append(report.counters.incidentWriteFailures)
+            .append("；后置窗口受限=").append(report.counters.incidentPostLimited).append('\n')
+        append("异常事务：重复合并=").append(report.counters.incidentMerged)
+            .append("；已恢复=").append(report.counters.incidentResolved)
+            .append("；未解决=").append(report.counters.incidentUnresolved)
+            .append("；中断=").append(report.counters.incidentInterrupted).append('\n')
         append("事件日志字节：").append(report.counters.eventBytes).append('\n')
         append("错误：").append(report.counters.errorEvents).append("；警告：").append(report.counters.warningEvents).append('\n')
         append("去重合并：").append(report.counters.deduplicatedEvents).append('\n')

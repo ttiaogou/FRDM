@@ -22,19 +22,17 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.freedom.accessibility.FreedomAccessibilityService
-import com.freedom.adapters.accessibility.diagnostics.LatestAccessibilityNodeDump
 import com.freedom.adapters.android.MonitorActions
 import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.OcrReviewEntry
 import com.freedom.application.ports.MonitorControlRepository
+import com.freedom.application.ports.DisplayLogExportSnapshot
 import com.freedom.adapters.accessibility.android.MonitorOverlay
 import com.freedom.stability.MonitorKeepAliveService
 import com.freedom.ui.calibration.GestureCalibrationUiController
@@ -43,7 +41,7 @@ import com.freedom.ui.config.ConfigurationHome
 import com.freedom.ui.config.AiModelConfigurationScreen
 import com.freedom.ui.config.PersonalizationScreen
 import com.freedom.ui.config.TargetAppEditor
-import com.freedom.ui.logs.LogRecordsDialog
+import com.freedom.ui.logs.CollectionExportDialog
 import com.freedom.ui.logs.LogTextFormatter
 import com.freedom.ui.logs.SessionSampleArchive
 import com.freedom.ui.logs.SessionSampleArchiveManager
@@ -74,10 +72,13 @@ class MainActivity : Activity() {
 
     private var configurationHome: ConfigurationHome? = null
     private var receiverRegistered = false
-    private var pendingLogExportContent: String? = null
-    private var pendingSessionSampleExportFile: File? = null
-    private var pendingSessionSampleExportTemporary = false
-    private var pendingNodeDumpExportFile: File? = null
+    private data class PendingCollectionExport(
+        val archive: File,
+        val receipt: SessionSampleArchiveManager.ExportReceipt,
+        val displayLogs: DisplayLogExportSnapshot?
+    )
+    private var pendingSessionSampleExport: PendingCollectionExport? = null
+    private var sessionSampleExportRunning = false
     private var pendingReopenConfigPanelAfterSettings = false
     private var pendingReopenConfigPanelAfterNotificationPermission = false
     private var pendingEnableFloatingLogAfterOverlayPermission = false
@@ -378,7 +379,9 @@ class MainActivity : Activity() {
                 onTaskParametersChanged = taskLaunchParametersStore::write,
                 onTargetClick = ::showTargetPicker,
                 onPersonalization = ::showPersonalizationPage,
-                onRecordsTab = ::showRecords,
+                onImageResourceImportRequested = ::launchImageResourceImport,
+                onImageResourceClearRequested = ::clearImportedImageResources,
+                onCollectionExport = ::showCollectionExportActions,
                 onOpenDrawer = { configPanel.show() },
                 onRunClick = ::toggleMonitoring
             )
@@ -924,29 +927,33 @@ class MainActivity : Activity() {
     }
 
     private fun showOcrCorrectionDialog(entry: OcrReviewEntry) {
-        val input = EditText(this).apply {
-            hint = "可填写图片中实际显示的正确文字（非必填）"
-            minLines = 2
-            maxLines = 5
-            setText(entry.correctedText)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("标记为识别错误")
-            .setMessage("确认当前 OCR 文本有误。录入正确文本可用于后续人工对照，但不是必填项。")
-            .setView(input)
-            .setNegativeButton("取消") { _, _ -> showOcrReviewDetail(entry) }
-            .setPositiveButton("保存核验结果") { _, _ ->
-                val saved = ocrReviewRepository.markReviewed(
-                    entry.batchId,
-                    entry.entryId,
-                    OcrReviewRepository.REVIEW_INCORRECT,
-                    input.text?.toString().orEmpty()
-                )
-                if (saved) showOcrReviewDetail(entry)
-                else Toast.makeText(this, "保存人工核验结果失败", Toast.LENGTH_LONG).show()
+        val input = FreedomUi.editorInput(
+            this, ::dp, entry.correctedText.orEmpty(),
+            android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            "可填写图片中实际显示的正确文字（非必填）", multiline = true
+        )
+        val content = FreedomUi.editorContent(this, ::dp)
+        FreedomUi.addEditorInput(content, input, ::dp)
+        val dialog = FreedomUi.createEditorDialog(
+            this, "标记为识别错误", content,
+            positiveLabel = "保存核验结果",
+            message = "确认当前 OCR 文本有误。录入正确文本可用于后续人工对照，但不是必填项。",
+            onCancel = { showOcrReviewDetail(entry) }
+        )
+        FreedomUi.showEditorDialog(dialog, this, ::dp, input) {
+            val saved = ocrReviewRepository.markReviewed(
+                entry.batchId,
+                entry.entryId,
+                OcrReviewRepository.REVIEW_INCORRECT,
+                input.text?.toString().orEmpty()
+            )
+            if (saved) {
+                dialog.dismiss()
+                showOcrReviewDetail(entry)
+            } else {
+                input.error = "保存人工核验结果失败"
             }
-            .show()
+        }
     }
 
     private fun addOcrReviewImage(parent: LinearLayout, title: String, path: String?) {
@@ -1154,7 +1161,7 @@ class MainActivity : Activity() {
                     .setTitle(if (outcome.isSuccess) "OCR 测试完成" else "OCR 测试失败")
                     .setMessage(message)
                     .setPositiveButton("确定", null)
-                    .setNeutralButton("查看运行日志") { _, _ -> showRecords() }
+                    .setNeutralButton("采集与导出") { _, _ -> showCollectionExportActions() }
                     .show()
             }
         }, "Freedom-OCR-Image-Test").apply { isDaemon = true }.start()
@@ -1313,10 +1320,6 @@ class MainActivity : Activity() {
                 activity = this,
                 dp = ::dp,
                 onBack = ::showConfigurationPage,
-                taskParameters = { taskLaunchParametersStore.read() },
-                onTaskParametersChanged = taskLaunchParametersStore::write,
-                onImageResourceImportRequested = ::launchImageResourceImport,
-                onImageResourceClearRequested = ::clearImportedImageResources,
                 loadAiReplyPersonalization = aiReplyPersonalizationRepository::load,
                 onAiReplyPersonalizationChanged = aiReplyPersonalizationRepository::save
             ).create()
@@ -1365,7 +1368,7 @@ class MainActivity : Activity() {
                 )
                 taskLaunchParametersStore.write(updated)
                 imagePoolOperationRunning = false
-                if (currentScreen == Screen.PERSONALIZATION) showPersonalizationPage()
+                configurationHome?.refreshTaskParameters()
                 Toast.makeText(this,
                     if (failed.isEmpty()) "图片池已清空" else "部分图片无法移除，保留 ${failed.size} 张",
                     Toast.LENGTH_LONG).show()
@@ -1759,181 +1762,74 @@ class MainActivity : Activity() {
         return SessionSampleArchiveManager.listSealedArchives(runsDirectory)
     }
 
-    private fun showRecords() {
-        LogRecordsDialog.show(
+    /** The Activity owns the single export entry, shared by the main and floating menus. */
+    private fun showCollectionExportActions() {
+        CollectionExportDialog.show(
             activity = this,
-            records = monitorRepository.logs(),
-            sampleRuns = listSessionSampleArchives(),
-            dp = { value -> dp(value) },
-            onExportLogs = ::launchLogExport,
-            onShowDiagnosticReport = { diagnostics.latestReportText() },
-            onCleared = {
-                monitorRepository.clearLogs()
-                refreshScreen()
-            }
+            dp = ::dp,
+            title = "采集与导出",
+            actions = listOf(
+                CollectionExportDialog.Action(
+                    label = "综合导出 ZIP",
+                    description = "统一打包全部可用已封存采集归档（含会话样本、截图、OCR、节点树）、运行诊断、异常证据及最近展示日志",
+                    primary = true
+                ) { showCombinedExportActions() },
+            ),
+            message = "导出可能包含个人信息。保存并回读校验成功后，符合保护条件的源数据及已导出的展示日志将被清理；取消或保存失败保留原始数据。"
         )
     }
 
-    /** This is the single entry sheet opened from the green floating-button action. */
-    private fun showCollectionExportActions() {
-        // Keep recovery and sealed/active classification in one pass so a partially written
-        // ZIP is never presented as an exportable archive.
-        val sealedArchives = listSessionSampleArchives()
-        val runsDirectory = sessionSampleRunsDirectory()
-        val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(runsDirectory)
-        val runRequested = monitorRepository.isRunRequested()
-
-        val actions = ArrayList<Pair<String, () -> Unit>>()
-        actions += "导出最近节点预览 ZIP" to { launchNodeDumpExport() }
-        when {
-            activeRunIds.isNotEmpty() && monitorRepository.isRunRequested() -> {
-                actions += "停止当前采集、封存后导出 ZIP" to {
-                    confirmStopCurrentRunAndExport(activeRunIds)
-                }
-            }
-            activeRunIds.isNotEmpty() -> {
-                actions += "等待当前采集封存完成并导出 ZIP" to {
-                    beginWaitingForSessionArchiveSeal(activeRunIds)
-                }
-            }
-            runRequested -> {
-                actions += "停止当前运行并检查采集归档" to {
-                    confirmStopCurrentRunAndExport(emptySet())
-                }
-            }
-        }
-        if (sealedArchives.isNotEmpty()) {
-            actions += "导出已封存采集归档 ZIP（${sealedArchives.size}）" to {
-                showSessionSampleArchiveExportPicker()
-            }
-        } else if (activeRunIds.isEmpty() && !runRequested) {
-            actions += "暂无已封存的采集归档" to {
-                Toast.makeText(this, "暂无已封存的采集归档", Toast.LENGTH_LONG).show()
-            }
-        }
-
-        lateinit var dialog: AlertDialog
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(14))
-            background = FreedomUi.roundedSurface(dp(18), FreedomUi.BACKGROUND, FreedomUi.DIVIDER)
-            minimumHeight = dp(250)
-        }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(TextView(this).apply {
-            text = "采集与导出"
-            textSize = 19f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(FreedomUi.TEXT)
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        header.addView(TextView(this).apply {
-            text = "×"
-            textSize = 28f
-            gravity = Gravity.CENTER
-            setTextColor(FreedomUi.TEXT)
-            contentDescription = "关闭采集与导出"
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { dialog.dismiss() }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        root.addView(header)
-        root.addView(View(this).apply {
-            setBackgroundColor(FreedomUi.DIVIDER)
-        }, LinearLayout.LayoutParams(-1, dp(1)))
-
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        actions.forEachIndexed { index, action ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(58)
-                setPadding(dp(4), dp(8), dp(4), dp(8))
-                isClickable = true
-                isFocusable = true
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x26718E22),
-                    GradientDrawable().apply {
-                        setColor(Color.TRANSPARENT)
-                        cornerRadius = dp(10).toFloat()
-                    },
-                    GradientDrawable().apply {
-                        setColor(Color.WHITE)
-                        cornerRadius = dp(10).toFloat()
-                    }
-                )
-                setOnClickListener {
-                    dialog.dismiss()
-                    action.second.invoke()
-                }
-            }
-            row.addView(TextView(this@MainActivity).apply {
-                text = action.first
-                textSize = 14f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(FreedomUi.TEXT)
-                maxLines = 2
-                gravity = Gravity.CENTER_VERTICAL
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(TextView(this@MainActivity).apply {
-                text = "›"
-                textSize = 24f
-                gravity = Gravity.CENTER
-                setTextColor(FreedomUi.MUTED)
-            }, LinearLayout.LayoutParams(dp(28), dp(42)))
-            list.addView(row)
-            if (index < actions.lastIndex) {
-                list.addView(View(this@MainActivity).apply {
-                    setBackgroundColor(FreedomUi.DIVIDER)
-                }, LinearLayout.LayoutParams(-1, dp(1)))
-            }
-        }
-        root.addView(ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            addView(list)
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        dialog = AlertDialog.Builder(this).setView(root).create()
-        dialog.show()
-        FreedomUi.styleAlertDialog(dialog, this, ::dp, widthFraction = 0.92f)
-    }
-
-    private fun showSessionSampleArchiveExportPicker(preselectedRunIds: Set<String> = emptySet()) {
+    private fun showCombinedExportActions() {
         val archives = listSessionSampleArchives()
-        if (archives.isEmpty()) {
-            Toast.makeText(this, "暂无已封存的采集归档；正在采集的任务需要先停止并完成封存", Toast.LENGTH_LONG).show()
+        val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(sessionSampleRunsDirectory())
+        if (activeRunIds.isEmpty()) {
+            confirmCombinedExport(archives)
             return
         }
-        val labels = archives.map { archive ->
-            "${archive.runId} · ${archive.durationLabel()} · ${archive.sampleCountLabel()}"
-        }.toTypedArray()
-        val checked = BooleanArray(archives.size) { index -> archives[index].runId in preselectedRunIds }
-        AlertDialog.Builder(this)
-            .setTitle("选择要导出的采集归档")
-            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
-                checked[index] = isChecked
-            }
-            .setNegativeButton("取消", null)
-            .setPositiveButton("下一步") { _, _ ->
-                val selected = archives.filterIndexed { index, _ -> checked[index] }
-                if (selected.isEmpty()) {
-                    Toast.makeText(this, "请至少选择一条采集归档", Toast.LENGTH_SHORT).show()
-                } else {
-                    confirmSessionSampleExport(selected)
+        val actions = listOf(
+            CollectionExportDialog.Action(
+                label = "导出当前全部已封存数据",
+                description = "不停止当前运行；活动或尚未封存的数据不参与导出",
+                primary = true
+            ) { confirmCombinedExport(archives) },
+            CollectionExportDialog.Action(
+                label = if (monitorRepository.isRunRequested()) "停止当前采集、封存后综合导出" else "等待当前采集封存后综合导出"
+            ) {
+                confirmStopCurrentRunAndExport(activeRunIds) {
+                    confirmCombinedExport(listSessionSampleArchives())
                 }
+            }
+        )
+        CollectionExportDialog.show(
+            activity = this,
+            dp = ::dp,
+            title = "综合导出 ZIP",
+            actions = actions,
+            message = "已有 ${archives.size} 条已封存采集归档；另有 ${activeRunIds.size} 条采集尚未封存。"
+        )
+    }
+
+    private fun confirmCombinedExport(archives: List<SessionSampleArchive>) {
+        AlertDialog.Builder(this)
+            .setTitle("综合导出 ZIP")
+            .setMessage(
+                "全部可用已封存采集归档（${archives.size} 条）、运行诊断、异常证据和最近展示日志将合并为一个 ZIP。\n\n" +
+                    "正在运行或尚未封存的目录不会打包；没有采集归档时仍可导出运行诊断。\n\n" +
+                    "内容可能包含聊天文本、截图及其他个人信息。保存并回读校验成功后，仅清理符合保护条件的源数据及已导出的展示日志；取消或保存失败保留原始数据。"
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton("导出 ZIP") { _, _ ->
+                val snapshot = monitorRepository.snapshotDisplayLogsForExport()
+                beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)
             }
             .show()
     }
 
-    /** Stopping the run is explicit and confirmed; sealing is observed before opening the picker. */
-    private fun confirmStopCurrentRunAndExport(activeRunIds: Set<String>) {
+    /** Stopping the run is explicit and confirmed; sealing is observed before comprehensive export confirmation. */
+    private fun confirmStopCurrentRunAndExport(
+        activeRunIds: Set<String>,
+        onSealed: (Set<String>) -> Unit
+    ) {
         val runRequested = monitorRepository.isRunRequested()
         val message = buildString {
             if (runRequested) {
@@ -1946,7 +1842,7 @@ class MainActivity : Activity() {
             } else {
                 append("当前尚未发现活动采集标记；停止后会检查是否实际生成了本轮 ZIP。\n\n")
             }
-            append("只有检测到完整生成的 ZIP 后，才会进入导出选择。")
+            append("只有检测到完整生成的 ZIP 后，才会进入综合导出确认。")
         }
         AlertDialog.Builder(this)
             .setTitle(if (runRequested) "停止当前运行并封存采集" else "等待采集归档封存")
@@ -1970,7 +1866,8 @@ class MainActivity : Activity() {
                 beginWaitingForSessionArchiveSeal(
                     targetRunIds = activeRunIds,
                     baselineZipNames = baselineZipNames,
-                    requestedAtMillis = requestedAtMillis
+                    requestedAtMillis = requestedAtMillis,
+                    onSealed = onSealed
                 )
             }
             .show()
@@ -1983,7 +1880,8 @@ class MainActivity : Activity() {
             ?.map { it.name }
             ?.toSet()
             .orEmpty(),
-        requestedAtMillis: Long = System.currentTimeMillis()
+        requestedAtMillis: Long = System.currentTimeMillis(),
+        onSealed: (Set<String>) -> Unit
     ) {
         archiveSealWaitRunnable?.let { archiveSealHandler.removeCallbacks(it) }
         val startedAtMillis = System.currentTimeMillis()
@@ -2023,8 +1921,8 @@ class MainActivity : Activity() {
                 monitorRepository.addLog(
                     timestamp() + "  采集导出：本轮 ZIP 已完成封存；runIds=${sealedIds.joinToString(",")}"
                 )
-                Toast.makeText(this, "采集 ZIP 已封存，请选择要导出的归档", Toast.LENGTH_LONG).show()
-                showSessionSampleArchiveExportPicker(sealedIds)
+                Toast.makeText(this, "采集 ZIP 已封存，请确认综合导出", Toast.LENGTH_LONG).show()
+                onSealed(sealedIds)
                 return@Runnable
             }
 
@@ -2037,8 +1935,8 @@ class MainActivity : Activity() {
                             (targetRunIds.isEmpty() || archive.runId in targetRunIds)
                     }
                 if (newlySealed.isNotEmpty()) {
-                    Toast.makeText(this, "已发现封存归档，请选择导出", Toast.LENGTH_LONG).show()
-                    showSessionSampleArchiveExportPicker(newlySealed.map { it.runId }.toSet())
+                    Toast.makeText(this, "已发现封存归档，请确认综合导出", Toast.LENGTH_LONG).show()
+                    onSealed(newlySealed.map { it.runId }.toSet())
                 } else {
                     monitorRepository.addLog(
                         timestamp() + "  采集导出：等待 ZIP 封存超时；targetRunIds=${targetRunIds.joinToString(",")}"
@@ -2048,7 +1946,7 @@ class MainActivity : Activity() {
                         "尚未发现本轮已封存 ZIP。请检查运行记录中的“样本包已封存”或封存失败信息；不会访问 Android/data 私有目录。",
                         Toast.LENGTH_LONG
                     ).show()
-                    showSessionSampleArchiveExportPicker()
+                    onSealed(emptySet())
                 }
                 return@Runnable
             }
@@ -2058,168 +1956,20 @@ class MainActivity : Activity() {
         archiveSealHandler.post(poll)
     }
 
-    /** Open Android's system document picker; no storage permission is required. */
-    private fun launchLogExport(records: List<String>) {
-        val content = buildLogExportContent(records)
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TITLE, createLogExportFileName())
-        }
-        pendingLogExportContent = content
-        try {
-            suppressFloatingButtonOnPause = true
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_EXPORT_LOGS)
-        } catch (error: Exception) {
-            suppressFloatingButtonOnPause = false
-            pendingLogExportContent = null
-            monitorRepository.addLog(timestamp() + "  启动日志导出失败：${error.javaClass.simpleName}: " +
-                    (error.message ?: "无详细信息")
-            )
-            Toast.makeText(this, "无法打开文件保存窗口，请稍后重试", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    /** Exports the latest structural-only node snapshot through the existing SAF path. */
-    private fun launchNodeDumpExport(
-        source: com.freedom.core.accessibility.diagnostics.NodeCaptureSource? = null,
-        windowId: Int? = null
+    private fun beginSessionSampleExport(
+        archives: List<SessionSampleArchive>,
+        includeAllDiagnostics: Boolean = false,
+        displayLogs: DisplayLogExportSnapshot? = null
     ) {
-        val archive = LatestAccessibilityNodeDump.createArchive(this, source, windowId)
-        if (archive == null) {
-            Toast.makeText(this, "暂无可导出的节点快照，请先运行并等待节点预览采集", Toast.LENGTH_LONG).show()
-            return
-        }
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
-            putExtra(Intent.EXTRA_TITLE, archive.name)
-        }
-        pendingNodeDumpExportFile = archive
-        try {
-            suppressFloatingButtonOnPause = true
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_EXPORT_NODE_DUMP)
-        } catch (error: Exception) {
-            suppressFloatingButtonOnPause = false
-            pendingNodeDumpExportFile = null
-            runCatching { archive.delete() }
-            monitorRepository.addLog(timestamp() + "  启动节点 Dump 导出失败：${error.javaClass.simpleName}")
-            Toast.makeText(this, "无法打开节点结构保存窗口，请稍后重试", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun exportNodeDumpArchive(resultCode: Int, data: Intent?) {
-        val archive = pendingNodeDumpExportFile
-        pendingNodeDumpExportFile = null
-        if (resultCode != RESULT_OK || data?.data == null) {
-            archive?.let { runCatching { it.delete() } }
-            Toast.makeText(this, "已取消节点结构导出", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (archive == null || !archive.isFile) {
-            Toast.makeText(this, "节点结构临时文件已失效，请重新采集", Toast.LENGTH_LONG).show()
-            return
-        }
-        Thread {
-            val result = runCatching {
-                val output = contentResolver.openOutputStream(data.data!!, "w")
-                    ?: throw java.io.IOException("无法打开所选文件")
-                output.use { stream -> archive.inputStream().use { it.copyTo(stream) } }
-            }
-            runCatching { archive.delete() }
-            runOnUiThread {
-                result.onSuccess {
-                    Toast.makeText(this, "节点结构 JSON/TXT/XML 已导出", Toast.LENGTH_LONG).show()
-                }.onFailure { error ->
-                    monitorRepository.addLog(timestamp() + "  写入节点 Dump ZIP 失败：${error.javaClass.simpleName}")
-                    Toast.makeText(this, "节点结构导出失败：${error.message ?: error.javaClass.simpleName}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-
-    /** Confirms a single-run or multi-run export before opening the Android document picker. */
-    private fun confirmSessionSampleExport(archives: List<SessionSampleArchive>) {
-        if (archives.isEmpty()) {
+        if (archives.isEmpty() && !includeAllDiagnostics) {
             Toast.makeText(this, "请先选择已封存的采集任务", Toast.LENGTH_SHORT).show()
             return
         }
-        val contentLabels = archives.flatMap { it.contentLabels }.distinct()
-        val confirmationContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(12))
-            addView(TextView(this@MainActivity).apply {
-                text = buildString {
-                    append("采集任务数量：").append(archives.size).append("\n")
-                    append("导出方式：合并为一个 ZIP；采集样本和关联的运行诊断按运行 ID 分目录保存")
-                        .append("\n\n")
-                    archives.take(12).forEachIndexed { index, archive ->
-                        append(index + 1).append(". ").append(archive.runId).append("\n")
-                        append("   ").append(archive.durationLabel()).append("；")
-                            .append(archive.sampleCountLabel()).append("\n")
-                    }
-                    if (archives.size > 12) append("……另有 ").append(archives.size - 12).append(" 条采集任务\n")
-                }
-                textSize = 13f
-                setTextColor(FreedomUi.SECONDARY)
-                setPadding(0, dp(4), 0, dp(10))
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "包含内容（按归档实际文件检测）"
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(FreedomUi.TEXT)
-                setPadding(0, dp(4), 0, dp(4))
-            })
-            if (contentLabels.isEmpty()) {
-                addView(TextView(this@MainActivity).apply {
-                    text = "未识别到可展示的数据分类；导出仍会保留归档中的原始文件。"
-                    textSize = 12f
-                    setTextColor(FreedomUi.MUTED)
-                })
-            } else {
-                contentLabels.forEach { label ->
-                    addView(CheckBox(this@MainActivity).apply {
-                        text = label
-                        isChecked = true
-                        isEnabled = false
-                        textSize = 13f
-                    })
-                }
-            }
-            addView(TextView(this@MainActivity).apply {
-                text = "本次导出会尝试附带每条运行对应的 diagnostic_report.txt、诊断事件、计数器及清单；若诊断尚未封存，会在导出清单中标明。"
-                textSize = 12f
-                setTextColor(FreedomUi.SECONDARY)
-                setPadding(0, dp(8), 0, 0)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "导出的内容可能包含聊天文本、截图及其他个人信息，请注意隐私与数据安全。"
-                textSize = 12f
-                setTextColor(FreedomUi.MUTED)
-                setPadding(0, dp(12), 0, 0)
-            })
-        }
-        AlertDialog.Builder(this)
-            .setTitle(if (archives.size == 1) "导出采集任务" else "批量导出采集任务")
-            .setView(ScrollView(this).apply {
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                addView(confirmationContent)
-                isFillViewport = true
-            })
-            .setNegativeButton("取消", null)
-            .setPositiveButton("导出 ZIP") { _, _ -> beginSessionSampleExport(archives) }
-            .show()
-    }
-
-    private fun beginSessionSampleExport(archives: List<SessionSampleArchive>) {
-        if (archives.isEmpty()) {
-            Toast.makeText(this, "请先选择已封存的采集任务", Toast.LENGTH_SHORT).show()
+        if (sessionSampleExportRunning) {
+            Toast.makeText(this, "已有采集 ZIP 导出正在进行", Toast.LENGTH_SHORT).show()
             return
         }
+        sessionSampleExportRunning = true
         val exportDirectory = File(cacheDir, "FreedomExports")
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US)
             .format(java.util.Date())
@@ -2234,7 +1984,10 @@ class MainActivity : Activity() {
                 SessionSampleArchiveManager.createExportBundle(
                     archives = archives,
                     diagnosticsRunsDirectory = diagnosticsRunsDirectory,
-                    destination = combinedArchive
+                    destination = combinedArchive,
+                    includeAllDiagnostics = includeAllDiagnostics,
+                    recentLogText = displayLogs?.let { buildLogExportContent(it.records) },
+                    withSealedHistory = diagnostics::withSealedHistoryForExport
                 )
             }
             runOnUiThread {
@@ -2242,8 +1995,9 @@ class MainActivity : Activity() {
                     runCatching { combinedArchive.delete() }
                 } else {
                     result.onSuccess {
-                        launchSessionSampleSavePicker(combinedArchive, temporary = true)
+                        launchSessionSampleSavePicker(PendingCollectionExport(combinedArchive, it, displayLogs))
                     }.onFailure { error ->
+                        sessionSampleExportRunning = false
                         runCatching { combinedArchive.delete() }
                         monitorRepository.addLog(timestamp() + "  运行诊断与会话样本打包失败：${error.javaClass.simpleName}: " +
                             (error.message ?: "无详细信息"))
@@ -2255,9 +2009,11 @@ class MainActivity : Activity() {
     }
 
     /** Use Android's Storage Access Framework; no broad storage permission is required. */
-    private fun launchSessionSampleSavePicker(archive: File, temporary: Boolean) {
+    private fun launchSessionSampleSavePicker(export: PendingCollectionExport) {
+        val archive = export.archive
         if (!archive.isFile) {
-            Toast.makeText(this, "运行诊断与采集 ZIP 已不存在，请刷新运行记录", Toast.LENGTH_LONG).show()
+            sessionSampleExportRunning = false
+            Toast.makeText(this, "运行诊断与采集 ZIP 已不存在，请重新导出", Toast.LENGTH_LONG).show()
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -2265,81 +2021,79 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, archive.name)
         }
-        pendingSessionSampleExportFile = archive
-        pendingSessionSampleExportTemporary = temporary
+        pendingSessionSampleExport = export
         try {
             suppressFloatingButtonOnPause = true
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_EXPORT_SESSION_SAMPLES)
         } catch (error: Exception) {
             suppressFloatingButtonOnPause = false
-            pendingSessionSampleExportFile = null
-            pendingSessionSampleExportTemporary = false
-            if (temporary) runCatching { archive.delete() }
+            pendingSessionSampleExport = null
+            sessionSampleExportRunning = false
+            runCatching { archive.delete() }
             monitorRepository.addLog(timestamp() + "  启动会话样本导出失败：${error.javaClass.simpleName}")
             Toast.makeText(this, "无法打开文件保存窗口，请稍后重试", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun exportSessionSampleArchive(resultCode: Int, data: Intent?) {
-        val archive = pendingSessionSampleExportFile
-        val temporary = pendingSessionSampleExportTemporary
-        pendingSessionSampleExportFile = null
-        pendingSessionSampleExportTemporary = false
+        val export = pendingSessionSampleExport
+        pendingSessionSampleExport = null
         if (resultCode != RESULT_OK || data?.data == null) {
-            if (temporary) archive?.let { runCatching { it.delete() } }
-            Toast.makeText(this, "已取消运行诊断与采集导出", Toast.LENGTH_SHORT).show()
+            sessionSampleExportRunning = false
+            export?.let { runCatching { it.archive.delete() } }
+            Toast.makeText(this, "已取消导出，原始数据保留", Toast.LENGTH_SHORT).show()
             return
         }
-        if (archive == null || !archive.isFile) {
-            Toast.makeText(this, "运行诊断与采集 ZIP 已不存在，请刷新运行记录后重试", Toast.LENGTH_LONG).show()
+        if (export == null || !export.archive.isFile) {
+            sessionSampleExportRunning = false
+            Toast.makeText(this, "导出事务已失效，原始数据保留，请重新导出", Toast.LENGTH_LONG).show()
             return
         }
         val destinationUri = data.data!!
         Thread {
+            var written = false
             val result = runCatching {
                 val output = contentResolver.openOutputStream(destinationUri, "w")
                     ?: throw java.io.IOException("无法打开所选文件")
-                archive.inputStream().use { input ->
-                    output.use { stream ->
-                        input.copyTo(stream)
-                        stream.flush()
-                    }
+                output.use { stream ->
+                    export.archive.inputStream().use { it.copyTo(stream) }
+                    stream.flush()
                 }
+                written = true
+                val saved = contentResolver.openInputStream(destinationUri)
+                    ?: throw java.io.IOException("无法回读已保存的 ZIP")
+                val cleanup = SessionSampleArchiveManager.cleanupAfterVerifiedExport(
+                    receipt = export.receipt,
+                    savedZip = saved,
+                    sampleRoot = sessionSampleRunsDirectory(),
+                    diagnosticsRunsDirectory = File(filesDir, "freedom_diagnostics/runs"),
+                    withSealedHistory = diagnostics::withSealedHistoryForExport
+                )
+                val displayCleared = export.displayLogs?.let { monitorRepository.clearExportedDisplayLogs(it) } ?: true
+                cleanup to displayCleared
             }
+            runCatching { export.archive.delete() }
             runOnUiThread {
-                if (temporary) runCatching { archive.delete() }
-                result.onSuccess {
-                    Toast.makeText(this, "会话采集 ZIP 已导出", Toast.LENGTH_LONG).show()
+                sessionSampleExportRunning = false
+                result.onSuccess { (cleanup, displayCleared) ->
+                    refreshScreen()
+                    val failed = cleanup.failed + if (displayCleared) 0 else 1
+                    Toast.makeText(this,
+                        "ZIP 已导出并校验；已清理 ${cleanup.deleted} 项，保护性保留 ${cleanup.retained} 项，清理失败 $failed 项",
+                        Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
-                    monitorRepository.addLog(timestamp() + "  写入会话样本 ZIP 失败：${error.javaClass.simpleName}")
-                    Toast.makeText(this, "样本 ZIP 导出失败：${error.message ?: error.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                    monitorRepository.addLog(timestamp() + "  ZIP 导出或清理失败：${error.javaClass.simpleName}")
+                    val message = if (written) "ZIP 已写入，但回读校验或清理未完成，请检查目标文件及剩余数据"
+                        else "ZIP 保存失败，原始数据保留"
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
     }
 
-    private fun buildLogExportContent(records: List<String>): String = buildString {
-        append("Freedom 运行日志\n")
-        append("导出时间：")
-        append(
-            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
-                .format(java.util.Date())
-        )
-        append("\n记录数量：").append(records.size)
-        append("\n导出内容：包含完整技术详情\n")
-        append("=".repeat(72)).append("\n\n")
-        append(LogTextFormatter.formatLogLines(records, includeTechnicalDetails = true))
-        if (records.isNotEmpty()) append('\n')
-    }
-
-    private fun createLogExportFileName(): String {
-        val time = java.text.SimpleDateFormat(
-            "yyyyMMdd-HHmmss",
-            java.util.Locale.getDefault()
-        ).format(java.util.Date())
-        return "Freedom-运行日志-$time.txt"
-    }
+    private fun buildLogExportContent(records: List<String>): String =
+        LogTextFormatter.buildLogExportContent(records)
 
     @Deprecated("Use the document picker result to write the selected URI")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -2365,7 +2119,7 @@ class MainActivity : Activity() {
                                 val updated = current.withImportedImageResourceUris(result.publishedUris)
                                 taskLaunchParametersStore.write(updated)
                                 imagePoolOperationRunning = false
-                                if (currentScreen == Screen.PERSONALIZATION) showPersonalizationPage()
+                                configurationHome?.refreshTaskParameters()
                                 val added = updated.imageResourceUris.size - current.imageResourceUris.size
                                 val message = if (result.unsupportedSystem) {
                                     "Android 9 及以下未授权公共媒体写入；未导入图片"
@@ -2409,60 +2163,7 @@ class MainActivity : Activity() {
             exportSessionSampleArchive(resultCode, data)
             return
         }
-        if (requestCode == REQUEST_EXPORT_NODE_DUMP) {
-            exportNodeDumpArchive(resultCode, data)
-            return
-        }
-        if (requestCode != REQUEST_EXPORT_LOGS) return
 
-        val content = pendingLogExportContent
-        pendingLogExportContent = null
-        if (resultCode != RESULT_OK || data?.data == null) {
-            Toast.makeText(this, "已取消日志导出", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (content == null) {
-            Toast.makeText(this, "导出内容已失效，请重新导出", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        try {
-            val uri = data.data!!
-            val output = contentResolver.openOutputStream(uri, "w")
-                ?: throw java.io.IOException("无法打开所选文件")
-            output.use { stream ->
-                stream.write(content.toByteArray(Charsets.UTF_8))
-                stream.flush()
-            }
-            Toast.makeText(this, "运行记录已导出", Toast.LENGTH_LONG).show()
-        } catch (error: Exception) {
-            monitorRepository.addLog(timestamp() + "  写入日志文件失败：${error.javaClass.simpleName}: " +
-                    (error.message ?: "无详细信息")
-            )
-            Toast.makeText(
-                this,
-                "日志导出失败：${error.message ?: error.javaClass.simpleName}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    // Retained utility views from the existing Activity implementation.
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(13), dp(14), dp(13))
-        background = roundedBackground(Color.WHITE, dp(12).toFloat())
-        elevation = dp(1).toFloat()
-        layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(12)
-        }
-    }
-
-    private fun sectionTitle(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 15f
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(FreedomUi.TEXT)
     }
 
     private fun roundedBackground(color: Int, radius: Float) = GradientDrawable().apply {
@@ -2485,10 +2186,8 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_IMAGE_RESOURCE_IMPORT = 2007
         private const val REQUEST_OCR_IMAGE_TEST = 2006
-        private const val REQUEST_EXPORT_LOGS = 2002
         private const val REQUEST_NOTIFICATION_PERMISSION = 2003
         private const val REQUEST_EXPORT_SESSION_SAMPLES = 2004
-        private const val REQUEST_EXPORT_NODE_DUMP = 2005
         private const val ARCHIVE_SEAL_WAIT_TIMEOUT_MS = 45_000L
         private const val ARCHIVE_SEAL_POLL_INTERVAL_MS = 350L
         private const val OCR_PREFLIGHT_COOLDOWN_MS = 10_000L

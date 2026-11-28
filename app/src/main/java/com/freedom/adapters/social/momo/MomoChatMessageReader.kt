@@ -1,13 +1,19 @@
 package com.freedom.adapters.social.momo
 
-import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.adapters.social.momo.momoReadBooleanOrFalse as safeBoolean
+import com.freedom.adapters.social.momo.momoReadIntOrZero as safeInt
+import com.freedom.adapters.social.momo.momoReadNodeOrNull as safeNode
+import com.freedom.adapters.social.momo.momoReadBounds as boundsOf
 import com.freedom.adapters.accessibility.android.AndroidActiveWindowRootAccess
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.features.aireply.application.message.ChatMessageCandidate
 import com.freedom.features.aireply.application.message.ChatMessageParser
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import com.freedom.features.aireply.domain.message.ChatMessageStructureEvidence
 import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
 import com.freedom.features.aireply.domain.message.ChatMessageDirectionDiagnostic
@@ -17,6 +23,7 @@ import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.ChatMessageType
 import com.freedom.features.aireply.domain.message.MessageDirectionDiagnosticReason
 import com.freedom.features.aireply.domain.message.MessageReadStatus
+import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import java.util.ArrayDeque
@@ -67,7 +74,8 @@ internal class MomoChatMessageReader(
         val descriptionEvidenceCount: Int,
         val unexposedMessageTextViewCount: Int = 0,
         val structureEvidence: ChatMessageStructureEvidence? = null,
-        val ocrTarget: ChatMessageOcrTarget? = null
+        val ocrTarget: ChatMessageOcrTarget? = null,
+        val classification: ChatMessageRowClassification
     )
 
     private data class ReadResult(
@@ -88,7 +96,9 @@ internal class MomoChatMessageReader(
         val messageStructureEvidence: List<ChatMessageStructureEvidence> = emptyList(),
         val messageListUnavailableReason: String? = null,
         val ocrTargets: List<ChatMessageOcrTarget> = emptyList(),
-        val completeTailRowBounds: ScreenRect? = null
+        val completeTailRowBounds: ScreenRect? = null,
+        val rowClassifications: List<ChatMessageRowClassification> = emptyList(),
+        val completeEffectiveTailRowBounds: ScreenRect? = null
     )
 
     init {
@@ -205,8 +215,13 @@ internal class MomoChatMessageReader(
             status = readResult.status,
             windowSessionKey = readResult.windowSessionKey,
             // Accessibility text is used only as structural evidence and OCR targeting input.
-            // The target app's message body is produced by OCR, not by node text extraction.
-            messages = emptyList(),
+            // Retain only positively classified, payload-free media slots; never promote node
+            // text or duplicate a row for which the OCR mapper will produce the observation.
+            messages = readResult.messages.filter { message ->
+                message.content == null && message.type in setOf(ChatMessageType.IMAGE, ChatMessageType.EMOJI,
+                    ChatMessageType.VOICE, ChatMessageType.VIDEO) &&
+                    readResult.ocrTargets.none { it.rowIndex == message.observationRowIndex }
+            },
             scannedRowCount = readResult.scannedRows,
             candidateRowCount = readResult.candidateRows,
             truncated = readResult.truncated,
@@ -223,6 +238,8 @@ internal class MomoChatMessageReader(
             messageListUnavailableReason = readResult.messageListUnavailableReason,
             ocrTargets = readResult.ocrTargets,
             completeTailRowBounds = readResult.completeTailRowBounds,
+            rowClassifications = readResult.rowClassifications,
+            completeEffectiveTailRowBounds = readResult.completeEffectiveTailRowBounds,
             observationBatchId = ChatMessageIdentity.observationBatchId(
                 readResult.windowSessionKey, timestamp,
                 (readResult.messages.map { it.bounds } + readResult.ocrTargets.map { it.rowBounds })
@@ -238,6 +255,21 @@ internal class MomoChatMessageReader(
             )
         )
     }
+
+    fun structuralReadFailure(): ChatMessageBatch =
+        ChatMessageBatch(
+            status = MessageReadStatus.MESSAGE_LIST_UNAVAILABLE,
+            windowSessionKey = null,
+            messages = emptyList(),
+            scannedRowCount = 0,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = System.currentTimeMillis(),
+            messageListUnavailableReason = "消息结构读取异常"
+        )
+
+    fun formalBodyRowCount(structuralBatch: ChatMessageBatch): Int =
+        (structuralBatch.messages.map { it.bounds } + structuralBatch.ocrTargets.map { it.rowBounds }).distinct().size
 
     /** Merges ephemeral local OCR output back through the existing platform-neutral parser. */
     fun applyOcrResults(
@@ -264,7 +296,8 @@ internal class MomoChatMessageReader(
         val candidates = MomoChatOcrCandidateMapper.candidates(
             targets = batch.ocrTargets,
             textByRowIndex = result.textByRowIndex,
-            listBounds = listBounds
+            listBounds = listBounds,
+            tokensByRowIndex = result.tokensByRowIndex
         )
         val ocrMessages = parser.parse(candidates, limit)
         val messages = (batch.messages + ocrMessages)
@@ -298,7 +331,10 @@ internal class MomoChatMessageReader(
             ocrConfidenceByRowIndex = result.confidenceByRowIndex,
             ocrLineCountByRowIndex = result.lineCountByRowIndex,
             ocrTokensByRowIndex = result.tokensByRowIndex,
-            ocrTextProjectionsByRowIndex = result.textProjectionsByRowIndex
+            ocrTextProjectionsByRowIndex = result.textProjectionsByRowIndex,
+            rowClassifications = if (result.invalidated || result.admissionDeferred) batch.rowClassifications
+                else MomoChatRowCandidatePolicy.mergeOcrClassifications(batch.rowClassifications,
+                    ocrMessages, batch.ocrTargets, result.qualityByRowIndex)
         )
     }
 
@@ -333,29 +369,46 @@ internal class MomoChatMessageReader(
         var unexposedMessageTextViews = 0
         val messageStructureEvidence = ArrayList<ChatMessageStructureEvidence>()
         val ocrTargets = ArrayList<ChatMessageOcrTarget>()
+        val rowClassifications = ArrayList<ChatMessageRowClassification>()
+        val completeChatRows = HashMap<Int, ScreenRect>()
 
         // RecyclerView exposes visible rows as direct children. A row can contain several wrapper
         // layers, so traversal below is bounded but deep enough for nested Momo message layouts.
         for (index in firstIndex until childCount) {
-            val row = safeNode { listNode.getChild(index) } ?: continue
+            val row = safeNode { listNode.getChild(index) }
+            if (row == null) {
+                rowClassifications += ChatMessageRowClassification(index, null,
+                    ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.ROW_UNAVAILABLE)
+                continue
+            }
             scannedRows++
             val rowRead = readRow(row, index, listBounds, coordinateSpaceReliable)
+            rowClassifications += rowRead.classification
             truncated = truncated || rowRead.wasTruncated
-            if (index == childCount - 1 && !rowRead.wasTruncated && coordinateSpaceReliable) {
+            if (!rowRead.wasTruncated && coordinateSpaceReliable) {
                 val tailBounds = rowRead.candidate?.rowBounds ?: rowRead.ocrTarget?.rowBounds
                 if (tailBounds != null && !tailBounds.isEmpty &&
                     tailBounds.top >= listBounds.top && tailBounds.bottom <= listBounds.bottom &&
                     tailBounds.left >= listBounds.left && tailBounds.right <= listBounds.right &&
                     (rowRead.candidate?.text?.length ?: 0) <= 4_000) {
-                    completeTailRowBounds = tailBounds
+                    // Physical-tail send proof is unchanged. Effective-tail proof uses the
+                    // same full-row evidence, plus the classified raw suffix below.
+                    if (index == childCount - 1) completeTailRowBounds = tailBounds
+                    if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {
+                        completeChatRows[index] = tailBounds
+                    }
                 }
             }
             textEvidenceNodes += rowRead.textEvidenceCount
             descriptionEvidenceNodes += rowRead.descriptionEvidenceCount
             unexposedMessageTextViews += rowRead.unexposedMessageTextViewCount
-            rowRead.structureEvidence?.let(messageStructureEvidence::add)
-            rowRead.ocrTarget?.let(ocrTargets::add)
-            rowRead.candidate?.let(candidates::add)
+            // Positive ownership is the only admission to payload/OCR. Unresolved rows
+            // remain in rowClassifications for recovery; auxiliary subtype is irrelevant.
+            if (rowRead.classification.kind == ChatMessageRowKind.CHAT_MESSAGE) {
+                rowRead.structureEvidence?.let(messageStructureEvidence::add)
+                rowRead.ocrTarget?.let(ocrTargets::add)
+                rowRead.candidate?.let(candidates::add)
+            }
         }
 
         // Assign neighborhood evidence only after the complete visible batch is known. This
@@ -404,7 +457,10 @@ internal class MomoChatMessageReader(
             unexposedMessageTextViewCount = unexposedMessageTextViews,
             messageStructureEvidence = messageStructureEvidence.take(MAX_STRUCTURE_DIAGNOSTICS),
             ocrTargets = normalizedOcrTargets.takeLast(MAX_OCR_TARGETS),
-            completeTailRowBounds = completeTailRowBounds
+            completeTailRowBounds = completeTailRowBounds,
+            rowClassifications = rowClassifications,
+            completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
+                rowClassifications, childCount - 1, completeChatRows, listBounds, coordinateSpaceReliable)
         )
     }
 
@@ -420,28 +476,32 @@ internal class MomoChatMessageReader(
             !intersects(rowBounds, listBounds)
         ) {
             recycle(row)
-            return RowRead(null, false, 0, 0)
+            return RowRead(null, false, 0, 0, classification = ChatMessageRowClassification(
+                rowIndex, rowBounds, ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.ROW_NOT_VISIBLE))
         }
 
-        // 没有正式文本容器的行直接跳过，不扫描其卡片内容、不建立 OCR 目标。
-        // 查询限定在当前行和既有正文资源名内，随后仍按原层级规则复核归属与方向。
-        val hasFormalContainer = try {
-            hasVisibleFormalTextContainer(row, rowBounds, listBounds)
+        // 仅对正式文本容器或已有明确媒体正文资源名执行同一有界行读取。
+        // 媒体不建立 OCR 目标；无关卡片、头像和状态图标仍不准入。
+        val (hasFormalContainer, hasMediaContainer) = try {
+            val formal = hasVisibleBodyContainer(row, rowBounds, listBounds,
+                MomoChatRowCandidatePolicy.formalTextContainerIds())
+            formal to (!formal && hasVisibleBodyContainer(row, rowBounds, listBounds,
+                MomoChatMessageTextEvidencePolicy.classifiedMediaBodyIds()))
         } catch (failure: Exception) {
             recycle(row)
             throw failure
         }
-        if (!hasFormalContainer) {
-            recycle(row)
-            return RowRead(null, false, 0, 0)
-        }
-
+        // Collect bounded structure for every visible row, including non-message UI.
+        // Only the existing formal/media paths may collect payload evidence or OCR targets.
         val queue = ArrayDeque<PendingNode>()
         queue.add(PendingNode(row, 0, emptyList(), emptyList(), emptyList()))
         val textEvidence = ArrayList<MomoChatTextEvidence>()
         val avatarEvidence = ArrayList<AvatarEvidence>()
         val unexposedMessageTextViews = ArrayList<MomoChatTextEvidence>()
+        val mediaBodies = ArrayList<Pair<MomoChatTextEvidence, ChatMessageType>>()
         val layoutNodeEvidence = ArrayList<MomoChatMessageLayoutNodeEvidence>()
+        val visibleFormalBodies = ArrayList<MomoChatMessageLayoutNodeEvidence>()
+        var classificationIncomplete = false
         val signatures = ArrayList<String>()
         var truncated = false
         var scanned = 0
@@ -459,20 +519,27 @@ internal class MomoChatMessageReader(
                     val className = safeString { node.className?.toString().orEmpty() }
                     val normalizedClass = className.substringAfterLast('.').lowercase()
                     val viewId = safeString { node.viewIdResourceName.orEmpty() }.lowercase()
-                    val contentDescription = safeString { node.contentDescription?.toString().orEmpty() }.trim()
-                    val text = safeString { node.text?.toString().orEmpty() }.trim()
+                    val contentDescription = if (hasFormalContainer || hasMediaContainer)
+                        safeString { node.contentDescription?.toString().orEmpty() }.trim() else ""
+                    val text = if (hasFormalContainer || hasMediaContainer)
+                        safeString { node.text?.toString().orEmpty() }.trim() else ""
                     val bounds = boundsOf(node)
                     val childCount = safeInt { node.childCount }
                     val idTrail = pending.ancestorViewIds + viewId
                     signatures += "$viewId $normalizedClass $contentDescription".lowercase()
-                    layoutNodeEvidence += MomoChatMessageLayoutNodeEvidence(
+                    val layoutNode = MomoChatMessageLayoutNodeEvidence(
                         viewId = viewId,
                         className = normalizedClass,
                         path = pending.path,
                         viewIdTrail = idTrail
                     )
+                    layoutNodeEvidence += layoutNode
+                    if (hasFormalContainer && MomoChatRowCandidatePolicy.isFormalTextContainer(viewId) &&
+                        !bounds.isEmpty && intersects(bounds, listBounds) && intersects(bounds, rowBounds)) {
+                        visibleFormalBodies += layoutNode
+                    }
 
-                    if (!bounds.isEmpty && intersects(bounds, listBounds) &&
+                    if ((hasFormalContainer || hasMediaContainer) && !bounds.isEmpty && intersects(bounds, listBounds) &&
                         isAvatarNode(viewId, normalizedClass, bounds, rowBounds, listBounds)
                     ) {
                         avatarEvidence += AvatarEvidence(
@@ -482,7 +549,16 @@ internal class MomoChatMessageReader(
                         )
                     }
 
-                    if (isMomoMessageBodyView(viewId) &&
+                    if (hasMediaContainer && !bounds.isEmpty && intersects(bounds, listBounds) &&
+                        intersects(bounds, rowBounds)
+                    ) {
+                        MomoChatMessageTextEvidencePolicy.classifiedMediaBodyType(viewId, idTrail)?.let { type ->
+                            mediaBodies += MomoChatTextEvidence("", bounds, pending.depth, childCount,
+                                normalizedClass, viewId, pending.ancestorBounds, idTrail, pending.path) to type
+                        }
+                    }
+
+                    if (hasFormalContainer && isMomoMessageBodyView(viewId) &&
                         text.isBlank() && contentDescription.isBlank() &&
                         !bounds.isEmpty && intersects(bounds, listBounds)
                     ) {
@@ -499,7 +575,7 @@ internal class MomoChatMessageReader(
                         )
                     }
 
-                    if (!safeBoolean { node.isEditable } && !bounds.isEmpty && intersects(bounds, listBounds)) {
+                    if (hasFormalContainer && !safeBoolean { node.isEditable } && !bounds.isEmpty && intersects(bounds, listBounds)) {
                         val textValue = when {
                             text.isNotBlank() -> {
                                 textEvidenceCount++
@@ -540,7 +616,11 @@ internal class MomoChatMessageReader(
                             truncated = true
                             break
                         }
-                        val child = safeNode { node.getChild(childIndex) } ?: continue
+                        val child = safeNode { node.getChild(childIndex) }
+                        if (child == null) {
+                            classificationIncomplete = true
+                            continue
+                        }
                         queue.add(
                             PendingNode(
                                 node = child,
@@ -558,6 +638,14 @@ internal class MomoChatMessageReader(
             if (queue.isNotEmpty() || scanned >= maxNodesPerRow) truncated = true
         } finally {
             while (queue.isNotEmpty()) recycle(queue.removeFirst().node)
+        }
+
+        fun classify(candidate: ChatMessageCandidate? = null, target: ChatMessageOcrTarget? = null) =
+            MomoChatRowCandidatePolicy.classifyCollectedRow(rowIndex, rowBounds, layoutNodeEvidence,
+                visibleFormalBodies, !truncated && !classificationIncomplete && coordinateSpaceReliable, candidate, target)
+        if (!hasFormalContainer && !hasMediaContainer) {
+            // Preserve the existing message read/counter behavior for non-candidates.
+            return RowRead(null, false, 0, 0, classification = classify())
         }
 
         val rowViewIds = signatures.map { signature ->
@@ -656,7 +744,8 @@ internal class MomoChatMessageReader(
         if (!bodyText.isNullOrBlank() && (MomoChatUiTextFilter.isNonMessageUiText(bodyText) || MomoChatMessageTextEvidencePolicy.isNonMessageUiText(bodyText))) {
             return RowRead(
                 null, truncated, textEvidenceCount, descriptionEvidenceCount,
-                unexposedMessageTextViews.size, structureEvidence, ocrTarget
+                unexposedMessageTextViews.size, structureEvidence, ocrTarget,
+                classification = classify(target = ocrTarget)
             )
         }
         val systemMessage = bodyText?.let(MomoChatMessageTextEvidencePolicy::isSystemMessage) == true
@@ -668,7 +757,23 @@ internal class MomoChatMessageReader(
         } else null
         val directionListBounds = if (coordinateSpaceReliable) listBounds else ScreenRect(0, 0, 0, 0)
 
+        val media = mediaBodies.singleOrNull()?.takeIf { hasMessageRowAnchor && !truncated && coordinateSpaceReliable }
+        val exposedBodyType = MomoChatMessageTextEvidencePolicy.inferMessageType(emptyList(), bodyText)
+            .takeIf { it == ChatMessageType.EMOJI } ?: ChatMessageType.TEXT
         val candidate = when {
+            media != null -> {
+                val (evidence, type) = media
+                val mediaDirection = directionFor(evidence)
+                val mediaBubble = MomoChatMessageTextEvidencePolicy.resolveBubbleBounds(evidence, listBounds)
+                val mediaAvatar = mediaBubble?.let {
+                    resolveAvatarBounds(avatarEvidence, evidence, it, rowBounds, listBounds)
+                }
+                ChatMessageCandidate(rowIndex, rowBounds, mediaBubble, directionListBounds, null,
+                    typeHint = type, explicitDirectionHint = mediaDirection.direction,
+                    explicitDirectionEvidence = mediaDirection.evidence, timeHint = timeHint,
+                    avatarBounds = mediaAvatar, contentQuality = MessageContentQuality.UNVERIFIED,
+                    structureSignature = structureSignature, identityDirectionHint = mediaDirection.direction)
+            }
             systemMessage -> ChatMessageCandidate(
                 rowIndex = rowIndex,
                 rowBounds = rowBounds,
@@ -692,7 +797,9 @@ internal class MomoChatMessageReader(
                 bubbleBounds = bubbleBounds,
                 listBounds = directionListBounds,
                 text = bodyText,
-                typeHint = ChatMessageType.TEXT,
+                typeHint = exposedBodyType,
+                contentQuality = if (exposedBodyType == ChatMessageType.TEXT) MessageContentQuality.VERIFIED
+                    else MessageContentQuality.UNVERIFIED,
                 explicitDirectionHint = bodyDirection.direction,
                 explicitDirectionEvidence = bodyDirection.evidence,
                 timeHint = timeHint,
@@ -712,7 +819,8 @@ internal class MomoChatMessageReader(
             descriptionEvidenceCount,
             unexposedMessageTextViews.size,
             structureEvidence,
-            ocrTarget
+            ocrTarget,
+            classification = classify(candidate, ocrTarget)
         )
     }
 
@@ -754,11 +862,12 @@ internal class MomoChatMessageReader(
     }
 
     /** 在当前可见行查询精确的正文容器，不把卡片的任意文本标签当作正文。 */
-    private fun hasVisibleFormalTextContainer(
+    private fun hasVisibleBodyContainer(
         row: AccessibilityNodeInfo,
         rowBounds: ScreenRect,
-        listBounds: ScreenRect
-    ): Boolean = MomoChatRowCandidatePolicy.formalTextContainerIds().any { entry ->
+        listBounds: ScreenRect,
+        resourceNames: Set<String>
+    ): Boolean = resourceNames.any { entry ->
         val viewId = "$targetPackage:id/$entry"
         val nodes = row.findAccessibilityNodeInfosByViewId(viewId).orEmpty()
         try {
@@ -967,12 +1076,6 @@ internal class MomoChatMessageReader(
         return MessageListResolution(null, visited, 0, false, reason)
     }
 
-    private fun boundsOf(node: AccessibilityNodeInfo): ScreenRect {
-        val rect = Rect()
-        runCatching { node.getBoundsInScreen(rect) }
-        return ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
-    }
-
     private fun intersects(first: ScreenRect, second: ScreenRect): Boolean =
         first.left < second.right && first.right > second.left &&
             first.top < second.bottom && first.bottom > second.top
@@ -1029,11 +1132,6 @@ internal class MomoChatMessageReader(
     }
 
     private inline fun safeString(block: () -> String): String = runCatching(block).getOrDefault("")
-    private fun safeBoolean(block: () -> Boolean): Boolean = runCatching(block).getOrDefault(false)
-    private fun safeInt(block: () -> Int): Int = runCatching(block).getOrDefault(0)
-    private fun safeNode(block: () -> AccessibilityNodeInfo?): AccessibilityNodeInfo? =
-        runCatching(block).getOrNull()
-
     private companion object {
         const val MAX_VISIBLE_ROWS = 48
         const val MAX_NODES_PER_ROW = 64

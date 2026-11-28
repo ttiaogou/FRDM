@@ -12,6 +12,75 @@ import org.junit.Test
 
 class SessionSampleArchiveManagerTest {
     @Test
+    fun verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences() {
+        val root = Files.createTempDirectory("freedom-export-cleanup").toFile()
+        try {
+            val samples = File(root, "samples").apply { mkdirs() }
+            val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+            val selected = createRunArchive(samples, "selected.zip", "selected", 1L, 2L, 0, 0, false, diagnosticRunId = "shared")
+            val remaining = createRunArchive(samples, "remaining.zip", "remaining", 1L, 2L, 0, 0, false, diagnosticRunId = "shared")
+            val diagnostic = File(runs, "shared").apply { mkdirs() }
+            File(diagnostic, "diagnostic_manifest.json").writeText("{}")
+            File(diagnostic, "events.jsonl").writeText("evidence")
+            val output = File(root, "out.zip")
+            val receipt = SessionSampleArchiveManager.createExportBundle(
+                listOf(requireNotNull(SessionSampleArchiveManager.inspect(selected))), runs, output
+            )
+            assertTrue(selected.isFile)
+            val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, output.inputStream(), samples, runs) { it(emptySet()) }
+            assertEquals(1, result.deleted)
+            assertEquals(1, result.retained)
+            assertFalse(selected.exists())
+            assertTrue(remaining.isFile)
+            assertTrue(diagnostic.isDirectory)
+            val second = SessionSampleArchiveManager.createExportBundle(
+                listOf(requireNotNull(SessionSampleArchiveManager.inspect(remaining))), runs, output
+            )
+            val finalResult = SessionSampleArchiveManager.cleanupAfterVerifiedExport(second, output.inputStream(), samples, runs) { it(emptySet()) }
+            assertEquals(2, finalResult.deleted)
+            assertFalse(diagnostic.exists())
+            assertFalse(remaining.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion() {
+        val root = Files.createTempDirectory("freedom-export-verify").toFile()
+        try {
+            val samples = File(root, "samples").apply { mkdirs() }
+            val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+            fun diagnostic(id: String): File = File(runs, id).apply {
+                mkdirs()
+                File(this, "diagnostic_manifest.json").writeText("{}")
+                File(this, "events.jsonl").writeText("original")
+            }
+            val changed = diagnostic("changed")
+            val active = diagnostic("active")
+            val stable = diagnostic("stable")
+            val retained = File(runs.parentFile, "incident_history/retained").apply { mkdirs() }
+            File(retained, "incident_retention.json").writeText("{}")
+            File(retained, "incidents").mkdirs()
+            File(retained, "incidents/transaction.json").writeText("evidence")
+            val output = File(root, "out.zip")
+            val receipt = SessionSampleArchiveManager.createExportBundle(emptyList(), runs, output, includeAllDiagnostics = true)
+            val invalid = runCatching {
+                SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, byteArrayOf(1).inputStream(), samples, runs) { it(emptySet()) }
+            }
+            assertTrue(invalid.isFailure)
+            assertTrue(stable.isDirectory)
+            File(changed, "events.jsonl").writeText("new evidence")
+            val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, output.inputStream(), samples, runs) { it(setOf("active")) }
+            assertEquals(2, result.deleted)
+            assertEquals(2, result.retained)
+            assertTrue(changed.isDirectory)
+            assertTrue(active.isDirectory)
+            assertFalse(stable.exists())
+            assertFalse(retained.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+
+    @Test
     fun listsOnlyRunDirectoriesWithActiveOwnerMarkersAsInProgress() {
         val directory = Files.createTempDirectory("freedom-sample-active").toFile()
         try {
@@ -238,7 +307,7 @@ class SessionSampleArchiveManagerTest {
     }
 
     @Test
-    fun batchArchiveKeepsEachRunInItsOwnDirectory() {
+    fun unifiedExportKeepsEachRunInItsOwnDirectory() {
         val directory = Files.createTempDirectory("freedom-sample-batch").toFile()
         try {
             val firstFile = createRunArchive(
@@ -251,15 +320,20 @@ class SessionSampleArchiveManagerTest {
             val second = requireNotNull(SessionSampleArchiveManager.inspect(secondFile))
             val destination = File(directory, "combined.zip")
 
-            SessionSampleArchiveManager.createBatchArchive(listOf(first, second), destination)
+            val receipt = SessionSampleArchiveManager.createExportBundle(
+                listOf(first, second), File(directory, "diagnostics/runs"), destination
+            )
+            assertEquals(setOf("run-first", "run-second"), receipt.sources
+                .filter { it.kind == SessionSampleArchiveManager.SourceKind.SAMPLE }
+                .map { it.runId }.toSet())
 
             ZipFile(destination).use { combined ->
-                assertTrue(combined.getEntry("run-first/run.jsonl") != null)
-                assertTrue(combined.getEntry("run-first/chat_samples.jsonl") != null)
-                assertTrue(combined.getEntry("run-second/run.jsonl") != null)
+                assertTrue(combined.getEntry("samples/run-first/run.jsonl") != null)
+                assertTrue(combined.getEntry("samples/run-first/chat_samples.jsonl") != null)
+                assertTrue(combined.getEntry("samples/run-second/run.jsonl") != null)
                 assertTrue(combined.getEntry("EXPORT-MANIFEST.txt") != null)
                 assertEquals("run-first-chat", combined.getInputStream(
-                    combined.getEntry("run-first/chat_samples.jsonl")
+                    combined.getEntry("samples/run-first/chat_samples.jsonl")
                 ).bufferedReader().use { it.readText() })
             }
             assertTrue(firstFile.isFile)
@@ -269,13 +343,134 @@ class SessionSampleArchiveManagerTest {
         }
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun batchArchiveRequiresAtLeastTwoRuns() {
+    @Test
+    fun unifiedExportAcceptsOneRunAndPreservesSource() {
         val directory = Files.createTempDirectory("freedom-sample-one").toFile()
         try {
             val source = createRunArchive(directory, "one.zip", "one", 1L, 2L, 0, 0, false)
             val archive = requireNotNull(SessionSampleArchiveManager.inspect(source))
-            SessionSampleArchiveManager.createBatchArchive(listOf(archive), File(directory, "out.zip"))
+            val destination = File(directory, "out.zip")
+            val receipt = SessionSampleArchiveManager.createExportBundle(
+                listOf(archive), File(directory, "diagnostics/runs"), destination
+            )
+            ZipFile(destination).use { zip ->
+                assertTrue(zip.getEntry("samples/one/run.jsonl") != null)
+                assertTrue(zip.getEntry("EXPORT-MANIFEST.txt") != null)
+            }
+            assertEquals(listOf("one"), receipt.sources.map { it.runId })
+            assertTrue(source.isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unifiedExportRejectsEmptySelectionWithoutDiagnostics() {
+        val directory = Files.createTempDirectory("freedom-sample-empty").toFile()
+        try {
+            SessionSampleArchiveManager.createExportBundle(
+                emptyList(), File(directory, "diagnostics/runs"), File(directory, "out.zip")
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun l11eExportIncludesRetainedIncidentHistoryWithoutClaimingNormalReportExists() {
+        val directory = Files.createTempDirectory("freedom-retained-incident-export").toFile()
+        try {
+            val id = "diagnostic-retained"
+            val sampleFile = createRunArchive(
+                directory, "sample.zip", "sample", 1L, 2L, 0, 0, false,
+                diagnosticRunId = id
+            )
+            val archive = requireNotNull(SessionSampleArchiveManager.inspect(sampleFile))
+            val runs = File(directory, "freedom_diagnostics/runs").apply { mkdirs() }
+            val retained = File(runs.parentFile, "incident_history/$id").apply { mkdirs() }
+            File(retained, "incident_retention.json").writeText("{}")
+            File(retained, "incidents/incident-1").mkdirs()
+            File(retained, "incidents/incident-1/transaction.json").writeText("""{"state":"UNRESOLVED"}""")
+            val destination = File(directory, "retained.zip")
+            SessionSampleArchiveManager.createExportBundle(listOf(archive), runs, destination)
+            ZipFile(destination).use { bundle ->
+                assertTrue(bundle.getEntry("diagnostics/$id/incidents/incident-1/transaction.json") != null)
+                assertTrue(bundle.getEntry("diagnostics/$id/diagnostic_report.txt") == null)
+                val manifest = bundle.getInputStream(bundle.getEntry("EXPORT-MANIFEST.txt")).bufferedReader().use { it.readText() }
+                assertTrue(manifest.contains("独立异常证据已打包"))
+                assertTrue(manifest.contains("报告已包含=否"))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun logOnlyBundleIncludesUnpairedSealedAndRetainedRunsButExcludesActiveHistory() {
+        val directory = Files.createTempDirectory("freedom-log-only-export").toFile()
+        try {
+            val runs = File(directory, "freedom_diagnostics/runs").apply { mkdirs() }
+            val sealed = File(runs, "normal-run").apply { mkdirs() }
+            File(sealed, "diagnostic_manifest.json").writeText("{}")
+            File(sealed, "events.jsonl").writeText("normal evidence")
+            val active = File(runs, "active-run").apply { mkdirs() }
+            File(active, "diagnostic_manifest.json").writeText("{}")
+            File(active, "events.jsonl").writeText("not sealed")
+            val retained = File(runs.parentFile, "incident_history/retained-run").apply { mkdirs() }
+            File(retained, "incident_retention.json").writeText("{}")
+            File(retained, "incidents/incident-1").mkdirs()
+            File(retained, "incidents/incident-1/transaction.json").writeText("""{"state":"UNRESOLVED"}""")
+            val destination = File(directory, "logs.zip")
+            SessionSampleArchiveManager.createExportBundle(
+                emptyList(), runs, destination, includeAllDiagnostics = true,
+                recentLogText = "recent display", withSealedHistory = { copy -> copy(setOf("active-run")) }
+            )
+            ZipFile(destination).use { zip ->
+                assertTrue(zip.getEntry("diagnostics/normal-run/events.jsonl") != null)
+                assertTrue(zip.getEntry("diagnostics/active-run/events.jsonl") == null)
+                assertTrue(zip.getEntry("diagnostics/retained-run/incidents/incident-1/transaction.json") != null)
+                assertEquals("recent display", zip.getInputStream(zip.getEntry("recent-display.txt")).bufferedReader().use { it.readText() })
+                val manifest = zip.getInputStream(zip.getEntry("EXPORT-MANIFEST.txt")).bufferedReader().use { it.readText() }
+                assertTrue(manifest.contains("运行尚未封存，本次未打包"))
+            }
+            assertTrue(File(sealed, "events.jsonl").isFile)
+            assertTrue(File(retained, "incidents/incident-1/transaction.json").isFile)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun allHistoryExportDeduplicatesIdenticalIncidentCopiesAndPreservesDifferentEvidence() {
+        val directory = Files.createTempDirectory("freedom-incident-export-dedup").toFile()
+        try {
+            val runs = File(directory, "freedom_diagnostics/runs").apply { mkdirs() }
+            val history = File(runs.parentFile, "incident_history").apply { mkdirs() }
+            for (id in listOf("same-run", "different-run")) {
+                val primary = File(runs, id).apply { mkdirs() }
+                val retained = File(history, id).apply { mkdirs() }
+                File(primary, "diagnostic_manifest.json").writeText("{}")
+                File(primary, "events.jsonl").writeText("canonical")
+                File(primary, "event_segments").mkdirs()
+                File(primary, "event_segments/normal-1.jsonl").writeText("duplicate")
+                File(retained, "incident_retention.json").writeText("{}")
+                for (source in listOf(primary, retained)) {
+                    File(source, "incidents/incident-1").mkdirs()
+                    File(source, "incidents/incident-1/transaction.json").writeText("original")
+                }
+                if (id == "different-run") {
+                    File(retained, "incidents/incident-1/transaction.json").writeText("independent")
+                }
+            }
+            val destination = File(directory, "logs.zip")
+            SessionSampleArchiveManager.createExportBundle(emptyList(), runs, destination, includeAllDiagnostics = true)
+            ZipFile(destination).use { zip ->
+                assertTrue(zip.getEntry("diagnostics/same-run/incidents/incident-1/transaction.json") != null)
+                assertTrue(zip.getEntry("incident_history/same-run/incidents/incident-1/transaction.json") == null)
+                assertTrue(zip.getEntry("incident_history/different-run/incidents/incident-1/transaction.json") != null)
+                assertTrue(zip.getEntry("diagnostics/same-run/event_segments/normal-1.jsonl") == null)
+                assertTrue(zip.getEntry("diagnostics/same-run/events.jsonl") != null)
+            }
         } finally {
             directory.deleteRecursively()
         }

@@ -583,6 +583,8 @@ def inspect_project(root: Path) -> list[str]:
     # 13) Stage 4-C: removed manual handoff must stay removed; all three checkpoint
     # routes must keep the common verifier and a bounded, non-terminal scheduler.
     issues.extend(automatic_recovery_hard_boundary_violations(code_by_path))
+    issues.extend(paired_ai_task_boundary_violations(code_by_path))
+    issues.extend(ocr_recovery_boundary_violations(code_by_path))
 
     return issues
 
@@ -929,13 +931,14 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
             r"\bprivate\s+val\s+sharedPageObservationCoordinator\s*:\s*PageObservationCoordinator\s*,",
             r"\bsharedCoordinator\s*=\s*sharedPageObservationCoordinator\b",
             r"\bisObservationActive\s*=\s*isAiReplyActive\b",
-            r"\bpageInspectionTask\s*=\s*sharedPageObservationCoordinator\.scheduleReadOnlyObservation\s*\(",
+            r"\bpageObservationCoordinator\.scheduleExplicitFullInspection\s*\(",
             r"ReceivedGreetingsPageArrivalStatus\.LIST_CONFIRMED\s*->\s*\{\s*startReceivedGreetingsTaskFromConfirmedPage\s*\(",
         ),
         "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt": (
             r"\bsharedCoordinator\s*:\s*PageObservationCoordinator\b",
             r"\bisEnabled\s*=\s*isObservationActive\b",
             r"\bscheduleReadOnlyObservation\s*=\s*observationCoordinator::scheduleReadOnlyObservation\b",
+            r"\bpageInspectionTask\s*=\s*observationCoordinator\.scheduleReadOnlyObservation\s*\(",
         ),
         "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt": (
             r"\bprivate\s+val\s+scheduleReadOnlyObservation\s*:\s*\(Long,\s*\(\)\s*->\s*Unit\)",
@@ -968,6 +971,7 @@ def unified_page_observation_violations(code_by_path: dict[str, str]) -> list[st
         "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt": (
             r"\b(?:Shared)?PageObservationCoordinator\s*\(\s*scheduler\b",
             r"\bonReceivedGreetingsConfirmed\b",
+            r"\bpageInspectionTask\s*=\s*scheduler\.schedule\s*\(",
             r"\bstartReceivedGreetingsTaskFromConfirmedPage\s*\(",
         ),
         "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt": (
@@ -1375,7 +1379,8 @@ def legacy_architecture_bypass_violations(code_by_path: dict[str, str]) -> list[
 
     send_block = re.search(
         r"\bprivate\s+fun\s+requestSendConfirmationRecovery\s*\([^)]*\)[\s\S]*?"
-        r"(?=\bprivate\s+fun\s+pageIdentityChanged\s*\()", ai)
+        # R06-B moved pageIdentityChanged; ownsTask is now the next method.
+        r"(?=\bprivate\s+fun\s+ownsTask\s*\()", ai)
     if send_block is None or re.search(
         r"\bRecoveryEventIdentity\s*\(|\brecoveryContext\.request\s*\(", send_block.group(0)
     ):
@@ -1843,6 +1848,407 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
     return issues
 
 
+def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
+    """Keep task yield independent of scan exhaustion and retain checkpoint/lease gates.
+
+    Input is masked Kotlin. These narrow source contracts complement behavioral tests;
+    they deliberately do not prescribe the traversal algorithm or physical gestures.
+    """
+    issues: list[str] = []
+    prefix = "business/src/main/kotlin/com/freedom/features/aireply/"
+    runtime = prefix + "AiReplyObservationRuntime.kt"
+    flow = prefix + "ReceivedGreetingsTaskFlowController.kt"
+    adapter = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+    controller = prefix + "ReceivedGreetingsTaskController.kt"
+
+    def body(path: str, name: str) -> str:
+        code = code_by_path.get(path, "")
+        match = re.search(r"\bfun\s+" + re.escape(name) + r"\s*\(", code)
+        start = code.find("{", match.end()) if match else -1
+        if start >= 0:
+            depth = 1
+            for index in range(start + 1, len(code)):
+                if code[index] == "{":
+                    depth += 1
+                elif code[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return code[start + 1:index]
+        issues.append(f"Paired task boundary missing {name}: {path}")
+        return ""
+
+    def require_order(path: str, name: str, *tokens: str) -> str:
+        source = body(path, name)
+        cursor = -1
+        for token in tokens:
+            cursor = source.find(token, cursor + 1)
+            if cursor < 0:
+                issues.append(f"Paired task boundary {name} lost ordered gate {token}: {path}")
+                break
+        return source
+
+    private_return = require_order(
+        runtime, "startReceivedGreetingsTask", "canPerformPrivateMessagesUiAction()",
+        "ensureAndroidRecoveryReady(", "repository?.save(executor.checkpoint())",
+        "claimAndBeginReceivedGreetingsTask(", "sessionActionGeneration += 1L",
+        "receivedGreetingsTaskFlow.performInitialIdleStep()",
+    )
+    for token in ("executor.atTop", "executor.lockedUnreadSetFinalized",
+                  "executor.pendingKnownUnreadKeys()", "executor.unresolvedUnknownUnreadKeys",
+                  "executor.unresolvedIncompleteUnreadKeys"):
+        if token in private_return:
+            issues.append(f"Paired task handoff must not require full private traversal: {token}")
+
+    require_order(
+        runtime, "verifyGreetingsToPrivateHandoff", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
+        "ensureAndroidRecoveryReady(", "pageRecoveryVerificationGate.observe(",
+        "ensureAndroidRecoveryReady(",
+    )
+    require_order(
+        runtime, "observePairWake", "ownsTask(PRIVATE_MESSAGES_TASK_ID)",
+        "ensureAndroidRecoveryReady(", "pageRecoveryVerificationGate.observe(",
+        "ensureAndroidRecoveryReady(", "executor.renewExhaustedPrivateSelection()",
+    )
+    greeting_return = require_order(
+        adapter, "returnFromReceivedGreetingsForPriorityCheck", "sayHiGestureInFlight",
+        "hasReceivedGreetingsListFingerprint(", "persistSayHiTraversalCheckpoint()",
+        "accessibilityGateway.performGlobalAction(",
+    )
+    for token in ("sayHiAutonomousBrowseController.isFinished()", "sayHiTraversalState.hasDeferredRows"):
+        if token in greeting_return:
+            issues.append(f"Paired task handoff must not require full greetings traversal: {token}")
+    confirmed = require_order(adapter, "confirmReceivedGreetingsCompletionReturn",
+                              "inboxConfirmed", "sayHiTraversalState.suspendTraversal(",
+                              "sayHiRunGenerationGuard.invalidatePreviousRun()")
+    if "sayHiTraversalState.clear()" in confirmed:
+        issues.append("Paired task handoff must preserve greetings checkpoint")
+    require_order(controller, "finishVerifiedHandoff", "if (!inboxConfirmed) return false",
+                  "lifecycle = Lifecycle.SUSPENDED")
+    require_order(flow, "evaluatePageSnapshot", "lifecycle.awaitingNormalInboxAfterReturn",
+                  "!lifecycle.isActive", "!lifecycle.ownsTask()", "executor.evaluatePageProgress(")
+    # L07: protect the child lifecycle, not a second execution authority. A positive
+    # adapter result must be followed by the original-chat proof and durable commit.
+    traversal = prefix + "PrivateMessagesTraversalTaskExecutor.kt"
+    require_order(runtime, "startPrivateFollowUp",
+                  "privateFollowUpTarget(snapshot)", "checkpoint.reconciliationRequired",
+                  "checkpoint.revision != 0L", "sendId == null",
+                  "port.beginPrivateFollowUp(", "beforeStep =",
+                  "!ownsPrivateFollowUp(child)", "!canPerformPrivateMessagesUiAction()",
+                  "contactMessageLedger.updateFollowUpCheckpoint(")
+    follow_up_owner = "app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt"
+    require_order(follow_up_owner, "submitPrivateFollowUpStep", "!followUpCurrent(child)",
+                  "!isBoundAiReplyUiOperationOwned(child.target.taskLease)",
+                  "persistPrivateFollowUpStep(child, previous)", "action { status ->")
+    require_order(follow_up_owner, "observe", "privateFollowUp ?: return",
+                  "!followUpCurrent(child)", "child.inFlight",
+                  "!reconcileInterception(child)", "observeImage(child)", "observeInterception(child)")
+    # R05-H removes the redundant forwarding method. Check each actual caller
+    # and the direct image-owner binding instead of the former facade.
+    adapter_code = code_by_path.get(adapter, "")
+    for token in (
+        "submitPrivateFollowUpStep = privateFollowUpController::submitPrivateFollowUpStep",
+        "followUpCurrent = privateFollowUpController::followUpCurrent",
+        "privateFollowUpController.submitPrivateFollowUpStep(child, next)",
+    ):
+        if adapter_code.count(token) != 1:
+            issues.append(f"Paired task boundary lost shared child submission delegation: {token}")
+    if adapter_code.count("privateFollowUpController.submitPrivateFollowUpStep(child, PrivateFollowUpStage.WAIT_SEND_RESULT)") != 2:
+        issues.append("Paired task boundary lost shared image retry submission delegation")
+    require_order(runtime, "runPrivateFollowUpObservation", "!ownsPrivateFollowUp(child)",
+                  "port.observe()", "scheduleFullInspectionAfter(500L)",
+                  "if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp !== child) return",
+                  "if (!port.privateFollowUpSucceeded())",
+                  "val fresh = if (interception) privateFollowUpReturnedSnapshot(child) else null",
+                  "contactMessageLedger.followUpCheckpoint(child.contactKey) == child.checkpoint",
+                  "val fresh = privateFollowUpReturnedSnapshot(child)",
+                  "contactMessageLedger.confirmImageSent(", "if (!confirmed)",
+                  "privateMessagesTraversalTaskExecutor.clearPrivateFollowUpBinding()", "pendingPrivateFollowUpEnabled(child.contactKey)",
+                  "finishConfirmedPrivateSend(")
+    admission = require_order(
+        traversal, "evaluateUnreadAdmission", "reconcileAdmittedUnread(snapshot)",
+        "val cleanReadViewport =", "if (scanContinuityRecoveryPending && !cleanReadViewport)",
+        "val signature = buildUnreadBoundarySignature(snapshot)",
+        "unreadBoundaryStabilityCount < UNREAD_BOUNDARY_STABILITY_CONFIRMATIONS",
+        "confirmPhysicalEndForReturnTraversal()", "recordVerifiedViewport(snapshot)",
+    )
+    prefix_before_read = admission.split("val cleanReadViewport =", 1)[0]
+    if re.search(r"\bif\s*\(\s*(?:scanContinuityRecoveryPending|incompleteUnreadRelocationActive)\b",
+                 prefix_before_read):
+        issues.append("L07 restored positioning must not bypass fresh READ evidence")
+    require_order(runtime, "continueConfirmedPrivateCompletion", "currentSessionWindowKey != windowSessionKey(snapshot)",
+                  "!isExpectedPrivateSessionDetail(snapshot)", "pendingPrivateFollowUpEnabled(contactKey)",
+                  "startPrivateFollowUp(", "finishConfirmedPrivateSend(")
+    require_order(runtime, "finishConfirmedPrivateSend", "isPrivateFollowUpActive()",
+                  "pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())",
+                  "privateMessagesCheckpointRepository?.save(",
+                  "if (!checkpointWritten)", "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)", "scheduleReturnToSessionList(")
+    back = require_order(runtime, "scheduleReturnToSessionList",
+                         "isPrivateFollowUpActive()", "pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())",
+                         "isPrivateFollowUpActive()", "pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())",
+                         "readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY)",
+                         "chatSessionManagementPort.navigateBackToSessionList()")
+    # The second check must actually veto the delayed dispatch, rather than merely
+    # logging that a child is still active. The behavioral tests cover timer races.
+    if back.count("pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())") < 2:
+        issues.append("L07 BACK must recheck pending child immediately before dispatch")
+    require_order(runtime, "handlePrivateQuotaBoundary", "isPrivateFollowUpActive()",
+                  "snapshot.pageKind != ChatPageKind.CHAT_LIST",
+                  "if (taskOwnership.privateQuotaReturnReady)", "ensureAndroidRecoveryReady(",
+                  "taskOwnership.privateSliceQuota.record(receipt)", "startReceivedGreetingsTask(")
+
+    # L09: one run-local position owner; task handoffs retire search progress only.
+    momo = "app/src/main/java/com/freedom/adapters/social/momo/"
+    memory = momo + "MomoReceivedGreetingsEntryPositionMemory.kt"
+    search = momo + "MomoReceivedGreetingsEntrySearchController.kt"
+    policy = prefix + "ports/ChatSessionManagementPolicy.kt"
+    executor = prefix + "ReceivedGreetingsTaskExecutor.kt"
+    memory_owners = [
+        path for path, code in code_by_path.items() if "/src/main/" in path
+        for _ in re.finditer(r"\bMomoReceivedGreetingsEntryPositionMemory\s*\(\s*\)", code)
+    ]
+    if memory_owners != [adapter]:
+        issues.append("L09 position memory must have exactly one adapter owner")
+    require_order(adapter, "inspectChatPage", "receivedGreetingsEntryPositionMemory.observe(result)", "return result")
+    require_order(adapter, "beginSessionManagement", "resetReceivedGreetingsRunState(",
+                  "sessionComponents.sampleStore.beginRun()", "receivedGreetingsEntryPositionMemory.beginRun()")
+    require_order(adapter, "finishSessionManagement", "resetReceivedGreetingsRunState(",
+                  "sessionComponents.sampleStore.finishRun()")
+    require_order(adapter, "resetReceivedGreetingsRunState", "receivedGreetingsEntryPositionMemory.endRun()")
+    for name in ("beginReceivedGreetingsNavigationTask", "confirmReceivedGreetingsCompletionReturn",
+                 "resetReceivedGreetingsEntrySearch"):
+        handoff_body = body(adapter, name)
+        if re.search(r"\breceivedGreetingsEntryPositionMemory\.(?:beginRun|endRun)\s*\(", handoff_body):
+            issues.append(f"L09 task handoff must not reset run position memory: {name}")
+    # The initial direction is a hint, not action authorization; retain all fresh-window,
+    # readiness, physical-boundary, retry, and request-generation gates before dispatch.
+    require_order(executor, "performIdleStep", "if (!ownsTask()) return false",
+                  "pagePort.performReceivedGreetingsIdleStep()")
+    step = require_order(adapter, "performReceivedGreetingsEntrySearchStep", "inspectChatPage()",
+                  "accessibilityGateway.isWindowCurrent(expectedWindow)",
+                  "receivedGreetingsEntryPositionMemory.position",
+                  "receivedGreetingsEntrySearchController.start(entryPosition)",
+                  "readiness?.isReadyForWindow(expectedWindow, RunMode.AI_REPLY)",
+                  "ChatSessionManagementPolicy.greetingSearchBoundaryEvidence(",
+                  "receivedGreetingsEntrySearchController.observeAfterGesture(",
+                  "resolveSessionListSwipeViewport(fresh)", "gesturePolicy.captureContext(",
+                  "receivedGreetingsEntrySearchController.mayDispatch(",
+                  "receivedGreetingsEntrySearchController.tryBeginGesture(",
+                  "gesturePolicy.execute(")
+    if not re.search(r"Observation\.WAIT_FOR_OBSERVATION\s*->\s*\{[^{}]*\breturn false\b", step):
+        issues.append("L09 observation hold must return before search dispatch")
+    require_order(search, "start", "initialPosition == MomoReceivedGreetingsEntryPosition.VISIBLE",
+                  "return false", "initialPosition == MomoReceivedGreetingsEntryPosition.ABOVE",
+                  "VerticalSwipeDirection.DOWN", "VerticalSwipeDirection.UP")
+    require_order(search, "tryBeginGesture", "expectedGeneration != searchGeneration",
+                  "inFlightGesture != null", "retryAttempt > 0 && !retryAdmitted", "retryAdmitted = false",
+                  "inFlightGesture = InFlightGesture(")
+    require_order(search, "finishGesture", "pending.requestId != requestId",
+                  "pending.generation != searchGeneration", "if (pendingBaseline == null)",
+                  "holdForObservation(nowMs)")
+    require_order(search, "mayDispatch", "readyViewportKey.isNullOrBlank()",
+                  "nowMs < retryNotBeforeMs", "retryConfirmation.observe(readyViewportKey, nowMs)")
+    require_order(search, "holdForObservation", "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)")
+    observe = require_order(search, "observeAfterGesture", "if (boundaryEvidence != true)",
+                  "return Observation.CONTINUE", "edgeConfirmation.observe(currentFingerprint, nowMs)",
+                  "if (!reversed)", "return Observation.REVERSED", "complete = true",
+                  "return Observation.COMPLETE")
+    if not re.search(r"if\s*\(!edgeConfirmation\.observe\(currentFingerprint,\s*nowMs\)\)\s*return Observation\.WAIT_FOR_OBSERVATION", observe):
+        issues.append("L09 physical edge must require independent stable observations")
+    boundary = require_order(policy, "greetingSearchBoundaryEvidence",
+                  "snapshot.chatListExtractionTruncated", "if (canScroll == true) return false",
+                  "physicalCollectionBoundaryEvidence(snapshot, toTop)")
+    if re.search(r"\b(?:privateBoundaryReadStatus|ChatUnreadStatus|replyQuota|lockedUnreadSetFinalized)\b", boundary):
+        issues.append("L09 greeting discovery must not use private unread or quota boundaries")
+    for path in (memory, search):
+        code = code_by_path.get(path, "")
+        if not code or re.search(r"\b(?:AccessibilityNodeInfo|dispatchGesture|GestureApi|TaskScheduler|Handler|TaskCoordinator)\b", code):
+            issues.append(f"L09 pure search evidence owner must not acquire platform/scheduler authority: {path}")
+    # Existing paired return must acknowledge the adapter before transferring ownership,
+    # and resume the same private traversal rather than starting a new round.
+    require_order(runtime, "handleInspectionSnapshot", "verifiedGreetingsInboxReturn ->",
+                  "receivedGreetingsTaskFlow.confirmCompletionReturn()",
+                  "claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID",
+                  "finishGreetingsToPrivateHandoff()",
+                  "privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()",
+                  "schedulePairedContinuation(privateYield, greetingYield, visibleWork)")
+
+    for path in (runtime, flow, controller):
+        code = code_by_path.get(path, "")
+        for token in ("privateRoundCompletedForGreetings", "pollingRoundPending",
+                      "pollingRoundDue", "markTraversalCompleted", "markTraversalReturnedToInbox"):
+            if re.search(r"\b" + token + r"\b", code):
+                issues.append(f"Legacy paired task lifecycle symbol {token}: {path}")
+    return issues
+
+
+def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
+    """L10: keep native termination, worker ownership and read-only send proof connected.
+
+    Masked source contracts are deliberately narrow; behavioral tests cover outcomes.
+    They do not claim to prove native cancellation latency or Android process recovery.
+    """
+    issues: list[str] = []
+    plugin = "ocr-plugin/src/main/java/"
+    host = "app/src/main/java/com/freedom/"
+    business = "business/src/main/kotlin/com/freedom/features/aireply/"
+    ort = plugin + "com/paddle/ocr/engine/ORTSessionManager.kt"
+    deadline = plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt"
+    service = plugin + "com/freedom/ocr/plugin/OcrPluginService.kt"
+    holder = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt"
+    hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
+    manager = host + "ocr/OcrManager.kt"
+    processor = host + "adapters/social/momo/MomoChatMessageOcrProcessor.kt"
+    gate = host + "adapters/social/momo/OcrBatchAdmissionGate.kt"
+    adapter = host + "adapters/social/momo/MomoSocialAdapter.kt"
+    runtime = business + "AiReplyObservationRuntime.kt"
+    coordinator = business + "ChatMessageReadCoordinator.kt"
+
+    def section(path: str, start: str, end: str | None = None) -> str:
+        source = code_by_path.get(path, "")
+        a = source.find(start)
+        b = source.find(end, a + len(start)) if end and a >= 0 else len(source)
+        if a < 0 or b < 0:
+            issues.append(f"L10 missing boundary {start}: {path}")
+            return ""
+        return source[a:b]
+
+    def order(path: str, start: str, end: str | None, *tokens: str) -> str:
+        source = section(path, start, end)
+        source = re.sub(r"\s+", " ", source)
+        cursor = 0
+        for token in tokens:
+            index = source.find(token, cursor)
+            if index < 0:
+                issues.append(f"L10 {start} lost ordered gate {token}: {path}")
+                break
+            cursor = index + len(token)
+        return source
+
+    order(ort, "fun <T> withInferenceDeadline(", "fun checkInferenceDeadline(",
+          "check(activeRequest == null)", "val options = OrtSession.RunOptions()",
+          "options.setTerminate(true)", "activeRequest = scope", "DEADLINE_WATCHDOG.schedule(",
+          "val result = run()", "deadline.complete()", "return result",
+          "deadline.retire()", "watchdog.cancel(false)", "deadline.retire()",
+          "activeRequest = null", "options.close()")
+    order(ort, "fun runSession(", "companion object",
+          "scope.deadline.checkActive()", "OnnxTensor.createTensor(",
+          "scope.deadline.checkActive()", "session.run(mapOf(inputName to tensor), scope.options)",
+          "tensor.close()", "scope.deadline.checkActive()", "result.close()")
+    order(deadline, "fun requestTerminationIfDue(", "fun checkActive(",
+          "if (retired || expired || nowMs() - startedAtMs < budgetMs) return false",
+          "expired = true", "terminate()", "return true")
+    order(deadline, "fun complete(", "fun retire(", "checkActive()", "retired = true")
+    order(hard, "fun escalateOnce(", "fun finish(",
+          "if (finished || escalated) return false", "escalated = true", "escalate(reason)")
+    order(hard, "companion object", None,
+          "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
+    order(hard, "fun escalateIfDue(", "fun escalateReleaseFailure(",
+          "if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
+          "if (nowMs() - startedAtMs < budgetMs) return false", "return escalateOnce(")
+    order(hard, "fun finish(", "companion object",
+          "if (!finished && !escalated) escalateIfDue()", "finished = true", "return !escalated")
+    order(hard, "companion object", None, "COLD_LOAD_BUDGET_MS = 30_000L")
+    order(service, "fun recognizeBitmap(", "fun <T> withColdLoadRecovery(",
+          "synchronized(engineLock)", "check(!PROCESS_QUARANTINED.get())",
+          "val acquisition = withColdLoadRecovery(requestId)",
+          "modelManager.ensureInstalled(modelId)", "engineHolder.get(files, options)", "acquired",
+          "val inferenceStartedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(inferenceStartedAt",
+          "restartOcrPluginProcess(requestId, reason)",
+          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
+          "acquisition.engine.recognize(bitmap, acquisition.detMaxSideLimit, requestId, inferenceStartedAt)",
+          "catch (timeout: OcrInferenceTimeout)", "engineHolder.isolateAfterTimeout(acquisition)",
+          "if (!released) recovery.escalateReleaseFailure()", "throw timeout",
+          "recovery.finish()", "hardWatchdog.cancel(false)", "if (!safeExit) throw OcrInferenceTimeout()")
+    order(service, "fun <T> withColdLoadRecovery(", "fun restartOcrPluginProcess(",
+          "val startedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(",
+          "restartOcrPluginProcess(requestId, reason)", "OcrEngineRecoveryGuard.Phase.COLD_LOAD",
+          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
+          "OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS", "return acquire()",
+          "recovery.finish()", "coldWatchdog.cancel(false)", "if (!safeExit) throw OcrColdLoadTimeout()")
+    order(service, "fun restartOcrPluginProcess(", "fun <T> traceStage(",
+          "PROCESS_QUARANTINED.set(true)", "android.os.Process.killProcess(android.os.Process.myPid())")
+    order(service, "companion object", None, "RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1)")
+    order(ort, "companion object", None, "DEADLINE_WATCHDOG = ScheduledThreadPoolExecutor(1)")
+    order(holder, "fun isolateAfterTimeout(", "fun releaseLocked(",
+          "check(cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount)", "releaseLocked(")
+    order(holder, "fun releaseLocked(", "internal data class EngineKey",
+          "val old = cachedEngine", "cachedEngine = null", "cachedKey = null",
+          "isLoaded = false", "old.release()", "return released.isSuccess")
+    for path, source in code_by_path.items():
+        if "killProcess(" in source and path == service:
+            if source.count("killProcess(") != 1:
+                issues.append("L10 plugin recovery must have exactly one self-process exit")
+    order(manager, "fun recognize(", "fun markTimedOut(",
+          "operationLock.withLock", "plugin.service.detect(", "releaseBinding()",
+          "typed.failureKind.requiresFreshOcrObservation()", "throw typed",
+          "typed.failureKind.isRetryable()", "continue")
+    order(manager, "fun Exception.asOcrPluginException(", "fun toLineResult(",
+          "isColdLoadTimeoutSignal(this)", "OcrPluginFailureKind.OCR_TIMEOUT")
+    order(processor, "fun recognize(", "fun recognizeNext(",
+          "batchAdmission.tryAcquire()", "if (batchLease == null)",
+          "admissionDeferred = true", "recognitionReuse.begin()",
+          "if (!validResult.invalidated", "recognitionReuse.publish(",
+          "timeoutRunnable = Runnable", "ocrManager.markTimedOut(", "deliver(MomoChatOcrResult(",
+          "executor.execute", "recognizeNext(", "finally", "batchLease.close()")
+    timeout = section(processor, "timeoutRunnable = Runnable", "if (!timeoutHandler.postDelayed")
+    if "batchLease.close()" in timeout or "bitmap.recycle()" in timeout:
+        issues.append("L10 caller timeout may not release a live worker or bitmap")
+    order(processor, "fun recognizeNext(", "fun recognizeCrop(",
+          "failure.failureKind.requiresFreshOcrObservation()", "crop.recycle()",
+          "onComplete(MomoChatOcrResult(", "invalidated = true", "return",
+          "recognizeNext(")
+    order(gate, "fun tryAcquire(", "internal class Lease",
+          "occupied.compareAndSet(false, true)", "return Lease", "occupied.set(false)")
+    order(gate, "override fun close(", None, "released.compareAndSet(false, true)", "releaseAction()")
+    order(adapter, "fun readRecentMessagesWithOcr(", None,
+          "if (ocrResult.invalidated || !isCurrent())", "deliver(staleBatch())", "return@recognize",
+          "if (ocrResult.admissionDeferred)", "ocrAdmissionDeferred = true", "applyOcrResults(")
+    order(coordinator, "fun requestOcr(", "fun closeRead(",
+          "if (!isReadRequestAllowed() || requestInFlight) return false",
+          "ocrInFlight = true", "if (generation == requestGeneration && requestInFlight)",
+          "closeRead()", "onResult(batch, revalidate || batch.status == MessageReadStatus.WINDOW_STALE)")
+    order(coordinator, "val scheduledTimeout = scheduler.schedule(timeoutMs)", "timeoutTask = scheduledTimeout",
+          "requestGeneration += 1L", "closeRead()", "pendingSnapshot = null",
+          "messagePort.invalidateOcrRecognitionReuse()", "timedOut(timeoutMs)")
+    order(coordinator, "fun completeRequest(", None,
+          "expectedGeneration != requestGeneration || !requestInFlight", "closeRead()",
+          "isResultCurrent(requestedSnapshot, batch, activeSnapshot)", "onValidatedResult(",
+          "else if (onRejectedResult())", "pendingSnapshot = null", "return")
+    order(runtime, "fun isMessageReadResultCurrent(", "fun sendConfirmationReadDeferredReason(",
+          "if (batch.status == MessageReadStatus.WINDOW_STALE) return false")
+    order(runtime, "fun scheduleDeferredSendProofRecheck(", "fun requestPendingSendConfirmationOcr(",
+          "isSendConfirmationPending()", "recoveryContext.pending", "if (hasProtectedSendInspection()) return",
+          "++messageReadCoordinator.deferredSendProofRetryAttempt", "RecoveryScheduler.readOnlyRetryDelayMs(attempt)",
+          "scheduleFullInspectionAfter(delayMs, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)")
+    order(runtime, "fun requestPendingSendConfirmationOcr(", "fun followUpEnabled(",
+          "sendConfirmation = true", "visit != messageReadCoordinator.draftVisitToken", "runGeneration != currentRunGeneration()",
+          "readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
+          "!isMessageReadResultCurrent(snapshot, ocrBatch, fresh)", "scheduleDeferredSendProofRecheck(reason)",
+          "return@sendOcr", "if (deferBusyOcrResult(ocrBatch)) return@sendOcr",
+          "onSendTransaction(ocrBatch, snapshot)", "handleSendConfirmationResult(transaction, ocrBatch, snapshot)")
+    order(runtime, "fun handleMessageReadBatch(", None,
+          "if (batch.status == MessageReadStatus.WINDOW_STALE)", "scheduleDeferredSendProofRecheck(",
+          "return", "onSendTransaction(batch, snapshot)")
+    order(runtime, "fun completeConfirmedGreetingSend(", "private data class GreetingChatEvidence",
+          "greetingBindingRejectReason(snapshot, confirmed.binding)", "if (!confirmed.sendJournalSaved)",
+          "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "if (!recorded)",
+          "return", "confirmed.sendJournalSaved = true", "if (!confirmed.finalSampleSaved)",
+          "confirmed.finalSampleSaved = true", "receivedGreetingsTaskFlow.completeDetailInspection(true)")
+    order(runtime, "fun handleSendConfirmationResult(", "fun handleMessageReadBatch(",
+          "val sendConfirmationId = transaction.finalSendConfirmationId", "sendConfirmationId.isNullOrBlank()",
+          "recordSuccessfulSend(sendConfirmationId)", "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED",
+          "return true", "privateMessagesTraversalTaskExecutor.retainPrivateCompletionReceipt(sendConfirmationId)",
+          "finishConfirmedPrivateSend(sendConfirmationId, snapshot)")
+    order(runtime, "fun finishConfirmedPrivateSend(", "fun handleSendConfirmationResult(",
+          "checkpointNextCursorKey = currentSessionKey", "completeCurrentUnfinishedSession()",
+          "rememberRecoveryAnchor(candidate)", "privateMessagesCheckpointRepository?.save(",
+          "if (!checkpointWritten)", "return true", "scheduleReturnToSessionList(snapshot)")
+    order(runtime, "fun verifyConfirmedPrivateReturn(", None,
+          "canPerformPrivateMessagesUiAction()", "inspectFreshPageSnapshot()",
+          "observed?.pageKind == ChatPageKind.CHAT_LIST", "handleSessionListPage(observed)")
+    return issues
+
+
 def architecture_advisories(root: Path) -> list[str]:
     """Report high-LOC production classes as review signals, never automatic violations."""
     root = root.resolve()
@@ -1893,6 +2299,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(" - P7 bypass cleanup: mandatory event gateway, task-scoped recovery-only registry, managed fingerprint verification")
     print(" - Automatic recovery: legacy manual handoff forbidden; three checkpoint routes use shared verification")
     print(" - Recovery scheduler: bounded non-terminal backoff, touch reset, stale-callback and user-stop gates")
+    print(" - Paired AI tasks: independent yield, checkpoint preservation, verified handoff and wake gates")
     print(" - OCR runtime/models: confined to the separately installed :ocr-plugin APK")
     print(" - Host/plugin AIDL contract: identical; host does not package ONNX Runtime or OpenCV")
     print(" - AGENTS source integrity and Feature/Adapter/Data/UI ownership boundaries: valid")

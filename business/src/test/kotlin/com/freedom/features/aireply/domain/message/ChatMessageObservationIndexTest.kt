@@ -199,6 +199,32 @@ class ChatMessageObservationIndexTest {
         assertEquals(1, index.summary().aiInputEligibleCount)
     }
 
+    @Test
+    fun classifiedObservationIndexRejectsAuxiliaryAndConflictingPayloadsBeforeDeduplication() {
+        val index = ChatMessageObservationIndex()
+        val real = message("real", "hello", MessageContentQuality.VERIFIED).copy(observationRowIndex = 0)
+        val auxiliary = message("auxiliary", "card label", MessageContentQuality.VERIFIED).copy(
+            observationRowIndex = 1, bounds = ScreenRect(0, 220, 720, 320))
+        val conflict = message("conflict", "wrong direction", MessageContentQuality.VERIFIED).copy(
+            observationRowIndex = 2, bounds = ScreenRect(0, 320, 720, 420))
+        val value = batch("window", 100L, real, auxiliary, conflict).copy(
+            rowClassifications = listOf(
+                ChatMessageRowClassification(0, real.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                    ChatMessageRowReason.FORMAL_MESSAGE_BODY, direction = ChatMessageDirection.INCOMING),
+                ChatMessageRowClassification(1, auxiliary.bounds, ChatMessageRowKind.NON_MESSAGE,
+                    ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
+                ChatMessageRowClassification(2, conflict.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                    ChatMessageRowReason.FORMAL_MESSAGE_BODY, direction = ChatMessageDirection.OUTGOING)))
+        val summary = index.observe("session", value)
+        assertEquals(1, summary?.observationCount)
+        assertEquals(1, summary?.aiInputEligibleCount)
+        assertEquals(real, index.snapshot().single().message)
+        val noReal = value.copy(messages = listOf(auxiliary, conflict))
+        val untouched = ChatMessageObservationIndex()
+        assertEquals(0, untouched.observe("session", noReal)?.sessionCount)
+        assertTrue(untouched.snapshot().isEmpty())
+    }
+
     private fun batch(windowKey: String?, capturedAt: Long, vararg messages: ChatMessage) =
         ChatMessageBatch(
             status = MessageReadStatus.SUCCESS,

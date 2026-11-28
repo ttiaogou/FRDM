@@ -52,6 +52,67 @@ class VisibleDraftContextTest {
         variants.forEach { assertNull(VisibleDraftContext.build(batch(message()).copy(messages = listOf(message(), it), completeTailRowBounds = it.bounds))) }
     }
 
+    @Test fun l08aClassifiedGraphicCannotFinalizeAnUnansweredTextVisit() {
+        val earlier = message()
+        val visual = message(100).copy(type = ChatMessageType.UNKNOWN, content = null,
+            contentQuality = MessageContentQuality.AMBIGUOUS)
+        for (type in listOf(ChatMessageType.UNKNOWN, ChatMessageType.EMOJI, ChatMessageType.IMAGE)) {
+            val classified = batch(earlier, visual.copy(type = type))
+            val result = VisibleDraftContext.assess(classified)
+            assertFalse(result.accepted)
+            assertTrue(result.retryable)
+            assertNull(VisibleDraftContext.build(classified))
+        }
+    }
+
+    @Test fun l08bConsecutiveIncomingVisualTailAllowsOnlyCurrentVerifiedText() {
+        val earlier = message(10).copy(observationRowIndex = 0, content = "今晚有空吗")
+        val later = message(30).copy(observationRowIndex = 1, content = "一起吃饭")
+        val visual = message(50).copy(observationRowIndex = 2, type = ChatMessageType.UNKNOWN,
+            content = null, contentQuality = MessageContentQuality.AMBIGUOUS)
+        val sticker = message(70).copy(observationRowIndex = 3, type = ChatMessageType.EMOJI,
+            content = null, contentQuality = MessageContentQuality.UNVERIFIED)
+        val complete = batch(earlier, later, visual, sticker).copy(completeTailRowBounds = sticker.bounds)
+        assertEquals(later, VisibleDraftContext.replyTarget(complete))
+        assertEquals("INCOMING_TEXT_BEFORE_ISOLATED_VISUAL", VisibleDraftContext.assess(complete).reason)
+        assertEquals(listOf("今晚有空吗", "一起吃饭"),
+            VisibleDraftContext.build(complete)!!.messages.map { it.content })
+        // Every barrier keeps older text from being promoted into a new request.
+        for (barrier in listOf(later.copy(direction = ChatMessageDirection.OUTGOING),
+            later.copy(direction = ChatMessageDirection.UNKNOWN),
+            later.copy(directionEvidence = DirectionEvidence.AMBIGUOUS),
+            later.copy(contentQuality = MessageContentQuality.AMBIGUOUS))) {
+            assertNull(VisibleDraftContext.build(complete.copy(messages = listOf(earlier, barrier, visual, sticker))))
+        }
+        assertNull(VisibleDraftContext.build(complete.copy(messages = listOf(earlier, visual, sticker))))
+        assertNull(VisibleDraftContext.build(complete.copy(completeTailRowBounds = null)))
+        assertNull(VisibleDraftContext.build(complete.copy(truncated = true)))
+        assertNull(VisibleDraftContext.build(complete.copy(ocrAdmissionDeferred = true)))
+        assertNull(VisibleDraftContext.build(complete.copy(messages = listOf(visual, sticker))))
+        assertNull(VisibleDraftContext.build(complete.copy(messages = listOf(earlier, later, visual,
+            sticker.copy(direction = ChatMessageDirection.OUTGOING)))))
+    }
+
+    @Test fun l08cStableVisualDeferralRequiresCompleteClassifiedTailNotAnOcrFailure() {
+        val visual = message(30).copy(observationRowIndex = 1, type = ChatMessageType.UNKNOWN,
+            content = null, contentQuality = MessageContentQuality.AMBIGUOUS)
+        val earlier = message(10).copy(observationRowIndex = 0, direction = ChatMessageDirection.OUTGOING)
+        val complete = batch(earlier, visual).copy(completeTailRowBounds = visual.bounds)
+        fun key(value: ChatMessageBatch) = VisibleDraftContext.stableVisualDeferralKey(value,
+            VisibleDraftContext.assess(value))
+        val original = requireNotNull(key(complete))
+        assertEquals(original, key(complete.copy(ocrSampleTextByRowIndex = mapOf(1 to "安"))))
+        assertEquals(original, key(complete.copy(ocrSampleTextByRowIndex = mapOf(1 to "方"))))
+        assertNull(key(complete.copy(status = MessageReadStatus.OCR_FAILED)))
+        assertNull(key(complete.copy(ocrFailedTargetCount = 1)))
+        assertNull(key(complete.copy(truncated = true)))
+        assertNull(key(complete.copy(completeTailRowBounds = null)))
+        assertNull(key(complete.copy(ocrAdmissionDeferred = true)))
+        assertNull(key(complete.copy(messages = listOf(earlier.copy(observationRowIndex = -1), visual))))
+        assertNull(key(complete.copy(messages = listOf(earlier, visual.copy(direction = ChatMessageDirection.UNKNOWN)))))
+        assertNull(key(complete.copy(messages = listOf(earlier.copy(direction = ChatMessageDirection.INCOMING), visual))))
+    }
+
     @Test fun partialAndStaleBatchesAreRejected() {
         val batch = batch(message()).copy(completeTailRowBounds = message().bounds)
         val partial = batch.copy(status = MessageReadStatus.OCR_PARTIAL, ocrFailedTargetCount = 1, unrecognizedRowCount = 1)

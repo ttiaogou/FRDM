@@ -216,6 +216,36 @@ class RunLogBudgetPolicyTest {
     }
 
     @Test
+    fun t05PrivateRowRecoveryTransitionsAreInfoButActualFailuresStayVisible() {
+        val messages = listOf(
+            "AI 私聊异常会话[RELOCATION_ORIGIN_VERIFIED]：已重新找到目标或确认已读边界；保留未解决身份",
+            "AI 私聊异常会话[RELOCATION_STARTED]：保留原轮次、已处理记录与未决身份；重新寻找待处理目标，找到后立即反向处理",
+            "AI 私聊异常会话[DEFERRED_WORK_HANDOFF]：局部待复核身份不计为完成；保留检查点并安全交接"
+        )
+        for (message in messages) {
+            assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.inferLevel(message))
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；写入失败"))
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；IllegalStateException"))
+            assertEquals(RunLogLevel.FATAL, RunLogBudgetPolicy.inferLevel("$message；FATAL"))
+            assertTrue(RunLogBudgetPolicy.inferLevel("$message；TIMEOUT") != RunLogLevel.INFO)
+        }
+    }
+
+    @Test
+    fun t05CombinedPrivateRowDecisionRetainsWarningAndScope() {
+        val prefix = "AI 私聊异常会话[INCOMPLETE_UNREAD_RETRYABLE]：unresolved=1；cacheWrite=false；保持检查点，待原行新鲜可操作证据确认；scope="
+        for (scope in listOf(
+            "ROW_SCOPED_BLOCK；仅隔离待复核会话；其余列表动作仍须通过原有窗口、租约与手势门禁；禁止提前完成本轮",
+            "LIST_EVIDENCE_INSUFFICIENT；缺少独立完整行证据或存在无法安全跨视口匹配的匿名行；保持原恢复门禁"
+        )) {
+            val message = prefix + scope
+            assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(message))
+            assertEquals(RunLogCategory.DATA_QUALITY, RunLogBudgetPolicy.inferCategory(message))
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；读取失败"))
+        }
+    }
+
+    @Test
     fun receivedGreetingsNavigationPauseAfterTimeoutIsWarning() {
         val message = "收到的招呼导航暂停：异步页面切换等待失败或超时；不把中间页面当作消息列表"
 
@@ -277,6 +307,101 @@ class RunLogBudgetPolicyTest {
         assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(
             waiting.replace("READY->STARTING", "READY->BLOCKED")
         ))
+    }
+
+    @Test
+    fun routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo() {
+        val scroll = "22:24:24.795  列表滚动 操作区域：内容列表 说明：检测到内容列表的滚动位置或可见项目发生变化。" +
+            "\u001f原始事件名=TYPE_VIEW_SCROLLED；事件类型值=4096；来源应用=com.immomo.momo；" +
+            "原始控件类名=androidx.recyclerview.widget.RecyclerView；当前 Activity=com.immomo.momo.maintab.MaintabActivity；" +
+            "AI Reply 仅将目标事件用于页面结构观察；UNKNOWN 不参与任务调度；控件坐标范围=[0,156][720,1486]；" +
+            "控件 ViewId=com.immomo.momo:id/recyclerview；控件能力=可滚动；注意：这是控件边界，不是手指触摸坐标"
+        val routine = listOf(
+            scroll,
+            "22:22:48.941  导航事务[UNMATCHED]：未找到唯一来源点击；package=com.immomo.momo；targetActivity=com.immomo.momo.message.activity.ChatSettingActivity；sourcePageGeneration=5；targetPageGeneration=6；targetWindowId=97；transitionAtUptimeMs=37750670",
+            "22:22:57.540  统一页面恢复[UNMATCHED_OBSERVATION]：未登记导航；targetActivity=com.immomo.momo.message.activity.ChatActivity；等待目标页面指纹，不直接判定UNKNOWN或恢复",
+            "22:22:52.876  收到的招呼入口位置记忆[OBSERVED]：previous=UNKNOWN;position=UNKNOWN;reason=NO_CONFIRMED_BASELINE",
+            "22:22:51.822  AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083",
+            "22:22:51.649  目标应用就绪状态[TRANSITION]：UNKNOWN->STARTING；mode=AI_REPLY；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=AI Reply 页面运行时启动；等待目标应用正式就绪",
+            "22:22:57.518  目标应用就绪状态[TRANSITION]：STARTING->UNKNOWN；mode=NONE；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=检测到窗口或Activity变化；必须重新确认目标应用和业务页面就绪",
+            "22:23:26.494  目标应用就绪状态[TRANSITION]：UNKNOWN->READY；mode=AI_REPLY；package=com.immomo.momo；activity=com.immomo.momo.maintab.MaintabActivity；windowId=83；pageGeneration=10；reason=目标应用前台静默5000ms已完成，Activity、窗口及业务页面条件均已确认"
+        )
+        for ((index, message) in routine.withIndex()) {
+            val event = RunLogBudgetPolicy.toEvent(message, "run", index.toLong() + 1, 100L, 100L)
+            assertEquals(message, RunLogLevel.INFO, event.level)
+            assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(event))
+            val legacyWarning = event.copy(level = RunLogLevel.WARN, result = "WARNING_OR_UNCERTAIN")
+            assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(legacyWarning))
+            assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                legacyWarning.copy(severitySource = RunLogSeveritySource.PRODUCER_DECLARED)
+            ))
+            for (suffix in listOf("；TIMEOUT", "；读取失败")) {
+                val failure = RunLogBudgetPolicy.toEvent(message + suffix, "run", 100L, 200L, 200L)
+                assertTrue(failure.level != RunLogLevel.INFO)
+                assertTrue(RunIncidentEvidencePolicy.triggerLevel(failure) != null)
+            }
+        }
+        val actualFailure = RunLogBudgetPolicy.toEvent(
+            "22:23:58.948  PRIVATE_INTERCEPTION WAIT stage=INTERCEPTION_TAP_SWITCH;reason=INTERCEPTION_SETTINGS_STATE_UNKNOWN",
+            "run", 101L, 200L, 200L
+        )
+        assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(actualFailure))
+    }
+
+    @Test
+    fun normalStartupDirectoryIsMetadataAndAppendedFailureIsNotHidden() {
+        val startup = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
+        val directory = "/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083"
+        for (message in listOf(startup + directory, "22:22:51.822  " + startup + directory)) {
+            assertTrue(RunLogBudgetPolicy.isRoutineLegacyObservation(message))
+            assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.inferLevel(message))
+            assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.toEvent(message, "run", 1, 100, 100).level)
+            assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel("$message；TIMEOUT"))
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("$message；读取失败"))
+        }
+        // Path components are metadata, even if they resemble failure keywords.
+        val keywordDirectory = directory.replace("/Documents/", "/Documents/ERROR/")
+        assertEquals(RunLogLevel.INFO, RunLogBudgetPolicy.inferLevel(startup + keywordDirectory))
+        assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel(startup + keywordDirectory + "；读取失败"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + " TIMEOUT"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + "；取消"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + directory + "；状态=UNKNOWN"))
+        assertTrue(!RunLogBudgetPolicy.isRoutineLegacyObservation(startup + ""))
+    }
+
+    @Test
+    fun acceptedRecoveryProgressDoesNotCreateAnotherIncident() {
+        val transitions = listOf(
+            Triple("CheckpointLoaded", "ACTIVE", "RECOVERING"),
+            Triple("VerificationStarted", "RECOVERING", "VERIFYING"),
+            Triple("VerificationSample", "VERIFYING", "VERIFYING"),
+            Triple("ResumeRequested", "VERIFYING", "RESUMING"),
+            Triple("ResumeCompleted", "RESUMING", "ACTIVE")
+        )
+        for (reason in listOf("GESTURE_SCROLL_CANCELLED", "EMPTY_SNAPSHOT")) {
+            for ((outcome, before, after) in transitions) {
+                val message = "23:13:47.409  recoveryType=recovery_event; outcome=$outcome; " +
+                    "taskId=AI_REPLY_PRIVATE_MESSAGES; routeId=AI_REPLY_PRIVATE_MESSAGES; runGeneration=1; " +
+                    "checkpointId=AI_REPLY_PRIVATE_MESSAGES:CHECKPOINT:1795878826784; observationGeneration=10; " +
+                    "unknownReason=$reason; stateBefore=$before; stateAfter=$after; accepted=true"
+                val event = RunLogBudgetPolicy.toEvent(message, "run", 1, 100, 100)
+                assertEquals(message, RunLogLevel.INFO, event.level)
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(event))
+                val legacyWarning = event.copy(level = RunLogLevel.WARN)
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(legacyWarning))
+                assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                    legacyWarning.copy(severitySource = RunLogSeveritySource.PRODUCER_DECLARED)
+                ))
+                assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(message.replace("accepted=true", "accepted=false")))
+                assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(message + ";TIMEOUT"))
+                assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel(message + ";读取失败"))
+            }
+        }
+        val opening = "23:13:46.796  recoveryType=recovery_event; outcome=UnknownPage; " +
+            "taskId=AI_REPLY_PRIVATE_MESSAGES; routeId=AI_REPLY_PRIVATE_MESSAGES; runGeneration=1; " +
+            "checkpointId=AI_REPLY_PRIVATE_MESSAGES:CHECKPOINT:1795878826784; observationGeneration=9; " +
+            "unknownReason=GESTURE_SCROLL_CANCELLED; stateBefore=ACTIVE; stateAfter=RECOVERING; accepted=true"
+        assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(opening))
     }
 
     @Test

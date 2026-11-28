@@ -1,7 +1,9 @@
 package com.freedom.data
 
+import com.freedom.core.logging.RunDiagnosticInput
 import android.content.Context
 import com.freedom.application.ports.MonitorControlRepository
+import com.freedom.application.ports.DisplayLogExportSnapshot
 import com.freedom.core.accessibility.overlay.FloatingButtonPosition
 import com.freedom.application.ports.MonitorPresentationSnapshot
 import java.text.SimpleDateFormat
@@ -73,6 +75,11 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
 
     override fun addLog(line: String) = MonitorStore.addLog(appContext, line)
 
+    override fun addDiagnosticLog(input: RunDiagnosticInput) {
+        val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+        MonitorStore.addLog(appContext, "$timestamp  ${input.message}", input)
+    }
+
     override fun append(message: String) {
         val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
         addLog("$timestamp  $message")
@@ -88,6 +95,12 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
     }
 
     override fun logs(): List<String> = MonitorStore.logs(appContext)
+
+    override fun snapshotDisplayLogsForExport(): DisplayLogExportSnapshot =
+        MonitorStore.snapshotDisplayLogsForExport(appContext)
+
+    override fun clearExportedDisplayLogs(snapshot: DisplayLogExportSnapshot): Boolean =
+        MonitorStore.clearExportedDisplayLogs(appContext, snapshot)
 
     override fun clearLogs() = MonitorStore.clearLogs(appContext)
 
