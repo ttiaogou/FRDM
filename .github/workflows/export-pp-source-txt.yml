@@ -53,7 +53,7 @@ jobs:
               'logs': '04_日志系统.txt',
           }
           error_terms = re.compile(r'(recovery|recover|retry|failure|exception|incident|unknown|timeout|crash|error|verificationgate)', re.I)
-          logs_terms = re.compile(r'(log|logging|diagnostic|telemetry|report)', re.I)
+          logs_terms = re.compile(r'(log|logging|diagnostic|telemetry)', re.I)
           data_terms = re.compile(r'(capture|snapshot|ocr|sample|archive|export|evidence|inspector|node(?:tree|dump|selector|layout|hierarchy|query|locator|inspection)|image(?:store|decoder)|message(?:read|observation)|monitorpreview)', re.I)
           system_terms = re.compile(r'(accessibilityevent|system|service|pipeline|coordinator|lifecycle|runtime|statemachine|readiness|foreground|windowcontext|displaycontext|taskexecution|taskcoordinator|pageobservation|uiwrite|uioperation)', re.I)
 
