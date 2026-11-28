@@ -535,6 +535,14 @@ class PpR00FreezeTest(unittest.TestCase):
         source = (ROOT / path).read_text(encoding="utf-8")
         self.assertEqual(1, source.count("        \"超级抢车位\",\n        \"动态加热\"\n    )"))
         self.assertEqual("491b4e888cc045b2c170b48b16b11924682a1663", git_blob(source.replace("        \"超级抢车位\",\n        \"动态加热\"\n    )", "        \"超级抢车位\"\n    )", 1).encode("utf-8")))
+        # R11-B: exact authorized diagnostic severity and incident-admission correction.
+        for path, (previous, current) in {
+            "core/src/main/kotlin/com/freedom/core/logging/RunLogBudgetPolicy.kt": ("5ccd71b3ba6d8c3001d14d4da4bfa6470b44be23", "3b603612443eed6f1c7a6dca237e937e056b7e45"),
+            "core/src/main/kotlin/com/freedom/core/logging/RunIncidentEvidencePolicy.kt": ("d124ae9770150b83be3e72108e0c4c471dd2e690", "f7203d8adcce95d98e7755b03cfa1870f6b9df67"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

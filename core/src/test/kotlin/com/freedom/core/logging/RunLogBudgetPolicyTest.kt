@@ -310,6 +310,45 @@ class RunLogBudgetPolicyTest {
     }
 
     @Test
+    fun routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo() {
+        val scroll = "22:24:24.795  列表滚动 操作区域：内容列表 说明：检测到内容列表的滚动位置或可见项目发生变化。" +
+            "\u001f原始事件名=TYPE_VIEW_SCROLLED；事件类型值=4096；来源应用=com.immomo.momo；" +
+            "原始控件类名=androidx.recyclerview.widget.RecyclerView；当前 Activity=com.immomo.momo.maintab.MaintabActivity；" +
+            "AI Reply 仅将目标事件用于页面结构观察；UNKNOWN 不参与任务调度；控件坐标范围=[0,156][720,1486]；" +
+            "控件 ViewId=com.immomo.momo:id/recyclerview；控件能力=可滚动；注意：这是控件边界，不是手指触摸坐标"
+        val routine = listOf(
+            scroll,
+            "22:22:48.941  导航事务[UNMATCHED]：未找到唯一来源点击；package=com.immomo.momo；targetActivity=com.immomo.momo.message.activity.ChatSettingActivity；sourcePageGeneration=5；targetPageGeneration=6；targetWindowId=97；transitionAtUptimeMs=37750670",
+            "22:22:57.540  统一页面恢复[UNMATCHED_OBSERVATION]：未登记导航；targetActivity=com.immomo.momo.message.activity.ChatActivity；等待目标页面指纹，不直接判定UNKNOWN或恢复",
+            "22:22:52.876  收到的招呼入口位置记忆[OBSERVED]：previous=UNKNOWN;position=UNKNOWN;reason=NO_CONFIRMED_BASELINE",
+            "22:22:51.822  AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083",
+            "22:22:51.649  目标应用就绪状态[TRANSITION]：UNKNOWN->STARTING；mode=AI_REPLY；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=AI Reply 页面运行时启动；等待目标应用正式就绪",
+            "22:22:57.518  目标应用就绪状态[TRANSITION]：STARTING->UNKNOWN；mode=NONE；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=检测到窗口或Activity变化；必须重新确认目标应用和业务页面就绪",
+            "22:23:26.494  目标应用就绪状态[TRANSITION]：UNKNOWN->READY；mode=AI_REPLY；package=com.immomo.momo；activity=com.immomo.momo.maintab.MaintabActivity；windowId=83；pageGeneration=10；reason=目标应用前台静默5000ms已完成，Activity、窗口及业务页面条件均已确认"
+        )
+        for ((index, message) in routine.withIndex()) {
+            val event = RunLogBudgetPolicy.toEvent(message, "run", index.toLong() + 1, 100L, 100L)
+            assertEquals(message, RunLogLevel.INFO, event.level)
+            assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(event))
+            val legacyWarning = event.copy(level = RunLogLevel.WARN, result = "WARNING_OR_UNCERTAIN")
+            assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(legacyWarning))
+            assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                legacyWarning.copy(severitySource = RunLogSeveritySource.PRODUCER_DECLARED)
+            ))
+            for (suffix in listOf("；TIMEOUT", "；读取失败")) {
+                val failure = RunLogBudgetPolicy.toEvent(message + suffix, "run", 100L, 200L, 200L)
+                assertTrue(failure.level != RunLogLevel.INFO)
+                assertTrue(RunIncidentEvidencePolicy.triggerLevel(failure) != null)
+            }
+        }
+        val actualFailure = RunLogBudgetPolicy.toEvent(
+            "22:23:58.948  PRIVATE_INTERCEPTION WAIT stage=INTERCEPTION_TAP_SWITCH;reason=INTERCEPTION_SETTINGS_STATE_UNKNOWN",
+            "run", 101L, 200L, 200L
+        )
+        assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(actualFailure))
+    }
+
+    @Test
     fun inferLevelAndCategoryAreDeterministic() {
         assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel("OCR 解析失败：IllegalStateException"))
         assertEquals(RunLogCategory.ERROR, RunLogBudgetPolicy.inferCategory("节点检索失败"))

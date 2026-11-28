@@ -5,18 +5,23 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68 |
-| reviewedTree | 887b62860c7bda90b57d9c89d33b52ae56056870 |
+| reviewedHead | a8dbf9f0e62f34db9819868db9fabc77b657d3c4 |
+| reviewedTree | d33426a9a6b3146b8a5a5f9a3fc6aa61e6c1c152 |
 | 已验收工程基线 | R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68；[完整 CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) completed/success |
-| 当前任务 | R11-A 动态加热系统入口分类及私聊已读边界 |
-| 当前状态 | IMPLEMENTED / VERIFY_PENDING；R10-B CI 已通过；新 CI 待验 |
+| 当前任务 | R11-B 正常观察日志分级及异常日志取证准入 |
+| 当前状态 | IMPLEMENTED / VERIFY_PENDING；R11-A/R11-B 新 CI 待验 |
 | 验证策略 | R10-B Kotlin 异常取证、容量、去重、脱敏和留存测试；精确逆向、源码门禁与历史保护；新 CI 和真机待验 |
 | 设备验收 | 22:23:57–22:24:06 拦截真机成功且设置页异常节点已保存；图片未触发，边界及容量极端场景仍待复测 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 36 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 16 |
+| 台账 | 37 项：CLOSED 8、RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、VERIFY_PENDING 17 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | MomoChatListSessionPolicy 精确系统入口名称、对应测试及冻结 pin、治理记录；原遍历、手势、S0、CI、规则不变 |
-| 下一阶段 | R11-B 全局异常日志分级与取证准入；完整 CI 及两项真机专项复测 |
+| 改动范围 | RunLogBudgetPolicy、RunIncidentEvidencePolicy、原日志测试、冻结 pin 及治理记录；原业务、节点/日志存储、预算、清单、S0、CI、规则不变 |
+| 下一阶段 | R11-A/R11-B 完整 CI；真机复测动态加热边界和异常日志取证；保留此前其他待验证项 |
+
+## R11-B 证据
+
+- 真机日志 169 条 WARN，16 份 incident，153 次拒绝。正常滚动的固定 UNKNOWN 说明、常规就绪转换等被旧关键词分级当作警告。原日志保留，只对已观测的精确正常 legacy 记录识别时间前缀及结构化说明；WARN 取证入口复用同一分类。真实未知页面、超时、失败和明确声明级别不降级，原有事件容量/高严重级别预留不改。新增真机样例正负向测试。
+- 原 ZIP 清单复核：incidents/page_nodes/page-1.json 已登记相对路径、大小和 SHA256，实际哈希相符；不改导出或 manifest。诊断节点文件及日志证据分开保留。新 CI/设备验证未执行完成，不推断全部告警为误判。
 
 ## R11-A 证据
 

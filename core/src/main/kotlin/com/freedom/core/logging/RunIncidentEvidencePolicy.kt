@@ -16,7 +16,8 @@ object RunIncidentEvidencePolicy {
                 RunLogBudgetPolicy.isNonFatalQualityWarningMessage(event.message) -> RunLogLevel.WARN
                 else -> null
             }
-            RunLogLevel.WARN -> RunLogLevel.WARN
+            RunLogLevel.WARN -> if (event.severitySource == RunLogSeveritySource.LEGACY_INFERRED &&
+                RunLogBudgetPolicy.isRoutineLegacyObservation(event.message)) null else RunLogLevel.WARN
             else -> null
         }
     }

@@ -275,6 +275,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "55139eefd2169ac3fff645814d90e8c04b9eec81"
                 self.assertEqual("55139eefd2169ac3fff645814d90e8c04b9eec81", expected[path])
                 expected[path] = "aa89673d39d93a02b573d0edc6ad788a77c26990"
+                self.assertEqual("aa89673d39d93a02b573d0edc6ad788a77c26990", expected[path])
+                expected[path] = "ec2f239a14fdac7c5dc033b66c933290286d63b0"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -303,6 +305,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # R07-B reviewed relocation to the existing observation owner.
                 self.assertEqual("06485947b2fda4007b4ef09d1371c06b2f745fb2", expected[path])
                 expected[path] = "92633e6fdc095e6780325ec923712a249821194b"
+            if field == "protected_test_files":
+                # R11-B extends the existing legacy severity and incident admission tests.
+                path = "core/src/test/kotlin/com/freedom/core/logging/RunLogBudgetPolicyTest.kt"
+                self.assertEqual("b8decb728682de10decf67103ec03c024c4c8fde", expected[path])
+                expected[path] = "851f840a31195a7b9c468783e25917ccecc505c4"
             if field == "protected_test_files":
                 # R11-A retains all prior tests and adds the device-observed system label case.
                 path = "app/src/test/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicyTest.kt"
