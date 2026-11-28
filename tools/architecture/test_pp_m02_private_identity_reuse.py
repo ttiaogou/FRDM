@@ -83,7 +83,10 @@ class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / ADAPTER).read_text(encoding="utf-8")
         from tools.architecture.test_pp_m01e_private_detail_message_search import ADAPTER_AFTER, restore_m01d2c_adapter
-        self.assertEqual(ADAPTER_AFTER, git_blob(source.encode("utf-8")))
+        # L09 verifies the exact live adapter and restores only the approved entry-position hunks.
+        from tools.architecture.test_pp_l09_entry_position_repair import restore_entry_position_source
+        m01e_source = restore_entry_position_source(ADAPTER, source)
+        self.assertEqual(ADAPTER_AFTER, git_blob(m01e_source.encode("utf-8")))
         self.assertEqual(D2C_ADAPTER_AFTER, git_blob(restore_m01d2c_adapter(source).encode("utf-8")))
         self.assertEqual(AFTER, git_blob(restore_m02_adapter(source).encode("utf-8")))
         self.assertEqual(BEFORE, git_blob(restore_m01c_adapter(ADAPTER, source).encode("utf-8")))

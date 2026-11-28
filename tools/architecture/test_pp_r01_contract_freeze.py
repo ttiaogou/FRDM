@@ -913,6 +913,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         reviewed_migration_evidence[path] = "ff3f138b77a69be3b528b71edde64d77ec534d9b"
         self.assertEqual("ff3f138b77a69be3b528b71edde64d77ec534d9b", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "141a8c4ef1c861154b366f9f11952a16196392e5"
+        # L09 CI: retain the exact M02 adapter proof after the reviewed L09 inverse.
+        path = "tools/architecture/test_pp_m02_private_identity_reuse.py"
+        self.assertEqual("5d10f3f6afc480208034208591278616c0d30a69", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "bc43f61d11e3bb6a589d5ae7e72d214e0b4490c8"
         path = "tools/architecture/test_pp_l09_entry_position_repair.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "6f363b601051dd411e39433f9ecb835447199c7e"
