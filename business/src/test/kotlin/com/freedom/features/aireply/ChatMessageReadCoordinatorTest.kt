@@ -229,7 +229,8 @@ class ChatMessageReadCoordinatorTest {
         val expiredCallback = requireNotNull(port.pendingCallback)
         scheduler.runNext(ChatMessageReadCoordinator.DEFAULT_CALLBACK_TIMEOUT_MS)
         assertTrue(coordinator.isInFlight)
-        assertEquals(listOf(refreshed), port.requestedSnapshots)
+        // The OCR fake delegates into the structural fake and also records the initial frame.
+        assertEquals(listOf(page, refreshed), port.requestedSnapshots)
         expiredCallback(batch())
         assertTrue(coordinator.isInFlight)
         requireNotNull(port.pendingCallback)(batch())
