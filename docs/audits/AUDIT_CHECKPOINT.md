@@ -218,3 +218,15 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 用户明确批准由 AGENTS.md 唯一施工入口强制接入，撤销 README 新增入口；前次完整 CI 46238396833 已通过。
 - 施工前 HEAD 2c12f8f2a7247fe7bb0e8c30a0f67a5513a52d71；原 AGENTS 9563 bytes / edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f 保持完整前缀；新全文 10337 bytes / 7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd。R01 原清单不变，精确迁移及反向测试保留，新增截断旧前缀的拒绝验证。
 - 仅修改入口、规范引用、检查点及对应冻结测试；不改生产代码、原验收证据或 CI 配置。新 CI 与 APK 待实际核验。
+
+
+## AI 运行观测系统 D01-A — 2026-11-29 新专项审计
+
+- **基线**：`ttiaogou/FRDM` / `PP`，施工前 HEAD `24fdac0ea63f5b4d1790c167cb1c1c62f91b60a4`，tree `a989f838a26506e2a4fe081618cfceb9317e7073`（GitHub recursive tree，未截断）；与历史节点导出 D01-A～F 不混淆。
+- **当前任务/范围**：全仓采集、日志、诊断和异常入口的静态正反链路/owner/线程/资源/读写审计，整理 [专项报告](FRDM-PP-AI-OBS-D01-A-ENTRY-AUDIT.md)，在 AUDIT_REGISTER 追加 AIOBS-001～012；不改变任何生产、测试、手势、页面指纹、预算和现有架构。OWN-01/05/14/28/29/30/31/32 职责未改变，故职责表不作无证据重写。
+- **已确认现状**：统一事件入口、channel 合并、Android Gateway 有界节点、截图 coordinator、业务样本、单 writer JSONL/多 lane/近期 ring/异常前后文/恢复事务/页面异常节点、历史保护与唯一综合导出均已实现；不重复搭建 manager。
+- **候选/缺口**：channel 间读取复用、普通树 JSON/TXT/XML 多格式带来的写入成本、缺少双层关键/高频 ring、跨来源 observation 因果 ID、异常现场相位标注、队列满时证据完整性、各源总盘预算、线程耗时和隐私；均以报告的 CONFIRMED_SOURCE/CANDIDATE 划界。
+- **回归保护**：现有 AGENTS §0、BGP-01、用户 2026-11-29 正向业务行为基线完整保留；不修改任何生产/测试/CI，未执行 Android 真机或长跑。
+- **工作区核查**：GitHub API 读取 PP tree/远端 diff；**未执行本地 checkout/status**，因此不声称已验证本地工作区 clean。
+- **下一阶段**：D01-B typed event contract，须经单独任务授权、按 R00/R01/业务测试进行回归；D01-C 因果 ID，D01-D 读取资源治理，D01-E ring/写入治理，均未实施。
+- **本轮验证状态**：文档提交后按实际 GitHub Actions HEAD 更新口头交付；不为记录自引用 SHA 或 CI 未完成而再次修改文件触发循环。
