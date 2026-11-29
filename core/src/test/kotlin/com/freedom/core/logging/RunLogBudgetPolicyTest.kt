@@ -349,6 +349,31 @@ class RunLogBudgetPolicyTest {
     }
 
     @Test
+    fun exactGreetingMilestonesDoNotConsumeIncidentBudgetButFailuresStillDo() {
+        val messages = listOf(
+            "收到的招呼入口位置记忆[OBSERVED]：previous=UNKNOWN;position=UNKNOWN;reason=NO_CONFIRMED_BASELINE;searchPosition=ABOVE",
+            "收到的招呼入口位置记忆[OBSERVED]：previous=UNKNOWN;position=VISIBLE;reason=ENTRY_VISIBLE;searchPosition=VISIBLE",
+            "收到招呼业务导航[CHAT_DETAIL_VERIFIED]：联系人ID、聊天标题、窗口和任务租约已复核；保留收到招呼任务继续读取消息",
+            "AI 发送确认[READ_ONLY_RECHECK]：当前目标聊天与任务租约已验证；重新读取消息，不发送",
+            "GREETING_SEND_FACT_PERSISTED：已确认发送事实落盘；尚未确认安全返回"
+        )
+        for (message in messages) {
+            val normal = RunLogBudgetPolicy.toEvent("23:13:23.403  " + message, "run", 1L, 100L, 100L)
+            assertEquals(message, RunLogLevel.INFO, normal.level)
+            assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(normal))
+            assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                normal.copy(level = RunLogLevel.WARN, severitySource = RunLogSeveritySource.PRODUCER_DECLARED)))
+            for (suffix in listOf("；TIMEOUT", "；读取失败")) {
+                val failure = RunLogBudgetPolicy.toEvent(message + suffix, "run", 2L, 200L, 200L)
+                assertTrue(failure.level != RunLogLevel.INFO)
+                assertTrue(RunIncidentEvidencePolicy.triggerLevel(failure) != null)
+            }
+        }
+        assertEquals(RunLogLevel.WARN, RunLogBudgetPolicy.inferLevel(
+            "收到的招呼入口位置记忆[OBSERVED]：previous=ABOVE;position=UNKNOWN;reason=MOVEMENT_UNPROVEN;searchPosition=ABOVE"))
+    }
+
+    @Test
     fun normalStartupDirectoryIsMetadataAndAppendedFailureIsNotHidden() {
         val startup = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
         val directory = "/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083"

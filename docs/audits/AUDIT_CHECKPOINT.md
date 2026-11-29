@@ -402,3 +402,12 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 第三批异常证据预算及恢复关联另处理；不关闭真实设备验收缺口。详见 AUDIT_REGISTER.md REC-ISOLATION-001。
 
 - 第二批 CI 接续基线：`aa004ab557a3818fac875fb8639a71ea4307cdda`（tree `13ed2c59654709fe9e976cf9acd347bf3d650234`）；46286911275 架构 159/160，唯一失败为 P6 accepted 身份赋值表达式匹配。仅等价调整 RecoveryEventDispatcher 的接受后赋值与完成清理顺序，保持第二批生命周期、旧事件拒绝与检查点保护；不修改检测、测试或 CI。源码导出 46286911273 success；新 CI 待验，设备 NOT_RUN。
+
+
+## 第三批：异常取证与恢复结果闭环（2026-11-29）
+
+- reviewedHead：8127168f0512c7b8710d1ca06e881aa3cfd552ee
+- reviewedTree：3d04549aa6b6107d2ce3f44382c1f64ae2c1472b
+- OBS-CLOSURE-001/002：精确正常里程碑分类、无键告警配额隔离、精确终态证据导出关联及连续失败分类；保留现有容量上限、任务恢复与唯一导出接口。
+- 第二批修复 CI 46287365781 初查架构/单测/Freedom APK/OCR APK success，CodeQL in_progress；不提前标完整 CI 成功。第三批新增3项实际回归，纳入原业务结果映射；静态差异复核，完整 CI 待验，设备 NOT_RUN。
+- 原包 15 个未确认 incident 不等于 15 次业务失败。无精确证据不猜测，仍存在有限预算、未关联历史日志及真机复测缺口。详见 AUDIT_REGISTER.md OBS-CLOSURE-001/002。

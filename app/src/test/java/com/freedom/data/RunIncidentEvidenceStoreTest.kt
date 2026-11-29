@@ -85,6 +85,40 @@ class RunIncidentEvidenceStoreTest {
         store.finish()
     }
 
+    @Test fun unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof() {
+        val directory = temp.newFolder()
+        val store = store(directory)
+        for (n in 1L..20L) store.observe(event(n, RunLogLevel.WARN, trace = "run",
+            task = "run").copy(severitySource = RunLogSeveritySource.LEGACY_INFERRED), emptyList())
+        assertEquals(12L, store.stats.captured)
+        assertEquals(8L, store.stats.rejected)
+        assertEquals(3L, store.stats.activeCaptures)
+        fun recovery(n: Long, trace: String, kind: String, result: String, level: RunLogLevel,
+                     generation: Long = 7L) = event(n, level, trace = trace, result = result).copy(
+            component = "UnifiedRecovery", eventType = kind, requestGeneration = generation)
+        for (n in 21L..24L) store.observe(recovery(n, "recovery-$n",
+            "RECOVERY_TRANSACTION_OPENED", "RECOVERING", RunLogLevel.WARN), emptyList())
+        assertEquals(16L, store.stats.captured)
+        val incident = java.io.File(directory, "incidents/incident-21")
+        assertTrue(incident.isDirectory)
+        assertFalse(java.io.File(incident, "capture_end.json").exists())
+        store.expireAt(40_000L)
+        store.observe(recovery(25, "recovery-21", "RECOVERY_TRANSACTION_RESOLVED",
+            "ACTIVE", RunLogLevel.INFO, 8L), emptyList())
+        assertEquals(0L, store.stats.resolved)
+        store.observe(recovery(26, "recovery-21", "RECOVERY_TRANSACTION_RESOLVED",
+            "ACTIVE", RunLogLevel.INFO), emptyList())
+        assertEquals(1L, store.stats.resolved)
+        assertTrue(java.io.File(incident, "latest_evidence.json").readText().contains("\"sequence\":26"))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.RESOLVED, RunIncidentEvidenceStore.transactionState(incident))
+        store.observe(event(27, RunLogLevel.ERROR, trace = "error"), emptyList())
+        store.observe(event(28, RunLogLevel.FATAL, trace = "fatal"), emptyList())
+        assertEquals(18L, store.stats.captured)
+        store.finish()
+        assertEquals(1L, store.stats.resolved)
+        assertEquals(17L, store.stats.unresolved)
+    }
+
     @Test fun elapsedWindowAndInterruptedRecoveryDoNotClaimBusinessResolution() {
         val directory = temp.newFolder()
         val store = store(directory)

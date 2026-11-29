@@ -78,9 +78,34 @@ internal object RunIncidentAiExport {
                 }
             }
             val occurrenceCount = transaction?.optLong("occurrences", 1L) ?: 1L
-            val classified = event?.let { RunIncidentClassificationPolicy.classify(it, occurrenceCount) }
             val status = end?.optString("captureStatus") ?: "MISSING_END"
             val outcome = transaction?.optString("state") ?: "NOT_EVALUATED"
+            // A terminal proof may arrive after the bounded timeline has closed.
+            // Only the exact producer transaction key and recorded terminal sequence
+            // can associate it; never infer recovery from another task or proximity.
+            val transactionKey = event?.let(RunIncidentEvidencePolicy::transactionKey)
+            val latest = jsonFile(File(incident, "latest_evidence.json"))
+                ?.optJSONObject("event")
+                ?.let { runCatching { RunDiagnosticEventJsonCodec.decode(it) }.getOrNull() }
+            val terminalEvidence = listOfNotNull(latest, event).firstOrNull { proof ->
+                transactionKey != null && proof.sequence >= (event?.sequence ?: Long.MAX_VALUE) &&
+                    proof.sequence == transaction?.optLong("lastEvidenceSequence", -1L) &&
+                    RunIncidentEvidencePolicy.outcome(proof, transactionKey)?.let {
+                        RunIncidentEvidencePolicy.Lifecycle.isTerminal(it) && it.name == outcome
+                    } == true
+            }
+            val terminalPath = terminalEvidence?.let {
+                if (it === latest) "latest_evidence.json" else "timeline.jsonl"
+            }
+            val terminalStatus = when {
+                terminalEvidence != null -> "EXACT_TERMINAL_EVENT"
+                transactionKey == null -> "NO_CORRELATABLE_IDENTITY"
+                outcome in setOf("RESOLVED", "INTERRUPTED") -> "MISSING_OR_MISMATCHED_TERMINAL"
+                else -> "NO_EXACT_TERMINAL_EVENT"
+            }
+            if (selection.incidentId != null) terminalEvidence?.let {
+                selectedIncidentSequences.add(it.sequence)
+            }
             val linkedPages = pages.mapNotNull { file ->
                 val doc = jsonFile(file) ?: return@mapNotNull null
                 if (doc.optJSONObject("evidence")?.optString("incidentId") == incident.name) {
@@ -122,6 +147,8 @@ internal object RunIncidentAiExport {
                 ?: capture?.optString("incidentSignature")?.takeIf { it.isNotBlank() }
             val consecutiveFailures = transaction?.optLong("consecutiveFailures")
                 ?: capture?.optLong("consecutiveFailures") ?: 1L
+            // Total occurrences are not necessarily consecutive failures.
+            val classified = event?.let { RunIncidentClassificationPolicy.classify(it, consecutiveFailures) }
             val summary = protocol(JSONObject()
                 .put("schemaVersion", 1)
                 .put("incidentId", incident.name)
@@ -146,6 +173,9 @@ internal object RunIncidentAiExport {
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
                 .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcomeSource", "TRANSACTION_STATE_NOT_BUSINESS_PROOF")
+                .put("terminalEvidenceStatus", terminalStatus)
+                .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
+                .put("terminalEvidencePath", terminalPath ?: JSONObject.NULL)
                 .put("capture", capture ?: JSONObject.NULL)
                 .put("transaction", transaction ?: JSONObject.NULL)
                 .put("end", end ?: JSONObject.NULL)
@@ -158,8 +188,11 @@ internal object RunIncidentAiExport {
                 .put("incidentId", incident.name)
                 .put("state", outcome)
                 .put("sourcePath", "transaction.json")
-                .put("status", if (outcome == "RESOLVED") "EXPLICIT_TRANSACTION_TERMINAL"
-                    else "NOT_VERIFIED_BUSINESS_RECOVERY")
+                .put("status", if (outcome == "RESOLVED" && terminalEvidence != null)
+                    "EXPLICIT_TRANSACTION_TERMINAL" else "NOT_VERIFIED_BUSINESS_RECOVERY")
+                .put("terminalEvidenceStatus", terminalStatus)
+                .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
+                .put("terminalEvidencePath", terminalPath ?: JSONObject.NULL)
                 .toString())
             if (canonical) {
                 writeAtomic(File(incident, "incident.json"), summary.toString())
@@ -180,6 +213,10 @@ internal object RunIncidentAiExport {
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
                 .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcome", outcome)
+                .put("terminalEvidenceStatus", terminalStatus)
+                .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
+                .put("terminalEvidencePath", terminalPath?.let { sourcePrefix + "/incidents/" + incident.name + "/" + it } ?: JSONObject.NULL)
+                .put("recoveryPath", sourcePrefix + "/incidents/" + incident.name + "/recovery_result.json")
                 .put("incidentPath", sourcePrefix + "/incidents/" + incident.name + "/incident.json")
                 .put("timelinePath", sourcePrefix + "/incidents/" + incident.name + "/timeline.jsonl")
                 .put("evidencePath", sourcePrefix + "/incidents/" + incident.name + "/evidence.json"),
@@ -227,7 +264,12 @@ internal object RunIncidentAiExport {
             .put("sourceEventsStatus", if (events.isFile) "SEALED_SOURCE" else "MISSING")
             .put("countersPath", sourcePrefix + "/diagnostic_counters.json")
             .put("eventQueueDropped", counters?.optLong("queueDroppedEvents") ?: JSONObject.NULL)
-            .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL),
+            .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL)
+            .put("incidentPostLimited", counters?.optLong("incidentPostLimited") ?: JSONObject.NULL)
+            .put("incidentWriteFailures", counters?.optLong("incidentWriteFailures") ?: JSONObject.NULL)
+            .put("incidentResolved", counters?.optLong("incidentResolved") ?: JSONObject.NULL)
+            .put("incidentUnresolved", counters?.optLong("incidentUnresolved") ?: JSONObject.NULL)
+            .put("incidentInterrupted", counters?.optLong("incidentInterrupted") ?: JSONObject.NULL),
             "resource_metrics", runId)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")
         writeAtomic(File(output, "environment.json"), JSONObject()

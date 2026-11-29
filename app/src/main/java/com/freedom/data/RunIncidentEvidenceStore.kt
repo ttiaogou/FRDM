@@ -86,6 +86,7 @@ internal class RunIncidentEvidenceStore(
     private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
+    private var uncorrelatedWarningClaims = 0
     private var nonFatalClaims = 0
 
     // Separate bounded node-evidence reserve: ordinary samples and event captures cannot consume it.
@@ -341,10 +342,13 @@ internal class RunIncidentEvidenceStore(
         }
 
         if (level == null || mergedTrigger) return
-        // Reserve four of the total slots for fatal events, and at least twelve more
-        // for errors. Lower severities cannot exhaust all incident capacity.
+        // Preserve the existing total/WARN/error/fatal ceilings. Unattributed
+        // context warnings cannot consume the last four WARN slots reserved for
+        // explicitly keyed producer incidents. No signature-only merge is allowed.
+        val uncorrelatedWarning = level == RunLogLevel.WARN && key == null
         if (claimed >= RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES ||
             (level == RunLogLevel.WARN && warningClaims >= MAX_WARNING_CAPTURES) ||
+            (uncorrelatedWarning && uncorrelatedWarningClaims >= MAX_UNCORRELATED_WARNINGS) ||
             (level != RunLogLevel.FATAL && nonFatalClaims >= MAX_NON_FATAL_CAPTURES)
         ) {
             stats = stats.copy(rejected = stats.rejected + 1, budgetRejected = stats.budgetRejected + 1)
@@ -352,6 +356,7 @@ internal class RunIncidentEvidenceStore(
         }
         claimed++
         if (level == RunLogLevel.WARN) warningClaims++
+        if (uncorrelatedWarning) uncorrelatedWarningClaims++
         if (level != RunLogLevel.FATAL) nonFatalClaims++
 
         val directory = File(File(runDirectory, ROOT), "incident-${event.sequence}")
@@ -390,6 +395,7 @@ internal class RunIncidentEvidenceStore(
             refreshOutcomes()
             val slotAvailable = open.size < MAX_OPEN &&
                 (level != RunLogLevel.WARN || open.count { it.level == RunLogLevel.WARN } < MAX_OPEN_WARNINGS) &&
+                (!uncorrelatedWarning || open.count { it.level == RunLogLevel.WARN && it.key == null } < MAX_OPEN_UNCORRELATED_WARNINGS) &&
                 (level == RunLogLevel.FATAL || open.count { it.level != RunLogLevel.FATAL } < MAX_OPEN - 1)
             if (slotAvailable) open.add(capture)
             else close(capture, "POST_WINDOW_LIMIT")
@@ -521,6 +527,8 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_OPEN = 8
         private const val MAX_OPEN_WARNINGS = 4
         private const val MAX_WARNING_CAPTURES = 16
+        private const val MAX_UNCORRELATED_WARNINGS = MAX_WARNING_CAPTURES - 4
+        private const val MAX_OPEN_UNCORRELATED_WARNINGS = MAX_OPEN_WARNINGS - 1
         private const val MAX_NON_FATAL_CAPTURES = 28
 
         private fun bytes(value: String): Long = value.toByteArray(Charsets.UTF_8).size.toLong()

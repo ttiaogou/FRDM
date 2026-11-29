@@ -311,10 +311,18 @@ object RunLogBudgetPolicy {
             }) return true
         }
 
+        // Exact normal business milestones from the legacy producer. Keep actual
+        // timeout/failure suffixes and explicit producer severity visible.
+        if (body in setOf(
+                "收到招呼业务导航[CHAT_DETAIL_VERIFIED]：联系人ID、聊天标题、窗口和任务租约已复核；保留收到招呼任务继续读取消息",
+                "AI 发送确认[READ_ONLY_RECHECK]：当前目标聊天与任务租约已验证；重新读取消息，不发送",
+                "GREETING_SEND_FACT_PERSISTED：已确认发送事实落盘；尚未确认安全返回"
+            )) return true
+
         // A navigation attribution miss alone is not a failed navigation or a recovery outcome.
         if (Regex("""^导航事务\[UNMATCHED\]：未找到唯一来源点击；package=[A-Za-z0-9_.]+；targetActivity=[A-Za-z0-9_.$]+；sourcePageGeneration=-?\d+；targetPageGeneration=-?\d+；targetWindowId=-?\d+；transitionAtUptimeMs=\d+$""").matches(body)) return true
         if (Regex("""^统一页面恢复\[UNMATCHED_OBSERVATION\]：未登记导航；targetActivity=[A-Za-z0-9_.$]+；等待目标页面指纹，不直接判定UNKNOWN或恢复$""").matches(body)) return true
-        if (Regex("""^收到的招呼入口位置记忆\[OBSERVED\]：previous=(?:UNKNOWN|VISIBLE);position=(?:UNKNOWN;reason=NO_CONFIRMED_BASELINE|VISIBLE;reason=ENTRY_VISIBLE)$""").matches(body)) return true
+        if (Regex("""^收到的招呼入口位置记忆\[OBSERVED\]：previous=(?:UNKNOWN|VISIBLE);position=(?:UNKNOWN;reason=NO_CONFIRMED_BASELINE(?:;searchPosition=(?:UNKNOWN|ABOVE|BELOW|VISIBLE))?|VISIBLE;reason=ENTRY_VISIBLE(?:;searchPosition=VISIBLE)?)$""").matches(body)) return true
         val readiness = Regex("""^目标应用就绪状态\[TRANSITION\]：([A-Z]+)->([A-Z]+)；MODE=[A-Z_]+；PACKAGE=[A-Z0-9_.]+；ACTIVITY=[A-Z0-9_.$]+；WINDOWID=-?\d+；PAGEGENERATION=-?\d+；REASON=(.+)$""").matchEntire(value)
             ?: return false
         val (previous, current, reason) = readiness.destructured

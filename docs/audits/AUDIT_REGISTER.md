@@ -207,3 +207,13 @@ BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 �
 三项新增回归：UnifiedRecoveryTransactionManagerTest.completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery、suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks；AiReplyObservationRuntimeTest.greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery。现有业务证据映射加入这三项，不删减历史用例。原始 APK SHA 未核验；组件与 fake port 非 Android 真机重放；未运行本地 Gradle，CI 及设备待验。第一批原 CI 46280912903 cancelled，包含第一批的施工基线 Freedom CI 46286011693 五个 job success；GREET-BIND-001 仍待设备验证。未改观测预算、诊断分类和导出；第三批另行处理。无新 owner、无已证明可删旧代码。
 
 REC-ISOLATION-001 CI 接续：PP `aa004ab557a3818fac875fb8639a71ea4307cdda`，Freedom CI 46286911275 失败于架构测试 job 141421522726，160 项中 1 项失败；P6 检查要求 accepted 后赋值 activeIdentity 的原表达式，第二批新增完成清理时改为嵌套条件，造成静态检测不匹配。保留原 accepted 身份写入，随后仅在已接受且 RESUMING→ACTIVE 的 ResumeCompleted 时 reset，两分支最终状态与第二批等价；全部检测、安全断言、测试与 CI 不改，单元测试及 APK 在上一轮未执行。本轮 CI 与设备待验。
+
+
+## 异常取证与恢复结果闭环（第三批，2026-11-29）
+
+| ID | 类型 | 证据与影响 | 状态 | 后续动作 |
+| --- | --- | --- | --- | --- |
+| OBS-CLOSURE-001 | 观测/高 | OWN-30/31/08；PP `8127168f0512c7b8710d1ca06e881aa3cfd552ee`；231347-653 原 ZIP SHA-256 7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85：2989 主事件无丢失，111 WARN、16 captured、95 rejected、12 postLimited、1 resolved、15 unresolved。seq34–186 用尽 16 WARN 名额，15 条无精确事务键；seq709 真实 recovery OPENED 未独立取证。seq34/2527/2735/2824/2946 的正常生产者文本误分类。 | VERIFY_PENDING | 精确正常文本归 INFO，不影响显式生产者 WARN 或真实失败；无事务键 WARN 最多12/16、后置窗口最多3/4，保留总32、WARN16、非FATAL28及原字节和窗口时限。拒绝计数仍如实保留。 |
+| OBS-CLOSURE-002 | 导出关联/中 | incident-123 latest_evidence seq148 为精确终态；单 incident 导出原来只从 timeline 收集序号，窗口后终态可能遗漏。原导出使用 occurrences 而非 consecutiveFailures 分类；未关联的 15 条不是业务恢复失败证明。 | VERIFY_PENDING | 复用 transactionKey/outcome 验证终态身份、序号、状态；导出明确证据路径/序号/状态，选定 incident 引入可证终态引用且仍遵循时间/任务筛选；分类用连续失败数，资源指标显式报告原有缺口。缺失或错代次不推定恢复，旧存储状态原样展示。 |
+
+新增三项回归及现有结果映射。未改变业务任务、手势、页面指纹、恢复 reducer、统一入口、ZIP 打包接口或协议版本；无新增 owner。无本地 Gradle 或完整 checkout，真机回归待验。分配保留只保护显式键免受无键 WARN 竞争，不能保证无限或任意多的已关联 WARN 全部取证；原始日志继续有界留存，不把所有 WARN 或预算拒绝当成业务失败。其他误分类候选（未读审计聚合字段、结构探针、legacy recovery 重复记录）仍待精确生产者证据审计，不进行宽泛降级或猜测合并。

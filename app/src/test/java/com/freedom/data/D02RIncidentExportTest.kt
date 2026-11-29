@@ -77,6 +77,51 @@ class D02RIncidentExportTest {
         assertTrue(File(dir, "ai_evidence/manifest.json").readText().contains("sha256"))
     }
 
+    @Test fun filteredIncidentIncludesExactTerminalEvidenceAfterCaptureWindow() {
+        val dir = File(folder.root, "late-recovery")
+        assertTrue(dir.mkdirs())
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        fun recovery(seq: Long, type: String, result: String, level: RunLogLevel, generation: Long = 7L) =
+            RunDiagnosticInput(type, level, RunLogCategory.TASK, "UnifiedRecovery", "safe",
+                taskId = "private", traceId = "recovery-proof", result = result, requestGeneration = generation)
+                .toEvent(dir.name, seq, seq * 40_000L, seq * 40_000L)
+        val trigger = recovery(1L, "RECOVERY_TRANSACTION_OPENED", "RECOVERING", RunLogLevel.WARN)
+        val wrong = recovery(2L, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE", RunLogLevel.INFO, 8L)
+        val terminal = recovery(3L, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE", RunLogLevel.INFO)
+        store.observe(trigger, emptyList())
+        store.expireAt(80_000L)
+        store.observe(wrong, emptyList())
+        store.observe(terminal, emptyList())
+        store.finish()
+        File(dir, "events.jsonl").writeText(listOf(trigger, wrong, terminal).joinToString("\n") {
+            RunDiagnosticEventJsonCodec.encode(it)
+        } + "\n")
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED")
+        val incident = File(dir, "incidents/incident-1")
+        val recovery = JSONObject(File(incident, "recovery_result.json").readText())
+        assertEquals("EXACT_TERMINAL_EVENT", recovery.getString("terminalEvidenceStatus"))
+        assertEquals(3L, recovery.getLong("terminalEvidenceSequence"))
+        assertEquals("latest_evidence.json", recovery.getString("terminalEvidencePath"))
+        val selected = RunIncidentAiExport.writeSelectedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED",
+            RunIncidentAiExport.Selection(incidentId = "incident-1"), File(folder.root, "late-selection"))
+        val pointers = File(selected, "timeline.jsonl").readLines().map { JSONObject(it).getLong("sequence") }
+        assertEquals(listOf(1L, 3L), pointers)
+        val index = JSONObject(File(selected, "incident_index.jsonl").readLines().single())
+        assertEquals(3L, index.getLong("terminalEvidenceSequence"))
+        assertEquals(File(incident, "latest_evidence.json").canonicalFile,
+            File(selected, index.getString("terminalEvidencePath")).canonicalFile)
+
+        // A mismatched terminal record must not be presented as proof of recovery.
+        val latest = File(incident, "latest_evidence.json")
+        latest.writeText("""{"phase":"TRANSACTION","relation":"EXACT_IDENTITY","event":${RunDiagnosticEventJsonCodec.encode(wrong.copy(sequence = 3L))}}""")
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED")
+        val mismatched = JSONObject(File(incident, "recovery_result.json").readText())
+        assertEquals("RESOLVED", mismatched.getString("state")) // stored state, not invented proof
+        assertEquals("MISSING_OR_MISMATCHED_TERMINAL", mismatched.getString("terminalEvidenceStatus"))
+        assertEquals("NOT_VERIFIED_BUSINESS_RECOVERY", mismatched.getString("status"))
+        assertTrue(mismatched.isNull("terminalEvidenceSequence"))
+    }
+
     @Test fun filteredExportNeverReplacesCanonicalIncidentOrTimeline() {
         val dir = writeRun(folder.root)
         RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")

@@ -143,6 +143,15 @@
       "completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery",
       "suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks"
     ],
+    "RunLogBudgetPolicyTest": [
+      "exactGreetingMilestonesDoNotConsumeIncidentBudgetButFailuresStillDo"
+    ],
+    "RunIncidentEvidenceStoreTest": [
+      "unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof"
+    ],
+    "D02RIncidentExportTest": [
+      "filteredIncidentIncludesExactTerminalEvidenceAfterCaptureWindow"
+    ],
     "DeviceAcceptedInterceptionTraceTest": [
       "rejectedControlAndCancelledReturnKeepOneParentAndProveOnBeforeCompletion"
     ],
