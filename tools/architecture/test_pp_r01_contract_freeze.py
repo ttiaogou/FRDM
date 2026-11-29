@@ -358,6 +358,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "0109076558975d197c3a1ff0b37880968706d32e"
                 self.assertEqual("0109076558975d197c3a1ff0b37880968706d32e", expected[path])
                 expected[path] = "94224a56029a68c844c9b2fb522ee3c921ba11c1"
+                self.assertEqual("94224a56029a68c844c9b2fb522ee3c921ba11c1", expected[path])
+                expected[path] = "7cd8f5442d1a17f32434e12d2885caa7b16e97c4"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -1114,6 +1116,14 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r10b_anomaly_node_evidence.py"
         self.assertEqual("fcad4e0dfd4fef23a269c4fb61ed576224e026ca", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "6e381a91855629e01c6baaa77c4c887eaa442c41"
+        for path, previous, current in (
+            ("app/src/test/java/com/freedom/data/D02RIncidentExportTest.kt",
+             "6685765a35a176d4438eb0519d9b657255562431", "0a95e15d4652c5e73f1f105df8128362ea12fdf0"),
+            ("tools/architecture/test_pp_d02r_full_contract_migration.py",
+             "5f1e37f7f98ad9fd7fc505d904dbd70a1573c8c7", "5b2bef77f7dc3cd3a5bc1de5fc001cd22f2c8463"),
+        ):
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = current
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

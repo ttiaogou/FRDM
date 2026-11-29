@@ -347,12 +347,33 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                     .put("capturedAtEpochMs", event.optLong("timestampEpochMs"))
                     .put("captureDelayMs", event.optLong("timestampEpochMs") - triggerAtEpochMs)
                     .put("sampleArchiveFileName", saved ?: JSONObject.NULL)
-                    .put("artifactStorage", if (saved != null) "ORIGINAL_SESSION_SAMPLE_ARCHIVE"
+                    .put("artifactStorage", if (saved != null) "SESSION_SAMPLE_ARCHIVE_REFERENCE_UNVERIFIED"
                         else "NOT_STORED_IN_DIAGNOSTIC_RUN")
+                    .put("attachmentStatus", when {
+                        saved != null -> "REFERENCE_ONLY"
+                        event.optString("result") == "MISSING" -> "CAPTURE_MISSING"
+                        else -> "CALLBACK_ONLY"
+                    })
                     .put("eventId", event.optString("eventId"))
                     .put("eventSequence", event.optLong("sequence"))
                 target.put(record)
             }
+        }
+        for (index in 0 until ocr.length()) {
+            val result = ocr.getJSONObject(index)
+            val observation = result.getString("observationId")
+            val candidates = (0 until screenshots.length()).map(screenshots::getJSONObject).filter {
+                it.getString("observationId") == observation &&
+                    it.getString("status") in setOf("SAVED", "PRESENT_NOT_STORED") &&
+                    it.getLong("eventSequence") < result.getLong("eventSequence")
+            }
+            val screenshot = candidates.singleOrNull()
+            result.put("screenshotLinkStatus", when {
+                screenshot != null -> "SAME_BATCH_CALLBACK"
+                candidates.isEmpty() -> "MISSING_CAPTURE_CALLBACK"
+                else -> "AMBIGUOUS_CAPTURE_CALLBACK"
+            })
+            result.put("screenshotEventSequence", screenshot?.getLong("eventSequence") ?: JSONObject.NULL)
         }
         return screenshots to ocr
     }

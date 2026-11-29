@@ -143,4 +143,37 @@ class D02RIncidentExportTest {
         assertEquals(decision.getString("eventId"), exported.getString("eventId"))
         assertEquals(decision.getString("traceId"), exported.getString("traceId"))
     }
+
+    @Test fun ocrReferencesOnlyAnUnambiguousEarlierScreenshotCallback() {
+        val dir = writeRun(folder.root)
+        val incident = File(dir, "incidents/incident-2")
+        val timeline = File(incident, "timeline.jsonl")
+        val rows = timeline.readLines().map(::JSONObject)
+        val screenshot = rows.first().getJSONObject("event")
+        screenshot.put("message", "kind=SCREENSHOT;status=SAVED;sampleName=frame.png")
+        rows[1].getJSONObject("event").put("result", "PARTIAL")
+        timeline.writeText(rows.joinToString("\n") + "\n")
+
+        fun export(): JSONObject {
+            RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")
+            return JSONObject(File(incident, "evidence.json").readText())
+        }
+        fun ocr(evidence: JSONObject) = evidence.getJSONArray("ocrReferences").getJSONObject(0)
+        val evidence = export()
+        val reference = evidence.getJSONArray("screenshotReferences").getJSONObject(0)
+        assertEquals("REFERENCE_ONLY", reference.getString("attachmentStatus"))
+        assertEquals("frame.png", reference.getString("sampleArchiveFileName"))
+        assertEquals("SAME_BATCH_CALLBACK", ocr(evidence).getString("screenshotLinkStatus"))
+        assertEquals(1L, ocr(evidence).getLong("screenshotEventSequence"))
+        assertEquals("PARTIAL", ocr(evidence).getString("status"))
+
+        val duplicate = JSONObject(rows.first().toString())
+        duplicate.getJSONObject("event").put("sequence", 0)
+        timeline.writeText((listOf(duplicate) + rows).joinToString("\n") + "\n")
+        assertEquals("AMBIGUOUS_CAPTURE_CALLBACK", ocr(export()).getString("screenshotLinkStatus"))
+
+        screenshot.put("sequence", 4)
+        timeline.writeText(rows.joinToString("\n") + "\n")
+        assertEquals("MISSING_CAPTURE_CALLBACK", ocr(export()).getString("screenshotLinkStatus"))
+    }
 }

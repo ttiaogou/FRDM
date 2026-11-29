@@ -10,7 +10,14 @@ from tools.architecture.test_pp_r00_freeze import git_blob
 ROOT = Path(__file__).resolve().parents[2]
 EXPORT_PATH = "app/src/main/java/com/freedom/data/RunIncidentAiExport.kt"
 EXPORT_PREDECESSOR = "a218d68b2203a5a4b3279dc8ecefe1dcf25444eb"
-EXPORT_SUCCESSOR = "52e55b88be4e0ba2e3e9e691d28f3ee70ed4a097"
+EXPORT_SUCCESSOR = "2ae3dfa0310f7be9ec9e3a3f4bb4a5e7fe86fa78"
+EXPORT_LINK_PREDECESSOR = "52e55b88be4e0ba2e3e9e691d28f3ee70ed4a097"
+EXPORT_LINK_EDITS = [
+    ("                    .put(\"artifactStorage\", if (saved != null) \"ORIGINAL_SESSION_SAMPLE_ARCHIVE\"\n                        else \"NOT_STORED_IN_DIAGNOSTIC_RUN\")",
+     "                    .put(\"artifactStorage\", if (saved != null) \"SESSION_SAMPLE_ARCHIVE_REFERENCE_UNVERIFIED\"\n                        else \"NOT_STORED_IN_DIAGNOSTIC_RUN\")\n                    .put(\"attachmentStatus\", when {\n                        saved != null -> \"REFERENCE_ONLY\"\n                        event.optString(\"result\") == \"MISSING\" -> \"CAPTURE_MISSING\"\n                        else -> \"CALLBACK_ONLY\"\n                    })"),
+    ("        return screenshots to ocr\n    }\n\n    private fun sha256File(file: File): String {",
+     "        for (index in 0 until ocr.length()) {\n            val result = ocr.getJSONObject(index)\n            val observation = result.getString(\"observationId\")\n            val candidates = (0 until screenshots.length()).map(screenshots::getJSONObject).filter {\n                it.getString(\"observationId\") == observation &&\n                    it.getString(\"status\") in setOf(\"SAVED\", \"PRESENT_NOT_STORED\") &&\n                    it.getLong(\"eventSequence\") < result.getLong(\"eventSequence\")\n            }\n            val screenshot = candidates.singleOrNull()\n            result.put(\"screenshotLinkStatus\", when {\n                screenshot != null -> \"SAME_BATCH_CALLBACK\"\n                candidates.isEmpty() -> \"MISSING_CAPTURE_CALLBACK\"\n                else -> \"AMBIGUOUS_CAPTURE_CALLBACK\"\n            })\n            result.put(\"screenshotEventSequence\", screenshot?.getLong(\"eventSequence\") ?: JSONObject.NULL)\n        }\n        return screenshots to ocr\n    }\n\n    private fun sha256File(file: File): String {"),
+]
 EXPORT_FOLLOWUP_EDITS = [
     ("                if (relation !in setOf(\"SAME_TRACE\", \"TRIGGER\") &&\n                    observationId != triggerTraceId) return@forEach",
      "                if (relation !in setOf(\"SAME_TRACE\", \"TRIGGER\") ||\n                    observationId != triggerTraceId) return@forEach"),
@@ -301,6 +308,12 @@ def restore_d02r_source(path, source):
     if path == EXPORT_PATH:
         if git_blob(source.encode("utf-8")) != EXPORT_SUCCESSOR:
             raise AssertionError("D02-R export follow-up SHA changed")
+        for old, new in reversed(EXPORT_LINK_EDITS):
+            if source.count(new) != 1:
+                raise AssertionError("D02-R screenshot link inverse anchor ambiguous")
+            source = source.replace(new, old, 1)
+        if git_blob(source.encode("utf-8")) != EXPORT_LINK_PREDECESSOR:
+            raise AssertionError("D02-R screenshot link predecessor not reconstructed")
         for old, new in reversed(EXPORT_FOLLOWUP_EDITS):
             if source.count(new) != 1:
                 raise AssertionError("D02-R export follow-up inverse anchor ambiguous")
