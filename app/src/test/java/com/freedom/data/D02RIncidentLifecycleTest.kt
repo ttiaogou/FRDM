@@ -59,4 +59,34 @@ class D02RIncidentLifecycleTest {
         assertTrue(File(dir, "incidents/incident-1/capture_end.json").isFile)
         assertFalse(File(dir, "incidents/incident-1/transaction.json").readText().contains("\"state\":\"RESOLVED\""))
     }
+
+    @Test fun interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak() {
+        val dir = folder.newFolder()
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        store.observe(event(1, RunLogLevel.WARN), emptyList())
+        store.observe(event(2, RunLogLevel.WARN).copy(taskId = "other"), emptyList())
+        store.observe(event(3, RunLogLevel.INFO, result = "SUCCEEDED").copy(taskId = "other"), emptyList())
+        store.observe(event(4, RunLogLevel.WARN), emptyList())
+        store.observe(event(5, RunLogLevel.WARN), emptyList())
+        val change = File(dir, "incidents/incident-1/change_evidence.json")
+        assertTrue(change.isFile)
+        assertTrue(change.readText().contains("CONTINUOUS_FAILURE"))
+        assertFalse(File(dir, "incidents/incident-2/change_evidence.json").exists())
+    }
+
+    @Test fun exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne() {
+        val dir = folder.newFolder()
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        fun recovery(seq: Long, type: String, result: String, level: RunLogLevel) =
+            event(seq, level, type, result).copy(component = "UnifiedRecovery", requestGeneration = 7L)
+        store.observe(recovery(1, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+        store.observe(recovery(2, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+        store.observe(recovery(3, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE", RunLogLevel.INFO), emptyList())
+        store.observe(recovery(4, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+        val next = File(dir, "incidents/incident-4/capture.json")
+        assertTrue(next.isFile)
+        assertTrue(next.readText().contains("\"consecutiveFailures\":1"))
+        assertFalse(File(dir, "incidents/incident-4/change_evidence.json").exists())
+    }
+
 }

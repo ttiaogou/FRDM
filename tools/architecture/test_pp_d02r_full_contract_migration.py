@@ -25,7 +25,26 @@ EXPORT_FOLLOWUP_EDITS = [
      "                        .put(\"eventSequence\", event.optLong(\"sequence\"))\n                        .put(\"eventId\", event.opt(\"eventId\") ?: JSONObject.NULL)\n                        .put(\"eventType\", event.opt(\"eventType\") ?: JSONObject.NULL)\n                        .put(\"traceId\", event.opt(\"traceId\") ?: JSONObject.NULL)\n                        .put(\"actionId\", event.opt(\"actionId\") ?: JSONObject.NULL)\n                        .put(\"phase\", if (event.optString(\"eventType\") == \"RECOVERY_TRANSACTION_RESOLVED\" &&"),
 ]
 STORE_PATH = "app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt"
-STORE_SUCCESSOR = "5a56d042a8d969847590548abf63f5164e0afba2"
+STORE_SUCCESSOR = "6ca30510427539ac693e27a1ce07c8b92725e882"
+STORE_C1_PREDECESSOR = "5a56d042a8d969847590548abf63f5164e0afba2"
+STORE_C1_EDITS = [
+    [
+        "    // Pure diagnostic streak; resets on explicit terminal evidence and signature change.\n    private var lastFailureSignature: String? = null\n    private var consecutiveFailures = 0L\n    private var lastFailureElapsedMs = 0L",
+        "    // Writer-owned, bounded streaks. Only explicitly identified transactions can\n    // accumulate failures or clear their own streak on authoritative terminal proof.\n    private data class FailureStreak(val signature: Pair<String, String?>, val count: Long, val elapsedMs: Long)\n    private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()"
+    ],
+    [
+        "        val signature = level?.let {\n            listOf(event.taskId, event.traceId, event.component, event.eventType,\n                event.reason.orEmpty()).joinToString(\"|\")\n        }\n        if (signature == null) {\n            if (event.result in setOf(\"ACTIVE\", \"CONFIRMED\", \"SUCCEEDED\", \"RESOLVED\") ||\n                event.eventType == \"run_finished\") {\n                lastFailureSignature = null\n                consecutiveFailures = 0L\n            }\n        } else {\n            consecutiveFailures = if (signature == lastFailureSignature &&\n                event.elapsedRealtimeMs - lastFailureElapsedMs in 0L..WINDOW_MS)\n                (consecutiveFailures + 1L).coerceAtMost(999L) else 1L\n            lastFailureSignature = signature\n            lastFailureElapsedMs = event.elapsedRealtimeMs\n        }\n",
+        "        failureStreaks.entries.removeAll { (_, streak) ->\n            event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS\n        }\n        val terminal = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }\n        if (terminal in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {\n            if (key != null) failureStreaks.remove(key)\n        }\n        val consecutiveFailures = if (level != null && key != null &&\n            terminal !in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {\n            val signature = event.eventType to event.reason\n            val previous = failureStreaks.remove(key)\n            val count = if (previous != null && previous.signature == signature &&\n                event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS)\n                (previous.count + 1L).coerceAtMost(999L) else 1L\n            if (failureStreaks.size >= MAX_FAILURE_STREAKS) {\n                failureStreaks.remove(failureStreaks.keys.first())\n            }\n            failureStreaks[key] = FailureStreak(signature, count, event.elapsedRealtimeMs)\n            count\n        } else 1L\n"
+    ],
+    [
+        "        byKey.clear()\n",
+        "        byKey.clear()\n        failureStreaks.clear()\n"
+    ],
+    [
+        "        private const val WINDOW_MS = 30_000L\n",
+        "        private const val WINDOW_MS = 30_000L\n        private const val MAX_FAILURE_STREAKS = 64\n"
+    ]
+]
 STORE_FOLLOWUP_EDITS = [
     ("        val endReason: String = \"NONE\"\n    )",
      "        val endReason: String = \"NONE\",\n        val recoveryConfirmedAt: Long? = null\n    )"),
@@ -299,6 +318,12 @@ def restore_d02r_source(path, source):
     if path == STORE_PATH:
         if git_blob(source.encode("utf-8")) != STORE_SUCCESSOR:
             raise AssertionError("D02-R recovery evidence follow-up SHA changed")
+        for old, new in reversed(STORE_C1_EDITS):
+            if source.count(new) != 1:
+                raise AssertionError("D02-C1 streak inverse anchor ambiguous")
+            source = source.replace(new, old, 1)
+        if git_blob(source.encode("utf-8")) != STORE_C1_PREDECESSOR:
+            raise AssertionError("D02-C1 streak predecessor not reconstructed")
         for old, new in reversed(STORE_FOLLOWUP_EDITS):
             if source.count(new) != 1:
                 raise AssertionError("D02-R recovery evidence inverse anchor ambiguous")

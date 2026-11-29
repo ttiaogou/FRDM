@@ -69,10 +69,10 @@ internal class RunIncidentEvidenceStore(
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
     private val transactions = mutableListOf<OpenCapture>()
     private val byKey = mutableMapOf<TransactionKey, OpenCapture>()
-    // Pure diagnostic streak; resets on explicit terminal evidence and signature change.
-    private var lastFailureSignature: String? = null
-    private var consecutiveFailures = 0L
-    private var lastFailureElapsedMs = 0L
+    // Writer-owned, bounded streaks. Only explicitly identified transactions can
+    // accumulate failures or clear their own streak on authoritative terminal proof.
+    private data class FailureStreak(val signature: Pair<String, String?>, val count: Long, val elapsedMs: Long)
+    private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
     private var nonFatalClaims = 0
@@ -209,23 +209,26 @@ internal class RunIncidentEvidenceStore(
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
-        val signature = level?.let {
-            listOf(event.taskId, event.traceId, event.component, event.eventType,
-                event.reason.orEmpty()).joinToString("|")
+        failureStreaks.entries.removeAll { (_, streak) ->
+            event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS
         }
-        if (signature == null) {
-            if (event.result in setOf("ACTIVE", "CONFIRMED", "SUCCEEDED", "RESOLVED") ||
-                event.eventType == "run_finished") {
-                lastFailureSignature = null
-                consecutiveFailures = 0L
+        val terminal = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }
+        if (terminal in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {
+            if (key != null) failureStreaks.remove(key)
+        }
+        val consecutiveFailures = if (level != null && key != null &&
+            terminal !in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {
+            val signature = event.eventType to event.reason
+            val previous = failureStreaks.remove(key)
+            val count = if (previous != null && previous.signature == signature &&
+                event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS)
+                (previous.count + 1L).coerceAtMost(999L) else 1L
+            if (failureStreaks.size >= MAX_FAILURE_STREAKS) {
+                failureStreaks.remove(failureStreaks.keys.first())
             }
-        } else {
-            consecutiveFailures = if (signature == lastFailureSignature &&
-                event.elapsedRealtimeMs - lastFailureElapsedMs in 0L..WINDOW_MS)
-                (consecutiveFailures + 1L).coerceAtMost(999L) else 1L
-            lastFailureSignature = signature
-            lastFailureElapsedMs = event.elapsedRealtimeMs
-        }
+            failureStreaks[key] = FailureStreak(signature, count, event.elapsedRealtimeMs)
+            count
+        } else 1L
         val classification = RunIncidentClassificationPolicy.classify(event, consecutiveFailures.coerceAtLeast(1L))
         val matching = key?.let(byKey::get)?.takeUnless {
             it.transaction.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)
@@ -458,6 +461,7 @@ internal class RunIncidentEvidenceStore(
         }
         refreshOutcomes()
         byKey.clear()
+        failureStreaks.clear()
     }
 
     companion object {
@@ -471,6 +475,7 @@ internal class RunIncidentEvidenceStore(
         private const val TRANSACTION = "transaction.json"
         private const val LATEST = "latest_evidence.json"
         private const val WINDOW_MS = 30_000L
+        private const val MAX_FAILURE_STREAKS = 64
         private const val MAX_CONTEXT_RECORDS = 32
         private const val MAX_NEARBY = 8
         private const val MAX_NEARBY_AFTER_BYTES = 8 * 1024
