@@ -14,8 +14,12 @@ CI_ROOT_INVERSE = [[410,["                    val stillUnclassified = if (!recog
 def restore_r10b_source(path, source):
     from tools.architecture.test_pp_r00_freeze import git_blob
     from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_adapter
-    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
-    if path in D02R_SOURCE and git_blob(source.encode("utf-8")) == D02R_SOURCE[path][1]:
+    from tools.architecture.test_pp_d02r_full_contract_migration import (
+        SOURCE as D02R_SOURCE, STORE_PATH, STORE_SUCCESSOR, restore_d02r_source,
+    )
+    if path in D02R_SOURCE and git_blob(source.encode("utf-8")) == (
+        STORE_SUCCESSOR if path == STORE_PATH else D02R_SOURCE[path][1]
+    ):
         source = restore_d02r_source(path, source)
     from tools.architecture.test_pp_d02_incident_evidence_migration import SOURCE as D02_SOURCES, restore_d02_source
     if path in D02_SOURCES and D02_SOURCES[path][0] is not None:

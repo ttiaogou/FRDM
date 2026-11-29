@@ -1111,6 +1111,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_d02r_full_contract_migration.py"
         self.assertEqual("a1b4dc235d44c7190d2b2fcd31b24b26c0cb334d", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "5f1e37f7f98ad9fd7fc505d904dbd70a1573c8c7"
+        path = "tools/architecture/test_pp_r10b_anomaly_node_evidence.py"
+        self.assertEqual("fcad4e0dfd4fef23a269c4fb61ed576224e026ca", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "6e381a91855629e01c6baaa77c4c887eaa442c41"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
