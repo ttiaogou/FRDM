@@ -2153,7 +2153,7 @@ class AiReplyDraftCoordinator(
             val preSend = activeMessageSegments.isEmpty() &&
                 pendingSendConfirmation == null && pendingNextMessageSegment == null &&
                 pendingSendControl == null && !awaitingUserSend.get()
-            if (preSend) replyAwaitingConfirmedSend = false
+            if (preSend || localFallbackFailure) replyAwaitingConfirmedSend = false
             pending.set(false)
             pendingSendControl = null
             sendControlRetryScheduled = false
