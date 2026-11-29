@@ -941,7 +941,12 @@ class AiReplyDraftCoordinator(
                         responseMode = nextMode
                     )
                 }
-                finish("MODEL_DECISION_MODEL_CALL_FAILED", requestGeneration)
+                startLocalConservativeReply(
+                    target = target,
+                    requestGeneration = requestGeneration,
+                    requestId = requestId,
+                    trigger = diagnostics?.safeCode ?: "MODEL_CALL_FAILED"
+                )
                 return
             }
             val finishCode = when (evaluation.status) {
@@ -951,8 +956,14 @@ class AiReplyDraftCoordinator(
                 else -> "EXECUTION_${evaluation.status.reasonCode}"
             }
             // No valid decision or draft exists: do not persist MODEL_COMPLETED.
-            // finish() records a retryable, pre-send terminal failure instead.
-            finish(finishCode, requestGeneration)
+            // A remote protocol/transport failure may still use the existing local
+            // conservative strategy. It remains a normal draft/send transaction.
+            startLocalConservativeReply(
+                target = target,
+                requestGeneration = requestGeneration,
+                requestId = requestId,
+                trigger = finishCode
+            )
             return
         }
         val decision = (evaluation as AiReplyEvaluation.Model).decision
@@ -1000,7 +1011,6 @@ class AiReplyDraftCoordinator(
         requestTrace.completeModelLifecycle(
             requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
         )
-        updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
         if (decision.action != AiReplyAction.REPLY || decision.draft.isNullOrBlank()) {
             onLog(
                 "AI 草稿状态：MODEL_DID_NOT_RETURN_DRAFT；模型未返回可用草稿；" +
@@ -1015,6 +1025,7 @@ class AiReplyDraftCoordinator(
             finish("AI_REPLY_STATE_CHANGED_AFTER_REQUEST", requestGeneration)
             return
         }
+        updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
         scheduler.schedule(0L) {
             if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
                 finish("AI_REPLY_STATE_CHANGED_BEFORE_INPUT", requestGeneration)
@@ -1040,6 +1051,48 @@ class AiReplyDraftCoordinator(
             writeMessageSegment(target, 0, requestGeneration)
         }
     }
+
+    /**
+     * Existing local fallback policy. This is deliberately not a second model or
+     * transport: the project currently has no local model provider. The bounded
+     * conservative text is handed to the same verified input/send/confirmation
+     * pipeline used by a normal model draft, for both private and greeting tasks.
+     */
+    private fun startLocalConservativeReply(
+        target: ChatDraftInputTarget,
+        requestGeneration: Long,
+        requestId: String,
+        trigger: String
+    ) {
+        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
+            finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
+            return
+        }
+        val conservativeDraft = "？？？"
+        onLog("AI 本地保守策略：trigger=${safeDiagnosticToken(trigger)}；" +
+            "draftLength=${conservativeDraft.length}；继续既有输入、发送确认与配额链路")
+        val parsedMessages = ReplyMessageSegments.parse(conservativeDraft).messages
+        if (parsedMessages.isEmpty()) {
+            finish("LOCAL_CONSERVATIVE_REPLY_EMPTY", requestGeneration)
+            return
+        }
+        persistMessageSegmentTasks(
+            requestId = requestId,
+            conversationKey = target.conversationIdentityKey,
+            messages = parsedMessages
+        )
+        activeMessageSegments = parsedMessages
+        scheduler.schedule(0L) {
+            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
+                finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
+                return@schedule
+            }
+            writeMessageSegment(target, 0, requestGeneration)
+        }
+    }
+
+    private fun safeDiagnosticToken(value: String): String =
+        value.replace(Regex("[^A-Za-z0-9_\\-]"), "_").take(80)
 
     private fun persistMessageSegmentTasks(
         requestId: String,
@@ -2345,17 +2398,3 @@ class AiReplyDraftCoordinator(
         private const val MODEL_FAILURE_RETRY_DELAY_MS = 30_000L
         private const val MIN_VERIFY_DWELL_DELAY_MS = 500
         private const val MAX_VERIFY_DWELL_DELAY_MS = 900
-        private const val RECOVERY_VERIFY_RETRY_DELAY_MS = 5_000L
-        private const val MAX_RECOVERY_VERIFY_RETRIES = 2
-        private const val REPLY_TASK_REQUEST_TIMEOUT_MILLIS = 120_000L
-        private const val SEND_CONFIRMATION_TIMEOUT_MILLIS = 8_000L
-        private const val SEND_CONFIRMATION_MAX_CHECKS = 2
-        private const val MAX_EMPTY_MODEL_RETRIES = 2
-        private const val FIRST_EMPTY_MODEL_RETRY_DELAY_MS = 2_500L
-        private const val SECOND_EMPTY_MODEL_RETRY_DELAY_MS = 6_000L
-
-        private fun newDraftExecutor() = Executors.newSingleThreadExecutor(ThreadFactory { runnable ->
-            Thread(runnable, "frdm-ai-model-request").apply { isDaemon = true }
-        })
-    }
-}
