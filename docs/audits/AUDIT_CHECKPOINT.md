@@ -212,3 +212,9 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 新增 `docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md`，在 `README.md` 接入施工阅读导航，更新本检查点；`AGENTS.md` 保持原精确冻结字节不变，不修改旧验收轨迹、测试、手势、业务算法、页面指纹、安全断言或 CI 配置。
 - 已识别的门禁风险：`build-freedom-apk` 当前只依赖 `arch-guard`，未串行依赖 `test`，因此单测失败仍可能上传 APK；本批仅记载，留待明确的门禁建设批处理，禁止宣称已修好。
 - 首次 CI `46238222781` 的架构 job 因新增 AGENTS 导航违反原 R01/G01-E 的字节精确保护而失败（2 项）；本次接续恢复 AGENTS 原 blob 并改在 README 导航，不修改测试/哈希规则，不降级断言。最终 CI、APK 和真机结果须在接续提交后另核实。2026-11-29 的验收来源与测试映射仍以既有 `DEVICE-ACCEPTED-BEHAVIOR-20261129.md` 为准；设备 APK SHA 未知不伪报。
+
+### BGP-01 授权入口迁移
+
+- 用户明确批准由 AGENTS.md 唯一施工入口强制接入，撤销 README 新增入口；前次完整 CI 46238396833 已通过。
+- 施工前 HEAD 2c12f8f2a7247fe7bb0e8c30a0f67a5513a52d71；原 AGENTS 9563 bytes / edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f 保持完整前缀；新全文 10337 bytes / 7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd。R01 原清单不变，精确迁移及反向测试保留，新增截断旧前缀的拒绝验证。
+- 仅修改入口、规范引用、检查点及对应冻结测试；不改生产代码、原验收证据或 CI 配置。新 CI 与 APK 待实际核验。

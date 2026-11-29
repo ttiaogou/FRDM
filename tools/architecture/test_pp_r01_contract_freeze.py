@@ -525,6 +525,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 path = "AGENTS.md"
                 self.assertEqual("e0879a754be35699d0cc8741caa4e31cccd1aa1b", expected[path])
                 expected[path] = "edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f"
+                # BGP-01: authorized append-only policy entry; retain G01-E prefix.
+                self.assertEqual("edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f", expected[path])
+                expected[path] = "7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd"
             if field == "protected_test_files":
                 # M01-D2-C: append confirmed-row index regression; retain historical tests.
                 path = "business/src/test/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndexTest.kt"
@@ -1024,17 +1027,18 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         actual = path.read_bytes()
         self.assertEqual("e0879a754be35699d0cc8741caa4e31cccd1aa1b",
                          self.manifest["protected_rule_files"]["AGENTS.md"])
-        self.assertEqual(9563, len(actual))
+        self.assertEqual(10337, len(actual))
+        self.assertEqual("edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f", git_blob(actual[:9563]))
         self.assertEqual("e0879a754be35699d0cc8741caa4e31cccd1aa1b",
                          git_blob(actual[:7238]))
-        self.assertEqual("edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f", git_blob(actual))
+        self.assertEqual("7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd", git_blob(actual))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             entry = root / "AGENTS.md"
-            expected = {"AGENTS.md": "edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f"}
+            expected = {"AGENTS.md": "7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd"}
             entry.write_bytes(actual)
             self.assertEqual([], evidence_violations(root, expected))
-            for changed in (actual[:7238], b"!" + actual[1:], actual + b"\n"):
+            for changed in (actual[:7238], actual[:9563], b"!" + actual[1:], actual + b"\n"):
                 with self.subTest(length=len(changed)):
                     entry.write_bytes(changed)
                     self.assertEqual(["Protected evidence changed: AGENTS.md"],

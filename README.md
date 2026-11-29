@@ -5,7 +5,6 @@ Freedom 是 Android 无障碍辅助交互项目，包含独立的业务 Feature�
 ## PP 当前工程入口
 
 - [AGENTS.md](AGENTS.md)：唯一项目级施工入口；先实际读取现行第 0 节，再按任务阅读相关规范分片。
-- [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md)：在遵守 AGENTS.md 及现行规则分片的基础上，后续施工须阅读并执行已验收业务保护要求；[2026-11-29 用户验收正常行为基线](docs/audits/DEVICE-ACCEPTED-BEHAVIOR-20261129.md) 为实际验证来源。
 - [现行架构](docs/ARCHITECTURE.md)：九个物理 Gradle 模块、运行链路和职责边界。
 - [接口与契约说明](docs/ARCHITECTURE-CONTRACTS-3.0.md)：现行边界索引与 3.0 迁移历史的区分。
 - [手势模块](docs/GESTURE-MODULE-BOUNDARIES.md) · [架构检测与 CI](docs/GESTURE-ARCHITECTURE-GUARDRAILS.md)。
