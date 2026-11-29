@@ -532,6 +532,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     loadHistoricalIssueCodes(excludingRunId = state.runId)
                 )
                 writeReport(state.directory, report)
+                // The run is already detached; export indexes only surviving sealed
+                // evidence on the writer. Never stall or change a business recovery.
+                runCatching {
+                    RunIncidentAiExport.writeSealedRun(
+                        state.directory, state.runId, state.startedAt, finishedAt, state.mode, result)
+                }.onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
                 if (state.aiContextWrittenRecords > 0L || state.aiContextDroppedRecords > 0L) {
                     runCatching {
                         File(state.directory, "ai_context_diagnostics_summary.json").writeText(JSONObject()
@@ -644,6 +650,13 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             loadHistoricalIssueCodes(excludingRunId = runId)
         )
         writeReport(safeDirectory, report)
+        // A recovered process cannot recreate missing observations or late
+        // callbacks. Mark those gaps in a bounded, read-only AI export.
+        runCatching {
+            RunIncidentAiExport.writeSealedRun(
+                safeDirectory, runId, startedAt, finishedAt,
+                marker.optString("mode", "UNKNOWN"), "ABORTED_UNCLEANLY")
+        }
         writeCounterSnapshot(safeDirectory, RunDiagnosticEventJsonCodec.counters(report.counters).toString())
         writeDiagnosticManifest(safeDirectory, runId)
         writeMarker(
@@ -1022,6 +1035,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             "diagnostic_report.txt",
             "diagnostic_summary.txt",
             "incidents/index.json",
+            "ai_evidence/README_AI.md",
+            "ai_evidence/manifest.json",
+            "ai_evidence/environment.json",
+            "ai_evidence/configuration.json",
+            "ai_evidence/run_summary.json",
+            "ai_evidence/incident_index.jsonl",
+            "ai_evidence/timeline.jsonl",
+            "ai_evidence/resource_metrics.jsonl",
             RunIncidentHistoryStore.RETENTION_MARKER
         )
         val files = JSONArray()

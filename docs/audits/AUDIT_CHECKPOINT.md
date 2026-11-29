@@ -248,3 +248,13 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - **B3/B4 兼容**：`RunDiagnosticInput` 原有 `PRODUCER_DECLARED` 的 level 不从 message 二次推断；旧文本 `recordLog → RunLogBudgetPolicy.toEvent` 保留 `LEGACY_INFERRED`；JSONL v2 codec 保持 B1 完整源 hash `9e4d4c49d47295442956b206010327c3d5db234c`；独立 `errorDetail` 脱敏、字节配额及异步保存路径不变。无消息正文扩展采集、预算/写入语义变更。
 - **B5 回归与旧保护**：新增 core JUnit 覆盖 INFO 包含“失败=0”、WARN/ERROR 与文字无关、ID/代次、脱敏、legacy 级别来源；新增架构测试严格逆向 B2 两处改动至旧 manager SHA，并验证 codec/legacy policy 原 SHA、原去重/异常存储/事件级别规则。R10-B 先严格逆向 B2 再运行原行级历史逆向；R00/R01 精确递进登记，历史断言保留。无测试删除/门禁豁免。
 - **施工范围及待验**：仅 `RunDiagnosticsManager`、R10-B/R00/R01 保护、两项新增测试及本检查点；零删除。不提前执行 D01-C 因果字段、D01-D 读取共享或 D01-E 双层缓冲。CI 与 APK 必须以本轮 Actions 全部作业最终结果为准，真机/长期性能未在本轮运行。原 AIOBS-001～012 等候选不关闭。
+
+## D02-A～F AI 异常证据索引增量实施 — 2026-11-29
+
+- **施工确认**：仓库 `ttiaogou/FRDM`，仅授权 `PP`，基线 HEAD `f5a56b0e86a773e47192ea4cb63b343eece7c319`，tree `07acdcdb51f522888caa3fdf60de5b6cf1a62833`。GitHub API 远端提交，不宣称本地 git status clean；提交后以实际 HEAD/diff/CI 复核。
+- **架构审计**：现有 OWN-01 无障碍回调只进 forwarder/pipeline/统一入口；OWN-30 的 RunDiagnosticsManager 是唯一诊断 owner，RunIncidentEvidencePolicy/RunIncidentEvidenceStore 已有旧警告过滤、最多 32 个 incident、30 秒前后文、独立 16 份节点异常证据、事务状态/合并、异常历史保留。SessionSampleArchiveManager 的原综合 ZIP 会递归复制已封存 diagnostics 目录；无需新 ZIP owner。
+- **D02-A**：新增 core 的只读 `RunIncidentClassificationPolicy`，显式区分 NORMAL/RETRYABLE/CONTINUOUS_FAILURE/UNKNOWN/SEVERE/CRASH 以及取证级别；分类与实际业务恢复隔离，不改变既有 `triggerLevel()`、租约、退避或任务状态。
+- **D02-B/D**：沿用已有 BEFORE/TRIGGER/AFTER 时间线、30 秒硬上限、事务首证/最新证/状态、重复签名与容量拒绝；封存时附加 AI 只读索引，业务线程不生成 ZIP。运行异常恢复时只整理可读的已有证据，缺失不伪造。
+- **D02-C**：沿用现有结构化节点 JSON，追加摘要/带层级精简树/预算内原全树；新增采集时间、窗口/代次、回放阶段、时延、来源/关联状态。只有相同 task、window、generation 且时间窗内的证据才附 incidentId。没有真正 OCR/截图原件对应证明时一律 MISSING_NO_VERIFIED_LINK，不声称已经关联。observationId 为标明 DERIVED 的本地结构键，不是假装真实生产者 ID。
+- **D02-E/F**：新增只读 `RunIncidentAiExport`，运行封存及上一进程中断恢复后生成 `ai_evidence/README_AI.md`、`manifest.json`、`environment.json`、`configuration.json`、`run_summary.json`、`incident_index.jsonl`、`timeline.jsonl`、`resource_metrics.jsonl`，在现有 incident 目录生成 `incident.json`、`decision_trace.jsonl`、`recovery_result.json`、`evidence.json`。仅索引既有 JSONL/JSON 证据，不复写大体积聊天/截图内容；任务/时间/运行/异常 filter 由只读 Selection 表达。没有生产者明确提供的决策规则、预期/下一动作，标记 NOT_EMITTED_BY_PRODUCER，不假造业务决策。新增内容仍由现有综合 ZIP 导出而非新入口。
+- **验证与已知差距**：新增只读分类/core JUnit、选择器/app JUnit 和严格历史源码逆向/架构测试；原 R00/R01/R08-E/R10-B/D01-B2 逐级严格恢复，不删除/放宽旧保护。未改变原页面指纹、手势算法/节律、配额、消息拦截、未知恢复或既有 JSONL v2。尚未接入生产者宣告的 observationId/decisionRule/expectedResult/nextAction 或截图/OCR 的真实关联，不能将缺证据视为已采集；按原 AIOBS-004/005/010 保留候选，端到端真机复验未进行。CI/APK 结果以实际 Actions 终态为准，文档不预写 PASS。

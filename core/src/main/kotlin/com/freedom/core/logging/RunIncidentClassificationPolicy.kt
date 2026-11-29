@@ -1,0 +1,42 @@
+package com.freedom.core.logging
+
+/** Diagnostic-only interpretation. These labels MUST NOT drive task state or recovery. */
+enum class RunIncidentKind { NORMAL, RETRYABLE, CONTINUOUS_FAILURE, UNKNOWN, SEVERE, CRASH }
+enum class RunIncidentCaptureTier { NONE, CONTEXT, SUMMARY, FULL }
+
+data class RunIncidentClassification(
+    val kind: RunIncidentKind,
+    val captureTier: RunIncidentCaptureTier,
+    val evidenceReason: String
+)
+
+/** Classify existing producer evidence without altering the legacy incident trigger gate. */
+object RunIncidentClassificationPolicy {
+    fun classify(event: RunDiagnosticEvent, occurrences: Long = 1L): RunIncidentClassification {
+        val category = when {
+            event.eventType == "previous_run_recovered_uncleanly" ||
+                event.result == "ABORTED_UNCLEANLY" ||
+                event.eventType.contains("PROCESS_CRASH", ignoreCase = true) ->
+                RunIncidentKind.CRASH
+            event.level == RunLogLevel.FATAL || event.level == RunLogLevel.ERROR ->
+                RunIncidentKind.SEVERE
+            event.eventType.contains("UNKNOWN", ignoreCase = true) ||
+                event.reason.orEmpty().contains("UNKNOWN", ignoreCase = true) ||
+                event.result.orEmpty().contains("UNKNOWN", ignoreCase = true) ->
+                RunIncidentKind.UNKNOWN
+            occurrences >= 3L && event.level == RunLogLevel.WARN ->
+                RunIncidentKind.CONTINUOUS_FAILURE
+            event.level == RunLogLevel.WARN ->
+                RunIncidentKind.RETRYABLE
+            else -> RunIncidentKind.NORMAL
+        }
+        val tier = when (category) {
+            RunIncidentKind.NORMAL -> RunIncidentCaptureTier.NONE
+            RunIncidentKind.RETRYABLE -> RunIncidentCaptureTier.CONTEXT
+            RunIncidentKind.CONTINUOUS_FAILURE, RunIncidentKind.UNKNOWN ->
+                RunIncidentCaptureTier.SUMMARY
+            RunIncidentKind.SEVERE, RunIncidentKind.CRASH -> RunIncidentCaptureTier.FULL
+        }
+        return RunIncidentClassification(category, tier, "DIAGNOSTIC_ONLY")
+    }
+}

@@ -107,7 +107,54 @@ internal class RunIncidentEvidenceStore(
                 // task/reason/signature are bounded code strings; both nested objects come
                 // from the existing escaping formatter, never raw chat text.
                 payload = """{"schemaVersion":1,"capturePriority":"ANOMALY","taskId":"$taskId","runGeneration":$runGeneration,"reason":"$reason","signature":"$signature","snapshotTruncated":${snapshot.truncated},"snapshotStopReason":"$stopReason","manifest":${dump.manifestJson},"tree":${dump.content}}"""
+                // Add a bounded, explicitly qualified evidence association without
+                // altering the existing v1 tree, manifest, signature or field ordering.
+                val matched = transactions.asReversed().firstOrNull { previous ->
+                    previous.trigger.taskId == taskId &&
+                        previous.trigger.windowId == snapshot.windowId &&
+                        previous.trigger.pageGeneration == snapshot.window.generation &&
+                        snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS
+                }
+                val latestSameTask = transactions.asReversed().firstOrNull { it.trigger.taskId == taskId }
+                val compact = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
+                    format = NodeDumpFormat.JSON, maxNodes = 32,
+                    maxDepth = 6, includeText = false, indent = ""))
+                // Code-only values are validated above; keep JSON construction
+                // platform-neutral so the existing local JVM evidence tests work.
+                val incidentJson = matched?.let { "\"incident-" + it.trigger.sequence + "\"" } ?: "null"
+                val delayJson = matched?.let {
+                    (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).coerceAtLeast(0L).toString()
+                } ?: "null"
+                val windowChangedJson = latestSameTask?.let {
+                    (it.trigger.windowId != snapshot.windowId ||
+                        it.trigger.pageGeneration != snapshot.window.generation).toString()
+                } ?: "null"
+                val observationId = taskId + ":w" + snapshot.windowId +
+                    ":g" + snapshot.window.generation + ":t" + snapshot.capturedAtEpochMs
+                val correlation = StringBuilder()
+                    .append("{\"phase\":\"AT_TRIGGER\"")
+                    .append(",\"capturedAtEpochMs\":").append(snapshot.capturedAtEpochMs)
+                    .append(",\"windowId\":").append(snapshot.windowId)
+                    .append(",\"pageGeneration\":").append(snapshot.window.generation)
+                    .append(",\"observationId\":\"").append(observationId).append("\"")
+                    .append(",\"observationIdSource\":\"DERIVED_LOCAL_NOT_PRODUCER_DECLARED\"")
+                    .append(",\"incidentId\":").append(incidentJson)
+                    .append(",\"incidentLinkStatus\":\"")
+                    .append(if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
+                        else "MISSING_MATCHING_TRIGGER").append("\"")
+                    .append(",\"captureDelayMs\":").append(delayJson)
+                    .append(",\"windowChanged\":").append(windowChangedJson)
+                    .append(",\"levels\":[\"SUMMARY\",\"COMPACT_TREE\",\"BOUNDED_FULL_TREE\"]")
+                    .append(",\"summary\":{\"nodeCount\":").append(snapshot.nodes.size)
+                    .append(",\"truncated\":").append(dump.truncated)
+                    .append(",\"stopReason\":\"").append(stopReason).append("\"}")
+                    .append(",\"compactTree\":").append(compact.content)
+                    .append(",\"screenshotStatus\":\"MISSING_NO_VERIFIED_LINK\"")
+                    .append(",\"ocrStatus\":\"MISSING_NO_VERIFIED_LINK\"}")
+                // Retain original v1 tree field bytes for backward compatibility.
+                payload = payload.dropLast(1) + ",\"evidence\":" + correlation + "}"
                 if (bytes(payload) <= MAX_PAGE_EVIDENCE_BYTES) break
+
                 check(limit > 1) { "node evidence exceeds byte ceiling" }
                 limit = (limit / 2).coerceAtLeast(1)
                 dump = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
@@ -376,7 +423,9 @@ internal class RunIncidentEvidenceStore(
 
         fun files(runDirectory: File): List<File> =
             directories(runDirectory).flatMap { dir ->
-                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, "error_detail.txt").map { File(dir, it) }.filter(File::isFile)
+                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, "error_detail.txt",
+                    "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json")
+                    .map { File(dir, it) }.filter(File::isFile)
             } + pageEvidenceFiles(runDirectory)
 
         fun transactionState(directory: File): Outcome? = runCatching {

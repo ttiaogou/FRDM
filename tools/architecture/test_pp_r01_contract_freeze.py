@@ -343,6 +343,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # successor for the shared typed ingress conversion.
                 self.assertEqual("cc2ae4828af052b16074fbd0fddfc280da92ede3", expected[path])
                 expected[path] = "e6f2abfd586cfdf243ee9e38d4e069a50ac485cb"
+                # D02: preserve B2's frozen guard and pin the reviewed evidence-only successor.
+                self.assertEqual("e6f2abfd586cfdf243ee9e38d4e069a50ac485cb", expected[path])
+                expected[path] = "6f333fda0f683c866b5659a2943a6b3c494485c8"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -1031,6 +1034,28 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = successor
+        # D02: retain all prior R10-B and B2 exact inverse checks, pin their
+        # reviewed extension, and register the new permanent evidence regressions.
+        for path, previous, successor in (
+            ("tools/architecture/test_pp_r10b_anomaly_node_evidence.py",
+             "10e34ba533787e783e73ba21696bc12adac34440",
+             "44c237129fc9aa81e15b32622252c38c51ad3ad8"),
+            ("tools/architecture/test_pp_d01b2_typed_ingress_migration.py",
+             "d74442d0c6f5fd7613decfa76862c6b85b1b3518",
+             "940f05be0e6260b690f5464e2ee014a14120cab3"),
+        ):
+            self.assertEqual(previous, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = successor
+        for path, digest in {
+            "tools/architecture/test_pp_d02_incident_evidence_migration.py":
+                "34243fef62ab13116b8a26fd00516fe80ab064d2",
+            "core/src/test/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicyTest.kt":
+                "104f7096dacf52420cce263403c236aca4ba1b50",
+            "app/src/test/java/com/freedom/data/RunIncidentAiExportSelectionTest.kt":
+                "e2f3b292e61177212df6301d2523c3019967ea2a",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = digest
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

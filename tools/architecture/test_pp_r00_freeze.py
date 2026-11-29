@@ -735,6 +735,28 @@ class PpR00FreezeTest(unittest.TestCase):
         path = "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt"
         self.assertEqual("02fd54b52c18a9b0aae0cb0b4f31b6bdd6f65ba4", reviewed_s1[path])
         reviewed_s1[path] = "f9d77c248ba6b47a66c4d4214e333fe2108cf959"
+        # AI-OBS D02: evidence-only additions; preserve original S0/S1,
+        # owner, historical classifications, and explicit source predecessor pins.
+        for path, previous, successor in (
+            ("app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt",
+             "f9d77c248ba6b47a66c4d4214e333fe2108cf959",
+             "f8376eef53603ac9e817ebdc4d4dd1b2ed23e323"),
+            ("app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt",
+             "ac00434a0e5c7aef4cad64ea35af2d41074248a1",
+             "e8eb9c3348e7d534e42c562d3c0edb7e9ea60941"),
+        ):
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = successor
+        for path, digest in {
+            "core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt":
+                "2f1c2a655119fb74e652f2e489db23651e2a3d79",
+            "app/src/main/java/com/freedom/data/RunIncidentAiExport.kt":
+                "e35674d9a5cc1fae0cdcf1c1799677c32c36b6b1",
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertNotIn(path, reviewed_s1)
+            reviewed_s1[path] = digest
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
