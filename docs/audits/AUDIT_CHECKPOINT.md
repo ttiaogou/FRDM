@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d |
-| reviewedTree | 96d16f41a00e222b32b8290f8b0820ea30e0042b |
-| 已验收工程基线 | PP 8f838c9a828ef38353167fb78b2e3da70c650a91；[完整 CI 46231850118](https://github.com/ttiaogou/FRDM/actions/runs/46231850118) completed/success |
-| 当前任务 | L10-C 完善两人配额与跨任务循环业务保护（第三批） |
-| 当前状态 | VERIFY_PENDING；第一、二批完整 CI 通过；第三批完整 CI、三批真机待验 |
-| 验证策略 | 保留原发送、回接、指纹、手势、未读边界及卡片门禁；新增详情真实发送回接、联系人/收据去重、检查点失败、发送控制等待、连续交替回归；精确历史逆向 |
-| 设备验收 | 044609-018 详情确认发送后漏计；044721-403 招呼 2/2 后私聊报告耗尽；三批修复后尚未真机复测；其他历史待验事项保留 |
+| reviewedHead | 61e8908b13c85ba21094568ba6033fb0084f292f |
+| reviewedTree | d92dd3689a74472066c04ff47b5c87eacfba9105 |
+| 已验收工程基线 | PP 61e8908b13c85ba21094568ba6033fb0084f292f；[完整 CI 46235033517](https://github.com/ttiaogou/FRDM/actions/runs/46235033517) completed/success |
+| 当前任务 | 2026-11-29 用户真机正向验收永久回归保护 |
+| 当前状态 | 三批工程 CI 全通过；用户确认两份正常真机行为；永久回归新增测试 CI 待验 |
+| 验证策略 | 既有保护全部保留；固定用户验收的业务结果与真实事件顺序；真实 runtime、账本、配额/租约、拦截策略和平台反馈组合测试；精确历史逆向和 R01 固化 |
+| 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 40 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 20 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | AiReplyTaskOwnership、AiReplyObservationRuntime、既有 runtime 测试、R00/R01 精确 pin、L09-B/R07-G 历史逆向及治理记录；前两批页面/遍历/卡片生产代码不改 |
-| 下一阶段 | 核验第三批完整 CI 和 APK；真机按 2+2 连续多轮、少于两人真正耗尽/延期、发送不确定、跨任务回接复测 |
+| 改动范围 | 仅 runtime 测试增量、新拦截策略与操作权组合测试、R01/L09-B 精确保护、用户验收契约及治理记录；生产源码/手势/页面指纹/安全门禁不变 |
+| 下一阶段 | 核验新增回归完整 CI；未来每次相关改动须通过固定行为回归及相应真机复测，不重录预期 |
 
 ## R11-B 证据
 
@@ -202,3 +202,5 @@
 L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 46233519568 架构与资源门禁、独立 OCR APK 成功，business 1022 项中 1 项失败（r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation，行 4142，配额预期 1 实际 0）。新增模拟返回 snapshot 的短 Activity 与真实行 WindowRef 完整 Activity 不同、snapshot 代次 3 与行代次 1 不同，违反原 Android READY/当前窗口一致性门禁；仅将 fixture Activity/行代次与同一返回窗口对齐并补失败日志，原计数、收据、去重断言保留。精确逆向及 R01 登记，生产代码与其他断言不变；新 CI/真机待验。
 
 L10-003 第二次 CI 接续：PP 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d CI 46234163628 架构、Freedom/OCR APK、CodeQL success；business 1022 项中 1 项失败，r04c 同一断言。日志明确显示 RECEIPT_RETAINED、INBOX_RECOVERY_VERIFIED、Android READY/双快照/UI操作权通过，随后原启动工作区 RECOVERY_REVERIFY、INBOX_ALREADY_VISIBLE，测试仅直接调用 runFullInspection，没有执行 AiReplyStartupReadinessCoordinator 所有的两次 300ms 新鲜稳定采样任务。修正测试驱动为实际执行既有 FakeScheduler 回调，新增恢复后仍 0/收据 ready、第二份稳定证据后仍 0、三份确认先于计数的断言；原计数及去重断言均保留，生产源码、门禁、参数不变。新 CI/真机待验；L10-003 VERIFY_PENDING。
+
+L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基线 61e8908b13c85ba21094568ba6033fb0084f292f，CI 46235033517 完整 success。用户确认两份正常运行：150454-430（私聊 2→招呼 2→私聊 2→再进入招呼列表；含一次视觉延期不计配额），150757-156（文本发送→消息拦截，拒绝/取消后自主恢复→开关 ON→原聊天→列表→1/2）。建立 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)，按真实事件序号和测试映射固化，强化真实 runtime 多轮计数/转交轨迹，新增拦截 policy/操作权与拦截-only runtime/账本/返回配额组合测试；全部旧断言、生产源码、CI 及规则原文保留。原始 ZIP 不入库。设备 APK SHA 未记录，未覆盖实际 Android 完整重放或历史所有异常分支；保留各原问题 VERIFY_PENDING 的其余待验边界，不能以本次成功抹除历史限制。新测试 CI 待验。

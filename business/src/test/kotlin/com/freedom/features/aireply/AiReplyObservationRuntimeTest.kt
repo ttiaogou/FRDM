@@ -1257,6 +1257,18 @@ class AiReplyObservationRuntimeTest {
             activityClass = "com.immomo.momo.newsayhi.NewSayHiListActivity",
             pageKind = ChatPageKind.NON_CHAT, hasChatTab = false, chatListCandidates = emptyList()
         )
+        // 150454-430: one confirmed greeting, then a visual-only visit with no
+        // receipt, then the second successful reply. Neither observation nor a
+        // duplicate receipt can use the remaining user quota.
+        port.greetingVerifiedReturnReceipts = listOf("greeting-a")
+        runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2")
+        assertEquals(1, owner.greetingSliceQuota.completed)
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(0, port.receivedGreetingsPriorityReturns)
+        val idleStepsBefore = port.receivedGreetingsIdleSteps
+        runUntilShortestDelay(fixture.scheduler, 40) { port.receivedGreetingsIdleSteps > idleStepsBefore }
+        assertEquals(1, owner.greetingSliceQuota.completed)
+        assertEquals(0, port.receivedGreetingsPriorityReturns)
         port.greetingVerifiedReturnReceipts = listOf("greeting-a", "greeting-b")
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
@@ -1273,6 +1285,20 @@ class AiReplyObservationRuntimeTest {
         assertTrue(credit("private-d", "d"))
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(2, port.receivedGreetingsNavigationTaskStarts)
+        val quotaTrace = fixture.logs.filter { it.contains("PAIRED_QUOTA[COUNT]") || it.contains("PAIRED_QUOTA[SLICE_TRANSFERRED]") }
+        assertEquals(listOf(
+            "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=1/2",
+            "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=2/2",
+            "PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=2/2;reason=SAFE_SESSION_BOUNDARY",
+            "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2",
+            "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=2/2",
+            "PAIRED_QUOTA[SLICE_TRANSFERRED] task=GREETINGS;completed=2/2",
+            "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=1/2",
+            "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=2/2",
+            "PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=2/2;reason=SAFE_SESSION_BOUNDARY"
+        ), quotaTrace)
+        assertEquals(1, port.receivedGreetingsConfirmedReturns)
+        assertTrue(port.lastGreetingsReturnPreservedTraversal)
     }
 
     @Test
@@ -4186,11 +4212,17 @@ class AiReplyObservationRuntimeTest {
             retryCompletion = true, verifyWrongReturn = true)
     }
 
+    @Test
+    fun deviceAcceptedInterceptionOnlySettlesOneReplyAfterOriginalChatAndInboxReturn() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionOnly = true)
+    }
+
     private fun assertM04dPrivateFollowUp(
         imageConfirmed: Boolean,
         retryInterception: Boolean = false,
         retryCompletion: Boolean = false,
-        verifyWrongReturn: Boolean = false
+        verifyWrongReturn: Boolean = false,
+        interceptionOnly: Boolean = false
     ) {
         val scheduler = FakeScheduler()
         val port = FakeChatPort().apply {
@@ -4289,7 +4321,7 @@ class AiReplyObservationRuntimeTest {
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             privateMessagesCheckpointRepository = repository,
             contactMessageLedgerRepository = ledgerRepo,
-            imageSendThreshold = { 1 },
+            imageSendThreshold = { if (interceptionOnly) 0 else 1 },
             messageInterceptionThreshold = { 1 },
             privateImageResourceCount = { 1 },
             privateChatFollowUpPort = media,
@@ -4338,6 +4370,89 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.messageWorkAreaEntryAttempts)
         runtime.onSendConfirmationObservationRequested()
         runUntilShortestDelay(scheduler, 40) { receiptReturned }
+        if (interceptionOnly) {
+            // 150757-156: text confirmation -> interception only -> verified
+            // original chat -> ledger completion -> inbox -> one quota credit.
+            // The platform child result is a controlled boundary, not a real device tap.
+            val quota = runtime.javaClass.getDeclaredField("taskOwnership").apply { isAccessible = true }
+                .get(runtime) as AiReplyTaskOwnership
+            val lease = tasks.currentLease()
+            assertEquals(listOf(true), actions)
+            assertEquals("verified-send-receipt", quota.pendingPrivateQuotaReceipt)
+            assertFalse(quota.privateQuotaReturnReady)
+            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(1, ledgerRepo.loadAll().single().confirmedTextCount)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
+                ledgerRepo.loadAll().single().pendingRecoveryAction)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactImageSendStatus.NOT_DUE,
+                ledgerRepo.loadAll().single().imageStatus)
+            // Transient child observation failure and unconfirmed terminal must retry
+            // the existing transaction without another AI draft, text send or quota.
+            transientObservationFailure = true
+            runUntilLog(scheduler, logs, "PRIVATE_FOLLOW_UP OBSERVATION_RETRY")
+            val transaction = transactionIds.single()
+            result = false
+            runUntilShortestDelay(scheduler, 40) { actions.size == 2 }
+            assertEquals(listOf(true, true), actions)
+            assertEquals(transaction, transactionIds.last())
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(1, draftCalls)
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(0, quota.privateSliceQuota.completed)
+            assertFalse(quota.privateQuotaReturnReady)
+
+            val original = port.page
+            port.page = original.copy(chatTitleText = "Different contact")
+            result = true
+            runUntilLog(scheduler, logs, "PRIVATE_FOLLOW_UP RETURN_NOT_CONFIRMED")
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
+                ledgerRepo.loadAll().single().pendingRecoveryAction)
+            port.page = original
+            runUntilShortestDelay(scheduler, 40) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactInterceptionStatus.ENABLED,
+                ledgerRepo.loadAll().single().interceptionStatus)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.NONE,
+                ledgerRepo.loadAll().single().pendingRecoveryAction)
+            assertEquals(1, ledgerRepo.loadAll().single().confirmedTextCount)
+            assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+            assertEquals(before.nextCursorKey, saved?.nextCursorKey)
+            assertTrue(quota.privateQuotaReturnReady)
+            assertEquals(0, quota.privateSliceQuota.completed)
+
+            port.provideMessageTabPositionEvidence = true
+            port.pageAfterBack = ChatPageSnapshot(
+                packageName = "com.immomo.momo", activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
+                editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
+                messageRelatedViewIdCount = 0, hasChatTab = true,
+                messageListTarget = null, inputFieldTarget = null,
+                chatListViewport = ScreenRect(0, 120, 720, 1480),
+                chatListCandidates = listOf(sessionCandidate(completeBoundaryEvidence = true,
+                    unreadStatus = ChatUnreadStatus.READ, windowGeneration = 3L)), windowGeneration = 3L
+            )
+            runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }
+            assertEquals(0, quota.privateSliceQuota.completed)
+            runtime.onUnmatchedNavigationObserved(port.page.activityClass)
+            val inspect = runtime.javaClass.getDeclaredMethod("runFullInspection").apply { isAccessible = true }
+            repeat(8) {
+                if (logs.none { it.contains("AI 启动导航[INBOX_ALREADY_VISIBLE]") }) inspect.invoke(runtime)
+            }
+            assertTrue(logs.any { it.contains("AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]") })
+            assertEquals(0, quota.privateSliceQuota.completed)
+            runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
+            runUntilLog(scheduler, logs, "PAIRED_QUOTA[COUNT] task=PRIVATE")
+            assertEquals(1, quota.privateSliceQuota.completed)
+            assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
+            assertEquals(1, draftCalls)
+            assertEquals(1, port.navigateBackCalls)
+            assertNull(quota.pendingPrivateQuotaReceipt)
+            runtime.reset("test stop")
+            assertNull(tasks.currentLease())
+            return
+        }
         if (retryCompletion) {
             assertEquals(0, port.navigateBackCalls)
             assertTrue(actions.isEmpty())

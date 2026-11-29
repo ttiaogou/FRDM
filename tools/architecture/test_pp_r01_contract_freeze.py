@@ -464,6 +464,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-C CI: execute existing startup stability callbacks, retain exact fixture history.
                 self.assertEqual("96eb243dbbfd05dfd3120b691790ead66f5d31d4", expected[path])
                 expected[path] = "0fc9017280d4536e6e4b5548a56517a7efd3337f"
+                # User-accepted 2026-11-29 device behavior: preserve all earlier tests.
+                self.assertEqual("0fc9017280d4536e6e4b5548a56517a7efd3337f", expected[path])
+                expected[path] = "a69d2390da7cfd8fc02fcd2418c90bd5b64f9775"
                 # L09: retain live safety tests; migrate authorized initial direction assertions.
                 for path, (previous, current) in {
                     "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
@@ -977,6 +980,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         reviewed_migration_evidence[path] = "6b2233cd971cd98bb14c0d64fe35dc21844d9420"
         self.assertEqual("6b2233cd971cd98bb14c0d64fe35dc21844d9420", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "6aa4c2631057fce454574703086084fd6fb293f0"
+        self.assertEqual("6aa4c2631057fce454574703086084fd6fb293f0", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "4022b028a3b5d12f9e22906dc2e77b55f7aa721b"
         # L10-B: retain historic method counts and explicitly register the new read-only proof.
         path = "tools/architecture/test_pp_r08_chat_page_contract_migration.py"
         self.assertEqual("184b96832093269a64a7cb6ffb753439fab4f9ad", reviewed_migration_evidence[path])
@@ -992,6 +997,13 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesUnreadBoundaryCoverageTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "43114333e73ac1f0f7b697a52b85a0e2890e8fa5"
+        # User-accepted device behavior contract and executable interception trace.
+        for path, blob in {
+            "app/src/test/java/com/freedom/adapters/social/momo/DeviceAcceptedInterceptionTraceTest.kt": "9cd84e8764d39dac209fbea198a6de752b2d2fa1",
+            "docs/audits/DEVICE-ACCEPTED-BEHAVIOR-20261129.md": "ecfe12414c5ba1e6eb2ba34a83ef877b37d001a0",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = blob
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
