@@ -619,24 +619,7 @@ class AiReplyObservationRuntime(
         get() = privateMessagesTraversalTaskExecutor.headerMismatchRecordedForCurrentAttempt
         set(value) { privateMessagesTraversalTaskExecutor.headerMismatchRecordedForCurrentAttempt = value }
     private var sessionTransitionTask: ScheduledTask? = null
-    // Shared session transition handle: a cancelled callback may still be invoked by the scheduler.
-    private var sessionTransitionScheduleGeneration = 0L
-
-    private fun scheduleSessionTransition(delayMs: Long, action: () -> Unit): ScheduledTask {
-        val token = ++sessionTransitionScheduleGeneration
-        val runGeneration = currentRunGeneration()
-        val actionGeneration = sessionActionGeneration
-        return scheduler.schedule(delayMs) {
-            if (token != sessionTransitionScheduleGeneration ||
-                runGeneration != currentRunGeneration() ||
-                actionGeneration != sessionActionGeneration
-            ) return@schedule
-            action()
-        }
-    }
-
     private fun cancelSessionTransition() {
-        sessionTransitionScheduleGeneration++
         sessionTransitionTask?.cancel()
         sessionTransitionTask = null
     }
@@ -3512,7 +3495,7 @@ class AiReplyObservationRuntime(
         serviceInterruptionCheckpointPersisted = false
         // Explicit cancellation precedes retirement of runtime recovery evidence.
         sessionTransitionTask?.cancel()
-        sessionTransitionScheduleGeneration++
+        sessionTransitionTask = null
         cancelMessageReadRetry()
         pageObservationCoordinator.clearExplicitInspectionHandle()
         sessionTransitionTask = null
@@ -7050,7 +7033,7 @@ class AiReplyObservationRuntime(
 
     private fun scheduleBoundaryStabilityConfirmation(expectedWindowIdentity: String) {
         cancelSessionTransition()
-        sessionTransitionTask = scheduleSessionTransition(SESSION_BOUNDARY_SETTLE_DELAY_MS) {
+        sessionTransitionTask = scheduler.schedule(SESSION_BOUNDARY_SETTLE_DELAY_MS) {
             sessionTransitionTask = null
             if (!isAiReplyActive() || !sessionRunStarted || privateMessagesTraversalTaskExecutor.pendingBoundaryConfirmationKeys == null) {
                 return@schedule
@@ -7402,7 +7385,7 @@ class AiReplyObservationRuntime(
         val runGeneration = currentRunGeneration()
         val actionGeneration = sessionActionGeneration
         onLog("AI Reply 低频待机：$seconds 秒后自主复查双任务；mode=$mode")
-        sessionTransitionTask = scheduleSessionTransition(seconds * 1_000L) {
+        sessionTransitionTask = scheduler.schedule(seconds * 1_000L) {
             if (!isAiReplyActive() || !sessionRunStarted || taskOwnership.pairWake !== wake ||
                 runGeneration != currentRunGeneration() || actionGeneration != sessionActionGeneration
             ) return@schedule
@@ -7982,7 +7965,7 @@ class AiReplyObservationRuntime(
         )
         val retryRunGeneration = currentRunGeneration()
         val retryActionGeneration = sessionActionGeneration
-        sessionTransitionTask = scheduleSessionTransition(delayMs) {
+        sessionTransitionTask = scheduler.schedule(delayMs) {
             // A cancelled callback may still arrive after task handoff. Do not
             // clear the new task's handle or invoke its predecessor's continuation.
             if (retryRunGeneration != currentRunGeneration() ||
@@ -8227,7 +8210,7 @@ class AiReplyObservationRuntime(
 
     private fun scheduleOpenedSessionVerification() {
         if (sessionTransitionTask != null || sessionManagerState != SessionManagerState.OPENING_SESSION) return
-        sessionTransitionTask = scheduleSessionTransition(SESSION_OPEN_VERIFY_DELAY_MS) {
+        sessionTransitionTask = scheduler.schedule(SESSION_OPEN_VERIFY_DELAY_MS) {
             verifyOpenedSession()
         }
     }
@@ -8421,7 +8404,7 @@ class AiReplyObservationRuntime(
         currentSessionWindowKey = rejectedWindowKey
         sessionManagerState = SessionManagerState.RETURNING_TO_SESSION_LIST
         cancelSessionTransition()
-        sessionTransitionTask = scheduleSessionTransition(SESSION_RETURN_DELAY_MS) rejectedReturn@{
+        sessionTransitionTask = scheduler.schedule(SESSION_RETURN_DELAY_MS) rejectedReturn@{
             sessionTransitionTask = null
             if (!isAiReplyActive() || !sessionRunStarted ||
                 sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST
@@ -8451,7 +8434,7 @@ class AiReplyObservationRuntime(
             }
 
             onLog("AI 会话管理：已拒绝当前会话并提交安全返回；等待会话列表验证后尝试下一候选")
-            sessionTransitionTask = scheduleSessionTransition(SESSION_RETURN_VERIFY_DELAY_MS) verifyRejectedReturn@{
+            sessionTransitionTask = scheduler.schedule(SESSION_RETURN_VERIFY_DELAY_MS) verifyRejectedReturn@{
                 sessionTransitionTask = null
                 if (!isAiReplyActive() || !sessionRunStarted ||
                     sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST
@@ -8513,7 +8496,7 @@ class AiReplyObservationRuntime(
         delayMs: Long = SESSION_RETURN_VERIFY_DELAY_MS
     ) {
         cancelSessionTransition()
-        sessionTransitionTask = scheduleSessionTransition(delayMs) {
+        sessionTransitionTask = scheduler.schedule(delayMs) {
             sessionTransitionTask = null
             verifyConfirmedPrivateReturn(reason)
         }
@@ -8661,7 +8644,7 @@ class AiReplyObservationRuntime(
                 // read-only status checks without releasing the original chat or lease.
                 cancelSessionTransition()
                 onLog("AI 私聊暂停分类[RETRYABLE_DRAFT_WAIT]：草稿等待超过快速轮询上限；保持原聊天，不执行返回")
-                sessionTransitionTask = scheduleSessionTransition(RecoveryScheduler.longWaitDelayMs) {
+                sessionTransitionTask = scheduler.schedule(RecoveryScheduler.longWaitDelayMs) {
                     sessionTransitionTask = null
                     if (!isAiReplyActive() || !sessionRunStarted ||
                         sessionManagerState != SessionManagerState.READING_SESSION ||
@@ -8672,7 +8655,7 @@ class AiReplyObservationRuntime(
                 return
             }
             cancelSessionTransition()
-            sessionTransitionTask = scheduleSessionTransition(DRAFT_PENDING_POLL_DELAY_MS) {
+            sessionTransitionTask = scheduler.schedule(DRAFT_PENDING_POLL_DELAY_MS) {
                 sessionTransitionTask = null
                 if (!isAiReplyActive() || !sessionRunStarted ||
                     sessionManagerState != SessionManagerState.READING_SESSION
@@ -8685,7 +8668,7 @@ class AiReplyObservationRuntime(
             return
         }
         cancelSessionTransition()
-        sessionTransitionTask = scheduleSessionTransition(SESSION_RETURN_DELAY_MS) {
+        sessionTransitionTask = scheduler.schedule(SESSION_RETURN_DELAY_MS) {
             sessionTransitionTask = null
             if (!isAiReplyActive() || !sessionRunStarted ||
                 sessionManagerState != SessionManagerState.READING_SESSION
@@ -8775,7 +8758,7 @@ class AiReplyObservationRuntime(
                 scheduleFullInspectionAfter(SESSION_RETURN_VERIFY_DELAY_MS)
                 return@schedule
             }
-            sessionTransitionTask = scheduleSessionTransition(SESSION_RETURN_VERIFY_DELAY_MS) {
+            sessionTransitionTask = scheduler.schedule(SESSION_RETURN_VERIFY_DELAY_MS) {
                 sessionTransitionTask = null
                 val returned = inspectFreshPageSnapshot()
                 if (returned?.pageKind == ChatPageKind.CHAT_LIST && returned.packageName == targetPackage()) {
