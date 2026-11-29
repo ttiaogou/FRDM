@@ -14,6 +14,7 @@ class RunDiagnosticEventSchemaTest {
         assertEquals(
             listOf(
                 "schemaVersion", "sequence", "eventId", "runId", "taskId", "traceId",
+                "processSessionId", "observationId", "captureId", "requestId", "parentEventId", "incidentId",
                 "timestampEpochMs", "elapsedRealtimeMs", "level", "category", "component",
                 "eventType", "message", "actionId", "windowId", "packageName", "activityClass",
                 "pageGeneration", "inputOrigin", "inputOriginEvidence", "viewId", "previousState",
@@ -43,9 +44,35 @@ class RunDiagnosticEventSchemaTest {
         assertEquals(RunLogSeveritySource.PRODUCER_DECLARED, event.severitySource)
         assertEquals("TASK_B1", event.taskId)
         assertEquals("ACTION_B1", event.traceId)
+        assertEquals("RUN_B1", event.processSessionId)
+        assertEquals("ACTION_B1", event.observationId)
+        assertEquals("ACTION_B1", event.captureId)
+        assertEquals(null, event.parentEventId)
         assertEquals("reply_complete", event.eventType)
         assertEquals(7L, event.sequence)
         assertFalse(event.eventId.isBlank())
+    }
+
+    @Test
+    fun explicitObservationContextIsPreservedAcrossEventCreation() {
+        val event = RunDiagnosticInput(
+            eventType = "capture_complete",
+            level = RunLogLevel.INFO,
+            category = RunLogCategory.COLLECTION,
+            component = "Capture",
+            message = "captured",
+            observationId = "observation-1",
+            captureId = "capture-1",
+            requestId = "request-1",
+            parentEventId = "event-0",
+            incidentId = "incident-1"
+        ).toEvent("RUN_B1", 9, 100L, 200L, processSessionId = "process-1")
+        assertEquals("process-1", event.processSessionId)
+        assertEquals("observation-1", event.observationId)
+        assertEquals("capture-1", event.captureId)
+        assertEquals("request-1", event.requestId)
+        assertEquals("event-0", event.parentEventId)
+        assertEquals("incident-1", event.incidentId)
     }
 
     @Test

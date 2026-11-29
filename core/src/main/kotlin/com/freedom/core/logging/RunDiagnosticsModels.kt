@@ -10,6 +10,12 @@ object RunDiagnosticEventSchema {
     const val RUN_ID = "runId"
     const val TASK_ID = "taskId"
     const val TRACE_ID = "traceId"
+    const val PROCESS_SESSION_ID = "processSessionId"
+    const val OBSERVATION_ID = "observationId"
+    const val CAPTURE_ID = "captureId"
+    const val REQUEST_ID = "requestId"
+    const val PARENT_EVENT_ID = "parentEventId"
+    const val INCIDENT_ID = "incidentId"
     const val TIMESTAMP_EPOCH_MS = "timestampEpochMs"
     const val ELAPSED_REALTIME_MS = "elapsedRealtimeMs"
     const val LEVEL = "level"
@@ -41,6 +47,12 @@ object RunDiagnosticEventSchema {
         RUN_ID,
         TASK_ID,
         TRACE_ID,
+        PROCESS_SESSION_ID,
+        OBSERVATION_ID,
+        CAPTURE_ID,
+        REQUEST_ID,
+        PARENT_EVENT_ID,
+        INCIDENT_ID,
         TIMESTAMP_EPOCH_MS,
         ELAPSED_REALTIME_MS,
         LEVEL,
@@ -83,6 +95,11 @@ data class RunDiagnosticInput(
     val message: String,
     val taskId: String? = null,
     val traceId: String? = null,
+    val observationId: String? = null,
+    val captureId: String? = null,
+    val requestId: String? = null,
+    val parentEventId: String? = null,
+    val incidentId: String? = null,
     val result: String? = null,
     val reason: String? = null,
     val requestGeneration: Long? = null,
@@ -100,13 +117,24 @@ data class RunDiagnosticInput(
     val errorDetail: String? = null
 ) {
     fun toEvent(
-        runId: String, sequence: Long, timestampEpochMs: Long, elapsedRealtimeMs: Long
-    ): RunDiagnosticEvent = RunDiagnosticEvent(
+        runId: String, sequence: Long, timestampEpochMs: Long, elapsedRealtimeMs: Long,
+        processSessionId: String = runId
+    ): RunDiagnosticEvent {
+        val eventId = java.util.UUID.randomUUID().toString()
+        val request = requestId ?: traceId ?: actionId
+        val observation = observationId ?: request ?: eventId
+        return RunDiagnosticEvent(
         sequence = sequence,
-        eventId = java.util.UUID.randomUUID().toString(),
+        eventId = eventId,
         runId = runId,
         taskId = taskId ?: "UNKNOWN",
         traceId = traceId ?: actionId ?: runId,
+        processSessionId = processSessionId,
+        observationId = observation,
+        captureId = captureId ?: observation,
+        requestId = request,
+        parentEventId = parentEventId,
+        incidentId = incidentId,
         timestampEpochMs = timestampEpochMs,
         elapsedRealtimeMs = elapsedRealtimeMs,
         level = level,
@@ -130,7 +158,8 @@ data class RunDiagnosticInput(
         currentState = currentState,
         errorType = errorType,
         errorDetail = errorDetail
-    )
+        )
+    }
 }
 
 enum class RunLogCategory {
@@ -152,6 +181,12 @@ data class RunDiagnosticEvent(
     val runId: String,
     val taskId: String,
     val traceId: String,
+    val processSessionId: String = runId,
+    val observationId: String = eventId,
+    val captureId: String = observationId,
+    val requestId: String? = null,
+    val parentEventId: String? = null,
+    val incidentId: String? = null,
     val timestampEpochMs: Long,
     val elapsedRealtimeMs: Long,
     val level: RunLogLevel,

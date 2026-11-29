@@ -56,6 +56,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     private data class ActiveRun(
         val runId: String,
+        val processSessionId: String,
         val mode: String,
         val startedAt: Long,
         val directory: File,
@@ -105,6 +106,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     )
 
     private val appContext = context.applicationContext
+    /** Stable only for this app process; runId remains the run boundary. */
+    private val processSessionId = UUID.randomUUID().toString()
     private val rootDirectory = File(appContext.filesDir, "freedom_diagnostics")
     private val runsDirectory = File(rootDirectory, "runs")
     private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
@@ -196,6 +199,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             check(directory.mkdirs() || directory.isDirectory) { "无法创建运行诊断目录" }
             val state = ActiveRun(
                 runId = runId,
+                processSessionId = processSessionId,
                 mode = mode.ifBlank { "UNKNOWN" },
                 startedAt = System.currentTimeMillis(),
                 directory = directory
@@ -245,7 +249,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             runId = current.runId,
             sequence = current.nextSequence++,
             timestampEpochMs = now,
-            elapsedRealtimeMs = SystemClock.elapsedRealtime()
+            elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+            processSessionId = current.processSessionId
         )
         val sourceBytes = RunLogBudgetPolicy.utf8Size(safeBeforeLimit)
         val storedBytes = RunLogBudgetPolicy.utf8Size(event.message)
@@ -274,7 +279,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun recordTypedInput(input: RunDiagnosticInput, allowDedup: Boolean) {
         val current = activeRun ?: return
         val event = input.toEvent(
-            current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime()
+            current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+            processSessionId = current.processSessionId
         )
         recordInternal(current, event, allowDedup = allowDedup)
     }

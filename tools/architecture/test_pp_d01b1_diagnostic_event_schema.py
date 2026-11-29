@@ -11,7 +11,7 @@ BEFORE_MODEL = "6834ad927bea816fdadcf8db684af2e25f463b85"
 AFTER_MODEL = "9594561053c79f362fbb1911592ee0c084eb0b32"
 BEFORE_CODEC = "62c4d85a7afc2a4e818cd6477ba4405c76315d88"
 AFTER_CODEC = "9e4d4c49d47295442956b206010327c3d5db234c"
-FIELD_NAMES = ["schemaVersion","sequence","eventId","runId","taskId","traceId","timestampEpochMs","elapsedRealtimeMs","level","category","component","eventType","message","actionId","windowId","packageName","activityClass","pageGeneration","inputOrigin","inputOriginEvidence","viewId","previousState","currentState","result","reason","errorType","severitySource","requestGeneration"]
+FIELD_NAMES = ["schemaVersion","sequence","eventId","runId","taskId","traceId","processSessionId","observationId","captureId","requestId","parentEventId","incidentId","timestampEpochMs","elapsedRealtimeMs","level","category","component","eventType","message","actionId","windowId","packageName","activityClass","pageGeneration","inputOrigin","inputOriginEvidence","viewId","previousState","currentState","result","reason","errorType","severitySource","requestGeneration"]
 
 def restore_codec_v2(source):
     """Restore only B1 substitutions; old R08-E inverse then proves historical SHA."""

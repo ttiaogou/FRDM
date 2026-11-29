@@ -126,7 +126,8 @@ object RunLogBudgetPolicy {
         runId: String,
         sequence: Long,
         timestampEpochMs: Long,
-        elapsedRealtimeMs: Long
+        elapsedRealtimeMs: Long,
+        processSessionId: String = runId
     ): RunDiagnosticEvent {
         // Keep 5 KiB for structured metadata, leaving room for long diagnostic evidence lines.
         val safeMessage = truncateUtf8(
@@ -154,6 +155,10 @@ object RunLogBudgetPolicy {
             runId = runId,
             taskId = aiTrace?.taskId ?: runId,
             traceId = aiTrace?.requestId ?: actionId ?: runId,
+            processSessionId = processSessionId,
+            observationId = aiTrace?.requestId ?: actionId ?: "event-$sequence",
+            captureId = aiTrace?.requestId ?: actionId ?: "event-$sequence",
+            requestId = aiTrace?.requestId,
             timestampEpochMs = timestampEpochMs,
             elapsedRealtimeMs = elapsedRealtimeMs,
             level = level,

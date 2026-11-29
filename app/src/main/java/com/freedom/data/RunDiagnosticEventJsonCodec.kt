@@ -18,6 +18,12 @@ internal object RunDiagnosticEventJsonCodec {
         .put(RunDiagnosticEventSchema.RUN_ID, event.runId)
         .put(RunDiagnosticEventSchema.TASK_ID, event.taskId)
         .put(RunDiagnosticEventSchema.TRACE_ID, event.traceId)
+        .put(RunDiagnosticEventSchema.PROCESS_SESSION_ID, event.processSessionId)
+        .put(RunDiagnosticEventSchema.OBSERVATION_ID, event.observationId)
+        .put(RunDiagnosticEventSchema.CAPTURE_ID, event.captureId)
+        .put(RunDiagnosticEventSchema.REQUEST_ID, event.requestId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.PARENT_EVENT_ID, event.parentEventId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.INCIDENT_ID, event.incidentId ?: JSONObject.NULL)
         .put(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS, event.timestampEpochMs)
         .put(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS, event.elapsedRealtimeMs)
         .put(RunDiagnosticEventSchema.LEVEL, event.level.name)
@@ -48,6 +54,12 @@ internal object RunDiagnosticEventJsonCodec {
         runId = json.optString(RunDiagnosticEventSchema.RUN_ID),
         taskId = json.optString(RunDiagnosticEventSchema.TASK_ID),
         traceId = json.optString(RunDiagnosticEventSchema.TRACE_ID),
+        processSessionId = json.optString(RunDiagnosticEventSchema.PROCESS_SESSION_ID).ifBlank { json.optString(RunDiagnosticEventSchema.RUN_ID) },
+        observationId = json.optString(RunDiagnosticEventSchema.OBSERVATION_ID).ifBlank { json.optString(RunDiagnosticEventSchema.EVENT_ID) },
+        captureId = json.optString(RunDiagnosticEventSchema.CAPTURE_ID).ifBlank { json.optString(RunDiagnosticEventSchema.OBSERVATION_ID) },
+        requestId = json.optString(RunDiagnosticEventSchema.REQUEST_ID).takeIf(String::isNotBlank),
+        parentEventId = json.optString(RunDiagnosticEventSchema.PARENT_EVENT_ID).takeIf(String::isNotBlank),
+        incidentId = json.optString(RunDiagnosticEventSchema.INCIDENT_ID).takeIf(String::isNotBlank),
         timestampEpochMs = json.optLong(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS),
         elapsedRealtimeMs = json.optLong(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS),
         level = runCatching { RunLogLevel.valueOf(json.optString(RunDiagnosticEventSchema.LEVEL)) }.getOrDefault(RunLogLevel.INFO),
@@ -87,6 +99,12 @@ internal object RunDiagnosticEventJsonCodec {
             runId = event.runId.take(96),
             taskId = event.taskId.take(96),
             traceId = event.traceId.take(128),
+            processSessionId = event.processSessionId.take(128),
+            observationId = event.observationId.take(128),
+            captureId = event.captureId.take(128),
+            requestId = event.requestId?.take(128),
+            parentEventId = event.parentEventId?.take(128),
+            incidentId = event.incidentId?.take(128),
             component = event.component.take(80),
             eventType = event.eventType.take(100),
             message = RunLogBudgetPolicy.truncateUtf8(
