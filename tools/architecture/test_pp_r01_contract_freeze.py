@@ -335,6 +335,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-C: exact R00 paired-cycle continuation; preserve all historical pins.
                 self.assertEqual("0e17e6d5b8e18d49535b4d9ca48334acd5ca94d1", expected[path])
                 expected[path] = "355ff5ffd1d7b1a45dd67a2e3927440eae0eefe7"
+                # AI-OBS D01-B1: keep the entire R00 gate chain and pin the
+                # exact successor registering both unchanged-history schema files.
+                self.assertEqual("355ff5ffd1d7b1a45dd67a2e3927440eae0eefe7", expected[path])
+                expected[path] = "cc2ae4828af052b16074fbd0fddfc280da92ede3"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
