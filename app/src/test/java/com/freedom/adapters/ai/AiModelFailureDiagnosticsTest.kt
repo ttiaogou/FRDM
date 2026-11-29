@@ -296,7 +296,7 @@ class AiModelFailureDiagnosticsTest {
         assertFalse(fixture.coordinator.isPending)
         assertTrue(fixture.coordinator.isConversationReturnBlocked)
         assertEquals(2, fixture.logs.count { it.startsWith("AI 模型空输出有限恢复：") })
-        assertTrue(fixture.logs.any { it.contains("MODEL_DECISION_MODEL_CALL_FAILED") })
+        assertTrue(fixture.logs.any { it.startsWith("AI 本地保守策略：") })
         assertFalse(fixture.logs.joinToString("\n").contains(privateText))
     }
 
