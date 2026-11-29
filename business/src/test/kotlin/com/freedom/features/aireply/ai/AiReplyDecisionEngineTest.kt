@@ -65,7 +65,7 @@ class AiReplyDecisionEngineTest {
         assertEquals(AiReplyAction.REPLY, model(result).action)
         val request = provider.lastRequest!!
         assertEquals(AiModelResponseFormat.PlainText, request.responseFormat)
-        assertTrue(request.systemInstruction.contains("请只返回一个有效的 JSON 对象"))
+        assertTrue(request.systemInstruction.contains("只返回一个有效的 JSON 对象"))
         assertTrue(request.systemInstruction.contains("\"reasonDetail\""))
         assertTrue(request.systemInstruction.contains("additionalProperties"))
         assertTrue(request.systemInstruction.contains("性暗示、低俗内容优先转移话题，禁止不回应"))
