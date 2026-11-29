@@ -16,6 +16,15 @@ val releaseSigningConfigured = listOf(
 
 android {
     signingConfigs {
+        // Optional persistent development debug key; release signing remains separate.
+        providers.gradleProperty("freedomDevStoreFile").orNull?.let { path ->
+            getByName("debug") {
+                storeFile = rootProject.file(path)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (releaseSigningConfigured) {
             create("freedomRelease") {
                 storeFile = rootProject.file(releaseStoreFile!!)

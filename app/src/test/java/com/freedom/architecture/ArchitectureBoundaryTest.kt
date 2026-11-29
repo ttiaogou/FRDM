@@ -836,8 +836,8 @@ class ArchitectureBoundaryTest {
             .map { it.groupValues[1] }
             .toList()
         assertEquals(
-            "CI must keep the architecture gate, tests, paired APK build and CodeQL",
-            listOf("arch-guard", "test", "build-freedom-apk", "codeql"),
+            "CI must keep architecture, tests, independent APK builds and CodeQL",
+            listOf("arch-guard", "test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"),
             jobIds
         )
 
@@ -867,7 +867,7 @@ class ArchitectureBoundaryTest {
         )
         assertTrue("Architecture gate must validate Android XML resources", architectureJob.contains("ET.parse(path)"))
 
-        for (jobId in listOf("test", "build-freedom-apk")) {
+        for (jobId in listOf("test", "build-freedom-apk", "build-ocr-plugin-apk")) {
             val body = jobBody(jobId)
             assertTrue(
                 "$jobId must wait for the full architecture and resource gate",
@@ -887,31 +887,34 @@ class ArchitectureBoundaryTest {
         assertTrue("CI must require actual business capability results",
             testJob.contains("python3 tools/architecture/verify_business_results.py"))
         val freedomJob = jobBody("build-freedom-apk")
-        assertEquals("APK compilation must run in parallel with tests and CodeQL",
-            setOf("arch-guard"), jobDependencies(freedomJob))
+        val ocrJob = jobBody("build-ocr-plugin-apk")
+        assertEquals("Freedom APK build must be independent", setOf("arch-guard"), jobDependencies(freedomJob))
+        assertEquals("OCR APK build must be independent", setOf("arch-guard"), jobDependencies(ocrJob))
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
-        assertTrue("CI must build the matching OCR plugin on the same runner",
-            freedomJob.contains(":ocr-plugin:assembleDebug"))
-        assertTrue("CI must run OCR plugin tests", freedomJob.contains(":ocr-plugin:testDebugUnitTest"))
+        assertTrue("CI must build the OCR plugin debug APK", ocrJob.contains(":ocr-plugin:assembleDebug"))
+        assertTrue("CI must run OCR plugin tests", ocrJob.contains(":ocr-plugin:testDebugUnitTest"))
         for (task in listOf(":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest")) {
             assertEquals("Required task must execute exactly once: $task",
                 1, Regex(Regex.escape(task)).findAll(workflow).count())
         }
         assertFalse("Routine CI must not build the comparison APK", workflow.contains("freedomShrinkDebug"))
         assertFalse("Routine CI must not upload the comparison APK", workflow.contains("Freedom-slim-debug-apk"))
-        val signatureGate = freedomJob.indexOf("- name: Verify all delivery APK signatures before upload")
-        assertTrue("CI must verify delivery signatures", signatureGate >= 0)
-        val ocrTest = freedomJob.indexOf("- name: Run OCR plugin unit tests")
-        assertTrue("OCR test failures must not withhold successfully built APKs", ocrTest >= 0)
-        for ((upload, artifact) in listOf(
-            "Upload Freedom debug APK" to "Freedom-debug-apk",
-            "Upload OCR plugin debug APK" to "Freedom-OCR-plugin-debug-apk"
+        for ((body, upload, artifact) in listOf(
+            Triple(freedomJob, "Upload Freedom debug APK", "Freedom-debug-apk"),
+            Triple(ocrJob, "Upload OCR plugin debug APK", "Freedom-OCR-plugin-debug-apk")
         )) {
-            val uploadIndex = freedomJob.indexOf("- name: $upload")
-            assertTrue("$upload must follow signature verification", uploadIndex > signatureGate)
-            assertTrue("$upload must precede OCR tests", uploadIndex < ocrTest)
-            assertTrue("$artifact must be uploaded by its build runner", freedomJob.contains(artifact))
+            val keyStep = body.indexOf("- name: Restore fixed development signing key")
+            val signatureGate = body.indexOf("- name: Verify APK signature against fixed development certificate")
+            val uploadIndex = body.indexOf("- name: $upload")
+            assertTrue("Both jobs must use the same configured development key",
+                keyStep >= 0 && body.contains("secrets.FREEDOM_DEV_KEYSTORE_BASE64"))
+            assertTrue("Each APK must be verified against the fixed certificate before upload",
+                signatureGate > keyStep && uploadIndex > signatureGate &&
+                    body.contains("tools/ci/development-signing.sh verify"))
+            assertTrue("$artifact must be uploaded by its own runner", body.contains(artifact))
         }
+        assertTrue("OCR test failures must not withhold successfully built APKs",
+            ocrJob.indexOf("- name: Run OCR plugin unit tests") > ocrJob.indexOf("- name: Upload OCR plugin debug APK"))
         assertFalse("No additional APK publication job or candidate transfer",
             workflow.contains("publish-apks:") || workflow.contains("actions/download-artifact"))
         assertFalse("Failed checks must fail CI",

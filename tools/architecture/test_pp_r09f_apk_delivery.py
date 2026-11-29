@@ -1,87 +1,89 @@
-"""R09-F: verify paired APK upload and independent source acceptance checks."""
+"""R09-F: independently built APKs must share the configured development signer."""
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/android-build.yml"
+SIGNING = ROOT / "tools/ci/development-signing.sh"
+TRUSTED = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}"
+
 
 def violations(source):
     issues = []
-    main = source.split("  build-freedom-apk:\n", 1)[-1].split("  codeql:\n", 1)[0]
-    ordered = [
-        "      - name: Build Freedom debug APK",
-        ":app:assembleDebug",
-        "      - name: Build matching OCR delivery APK on this runner",
-        ":ocr-plugin:assembleDebug",
-        "      - name: Verify all delivery APK signatures before upload",
-        'ordinary="$(signer_digest "app/build/outputs/apk/debug/app-debug.apk")"',
-        'ocr="$(signer_digest "ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk")"',
-        'if [[ "$ordinary" != "$ocr" ]]; then',
-        "exit 1",
-        "R09F_APK_SIGNING_PAIR_VERIFIED",
-        "      - name: Upload Freedom debug APK",
-        "      - name: Upload OCR plugin debug APK",
-        "      - name: Run OCR plugin unit tests",
-        ":ocr-plugin:testDebugUnitTest",
-    ]
-    cursor = 0
-    for token in ordered:
-        pos = main.find(token, cursor)
-        if pos < 0:
-            issues.append("missing or reordered paired delivery step: " + token)
-        else:
-            cursor = pos + len(token)
-    for token in ('verify --verbose --print-certs "$apk")" || return 1',
-                  'if [[ ! "$digest" =~ ^[0-9a-fA-F]{64}$ ]]; then',
-                  'path: app/build/outputs/apk/debug/app-debug.apk',
-                  'path: ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk'):
-        if token not in main:
-            issues.append("missing signature or artifact guard: " + token)
-    if re.findall(r"^    needs: (.+)$", main, re.M) != ["arch-guard"]:
-        issues.append("APK build and upload must run alongside the other checks")
-    test = source.split("  test:\n", 1)[-1].split("  build-freedom-apk:\n", 1)[0]
-    codeql = source.split("  codeql:\n", 1)[-1]
-    for body in (test, codeql):
-        if re.findall(r"^    needs: (.+)$", body, re.M) != ["arch-guard"]:
-            issues.append("test and scan must remain independent required jobs")
+    parts = re.split(r"(?m)^  ([a-zA-Z0-9_-]+):[ \t]*$", source.split("jobs:\n", 1)[-1])
+    jobs = dict(zip(parts[1::2], parts[2::2]))
+    for job in ("test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"):
+        if re.findall(r"^    needs: (.+)$", jobs.get(job, ""), re.M) != ["arch-guard"]:
+            issues.append("job must remain independent after architecture checks: " + job)
     if re.search(r"^\s*continue-on-error:", source, re.M):
-        issues.append("workflow must not mask a failed check")
-    before_ocr_test, _, ocr_test = main.partition("      - name: Run OCR plugin unit tests")
-    if re.search(r"^\s*if:", before_ocr_test, re.M):
-        issues.append("build or upload must not bypass its own build/signature failure")
-    if "if: ${{ !cancelled() }}" not in ocr_test:
-        issues.append("OCR tests must still execute after an upload failure")
-    if main.count("uses: actions/upload-artifact@v4") != 2 or main.count("if-no-files-found: error") != 2:
-        issues.append("expected two direct fail-closed APK uploads")
-    for name in ("Freedom-debug-apk", "Freedom-OCR-plugin-debug-apk"):
-        if (len(re.findall(r"^\s+name: " + re.escape(name) + r"$", source, re.M)) != 1
-                or not re.search(r"^\s+name: " + re.escape(name) + r"$", main, re.M)):
-            issues.append("each APK must be uploaded once by its build runner: " + name)
-    for obsolete in ("  publish-apks:", "actions/download-artifact", "freedom-apk-candidate",
-                     "INTERNAL-NOT-FOR-DELIVERY"):
+        issues.append("workflow must not mask failed checks")
+    for job, task, artifact, apk in (
+        ("build-freedom-apk", ":app:assembleDebug", "Freedom-debug-apk",
+         "app/build/outputs/apk/debug/app-debug.apk"),
+        ("build-ocr-plugin-apk", ":ocr-plugin:assembleDebug", "Freedom-OCR-plugin-debug-apk",
+         "ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk"),
+    ):
+        body = jobs.get(job, "")
+        ordered = (
+            "- name: Restore fixed development signing key",
+            TRUSTED,
+            "FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}",
+            "run: bash tools/ci/development-signing.sh restore",
+            task,
+            "- name: Verify APK signature against fixed development certificate",
+            TRUSTED,
+            "run: bash tools/ci/development-signing.sh verify " + apk,
+            "- name: Upload ",
+            TRUSTED,
+            "uses: actions/upload-artifact@v4",
+            "name: " + artifact,
+            "path: " + apk,
+            "if-no-files-found: error",
+            "- name: Remove temporary development keystore",
+            'rm -f "$RUNNER_TEMP/freedom-dev.keystore"',
+        )
+        cursor = 0
+        for token in ordered:
+            pos = body.find(token, cursor)
+            if pos < 0:
+                issues.append("missing/reordered build, signing or upload: " + job + ": " + token)
+            else:
+                cursor = pos + len(token)
+        if body.count("uses: actions/upload-artifact@v4") != 1:
+            issues.append("only the job's own APK may be uploaded: " + job)
+        if len(re.findall(r"^\s+name: " + re.escape(artifact) + r"$", source, re.M)) != 1:
+            issues.append("APK artifact must be unique: " + artifact)
+        if body.count(task) != 1 or source.count(task) != 1:
+            issues.append("APK must be built exactly once: " + task)
+        conditions = re.findall(r"^\s*if: (.+)$", body, re.M)
+        expected = [TRUSTED] * 3 + (["${{ !cancelled() }}"] if job == "build-ocr-plugin-apk" else []) + ["${{ always() }}"]
+        if conditions != expected:
+            issues.append("unexpected condition could skip checks or bypass signing: " + job)
+    ocr = jobs.get("build-ocr-plugin-apk", "")
+    if source.count(":ocr-plugin:testDebugUnitTest") != 1 or ocr.count(":ocr-plugin:testDebugUnitTest") != 1:
+        issues.append("OCR tests must run exactly once in the OCR job")
+    if not 0 <= ocr.find("- name: Upload OCR plugin debug APK") < ocr.find("- name: Run OCR plugin unit tests"):
+        issues.append("OCR test failure must not withhold a successfully signed build")
+    for obsolete in ("freedomShrinkDebug", "Freedom-slim-debug-apk", "freedom-slim-debug.apk",
+                     "  publish-apks:", "actions/download-artifact", "freedom-apk-candidate"):
         if obsolete in source:
-            issues.append("unnecessary APK publication or transfer: " + obsolete)
-    for task in (":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest"):
-        if source.count(task) != 1 or main.count(task) != 1:
-            issues.append("required task must execute exactly once on paired runner: " + task)
-    for obsolete in ("freedomShrinkDebug", "freedom-slim-debug.apk", "Freedom-slim-debug-apk",
-                     "  build-ocr-plugin-apk:"):
-        if obsolete in source:
-            issues.append("obsolete comparison or duplicate build: " + obsolete)
+            issues.append("unnecessary APK build or transfer: " + obsolete)
     return issues
 
+
 class PpR09fApkDeliveryTest(unittest.TestCase):
-    def test_same_runner_and_fail_closed_signing_gate(self):
+    def test_independent_runners_and_fail_closed_signing_gate(self):
         self.assertEqual([], violations(WORKFLOW.read_text(encoding="utf-8")))
 
     def test_rejects_removed_signer_check_or_duplicate_ocr_delivery(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         for old, new in (
-            ('"$ordinary" != "$ocr"', 'false'),
-            ('verify --verbose --print-certs "$apk")" || return 1', 'verify "$apk")"'),
-            (":ocr-plugin:testDebugUnitTest\n", ":ocr-plugin:assembleDebug\n"),
-            ("  codeql:\n", "      - name: Upload duplicate\n        uses: actions/upload-artifact@v4\n        with:\n          name: Freedom-OCR-plugin-debug-apk\n\n  codeql:\n"),
+            ("run: bash tools/ci/development-signing.sh verify", "run: echo"),
+            (":ocr-plugin:testDebugUnitTest", ":ocr-plugin:assembleDebug"),
+            ("  codeql:\n", "  codeql:\n    name: Freedom-OCR-plugin-debug-apk\n"),
+            (TRUSTED, "${{ always() }}"),
+            ("FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}", "FREEDOM_DEV_KEYSTORE_BASE64: invalid"),
         ):
             self.assertIn(old, source)
             with self.subTest(old=old):
@@ -90,12 +92,11 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
     def test_rejects_serial_build_or_upload_and_failure_masking(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         for old, new in (
-            ("    # The overall workflow must still pass before source code is accepted.\n    needs: arch-guard",
-             "    # The overall workflow must still pass before source code is accepted.\n    needs: [arch-guard, test]"),
+            ("  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: arch-guard",
+             "  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: [arch-guard, test]"),
             ("    name: Unit tests and reports", "    name: Unit tests and reports\n    continue-on-error: true"),
-            ("      - name: Upload Freedom debug APK", "      - name: Upload Freedom debug APK\n        if: always()"),
             ("path: app/build/outputs/apk/debug/app-debug.apk", "path: arbitrary.apk"),
-            ("if: ${{ !cancelled() }}", "if: success()"),
+            ("${{ !cancelled() }}", "success()"),
             ("  codeql:\n", "  publish-apks:\n    needs: [test, codeql]\n\n  codeql:\n"),
         ):
             self.assertIn(old, source)
@@ -107,3 +108,15 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
         for extra in (":ocr-plugin:assembleDebug", ":app:assembleDebug", "-PfreedomShrinkDebug=true"):
             with self.subTest(extra=extra):
                 self.assertTrue(violations(source + "\n" + extra + "\n"))
+
+    def test_development_signing_does_not_replace_release_or_signature_permission(self):
+        for module in ("app", "ocr-plugin"):
+            gradle = (ROOT / module / "build.gradle.kts").read_text(encoding="utf-8")
+            self.assertIn('providers.gradleProperty("freedomDevStoreFile")', gradle)
+            self.assertIn('getByName("debug")', gradle)
+            self.assertIn('keyAlias = "androiddebugkey"', gradle)
+            self.assertIn('signingConfig = signingConfigs.getByName("freedomRelease")', gradle)
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('android:protectionLevel="signature"', manifest)
+        plugin = (ROOT / "ocr-plugin/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn('android:permission="com.freedom.permission.BIND_OCR_PLUGIN"', plugin)

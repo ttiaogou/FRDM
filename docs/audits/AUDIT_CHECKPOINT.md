@@ -5,20 +5,26 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | d2dd0c3445634cd825347d0558615cd67bf02470 |
-| reviewedTree | 66a380e49f67a78c2079fa7d670a6c5277b8c764 |
+| reviewedHead | 7745941510bd777d3675fe92d73f854ceb98fd2c |
+| reviewedTree | 9fd2bdd16350e2af58e2dd21486033ad690a3d71 |
 | 已验收工程基线 | PP fe8a580f3f2ef00bd73de915fc8ef15b84ac8894；[完整 CI 46275570577](https://github.com/ttiaogou/FRDM/actions/runs/46275570577) completed/success |
-| 当前任务 | PP CI：用户明确要求构建产物直接上传，源代码验收由完整 CI 结果决定 |
-| 当前状态 | 移除独立发布 job 和候选传输；两 APK 同 runner 签名后上传，OCR 测试移至上传之后且失败仍使 CI 失败；新 CI 待验 |
-| 验证策略 | 原架构、业务结果、全部回归和 CodeQL 继续执行；保留配套签名、APK 路径、缺失失败和唯一构建断言；不允许 continue-on-error；完整验证依赖 Actions |
+| 当前任务 | PP CI：恢复 11 月 22 日五 job 独立并行；主 APK 与 OCR 各构建一次，固定开发签名 |
+| 当前状态 | 两个独立 runner 各自签名验证和上传；依赖持久开发 keystore secret，实际配置不可读取/设置，待用户配置及新 CI 验证 |
+| 验证策略 | 保留全部架构、业务回归、OCR 单测、CodeQL；分别验证固定证书、唯一构建/上传、独立 needs、拒绝失败掩盖；PR 及非 PP 只构建验证不上传配套 APK |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | android-build.yml、R09-F Python 门禁、ArchitectureBoundaryTest、当前检查点；不改生产源码、交付规范正文或 README |
-| 下一阶段 | 核验四 job、两件直接上传、完整 CI 结论；用户自行更新交付规范说明，设备 NOT_RUN |
+| 改动范围 | android-build.yml、两个模块 debug 可选签名配置、共享 CI 签名脚本、R09-F Python、ArchitectureBoundaryTest、当前检查点；不改 release 签名、Manifest 或生产业务 |
+| 下一阶段 | 用户安全配置 FREEDOM_DEV_KEYSTORE_BASE64（标准 debug alias/password 的独立持久开发密钥），核验五 job 和跨 run 证书；真机 NOT_RUN |
 
-## CI 产物上传与源代码验收分离（用户授权 2026-11-29）
+## CI 主程序与 OCR 独立并行构建（用户授权 2026-11-29）
+
+- 恢复 2026-11-22 五 job：arch-guard 后 test、build-freedom-apk、build-ocr-plugin-apk、codeql 并行；主/OCR 各 assembleDebug 一次、各自直接上传，OCR 单测仍在上传后执行，无精简版、候选传输、发布等待 job。CodeQL 编译不打包。
+- 保留 signature 级权限及已有 release 签名配置。仅接入可选固定开发 keystore Gradle 属性 freedomDevStoreFile；可信 PP 非 PR 构建从同一仓库 secret FREEDOM_DEV_KEYSTORE_BASE64 恢复标准 Android debug 格式开发密钥（androiddebugkey/android），分别校验 APK signer SHA256 与该密钥证书一致，缺失密钥时保留编译检查但拒绝上传并使 CI 失败。禁止回落到随机签名配套工件。私钥不入源码、不作为 cache 或 artifact 上传，构建后删除临时文件。PR 和其他 ref 保留编译与测试，不发布随机签名 APK。
+- GitHub 连接不支持 secrets 管理，无法确认实际密钥配置；首次迁移可能需要原合法签名或用户备份后重新安装两应用；同密钥、接口兼容后主程序更新不要求 OCR 更新。当前 OCR 每轮 CI 仍构建一次，按变化触发发布是另一个可选优化，不在此轮增加机制。新 CI 未完成，交付规范正文由用户自行维护。
+
+## CI 产物上传与源代码验收分离（上一轮历史）
 
 - 用户明确区分 APK 构建产物与源代码验收：构建及配套签名成功即可上传，业务回归/CodeQL 失败仍阻断源代码验收，禁止把红色 CI 或未完成检查当成通过。取消 publish-apks 及跨 runner 候选打包、下载、重复上传；不修改交付规范正文，原说明与现行授权的差异由用户后续维护。
 - OCR 单测在同 runner 两件上传后执行，取消时不执行，失败照常使 job/CI 失败；不移除原 Gradle 测试，不改变签名、权限或生产源码。架构门禁仍先于构建；测试/扫描/构建三个 job 仍并行。
