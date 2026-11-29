@@ -5,8 +5,8 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 8f838c9a828ef38353167fb78b2e3da70c650a91 |
-| reviewedTree | 2ca3e6b32618235f47d5f9188232f545b41417eb |
+| reviewedHead | 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d |
+| reviewedTree | 96d16f41a00e222b32b8290f8b0820ea30e0042b |
 | 已验收工程基线 | PP 8f838c9a828ef38353167fb78b2e3da70c650a91；[完整 CI 46231850118](https://github.com/ttiaogou/FRDM/actions/runs/46231850118) completed/success |
 | 当前任务 | L10-C 完善两人配额与跨任务循环业务保护（第三批） |
 | 当前状态 | VERIFY_PENDING；第一、二批完整 CI 通过；第三批完整 CI、三批真机待验 |
@@ -200,3 +200,5 @@
 - 发送控制未决不允许配额交接；非配额交接先处理已 ready 收据；满额的私聊通过真实招呼接管才退休旧 slice，部分信用在异常接管保留，原双任务检查点及租约安全门禁不变。新增四项 runtime/owner 测试，强化原详情端到端回归；精确逆向复原 L10-B/R07-G，未删旧断言。无新 owner/持久化契约；进程重启或未完成子事务不能从旧账本猜测 quota。完整 CI、APK 及真机结果以实际记录为准。
 
 L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 46233519568 架构与资源门禁、独立 OCR APK 成功，business 1022 项中 1 项失败（r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation，行 4142，配额预期 1 实际 0）。新增模拟返回 snapshot 的短 Activity 与真实行 WindowRef 完整 Activity 不同、snapshot 代次 3 与行代次 1 不同，违反原 Android READY/当前窗口一致性门禁；仅将 fixture Activity/行代次与同一返回窗口对齐并补失败日志，原计数、收据、去重断言保留。精确逆向及 R01 登记，生产代码与其他断言不变；新 CI/真机待验。
+
+L10-003 第二次 CI 接续：PP 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d CI 46234163628 架构、Freedom/OCR APK、CodeQL success；business 1022 项中 1 项失败，r04c 同一断言。日志明确显示 RECEIPT_RETAINED、INBOX_RECOVERY_VERIFIED、Android READY/双快照/UI操作权通过，随后原启动工作区 RECOVERY_REVERIFY、INBOX_ALREADY_VISIBLE，测试仅直接调用 runFullInspection，没有执行 AiReplyStartupReadinessCoordinator 所有的两次 300ms 新鲜稳定采样任务。修正测试驱动为实际执行既有 FakeScheduler 回调，新增恢复后仍 0/收据 ready、第二份稳定证据后仍 0、三份确认先于计数的断言；原计数及去重断言均保留，生产源码、门禁、参数不变。新 CI/真机待验；L10-003 VERIFY_PENDING。

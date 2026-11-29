@@ -224,7 +224,28 @@ L10C_FIXTURE_INVERSE = [
   ]
 ]
 
+L10C_SCHEDULER_BEFORE = "96eb243dbbfd05dfd3120b691790ead66f5d31d4"
+L10C_SCHEDULER_AFTER = "0fc9017280d4536e6e4b5548a56517a7efd3337f"
+L10C_SCHEDULER_INVERSE = [
+  "        repeat(8) {\n            if (logs.none { it.contains(\"AI 启动导航[INBOX_ALREADY_VISIBLE]\") }) inspect.invoke(runtime)\n        }\n        assertTrue(logs.any { it.contains(\"AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]\") })\n        assertTrue(logs.any { it.contains(\"AI 启动导航[INBOX_ALREADY_VISIBLE]\") })\n        assertEquals(0, quotaOwner.privateSliceQuota.completed)\n        assertTrue(quotaOwner.privateQuotaReturnReady)\n        // Full page inspection is not the startup owner's scheduled stability sample.\n        // Execute the real remaining two scheduled samples; never fake workAreaConfirmed.\n        runUntilLog(scheduler, logs, \"AI 启动导航[STABILITY_SAMPLE]\")\n        assertEquals(0, quotaOwner.privateSliceQuota.completed)\n        runUntilLog(scheduler, logs, \"AI 启动导航[CONFIRMED]\")\n        runUntilLog(scheduler, logs, \"PAIRED_QUOTA[COUNT] task=PRIVATE\")\n        assertTrue(logs.indexOfFirst { it.contains(\"AI 启动导航[CONFIRMED]\") } <\n            logs.indexOfFirst { it.contains(\"PAIRED_QUOTA[COUNT] task=PRIVATE\") })\n        assertEquals(\"Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}\",",
+  "        repeat(8) {\n            if (quotaOwner.privateSliceQuota.completed == 0) inspect.invoke(runtime)\n        }\n        assertEquals(\"Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}\","
+]
+
+def restore_l10c_scheduler_source(path, source):
+    if path != RUNTIME_TEST:
+        return source
+    if git_blob(source.encode("utf-8")) != L10C_SCHEDULER_AFTER:
+        raise AssertionError("L10-C scheduler fixture changed")
+    current, previous = L10C_SCHEDULER_INVERSE
+    if source.count(current) != 1:
+        raise AssertionError("L10-C scheduler inverse anchor changed")
+    source = source.replace(current, previous, 1)
+    if git_blob(source.encode("utf-8")) != L10C_SCHEDULER_BEFORE:
+        raise AssertionError("L10-C scheduler predecessor not reconstructed")
+    return source
+
 def restore_l10c_fixture_source(path, source):
+    source = restore_l10c_scheduler_source(path, source)
     if path != RUNTIME_TEST:
         return source
     if git_blob(source.encode("utf-8")) != L10C_FIXTURE_AFTER:
@@ -323,7 +344,8 @@ class L09BEntryClickTest(unittest.TestCase):
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         fixture = (ROOT / RUNTIME_TEST).read_text(encoding="utf-8")
-        self.assertEqual(L10C_FIXTURE_AFTER, git_blob(fixture.encode("utf-8")))
+        self.assertEqual(L10C_SCHEDULER_AFTER, git_blob(fixture.encode("utf-8")))
+        self.assertEqual(L10C_FIXTURE_AFTER, git_blob(restore_l10c_scheduler_source(RUNTIME_TEST, fixture).encode("utf-8")))
         self.assertEqual(L10C_FIXTURE_BEFORE, git_blob(restore_l10c_fixture_source(RUNTIME_TEST, fixture).encode("utf-8")))
         for path, (before, after, _) in L10C_MIGRATIONS.items():
             live = (ROOT / path).read_text(encoding="utf-8")

@@ -4137,8 +4137,20 @@ class AiReplyObservationRuntimeTest {
         runtime.onUnmatchedNavigationObserved(port.page.activityClass)
         val inspect = runtime.javaClass.getDeclaredMethod("runFullInspection").apply { isAccessible = true }
         repeat(8) {
-            if (quotaOwner.privateSliceQuota.completed == 0) inspect.invoke(runtime)
+            if (logs.none { it.contains("AI 启动导航[INBOX_ALREADY_VISIBLE]") }) inspect.invoke(runtime)
         }
+        assertTrue(logs.any { it.contains("AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]") })
+        assertTrue(logs.any { it.contains("AI 启动导航[INBOX_ALREADY_VISIBLE]") })
+        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertTrue(quotaOwner.privateQuotaReturnReady)
+        // Full page inspection is not the startup owner's scheduled stability sample.
+        // Execute the real remaining two scheduled samples; never fake workAreaConfirmed.
+        runUntilLog(scheduler, logs, "AI 启动导航[STABILITY_SAMPLE]")
+        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
+        runUntilLog(scheduler, logs, "PAIRED_QUOTA[COUNT] task=PRIVATE")
+        assertTrue(logs.indexOfFirst { it.contains("AI 启动导航[CONFIRMED]") } <
+            logs.indexOfFirst { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals("Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}",
             1, quotaOwner.privateSliceQuota.completed)
         assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
