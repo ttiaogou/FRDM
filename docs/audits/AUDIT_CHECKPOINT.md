@@ -198,3 +198,5 @@
 - PP 8f838c9a828ef38353167fb78b2e3da70c650a91 完整 CI 46231850118 success。044609-018 seq251/955/1058 真实详情准入发送及返回无 PRIVATE COUNT；源码原配额准入明确排除 observedBusinessAdmitted。044721-403 seq520/815/817 招呼配额 1/2、2/2 及安全交接正常，seq847 private=null 后 seq902 私聊报告耗尽；前两批修复后真机未验。
 - OWN-12 现有 quota 区分 slice 内稳定参与者与 run 内唯一收据；已 ready 收据禁止覆盖；既有 owner 与 runtime 调用链保留。独立验证的详情续接 AI 确认发送进入相同 pending→checkpoint ready→已确认列表计数；OCR、UNKNOWN、手动打开本身、恢复子事务本身均不计。缺平台身份的既有已准入行沿用稳定会话键，不作跨会话身份猜测。
 - 发送控制未决不允许配额交接；非配额交接先处理已 ready 收据；满额的私聊通过真实招呼接管才退休旧 slice，部分信用在异常接管保留，原双任务检查点及租约安全门禁不变。新增四项 runtime/owner 测试，强化原详情端到端回归；精确逆向复原 L10-B/R07-G，未删旧断言。无新 owner/持久化契约；进程重启或未完成子事务不能从旧账本猜测 quota。完整 CI、APK 及真机结果以实际记录为准。
+
+L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 46233519568 架构与资源门禁、独立 OCR APK 成功，business 1022 项中 1 项失败（r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation，行 4142，配额预期 1 实际 0）。新增模拟返回 snapshot 的短 Activity 与真实行 WindowRef 完整 Activity 不同、snapshot 代次 3 与行代次 1 不同，违反原 Android READY/当前窗口一致性门禁；仅将 fixture Activity/行代次与同一返回窗口对齐并补失败日志，原计数、收据、去重断言保留。精确逆向及 R01 登记，生产代码与其他断言不变；新 CI/真机待验。

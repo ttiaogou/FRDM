@@ -4123,14 +4123,14 @@ class AiReplyObservationRuntimeTest {
         // the observed visit once without inventing an unread row or replaying the send.
         port.provideMessageTabPositionEvidence = true
         port.pageAfterBack = ChatPageSnapshot(
-            packageName = "com.immomo.momo", activityClass = "MaintabActivity",
+            packageName = "com.immomo.momo", activityClass = "com.immomo.momo.maintab.MaintabActivity",
             pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
             editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
             messageRelatedViewIdCount = 0, hasChatTab = true,
             messageListTarget = null, inputFieldTarget = null,
             chatListViewport = ScreenRect(0, 120, 720, 1480),
             chatListCandidates = listOf(sessionCandidate(completeBoundaryEvidence = true,
-                unreadStatus = ChatUnreadStatus.READ)), windowGeneration = 3L
+                unreadStatus = ChatUnreadStatus.READ, windowGeneration = 3L)), windowGeneration = 3L
         )
         runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }
         assertEquals(0, quotaOwner.privateSliceQuota.completed)
@@ -4139,7 +4139,8 @@ class AiReplyObservationRuntimeTest {
         repeat(8) {
             if (quotaOwner.privateSliceQuota.completed == 0) inspect.invoke(runtime)
         }
-        assertEquals(1, quotaOwner.privateSliceQuota.completed)
+        assertEquals("Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}",
+            1, quotaOwner.privateSliceQuota.completed)
         assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals(1, draftCalls)
         assertNull(quotaOwner.pendingPrivateQuotaReceipt)

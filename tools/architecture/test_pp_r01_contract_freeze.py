@@ -458,6 +458,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-C: append quota, safe return, and cycle regression assertions.
                 self.assertEqual("4eeff8c7b75035efd15bc897fdb127708dc91ce0", expected[path])
                 expected[path] = "0f8dfb8b79550e8bb80b241861eb68a4e874c7d9"
+                # L10-C CI: exact window-consistent fixture correction, keep original quota assertions.
+                self.assertEqual("0f8dfb8b79550e8bb80b241861eb68a4e874c7d9", expected[path])
+                expected[path] = "96eb243dbbfd05dfd3120b691790ead66f5d31d4"
                 # L09: retain live safety tests; migrate authorized initial direction assertions.
                 for path, (previous, current) in {
                     "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
@@ -967,6 +970,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         # L10-C: feed exact prior card-route source to all historical inverses.
         self.assertEqual("76576502cd628599ecdb56fdbf2023ff1a6b076e", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "92481fdf8e979af3d4de574c92d373c799103cfa"
+        self.assertEqual("92481fdf8e979af3d4de574c92d373c799103cfa", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "6b2233cd971cd98bb14c0d64fe35dc21844d9420"
         # L10-B: retain historic method counts and explicitly register the new read-only proof.
         path = "tools/architecture/test_pp_r08_chat_page_contract_migration.py"
         self.assertEqual("184b96832093269a64a7cb6ffb753439fab4f9ad", reviewed_migration_evidence[path])

@@ -206,7 +206,39 @@ L10C_MIGRATIONS = {
   ]
 }
 
+# L10-C CI fixture correction: align the same returned window and keep the original assertions.
+L10C_FIXTURE_BEFORE = "0f8dfb8b79550e8bb80b241861eb68a4e874c7d9"
+L10C_FIXTURE_AFTER = "96eb243dbbfd05dfd3120b691790ead66f5d31d4"
+L10C_FIXTURE_INVERSE = [
+  [
+    "        port.pageAfterBack = ChatPageSnapshot(\n            packageName = \"com.immomo.momo\", activityClass = \"com.immomo.momo.maintab.MaintabActivity\",\n            pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,",
+    "        port.pageAfterBack = ChatPageSnapshot(\n            packageName = \"com.immomo.momo\", activityClass = \"MaintabActivity\",\n            pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,"
+  ],
+  [
+    "                unreadStatus = ChatUnreadStatus.READ, windowGeneration = 3L)), windowGeneration = 3L\n        )\n        runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }",
+    "                unreadStatus = ChatUnreadStatus.READ)), windowGeneration = 3L\n        )\n        runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }"
+  ],
+  [
+    "        assertEquals(\"Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}\",\n            1, quotaOwner.privateSliceQuota.completed)\n        assertEquals(1, logs.count { it.contains(\"PAIRED_QUOTA[COUNT] task=PRIVATE\") })",
+    "        assertEquals(1, quotaOwner.privateSliceQuota.completed)\n        assertEquals(1, logs.count { it.contains(\"PAIRED_QUOTA[COUNT] task=PRIVATE\") })"
+  ]
+]
+
+def restore_l10c_fixture_source(path, source):
+    if path != RUNTIME_TEST:
+        return source
+    if git_blob(source.encode("utf-8")) != L10C_FIXTURE_AFTER:
+        raise AssertionError("L10-C corrected fixture changed")
+    for current, previous in L10C_FIXTURE_INVERSE:
+        if source.count(current) != 1:
+            raise AssertionError("L10-C fixture inverse anchor changed")
+        source = source.replace(current, previous, 1)
+    if git_blob(source.encode("utf-8")) != L10C_FIXTURE_BEFORE:
+        raise AssertionError("L10-C original fixture not reconstructed")
+    return source
+
 def restore_l10c_source(path, source):
+    source = restore_l10c_fixture_source(path, source)
     if path not in L10C_MIGRATIONS:
         return source
     before, after, inverse = L10C_MIGRATIONS[path]
@@ -290,9 +322,12 @@ class L09BEntryClickTest(unittest.TestCase):
         self.assertIn("override fun receivedGreetingsRecoveryFingerprint(): String? =\n        receivedGreetingsListWindowIdentity()", adapter)
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
+        fixture = (ROOT / RUNTIME_TEST).read_text(encoding="utf-8")
+        self.assertEqual(L10C_FIXTURE_AFTER, git_blob(fixture.encode("utf-8")))
+        self.assertEqual(L10C_FIXTURE_BEFORE, git_blob(restore_l10c_fixture_source(RUNTIME_TEST, fixture).encode("utf-8")))
         for path, (before, after, _) in L10C_MIGRATIONS.items():
             live = (ROOT / path).read_text(encoding="utf-8")
-            self.assertEqual(after, git_blob(live.encode("utf-8")))
+            self.assertEqual(after, git_blob(restore_l10c_fixture_source(path, live).encode("utf-8")))
             self.assertEqual(before, git_blob(restore_l10c_source(path, live).encode("utf-8")))
             with self.assertRaises(AssertionError):
                 restore_l10c_source(path, live + "\n// unauthorized")
