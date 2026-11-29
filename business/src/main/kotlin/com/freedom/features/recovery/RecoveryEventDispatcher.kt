@@ -35,6 +35,13 @@ class RecoveryEventDispatcher(
             return transaction.dispatch(event)
         }
         val current = activeIdentity
+        // An explicit callback cannot reactivate a retired/suspended dispatcher.
+        // Production callers must first activate the owning transaction.
+        if (current == null && sharedManager != null) {
+            onLog(eventIdentity.logFields("recovery_event", "stale_discarded") +
+                "; reason=NO_ACTIVE_IDENTITY; accepted=false")
+            return transaction.state
+        }
         if (current != null && !isCurrent(current, eventIdentity)) {
             onLog(eventIdentity.logFields("recovery_event", "stale_discarded") +
                 "; activeRunGeneration=${current.runGeneration};" +
@@ -50,7 +57,19 @@ class RecoveryEventDispatcher(
         }
         val after = result?.state ?: transaction.dispatch(envelope)
         val accepted = result?.accepted ?: true
-        if (accepted) activeIdentity = eventIdentity
+        if (accepted) {
+            if (event == RecoveryTransactionEvent.ResumeCompleted &&
+                before == RecoveryTransactionState.RESUMING &&
+                after == RecoveryTransactionState.ACTIVE
+            ) {
+                // The manager has already consumed the completed lane. Retire both
+                // local identities and fingerprint samples together, not on a mere
+                // retry, premature completion, or task suspension.
+                reset()
+            } else {
+                activeIdentity = eventIdentity
+            }
+        }
         onLog(eventIdentity.logFields("recovery_event", event.javaClass.simpleName) +
             "; stateBefore=$before; stateAfter=$after; accepted=$accepted")
         return after

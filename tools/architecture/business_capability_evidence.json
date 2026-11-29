@@ -124,6 +124,7 @@
       "pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture",
       "identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified",
       "verifiedGreetingAvatarProfileStaysInOwnedWorkflowAcrossDialogGeneration",
+      "greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery",
       "unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding",
       "unboundGreetingRegionRefreshCannotAdmitDifferentChat",
       "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
@@ -137,6 +138,10 @@
       "l10cReadyPrivateReceiptCannotBeOverwrittenAndCheckpointFailureKeepsQuota",
       "l10cSendControlRecoveryBlocksPrivateQuotaAndHandoffUntilResolved",
       "deviceAcceptedInterceptionOnlySettlesOneReplyAfterOriginalChatAndInboxReturn"
+    ],
+    "UnifiedRecoveryTransactionManagerTest": [
+      "completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery",
+      "suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks"
     ],
     "DeviceAcceptedInterceptionTraceTest": [
       "rejectedControlAndCancelledReturnKeepOneParentAndProveOnBeforeCompletion"

@@ -196,3 +196,12 @@ BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 �
 | GREET-BIND-001 | 招呼活性/高 | OWN-05/07/10/23；PP `1bcc7795ebb8202799b1ff0e159e363f51c7046b`。真机 231347-653，seq2943、2946、2951–2954、2962、2977–2992：行点击及导航证据已确认，屏幕外节点正确延期绑定；区域刷新清空路径，后续路由比较失去屏幕外证明，等待耗尽后 PAGE_ROUTE_CHANGED。原判定至少自 660efd431521 存在。 | VERIFY_PENDING | 复用原只读导航来源保留逻辑，屏幕外详情不替代来源；首次绑定仅全量新鲜观察准入。保留原身份、窗口、租约、指纹、读写门禁及恢复期限；补真实 runtime/fake port 正负向组合回归，CI 与真机待验。 |
 
 原始 ZIP SHA-256 `7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85`；安装 APK Git SHA 未确认，原 ZIP 不入库。正常证据沿用 DEVICE-ACCEPTED-BEHAVIOR-20261129.md A 与本包第一位招呼完成 seq2853。新增测试：`AiReplyObservationRuntimeTest.unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding`、`unboundGreetingRegionRefreshCannotAdmitDifferentChat`，纳入现行结果证据映射，保留既有首次绑定、绑定后刷新、不同窗口拒绝、回调等待、期限耗尽等全部断言。组件回放非 Android 真机端到端；本地 checkout/Gradle 不可用，未执行修复前失败/修复后通过的实测，不预报 CI 结果。旧私人任务恢复标识与取证预算问题另列第二、三批，不在本批改动。无新职责 owner，不变更职责表。
+
+
+## 跨任务恢复上下文隔离（第二批，2026-11-29）
+
+| ID | 类型 | 证据与影响 | 状态 | 后续动作 |
+| --- | --- | --- | --- | --- |
+| REC-ISOLATION-001 | 恢复身份/高 | OWN-04/05/07/08/09/10；PP `d137be6efa663f3a8a129d865349a608628d55fd`；231347-653 原始 ZIP SHA-256 7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85。seq743–744 私聊恢复已完成；1752–1754 新检查点 UnknownPage/VerificationStarted accepted=true 但 ACTIVE→ACTIVE；1777–1784 同；2291/2307/2953 招呼重试沿用旧私聊身份；2988–2990 新招呼恢复仍 ACTIVE→ACTIVE。Dispatcher 与 reducer 在 ResumeCompleted 后未同步退役本地身份，后续 reducer 拒绝新 checkpoint 而 manager 仍记录 accepted。 | VERIFY_PENDING | 仅真实 RESUMING→ACTIVE 成功后同步 reset 本地 reducer/dispatcher；无 active identity 的显式旧生产回调拒绝；普通业务重试按 task/run/context 匹配派发，旧私聊列表回调按原 run/action generation 隔离。保留挂起 private manager lane、持久游标和原操作权门禁。 |
+
+三项新增回归：UnifiedRecoveryTransactionManagerTest.completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery、suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks；AiReplyObservationRuntimeTest.greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery。现有业务证据映射加入这三项，不删减历史用例。原始 APK SHA 未核验；组件与 fake port 非 Android 真机重放；未运行本地 Gradle，CI 及设备待验。第一批原 CI 46280912903 cancelled，包含第一批的施工基线 Freedom CI 46286011693 五个 job success；GREET-BIND-001 仍待设备验证。未改观测预算、诊断分类和导出；第三批另行处理。无新 owner、无已证明可删旧代码。

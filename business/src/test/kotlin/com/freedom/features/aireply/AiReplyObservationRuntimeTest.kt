@@ -2343,6 +2343,30 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery() {
+        val (runtime, scheduler, _, ownership, manager, repository, original, logs) =
+            crossTaskRecoveryFixture()
+        runtime.scheduleInitialObservation()
+        scheduler.runNextWithDelay(0L)
+        scheduler.runNextWithDelay(350L)
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
+        val lease = ownership.currentLease()
+        val suspended = requireNotNull(manager.snapshot("AI_REPLY_PRIVATE_MESSAGES"))
+        val before = logs.size
+        runtime.javaClass.getDeclaredMethod("scheduleReceivedGreetingsRecoveryRetry", String::class.java)
+            .apply { isAccessible = true }.invoke(runtime, "temporary greeting page evidence")
+        val retryLogs = logs.drop(before)
+        assertTrue(retryLogs.any { it.contains("收到的招呼自动恢复[RETRY]") })
+        assertFalse(retryLogs.any { it.contains("outcome=RetryScheduled") &&
+            it.contains("taskId=AI_REPLY_PRIVATE_MESSAGES") })
+        assertEquals(suspended, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES"))
+        assertNull(manager.snapshot("AI_REPLY_RECEIVED_GREETINGS"))
+        assertEquals(original, repository.load())
+        assertEquals(lease, ownership.currentLease())
+        assertFalse(runtime.isReceivedGreetingsRecoveryPending())
+    }
+
+    @Test
     fun ordinaryArrivalEventDuringPrivateRecoveryUsesExistingVerifiedHandoff() {
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture()

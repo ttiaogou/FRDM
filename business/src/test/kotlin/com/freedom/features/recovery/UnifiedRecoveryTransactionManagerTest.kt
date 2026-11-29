@@ -56,6 +56,89 @@ class UnifiedRecoveryTransactionManagerTest {
         RecoveryEventDispatcher(UnifiedRecoveryTransactionStateMachine(), sharedManager = manager)
 
     @Test
+    fun completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery() {
+        val manager = UnifiedRecoveryTransactionManager({ 7L })
+        val dispatcher = dispatcher(manager)
+        val first = identity("AI_REPLY_PRIVATE_MESSAGES", route = "AI_REPLY_CHAT_DETAIL", checkpoint = "private-first")
+        val second = first.copy(checkpointId = "private-second", observationGeneration = 2L)
+        val greeting = identity("AI_REPLY_RECEIVED_GREETINGS", checkpoint = "greeting", observation = 3L)
+
+        fun recover(id: RecoveryEventIdentity) {
+            dispatcher.activate(id)
+            assertEquals(RecoveryTransactionState.RECOVERING,
+                dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage()))
+            // An early completion must not retire the identity or fabricate success.
+            assertEquals(RecoveryTransactionState.RECOVERING,
+                dispatcher.dispatch(RecoveryTransactionEvent.ResumeCompleted))
+            assertEquals(id, dispatcher.currentIdentity())
+            dispatcher.dispatch(RecoveryTransactionEvent.VerificationStarted(1))
+            dispatcher.dispatch(RecoveryTransactionEvent.VerificationSample(true))
+            dispatcher.dispatch(RecoveryTransactionEvent.VerificationSample(true))
+            assertEquals(RecoveryTransactionState.RESUMING,
+                dispatcher.dispatch(RecoveryTransactionEvent.ResumeRequested))
+            assertEquals(RecoveryTransactionState.ACTIVE,
+                dispatcher.dispatch(RecoveryTransactionEvent.ResumeCompleted))
+            assertNull(dispatcher.currentIdentity())
+            assertNull(manager.snapshot(id.taskId))
+            assertEquals(0, dispatcher.stableVerificationSamples)
+        }
+
+        recover(first)
+        dispatcher.dispatch(RecoveryTransactionEvent.RetryScheduled(500L), first)
+        dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage(), first)
+        assertEquals(RecoveryTransactionState.ACTIVE, dispatcher.state)
+        assertTrue(manager.trackedTaskIds().isEmpty())
+
+        recover(second)
+        dispatcher.dispatch(RecoveryTransactionEvent.RetryScheduled(500L))
+        assertEquals(RecoveryTransactionState.ACTIVE, dispatcher.state)
+        assertTrue(manager.trackedTaskIds().isEmpty())
+
+        dispatcher.activate(greeting)
+        dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage())
+        dispatcher.dispatch(RecoveryTransactionEvent.ResumeCompleted, second)
+        assertEquals(RecoveryTransactionState.RECOVERING, dispatcher.state)
+        assertEquals(greeting, dispatcher.currentIdentity())
+        assertNull(manager.snapshot(first.taskId))
+        assertEquals(greeting.checkpointId, manager.snapshot(greeting.taskId)?.checkpointId)
+    }
+
+    @Test
+    fun suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks() {
+        val manager = UnifiedRecoveryTransactionManager({ 7L })
+        val dispatcher = dispatcher(manager)
+        val privateId = identity("AI_REPLY_PRIVATE_MESSAGES", checkpoint = "retained-private")
+        val greeting = identity("AI_REPLY_RECEIVED_GREETINGS", checkpoint = "greeting")
+        dispatcher.activate(privateId)
+        dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage())
+        val suspended = manager.snapshot(privateId.taskId)
+        assertEquals(RecoveryTransactionState.RECOVERING, suspended?.state)
+        dispatcher.reset() // the existing verified cross-task suspension boundary
+        dispatcher.dispatch(RecoveryTransactionEvent.RetryScheduled(500L), privateId)
+        assertEquals(RecoveryTransactionState.ACTIVE, dispatcher.state)
+        assertEquals(suspended, manager.snapshot(privateId.taskId))
+
+        dispatcher.activate(greeting)
+        dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage())
+        dispatcher.dispatch(RecoveryTransactionEvent.VerificationStarted(1))
+        dispatcher.dispatch(RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(RecoveryTransactionEvent.ResumeRequested)
+        dispatcher.dispatch(RecoveryTransactionEvent.ResumeCompleted)
+        assertNull(dispatcher.currentIdentity())
+        assertNull(manager.snapshot(greeting.taskId))
+        assertEquals(suspended, manager.snapshot(privateId.taskId))
+
+        dispatcher.activate(privateId.copy(observationGeneration = 2L))
+        assertEquals(RecoveryTransactionState.RECOVERING,
+            dispatcher.dispatch(RecoveryTransactionEvent.CheckpointLoaded(
+                RecoveryTransactionEvent.Source.PAGE_OBSERVATION)))
+        dispatcher.dispatch(RecoveryTransactionEvent.ResumeCompleted, privateId)
+        assertEquals(RecoveryTransactionState.RECOVERING, dispatcher.state)
+        assertEquals(privateId.checkpointId, manager.snapshot(privateId.taskId)?.checkpointId)
+    }
+
+    @Test
     fun aiAndBrowseUnknownShareOneManagerButRetainIndependentVerification() {
         val manager = UnifiedRecoveryTransactionManager({ 7L })
         val ai = dispatcher(manager)

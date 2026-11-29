@@ -7902,6 +7902,7 @@ class AiReplyObservationRuntime(
         reason: String,
         onInspectionDue: (() -> Unit)? = null
     ) {
+        if (receivedGreetingsTaskActive) return
         if ((sessionManagerState == SessionManagerState.PAUSED &&
                 !pageRecoveryVerificationGate.messageListRecoveryVerificationPending) ||
             sessionManagerState == SessionManagerState.STOPPED
@@ -7910,13 +7911,20 @@ class AiReplyObservationRuntime(
         messageListCheckpointVerifier.messageRecoveryRetryAttempt += 1
         val attempt = messageListCheckpointVerifier.messageRecoveryRetryAttempt
         val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(attempt)
-        recoveryTransaction.dispatch(RecoveryTransactionEvent.RetryScheduled(delayMs))
+        dispatchOwnedRecoveryRetry(PRIVATE_MESSAGES_TASK_ID, delayMs)
         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
         onLog(
             "AI 会话管理：$reason；第 $attempt 次恢复复核，${delayMs}ms 后再次检查；" +
                 "达到最长间隔后继续低频检查，不因次数终止，不执行空坐标操作"
         )
+        val retryRunGeneration = currentRunGeneration()
+        val retryActionGeneration = sessionActionGeneration
         sessionTransitionTask = scheduler.schedule(delayMs) {
+            // A cancelled callback may still arrive after task handoff. Do not
+            // clear the new task's handle or invoke its predecessor's continuation.
+            if (retryRunGeneration != currentRunGeneration() ||
+                retryActionGeneration != sessionActionGeneration || receivedGreetingsTaskActive
+            ) return@schedule
             sessionTransitionTask = null
             if (!isAiReplyActive() || !sessionRunStarted) {
                 onLog(
@@ -9209,6 +9217,23 @@ class AiReplyObservationRuntime(
     }
 
     /**
+     * A business observation retry is not a new UNKNOWN transaction. Only the
+     * existing, matching task/checkpoint/run may receive its recovery event.
+     * Isolated reducer fixtures without a process manager retain legacy dispatch.
+     */
+    private fun dispatchOwnedRecoveryRetry(taskId: String, delayMs: Long) {
+        val identity = recoveryTransaction.currentIdentity()
+        if (identity == null && recoveryTransactionManager == null) {
+            recoveryTransaction.dispatch(RecoveryTransactionEvent.RetryScheduled(delayMs))
+            return
+        }
+        if (identity == null || identity.taskId != taskId ||
+            identity.runGeneration != currentRunGeneration() || !recoveryContext.matches(identity)
+        ) return
+        recoveryTransaction.dispatch(RecoveryTransactionEvent.RetryScheduled(delayMs), identity)
+    }
+
+    /**
      * A transient received-greetings observation failure schedules another fresh full snapshot.
      * The delay grows to a low-frequency ceiling and remains there while the task is active; the
      * recovery transaction has no retry-count termination.
@@ -9218,7 +9243,7 @@ class AiReplyObservationRuntime(
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt += 1
         val retryCount = receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt
         val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(retryCount)
-        recoveryTransaction.dispatch(RecoveryTransactionEvent.RetryScheduled(delayMs))
+        dispatchOwnedRecoveryRetry(RECEIVED_GREETINGS_TASK_ID, delayMs)
         onLog(
             "收到的招呼自动恢复[RETRY]：$reason；第${retryCount}次新鲜快照复核；" +
                 "delay=${delayMs}ms；任务和当前用户进度保持不变；" +

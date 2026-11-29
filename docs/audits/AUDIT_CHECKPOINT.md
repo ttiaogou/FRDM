@@ -390,3 +390,13 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 生产变更仅 AiReplyObservationRuntime；原业务状态 owner、页面指纹、手势、发送、配额、持久化与恢复期限不变。新增正负向组合测试并关联现行结果证据；更新台账和本检查点，无新增或删除文件。
 - 验证：静态差异复核；无本地 Gradle/完整 checkout，CI 待实际结果，设备复测 NOT_RUN。未满足必需回归及设备验证前不宣称 APK 正式验收。
 - 遗留：跨任务恢复标识隔离与异常证据预算/闭环（后续两批）；无已证明可直接删除的旧代码。详见 AUDIT_REGISTER.md GREET-BIND-001。
+
+
+## 第二批：跨任务恢复上下文隔离（2026-11-29）
+
+- reviewedHead：d137be6efa663f3a8a129d865349a608628d55fd
+- reviewedTree：7808c2be89052eff176cd7ac6beab8585f148f3d
+- 第一批原 CI 46280912903 cancelled；最新基线 Freedom CI 46286011693 五个 job success，仍需第一批设备复测。
+- REC-ISOLATION-001：已验证成功恢复关闭后退役分发器/状态机身份；无激活的旧显式事件拒绝，按当前 task/run/checkpoint 关联重试，旧私聊延迟回调隔离。保留尚未完成的跨任务挂起检查点及 manager lane；不改手势、页面指纹、配额、持久化或恢复参数。
+- 新增三项实际组件/runtime 回归并纳入现有业务结果门禁；生产变更 RecoveryEventDispatcher、AiReplyObservationRuntime。静态差异复核，完整 CI 待验；本地 Gradle 未执行、设备 NOT_RUN。
+- 第三批异常证据预算及恢复关联另处理；不关闭真实设备验收缺口。详见 AUDIT_REGISTER.md REC-ISOLATION-001。
