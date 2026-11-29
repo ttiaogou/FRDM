@@ -329,6 +329,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-A: exact reviewed private traversal source change; keep every prior pin.
                 self.assertEqual("63f99bc27dd754e52d22d85ef064d812534671a0", expected[path])
                 expected[path] = "c44de266dd0328da71d9387557a305ff1bf5b110"
+                # L10-B: exact R00 append-only pin, preserve previous source freeze.
+                self.assertEqual("c44de266dd0328da71d9387557a305ff1bf5b110", expected[path])
+                expected[path] = "0e17e6d5b8e18d49535b4d9ca48334acd5ca94d1"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -446,6 +449,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 expected[path] = "26999857b0c9354839d198f07568399dcfbfbdd4"
                 self.assertEqual("26999857b0c9354839d198f07568399dcfbfbdd4", expected[path])
                 expected[path] = "72ebbb13b8d73846466dad0dc545b872944a740e"
+                # L10-B: append card-route fixtures, preserve all existing runtime assertions.
+                self.assertEqual("72ebbb13b8d73846466dad0dc545b872944a740e", expected[path])
+                expected[path] = "4eeff8c7b75035efd15bc897fdb127708dc91ce0"
                 # L09: retain live safety tests; migrate authorized initial direction assertions.
                 for path, (previous, current) in {
                     "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
@@ -946,6 +952,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_l09b_entry_navigation.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "fa203f66637628bd38480602a17e926d8c6b25e8"
+        # L10-B: feed exact predecessor evidence to every L09-B historical gate.
+        self.assertEqual("fa203f66637628bd38480602a17e926d8c6b25e8", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "76576502cd628599ecdb56fdbf2023ff1a6b076e"
         # Protect the new OCR binding lifecycle regression against future removal.
         path = "app/src/test/java/com/freedom/ocr/OcrBindingRegistrationTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)

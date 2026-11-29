@@ -4216,7 +4216,37 @@ internal class MomoSocialAdapter(
         return isSayHiProfileSurfacePresent()
     }
 
+    override fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? {
+        if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.NON_CHAT ||
+            snapshot.activityClass != MomoSayHiPageContract.CARD_ACTIVITY || snapshot.windowGeneration <= 0L ||
+            completionBackStage != CompletionBackStage.NONE || sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE ||
+            sayHiSelectedGreeting != null ||
+            (!sayHiNavigationFlowController.isWaitingForCard() &&
+                !sayHiNavigationFlowController.isWaitingForReceivedList())
+        ) return null
+        // Reuse the exact existing header-target policy. No Activity-only, host-list or
+        // stale navigation ticket can establish this card-specific recovery evidence.
+        val card = inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready ?: return null
+        if (card.tree.window.generation != snapshot.windowGeneration ||
+            !accessibilityGateway.isWindowCurrent(card.tree.window)
+        ) return null
+        return MomoWindowPageFingerprint.windowIdentity(card.tree.window, targetPackage, "RECEIVED_GREETINGS_CARD")
+    }
+
     override fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean {
+        // The dispatched entry may expose the list host before the card Activity. Hold
+        // only this exact transaction and its original deadline; never extend it or
+        // authorize writes from an Activity hint.
+        if (snapshot.packageName == targetPackage &&
+            snapshot.pageKind in setOf(ChatPageKind.NON_CHAT, ChatPageKind.UNKNOWN) &&
+            snapshot.activityClass in setOf(MomoSayHiPageContract.LIST_ACTIVITY, MomoSayHiPageContract.CARD_ACTIVITY) &&
+            completionBackStage == CompletionBackStage.NONE && sayHiReadOnlyStage == SayHiReadOnlyStage.IDLE &&
+            sayHiSelectedGreeting == null && sayHiNavigationFlowController.isWaitingForCard() &&
+            sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs > 0L
+        ) {
+            val elapsedMs = System.currentTimeMillis() - sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs
+            if (elapsedMs >= 0L && elapsedMs < RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS) return true
+        }
         if (snapshot.packageName != targetPackage ||
             sayHiSelectedGreeting == null || sayHiReadOnlyStageStartedAtMs <= 0L
         ) return false

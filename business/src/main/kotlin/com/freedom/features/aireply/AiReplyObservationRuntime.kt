@@ -1872,13 +1872,37 @@ class AiReplyObservationRuntime(
         // the active task lease, NAVIGATING stage, exact target package and a fresh,
         // adapter-verified profile structure must all agree. This neither grants a new
         // UI lease nor bypasses the adapter's independent profile/BACK safety checks.
-        // Preserve the existing greetings entry-profile-card transition from the ordinary
-        // CHAT_LIST. It is distinct from the avatar identity profile reached *after* the
-        // dedicated greetings list (which is exposed as NON_CHAT).
-        val receivedGreetingsEntryCardTransition = activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
-            receivedGreetingsTaskActive &&
-            previous?.pageKind == ChatPageKind.CHAT_LIST &&
-            inspection.pageKind == ChatPageKind.NON_CHAT
+        // The list host may be published before the actual entry card. The adapter's
+        // existing exact header-target proof belongs to the same navigation transaction,
+        // not to an avatar profile or the final greetings list. It cannot admit another task.
+        fun currentEntryCardEvidence(): String? {
+            if (!sessionRunStarted || userInteractionActive || awaitingNormalInboxAfterGreetingsReturn ||
+                isSendConfirmationPending() || isConversationDraftPending() || isSendControlRecoveryPending() ||
+                observation.status != ObservationStatus.CONFIRMED_PAGE ||
+                inspection.packageName != targetPackage() || inspection.pageKind != ChatPageKind.NON_CHAT ||
+                publishedRunGeneration != currentRunGeneration()
+            ) return null
+            val ownedNavigation = !recoveryContext.pending && receivedGreetingsTaskActive &&
+                activeTaskId == RECEIVED_GREETINGS_TASK_ID && ownsTask(RECEIVED_GREETINGS_TASK_ID)
+            val sameTaskRecovery = recoveryContext.pending &&
+                recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
+                recoveryContext.routeId == receivedGreetingsRecoveryRoute.routeId &&
+                recoveryContext.runGeneration == currentRunGeneration()
+            if (!ownedNavigation && !sameTaskRecovery) return null
+            return runCatching {
+                chatPagePort.receivedGreetingsEntryCardNavigationEvidence(inspection)
+            }.getOrNull()?.takeIf(String::isNotBlank)
+        }
+        val entryCardEvidence = if (matchedRouteId == null) currentEntryCardEvidence() else null
+        val verifiedEntryCardTransition = entryCardEvidence != null && !recoveryContext.pending
+        val receivedGreetingsEntryCardTransition = verifiedEntryCardTransition ||
+            (activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
+                receivedGreetingsTaskActive &&
+                previous?.pageKind == ChatPageKind.CHAT_LIST &&
+                inspection.pageKind == ChatPageKind.NON_CHAT)
+        if (verifiedEntryCardTransition && previous != null && pageIdentityChanged(previous, inspection)) {
+            onLog("收到招呼业务导航[ENTRY_CARD_VERIFIED]：原入口事务与卡片列表控件已复核；保留原导航，不创建列表恢复")
+        }
         val receivedGreetingsIdentityProfileTransition = activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
             receivedGreetingsTaskActive &&
             ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
@@ -2071,7 +2095,10 @@ class AiReplyObservationRuntime(
         ) return
 
         if (recoveryContext.pending) {
-            val targetRoute = matchedRouteId
+            // Only an existing greetings checkpoint may recover to its independently
+            // verified entry card. Keep the list route fingerprint itself unchanged.
+            val recoveringEntryCard = matchedRouteId == null && entryCardEvidence != null
+            val targetRoute = matchedRouteId ?: receivedGreetingsRecoveryRoute.routeId.takeIf { recoveringEntryCard }
             if (targetRoute == null) recoveryContext.invalidateFingerprint()
             val privateDetailRecovery =
                 recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
@@ -2160,8 +2187,8 @@ class AiReplyObservationRuntime(
             }
             // Compare the business decision independently of the page fingerprint.
             // A changed scope must not borrow a prior positive sample.
-            val verificationKey = listOf(targetRoute, recoveryStructuralKey(inspection),
-                privateListFaultEvidence.name).joinToString("|")
+            val verificationKey = if (recoveringEntryCard) requireNotNull(entryCardEvidence) else
+                listOf(targetRoute, recoveryStructuralKey(inspection), privateListFaultEvidence.name).joinToString("|")
             val sharedProof: RecoveryCheckpointVerificationResult.ResumeReady? =
                 if (sharedMessageListRecovery) {
                     val checkpoint = requireNotNull(loadedMessageCheckpoint)
@@ -2194,7 +2221,8 @@ class AiReplyObservationRuntime(
                     val checkpoint = requireNotNull(loadedGreetingsCheckpoint)
                     // matchedRouteId was produced from the original adapter fingerprint for
                     // this exact inspection. Do not invent a page fingerprint from rows/labels.
-                    val freshFingerprint = pageFingerprint.adapterFingerprint.orEmpty()
+                    val freshFingerprint = if (recoveringEntryCard) requireNotNull(entryCardEvidence)
+                        else pageFingerprint.adapterFingerprint.orEmpty()
                     val result = runCatching {
                         receivedGreetingsCheckpointVerifier.observe(
                             checkpoint = checkpoint,
@@ -2212,7 +2240,11 @@ class AiReplyObservationRuntime(
                     }.getOrNull()
                     if (result !is RecoveryCheckpointVerificationResult.ResumeReady) {
                         sessionManagerState = SessionManagerState.PAUSED
-                        onLog("收到招呼通用检查点[VERIFYING]：等待连续两次新鲜招呼列表指纹；禁止自动导航和遍历")
+                        if (recoveringEntryCard) {
+                            onLog("收到招呼通用检查点[ENTRY_CARD_VERIFYING]：等待连续两次新鲜卡片证据；禁止自动导航和遍历")
+                        } else {
+                            onLog("收到招呼通用检查点[VERIFYING]：等待连续两次新鲜招呼列表指纹；禁止自动导航和遍历")
+                        }
                         if (!receivedGreetingsCheckpointVerifier.hasActiveVerification()) {
                             scheduleFullInspectionAfter(350L)
                         }
@@ -2245,7 +2277,7 @@ class AiReplyObservationRuntime(
                     null
                 }
             val targetTaskId = taskIdForRecoveryRoute(targetRoute)
-            if (sharedGreetingsRecovery && sharedProof != null) {
+            if (sharedGreetingsRecovery && sharedProof != null && !recoveringEntryCard) {
                 // Fresh list-container confirmation still belongs to the Momo adapter.
                 // This is read-only and must finish before transferring the UI lease.
                 val synchronized = receivedGreetingsTaskFlow.synchronizeRecoveryConfirmation()
@@ -2282,6 +2314,17 @@ class AiReplyObservationRuntime(
             }
             // Close the gap between lease claim and checkpoint acknowledgement.
             if (!ensureAndroidRecoveryReady(inspection, "BEFORE_RESUME_ACK")) {
+                pageObservationCoordinator.lastPageInspection = inspection
+                return
+            }
+            if (recoveringEntryCard && currentEntryCardEvidence() != entryCardEvidence) {
+                // Lease claim is not page proof. Reject a changed card or new send hold,
+                // keep the original checkpoint and require fresh independent samples.
+                recoveryContext.invalidateFingerprint()
+                if (sharedGreetingsRecovery) receivedGreetingsCheckpointVerifier.deferResume()
+                sessionManagerState = SessionManagerState.PAUSED
+                onLog("收到招呼通用检查点[ENTRY_CARD_RECHECK_WAIT]：卡片证据已变化；保留检查点，不提交操作")
+                scheduleFullInspectionAfter(350L)
                 pageObservationCoordinator.lastPageInspection = inspection
                 return
             }
@@ -2466,6 +2509,17 @@ class AiReplyObservationRuntime(
             } else {
                 pageRecoveryVerificationGate.clearGreetingResumeProof()
                 pageRecoveryVerificationGate.reset(RECEIVED_GREETINGS_RECOVERY_ROUTE_ID)
+                if (recoveringEntryCard) {
+                    // Resume only the original adapter navigation phase, never the final
+                    // list admission/reset path. The next fresh observation still has to
+                    // pass the existing card target stability and platform write gates.
+                    receivedGreetingsTaskFlow.markStarted()
+                    sessionManagerState = SessionManagerState.PAUSED
+                    pageObservationCoordinator.lastPageInspection = inspection
+                    onLog("收到招呼通用检查点[ENTRY_CARD_RESUMED]：双快照及操作权已复核；续接原卡片导航，不启动列表遍历")
+                    scheduleFullInspectionAfter(RECEIVED_GREETINGS_RECHECK_DELAY_MS)
+                    return
+                }
                 if (!sharedGreetingsRecovery && !receivedGreetingsTaskFlow.synchronizeRecoveryConfirmation()) {
                     sessionManagerState = SessionManagerState.PAUSED
                     onLog("统一页面恢复[ADAPTER_CONFIRMATION_WAIT]：收到招呼路由已通过双快照，但适配器列表确认状态尚未同步；保持暂停并等待新鲜只读复核")
@@ -2586,6 +2640,7 @@ class AiReplyObservationRuntime(
         }
 
         if (sessionRunStarted && receivedGreetingsTaskActive && !verifiedGreetingsInboxReturn) {
+            if (verifiedEntryCardTransition && !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")) return
             if (handleGreetingQuotaBoundary(observation, inspection)) return
             val decision = receivedGreetingsTaskFlow.evaluatePageSnapshot(inspection.pageKind)
             if (handleGreetingQuotaBoundary(observation, inspection)) return

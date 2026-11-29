@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 17a443a049af28f3f0ac1056b1cf966d72fc99c8 |
-| reviewedTree | 40502e3363256f38730fdba05f55c052ac1f604b |
-| 已验收工程基线 | PP 17a443a049af28f3f0ac1056b1cf966d72fc99c8；[完整 CI 46186752602](https://github.com/ttiaogou/FRDM/actions/runs/46186752602) completed/success |
-| 当前任务 | L10-A 私人消息已读边界与遍历耗尽（第一批） |
-| 当前状态 | VERIFY_PENDING；修复提交待完整 CI 和真机验收 |
-| 验证策略 | 保留 R00/R01 原清单、全部历史逆向及断言；新增私聊多视口边界、隐藏未读、旧空检查点、单视口及矛盾证据专项回归 |
-| 设备验收 | 044721-403 真机一个视口提前耗尽；修复后真机未验证；历史拦截、图片和诊断事项保留 |
+| reviewedHead | 8684459c186310d154ee89900b3c0312f89e3238 |
+| reviewedTree | 25b86e50747f704a59df93a1e434a7daa485533b |
+| 已验收工程基线 | PP 8684459c186310d154ee89900b3c0312f89e3238；[完整 CI 46191671752](https://github.com/ttiaogou/FRDM/actions/runs/46191671752) completed/success |
+| 当前任务 | L10-B 恢复收到招呼卡片的原有处理能力（第二批） |
+| 当前状态 | VERIFY_PENDING；第一批完整 CI 已通过；第二批完整 CI、真机待验 |
+| 验证策略 | 原卡片策略、导航阶段、UI 写入门禁与历史冻结保留；增加宿主后卡片、限定等待、同窗双样本、最终复核失败的 runtime 组合回归 |
+| 设备验收 | 044609-018/044721-403 卡片 ROUTE_WAIT 两次复现；修复后真机未验；第一批多视口及历史拦截、图片、诊断待验事项保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 38 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 18 |
+| 台账 | 39 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 19 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | PrivateMessagesTraversalTaskExecutor、独立业务回归、R00/R01 精确 pin、R08-C 精确逆向及治理记录；页面指纹、手势、平台未读分类、检查点格式、配额及招呼业务不改 |
-| 下一阶段 | 核验本提交完整 CI 和实际 APK；第一批真机多视口及交接验证；招呼卡片和配额问题另批处理 |
+| 改动范围 | ChatPagePort、MomoSocialAdapter、AiReplyObservationRuntime、原 runtime 回归新增断言、R00/R01 精确 pin、L09-B 精确历史逆向及治理记录；私聊遍历、配额、卡片策略、手势、指纹算法、写入门禁不改 |
+| 下一阶段 | 核验本提交完整 CI 和实际 APK；真机验证两次卡片过渡/恢复及第一批多视口；配额另批处理 |
 
 ## R11-B 证据
 
@@ -184,3 +184,9 @@
 - 17a443a049af28f3f0ac1056b1cf966d72fc99c8 完整 CI 46186752602 success。044721-403 seq879/886/888/892/902；当前视口 4 个 READ 私聊及末尾裁剪系统行，未记录向下搜索，后续直接顶部复核及 TRAVERSAL_EXHAUSTED。导出无集合总行数/方向字段，不能独立确认遗漏未读。
 - 复用 OWN-09 现有 owner、collection evidence、定位和双快照；仅已知非完整顶部不得建立空扫描原点。无未读前缀时保留下方搜索义务；已确认物理边界后仍可从下至上返回，正常中间已读边界/已有未读处理路径保持；旧空检查点在已知部分顶部补证，保留业务账本。无新持久化字段。
 - 新增六个业务组件测试，R08-C 旧逆向先精确复原原 owner，R00/R01 原清单、既有检测及 CI 配置保持。当前无本地 checkout 或本地 Gradle 验证，CI/APK/真机以实际结果为准。卡片及配额另批处理。
+
+## L10-B 招呼入口卡片证据
+
+- 第一批 PP 8684459c186310d154ee89900b3c0312f89e3238 完整 CI 46191671752 success，APK 均已上传，真机仍待验。044609-018 seq1121/1138/1146/1163/1164/1166：列表宿主→卡片后统一恢复只接受最终列表，形成只读等待；044721-403 seq970/971 同类。卡片现有目标策略及稳定性判定仍是唯一点击能力。
+- 新增仅限原入口导航阶段的只读证据投影，复用已有精确 close_container/“列表”政策、当前窗口和原卡片 windowIdentity。入口过渡只读等待沿用原期限，不将宿主认作最终列表，不将卡片证据用于私聊到招呼跨任务接管。原列表 recovery fingerprint 和匹配算法保持。
+- 同任务已有招呼恢复复用原 verifier 和两次新样本、Android READY、租约与恢复确认；确认前复查卡片证据，再续接原导航阶段，下一份新快照才允许原 adapter 安全点击。旧发送/草稿、外部窗口、无阶段证据均不准入；进程重建阶段丢失场景不扩展。新增四项 runtime 组合测试和精确历史逆向，未删除旧断言。完整 CI/APK 及真机结果以实际运行记录为准。

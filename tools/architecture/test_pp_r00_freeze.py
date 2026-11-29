@@ -705,6 +705,15 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("a1fd5cff7c8ea79204658ea942b2e8e2a5048cb4", reviewed_s1[path])
         reviewed_s1[path] = "a28a33cd55188a5bcd9eec719ca173c5ce57d9d2"
+        # L10-B: exact card navigation continuation, no S0 or earlier pin removed.
+        for path, (previous, current) in {
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": ("570c7cbf49c880c5c603dc90d2bfa96ec08965af", "4f03dfde2e09af2fb149cbaf988581605d519615"),
+            "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPagePort.kt": ("a563ca21d434f897c7cdd9ac5ec5270f7338919e", "a3b2f92fa9037648e625c5d1e001a126603a4419"),
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("5082f3e5dbecb49cf46abd01759869c11c7c0ae0", "09641c9b112fad4174f25db8a46bb0e703032cc0"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

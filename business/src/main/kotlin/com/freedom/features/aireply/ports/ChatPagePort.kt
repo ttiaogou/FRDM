@@ -109,6 +109,10 @@ interface ChatPagePort {
     /** Read-only evidence of an admitted entry navigation, not a page or write permit. */
     fun isReceivedGreetingsEntryNavigationPending(): Boolean = false
 
+    /** Fresh read-only proof of the existing entry-card navigation transaction, not a list
+     * fingerprint or permission to act. Null for unrelated cards, invalid targets or windows. */
+    fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = null
+
     /** Performs one bounded, page-verified received-greetings entry/inspection step. */
     fun performReceivedGreetingsIdleStep(): Boolean = false
 

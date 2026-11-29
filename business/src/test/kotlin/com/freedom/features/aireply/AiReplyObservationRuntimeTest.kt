@@ -699,6 +699,7 @@ class AiReplyObservationRuntimeTest {
     )
 
     private fun preScrollPageRecoveryFixture(
+        greetingCheckpointRepository: MomoSayHiTraversalCheckpointRepository? = null,
         checkpointSaveAllowed: () -> Boolean = { true },
         foregroundQuietRemainingMs: () -> Long = { 0L }
     ): PreScrollPageRecoveryFixture {
@@ -760,6 +761,7 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = ownership,
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = repository,
+            receivedGreetingsCheckpointRepository = greetingCheckpointRepository,
             foregroundQuietRemainingMs = foregroundQuietRemainingMs
         )
         runtime.scheduleInitialObservation()
@@ -8779,6 +8781,173 @@ class AiReplyObservationRuntimeTest {
         assertTrue(scheduler.hasPendingDelay(750L))
     }
 
+    /** Replay the runtime route decision, not the Android node/gesture implementation.
+     * The fake port exposes the same fresh, phase-scoped adapter proof as production. */
+    private fun observeEntryCardRoute(
+        fixture: PreScrollPageRecoveryFixture,
+        snapshot: ChatPageSnapshot,
+        generation: Long
+    ) {
+        fixture.port.page = snapshot
+        val observation = AiReplyPageObservationSemantics().classify(
+            snapshot, null, "com.immomo.momo"
+        ).copy(observationGeneration = generation)
+        fixture.runtime.javaClass.getDeclaredMethod(
+            "handleInspectionSnapshot", ObservationResult::class.java
+        ).apply { isAccessible = true }.invoke(fixture.runtime, observation)
+    }
+
+    private fun entryCardHost(fixture: PreScrollPageRecoveryFixture): ChatPageSnapshot =
+        fixture.listPage.copy(
+            activityClass = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity",
+            pageKind = ChatPageKind.NON_CHAT, hasChatTab = false,
+            chatListViewport = null, chatListCandidates = emptyList(), windowGeneration = 11L
+        )
+
+    private fun entryCardPage(fixture: PreScrollPageRecoveryFixture): ChatPageSnapshot =
+        entryCardHost(fixture).copy(
+            activityClass = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiCardActivity",
+            windowGeneration = 12L
+        )
+
+    private fun startEntryCardRoute(fixture: PreScrollPageRecoveryFixture) {
+        cancelFixtureStartupObservation(fixture)
+        fixture.port.receivedGreetingsWorkflowEnabled = true
+        fixture.port.entryNavigationPending = true
+        fixture.port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
+        invokeSafeSessionBoundaryHandoff(fixture)
+        observeEntryCardRoute(fixture, fixture.listPage, 10L)
+        observeEntryCardRoute(fixture, entryCardHost(fixture), 11L)
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+    }
+
+    @Test
+    fun l10bHostThenVerifiedEntryCardKeepsOriginalNavigationAndEntersListOnce() {
+        val fixture = preScrollPageRecoveryFixture()
+        startEntryCardRoute(fixture)
+        val port = fixture.port
+        val lease = fixture.ownership.currentLease()
+        val steps = port.receivedGreetingsIdleSteps
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        port.entryCardNavigationEvidence = "card-window-12"
+        fixture.runtime.onUnmatchedNavigationObserved(entryCardPage(fixture).activityClass)
+        observeEntryCardRoute(fixture, entryCardPage(fixture), 12L)
+        assertTrue(fixture.logs.any { it.contains("ENTRY_CARD_VERIFIED") })
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertEquals(steps + 1, port.receivedGreetingsIdleSteps)
+        assertEquals(lease, fixture.ownership.currentLease())
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+
+        port.entryCardNavigationEvidence = null
+        port.entryNavigationPending = false
+        port.receivedGreetingsCheckpointFingerprint = "actual-list-window-13"
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
+        observeEntryCardRoute(fixture, entryCardHost(fixture).copy(windowGeneration = 13L), 13L)
+        assertEquals(steps + 2, port.receivedGreetingsIdleSteps)
+        assertEquals(1, port.receivedGreetingsNavigationTaskStarts)
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+    }
+
+    @Test
+    fun l10bPendingCardEvidenceWaitsReadOnlyThenContinuesOriginalCardStep() {
+        val fixture = preScrollPageRecoveryFixture()
+        startEntryCardRoute(fixture)
+        val port = fixture.port
+        val steps = port.receivedGreetingsIdleSteps
+        port.receivedGreetingsNavigationEvidencePending = true
+        fixture.runtime.onUnmatchedNavigationObserved(entryCardPage(fixture).activityClass)
+        observeEntryCardRoute(fixture, entryCardPage(fixture), 12L)
+        assertTrue(fixture.logs.any { it.contains("TRANSITION_EVIDENCE_WAIT") })
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+
+        port.receivedGreetingsNavigationEvidencePending = false
+        port.entryCardNavigationEvidence = "card-window-12"
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        observeEntryCardRoute(fixture, entryCardPage(fixture), 13L)
+        assertEquals(steps + 1, port.receivedGreetingsIdleSteps)
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+    }
+
+    private fun entryCardCheckpointRepository(): MomoSayHiTraversalCheckpointRepository {
+        val saved = MomoSayHiTraversalCheckpointRecord(
+            processedRowKeys = setOf("retained-row"),
+            processedContactIdHashes = setOf("retained-contact"),
+            deferredRows = emptyMap(),
+            deferredReturnToTopActive = false,
+            deferredReplayStarted = false
+        )
+        return object : MomoSayHiTraversalCheckpointRepository {
+            override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord = saved
+            override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) = Unit
+            override fun clear() = error("card recovery must not clear existing list checkpoint")
+        }
+    }
+
+    @Test
+    fun l10bPendingRecoveryRequiresTwoSameCardSamplesThenResumesCardNotList() {
+        val fixture = preScrollPageRecoveryFixture(greetingCheckpointRepository = entryCardCheckpointRepository())
+        startEntryCardRoute(fixture)
+        val port = fixture.port
+        val steps = port.receivedGreetingsIdleSteps
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        val card = entryCardPage(fixture)
+        fixture.runtime.onUnmatchedNavigationObserved(card.activityClass)
+        observeEntryCardRoute(fixture, card, 12L)
+        assertTrue(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertTrue(fixture.logs.any { it.contains("ROUTE_WAIT") })
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+
+        port.entryCardNavigationEvidence = "card-window-12"
+        observeEntryCardRoute(fixture, card, 13L)
+        assertTrue(fixture.logs.any { it.contains("ENTRY_CARD_VERIFYING") })
+        assertTrue(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+
+        val newCard = card.copy(windowGeneration = 14L)
+        port.entryCardNavigationEvidence = "card-window-14"
+        observeEntryCardRoute(fixture, newCard, 14L)
+        assertTrue(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+        observeEntryCardRoute(fixture, newCard, 15L)
+        assertFalse(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertTrue(fixture.logs.any { it.contains("ENTRY_CARD_RESUMED") })
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+
+        observeEntryCardRoute(fixture, newCard, 16L)
+        assertEquals(steps + 1, port.receivedGreetingsIdleSteps)
+        assertEquals(1, port.receivedGreetingsNavigationTaskStarts)
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+    }
+
+    @Test
+    fun l10bChangedCardAtResumeAckCannotAdvanceOrClearRecovery() {
+        val fixture = preScrollPageRecoveryFixture(greetingCheckpointRepository = entryCardCheckpointRepository())
+        startEntryCardRoute(fixture)
+        val port = fixture.port
+        val card = entryCardPage(fixture)
+        val steps = port.receivedGreetingsIdleSteps
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        observeEntryCardRoute(fixture, card, 12L)
+        assertTrue(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        port.entryCardNavigationEvidence = "card-window-12"
+        observeEntryCardRoute(fixture, card, 13L)
+        var reads = 0
+        port.entryCardNavigationEvidenceProvider = {
+            if (++reads == 1) "card-window-12" else null
+        }
+        observeEntryCardRoute(fixture, card, 14L)
+        assertTrue(fixture.runtime.isReceivedGreetingsRecoveryPending())
+        assertTrue(fixture.logs.any { it.contains("ENTRY_CARD_RECHECK_WAIT") })
+        assertEquals(steps, port.receivedGreetingsIdleSteps)
+        assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+    }
+
     @Test
     fun receivedGreetingsProfileCardRetriesVerifiedListControlNavigation() {
         val scheduler = FakeScheduler()
@@ -11178,6 +11347,14 @@ class AiReplyObservationRuntimeTest {
             return receivedGreetingsPageObservationResult
         }
         var entryNavigationPending = false
+        var entryCardNavigationEvidence: String? = null
+        var entryCardNavigationEvidenceProvider: (() -> String?)? = null
+        override fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? =
+            if (snapshot.activityClass.endsWith(".NewSayHiCardActivity") && snapshot.pageKind == ChatPageKind.NON_CHAT &&
+                snapshot.packageName == "com.immomo.momo") {
+                val provider = entryCardNavigationEvidenceProvider
+                if (provider == null) entryCardNavigationEvidence else provider()
+            } else null
         override fun isReceivedGreetingsEntryNavigationPending(): Boolean = entryNavigationPending
         override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus =
             receivedGreetingsTraversalStatusValue
