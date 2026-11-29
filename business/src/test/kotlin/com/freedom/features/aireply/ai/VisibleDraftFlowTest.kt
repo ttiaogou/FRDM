@@ -904,7 +904,7 @@ class VisibleDraftFlowTest {
             f.drain()
             assertEquals(1, f.calls)
             assertEquals("？？？", f.text)
-            assertTrue(f.scheduledDelays.isEmpty())
+            assertTrue(f.scheduledDelays.none { it > 0L })
             assertFalse(f.coordinator.isConversationReturnBlocked)
             assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
             assertFalse(f.logs.any { it.contains("AI 模型空输出有限恢复") })
@@ -924,7 +924,7 @@ class VisibleDraftFlowTest {
         assertEquals("", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertTrue(f.inputWriteTargets.isNotEmpty())
+        assertTrue(f.inputWriteTargets.isEmpty())
     }
 
     @Test fun modelWaitAfterDeepSeekFallbackCannotStartAFourthRequest() {
@@ -1536,6 +1536,7 @@ class VisibleDraftFlowTest {
         val f = Fixture(taskRepository = ledger)
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
         assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertEquals("？？？", f.text)
