@@ -903,12 +903,12 @@ class ArchitectureBoundaryTest {
             Triple(freedomJob, "Upload Freedom debug APK", "Freedom-debug-apk"),
             Triple(ocrJob, "Upload OCR plugin debug APK", "Freedom-OCR-plugin-debug-apk")
         )) {
-            val keyStep = body.indexOf("- name: Restore fixed development signing key")
-            val signatureGate = body.indexOf("- name: Verify APK signature against fixed development certificate")
+            val keyStep = body.indexOf("- name: Restore optional development signing key")
+            val signatureGate = body.indexOf("- name: Verify APK signature (fixed certificate when configured)")
             val uploadIndex = body.indexOf("- name: $upload")
-            assertTrue("Both jobs must use the same configured development key",
+            assertTrue("Both jobs must support the same optional development key",
                 keyStep >= 0 && body.contains("secrets.FREEDOM_DEV_KEYSTORE_BASE64"))
-            assertTrue("Each APK must be verified against the fixed certificate before upload",
+            assertTrue("Each APK must verify its signature before upload; fixed certificate is optional",
                 signatureGate > keyStep && uploadIndex > signatureGate &&
                     body.contains("tools/ci/development-signing.sh verify"))
             assertTrue("$artifact must be uploaded by its own runner", body.contains(artifact))

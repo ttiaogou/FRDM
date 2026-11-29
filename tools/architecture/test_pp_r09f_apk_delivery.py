@@ -1,5 +1,8 @@
-"""R09-F: independently built APKs must share the configured development signer."""
+"""R09-F: independent Debug APK builds; fixed development signing is optional."""
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -26,12 +29,12 @@ def violations(source):
     ):
         body = jobs.get(job, "")
         ordered = (
-            "- name: Restore fixed development signing key",
+            "- name: Restore optional development signing key",
             TRUSTED,
             "FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}",
             "run: bash tools/ci/development-signing.sh restore",
             task,
-            "- name: Verify APK signature against fixed development certificate",
+            "- name: Verify APK signature (fixed certificate when configured)",
             TRUSTED,
             "run: bash tools/ci/development-signing.sh verify " + apk,
             "- name: Upload ",
@@ -73,7 +76,7 @@ def violations(source):
 
 
 class PpR09fApkDeliveryTest(unittest.TestCase):
-    def test_independent_runners_and_fail_closed_signing_gate(self):
+    def test_independent_runners_and_apk_signature_verification(self):
         self.assertEqual([], violations(WORKFLOW.read_text(encoding="utf-8")))
 
     def test_rejects_removed_signer_check_or_duplicate_ocr_delivery(self):
@@ -120,3 +123,46 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
         self.assertIn('android:protectionLevel="signature"', manifest)
         plugin = (ROOT / "ocr-plugin/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn('android:permission="com.freedom.permission.BIND_OCR_PLUGIN"', plugin)
+
+    def test_optional_development_signer_and_default_debug_apk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = dict(os.environ)
+            for key in ("FREEDOM_DEV_KEYSTORE_BASE64", "FREEDOM_DEV_SIGNER_SHA256",
+                        "ORG_GRADLE_PROJECT_freedomDevStoreFile"):
+                env.pop(key, None)
+            env.update(RUNNER_TEMP=str(root), GITHUB_ENV=str(root / "github-env"),
+                       ANDROID_SDK_ROOT=str(root / "sdk"))
+            # Mock apksigner isolates the script policy from the Android SDK.
+            signer = root / "sdk/build-tools/35.0.0/apksigner"
+            signer.parent.mkdir(parents=True)
+            signer.write_text(
+                '#!/bin/bash\n'
+                '[[ "$1" == verify && "$2" == --verbose && "$3" == --print-certs ]] || exit 2\n'
+                '[[ "$MOCK_INVALID_APK" != 1 ]] || exit 1\n'
+                'printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_SIGNER"\n',
+                encoding="utf-8")
+            signer.chmod(0o700)
+            digest = "a" * 64
+            env.update(MOCK_SIGNER=digest, MOCK_INVALID_APK="0")
+
+            def run(*args, **extra):
+                return subprocess.run(["bash", str(SIGNING), *args],
+                                      env={**env, **extra}, capture_output=True, text=True)
+
+            restored = run("restore")
+            self.assertEqual(0, restored.returncode, restored.stderr)
+            self.assertFalse((root / "freedom-dev.keystore").exists())
+            self.assertFalse((root / "github-env").exists())
+            default = run("verify", "debug.apk")
+            self.assertEqual(0, default.returncode, default.stderr)
+            self.assertIn("FREEDOM_DEFAULT_DEBUG_APK_VERIFIED", default.stdout)
+            self.assertNotIn("FREEDOM_DEV_APK_SIGNING_VERIFIED", default.stdout)
+            fixed = run("verify", "debug.apk", FREEDOM_DEV_SIGNER_SHA256=digest)
+            self.assertEqual(0, fixed.returncode, fixed.stderr)
+            self.assertIn("FREEDOM_DEV_APK_SIGNING_VERIFIED", fixed.stdout)
+            self.assertNotEqual(0, run("verify", "debug.apk",
+                                      FREEDOM_DEV_SIGNER_SHA256="b" * 64).returncode)
+            self.assertNotEqual(0, run("verify", "debug.apk", MOCK_INVALID_APK="1").returncode)
+            self.assertNotEqual(0, run("verify", "debug.apk", MOCK_SIGNER="invalid").returncode)
+            self.assertNotEqual(0, run("restore", FREEDOM_DEV_KEYSTORE_BASE64="%%%").returncode)

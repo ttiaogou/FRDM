@@ -157,7 +157,7 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Restore fixed development signing key
+      - name: Restore optional development signing key
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         env:
@@ -168,7 +168,7 @@ jobs:
         run: |
           gradle --no-daemon --build-cache :app:assembleDebug
 
-      - name: Verify APK signature against fixed development certificate
+      - name: Verify APK signature (fixed certificate when configured)
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify app/build/outputs/apk/debug/app-debug.apk
@@ -222,7 +222,7 @@ jobs:
           restore-keys: |
             freedom-ocr-${{ runner.os }}-
 
-      - name: Restore fixed development signing key
+      - name: Restore optional development signing key
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         env:
@@ -236,7 +236,7 @@ jobs:
             -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
             :ocr-plugin:assembleDebug
 
-      - name: Verify APK signature against fixed development certificate
+      - name: Verify APK signature (fixed certificate when configured)
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
