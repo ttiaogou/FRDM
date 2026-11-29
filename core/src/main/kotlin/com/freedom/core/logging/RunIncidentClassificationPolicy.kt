@@ -18,12 +18,15 @@ object RunIncidentClassificationPolicy {
                 event.result == "ABORTED_UNCLEANLY" ||
                 event.eventType.contains("PROCESS_CRASH", ignoreCase = true) ->
                 RunIncidentKind.CRASH
-            event.level == RunLogLevel.FATAL || event.level == RunLogLevel.ERROR ->
-                RunIncidentKind.SEVERE
+            // UNKNOWN is a distinct evidence class even if its producer uses ERROR.
             event.eventType.contains("UNKNOWN", ignoreCase = true) ||
                 event.reason.orEmpty().contains("UNKNOWN", ignoreCase = true) ||
                 event.result.orEmpty().contains("UNKNOWN", ignoreCase = true) ->
                 RunIncidentKind.UNKNOWN
+            event.level == RunLogLevel.FATAL || event.level == RunLogLevel.ERROR ->
+                RunIncidentKind.SEVERE
+            // occurrences comes from consecutive, same-signature observations; the
+            // evidence store resets it on an explicit recovery or identity change.
             occurrences >= 3L && event.level == RunLogLevel.WARN ->
                 RunIncidentKind.CONTINUOUS_FAILURE
             event.level == RunLogLevel.WARN ->

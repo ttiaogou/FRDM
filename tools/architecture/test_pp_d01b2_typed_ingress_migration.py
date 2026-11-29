@@ -31,7 +31,9 @@ def restore_manager_pre_b2(source):
 class PpD01B2TypedIngressMigrationTest(unittest.TestCase):
     def setUp(self):
         from tools.architecture.test_pp_d02_incident_evidence_migration import restore_d02_source
-        self.manager = restore_d02_source(MANAGER, (ROOT / MANAGER).read_text(encoding="utf-8"))
+        from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
+        self.manager = restore_d02_source(MANAGER,
+            restore_d02r_source(MANAGER, (ROOT / MANAGER).read_text(encoding="utf-8")))
 
     def test_exact_two_hunk_replacement_and_preserved_legacy_codec(self):
         self.assertEqual(AFTER, git_blob(self.manager.encode("utf-8")))

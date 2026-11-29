@@ -346,6 +346,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # D02: preserve B2's frozen guard and pin the reviewed evidence-only successor.
                 self.assertEqual("e6f2abfd586cfdf243ee9e38d4e069a50ac485cb", expected[path])
                 expected[path] = "6f333fda0f683c866b5659a2943a6b3c494485c8"
+                # D02-R1..R6: preserve the D02 gate and add the exact reviewed successor.
+                self.assertEqual("6f333fda0f683c866b5659a2943a6b3c494485c8", expected[path])
+                expected[path] = "f61db7245471d2f710dd9923bac58f1e45c3edf0"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -1066,6 +1069,14 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_d02_incident_evidence_migration.py"
         self.assertEqual("3bcc1bb238b92bd841b3eac610213a9aa5bf3625", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "204d40c1df38386de50c0e904d4d348517787bf5"
+        # D02-R permanent regression: exact newer test source pins, preserve
+        # every prior revision and register no architecture exemptions.
+        for path, predecessor, successor in [["tools/architecture/test_pp_d02_incident_evidence_migration.py","204d40c1df38386de50c0e904d4d348517787bf5","66bdd1783fbba1cf67ca65a2746ea7e8030bf412"],["tools/architecture/test_pp_d01b2_typed_ingress_migration.py","940f05be0e6260b690f5464e2ee014a14120cab3","bfc1655d88431458d19ca7db64223841c53531ed"],["tools/architecture/test_pp_r10b_anomaly_node_evidence.py","44c237129fc9aa81e15b32622252c38c51ad3ad8","e3a5dc1e77e2a0582a041361f58c0d5a20047cf5"]]:
+            self.assertEqual(predecessor, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = successor
+        for path, sha in [["tools/architecture/test_pp_d02r_full_contract_migration.py","a60a692fecfce960739dd7cd10755daff1392b26"],["core/src/test/kotlin/com/freedom/core/logging/D02RClassificationPriorityTest.kt","58bc4fd57118e22f74a1e7ce73a9620f5330e2b8"],["app/src/test/java/com/freedom/data/D02RIncidentLifecycleTest.kt","0b2f20f4035706cb292dc4156194ad9ce91ae890"],["app/src/test/java/com/freedom/data/D02RIncidentExportTest.kt","ffe880cecd5c3651b498eeeda1e3d5246a08da0d"]]:
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = sha
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

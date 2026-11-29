@@ -99,6 +99,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var finishResult: String = "STOPPED",
         var finishReason: String? = null,
         var fallbackFinishFuture: ScheduledFuture<*>? = null,
+        var incidentExpiryFuture: ScheduledFuture<*>? = null,
         val finishLatch: CountDownLatch = CountDownLatch(1),
         val recentEvents: ArrayDeque<RunDiagnosticEvent> = ArrayDeque()
     )
@@ -477,6 +478,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 return
             }
             flushDuplicateSummary(state)
+            state.incidentExpiryFuture?.cancel(false)
+            state.incidentExpiryFuture = null
             result = state.finishResult
             reason = state.finishReason
             finishEvent = RunDiagnosticEvent(
@@ -914,6 +917,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // rejection does not prevent independent incident evidence capture.
         runCatching { state.incidentStore.observe(bounded, state.recentEvents) }
             .onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
+        // One clock-driven diagnostic expiry per run. The existing scheduler
+        // posts back to the existing FIFO evidence writer; no business timer or
+        // UI action is introduced, even if no further events arrive.
+        scheduleIncidentExpiry(state)
         addRecent(state, bounded)
         val line = RunDiagnosticEventJsonCodec.encode(bounded)
         val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
@@ -982,6 +989,29 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         } finally {
             temporary.delete()
+        }
+    }
+
+    private fun scheduleIncidentExpiry(state: ActiveRun) {
+        val delay = state.incidentStore.nextExpiryDelayMillis(SystemClock.elapsedRealtime()) ?: return
+        synchronized(this) {
+            if (activeRun !== state || state.finishRequested || state.incidentExpiryFuture != null) return
+            state.incidentExpiryFuture = finishScheduler.schedule({
+                synchronized(this) { state.incidentExpiryFuture = null }
+                if (synchronized(this) { activeRun !== state || state.finishRequested }) {
+                    return@schedule
+                }
+                try {
+                    writer.execute {
+                        if (synchronized(this) { activeRun === state && !state.finishRequested }) {
+                            state.incidentStore.expireAt(SystemClock.elapsedRealtime())
+                            scheduleIncidentExpiry(state)
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    synchronized(this) { state.incidentQueueRejected++ }
+                }
+            }, delay, TimeUnit.MILLISECONDS)
         }
     }
 

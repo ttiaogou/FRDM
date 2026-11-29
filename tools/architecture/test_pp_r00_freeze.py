@@ -757,6 +757,12 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertNotIn(path, reviewed_s1)
             reviewed_s1[path] = digest
+        # D02-R1..R6: all eight exact source predecessors and approved
+        # successors; frozen S0 and every earlier migration pin remain required.
+        for path, predecessor, successor in [["core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt","2f1c2a655119fb74e652f2e489db23651e2a3d79","e8dc0c23e61387129d95c63701ec01b393717104"],["app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt","e8eb9c3348e7d534e42c562d3c0edb7e9ea60941","81982f3475af8d2514b0cd6a15769d105ddc1e7f"],["app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt","f8376eef53603ac9e817ebdc4d4dd1b2ed23e323","a1ea06a265f43c8154ae36fbd94cc5f8763088d8"],["app/src/main/java/com/freedom/data/RunIncidentAiExport.kt","e35674d9a5cc1fae0cdcf1c1799677c32c36b6b1","ed37810bd3ea8ea6ad2ce92fe63a849f02f43d48"],["app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageOcrProcessor.kt","a2747a151cca6a3a4d432c996cefd1882a68d17b","852867b5089e81de3945848aeca7b50d7606b3b4"],["app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt","f38b3ac6d5fe5edf527f90a458723627127fa5a6","d86c1d1e5508f4d7a11cbe61dbfd372365e53cd2"],["app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt","4f03dfde2e09af2fb149cbaf988581605d519615","0ce1898286a8d4c3de566edcbfcb0c1eb9b52f6f"],["business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt","8ca4a7faca5f477558854f37aa9253ed9b32057f","506727fa7aa4f15d70b16bf9b126cb5fa9a173d7"]]:
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(predecessor, reviewed_s1[path])
+            reviewed_s1[path] = successor
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

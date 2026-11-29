@@ -7,6 +7,7 @@ import com.freedom.core.accessibility.diagnostics.NodeDumpFormat
 import com.freedom.core.accessibility.diagnostics.NodeDumpOptions
 import java.security.MessageDigest
 import com.freedom.core.logging.RunDiagnosticEvent
+import com.freedom.core.logging.RunIncidentClassificationPolicy
 import com.freedom.core.logging.RunIncidentEvidencePolicy
 import com.freedom.core.logging.RunIncidentEvidencePolicy.Relation
 import com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome
@@ -67,12 +68,17 @@ internal class RunIncidentEvidenceStore(
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
     private val transactions = mutableListOf<OpenCapture>()
     private val byKey = mutableMapOf<TransactionKey, OpenCapture>()
+    // Pure diagnostic streak; resets on explicit terminal evidence and signature change.
+    private var lastFailureSignature: String? = null
+    private var consecutiveFailures = 0L
+    private var lastFailureElapsedMs = 0L
     private var claimed = 0
     private var warningClaims = 0
     private var nonFatalClaims = 0
 
     // Separate bounded node-evidence reserve: ordinary samples and event captures cannot consume it.
     private val pageSignatures = mutableSetOf<String>()
+    private val promotedPageSignatures = mutableSetOf<String>()
     @Volatile private var pageEvidenceCount = 0
     val hasPageEvidenceCapacity: Boolean get() = pageEvidenceCount < MAX_PAGE_EVIDENCE
 
@@ -98,7 +104,15 @@ internal class RunIncidentEvidenceStore(
             val signature = MessageDigest.getInstance("SHA-256")
                 .digest(signatureMaterial.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
-            if (signature in pageSignatures) return false
+            val promoted = transactions.asReversed().any { prior ->
+                prior.trigger.taskId == taskId &&
+                    prior.trigger.windowId == snapshot.windowId &&
+                    prior.trigger.pageGeneration == snapshot.window.generation &&
+                    File(prior.directory, "change_evidence.json").isFile
+            }
+            val admittedPromotion = signature in pageSignatures && promoted &&
+                signature !in promotedPageSignatures
+            if (signature in pageSignatures && !admittedPromotion) return false
 
             var limit = 480
             var dump = full
@@ -129,10 +143,16 @@ internal class RunIncidentEvidenceStore(
                     (it.trigger.windowId != snapshot.windowId ||
                         it.trigger.pageGeneration != snapshot.window.generation).toString()
                 } ?: "null"
-                val observationId = taskId + ":w" + snapshot.windowId +
-                    ":g" + snapshot.window.generation + ":t" + snapshot.capturedAtEpochMs
+                val observationId = MessageDigest.getInstance("SHA-256")
+                    .digest(listOf(runDirectory.name, taskId, snapshot.windowId,
+                        snapshot.window.generation, snapshot.capturedAtEpochMs).joinToString("|")
+                        .toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }.take(32)
+                val phase = if (matched == null) "UNLINKED" else if (
+                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs
+                ) "POST_TRIGGER" else "AT_TRIGGER"
                 val correlation = StringBuilder()
-                    .append("{\"phase\":\"AT_TRIGGER\"")
+                    .append("{\"phase\":\"").append(phase).append("\"")
                     .append(",\"capturedAtEpochMs\":").append(snapshot.capturedAtEpochMs)
                     .append(",\"windowId\":").append(snapshot.windowId)
                     .append(",\"pageGeneration\":").append(snapshot.window.generation)
@@ -166,6 +186,7 @@ internal class RunIncidentEvidenceStore(
             check(!file.exists()) { "page evidence already exists" }
             writeAtomic(file, payload)
             pageSignatures.add(signature)
+            if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
             true
         }.getOrElse {
@@ -181,6 +202,24 @@ internal class RunIncidentEvidenceStore(
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
+        val signature = level?.let {
+            listOf(event.taskId, event.traceId, event.component, event.eventType,
+                event.reason.orEmpty()).joinToString("|")
+        }
+        if (signature == null) {
+            if (event.result in setOf("ACTIVE", "CONFIRMED", "SUCCEEDED", "RESOLVED") ||
+                event.eventType == "run_finished") {
+                lastFailureSignature = null
+                consecutiveFailures = 0L
+            }
+        } else {
+            consecutiveFailures = if (signature == lastFailureSignature &&
+                event.elapsedRealtimeMs - lastFailureElapsedMs in 0L..WINDOW_MS)
+                (consecutiveFailures + 1L).coerceAtMost(999L) else 1L
+            lastFailureSignature = signature
+            lastFailureElapsedMs = event.elapsedRealtimeMs
+        }
+        val classification = RunIncidentClassificationPolicy.classify(event, consecutiveFailures.coerceAtLeast(1L))
         val matching = key?.let(byKey::get)?.takeUnless {
             it.transaction.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)
         }
@@ -207,6 +246,13 @@ internal class RunIncidentEvidenceStore(
                     }
                 )
                 if (persistTransaction(matching, updated, event)) {
+                    if (level != null && (event.level.ordinal > prior.highestLevel.ordinal ||
+                        consecutiveFailures == 3L)) {
+                        // An update is bounded by the same incident slot; no new
+                        // recovery action or incident directory is authorized.
+                        runCatching { writeAtomic(File(matching.directory, "change_evidence.json"),
+                            """{"schemaVersion":1,"eventSequence":${event.sequence},"kind":"${classification.kind}","captureTier":"${classification.captureTier}","trigger":"LEVEL_OR_STREAK_CHANGE"}""") }
+                    }
                     if (level != null) stats = stats.copy(merged = stats.merged + 1)
                     if (updated.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)) byKey.remove(key)
                     refreshOutcomes()
@@ -283,7 +329,7 @@ internal class RunIncidentEvidenceStore(
                 writeAtomic(File(directory, "error_detail.txt"), safe)
             }
             writeAtomic(File(directory, CAPTURE),
-                """{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN"}""")
+                """{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN","diagnosticKind":"${classification.kind}","captureTier":"${classification.captureTier}","consecutiveFailures":$consecutiveFailures}""")
             val capture = OpenCapture(directory, event, level, key,
                 Transaction(state = key?.let { RunIncidentEvidencePolicy.outcome(event, it) } ?: Outcome.OPEN,
                     lastTriggerSequence = event.sequence, lastTriggerAt = event.timestampEpochMs,
@@ -378,6 +424,20 @@ internal class RunIncidentEvidenceStore(
         )
     }
 
+    /** Diagnostic timeout advances without a new business event or UI observation. */
+    fun expireAt(nowElapsedMs: Long) {
+        open.toList().forEach { capture ->
+            if (nowElapsedMs - capture.trigger.elapsedRealtimeMs > WINDOW_MS)
+                close(capture, "WINDOW_ELAPSED_TIMER")
+        }
+    }
+
+    fun nextExpiryDelayMillis(nowElapsedMs: Long): Long? =
+        open.minOfOrNull { capture ->
+            (WINDOW_MS + 1L - (nowElapsedMs - capture.trigger.elapsedRealtimeMs))
+                .coerceAtLeast(1L)
+        }
+
     fun finish() {
         open.toList().forEach { close(it, "RUN_ENDED") }
         for (capture in transactions) {
@@ -424,7 +484,8 @@ internal class RunIncidentEvidenceStore(
         fun files(runDirectory: File): List<File> =
             directories(runDirectory).flatMap { dir ->
                 listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, "error_detail.txt",
-                    "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json")
+                    "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json",
+                    "change_evidence.json", "decision_trace_meta.json")
                     .map { File(dir, it) }.filter(File::isFile)
             } + pageEvidenceFiles(runDirectory)
 

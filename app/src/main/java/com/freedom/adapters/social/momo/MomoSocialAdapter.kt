@@ -47,6 +47,9 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.runtime.RunMode
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.TargetAppPageReadiness
 import com.freedom.core.runtime.TargetAppReadinessSnapshot
@@ -233,7 +236,30 @@ internal class MomoSocialAdapter(
         screenshotCapture = screenshotCapture,
         sampleStore = sessionComponents.sampleStore,
         ocrReviewRepository = ocrReviewRepository,
-        onLog = onLog
+        onLog = onLog,
+        onEvidence = { observationId, kind, status, sampleName, capturedAt ->
+            // The OCR producer already hashed the batch identity. This log is
+            // provenance-only: neither sample attachments nor text are copied.
+            val sample = sampleName?.takeIf {
+                it.matches(Regex("[A-Za-z0-9_.-]{1,100}"))
+            } ?: "NONE"
+            runCatching {
+                diagnostics.recordInput(RunDiagnosticInput(
+                    eventType = "DIAGNOSTIC_" + kind + "_OBSERVED",
+                    category = RunLogCategory.COLLECTION,
+                    level = if (kind == "OCR" && status == "FAILED")
+                        RunLogLevel.WARN else RunLogLevel.INFO,
+                    component = "ChatOcrEvidence",
+                    message = "kind=$kind;status=$status;sampleName=$sample;capturedAt=$capturedAt",
+                    taskId = "AI_REPLY_OCR",
+                    traceId = observationId,
+                    actionId = observationId,
+                    result = status,
+                    inputOrigin = "OCR_BATCH_HASH",
+                    inputOriginEvidence = "SOURCE_CALLBACK_VERIFIED"
+                ))
+            }
+        }
     )
     private val pageInspectionComponents = MomoPageInspectionComponents(
         browse = browseComponents,

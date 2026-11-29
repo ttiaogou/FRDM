@@ -14,6 +14,8 @@ CI_ROOT_INVERSE = [[410,["                    val stillUnclassified = if (!recog
 def restore_r10b_source(path, source):
     from tools.architecture.test_pp_r00_freeze import git_blob
     from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_adapter
+    from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
+    source = restore_d02r_source(path, source)
     from tools.architecture.test_pp_d02_incident_evidence_migration import SOURCE as D02_SOURCES, restore_d02_source
     if path in D02_SOURCES and D02_SOURCES[path][0] is not None:
         source = restore_d02_source(path, source)
@@ -44,9 +46,11 @@ class R10bAnomalyNodeEvidenceTest(unittest.TestCase):
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
             from tools.architecture.test_pp_m02_private_identity_reuse import restore_m01c_adapter
+            from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
             from tools.architecture.test_pp_d02_incident_evidence_migration import SOURCE as D02_SOURCES, restore_d02_source
             from tools.architecture.test_pp_d01b2_typed_ingress_migration import MANAGER as B2_MANAGER, restore_manager_pre_b2
-            pre_d02 = restore_d02_source(path, source) if path in D02_SOURCES and D02_SOURCES[path][0] is not None else source
+            source_before_d02r = restore_d02r_source(path, source)
+            pre_d02 = restore_d02_source(path, source_before_d02r) if path in D02_SOURCES and D02_SOURCES[path][0] is not None else source_before_d02r
             historical_input = restore_manager_pre_b2(pre_d02) if path == B2_MANAGER else pre_d02
             self.assertEqual(AFTER[path], git_blob(restore_m01c_adapter(path, historical_input).encode("utf-8")))
             self.assertEqual(BEFORE[path], git_blob(restore_r10b_source(path, source).encode("utf-8")))

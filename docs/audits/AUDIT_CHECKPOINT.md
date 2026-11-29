@@ -258,3 +258,15 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - **D02-C**：沿用现有结构化节点 JSON，追加摘要/带层级精简树/预算内原全树；新增采集时间、窗口/代次、回放阶段、时延、来源/关联状态。只有相同 task、window、generation 且时间窗内的证据才附 incidentId。没有真正 OCR/截图原件对应证明时一律 MISSING_NO_VERIFIED_LINK，不声称已经关联。observationId 为标明 DERIVED 的本地结构键，不是假装真实生产者 ID。
 - **D02-E/F**：新增只读 `RunIncidentAiExport`，运行封存及上一进程中断恢复后生成 `ai_evidence/README_AI.md`、`manifest.json`、`environment.json`、`configuration.json`、`run_summary.json`、`incident_index.jsonl`、`timeline.jsonl`、`resource_metrics.jsonl`，在现有 incident 目录生成 `incident.json`、`decision_trace.jsonl`、`recovery_result.json`、`evidence.json`。仅索引既有 JSONL/JSON 证据，不复写大体积聊天/截图内容；任务/时间/运行/异常 filter 由只读 Selection 表达。没有生产者明确提供的决策规则、预期/下一动作，标记 NOT_EMITTED_BY_PRODUCER，不假造业务决策。新增内容仍由现有综合 ZIP 导出而非新入口。
 - **验证与已知差距**：新增只读分类/core JUnit、选择器/app JUnit 和严格历史源码逆向/架构测试；原 R00/R01/R08-E/R10-B/D01-B2 逐级严格恢复，不删除/放宽旧保护。未改变原页面指纹、手势算法/节律、配额、消息拦截、未知恢复或既有 JSONL v2。尚未接入生产者宣告的 observationId/decisionRule/expectedResult/nextAction 或截图/OCR 的真实关联，不能将缺证据视为已采集；按原 AIOBS-004/005/010 保留候选，端到端真机复验未进行。CI/APK 结果以实际 Actions 终态为准，文档不预写 PASS。
+
+## D02-R1～R6 收敛实施检查点 — 2026-11-29
+
+- **分支安全**：本轮仅对 `ttiaogou/FRDM` 的 `PP` 分支施工，基线 HEAD `432d74d3d2c9dd39e48527ab48d8016a3259c169`，tree `419168da901fb363aae26335d79ab26d10cdd7e5`；没有本地 checkout，不宣称本地工作区清洁，最后使用 GitHub 远端 HEAD/diff/CIs 复核。
+- **AGENTS 与边界**：沿用现有统一无障碍事件入口、诊断唯一 owner、原任务/页面/手势操作权及业务恢复状态机；不添加第二事件队列或第二调度器；黄金真机 BGP-01 配额、招呼、私聊交替保护不修改。源码文件与历史测试零删除。
+- **R1**：`RunIncidentEvidenceStore.observe` 原 FIFO 写者上实时计算生产者事件类型、连续相同签名警告次数；按明确成功/恢复事件、不同签名或窗口过期重置。保留 `RunIncidentEvidencePolicy.triggerLevel` 原触发硬规则，UNKNOWN 优先于 ERROR 的证据分类；`capture.json` 附加 `diagnosticKind/captureTier/consecutiveFailures`，等级不改变业务恢复。
+- **R2**：为现有开放异常窗口增加同一 `finishScheduler` 上的单一到期计划，实际封存仍回到原诊断 FIFO writer；窗口无后续事件也会结束。运行结束取消计时任务；原前文、触发与后文的预算、恢复证明和独立事务不变。
+- **R3**：原聊天 OCR 生产者在既有截图回调及实际 OCR 回调上提供同一批次的 SHA256 不可逆标识；已有 sample 存储仅记录受限 basename，不复制图像或文字。事件走原 `RunDiagnosticsPort.recordInput`，源证据明确 `OCR_BATCH_HASH`。节点树仍为无文本 v1 JSON，观察 ID 为另一只读快照派生标识且标注 `DERIVED`，相同任务/窗口/代次/30 秒内才绑定 incident。按实际时间区分 AT_TRIGGER/POST_TRIGGER；缺乏真实关联的资料保持 MISSING，不允许以同窗口强行合并不同来源。原真实 OCR、截图算法、节奏、遮挡租约不变。
+- **R4**：同签名异常继续在原 incident 目录累计，严重程度或连续失败升级写入预算内 `change_evidence.json`，最多一次同结构节点补采机会，仍受 16 份/128KiB 总预算约束。独立风暴容量不放宽。
+- **R5**：在现有私聊未读证据不足和边缘未读阻断两个真实业务决策分支写入只读 `EVIDENCE_STATE_DECISION`；原决策、退避、缓存动作完全不动。AI 轨迹优先采用源头明确的 rule/expected/next，其他旧事件仍显示 `NOT_EMITTED_BY_PRODUCER`；因此本轮不代表所有业务状态机分支均已覆盖。
+- **R6**：标准 AI JSON/JSONL 文件继续由原 `RunIncidentAiExport` 产生，并增加源文件 SHA256、被省略与无法解析的行数、真实 OCR/截图生产者回调引用及决策轨迹 meta。筛选调用 `writeSelectedRun` 必须向源运行目录外的目标目录输出，不会重写已封存运行；原综合 ZIP 不做新的业务权限授权。一个截图 basename 不等于已验证 ZIP 附件：标识中明确来源与存储位置。
+- **验收局限**：缺少真机人工场景、完整跨所有状态机决策点的覆盖、真实 Node/截图库统一原生产者 observationId（节点源会清楚标 DERIVED）、POST_RECOVERY 现场全模态捕获和独立多条件 ZIP 的端到端样本。上述能力不可从编译/CI 通过推断为已满足原要求。需按 CI 实际结果列出未覆盖项，不得提前标为完全 PASS。

@@ -38,7 +38,8 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
     def test_exact_reviewed_source_and_prior_inverse(self):
         for path, (previous, current) in SOURCE.items():
             with self.subTest(path=path):
-                source = (ROOT / path).read_text(encoding="utf-8")
+                from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
+                source = restore_d02r_source(path, (ROOT / path).read_text(encoding="utf-8"))
                 self.assertEqual(current, git_blob(source.encode("utf-8")))
                 if previous:
                     self.assertEqual(previous, git_blob(restore_d02_source(path, source).encode("utf-8")))

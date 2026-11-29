@@ -197,6 +197,29 @@ class AiReplyObservationRuntime(
         }
     }
 
+    /** Decision evidence at actual branch points; never changes the chosen business action. */
+    private fun recordPrivateDecisionEvidence(
+        rule: String, expected: String, actual: String, nextAction: String
+    ) {
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "EVIDENCE_STATE_DECISION",
+                level = RunLogLevel.INFO,
+                category = RunLogCategory.TASK,
+                component = "PrivateMessagesTraversal",
+                message = "Decision evidence: " + rule,
+                taskId = "AI_REPLY_PRIVATE_MESSAGES",
+                previousState = privateMessagesTraversalTaskExecutor.phase.name,
+                currentState = actual,
+                reason = rule,
+                result = actual,
+                inputOrigin = "STATE_MACHINE_DECISION",
+                inputOriginEvidence = "rule=" + rule + ";expected=" + expected +
+                    ";next=" + nextAction
+            ))
+        }
+    }
+
     fun isPrivateFollowUpActive(): Boolean = privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null
 
     /** The unified entry has independently recognized a top-level destination. */
@@ -6651,6 +6674,8 @@ class AiReplyObservationRuntime(
                 "unresolved=${privateMessagesTraversalTaskExecutor.unresolvedIncompleteUnreadKeys.size}；" +
                 "cacheWrite=false；保持检查点，待原行新鲜可操作证据确认；scope=$scope")
             if (!listEvaluation.incompleteUnreadAllowsIndependentTraversal) {
+                recordPrivateDecisionEvidence("INCOMPLETE_UNREAD_EVIDENCE",
+                    "RETRY_ON_FRESH_LIST", "RETRYABLE", "RECOVER_RETRYABLE_PRIVATE_LIST")
                 recoverRetryablePrivateList("PRIVATE_INCOMPLETE_UNREAD_ROW")
                 return
             }
@@ -7062,6 +7087,8 @@ class AiReplyObservationRuntime(
             }
             if (privateMessagesTraversalTaskExecutor.hasUnresolvedVisibleEdgeEvidence(snapshot)) {
                 recordPrivateUnreadDiagnostic("HANDOFF_BLOCKED", RunLogLevel.WARN, "BLOCKED", "AI 私聊异常会话[HANDOFF_BLOCKED]：边缘未读证据尚未明确；重新观察，不计为已读")
+                recordPrivateDecisionEvidence("UNRESOLVED_EDGE_EVIDENCE",
+                    "NO_TASK_HANDOFF", "BLOCKED", "SCHEDULE_FRESH_LIST_RECHECK")
                 scheduleSessionListStabilityRetry("边缘未读证据待复核")
                 return
             }

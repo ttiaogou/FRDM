@@ -37,15 +37,26 @@ internal object RunIncidentAiExport {
     /** The default invocation produces a view for this sealed run only. */
     fun writeSealedRun(
         directory: File, runId: String, startedAt: Long, finishedAt: Long,
-        mode: String, result: String, selection: Selection = Selection()
+        mode: String, result: String, selection: Selection = Selection(),
+        outputDirectory: File = File(directory, "ai_evidence")
     ) {
         require(directory.isDirectory && directory.name == runId)
-        val output = File(directory, "ai_evidence")
+        val output = outputDirectory
+        val canonical = selection == Selection() && output == File(directory, "ai_evidence")
+        // Relative paths always point at the same immutable source run, including
+        // independently exported filtered views outside the sealed source tree.
+        val sourcePrefix = output.toPath().toAbsolutePath().normalize()
+            .relativize(directory.toPath().toAbsolutePath().normalize())
+            .toString().replace(File.separatorChar, '/')
         if (!output.isDirectory) check(output.mkdirs())
         val selected = JSONArrayLines()
         val index = JSONArrayLines()
+        var rejectedIncidentRows = 0L
+        var parseFailures = 0L
         var totalIncidentCount = 0
         val selectedIncidentSequences = mutableSetOf<Long>()
+        var decisionOmittedCount = 0L
+        var decisionParseFailureCount = 0L
         val incidents = RunIncidentEvidenceStore.directories(directory)
         val pages = RunIncidentEvidenceStore.pageEvidenceFiles(directory)
         for (incident in incidents) {
@@ -55,6 +66,7 @@ internal object RunIncidentAiExport {
             val end = jsonFile(File(incident, "capture_end.json"))
             val trigger = triggerFromTimeline(File(incident, "timeline.jsonl"))
             val event = trigger?.let { runCatching { RunDiagnosticEventJsonCodec.decode(it) }.getOrNull() }
+            if (trigger == null || event == null) parseFailures++
             val timestamp = event?.timestampEpochMs ?: 0L
             if (!selection.matches(runId, timestamp, event?.taskId, incident.name)) continue
             if (selection.incidentId != null) {
@@ -73,20 +85,37 @@ internal object RunIncidentAiExport {
                 val doc = jsonFile(file) ?: return@mapNotNull null
                 if (doc.optJSONObject("evidence")?.optString("incidentId") == incident.name) {
                     JSONObject()
-                        .put("path", "../incidents/page_nodes/" + file.name)
+                        .put("path", "../page_nodes/" + file.name)
                         .put("phase", doc.optJSONObject("evidence")?.optString("phase") ?: "UNKNOWN")
                         .put("capturedAtEpochMs", doc.optJSONObject("evidence")?.optLong("capturedAtEpochMs"))
                         .put("captureDelayMs", doc.optJSONObject("evidence")?.opt("captureDelayMs") ?: JSONObject.NULL)
                         .put("nodeEvidenceLevels", doc.optJSONObject("evidence")?.optJSONArray("levels") ?: JSONObject().put("status", "LEGACY"))
+                        .put("observationId", doc.optJSONObject("evidence")?.opt("observationId") ?: JSONObject.NULL)
+                        .put("observationIdSource", doc.optJSONObject("evidence")?.optString("observationIdSource") ?: "MISSING")
                 } else null
             }
+            val multimodal = collectMultimodalReferences(File(incident, "timeline.jsonl"),
+                timestamp, event?.traceId)
+            val screenshotRefs = multimodal.first
+            val ocrRefs = multimodal.second
+            val firstNodeId = linkedPages.firstOrNull()?.optString("observationId")?.takeIf { it.isNotBlank() }
+            val observedId = firstNodeId ?:
+                event?.takeIf { it.inputOrigin == "OCR_BATCH_HASH" }?.traceId
             val evidence = JSONObject()
                 .put("nodeTrees", org.json.JSONArray(linkedPages))
-                .put("screenshot", JSONObject().put("status", "MISSING")
-                    .put("reason", "NO_VERIFIED_INCIDENT_LINK"))
-                .put("ocr", JSONObject().put("status", "MISSING")
-                    .put("reason", "NO_VERIFIED_INCIDENT_LINK"))
+                .put("screenshotReferences", screenshotRefs)
+                .put("ocrReferences", ocrRefs)
+                .put("screenshot", JSONObject().put("status",
+                    if (screenshotRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
+                    .put("reason", if (screenshotRefs.length() > 0) "SOURCE_EVENT_LINKED"
+                        else "NO_VERIFIED_INCIDENT_LINK"))
+                .put("ocr", JSONObject().put("status",
+                    if (ocrRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
+                    .put("reason", if (ocrRefs.length() > 0) "SOURCE_EVENT_LINKED"
+                        else "NO_VERIFIED_INCIDENT_LINK"))
                 .put("unlinkedEvidenceMayExist", pages.isNotEmpty())
+                .put("unverifiedAttachmentCount", (if (screenshotRefs.length() == 0) 1 else 0) +
+                    (if (ocrRefs.length() == 0) 1 else 0))
                 .put("timestampStatus", if (timestamp > 0) "EVENT_TIMESTAMP" else "MISSING_TRIGGER")
             val summary = JSONObject()
                 .put("schemaVersion", 1)
@@ -94,9 +123,12 @@ internal object RunIncidentAiExport {
                 .put("runId", runId)
                 .put("taskId", event?.taskId ?: JSONObject.NULL)
                 .put("traceId", event?.traceId ?: JSONObject.NULL)
-                .put("observationId", linkedObservationId(event))
-                .put("observationIdSource", if (event?.windowId != null && event.pageGeneration != null)
-                    "DERIVED_WINDOW_GENERATION_NOT_PRODUCER_ID" else "MISSING")
+                .put("observationId", observedId ?: JSONObject.NULL)
+                .put("observationIdSource", when {
+                    firstNodeId != null -> "LINKED_NODE_SNAPSHOT_DERIVED"
+                    event?.inputOrigin == "OCR_BATCH_HASH" -> "OCR_BATCH_HASH"
+                    else -> "MISSING"
+                })
                 .put("triggerEventSequence", event?.sequence ?: JSONObject.NULL)
                 .put("triggerAtEpochMs", if (timestamp > 0) timestamp else JSONObject.NULL)
                 .put("kind", classified?.kind?.name ?: "UNKNOWN")
@@ -114,7 +146,7 @@ internal object RunIncidentAiExport {
                 .put("decisionTracePath", "decision_trace.jsonl")
                 .put("evidencePath", "evidence.json")
                 .put("recoveryPath", "recovery_result.json")
-            writeAtomic(File(incident, "recovery_result.json"), JSONObject()
+            if (canonical) writeAtomic(File(incident, "recovery_result.json"), JSONObject()
                 .put("schemaVersion", 1)
                 .put("incidentId", incident.name)
                 .put("state", outcome)
@@ -122,10 +154,15 @@ internal object RunIncidentAiExport {
                 .put("status", if (outcome == "RESOLVED") "EXPLICIT_TRANSACTION_TERMINAL"
                     else "NOT_VERIFIED_BUSINESS_RECOVERY")
                 .toString())
-            writeAtomic(File(incident, "incident.json"), summary.toString())
-            writeAtomic(File(incident, "evidence.json"), evidence.toString())
-            writeDecisionReferences(incident)
-            index.add(JSONObject()
+            if (canonical) {
+                writeAtomic(File(incident, "incident.json"), summary.toString())
+                writeAtomic(File(incident, "evidence.json"), evidence.toString())
+                writeDecisionReferences(incident)
+            }
+            val decisionMeta = jsonFile(File(incident, "decision_trace_meta.json"))
+            decisionOmittedCount += decisionMeta?.optLong("omitted", 0L) ?: 0L
+            decisionParseFailureCount += decisionMeta?.optLong("unparseableSourceLines", 0L) ?: 0L
+            if (!index.add(JSONObject()
                 .put("incidentId", incident.name)
                 .put("runId", runId)
                 .put("taskId", event?.taskId ?: JSONObject.NULL)
@@ -134,9 +171,11 @@ internal object RunIncidentAiExport {
                 .put("captureTier", summary.getString("captureTier"))
                 .put("occurrences", occurrenceCount)
                 .put("recoveryOutcome", outcome)
-                .put("incidentPath", "../incidents/" + incident.name + "/incident.json")
-                .put("timelinePath", "../incidents/" + incident.name + "/timeline.jsonl")
-                .put("evidencePath", "../incidents/" + incident.name + "/evidence.json"))
+                .put("incidentPath", sourcePrefix + "/incidents/" + incident.name + "/incident.json")
+                .put("timelinePath", sourcePrefix + "/incidents/" + incident.name + "/timeline.jsonl")
+                .put("evidencePath", sourcePrefix + "/incidents/" + incident.name + "/evidence.json"))) {
+                rejectedIncidentRows++
+            }
         }
         writeAtomic(File(output, "incident_index.jsonl"), index.content())
         val events = File(directory, "events.jsonl")
@@ -145,7 +184,8 @@ internal object RunIncidentAiExport {
         if (events.isFile) {
             events.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
-                    val json = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    val json = runCatching { JSONObject(line) }.getOrNull()
+                    if (json == null) { parseFailures++; continue }
                     if (selection.incidentId != null &&
                         json.optLong("sequence") !in selectedIncidentSequences) continue
                     if (!selection.matches(runId, json.optLong("timestampEpochMs"),
@@ -156,7 +196,7 @@ internal object RunIncidentAiExport {
                         .put("taskId", json.optString("taskId"))
                         .put("eventType", json.optString("eventType"))
                         .put("level", json.optString("level"))
-                        .put("sourcePath", "../events.jsonl")
+                        .put("sourcePath", sourcePrefix + "/events.jsonl")
                         .put("eventId", json.optString("eventId"))
                     if (selected.add(pointer)) retained++ else omitted++
                 }
@@ -170,8 +210,12 @@ internal object RunIncidentAiExport {
             .put("selectedIncidentCount", index.count)
             .put("selectedTimelinePointers", retained)
             .put("omittedTimelinePointers", omitted)
+            .put("omittedDecisionTraceRows", decisionOmittedCount)
+            .put("unparseableDecisionTraceRows", decisionParseFailureCount)
+            .put("rejectedIncidentIndexRows", rejectedIncidentRows)
+            .put("unparseableTimelineRows", parseFailures)
             .put("sourceEventsStatus", if (events.isFile) "SEALED_SOURCE" else "MISSING")
-            .put("countersPath", "../diagnostic_counters.json")
+            .put("countersPath", sourcePrefix + "/diagnostic_counters.json")
             .put("eventQueueDropped", counters?.optLong("queueDroppedEvents") ?: JSONObject.NULL)
             .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")
@@ -191,17 +235,20 @@ internal object RunIncidentAiExport {
             .put("startedAtEpochMs", startedAt)
             .put("finishedAtEpochMs", finishedAt)
             .put("result", result)
-            .put("diagnosticReportPath", "../diagnostic_report.json")
+            .put("diagnosticReportPath", sourcePrefix + "/diagnostic_report.json")
             .put("selectedIncidentCount", index.count)
             .put("selection", selectionJson(selection))
-            .put("completeness", if (omitted == 0L) "INDEX_BOUNDED_SOURCE_CHECK_REQUIRED" else "INDEX_TRUNCATED")
+            .put("completeness", if (omitted == 0L && rejectedIncidentRows == 0L &&
+                parseFailures == 0L) "INDEX_BOUNDED_SOURCE_CHECK_REQUIRED" else "INDEX_PARTIAL")
+            .put("missingOrOmittedCount", omitted + rejectedIncidentRows + parseFailures +
+                decisionOmittedCount + decisionParseFailureCount)
             .toString())
         writeAtomic(File(output, "README_AI.md"), """
 # Freedom AI incident evidence
 
 This is a diagnostic-only, privacy-conscious index, not a verified business outcome.
 Use incident_index.jsonl -> incidentPath -> incident timeline/decision trace.
-Original event payloads remain in ../events.jsonl; pointers avoid duplicates.
+Original event payloads remain at sourceRunPath/events.jsonl; pointers avoid duplicates.
 BEFORE is LAST_KNOWN, TRIGGER is AT_TRIGGER, AFTER is POST_TRIGGER.
 POST_RECOVERY requires a verified terminal event; otherwise recovery remains unknown.
 Node, OCR and screenshot evidence may be absent or unlinked; never infer an image.
@@ -213,23 +260,115 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
             "run_summary.json", "incident_index.jsonl", "timeline.jsonl", "resource_metrics.jsonl")
         val files = org.json.JSONArray()
         names.forEach { name -> val file = File(output, name)
-            files.put(JSONObject().put("path", name).put("sizeBytes", file.length())) }
+            files.put(JSONObject().put("path", name).put("sizeBytes", file.length())
+                .put("sha256", sha256File(file))) }
         writeAtomic(File(output, "manifest.json"), JSONObject()
             .put("schemaVersion", 1)
             .put("runId", runId)
             .put("format", "JSONL_TIMELINE_JSON_EVIDENCE")
             .put("completeOriginalEventBytesDuplicated", false)
-            .put("sourceRunPath", "..")
+            .put("sourceRunPath", sourcePrefix)
             .put("incidentCount", index.count)
             .put("originalIncidentCount", totalIncidentCount)
+            .put("omittedIncidentIndexRows", rejectedIncidentRows)
+            .put("unparseableTimelineRows", parseFailures)
             .put("selection", selectionJson(selection))
             .put("files", files).toString())
     }
 
-    private fun linkedObservationId(event: com.freedom.core.logging.RunDiagnosticEvent?): Any =
-        if (event?.windowId != null && event.pageGeneration != null)
-            event.runId + ":window:" + event.windowId + ":generation:" + event.pageGeneration
-        else JSONObject.NULL
+    /**
+     * The original sealed AI index is immutable to any selection request.
+     * A bounded sibling view retains relative references to the one source run.
+     */
+    fun writeSelectedRun(
+        directory: File, runId: String, startedAt: Long, finishedAt: Long,
+        mode: String, result: String, selection: Selection, destination: File
+    ): File {
+        require(selection != Selection()) { "A filtered export must specify at least one filter" }
+        require(selection.runId == null || selection.runId == runId) {
+            "Selection cannot leave the source run"
+        }
+        check(File(directory, "diagnostic_manifest.json").isFile) {
+            "Only a sealed run can be selectively indexed"
+        }
+        // A filtered view must never modify an already sealed run (including
+        // its manifest hashes). The caller owns an external temporary directory.
+        val source = directory.canonicalFile
+        val output = destination.canonicalFile
+        require(output != source && !output.path.startsWith(source.path + File.separator)) {
+            "Selection output must stay outside the sealed source"
+        }
+        require(!output.exists()) { "Selection output already exists" }
+        writeSealedRun(directory, runId, startedAt, finishedAt, mode, result,
+            selection = selection, outputDirectory = output)
+        return output
+    }
+
+    /** Only attach actual OCR/screenshot producer callbacks, never proximity guesses. */
+    private fun collectMultimodalReferences(
+        timeline: File, triggerAtEpochMs: Long, triggerTraceId: String?
+    ): Pair<org.json.JSONArray, org.json.JSONArray> {
+        val screenshots = org.json.JSONArray()
+        val ocr = org.json.JSONArray()
+        if (!timeline.isFile) return screenshots to ocr
+        timeline.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { raw ->
+                val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return@forEach
+                val event = envelope.optJSONObject("event") ?: return@forEach
+                if (event.optString("inputOrigin") != "OCR_BATCH_HASH") return@forEach
+                val observationId = event.optString("traceId")
+                if (!observationId.matches(Regex("[0-9a-f]{32}"))) return@forEach
+                val type = event.optString("eventType")
+                val target = when (type) {
+                    "DIAGNOSTIC_SCREENSHOT_OBSERVED" -> screenshots
+                    "DIAGNOSTIC_OCR_OBSERVED" -> ocr
+                    else -> return@forEach
+                }
+                if (target.length() >= 32) return@forEach
+                // Exact source identity is required. No same-window guessing.
+                val relation = envelope.optString("relation")
+                if (relation !in setOf("SAME_TRACE", "TRIGGER") &&
+                    observationId != triggerTraceId) return@forEach
+                val phase = when (envelope.optString("phase")) {
+                    "BEFORE" -> "LAST_KNOWN"
+                    "TRIGGER" -> "AT_TRIGGER"
+                    "AFTER" -> "POST_TRIGGER"
+                    else -> "UNVERIFIED_PHASE"
+                }
+                val saved = Regex("""(?:^|;)sampleName=([A-Za-z0-9_.-]{1,100})""")
+                    .find(event.optString("message"))?.groupValues?.get(1)
+                    ?.takeUnless { it == "NONE" }
+                val record = JSONObject()
+                    .put("observationId", observationId)
+                    .put("observationIdSource", "OCR_BATCH_HASH")
+                    .put("kind", if (target === screenshots) "SCREENSHOT" else "OCR")
+                    .put("phase", phase)
+                    .put("status", event.optString("result", "UNKNOWN"))
+                    .put("capturedAtEpochMs", event.optLong("timestampEpochMs"))
+                    .put("captureDelayMs", event.optLong("timestampEpochMs") - triggerAtEpochMs)
+                    .put("sampleArchiveFileName", saved ?: JSONObject.NULL)
+                    .put("artifactStorage", if (saved != null) "ORIGINAL_SESSION_SAMPLE_ARCHIVE"
+                        else "NOT_STORED_IN_DIAGNOSTIC_RUN")
+                    .put("eventId", event.optString("eventId"))
+                    .put("eventSequence", event.optLong("sequence"))
+                target.put(record)
+            }
+        }
+        return screenshots to ocr
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val bytes = ByteArray(8192)
+            while (true) {
+                val n = stream.read(bytes)
+                if (n < 0) break
+                digest.update(bytes, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     private fun selectionJson(s: Selection): JSONObject = JSONObject()
         .put("runId", s.runId ?: JSONObject.NULL)
@@ -251,38 +390,59 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
 
     private fun writeDecisionReferences(incident: File) {
         val lines = JSONArrayLines(maxRows = MAX_DECISION_ROWS, maxBytes = 32 * 1024)
+        var omitted = 0L
+        var invalid = 0L
         val source = File(incident, "timeline.jsonl")
         if (source.isFile) {
             source.bufferedReader(Charsets.UTF_8).useLines { rows ->
                 rows.forEach { raw ->
-                    val envelope = runCatching { JSONObject(raw) }.getOrNull() ?: return@forEach
+                    val envelope = runCatching { JSONObject(raw) }.getOrNull()
+                    if (envelope == null) { invalid++; return@forEach }
                     val event = envelope.optJSONObject("event") ?: return@forEach
                     val decision = event.has("previousState") && !event.isNull("previousState") ||
                         event.has("currentState") && !event.isNull("currentState") ||
                         event.has("reason") && !event.isNull("reason") ||
                         event.has("result") && !event.isNull("result")
                     if (!decision) return@forEach
-                    lines.add(JSONObject()
+                    val producer = event.optString("eventType") == "EVIDENCE_STATE_DECISION" &&
+                        event.optString("inputOrigin") == "STATE_MACHINE_DECISION"
+                    val details = event.optString("inputOriginEvidence")
+                    fun token(name: String): String? {
+                        if (!producer) return null
+                        val item = details.split(';').firstOrNull { it.startsWith(name + "=") }
+                            ?.substringAfter('=')
+                        return item?.takeIf { it.matches(Regex("[A-Z0-9_]{1,100}")) }
+                    }
+                    val record = JSONObject()
                         .put("eventSequence", event.optLong("sequence"))
                         .put("phase", if (event.optString("eventType") == "RECOVERY_TRANSACTION_RESOLVED" &&
                             event.optString("result") == "ACTIVE") "POST_RECOVERY"
                             else envelope.optString("phase"))
-                        .put("rule", "NOT_EMITTED_BY_PRODUCER")
+                        .put("rule", token("rule") ?: "NOT_EMITTED_BY_PRODUCER")
+                        .put("decisionSource", if (producer) "PRODUCER_BRANCH" else "LEGACY_EVENT_SUMMARY")
                         .put("decisionInput", JSONObject()
                             .put("previousState", event.opt("previousState") ?: JSONObject.NULL)
                             .put("windowId", event.opt("windowId") ?: JSONObject.NULL)
                             .put("pageGeneration", event.opt("pageGeneration") ?: JSONObject.NULL)
                             .put("inputOrigin", event.opt("inputOrigin") ?: JSONObject.NULL))
                         .put("reason", event.opt("reason") ?: JSONObject.NULL)
-                        .put("expectedResult", "NOT_EMITTED_BY_PRODUCER")
+                        .put("expectedResult", token("expected") ?: "NOT_EMITTED_BY_PRODUCER")
                         .put("actualResult", event.opt("result") ?: JSONObject.NULL)
                         .put("currentState", event.opt("currentState") ?: JSONObject.NULL)
-                        .put("nextAction", "NOT_EMITTED_BY_PRODUCER")
-                        .put("sourcePath", "timeline.jsonl"))
+                        .put("nextAction", token("next") ?: "NOT_EMITTED_BY_PRODUCER")
+                        .put("sourcePath", "timeline.jsonl")
+                    if (!lines.add(record)) omitted++
                 }
             }
         }
         writeAtomic(File(incident, "decision_trace.jsonl"), lines.content())
+        writeAtomic(File(incident, "decision_trace_meta.json"), JSONObject()
+            .put("schemaVersion", 1)
+            .put("retained", lines.count)
+            .put("omitted", omitted)
+            .put("unparseableSourceLines", invalid)
+            .put("complete", omitted == 0L && invalid == 0L)
+            .toString())
     }
 
     private fun jsonFile(file: File): JSONObject? =

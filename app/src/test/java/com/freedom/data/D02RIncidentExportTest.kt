@@ -1,0 +1,87 @@
+package com.freedom.data
+
+import com.freedom.core.logging.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** D02-R3/R5/R6: bounded reconstructed evidence from actual typed producer events. */
+class D02RIncidentExportTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private fun writeRun(root: File): File {
+        val dir = File(root, "run-test")
+        assertTrue(dir.mkdirs())
+        File(dir, "diagnostic_manifest.json").writeText("""{"schemaVersion":1}""")
+        val incident = File(dir, "incidents/incident-2")
+        assertTrue(incident.mkdirs())
+        fun typed(sequence: Long, type: String, trace: String, level: RunLogLevel,
+                  origin: String? = null, details: String? = null, result: String? = null) =
+            RunDiagnosticInput(type, level, RunLogCategory.TASK, "State", "safe",
+                taskId = "private", traceId = trace, result = result,
+                inputOrigin = origin, inputOriginEvidence = details
+            ).toEvent("run-test", sequence, 1_000L + sequence * 100L, sequence * 100L)
+        val before = typed(1, "DIAGNOSTIC_SCREENSHOT_OBSERVED",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunLogLevel.INFO,
+            "OCR_BATCH_HASH", "SOURCE_CALLBACK_VERIFIED", "SAVED")
+        val trigger = typed(2, "DIAGNOSTIC_OCR_OBSERVED",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunLogLevel.WARN,
+            "OCR_BATCH_HASH", "SOURCE_CALLBACK_VERIFIED", "FAILED")
+        val decision = typed(3, "EVIDENCE_STATE_DECISION", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            RunLogLevel.INFO, "STATE_MACHINE_DECISION",
+            "rule=INCOMPLETE_UNREAD_EVIDENCE;expected=RETRY_ON_FRESH_LIST;next=RECOVER_RETRYABLE_PRIVATE_LIST",
+            "RETRYABLE")
+        val events = listOf(before, trigger, decision)
+        File(dir, "events.jsonl").writeText(events.joinToString("\n") {
+            RunDiagnosticEventJsonCodec.encode(it)
+        } + "\n")
+        File(incident, "timeline.jsonl").writeText(
+            listOf("BEFORE", "TRIGGER", "AFTER").zip(events).joinToString("\n") {
+                """{"phase":"${it.first}","relation":"SAME_TRACE","event":${RunDiagnosticEventJsonCodec.encode(it.second)}}"""
+            } + "\n")
+        File(incident, "capture.json").writeText("""{"captureStatus":"OPEN"}""")
+        File(incident, "transaction.json").writeText("""{"state":"OPEN","occurrences":1}""")
+        File(incident, "capture_end.json").writeText("""{"captureStatus":"RUN_ENDED"}""")
+        return dir
+    }
+
+    @Test fun exportsTrueProducerReferencesAndDecisionsWithNoExtraImageCopy() {
+        val dir = writeRun(folder.root)
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")
+        val evidence = JSONObject(File(dir, "incidents/incident-2/evidence.json").readText())
+        assertEquals(1, evidence.getJSONArray("screenshotReferences").length())
+        assertEquals(1, evidence.getJSONArray("ocrReferences").length())
+        val first = evidence.getJSONArray("screenshotReferences").getJSONObject(0)
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", first.getString("observationId"))
+        assertEquals("LAST_KNOWN", first.getString("phase"))
+        assertEquals("SOURCE_CALLBACK_REFERENCED",
+            evidence.getJSONObject("screenshot").getString("status"))
+        val trace = File(dir, "incidents/incident-2/decision_trace.jsonl").readLines()
+        assertTrue(trace.any { it.contains("INCOMPLETE_UNREAD_EVIDENCE") &&
+            it.contains("RECOVER_RETRYABLE_PRIVATE_LIST") })
+        assertEquals(0L, File(dir, "incidents/incident-2/decision_trace_meta.json")
+            .let { JSONObject(it.readText()).getLong("omitted") })
+        assertTrue(File(dir, "ai_evidence/manifest.json").readText().contains("sha256"))
+    }
+
+    @Test fun filteredExportNeverReplacesCanonicalIncidentOrTimeline() {
+        val dir = writeRun(folder.root)
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")
+        val canonical = File(dir, "incidents/incident-2/incident.json").readText()
+        val originalIndex = File(dir, "ai_evidence/incident_index.jsonl").readText()
+        val selection = RunIncidentAiExport.Selection(incidentId = "incident-2", taskId = "private")
+        val filtered = RunIncidentAiExport.writeSelectedRun(
+            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection,
+            File(folder.root, "selected-view"))
+        assertTrue(filtered.isDirectory)
+        assertFalse(filtered.canonicalPath.startsWith(dir.canonicalPath + File.separator))
+        assertTrue(File(filtered, "incident_index.jsonl").readText()
+            .contains("../run-test/incidents/incident-2/incident.json"))
+        assertTrue(File(filtered, "manifest.json").isFile)
+        assertEquals(canonical, File(dir, "incidents/incident-2/incident.json").readText())
+        assertEquals(originalIndex, File(dir, "ai_evidence/incident_index.jsonl").readText())
+    }
+}

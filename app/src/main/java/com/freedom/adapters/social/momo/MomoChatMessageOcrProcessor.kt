@@ -44,6 +44,7 @@ internal class MomoChatMessageOcrProcessor(
     private val sampleStore: MomoChatSessionSampleStore? = null,
     private val ocrReviewStore: OcrReviewRepository,
     onLog: (String) -> Unit = {},
+    private val onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
 ) : Closeable {
     private data class OcrDetectionBox(
         val text: String,
@@ -147,6 +148,14 @@ internal class MomoChatMessageOcrProcessor(
         isRequestCurrent: () -> Boolean = { true },
         onComplete: (MomoChatOcrResult) -> Unit
     ) {
+        // The screenshot and OCR result share the actual producer observation,
+        // reduced to an opaque hash to avoid logging conversation/session identifiers.
+        val evidenceId = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(batch.effectiveObservationBatchId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(32)
+        fun evidence(kind: String, status: String, sampleName: String? = null) {
+            runCatching { onEvidence(evidenceId, kind, status, sampleName, System.currentTimeMillis()) }
+        }
         val isCurrent = retainOcrReadValidity { !closed && isRequestCurrent() }
         fun invalidatedResult(stage: String): MomoChatOcrResult {
             onLog("OCR_BATCH_INVALIDATED stage=$stage;nextRequest=false")
@@ -216,6 +225,7 @@ internal class MomoChatMessageOcrProcessor(
                     return@captureActiveDisplay
                 }
                 if (frame == null) {
+                    evidence("SCREENSHOT", "MISSING")
                     batchLease.close()
                     onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统截图失败或当前窗口不可截图"))
                     return@captureActiveDisplay
@@ -224,6 +234,9 @@ internal class MomoChatMessageOcrProcessor(
                 val sampleScreenshotPath = runCatching { sampleStore?.saveBitmap("chat_screen", bitmap) }
                     .onFailure { failure -> onLog("OCR_CAPTURE_SAMPLE_SAVE_FAILED：${failure.javaClass.simpleName}") }
                     .getOrNull()
+                evidence("SCREENSHOT",
+                    if (sampleScreenshotPath == null) "PRESENT_NOT_STORED" else "SAVED",
+                    sampleScreenshotPath?.let { java.io.File(it).name })
                 val completionDelivered = java.util.concurrent.atomic.AtomicBoolean(false)
                 val currentRecognition = LinkedHashMap<CropReuseKey, CropRecognition>()
                 val timeoutHandler = Handler(Looper.getMainLooper())
@@ -250,6 +263,12 @@ internal class MomoChatMessageOcrProcessor(
                                 batch.windowSnapshotSignature, currentRecognition.toMap()
                             ))
                         }
+                        evidence("OCR", when {
+                            validResult.invalidated -> "INVALIDATED"
+                            validResult.failureReason != null -> "FAILED"
+                            validResult.failedTargetCount > 0 -> "PARTIAL"
+                            else -> "SUCCEEDED"
+                        })
                         try {
                             // Keep the monitor hidden while the consumer synchronously merges and
                             // persists any capture-derived sample data.
