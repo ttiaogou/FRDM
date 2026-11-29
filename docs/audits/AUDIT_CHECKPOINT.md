@@ -230,3 +230,12 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - **工作区核查**：GitHub API 读取 PP tree/远端 diff；**未执行本地 checkout/status**，因此不声称已验证本地工作区 clean。
 - **下一阶段**：D01-B typed event contract，须经单独任务授权、按 R00/R01/业务测试进行回归；D01-C 因果 ID，D01-D 读取资源治理，D01-E ring/写入治理，均未实施。
 - **本轮验证状态**：文档提交后按实际 GitHub Actions HEAD 更新口头交付；不为记录自引用 SHA 或 CI 未完成而再次修改文件触发循环。
+
+## AI 运行观测系统 D01-B / B1 — 2026-11-29
+
+- **安全基线**：仓库 `ttiaogou/FRDM`，授权分支 `PP`，施工前 HEAD `cdef1e4cc3b4085d99e70edbd8a6ddb48ea71a91`，tree `26a1cf7722751e473b90c50c3dfb1ad549e34e72`；GitHub API 直接提交，不使用本地 checkout，故本地 `git status` 未运行。
+- **任务边界**：B1 仅统一现有 `RunDiagnosticEvent` 的 JSONL v2 事件字段名称/顺序和协议版本常量，属于现有 core 模型与 data codec 职责，不新增诊断入口、owner、业务/手势/页面操作；不提前施工 B2 内部事件转换、B3～B6、D01-C/D/E。
+- **现状/兼容**：旧 codec 使用 `schemaVersion=2` 与 28 个固定 JSON 键；解码历史字段名并保留老的默认值、`LEGACY_INFERRED`/明确声明的 `PRODUCER_DECLARED`；`errorDetail` 仍独立预算持久化。只将 codec 原键引用换成 `RunDiagnosticEventSchema` 常量；输出字段顺序、值、null、脱敏和预算行为保持原状。
+- **永久检测**：新增 core JUnit `RunDiagnosticEventSchemaTest` 保护 v2 28 字段、版本及声明级别/legacy provenance；新增 Python `test_pp_d01b1_diagnostic_event_schema.py` 证明 v2 编解码器/模型精确 SHA 及逆向。R00/R01 以原历史 SHA 为前驱新增精确后继 SHA；R08-E 原先的回退和故障注入断言保留，先逆向撤销 B1 替换再验证旧 R08 源码。
+- **文件审查**：仅 core 模型、data codec、三项既有冻结回归、两项新增回归及本检查点；零删除，无业务、Android Service、Task/UI、持久存储预算、工作流配置变更。D01-A 的 AIOBS-001～012 与旧 D01-013/014、R09G 候选保留。
+- **验证待填**：远端比较提交 diff、架构和全部 JUnit/CodeQL/Freedom+OCR APK 以本轮实际 Actions 结果核实；此静态记录不将尚未完成的 CI 或真机验收写为 PASS。下一步 B2 须独立授权。

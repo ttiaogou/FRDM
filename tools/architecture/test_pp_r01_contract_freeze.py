@@ -1007,6 +1007,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = blob
+        # AI-OBS D01-B1: exact successor of the reviewed R08-E diagnostic
+        # inverse test. Historical R08-E and R10-B pins above remain intact.
+        path = "tools/architecture/test_pp_r08_diagnostic_serialization_migration.py"
+        self.assertEqual("32c7240b5e60dd0a14cce4c0195334e87129adbc", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "726941aa360e75f5721b83b5e668dae2092a955a"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

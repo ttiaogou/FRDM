@@ -722,6 +722,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # AI-OBS D01-B1: retain every historical pin; advance only the two
+        # reviewed schema files with exact expected predecessor blobs.
+        path = "app/src/main/java/com/freedom/data/RunDiagnosticEventJsonCodec.kt"
+        self.assertEqual("62c4d85a7afc2a4e818cd6477ba4405c76315d88", reviewed_s1[path])
+        reviewed_s1[path] = "9e4d4c49d47295442956b206010327c3d5db234c"
+        path = "core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticsModels.kt"
+        self.assertEqual("6834ad927bea816fdadcf8db684af2e25f463b85", reviewed_s1[path])
+        reviewed_s1[path] = "9594561053c79f362fbb1911592ee0c084eb0b32"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

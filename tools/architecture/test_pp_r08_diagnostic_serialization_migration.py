@@ -34,6 +34,15 @@ CODEC_BLOCK = "    fun errorDetailLine(event: RunDiagnosticEvent, detail: String
 FORMATTER_BLOCK = "    /** The existing JSON size ceiling and compatibility fallback, without file ownership. */\n    fun toBoundedJson(report: RunDiagnosticReport): String {\n        val json = toJson(report).toString(2)\n        return if (RunLogBudgetPolicy.utf8Size(json) <= RunLogBudgetPolicy.MAX_DIAGNOSTIC_REPORT_BYTES) {\n            json\n        } else {\n            JSONObject()\n                .put(\"schemaVersion\", 1)\n                .put(\"runId\", report.runId)\n                .put(\"result\", report.result)\n                .put(\"conclusion\", \"诊断 JSON 达到容量上限；请查看同目录的精简 TXT 报告。\")\n                .put(\"issuesOmitted\", report.issues.size)\n                .toString(2)\n        }\n    }\n\n    fun toSummaryText(report: RunDiagnosticReport): String = buildString {\n        append(\"Freedom 任务诊断摘要\\n\")\n        append(\"Run ID：\").append(report.runId).append('\\n')\n        append(\"任务结果：\").append(report.result).append('\\n')\n        append(\"问题数量：\").append(report.issues.size).append('\\n')\n        append(\"结论：\").append(report.conclusion)\n    }\n\n"
 POLICY_IMPORT = "import com.freedom.core.logging.RunLogBudgetPolicy\n"
 
+def restore_b1_codec(codec):
+    from tools.architecture.test_pp_d01b1_diagnostic_event_schema import restore_codec_v2
+    if git_blob(codec.encode("utf-8")) != "9e4d4c49d47295442956b206010327c3d5db234c":
+        raise AssertionError("D01-B1 codec source pin changed")
+    restored = restore_codec_v2(codec)
+    if git_blob(restored.encode("utf-8")) != "62c4d85a7afc2a4e818cd6477ba4405c76315d88":
+        raise AssertionError("D01-B1 codec historical v2 reconstruction changed")
+    return restored
+
 def restore_sources(manager, codec, formatter):
     from tools.architecture.test_pp_r10b_anomaly_node_evidence import BEFORE as R10B_BEFORE, restore_r10b_source
     if git_blob(manager.encode("utf-8")) != R10B_BEFORE[MANAGER]:
@@ -46,7 +55,7 @@ def restore_sources(manager, codec, formatter):
         return source
     restored = {
         MANAGER: inverse(manager, MANAGER_INVERSE),
-        CODEC: inverse(codec, [(CODEC_BLOCK, ""), (POLICY_IMPORT, "")]),
+        CODEC: inverse(restore_b1_codec(codec), [(CODEC_BLOCK, ""), (POLICY_IMPORT, "")]),
         FORMATTER: inverse(formatter, [(FORMATTER_BLOCK, ""), (POLICY_IMPORT, "")]),
     }
     for path, source in restored.items():

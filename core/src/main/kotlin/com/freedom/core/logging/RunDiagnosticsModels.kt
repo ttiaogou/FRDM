@@ -1,5 +1,71 @@
 package com.freedom.core.logging
 
+/** Persisted JSONL event v2 contract. Names and order are compatibility data. */
+object RunDiagnosticEventSchema {
+    const val CURRENT_VERSION = 2
+    const val LEGACY_VERSION = 1
+    const val SCHEMA_VERSION = "schemaVersion"
+    const val SEQUENCE = "sequence"
+    const val EVENT_ID = "eventId"
+    const val RUN_ID = "runId"
+    const val TASK_ID = "taskId"
+    const val TRACE_ID = "traceId"
+    const val TIMESTAMP_EPOCH_MS = "timestampEpochMs"
+    const val ELAPSED_REALTIME_MS = "elapsedRealtimeMs"
+    const val LEVEL = "level"
+    const val CATEGORY = "category"
+    const val COMPONENT = "component"
+    const val EVENT_TYPE = "eventType"
+    const val MESSAGE = "message"
+    const val ACTION_ID = "actionId"
+    const val WINDOW_ID = "windowId"
+    const val PACKAGE_NAME = "packageName"
+    const val ACTIVITY_CLASS = "activityClass"
+    const val PAGE_GENERATION = "pageGeneration"
+    const val INPUT_ORIGIN = "inputOrigin"
+    const val INPUT_ORIGIN_EVIDENCE = "inputOriginEvidence"
+    const val VIEW_ID = "viewId"
+    const val PREVIOUS_STATE = "previousState"
+    const val CURRENT_STATE = "currentState"
+    const val RESULT = "result"
+    const val REASON = "reason"
+    const val ERROR_TYPE = "errorType"
+    const val SEVERITY_SOURCE = "severitySource"
+    const val REQUEST_GENERATION = "requestGeneration"
+
+    /** JSONL keys emitted for every event (nullable keys are still present). */
+    val FIELD_NAMES: List<String> = listOf(
+        SCHEMA_VERSION,
+        SEQUENCE,
+        EVENT_ID,
+        RUN_ID,
+        TASK_ID,
+        TRACE_ID,
+        TIMESTAMP_EPOCH_MS,
+        ELAPSED_REALTIME_MS,
+        LEVEL,
+        CATEGORY,
+        COMPONENT,
+        EVENT_TYPE,
+        MESSAGE,
+        ACTION_ID,
+        WINDOW_ID,
+        PACKAGE_NAME,
+        ACTIVITY_CLASS,
+        PAGE_GENERATION,
+        INPUT_ORIGIN,
+        INPUT_ORIGIN_EVIDENCE,
+        VIEW_ID,
+        PREVIOUS_STATE,
+        CURRENT_STATE,
+        RESULT,
+        REASON,
+        ERROR_TYPE,
+        SEVERITY_SOURCE,
+        REQUEST_GENERATION
+    )
+}
+
 /** Severity levels are stable machine-readable values used by reports and UI filters. */
 enum class RunLogLevel { TRACE, DEBUG, INFO, WARN, ERROR, FATAL }
 

@@ -1,5 +1,6 @@
 package com.freedom.data
 
+import com.freedom.core.logging.RunDiagnosticEventSchema
 import com.freedom.core.logging.RunLogSeveritySource
 import com.freedom.core.logging.RunDiagnosticCounters
 import com.freedom.core.logging.RunDiagnosticEvent
@@ -11,66 +12,66 @@ import org.json.JSONObject
 /** Keeps the persisted diagnostic event schema in one place. Field names are compatibility data. */
 internal object RunDiagnosticEventJsonCodec {
     fun encode(event: RunDiagnosticEvent): String = JSONObject()
-        .put("schemaVersion", 2)
-        .put("sequence", event.sequence)
-        .put("eventId", event.eventId)
-        .put("runId", event.runId)
-        .put("taskId", event.taskId)
-        .put("traceId", event.traceId)
-        .put("timestampEpochMs", event.timestampEpochMs)
-        .put("elapsedRealtimeMs", event.elapsedRealtimeMs)
-        .put("level", event.level.name)
-        .put("category", event.category.name)
-        .put("component", event.component)
-        .put("eventType", event.eventType)
-        .put("message", event.message)
-        .put("actionId", event.actionId ?: JSONObject.NULL)
-        .put("windowId", event.windowId ?: JSONObject.NULL)
-        .put("packageName", event.packageName ?: JSONObject.NULL)
-        .put("activityClass", event.activityClass ?: JSONObject.NULL)
-        .put("pageGeneration", event.pageGeneration ?: JSONObject.NULL)
-        .put("inputOrigin", event.inputOrigin ?: JSONObject.NULL)
-        .put("inputOriginEvidence", event.inputOriginEvidence ?: JSONObject.NULL)
-        .put("viewId", event.viewId ?: JSONObject.NULL)
-        .put("previousState", event.previousState ?: JSONObject.NULL)
-        .put("currentState", event.currentState ?: JSONObject.NULL)
-        .put("result", event.result ?: JSONObject.NULL)
-        .put("reason", event.reason ?: JSONObject.NULL)
-        .put("errorType", event.errorType ?: JSONObject.NULL)
-        .put("severitySource", event.severitySource.name)
-        .put("requestGeneration", event.requestGeneration ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.SCHEMA_VERSION, RunDiagnosticEventSchema.CURRENT_VERSION)
+        .put(RunDiagnosticEventSchema.SEQUENCE, event.sequence)
+        .put(RunDiagnosticEventSchema.EVENT_ID, event.eventId)
+        .put(RunDiagnosticEventSchema.RUN_ID, event.runId)
+        .put(RunDiagnosticEventSchema.TASK_ID, event.taskId)
+        .put(RunDiagnosticEventSchema.TRACE_ID, event.traceId)
+        .put(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS, event.timestampEpochMs)
+        .put(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS, event.elapsedRealtimeMs)
+        .put(RunDiagnosticEventSchema.LEVEL, event.level.name)
+        .put(RunDiagnosticEventSchema.CATEGORY, event.category.name)
+        .put(RunDiagnosticEventSchema.COMPONENT, event.component)
+        .put(RunDiagnosticEventSchema.EVENT_TYPE, event.eventType)
+        .put(RunDiagnosticEventSchema.MESSAGE, event.message)
+        .put(RunDiagnosticEventSchema.ACTION_ID, event.actionId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.WINDOW_ID, event.windowId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.PACKAGE_NAME, event.packageName ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.ACTIVITY_CLASS, event.activityClass ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.PAGE_GENERATION, event.pageGeneration ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.INPUT_ORIGIN, event.inputOrigin ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.INPUT_ORIGIN_EVIDENCE, event.inputOriginEvidence ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.VIEW_ID, event.viewId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.PREVIOUS_STATE, event.previousState ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.CURRENT_STATE, event.currentState ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.RESULT, event.result ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.REASON, event.reason ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.ERROR_TYPE, event.errorType ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.SEVERITY_SOURCE, event.severitySource.name)
+        .put(RunDiagnosticEventSchema.REQUEST_GENERATION, event.requestGeneration ?: JSONObject.NULL)
         .toString()
 
     fun decode(json: JSONObject): RunDiagnosticEvent = RunDiagnosticEvent(
-        sequence = json.optLong("sequence"),
-        eventId = json.optString("eventId"),
-        runId = json.optString("runId"),
-        taskId = json.optString("taskId"),
-        traceId = json.optString("traceId"),
-        timestampEpochMs = json.optLong("timestampEpochMs"),
-        elapsedRealtimeMs = json.optLong("elapsedRealtimeMs"),
-        level = runCatching { RunLogLevel.valueOf(json.optString("level")) }.getOrDefault(RunLogLevel.INFO),
-        category = runCatching { RunLogCategory.valueOf(json.optString("category")) }.getOrDefault(RunLogCategory.GENERAL),
-        component = json.optString("component"),
-        eventType = json.optString("eventType"),
-        message = json.optString("message"),
-        actionId = json.optString("actionId").takeIf(String::isNotBlank),
-        windowId = if (json.has("windowId") && !json.isNull("windowId")) json.optInt("windowId") else null,
-        packageName = json.optString("packageName").takeIf(String::isNotBlank),
-        activityClass = json.optString("activityClass").takeIf(String::isNotBlank),
-        pageGeneration = if (json.has("pageGeneration") && !json.isNull("pageGeneration")) json.optLong("pageGeneration") else null,
-        inputOrigin = json.optString("inputOrigin").takeIf(String::isNotBlank),
-        inputOriginEvidence = json.optString("inputOriginEvidence").takeIf(String::isNotBlank),
-        viewId = json.optString("viewId").takeIf(String::isNotBlank),
-        previousState = json.optString("previousState").takeIf(String::isNotBlank),
-        currentState = json.optString("currentState").takeIf(String::isNotBlank),
-        result = json.optString("result").takeIf(String::isNotBlank),
-        reason = json.optString("reason").takeIf(String::isNotBlank),
-        errorType = json.optString("errorType").takeIf(String::isNotBlank),
-        severitySource = runCatching { RunLogSeveritySource.valueOf(json.optString("severitySource")) }
+        sequence = json.optLong(RunDiagnosticEventSchema.SEQUENCE),
+        eventId = json.optString(RunDiagnosticEventSchema.EVENT_ID),
+        runId = json.optString(RunDiagnosticEventSchema.RUN_ID),
+        taskId = json.optString(RunDiagnosticEventSchema.TASK_ID),
+        traceId = json.optString(RunDiagnosticEventSchema.TRACE_ID),
+        timestampEpochMs = json.optLong(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS),
+        elapsedRealtimeMs = json.optLong(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS),
+        level = runCatching { RunLogLevel.valueOf(json.optString(RunDiagnosticEventSchema.LEVEL)) }.getOrDefault(RunLogLevel.INFO),
+        category = runCatching { RunLogCategory.valueOf(json.optString(RunDiagnosticEventSchema.CATEGORY)) }.getOrDefault(RunLogCategory.GENERAL),
+        component = json.optString(RunDiagnosticEventSchema.COMPONENT),
+        eventType = json.optString(RunDiagnosticEventSchema.EVENT_TYPE),
+        message = json.optString(RunDiagnosticEventSchema.MESSAGE),
+        actionId = json.optString(RunDiagnosticEventSchema.ACTION_ID).takeIf(String::isNotBlank),
+        windowId = if (json.has(RunDiagnosticEventSchema.WINDOW_ID) && !json.isNull(RunDiagnosticEventSchema.WINDOW_ID)) json.optInt(RunDiagnosticEventSchema.WINDOW_ID) else null,
+        packageName = json.optString(RunDiagnosticEventSchema.PACKAGE_NAME).takeIf(String::isNotBlank),
+        activityClass = json.optString(RunDiagnosticEventSchema.ACTIVITY_CLASS).takeIf(String::isNotBlank),
+        pageGeneration = if (json.has(RunDiagnosticEventSchema.PAGE_GENERATION) && !json.isNull(RunDiagnosticEventSchema.PAGE_GENERATION)) json.optLong(RunDiagnosticEventSchema.PAGE_GENERATION) else null,
+        inputOrigin = json.optString(RunDiagnosticEventSchema.INPUT_ORIGIN).takeIf(String::isNotBlank),
+        inputOriginEvidence = json.optString(RunDiagnosticEventSchema.INPUT_ORIGIN_EVIDENCE).takeIf(String::isNotBlank),
+        viewId = json.optString(RunDiagnosticEventSchema.VIEW_ID).takeIf(String::isNotBlank),
+        previousState = json.optString(RunDiagnosticEventSchema.PREVIOUS_STATE).takeIf(String::isNotBlank),
+        currentState = json.optString(RunDiagnosticEventSchema.CURRENT_STATE).takeIf(String::isNotBlank),
+        result = json.optString(RunDiagnosticEventSchema.RESULT).takeIf(String::isNotBlank),
+        reason = json.optString(RunDiagnosticEventSchema.REASON).takeIf(String::isNotBlank),
+        errorType = json.optString(RunDiagnosticEventSchema.ERROR_TYPE).takeIf(String::isNotBlank),
+        severitySource = runCatching { RunLogSeveritySource.valueOf(json.optString(RunDiagnosticEventSchema.SEVERITY_SOURCE)) }
             .getOrDefault(RunLogSeveritySource.LEGACY_INFERRED),
-        requestGeneration = if (json.has("requestGeneration") && !json.isNull("requestGeneration"))
-            json.optLong("requestGeneration") else null
+        requestGeneration = if (json.has(RunDiagnosticEventSchema.REQUEST_GENERATION) && !json.isNull(RunDiagnosticEventSchema.REQUEST_GENERATION))
+            json.optLong(RunDiagnosticEventSchema.REQUEST_GENERATION) else null
     )
 
     fun errorDetailLine(event: RunDiagnosticEvent, detail: String): String = JSONObject()
