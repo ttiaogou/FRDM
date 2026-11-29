@@ -6026,6 +6026,12 @@ class AiReplyObservationRuntime(
             return
         }
         if ((privateDetail || greetingDetail) && !batch.ocrAttempted && batch.ocrTargets.isNotEmpty()) {
+            if (!isSendConfirmationPending() && !isSendControlRecoveryPending() &&
+                !isConversationDraftPending() && !batch.hasResolvedEffectiveTailOwnership()
+            ) {
+                scheduleUnresolvedMessageTailRecheck(batch, greetingDetail)
+                return
+            }
             if (privateDetail && !observedDetail) {
                 val preOcrIdentity = if (currentWindowOnlyFallback) null else runCatching {
                     resolveConversationIdentity(currentSessionCandidate?.contactIdentity, snapshot.chatTitleText)
@@ -6132,6 +6138,16 @@ class AiReplyObservationRuntime(
             if (!observedPrivateDetailVerified(snapshot) || isSendConfirmationPending()) return
         }
         if (draftTargetConfirmed && draftAdmission.retryable) {
+            if (!isSendConfirmationPending() && !isSendControlRecoveryPending() &&
+                !isConversationDraftPending() && batch.effectiveRows.isNotEmpty() &&
+                !batch.hasResolvedEffectiveTailOwnership()
+            ) {
+                // The adapter reacquires structure before OCR. If that later observation
+                // has an unresolved suffix, re-enter the structural stage, not a blind OCR retry.
+                scheduleUnresolvedMessageTailRecheck(batch, greetingDetail)
+                return
+            }
+            logDraftReadDecision(batch, draftAdmission.reason, draftAdmission.detail)
             // Count only independent, matching visual-tail observations in this visit.
             // Actual OCR failures and missing structural evidence keep the old recovery path.
             val stableVisual = messageReadCoordinator.observeStableVisualReadFailure(batch, draftAdmission)
@@ -6171,7 +6187,6 @@ class AiReplyObservationRuntime(
 
         messageReadCoordinator.clearStableVisualReadFailure()
         if (privateDetail && draftAdmission.accepted) {
-            messageReadCoordinator.privateOcrRecoveryAttempt = 0
             messageReadCoordinator.draftReadRetries = 0
         }
         val rowIdentity = when {
@@ -6274,6 +6289,9 @@ class AiReplyObservationRuntime(
                 "nextAction=${if (!draftTargetConfirmed) "NONE" else draftAdmission.recoveryAction.name}")
             false
         } || isConversationDraftPending()
+        if (privateDetail && draftAdmission.accepted && draftHoldsPage) {
+            messageReadCoordinator.privateOcrRecoveryAttempt = 0
+        }
         if (privateDetail && messageReadCoordinator.privateModelRetryAwaitingDraft && draftAdmission.accepted) {
             if (draftHoldsPage) {
                 messageReadCoordinator.privateModelRetryAwaitingDraft = false
@@ -6310,6 +6328,9 @@ class AiReplyObservationRuntime(
                 if (draftHoldsPage) "GREETING_SEND_PENDING：等待本次聊天的全部消息段发送确认；不提前返回"
                 else "GREETING_DRAFT_NOT_READY：保留当前会话与未完成招呼行；等待新鲜消息观察，不以 OCR 归档代替发送"
             )
+            if (draftAdmission.accepted && !draftHoldsPage &&
+                !isSendConfirmationPending() && !isSendControlRecoveryPending()
+            ) scheduleReceivedGreetingsRecoveryRetry("GREETING_DRAFT_NOT_ADMITTED")
             return
         }
         // This method is reached only after the asynchronous callback has passed the active
@@ -6328,7 +6349,8 @@ class AiReplyObservationRuntime(
             } == true)
         ) {
             onLog("AI 会话返回门禁[DRAFT_NOT_STARTED]：最新对方消息可回复，但草稿任务未取得有效终态；不返回列表")
-            if (resumedPrivateVisit || observedDetail) schedulePrivatePreSendReadRetry("UNFINISHED_DRAFT_NOT_ADMITTED")
+            if (privateDetail && !messageReadCoordinator.privateModelRetryAwaitingDraft)
+                schedulePrivatePreSendReadRetry("UNFINISHED_DRAFT_NOT_ADMITTED")
             return
         }
         logTemporaryOcrResults(batch)
@@ -9411,6 +9433,24 @@ class AiReplyObservationRuntime(
         onLog("PRIVATE_READ_DEFERRED：稳定非文本内容无可信待回复文字；保留原会话；本轮延期；不计成功")
         scheduleReturnToSessionList(fresh)
         return true
+    }
+
+    /** Bounded decision metadata from the already validated batch; no payload or identity. */
+    private fun logDraftReadDecision(batch: ChatMessageBatch, reason: String, detail: String) {
+        val rows = batch.rowClassifications.sortedBy { it.rowIndex }.takeLast(12)
+            .joinToString(",") { "${it.rowIndex}:${it.kind.name}/${it.reason.name}" }
+        onLog("AI_MESSAGE_ADMISSION_EVIDENCE task=${if (receivedGreetingsTaskActive) "GREETINGS" else "PRIVATE"};" +
+            "reason=$reason;detail=$detail;status=${batch.status.name};ocrAttempted=${batch.ocrAttempted};" +
+            "rawRows=${batch.rowClassifications.size};effectiveTail=${batch.effectiveRows.lastOrNull()?.rowIndex};" +
+            "resolvedTail=${batch.hasResolvedEffectiveTailOwnership()};rows=$rows")
+    }
+
+    /** Fresh structural observations already precede OCR in both owned task flows. */
+    private fun scheduleUnresolvedMessageTailRecheck(batch: ChatMessageBatch, greeting: Boolean) {
+        messageReadCoordinator.clearStableVisualReadFailure()
+        logDraftReadDecision(batch, "LATEST_EFFECTIVE_ROW_UNCONFIRMED", "STRUCTURE_RECHECK")
+        if (greeting) scheduleReceivedGreetingsRecoveryRetry("MESSAGE_TAIL_STRUCTURE_RECHECK")
+        else schedulePrivatePreSendReadRetry("MESSAGE_TAIL_STRUCTURE_RECHECK")
     }
 
     /**

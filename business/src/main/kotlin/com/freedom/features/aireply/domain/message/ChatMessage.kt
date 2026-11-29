@@ -306,8 +306,18 @@ data class ChatMessageBatch(
         if (!hasConfirmedChatRow(message)) return false
         val row = confirmedRow(message) ?: return false
         if (effectiveRows.lastOrNull() != row || message.bounds.isEmpty) return false
+        return hasResolvedEffectiveTailOwnership()
+    }
+
+    /** Payload-independent proof for the structural stage. It is the same raw suffix
+     * required by draft admission, not a substitute for payload/direction validation.
+     * Legacy unclassified batches retain their existing behavior.
+     */
+    fun hasResolvedEffectiveTailOwnership(): Boolean {
+        if (rowClassifications.isEmpty()) return true
+        val tail = effectiveRows.lastOrNull() ?: return false
         val lastRaw = rowClassifications.maxOf { it.rowIndex }
-        return hasResolvedObservationRange(rowClassifications, row.rowIndex, lastRaw)
+        return hasResolvedObservationRange(rowClassifications, tail.rowIndex, lastRaw)
     }
 
     /** Adjacency is defined by the ordered real-message sequence.

@@ -30,6 +30,9 @@ import com.freedom.features.aireply.domain.message.ChatMessage
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
 import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
+import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import com.freedom.features.aireply.domain.message.ChatMessageType
 import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.MessageReadStatus
@@ -2937,12 +2940,18 @@ class AiReplyObservationRuntimeTest {
         runGreetingChatDetailRouteCase(refreshBeforeBinding = true, conflictingHeaderAfterDeferral = true)
     }
 
+    @Test
+    fun greetingUnresolvedTailRechecksStructureBeforeOcrThenContinuesOriginalDraft() {
+        runGreetingChatDetailRouteCase(unresolvedTailBeforeOcr = true)
+    }
+
     private fun runGreetingChatDetailRouteCase(
         pendingArrival: Boolean = false,
         expireArrival: Boolean = false,
         conflictingHeader: Boolean = false,
         refreshBeforeBinding: Boolean = false,
-        conflictingHeaderAfterDeferral: Boolean = false
+        conflictingHeaderAfterDeferral: Boolean = false,
+        unresolvedTailBeforeOcr: Boolean = false
     ) {
         val scheduler = FakeScheduler()
         val listActivity = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity"
@@ -3100,6 +3109,7 @@ class AiReplyObservationRuntimeTest {
             port.regionResult = originalRegionResult
         }
 
+        if (unresolvedTailBeforeOcr) port.classifiedTailKind = ChatMessageRowKind.UNKNOWN
         port.page = chatDetailSnapshot().let {
             if (conflictingHeaderAfterDeferral) it.copy(chatTitleText = "与Different Contact对话") else it
         }
@@ -3112,6 +3122,18 @@ class AiReplyObservationRuntimeTest {
             assertEquals(0, greetingDrafts)
             assertEquals(0, privateDrafts)
             return
+        }
+        if (unresolvedTailBeforeOcr) {
+            runUntil(scheduler, 40) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
+            val reads = port.messageReads
+            runUntil(scheduler, 40) { port.messageReads > reads }
+            assertEquals(0, port.ocrAsyncReadRequests)
+            assertEquals(0, greetingDrafts)
+            assertEquals(0, port.greetingDetailCompletionCalls)
+            assertEquals(leaseBeforeBinding, owner.currentLease())
+            assertTrue(logs.any { it.contains("AI_MESSAGE_ADMISSION_EVIDENCE") &&
+                it.contains("2:UNKNOWN/UNRECOGNIZED_STRUCTURE") })
+            port.classifiedTailKind = ChatMessageRowKind.NON_MESSAGE
         }
         runUntil(scheduler, 40) { greetingDrafts == 1 }
         if (refreshBeforeBinding) {
@@ -10895,6 +10917,73 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun privateUnresolvedTailAndRejectedDraftContinueWithoutFalseCompletion() {
+        val scheduler = FakeScheduler()
+        val candidate = sessionCandidate(completeBoundaryEvidence = true)
+        val inbox = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = "com.immomo.momo.maintab.MaintabActivity",
+            pageKind = ChatPageKind.CHAT_LIST,
+            scannedNodeCount = 80, editableInputCount = 0, messageListCount = 0,
+            sendActionCount = 0, messageRelatedViewIdCount = 0, hasChatTab = true,
+            messageListTarget = null, inputFieldTarget = null,
+            chatListViewport = ScreenRect(0, 120, 720, 1480),
+            chatListCandidates = listOf(candidate), windowGeneration = 1L
+        )
+        val port = FakeChatPort().apply {
+            sessionRunEnabled = true
+            resolvedTapBounds = candidate.rowBounds
+            simulateStructureThenOcr = true
+            ocrDebugTextByRowIndex = mapOf(1 to "sample")
+            classifiedTailKind = ChatMessageRowKind.UNKNOWN
+            page = inbox
+        }
+        val logs = ArrayList<String>()
+        var draftCalls = 0
+        var draftPending = false
+        val runtime = AiReplyObservationRuntime(
+            scheduler = scheduler,
+            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+            chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+            gesturePolicy = object : TestGestureApi {
+                override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
+                    if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()
+                    listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
+                    return GestureSubmission.ACCEPTED
+                }
+            },
+            targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true },
+            onLog = logs::add, inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+            fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
+            isConversationDraftPending = { draftPending },
+            onDraftConversationObserved = { batch, _, _, _ ->
+                assertTrue(batch.ocrAttempted)
+                draftCalls++
+                draftPending = draftCalls == 2
+                draftPending
+            }
+        )
+        runtime.scheduleInitialObservation()
+        runUntil(scheduler, 180) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
+        val reads = port.messageReads
+        runUntil(scheduler, 160) { port.messageReads > reads }
+        assertEquals(0, port.ocrAsyncReadRequests)
+        assertEquals(0, draftCalls)
+        assertEquals(0, port.navigateBackCalls)
+        assertEquals(0, port.persistedChatSamples)
+        port.classifiedTailKind = ChatMessageRowKind.NON_MESSAGE
+        runUntil(scheduler, 160) { logs.any { it.contains("UNFINISHED_DRAFT_NOT_ADMITTED") } }
+        assertEquals(1, draftCalls)
+        assertEquals(0, port.navigateBackCalls)
+        assertEquals(0, port.persistedChatSamples)
+        runUntil(scheduler, 160) { draftCalls == 2 }
+        assertEquals(2, port.ocrAsyncReadRequests)
+        assertTrue(draftPending)
+        assertEquals(0, port.navigateBackCalls)
+        assertTrue(logs.none { it.contains("PAIRED_QUOTA[COUNT]") })
+    }
+
+    @Test
     fun privateTechnicalModelFailureWaitsForFreshComposerThenRestartsOcrWithoutBack() {
         val scheduler = FakeScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
@@ -11520,6 +11609,7 @@ class AiReplyObservationRuntimeTest {
         var lastMessageLimit = 0
         var lastMessagePage: ChatPageSnapshot? = null
         var visualOnlyMessages = false
+        var classifiedTailKind: ChatMessageRowKind? = null
         var greetingVisualDeferralCalls = 0
         var messageContentQuality = MessageContentQuality.VERIFIED
         var messageDirection = ChatMessageDirection.INCOMING
@@ -11897,7 +11987,7 @@ class AiReplyObservationRuntimeTest {
                 bounds = ScreenRect(10, 20, 300, 80),
                 directionEvidence = DirectionEvidence.BUBBLE_GEOMETRY,
                 contentQuality = if (visualOnlyMessages) MessageContentQuality.AMBIGUOUS else messageContentQuality,
-                observationRowIndex = if (visualOnlyMessages) 1 else null
+                observationRowIndex = if (visualOnlyMessages || classifiedTailKind != null) 1 else null
             )
             return ChatMessageBatch(
                 status = messageReadStatuses.getOrNull(messageReads - 1) ?: MessageReadStatus.SUCCESS,
@@ -11928,7 +12018,16 @@ class AiReplyObservationRuntimeTest {
                 ocrFailedTargetCount = if (ocrDebugTextByRowIndex == null && !simulateOcrWithoutDebugPayload) 0 else {
                     (1 - (ocrDebugTextByRowIndex?.values?.count(String::isNotBlank) ?: 0)).coerceAtLeast(0)
                 },
-                ocrDebugTextByRowIndex = ocrDebugTextByRowIndex
+                ocrDebugTextByRowIndex = ocrDebugTextByRowIndex,
+                rowClassifications = classifiedTailKind?.let { kind ->
+                    listOf(
+                        ChatMessageRowClassification(1, message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                            ChatMessageRowReason.FORMAL_MESSAGE_BODY),
+                        ChatMessageRowClassification(2, ScreenRect(10, 90, 300, 150), kind,
+                            if (kind == ChatMessageRowKind.NON_MESSAGE) ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
+                            else ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+                    )
+                }.orEmpty()
             )
         }
     }

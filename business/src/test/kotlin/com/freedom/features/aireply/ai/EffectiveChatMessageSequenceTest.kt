@@ -92,6 +92,23 @@ class EffectiveChatMessageSequenceTest {
         assertFalse(unread.hasCompleteEffectiveMessageSequence())
     }
 
+    @Test fun structuralTailProofDoesNotDependOnOcrPayloadAndDoesNotGrantDraftAdmission() {
+        val structure = batch(messages = emptyList()).copy(ocrAttempted = false)
+        assertTrue(structure.hasResolvedEffectiveTailOwnership())
+        assertFalse(VisibleDraftContext.assess(structure).accepted)
+        assertFalse(structure.copy(rowClassifications = observedRows.map {
+            if (it.rowIndex == 6) unknown(6) else it
+        }).hasResolvedEffectiveTailOwnership())
+        assertFalse(structure.copy(rowClassifications = observedRows.filterNot { it.rowIndex == 5 })
+            .hasResolvedEffectiveTailOwnership())
+        assertFalse(structure.copy(rowClassifications = observedRows + auxiliary(6))
+            .hasResolvedEffectiveTailOwnership())
+        val complete = batch(messages = listOf(text(1).copy(direction = ChatMessageDirection.OUTGOING),
+            text(3), text(4)))
+        assertTrue(VisibleDraftContext.assess(complete).accepted)
+        assertEquals(text(4), VisibleDraftContext.replyTarget(complete))
+    }
+
     @Test fun latestUnknownOrUnreadRowCannotPromoteOlderVerifiedText() {
         val unknownTail = batch(observedRows.map { if (it.rowIndex == 6) unknown(6) else it },
             listOf(text(1), text(3), text(4)))

@@ -120,6 +120,12 @@
     "R02GestureDispatchTraceTest"
   ],
   "accepted_cases": {
+    "MomoChatRowClassificationTest": [
+      "capturedEmbeddedPresentationUsesRendererEvidenceNotCardSubtype"
+    ],
+    "EffectiveChatMessageSequenceTest": [
+      "structuralTailProofDoesNotDependOnOcrPayloadAndDoesNotGrantDraftAdmission"
+    ],
     "AiReplyObservationRuntimeTest": [
       "pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture",
       "identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified",
@@ -127,6 +133,8 @@
       "greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery",
       "unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding",
       "unboundGreetingRegionRefreshCannotAdmitDifferentChat",
+      "greetingUnresolvedTailRechecksStructureBeforeOcrThenContinuesOriginalDraft",
+      "privateUnresolvedTailAndRejectedDraftContinueWithoutFalseCompletion",
       "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
       "greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn",
       "greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded",

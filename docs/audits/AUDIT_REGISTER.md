@@ -219,3 +219,15 @@ REC-ISOLATION-001 CI 接续：PP `aa004ab557a3818fac875fb8639a71ea4307cdda`，Fr
 新增三项回归及现有结果映射。未改变业务任务、手势、页面指纹、恢复 reducer、统一入口、ZIP 打包接口或协议版本；无新增 owner。无本地 Gradle 或完整 checkout，真机回归待验。分配保留只保护显式键免受无键 WARN 竞争，不能保证无限或任意多的已关联 WARN 全部取证；原始日志继续有界留存，不把所有 WARN 或预算拒绝当成业务失败。其他误分类候选（未读审计聚合字段、结构探针、legacy recovery 重复记录）仍待精确生产者证据审计，不进行宽泛降级或猜测合并。
 
 OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，Freedom CI 46288373019 job 141426688791，core 307 项中 1 项失败（正常 CHAT_DETAIL_VERIFIED 仍为 WARN），app 1010 项中 1 项失败（Only a sealed run can be selectively indexed）。精确正常里程碑匹配移至通用关键词判断前，保持完整匹配、真实异常后缀及显式 producer WARN 原断言；具体分类运行分支未本地复现。新增晚到终态测试补原有 diagnostic_manifest.json 封存 fixture，不修改生产封存门禁、期望值或删减断言。架构、Freedom APK、OCR APK 及源码导出已通过，上一轮单测失败；本轮完整 CI 待验。
+
+
+## FULL-01/02/04/06：正向消息与读取准入闭环（2026-11-29）
+
+| 编号 | 类型 | 证据及修改 | 状态 | 待验 |
+| --- | --- | --- | --- | --- |
+| FULL-01 | 消息归属/高 | 013447-496 ZIP SHA-256 bfb173df9215e22c001904904a744bd3bf911e3d40d8026dd95e6e66dccef465，page_018.txt 与 00003_chat_screen.png（不入仓）：Row 3 完整可见的 message_root/头像/正式消息内容外壳中只有独立 mgs_show_web/WebView 展示宿主及 cover/default 展示结构，无正式正文/媒体；Row 4 通用辅助行。用户确认两条正文。限定完整可见、完整层级、唯一展示分支、无竞争正文/媒体/候选及未知兄弟 payload，复用既有 NON_MESSAGE 归属；不是卡片类型、文字、WebView 通配过滤；其它未知结构保留。原逐行运行分类未记录。 | VERIFY_PENDING | 实际分类器、OCR 分类合并与有效序列组合测试；设备复测 |
+| FULL-02 | 活性/高 | 同包 seq838–1203 五次 OCR 2/2 成功但末行未确认；共享 ChatMessageBatch 提取原 suffix 证明供 OCR 前结构阶段复用，未解决时走现有只读回退，禁止因缺失结构重复 OCR；OCR 重取发现新未知尾部亦重走原结构观察。保持发送确认路径、视觉延期和所有下游安全条件。 | VERIFY_PENDING | 私聊/招呼 runtime 组合测试 |
+| FULL-04 | 诊断/中 | 原 6134–6169 拒绝早退导致 6401–6407 结构摘要无法输出；拒绝时新增有界只读行索引/枚举/有效末行诊断，复用原 onLog，不扫描节点、不记录正文/身份。 | VERIFY_PENDING | 检查导出及日志容量 |
+| FULL-06 | 活性/高 | 原 6324–6332 普通列表私聊 callback=false 后无显式重检；招呼同类。仅已准入但没有草稿占用/成功终态走原有低频重检，不把未启动当成功；private recovery attempt 在草稿实际占用时复位。 | VERIFY_PENDING | 普通私聊 callback 首次拒绝后再次准入组合测试；招呼待真机 |
+
+基线 PP `1522f74d020efd08296bbae9758d9991fc22c9c9`，Freedom CI 46289072893 五 job success。FULL-03/05/07/08 及整条真实业务组合 FULL-09 保留待后续阶段；没有证明可删的旧代码。原始 Android 节点/原生插件与模型服务未执行；组合测试使用脱敏结构及 fake port，不能宣称真机等价。保持原架构、原门禁、手势、页面指纹、发送、配额、持久化、CI 不变。

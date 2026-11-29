@@ -642,7 +642,9 @@ internal class MomoChatMessageReader(
 
         fun classify(candidate: ChatMessageCandidate? = null, target: ChatMessageOcrTarget? = null) =
             MomoChatRowCandidatePolicy.classifyCollectedRow(rowIndex, rowBounds, layoutNodeEvidence,
-                visibleFormalBodies, !truncated && !classificationIncomplete && coordinateSpaceReliable, candidate, target)
+                visibleFormalBodies, !truncated && !classificationIncomplete && coordinateSpaceReliable, candidate, target,
+                rowFullyVisible = rowBounds.left >= listBounds.left && rowBounds.right <= listBounds.right &&
+                    rowBounds.top >= listBounds.top && rowBounds.bottom <= listBounds.bottom)
         if (!hasFormalContainer && !hasMediaContainer) {
             // Preserve the existing message read/counter behavior for non-candidates.
             return RowRead(null, false, 0, 0, classification = classify())

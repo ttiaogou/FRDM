@@ -413,3 +413,11 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 原包 15 个未确认 incident 不等于 15 次业务失败。无精确证据不猜测，仍存在有限预算、未关联历史日志及真机复测缺口。详见 AUDIT_REGISTER.md OBS-CLOSURE-001/002。
 
 - 第三批 CI 接续：reviewedHead `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，reviewedTree `0b27d446c21e7df9e45407503f5526158efe816f`；46288373019 单测两项失败，按 OBS-CLOSURE-001/002 修正精确正常事件判定顺序及补封存测试 fixture；不修改业务、容量、恢复关联、生产导出门禁、CI 或断言。新 CI 待验，本地 Gradle/设备 NOT_RUN。
+
+
+## 全业务链集中施工第一批：正向识别与读取准入闭环
+
+- reviewedHead: `1522f74d020efd08296bbae9758d9991fc22c9c9`
+- reviewedTree: `13d7e6d5afd727278f087cf4c37055fab3ce61a1`
+- 基线完整 CI 46289072893 success；范围 FULL-01/02/04/06，使用原有 classifier、batch suffix 证明、runtime、read coordinator、恢复调度与日志入口。新增四项脱敏结构/有效序列/私聊招呼组合回归，纳入原结果映射；不变更 owner，不新增或删除文件，不改手势、指纹、发送、配额、CI 或断言。
+- 本地完整 Gradle 未执行，CI 和设备待验；先确认正向正文/媒体保护、未确认行拒绝、结构变化后恢复 OCR 与草稿、未产生虚假配额或返回。FULL-03/05/07/08、FULL-09 后续独立处理。
