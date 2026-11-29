@@ -8,21 +8,18 @@ WORKFLOW = ROOT / ".github/workflows/android-build.yml"
 
 def violations(source):
     issues = []
-    main = source.split("  build-freedom-apk:\n", 1)[-1].split("  build-ocr-plugin-apk:\n", 1)[0]
+    main = source.split("  build-freedom-apk:\n", 1)[-1].split("  codeql:\n", 1)[0]
     publish = main.split("  publish-apks:\n", 1)[-1]
     main = main.split("  publish-apks:\n", 1)[0]
-    independent = source.split("  build-ocr-plugin-apk:\n", 1)[-1].split("  codeql:\n", 1)[0]
     ordered = [
         "      - name: Build Freedom debug APK",
-        'cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-debug.apk"',
         ":app:assembleDebug",
-        "      - name: Build matching OCR delivery APK on this runner",
-        ":ocr-plugin:assembleDebug",
+        "      - name: Test and build matching OCR delivery APK on this runner",
+        ":ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug",
         "      - name: Verify all delivery APK signatures before upload",
-        'ordinary="$(signer_digest "$RUNNER_TEMP/app-debug.apk")"',
-        'slim="$(signer_digest "$RUNNER_TEMP/freedom-slim-debug.apk")"',
+        'ordinary="$(signer_digest "app/build/outputs/apk/debug/app-debug.apk")"',
         'ocr="$(signer_digest "ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk")"',
-        'if [[ "$ordinary" != "$slim" || "$ordinary" != "$ocr" ]]; then',
+        'if [[ "$ordinary" != "$ocr" ]]; then',
         "exit 1",
         "R09F_APK_SIGNING_PAIR_VERIFIED",
         "      - name: Prepare verified APK build candidate (not for delivery)",
@@ -37,10 +34,9 @@ def violations(source):
             cursor = pos + len(token)
     for token in ('verify --verbose --print-certs "$apk")" || return 1',
                   'if [[ ! "$digest" =~ ^[0-9a-fA-F]{64}$ ]]; then',
-                  'cp "$RUNNER_TEMP/app-debug.apk" "$staging/app-debug.apk"',
-                  'cp "$RUNNER_TEMP/freedom-slim-debug.apk" "$staging/freedom-slim-debug.apk"',
+                  'cp app/build/outputs/apk/debug/app-debug.apk "$staging/app-debug.apk"',
                   'cp ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk "$staging/ocr-plugin-debug.apk"',
-                  'sha256sum app-debug.apk freedom-slim-debug.apk ocr-plugin-debug.apk > SHA256SUMS',
+                  'sha256sum app-debug.apk ocr-plugin-debug.apk > SHA256SUMS',
                   'candidate-name: ${{ steps.prepare-candidate.outputs.name }}',
                   'name: ${{ steps.prepare-candidate.outputs.name }}',
                   'path: ${{ runner.temp }}/freedom-apk-candidate/',
@@ -50,7 +46,7 @@ def violations(source):
             issues.append("missing signature or artifact guard: " + token)
     if re.findall(r"^    needs: (.+)$", main, re.M) != ["arch-guard"]:
         issues.append("APK compilation must run alongside the other gates")
-    required = {"arch-guard", "test", "build-ocr-plugin-apk", "codeql", "build-freedom-apk"}
+    required = {"arch-guard", "test", "codeql", "build-freedom-apk"}
     deps = re.findall(r"^    needs: \[([^\]]+)\]$", publish, re.M)
     if len(deps) != 1 or set(part.strip() for part in deps[0].split(",")) != required:
         issues.append("official delivery must require every successful job")
@@ -63,7 +59,6 @@ def violations(source):
         "      - name: Verify staged APK bytes before official delivery",
         "sha256sum --strict --check SHA256SUMS",
         "      - name: Upload Freedom debug APK",
-        "      - name: Upload shrink-only Freedom debug APK",
         "      - name: Upload OCR plugin debug APK",
     )
     cursor = 0
@@ -73,21 +68,24 @@ def violations(source):
             issues.append("missing or reordered official delivery step: " + token)
         else:
             cursor = pos + len(token)
-    for filename in ("app-debug.apk", "freedom-slim-debug.apk", "ocr-plugin-debug.apk"):
+    for filename in ("app-debug.apk", "ocr-plugin-debug.apk"):
         if "path: ${{ runner.temp }}/freedom-apk-candidate/" + filename not in publish:
             issues.append("official delivery must use verified staged APK: " + filename)
         if "test -s " + filename not in publish:
             issues.append("missing required staged APK check: " + filename)
-    if main.count("uses: actions/upload-artifact@v4") != 1 or publish.count("if-no-files-found: error") != 3:
-        issues.append("expected one candidate upload and three fail-closed official uploads")
-    for name in ("Freedom-debug-apk", "Freedom-slim-debug-apk", "Freedom-OCR-plugin-debug-apk"):
+    if main.count("uses: actions/upload-artifact@v4") != 1 or publish.count("if-no-files-found: error") != 2:
+        issues.append("expected one candidate upload and two fail-closed official uploads")
+    for name in ("Freedom-debug-apk", "Freedom-OCR-plugin-debug-apk"):
         if (len(re.findall(r"^\s+name: " + re.escape(name) + r"$", source, re.M)) != 1
                 or not re.search(r"^\s+name: " + re.escape(name) + r"$", publish, re.M)):
             issues.append("official delivery artifact must be unique: " + name)
-    if ":ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug" not in independent:
-        issues.append("independent OCR test/build removed")
-    if "upload-artifact" in independent:
-        issues.append("independent runner must not publish unpaired delivery APK")
+    for task in (":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest"):
+        if source.count(task) != 1 or main.count(task) != 1:
+            issues.append("required task must execute exactly once on paired runner: " + task)
+    for obsolete in ("freedomShrinkDebug", "freedom-slim-debug.apk", "Freedom-slim-debug-apk",
+                     "  build-ocr-plugin-apk:"):
+        if obsolete in source:
+            issues.append("obsolete comparison or duplicate build: " + obsolete)
     return issues
 
 class PpR09fApkDeliveryTest(unittest.TestCase):
@@ -111,8 +109,8 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
         for old, new in (
             ("    # Compilation is independent of the other checks; only delivery waits for them.\n    needs: arch-guard",
              "    # Compilation is independent of the other checks; only delivery waits for them.\n    needs: [arch-guard, test]"),
-            ("needs: [arch-guard, test, build-ocr-plugin-apk, codeql, build-freedom-apk]",
-             "needs: [arch-guard, build-ocr-plugin-apk, codeql, build-freedom-apk]"),
+            ("needs: [arch-guard, test, codeql, build-freedom-apk]",
+             "needs: [arch-guard, codeql, build-freedom-apk]"),
             ("    name: Publish verified Freedom APKs", "    name: Publish verified Freedom APKs\n    if: always()"),
             ("sha256sum --strict --check SHA256SUMS", "echo unchecked"),
             ("name: ${{ needs.build-freedom-apk.outputs.candidate-name }}", "name: arbitrary-candidate"),
@@ -121,3 +119,9 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
             self.assertIn(old, source)
             with self.subTest(old=old):
                 self.assertTrue(violations(source.replace(old, new, 1)))
+
+    def test_rejects_duplicate_assembly_or_comparison_build(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        for extra in (":ocr-plugin:assembleDebug", ":app:assembleDebug", "-PfreedomShrinkDebug=true"):
+            with self.subTest(extra=extra):
+                self.assertTrue(violations(source + "\n" + extra + "\n"))

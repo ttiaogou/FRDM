@@ -836,8 +836,8 @@ class ArchitectureBoundaryTest {
             .map { it.groupValues[1] }
             .toList()
         assertEquals(
-            "CI must keep the architecture gate, test, both APK builds and CodeQL as five jobs",
-            listOf("arch-guard", "test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"),
+            "CI must keep the architecture gate, tests, paired APK build, gated publication and CodeQL",
+            listOf("arch-guard", "test", "build-freedom-apk", "publish-apks", "codeql"),
             jobIds
         )
 
@@ -867,7 +867,7 @@ class ArchitectureBoundaryTest {
         )
         assertTrue("Architecture gate must validate Android XML resources", architectureJob.contains("ET.parse(path)"))
 
-        for (jobId in listOf("test", "build-freedom-apk", "build-ocr-plugin-apk")) {
+        for (jobId in listOf("test", "build-freedom-apk")) {
             val body = jobBody(jobId)
             assertTrue(
                 "$jobId must wait for the full architecture and resource gate",
@@ -887,24 +887,36 @@ class ArchitectureBoundaryTest {
         assertTrue("CI must require actual business capability results",
             testJob.contains("python3 tools/architecture/verify_business_results.py"))
         val freedomJob = jobBody("build-freedom-apk")
-        assertTrue("Delivery APK must wait for all required verification jobs",
-            jobDependencies(freedomJob).containsAll(setOf("arch-guard", "test", "build-ocr-plugin-apk", "codeql")))
-        val ocrJob = jobBody("build-ocr-plugin-apk")
+        val publishJob = jobBody("publish-apks")
+        assertEquals("APK compilation must run in parallel with tests and CodeQL",
+            setOf("arch-guard"), jobDependencies(freedomJob))
+        assertEquals("Official delivery must wait for every required verification job",
+            setOf("arch-guard", "test", "codeql", "build-freedom-apk"), jobDependencies(publishJob))
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
-        assertTrue("CI must build the OCR plugin debug APK", ocrJob.contains(":ocr-plugin:assembleDebug"))
-        assertTrue("Freedom APK must be uploaded", freedomJob.contains("Freedom-debug-apk"))
-        assertTrue("OCR APK must be uploaded", freedomJob.contains("Freedom-OCR-plugin-debug-apk"))
-        assertTrue("CI must independently test the OCR plugin", ocrJob.contains(":ocr-plugin:testDebugUnitTest"))
-        assertTrue("CI must build the matching OCR delivery APK on the Freedom runner",
-            freedomJob.contains(":ocr-plugin:assembleDebug"))
-        val signatureGate = freedomJob.indexOf("      - name: Verify all delivery APK signatures before upload".trimStart())
-        assertTrue("CI must verify delivery signatures", signatureGate >= 0)
-        for (upload in listOf("Upload Freedom debug APK", "Upload shrink-only Freedom debug APK", "Upload OCR plugin debug APK")) {
-            assertTrue("$upload must follow the signing gate",
-                freedomJob.indexOf("- name: $upload") > signatureGate)
+        assertTrue("CI must test and build the matching OCR plugin on the same runner",
+            freedomJob.contains(":ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug"))
+        for (task in listOf(":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest")) {
+            assertEquals("Required task must execute exactly once: $task",
+                1, Regex(Regex.escape(task)).findAll(workflow).count())
         }
-        assertFalse("Independent OCR runner must not upload an unpaired delivery APK",
-            ocrJob.contains("Freedom-OCR-plugin-debug-apk"))
+        assertFalse("Routine CI must not build the comparison APK", workflow.contains("freedomShrinkDebug"))
+        assertFalse("Routine CI must not upload the comparison APK", workflow.contains("Freedom-slim-debug-apk"))
+        val signatureGate = freedomJob.indexOf("- name: Verify all delivery APK signatures before upload")
+        assertTrue("CI must verify delivery signatures", signatureGate >= 0)
+        assertTrue("Candidate upload must follow signature verification",
+            freedomJob.indexOf("- name: Stage verified APK candidate for delivery job") > signatureGate)
+        val integrityGate = publishJob.indexOf("sha256sum --strict --check SHA256SUMS")
+        assertTrue("Delivery must verify the staged APK bytes", integrityGate >= 0)
+        for ((upload, artifact) in listOf(
+            "Upload Freedom debug APK" to "Freedom-debug-apk",
+            "Upload OCR plugin debug APK" to "Freedom-OCR-plugin-debug-apk"
+        )) {
+            assertTrue("$upload must follow the integrity gate", publishJob.indexOf("- name: $upload") > integrityGate)
+            assertTrue("$artifact must be uploaded", publishJob.contains(artifact))
+            assertFalse("Build runner must not publish unapproved APKs", freedomJob.contains(artifact))
+        }
+        assertFalse("Publication must not bypass failed prerequisites",
+            Regex("(?m)^\\s*(if|continue-on-error):").containsMatchIn(publishJob))
 
         val codeqlJob = jobBody("codeql")
         assertTrue(

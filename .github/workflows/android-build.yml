@@ -172,36 +172,12 @@ jobs:
         run: |
           gradle --no-daemon --build-cache :app:assembleDebug
 
-      - name: Build and compare shrink-only Freedom debug APK
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-debug.apk"
-          gradle --no-daemon --build-cache -PfreedomShrinkDebug=true :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/freedom-slim-debug.apk"
-          python3 - <<'PY'
-          import os
-          import zipfile
-          from pathlib import Path
-
-          def report(path):
-              with zipfile.ZipFile(path) as apk:
-                  dex = [entry for entry in apk.infolist() if entry.filename.endswith(".dex")]
-                  return path.stat().st_size, sum(entry.compress_size for entry in dex), len(dex)
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          baseline = report(root / "app-debug.apk")
-          slim = report(root / "freedom-slim-debug.apk")
-          print("Variant | APK bytes | Compressed DEX bytes | DEX count")
-          print(f"Baseline | {baseline[0]} | {baseline[1]} | {baseline[2]}")
-          print(f"Slim | {slim[0]} | {slim[1]} | {slim[2]}")
-          print(f"Saved bytes: {baseline[0] - slim[0]}")
-          PY
-
-      - name: Build matching OCR delivery APK on this runner
+      - name: Test and build matching OCR delivery APK on this runner
         run: |
           mkdir -p "$HOME/.cache/freedom-ocr"
           gradle --no-daemon --build-cache \
             -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
-            :ocr-plugin:assembleDebug
+            :ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug
 
       - name: Verify all delivery APK signatures before upload
         shell: bash
@@ -219,10 +195,9 @@ jobs:
             fi
             printf '%s\n' "$digest"
           }
-          ordinary="$(signer_digest "$RUNNER_TEMP/app-debug.apk")"
-          slim="$(signer_digest "$RUNNER_TEMP/freedom-slim-debug.apk")"
+          ordinary="$(signer_digest "app/build/outputs/apk/debug/app-debug.apk")"
           ocr="$(signer_digest "ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk")"
-          if [[ "$ordinary" != "$slim" || "$ordinary" != "$ocr" ]]; then
+          if [[ "$ordinary" != "$ocr" ]]; then
             echo "Delivery APK signing mismatch; refusing to upload incompatible artifacts" >&2
             exit 1
           fi
@@ -235,10 +210,9 @@ jobs:
           set -euo pipefail
           staging="$RUNNER_TEMP/freedom-apk-candidate"
           mkdir -p "$staging"
-          cp "$RUNNER_TEMP/app-debug.apk" "$staging/app-debug.apk"
-          cp "$RUNNER_TEMP/freedom-slim-debug.apk" "$staging/freedom-slim-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$staging/app-debug.apk"
           cp ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk "$staging/ocr-plugin-debug.apk"
-          (cd "$staging" && sha256sum app-debug.apk freedom-slim-debug.apk ocr-plugin-debug.apk > SHA256SUMS)
+          (cd "$staging" && sha256sum app-debug.apk ocr-plugin-debug.apk > SHA256SUMS)
           echo "name=INTERNAL-NOT-FOR-DELIVERY-apk-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Stage verified APK candidate for delivery job
@@ -252,7 +226,7 @@ jobs:
   publish-apks:
     name: Publish verified Freedom APKs
     # Default success condition is intentional: failure, cancellation or skip blocks delivery.
-    needs: [arch-guard, test, build-ocr-plugin-apk, codeql, build-freedom-apk]
+    needs: [arch-guard, test, codeql, build-freedom-apk]
     runs-on: ubuntu-latest
     steps:
       - name: Download verified APK candidate from this run
@@ -267,7 +241,6 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/freedom-apk-candidate"
           test -s app-debug.apk
-          test -s freedom-slim-debug.apk
           test -s ocr-plugin-debug.apk
           sha256sum --strict --check SHA256SUMS
 
@@ -279,14 +252,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload shrink-only Freedom debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Freedom-slim-debug-apk
-          path: ${{ runner.temp }}/freedom-apk-candidate/freedom-slim-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Upload OCR plugin debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -294,48 +259,6 @@ jobs:
           path: ${{ runner.temp }}/freedom-apk-candidate/ocr-plugin-debug.apk
           if-no-files-found: error
           retention-days: 14
-
-  build-ocr-plugin-apk:
-    name: Build OCR plugin debug APK
-    needs: arch-guard
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-
-      - name: Set up Gradle 8.9 and restore Gradle caches
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Restore PaddleOCR SDK and ONNX model cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/freedom-ocr
-          key: freedom-ocr-${{ runner.os }}-${{ hashFiles('ocr-plugin/build.gradle.kts', 'ocr-plugin/src/main/assets/ocr-model-catalog.json') }}
-          restore-keys: |
-            freedom-ocr-${{ runner.os }}-
-
-      - name: Build OCR plugin debug APK
-        run: |
-          mkdir -p "$HOME/.cache/freedom-ocr"
-          gradle --no-daemon --build-cache \
-            -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
-            :ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug
 
   codeql:
     name: Java and Kotlin CodeQL analysis

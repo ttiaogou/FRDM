@@ -23,6 +23,6 @@ JDK 17、Gradle 8.9、Android SDK（compileSdk 35）；实际 CI 以 [.github/wo
     gradle :app:assembleDebug
     gradle :app:testDebugUnitTest
 
-当前 CI 独立执行架构、单元测试、APK、OCR 和 CodeQL 任务。普通、精简主 APK 与 OCR 配套 APK 在同一交付 job 校验签名后分别上传。安装 OCR 时选同一 run 的配套 APK；debug 不代表正式升级签名合同。主 APK 不包含 OCR 引擎/模型；插件独立安装，固定模型随插件 APK 交付。
+当前 CI 先执行架构与资源检查，再并行执行单元测试、配套 APK 构建（含 OCR 单元测试）和 CodeQL。普通主 APK 与 OCR 插件各构建一次，在同一 runner 校验签名；所有门禁成功后由发布 job 校验候选字节并分别上传。例行 CI 不再构建精简对比 APK。安装 OCR 时选同一 run 的配套 APK；debug 不代表正式升级签名合同。主 APK 不包含 OCR 引擎/模型；插件独立安装，固定模型随插件 APK 交付。
 
 [上一验收基线 G01-A CI](https://github.com/ttiaogou/FRDM/actions/runs/46134802486) 全部成功；R09-F F01–F12 真机验收仍未执行。不得将工程构建结果当作设备实测。
