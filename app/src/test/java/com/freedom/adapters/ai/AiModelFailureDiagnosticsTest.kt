@@ -281,7 +281,7 @@ class AiModelFailureDiagnosticsTest {
         assertFalse(fixture.logs.any { it.contains(privateText) })
     }
 
-    @Test fun realHttp200ThreeEmptyResponsesUseConservativeFallbackWithoutSending() {
+    @Test fun realHttp200ThreeEmptyResponsesUseConservativeFallbackAndAwaitConfirmation() {
         val blank = """{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}"""
         val fixture = EmptyHttpRecoveryFixture(listOf(blank, blank, blank))
         assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
@@ -294,8 +294,7 @@ class AiModelFailureDiagnosticsTest {
         assertEquals(1, fixture.sendCount)
         assertTrue(fixture.coordinator.isSendConfirmationPending)
         assertFalse(fixture.coordinator.isPending)
-        assertFalse(fixture.coordinator.isSendConfirmationPending)
-        assertFalse(fixture.coordinator.isConversationReturnBlocked)
+        assertTrue(fixture.coordinator.isConversationReturnBlocked)
         assertEquals(2, fixture.logs.count { it.startsWith("AI 模型空输出有限恢复：") })
         assertTrue(fixture.logs.any { it.contains("MODEL_DECISION_MODEL_CALL_FAILED") })
         assertFalse(fixture.logs.joinToString("\n").contains(privateText))
