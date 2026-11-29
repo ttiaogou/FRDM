@@ -187,4 +187,23 @@ class MomoSayHiNavigationFlowControllerTest {
         assertTrue(controller.isReceivedListConfirmed())
     }
 
+    @Test
+    fun entryStabilityResultSeparatesWaitingFromInactiveObservation() {
+        assertEquals(
+            EntryTargetStabilityResult.NOT_LOCATING_ENTRY,
+            controller.observeStableEntryTarget("window", "entry", 1_000L)
+        )
+
+        controller.beginEntrySearch()
+        assertEquals(
+            EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE,
+            controller.observeStableEntryTarget("window", "entry", 2_000L)
+        )
+        assertEquals(
+            EntryTargetStabilityResult.STABLE,
+            controller.observeStableEntryTarget("window", "entry", 2_250L)
+        )
+    }
+
+
 }
