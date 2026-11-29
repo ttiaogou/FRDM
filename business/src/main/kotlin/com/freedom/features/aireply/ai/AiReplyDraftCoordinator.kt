@@ -139,6 +139,8 @@ class AiReplyDraftCoordinator(
     private var activeDraftVisitToken: String? = null
     private var activeExistingOutgoingKeys: Set<String> = emptySet()
     private var activeTaskId: String? = null
+    /** True only while the deterministic local conservative draft is being delivered. */
+    private var activeLocalConservativeFallback = false
     private var completedPrivateNoReplyVisit: Pair<String, String>? = null
     private var completedGreetingNoReplyVisit: Pair<String, String>? = null
 
@@ -382,6 +384,7 @@ class AiReplyDraftCoordinator(
             activeDraftVisitToken = null
             activeExistingOutgoingKeys = emptySet()
             activeTaskId = null
+            activeLocalConservativeFallback = false
             completedPrivateNoReplyVisit = null
             completedGreetingNoReplyVisit = null
             pendingSendConfirmation = null
@@ -1075,6 +1078,10 @@ class AiReplyDraftCoordinator(
             return
         }
         val conservativeDraft = "？？？"
+        synchronized(lock) {
+            if (!isCurrentGeneration(requestGeneration)) return
+            activeLocalConservativeFallback = true
+        }
         onLog("AI 本地保守策略：trigger=${safeDiagnosticToken(trigger)}；" +
             "draftLength=${conservativeDraft.length}；继续既有输入、发送确认与配额链路")
         val parsedMessages = ReplyMessageSegments.parse(conservativeDraft).messages
@@ -2122,11 +2129,19 @@ class AiReplyDraftCoordinator(
     private fun finish(reasonCode: String, requestGeneration: Long) {
         var terminalLog: RunDiagnosticInput? = null
         var noSendTerminal: AiReplyModelNoSendTerminal? = null
+        val localFallbackFailure = synchronized(lock) {
+            activeLocalConservativeFallback &&
+                (reasonCode.startsWith("DRAFT_INPUT_") ||
+                    reasonCode.startsWith("DRAFT_VERIFY_") ||
+                    reasonCode.startsWith("DRAFT_SEND_") ||
+                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_EMPTY" ||
+                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
+        }
         val technicalPreSendFailure = reasonCode in setOf(
             "DRAFT_GENERATION_FAILED", "BACKGROUND_EXECUTOR_REJECTED",
             "MODEL_DECISION_MODEL_CALL_FAILED", "MODEL_DECISION_EMPTY_MODEL_OUTPUT",
             "MODEL_DECISION_MODEL_OUTPUT_SCHEMA_INVALID"
-        )
+        ) || localFallbackFailure
         val reclaimableFailure = technicalPreSendFailure ||
             reasonCode == "MODEL_EMPTY_RETRY_CONTEXT_CHANGED"
         val durableFailureRecorded = if (reclaimableFailure) {
@@ -2151,6 +2166,7 @@ class AiReplyDraftCoordinator(
             activeRequestId = null
             activeDraftTarget = null
             activeDraftVisitToken = null
+            activeLocalConservativeFallback = false
             if (preSend && reasonCode in setOf("MODEL_BUSINESS_WAIT", "MODEL_BUSINESS_DO_NOT_REPLY") &&
                 visitToken != null && originalTarget != null && id != null
             ) {
