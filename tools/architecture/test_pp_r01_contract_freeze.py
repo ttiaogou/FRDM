@@ -352,6 +352,8 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # D02-R follow-up: exact append-only successor, original R00 and S0 proofs preserved.
                 self.assertEqual("f61db7245471d2f710dd9923bac58f1e45c3edf0", expected[path])
                 expected[path] = "a54afda3e18075b9855a69300667ed84470b7989"
+                self.assertEqual("a54afda3e18075b9855a69300667ed84470b7989", expected[path])
+                expected[path] = "ed761f12edc925c67b7bbdda5854716cbd7363fb"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -1090,6 +1092,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         for path, predecessor, successor in [["tools/architecture/test_pp_l09b_entry_navigation.py","cd4a508a7ff7aa2b31fd41c4cda275c289c293a5","a651495f535ced85a371d60f7da96f67670e6203"],["tools/architecture/test_pp_r10b_anomaly_node_evidence.py","e3a5dc1e77e2a0582a041361f58c0d5a20047cf5","fcad4e0dfd4fef23a269c4fb61ed576224e026ca"]]:
             self.assertEqual(predecessor, reviewed_migration_evidence[path])
             reviewed_migration_evidence[path] = successor
+        # D02-R6 adds a combined-filter regression, retaining all earlier assertions.
+        path = "app/src/test/java/com/freedom/data/D02RIncidentExportTest.kt"
+        self.assertEqual("c3cd387ca9b602ec78a4263c2cb28fbed9d337ac", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "dfad005b2a443c55e8ef6baa03a8a4f0c0c220db"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

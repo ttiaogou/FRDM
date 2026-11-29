@@ -775,6 +775,11 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(predecessor, reviewed_s1[path])
             reviewed_s1[path] = successor
+        # D02-R JVM regressions exercise the real JSON implementation instead of Android stubs.
+        path = "app/build.gradle.kts"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("f4429c6b4636875653fa0bc9abc00a5bfef6c451", reviewed_s1[path])
+        reviewed_s1[path] = "df8f1e99c47c400da7075de293064b256bf40f1f"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

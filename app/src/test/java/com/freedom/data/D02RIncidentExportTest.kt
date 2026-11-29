@@ -84,4 +84,41 @@ class D02RIncidentExportTest {
         assertEquals(canonical, File(dir, "incidents/incident-2/incident.json").readText())
         assertEquals(originalIndex, File(dir, "ai_evidence/incident_index.jsonl").readText())
     }
+
+    @Test fun combinedFiltersExcludeOtherIncidentsTasksAndTimes() {
+        val dir = writeRun(folder.root)
+        val source = File(dir, "events.jsonl")
+        val incident = File(dir, "incidents/incident-2")
+        val other = File(dir, "incidents/incident-4")
+        assertTrue(other.mkdirs())
+        val otherEvent = RunDiagnosticInput("OTHER_FAILURE", RunLogLevel.WARN,
+            RunLogCategory.TASK, "State", "safe", taskId = "greetings")
+            .toEvent(dir.name, 4L, 1_200L, 400L)
+        val encoded = RunDiagnosticEventJsonCodec.encode(otherEvent)
+        source.appendText(encoded + "\n")
+        val unrelatedEvent = otherEvent.copy(sequence = 5L, taskId = "private")
+        source.appendText(RunDiagnosticEventJsonCodec.encode(unrelatedEvent) + "\n")
+        File(other, "timeline.jsonl").writeText("""{"phase":"TRIGGER","event":$encoded}""" + "\n")
+        File(incident, "timeline.jsonl").appendText(
+            """{"phase":"AFTER","event":$encoded}""" + "\n")
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")
+        val sealedFiles = dir.walkTopDown().filter(File::isFile)
+            .associate { it.relativeTo(dir).path to it.readBytes().toList() }
+        val selection = RunIncidentAiExport.Selection(
+            runId = dir.name, sinceEpochMs = 1_200L, untilEpochMs = 1_200L,
+            taskId = "private", incidentId = incident.name
+        )
+        val filtered = RunIncidentAiExport.writeSelectedRun(
+            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection,
+            File(folder.root, "combined-selection")
+        )
+        val selectedIncident = JSONObject(File(filtered, "incident_index.jsonl").readLines().single())
+        val selectedEvent = JSONObject(File(filtered, "timeline.jsonl").readLines().single())
+        assertEquals(incident.name, selectedIncident.getString("incidentId"))
+        assertEquals(2L, selectedEvent.getLong("sequence"))
+        assertEquals(source.canonicalFile,
+            File(filtered, selectedEvent.getString("sourcePath")).canonicalFile)
+        assertEquals(sealedFiles, dir.walkTopDown().filter(File::isFile)
+            .associate { it.relativeTo(dir).path to it.readBytes().toList() })
+    }
 }
