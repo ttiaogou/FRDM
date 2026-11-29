@@ -3510,7 +3510,9 @@ class AiReplyObservationRuntime(
         pageRecoveryVerificationGate.lastRecoveryAndroidReadinessWait = null
         lastIdentityReturnNotConsumedReason = null
         serviceInterruptionCheckpointPersisted = false
-        cancelSessionTransition()
+        // Explicit cancellation precedes retirement of runtime recovery evidence.
+        sessionTransitionTask?.cancel()
+        sessionTransitionScheduleGeneration++
         cancelMessageReadRetry()
         pageObservationCoordinator.clearExplicitInspectionHandle()
         sessionTransitionTask = null
