@@ -33,6 +33,23 @@ object RunIncidentEvidencePolicy {
     )
     enum class Outcome { OPEN, RECOVERING, RESOLVED, UNRESOLVED, INTERRUPTED }
 
+    /** One lifecycle vocabulary for all diagnostic incident owners. */
+    object Lifecycle {
+        val terminal: Set<Outcome> = setOf(Outcome.RESOLVED, Outcome.UNRESOLVED, Outcome.INTERRUPTED)
+        val active: Set<Outcome> = setOf(Outcome.OPEN, Outcome.RECOVERING)
+
+        fun isTerminal(state: Outcome?): Boolean = state in terminal
+        fun canMerge(state: Outcome?): Boolean = state !in terminal
+
+        fun advance(current: Outcome, observed: Outcome?): Outcome = when {
+            observed == null -> current
+            observed in terminal -> observed
+            observed == Outcome.RECOVERING && current == Outcome.OPEN -> Outcome.RECOVERING
+            observed == Outcome.RECOVERING -> Outcome.RECOVERING
+            else -> current
+        }
+    }
+
     fun transactionKey(event: RunDiagnosticEvent): TransactionKey? {
         if (event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED) return null
         val task = known(event.taskId, event.runId) ?: return null

@@ -46,4 +46,16 @@ class RunIncidentClassificationPolicyTest {
             RunIncidentClassificationPolicy.signature(different))
         assertEquals(64, RunIncidentClassificationPolicy.signature(first).value.length)
     }
+
+    @Test fun lifecycleUsesOneTerminalAndMergeVocabulary() {
+        val lifecycle = RunIncidentEvidencePolicy.Lifecycle
+        assertTrue(lifecycle.isTerminal(RunIncidentEvidencePolicy.Outcome.UNRESOLVED))
+        assertFalse(lifecycle.canMerge(RunIncidentEvidencePolicy.Outcome.UNRESOLVED))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.RECOVERING,
+            lifecycle.advance(RunIncidentEvidencePolicy.Outcome.OPEN,
+                RunIncidentEvidencePolicy.Outcome.RECOVERING))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            lifecycle.advance(RunIncidentEvidencePolicy.Outcome.RECOVERING,
+                RunIncidentEvidencePolicy.Outcome.UNRESOLVED))
+    }
 }

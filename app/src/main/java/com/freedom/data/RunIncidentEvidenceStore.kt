@@ -12,6 +12,7 @@ import com.freedom.core.logging.RunIncidentEvidencePolicy
 import com.freedom.core.logging.RunIncidentEvidencePolicy.Relation
 import com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome
 import com.freedom.core.logging.RunIncidentEvidencePolicy.TransactionKey
+import com.freedom.core.logging.RunIncidentEvidencePolicy.Lifecycle
 import com.freedom.core.logging.RunLogBudgetPolicy
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.logging.EvidencePhase
@@ -225,11 +226,11 @@ internal class RunIncidentEvidenceStore(
             event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS
         }
         val terminal = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }
-        if (terminal in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {
+        if (Lifecycle.isTerminal(terminal)) {
             if (key != null) failureStreaks.remove(key)
         }
         val consecutiveFailures = if (level != null && key != null &&
-            terminal !in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {
+            !Lifecycle.isTerminal(terminal)) {
             val signature = RunIncidentClassificationPolicy.signature(event).value
             val previous = failureStreaks.remove(key)
             val count = if (previous != null && previous.signature == signature &&
@@ -243,7 +244,7 @@ internal class RunIncidentEvidenceStore(
         } else 1L
         val classification = RunIncidentClassificationPolicy.classify(event, consecutiveFailures.coerceAtLeast(1L))
         val matching = key?.let(byKey::get)?.takeUnless {
-            it.transaction.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)
+            !Lifecycle.canMerge(it.transaction.state)
         }
         var mergedTrigger = false
         if (matching != null && event.sequence > matching.transaction.lastEvidenceSequence) {
@@ -251,7 +252,7 @@ internal class RunIncidentEvidenceStore(
             if (level != null || outcome != null) {
                 val prior = matching.transaction
                 val updated = prior.copy(
-                    state = outcome ?: prior.state,
+                    state = Lifecycle.advance(prior.state, outcome),
                     occurrences = prior.occurrences + if (level != null) 1L else 0L,
                     lastTriggerSequence = if (level != null) event.sequence else prior.lastTriggerSequence,
                     lastTriggerAt = if (level != null) event.timestampEpochMs else prior.lastTriggerAt,
@@ -267,9 +268,9 @@ internal class RunIncidentEvidenceStore(
                     recoveryConfirmedAt = if (outcome == Outcome.RESOLVED &&
                         key.family == "RECOVERY" && event.timestampEpochMs >= matching.trigger.timestampEpochMs
                     ) event.timestampEpochMs else prior.recoveryConfirmedAt,
-                    endReason = when (outcome) {
-                        Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED -> "EXPLICIT_EVENT"
-                        Outcome.RECOVERING -> "NONE"
+                    endReason = when {
+                        Lifecycle.isTerminal(outcome) -> "EXPLICIT_EVENT"
+                        outcome == Outcome.RECOVERING -> "NONE"
                         else -> prior.endReason
                     }
                 )
@@ -282,7 +283,7 @@ internal class RunIncidentEvidenceStore(
                             """{"schemaVersion":1,"eventSequence":${event.sequence},"kind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures},"trigger":"LEVEL_OR_STREAK_CHANGE"}""") }
                     }
                     if (level != null) stats = stats.copy(merged = stats.merged + 1)
-                    if (updated.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)) byKey.remove(key)
+                    if (Lifecycle.isTerminal(updated.state)) byKey.remove(key)
                     refreshOutcomes()
                 }
                 // A failed summary update is an evidence failure, not permission to fabricate
@@ -450,7 +451,7 @@ internal class RunIncidentEvidenceStore(
         stats = stats.copy(
             resolved = transactions.count { it.transaction.state == Outcome.RESOLVED }.toLong(),
             interrupted = transactions.count { it.transaction.state == Outcome.INTERRUPTED }.toLong(),
-            unresolved = transactions.count { it.transaction.state !in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED) }.toLong()
+            unresolved = transactions.count { !Lifecycle.isTerminal(it.transaction.state) }.toLong()
         )
     }
 
@@ -471,7 +472,7 @@ internal class RunIncidentEvidenceStore(
     fun finish() {
         open.toList().forEach { close(it, "RUN_ENDED") }
         for (capture in transactions) {
-            if (capture.transaction.state in setOf(Outcome.OPEN, Outcome.RECOVERING)) {
+            if (capture.transaction.state in Lifecycle.active) {
                 persistTransaction(capture, capture.transaction.copy(state = Outcome.UNRESOLVED,
                     endReason = "RUN_ENDED_WITHOUT_PROOF"), null)
             }
@@ -539,7 +540,7 @@ internal class RunIncidentEvidenceStore(
             for (directory in directories(runDirectory)) {
                 try {
                     val transaction = File(directory, TRANSACTION)
-                    if (transactionState(directory) in setOf(Outcome.OPEN, Outcome.RECOVERING)) {
+                    if (transactionState(directory) in Lifecycle.active) {
                         val original = transaction.readText()
                         val changed = original.replace("\"state\":\"${transactionState(directory)?.name}\"", "\"state\":\"INTERRUPTED\"")
                             .replace(Regex(""""endReason":"[A-Z_]+""""), "\"endReason\":\"PROCESS_INTERRUPTED\"")
