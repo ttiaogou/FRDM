@@ -714,6 +714,14 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(previous, reviewed_s1[path])
             reviewed_s1[path] = current
+        # L10-C: exact quota and runtime continuation, preserve all prior pins.
+        for path, (previous, current) in {
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt": ("85ebbdd6eab50c3085bbc9b2388581c22a531302", "b0c48012c0d3020b1fac02931e6f0757a84cb6ca"),
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": ("09641c9b112fad4174f25db8a46bb0e703032cc0", "8ca4a7faca5f477558854f37aa9253ed9b32057f"),
+        }.items():
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(previous, reviewed_s1[path])
+            reviewed_s1[path] = current
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

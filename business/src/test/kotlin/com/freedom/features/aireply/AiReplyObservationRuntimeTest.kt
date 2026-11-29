@@ -699,6 +699,7 @@ class AiReplyObservationRuntimeTest {
     )
 
     private fun preScrollPageRecoveryFixture(
+        sendControlRecoveryPending: () -> Boolean = { false },
         greetingCheckpointRepository: MomoSayHiTraversalCheckpointRepository? = null,
         checkpointSaveAllowed: () -> Boolean = { true },
         foregroundQuietRemainingMs: () -> Long = { 0L }
@@ -762,6 +763,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = repository,
             receivedGreetingsCheckpointRepository = greetingCheckpointRepository,
+            isSendControlRecoveryPending = sendControlRecoveryPending,
             foregroundQuietRemainingMs = foregroundQuietRemainingMs
         )
         runtime.scheduleInitialObservation()
@@ -1135,6 +1137,142 @@ class AiReplyObservationRuntimeTest {
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(1, fixture.port.receivedGreetingsNavigationTaskStarts)
         assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
+    }
+
+    private fun pairedOwner(fixture: PreScrollPageRecoveryFixture): AiReplyTaskOwnership =
+        fixture.runtime.javaClass.getDeclaredField("taskOwnership").apply { isAccessible = true }
+            .get(fixture.runtime) as AiReplyTaskOwnership
+
+    private fun privateQuotaBoundary(fixture: PreScrollPageRecoveryFixture): Boolean =
+        fixture.runtime.javaClass.getDeclaredMethod("handlePrivateQuotaBoundary", ChatPageSnapshot::class.java)
+            .apply { isAccessible = true }.invoke(fixture.runtime, fixture.listPage) as Boolean
+
+    @Test
+    fun l10cDistinctParticipantsAndReceiptReplayAreIndependentAcrossSlices() {
+        val quota = AiReplyTaskSliceQuota()
+        assertTrue(quota.record("send-a", "contact-a"))
+        assertFalse(quota.record("send-a", "contact-b"))
+        assertFalse(quota.record("another-send-a", "contact-a"))
+        assertEquals(1, quota.completed)
+        assertTrue(quota.record("send-b", "contact-b"))
+        assertTrue(quota.reached)
+        assertFalse(quota.record("late-receipt", "contact-c"))
+        assertEquals(2, quota.completed)
+        quota.finishSlice()
+        assertFalse(quota.record("send-a", "contact-a"))
+        assertFalse(quota.record("another-send-a", "contact-a"))
+        assertFalse(quota.record("late-receipt", "contact-c"))
+        assertTrue(quota.record("fresh-send-a", "contact-a"))
+        assertEquals(1, quota.completed)
+        quota.resetRun()
+        assertTrue(quota.record("send-a", "contact-a"))
+        assertEquals(1, quota.completed)
+    }
+
+    @Test
+    fun l10cReadyPrivateReceiptCannotBeOverwrittenAndCheckpointFailureKeepsQuota() {
+        var allowSave = true
+        val fixture = preScrollPageRecoveryFixture(checkpointSaveAllowed = { allowSave })
+        cancelFixtureStartupObservation(fixture)
+        fixture.port.receivedGreetingsWorkflowEnabled = true
+        val owner = pairedOwner(fixture)
+        owner.retainPrivateQuotaReceipt("a", "contact-a")
+        owner.markPrivateQuotaReturnReady("wrong")
+        assertFalse(privateQuotaBoundary(fixture))
+        assertEquals(0, owner.privateSliceQuota.completed)
+        owner.markPrivateQuotaReturnReady("a")
+        owner.retainPrivateQuotaReceipt("a", "contact-a")
+        owner.retainPrivateQuotaReceipt("unrelated", "contact-c")
+        assertEquals("a", owner.pendingPrivateQuotaReceipt)
+        assertTrue(owner.privateQuotaReturnReady)
+        assertFalse(privateQuotaBoundary(fixture))
+        assertEquals(1, owner.privateSliceQuota.completed)
+        owner.retainPrivateQuotaReceipt("a-again", "contact-a")
+        owner.markPrivateQuotaReturnReady("a-again")
+        assertFalse(privateQuotaBoundary(fixture))
+        assertEquals(1, owner.privateSliceQuota.completed)
+
+        allowSave = false
+        owner.retainPrivateQuotaReceipt("b", "contact-b")
+        owner.markPrivateQuotaReturnReady("b")
+        assertTrue(privateQuotaBoundary(fixture))
+        assertEquals(2, owner.privateSliceQuota.completed)
+        assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
+        assertEquals(0, fixture.port.receivedGreetingsNavigationTaskStarts)
+        assertTrue(fixture.logs.any { it.contains("PRIVATE_CHECKPOINT_NOT_SAVED") })
+        allowSave = true
+        assertTrue(privateQuotaBoundary(fixture))
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(1, fixture.port.receivedGreetingsNavigationTaskStarts)
+        assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
+    }
+
+    @Test
+    fun l10cSendControlRecoveryBlocksPrivateQuotaAndHandoffUntilResolved() {
+        var pendingControl = true
+        val fixture = preScrollPageRecoveryFixture(sendControlRecoveryPending = { pendingControl })
+        cancelFixtureStartupObservation(fixture)
+        fixture.port.receivedGreetingsWorkflowEnabled = true
+        val owner = pairedOwner(fixture)
+        assertTrue(owner.privateSliceQuota.record("a"))
+        owner.retainPrivateQuotaReceipt("b", "contact-b")
+        owner.markPrivateQuotaReturnReady("b")
+        assertTrue(privateQuotaBoundary(fixture))
+        invokeSafeSessionBoundaryHandoff(fixture)
+        assertEquals(1, owner.privateSliceQuota.completed)
+        assertEquals("b", owner.pendingPrivateQuotaReceipt)
+        assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
+        assertEquals(0, fixture.port.receivedGreetingsNavigationTaskStarts)
+        pendingControl = false
+        assertTrue(privateQuotaBoundary(fixture))
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(1, fixture.port.receivedGreetingsNavigationTaskStarts)
+    }
+
+    @Test
+    fun l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts() {
+        val fixture = preScrollPageRecoveryFixture()
+        cancelFixtureStartupObservation(fixture)
+        val port = fixture.port
+        port.receivedGreetingsWorkflowEnabled = true
+        port.provideMessageTabPositionEvidence = true
+        port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
+        port.pageAfterReceivedGreetingsReturn = fixture.listPage
+        val owner = pairedOwner(fixture)
+        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
+            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        executor.lockedUnreadSessionKeys += "retained-offscreen"
+        executor.checkpointNextCursorKey = "retained-offscreen"
+        fun credit(receipt: String, participant: String): Boolean {
+            owner.retainPrivateQuotaReceipt(receipt, participant)
+            owner.markPrivateQuotaReturnReady(receipt)
+            return privateQuotaBoundary(fixture)
+        }
+        assertFalse(credit("private-a", "a"))
+        assertTrue(credit("private-b", "b"))
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        port.page = fixture.listPage.copy(
+            activityClass = "com.immomo.momo.newsayhi.NewSayHiListActivity",
+            pageKind = ChatPageKind.NON_CHAT, hasChatTab = false, chatListCandidates = emptyList()
+        )
+        port.greetingVerifiedReturnReceipts = listOf("greeting-a", "greeting-b")
+        runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+        assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
+        assertEquals(0, owner.greetingSliceQuota.completed)
+        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(setOf("retained-offscreen"), executor.lockedUnreadSessionKeys)
+        assertEquals("retained-offscreen", executor.checkpointNextCursorKey)
+        // The real scheduler immediately starts verified recovery of the retained inbox.
+        // Wait for its existing gate, not a new lease or a synthetic quota reset.
+        awaitPreScrollRecovery(fixture)
+        assertFalse(credit("private-a", "a"))
+        assertEquals(0, owner.privateSliceQuota.completed)
+        assertFalse(credit("private-c", "c"))
+        assertTrue(credit("private-d", "d"))
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(2, port.receivedGreetingsNavigationTaskStarts)
     }
 
     @Test
@@ -3975,6 +4113,36 @@ class AiReplyObservationRuntimeTest {
         assertEquals(before.nextCursorKey, saved?.nextCursorKey)
         assertEquals(before.lockedUnreadSessionKeys, saved?.lockedUnreadSessionKeys)
         assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+        val quotaOwner = runtime.javaClass.getDeclaredField("taskOwnership").apply { isAccessible = true }
+            .get(runtime) as AiReplyTaskOwnership
+        assertEquals("verified-send-receipt", quotaOwner.pendingPrivateQuotaReceipt)
+        assertTrue(quotaOwner.privateQuotaReturnReady)
+        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
+        // A real BACK followed by independently recovered inbox evidence must count
+        // the observed visit once without inventing an unread row or replaying the send.
+        port.provideMessageTabPositionEvidence = true
+        port.pageAfterBack = ChatPageSnapshot(
+            packageName = "com.immomo.momo", activityClass = "MaintabActivity",
+            pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
+            editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
+            messageRelatedViewIdCount = 0, hasChatTab = true,
+            messageListTarget = null, inputFieldTarget = null,
+            chatListViewport = ScreenRect(0, 120, 720, 1480),
+            chatListCandidates = listOf(sessionCandidate(completeBoundaryEvidence = true,
+                unreadStatus = ChatUnreadStatus.READ)), windowGeneration = 3L
+        )
+        runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }
+        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        runtime.onUnmatchedNavigationObserved(port.page.activityClass)
+        val inspect = runtime.javaClass.getDeclaredMethod("runFullInspection").apply { isAccessible = true }
+        repeat(8) {
+            if (quotaOwner.privateSliceQuota.completed == 0) inspect.invoke(runtime)
+        }
+        assertEquals(1, quotaOwner.privateSliceQuota.completed)
+        assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
+        assertEquals(1, draftCalls)
+        assertNull(quotaOwner.pendingPrivateQuotaReceipt)
         runtime.reset("test stop")
         assertNull(tasks.currentLease())
     }

@@ -332,6 +332,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-B: exact R00 append-only pin, preserve previous source freeze.
                 self.assertEqual("c44de266dd0328da71d9387557a305ff1bf5b110", expected[path])
                 expected[path] = "0e17e6d5b8e18d49535b4d9ca48334acd5ca94d1"
+                # L10-C: exact R00 paired-cycle continuation; preserve all historical pins.
+                self.assertEqual("0e17e6d5b8e18d49535b4d9ca48334acd5ca94d1", expected[path])
+                expected[path] = "355ff5ffd1d7b1a45dd67a2e3927440eae0eefe7"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -452,6 +455,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # L10-B: append card-route fixtures, preserve all existing runtime assertions.
                 self.assertEqual("72ebbb13b8d73846466dad0dc545b872944a740e", expected[path])
                 expected[path] = "4eeff8c7b75035efd15bc897fdb127708dc91ce0"
+                # L10-C: append quota, safe return, and cycle regression assertions.
+                self.assertEqual("4eeff8c7b75035efd15bc897fdb127708dc91ce0", expected[path])
+                expected[path] = "0f8dfb8b79550e8bb80b241861eb68a4e874c7d9"
                 # L09: retain live safety tests; migrate authorized initial direction assertions.
                 for path, (previous, current) in {
                     "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemoryTest.kt": ("5636a462bb4efaa0cee3a1a397189cc9df5736d6", "67ada213cb9eb02b091fcfb1aac71161cd393b5c"),
@@ -653,6 +659,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r07_paired_task_lifecycle_migration.py"
         self.assertEqual("d9b311939034c99a543e35cd1ff0a2942e327a7d", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "aec54c7b4d1f670d3266991ecbc4eaae1b9da9ac"
+        # L10-C: R07-G keeps its original owner inverse behind the exact quota change.
+        self.assertEqual("aec54c7b4d1f670d3266991ecbc4eaae1b9da9ac", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "6275a56f518eaf3f29b64328480221f4932e94e1"
         path = "tools/architecture/test_pp_r07_recovery_lifecycle_migration.py"
         self.assertNotIn(path, reviewed_migration_evidence)
         reviewed_migration_evidence[path] = "c0e59b4d2737c36fd5b565a21078d9a9e3950e52"
@@ -955,6 +964,9 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         # L10-B: feed exact predecessor evidence to every L09-B historical gate.
         self.assertEqual("fa203f66637628bd38480602a17e926d8c6b25e8", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "76576502cd628599ecdb56fdbf2023ff1a6b076e"
+        # L10-C: feed exact prior card-route source to all historical inverses.
+        self.assertEqual("76576502cd628599ecdb56fdbf2023ff1a6b076e", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "92481fdf8e979af3d4de574c92d373c799103cfa"
         # L10-B: retain historic method counts and explicitly register the new read-only proof.
         path = "tools/architecture/test_pp_r08_chat_page_contract_migration.py"
         self.assertEqual("184b96832093269a64a7cb6ffb753439fab4f9ad", reviewed_migration_evidence[path])

@@ -3147,6 +3147,7 @@ class AiReplyObservationRuntime(
         if (!sessionRunStarted || !isAiReplyActive() || userInteractionActive ||
             recoveryContext.pending || !receivedGreetingsTaskActive ||
             !awaitingNormalInboxAfterGreetingsReturn || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
+            isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() ||
             observation.status != ObservationStatus.CONFIRMED_PAGE ||
             inspection.packageName != targetPackage() || inspection.pageKind != ChatPageKind.CHAT_LIST ||
@@ -3176,6 +3177,7 @@ class AiReplyObservationRuntime(
     /** Retire only old task callbacks and transient page evidence; never discard private cursor. */
     private fun finishGreetingsToPrivateHandoff() {
         receivedGreetingsTaskFlow.finishVerifiedHandoff()
+        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=GREETINGS;completed=${taskOwnership.greetingSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
         taskOwnership.greetingSliceQuota.finishSlice()
         taskOwnership.privateToGreetingsHandoff = null
         pageRecoveryVerificationGate.reset(GREETINGS_TO_PRIVATE_HANDOFF_GATE)
@@ -5389,12 +5391,19 @@ class AiReplyObservationRuntime(
                         return true
                     }
                     privateMessagesTraversalTaskExecutor.retainPrivateCompletionReceipt(sendConfirmationId)
-                    // Only an actual verified send from an admitted unread list row earns
-                    // credit. A restored follow-up alone, manual visit or OCR does not.
-                    if (currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD &&
-                        privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted != true
-                    ) {
-                        taskOwnership.retainPrivateQuotaReceipt(sendConfirmationId)
+                    // A real AI send from an unread row OR an independently admitted
+                    // detail-origin visit earns a pending receipt. A manual visit, OCR,
+                    // or a restored follow-up alone never reaches this admission.
+                    val observedVisit = privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true
+                    val verifiedObservedReply = observedVisit && observedPrivateDetailVerified(snapshot) &&
+                        privateMessagesTraversalTaskExecutor.currentUnfinishedSession() != null &&
+                        verifiedPrivateLedgerContactKey() != null
+                    if (verifiedObservedReply || (!observedVisit && currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD)) {
+                        val participantKey = verifiedPrivateLedgerContactKey() ?: currentSessionKey?.takeIf(String::isNotBlank) ?: sendConfirmationId
+                        taskOwnership.retainPrivateQuotaReceipt(sendConfirmationId, participantKey)
+                        onLog("PAIRED_QUOTA[RECEIPT_RETAINED] task=PRIVATE;source=" +
+                            (if (verifiedObservedReply) "VERIFIED_OBSERVED_DETAIL" else "UNREAD_LIST_ROW") +
+                            ";awaitCheckpointAndReturn=true")
                     }
                     val contactKey = verifiedPrivateLedgerContactKey()
                     if (pendingPrivateFollowUpEnabled(contactKey)) {
@@ -7150,6 +7159,7 @@ class AiReplyObservationRuntime(
         if (!taskOwnership.privateQuotaReturnReady && !taskOwnership.privateSliceQuota.reached) return false
         if (!canPerformPrivateMessagesUiAction() ||
             currentSessionKey != null || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isPrivateFollowUpActive() ||
+            isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() || userInteractionActive ||
             snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_LIST ||
             snapshot.chatListExtractionTruncated || snapshot.windowIdentityKey() == null ||
@@ -7164,8 +7174,15 @@ class AiReplyObservationRuntime(
                 return true
             }
             val receipt = taskOwnership.pendingPrivateQuotaReceipt
-            if (receipt != null && taskOwnership.privateSliceQuota.record(receipt)) {
-                onLog("PAIRED_QUOTA[COUNT] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
+            val participant = taskOwnership.pendingPrivateQuotaParticipantKey
+            if (receipt != null) {
+                val counted = if (participant == null) taskOwnership.privateSliceQuota.record(receipt)
+                    else taskOwnership.privateSliceQuota.record(receipt, participant)
+                if (counted) {
+                    onLog("PAIRED_QUOTA[COUNT] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
+                } else {
+                    onLog("PAIRED_QUOTA[RECEIPT_IGNORED] task=PRIVATE;reason=DUPLICATE_OR_SLICE_FULL")
+                }
             }
             taskOwnership.clearPrivateQuotaReceipt()
         }
@@ -7185,6 +7202,10 @@ class AiReplyObservationRuntime(
                 ReceivedGreetingsTraversalStatus.SCANNING, ReceivedGreetingsTraversalStatus.COMPLETE
             )
         ) return false
+        if (isSendControlRecoveryPending()) {
+            scheduleReceivedGreetingsRecoveryRetry("招呼发送控制仍待复核；不消费配额收据或推进列表")
+            return true
+        }
         val receipts = runCatching { chatPagePort.consumeReceivedGreetingsVerifiedReturnReceipts() }
             .getOrElse {
                 scheduleReceivedGreetingsRecoveryRetry("返回凭证暂不可读；保留任务")
@@ -7234,6 +7255,7 @@ class AiReplyObservationRuntime(
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
             inspection.pageKind == ChatPageKind.NON_CHAT &&
             inspection.packageName == targetPackage() && !recoveryContext.pending && !userInteractionActive &&
+            !isSendControlRecoveryPending() &&
             !isSendConfirmationPending() && !isConversationDraftPending() &&
             receivedGreetingsTaskFlow.requestSafeHandoffReturn(AiReplyTaskYieldReason.DEFERRED_WORK)
         ) {
@@ -7337,6 +7359,7 @@ class AiReplyObservationRuntime(
         if (!wake.due && !unread) return
         wake.due = true
         if (userInteractionActive || activeSessionGestureRequestId != null ||
+            isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() || isPrivateFollowUpActive()
         ) {
             waitForPairWakeEvidence("BUSINESS_BUSY")
@@ -7437,6 +7460,7 @@ class AiReplyObservationRuntime(
             executor.pendingScrollBaseline != null || executor.pendingBoundaryConfirmationKeys != null ||
             executor.identityReturnPending || currentSessionKey != null || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed ||
             privateMessagesTraversalTaskExecutor.confirmedPrivateReturnAwaitingRecovery || isPrivateFollowUpActive() ||
+            isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() || activeSessionGestureRequestId != null
         ) {
             recordPrivateUnreadDiagnostic("HANDOFF_BLOCKED", RunLogLevel.WARN, "BLOCKED", "AI 私聊异常会话[HANDOFF_BLOCKED]：当前事务、手势、恢复或操作权尚未安全交接；保留本轮检查点")
@@ -7451,6 +7475,12 @@ class AiReplyObservationRuntime(
             recoverRetryablePrivateList("PRIVATE_HANDOFF_SOURCE_UNVERIFIED")
             return
         }
+        // An alternate exhaustion/deferred callback must not skip a confirmed
+        // return receipt. Prefer the reached quota's safe-session yield, if any.
+        if (handoff != AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY &&
+            (taskOwnership.privateQuotaReturnReady || taskOwnership.privateSliceQuota.reached) &&
+            handlePrivateQuotaBoundary(snapshot)
+        ) return
         if (!ensureAndroidRecoveryReady(snapshot, "PRIVATE_TO_GREETINGS_HANDOFF")) {
             recoverRetryablePrivateList("PRIVATE_HANDOFF_ANDROID_NOT_READY")
             return
@@ -7473,6 +7503,7 @@ class AiReplyObservationRuntime(
             return
         }
         taskOwnership.privateToGreetingsHandoff = handoff
+        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT};reason=$handoff")
         taskOwnership.privateSliceQuota.finishSlice()
         if (handoff == AiReplyTaskYieldReason.DEFERRED_WORK) taskOwnership.privateRelocationRetryOwed = true
         privateMessagesTraversalTaskExecutor.incompleteUnreadRelocationWait = null
@@ -7567,6 +7598,15 @@ class AiReplyObservationRuntime(
         }
         onLog("GREETING_LIST_READY：列表识别/恢复证据、适配器当前窗口复核及独占任务租约均已确认；" +
             "source=$evidenceSource")
+        // A fully counted private slice may have reached the verified greetings page
+        // through observation/recovery instead of the ordinary handoff callback.
+        // Retire that slice only now, after successful destination admission. Partial
+        // credit survives an exceptional takeover; no unverified receipt is counted.
+        if (taskOwnership.privateToGreetingsHandoff == null && taskOwnership.privateSliceQuota.reached) {
+            taskOwnership.privateToGreetingsHandoff = AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY
+            onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT};reason=VERIFIED_GREETINGS_TAKEOVER")
+            taskOwnership.privateSliceQuota.finishSlice()
+        }
         // Manual takeover can interrupt an idle wake; keep its private intent, not
         // its old timer. On return the paired scheduler makes a fresh decision.
         taskOwnership.pairWake?.let { wake ->
@@ -7764,7 +7804,7 @@ class AiReplyObservationRuntime(
             scheduleReceivedGreetingsRecoveryRetry("返回事务仍需有效任务租约与恢复授权")
             return
         }
-        if (userInteractionActive || isSendConfirmationPending() || isConversationDraftPending()) {
+        if (userInteractionActive || isSendConfirmationPending() || isConversationDraftPending() || isSendControlRecoveryPending()) {
             scheduleReceivedGreetingsRecoveryRetry("返回事务仍有未决用户操作、发送或草稿")
             return
         }

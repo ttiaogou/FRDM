@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 8684459c186310d154ee89900b3c0312f89e3238 |
-| reviewedTree | 25b86e50747f704a59df93a1e434a7daa485533b |
-| 已验收工程基线 | PP 8684459c186310d154ee89900b3c0312f89e3238；[完整 CI 46191671752](https://github.com/ttiaogou/FRDM/actions/runs/46191671752) completed/success |
-| 当前任务 | L10-B 恢复收到招呼卡片的原有处理能力（第二批） |
-| 当前状态 | VERIFY_PENDING；第一批完整 CI 已通过；第二批完整 CI、真机待验 |
-| 验证策略 | 原卡片策略、导航阶段、UI 写入门禁与历史冻结保留；增加宿主后卡片、限定等待、同窗双样本、最终复核失败的 runtime 组合回归 |
-| 设备验收 | 044609-018/044721-403 卡片 ROUTE_WAIT 两次复现；修复后真机未验；第一批多视口及历史拦截、图片、诊断待验事项保留 |
+| reviewedHead | 8f838c9a828ef38353167fb78b2e3da70c650a91 |
+| reviewedTree | 2ca3e6b32618235f47d5f9188232f545b41417eb |
+| 已验收工程基线 | PP 8f838c9a828ef38353167fb78b2e3da70c650a91；[完整 CI 46231850118](https://github.com/ttiaogou/FRDM/actions/runs/46231850118) completed/success |
+| 当前任务 | L10-C 完善两人配额与跨任务循环业务保护（第三批） |
+| 当前状态 | VERIFY_PENDING；第一、二批完整 CI 通过；第三批完整 CI、三批真机待验 |
+| 验证策略 | 保留原发送、回接、指纹、手势、未读边界及卡片门禁；新增详情真实发送回接、联系人/收据去重、检查点失败、发送控制等待、连续交替回归；精确历史逆向 |
+| 设备验收 | 044609-018 详情确认发送后漏计；044721-403 招呼 2/2 后私聊报告耗尽；三批修复后尚未真机复测；其他历史待验事项保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 39 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 19 |
+| 台账 | 40 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 20 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | ChatPagePort、MomoSocialAdapter、AiReplyObservationRuntime、原 runtime 回归新增断言、R00/R01 精确 pin、L09-B 精确历史逆向及治理记录；私聊遍历、配额、卡片策略、手势、指纹算法、写入门禁不改 |
-| 下一阶段 | 核验本提交完整 CI 和实际 APK；真机验证两次卡片过渡/恢复及第一批多视口；配额另批处理 |
+| 改动范围 | AiReplyTaskOwnership、AiReplyObservationRuntime、既有 runtime 测试、R00/R01 精确 pin、L09-B/R07-G 历史逆向及治理记录；前两批页面/遍历/卡片生产代码不改 |
+| 下一阶段 | 核验第三批完整 CI 和 APK；真机按 2+2 连续多轮、少于两人真正耗尽/延期、发送不确定、跨任务回接复测 |
 
 ## R11-B 证据
 
@@ -192,3 +192,9 @@
 - 同任务已有招呼恢复复用原 verifier 和两次新样本、Android READY、租约与恢复确认；确认前复查卡片证据，再续接原导航阶段，下一份新快照才允许原 adapter 安全点击。旧发送/草稿、外部窗口、无阶段证据均不准入；进程重建阶段丢失场景不扩展。新增四项 runtime 组合测试和精确历史逆向，未删除旧断言。完整 CI/APK 及真机结果以实际运行记录为准。
 
 - L10-B CI 接续：9696598a85d82963efa12ad67ead3ad099240712 的 [46231646902](https://github.com/ttiaogou/FRDM/actions/runs/46231646902) 仅历史 R08-G 接口计数断言失败（43 vs 44）；APK/单测未执行。保留原 43 方法及精确逆向，显式要求唯一新增只读接口且默认 null，新增变异拒绝，R01 精确登记；生产代码不变。
+
+## L10-C 两人配额与跨任务循环
+
+- PP 8f838c9a828ef38353167fb78b2e3da70c650a91 完整 CI 46231850118 success。044609-018 seq251/955/1058 真实详情准入发送及返回无 PRIVATE COUNT；源码原配额准入明确排除 observedBusinessAdmitted。044721-403 seq520/815/817 招呼配额 1/2、2/2 及安全交接正常，seq847 private=null 后 seq902 私聊报告耗尽；前两批修复后真机未验。
+- OWN-12 现有 quota 区分 slice 内稳定参与者与 run 内唯一收据；已 ready 收据禁止覆盖；既有 owner 与 runtime 调用链保留。独立验证的详情续接 AI 确认发送进入相同 pending→checkpoint ready→已确认列表计数；OCR、UNKNOWN、手动打开本身、恢复子事务本身均不计。缺平台身份的既有已准入行沿用稳定会话键，不作跨会话身份猜测。
+- 发送控制未决不允许配额交接；非配额交接先处理已 ready 收据；满额的私聊通过真实招呼接管才退休旧 slice，部分信用在异常接管保留，原双任务检查点及租约安全门禁不变。新增四项 runtime/owner 测试，强化原详情端到端回归；精确逆向复原 L10-B/R07-G，未删旧断言。无新 owner/持久化契约；进程重启或未完成子事务不能从旧账本猜测 quota。完整 CI、APK 及真机结果以实际记录为准。

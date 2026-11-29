@@ -134,6 +134,8 @@ def restore_r07f_runtime(runtime, owner=None):
     runtime = restore_r07g_runtime(runtime)
     if owner is None:
         owner = (AI / "AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
+    from tools.architecture.test_pp_l09b_entry_navigation import restore_l10c_source
+    owner = restore_l10c_source("business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt", owner)
     if git_blob(owner.encode("utf-8")) != OWNER:
         raise AssertionError("R07-G paired state owner changed")
     for current, prior in ((OWNER_BLOCK, ""), ("import com.freedom.core.runtime.ScheduledTask\n", "")):

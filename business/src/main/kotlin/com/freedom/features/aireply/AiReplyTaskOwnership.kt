@@ -21,19 +21,25 @@ internal enum class AiReplyTaskYieldReason {
 internal class AiReplyTaskSliceQuota {
     companion object { const val LIMIT = 2 }
     private val countedReceipts = HashSet<String>()
+    // Distinct participants within a slice; receipt replay is blocked for the entire run.
+    private val countedParticipants = HashSet<String>()
     var completed: Int = 0
         private set
     val reached: Boolean get() = completed >= LIMIT
 
-    fun record(receipt: String): Boolean {
-        if (receipt.isBlank() || !countedReceipts.add(receipt)) return false
-        completed = (completed + 1).coerceAtMost(LIMIT)
+    fun record(receipt: String, participantKey: String = receipt): Boolean {
+        if (receipt.isBlank() || participantKey.isBlank() || !countedReceipts.add(receipt)) return false
+        if (reached || !countedParticipants.add(participantKey)) return false
+        completed += 1
         return true
     }
 
-    fun finishSlice() { completed = 0 }
-    fun resetRun() {
+    fun finishSlice() {
         completed = 0
+        countedParticipants.clear()
+    }
+    fun resetRun() {
+        finishSlice()
         countedReceipts.clear()
     }
 }
@@ -54,6 +60,8 @@ internal class AiReplyTaskOwnership(
     val greetingSliceQuota = AiReplyTaskSliceQuota()
     var pendingPrivateQuotaReceipt: String? = null
         private set
+    var pendingPrivateQuotaParticipantKey: String? = null
+        private set
     var privateQuotaReturnReady = false
         private set
     enum class PairWakeMode { REFRESH_PRIVATE, RESUME_PRIVATE }
@@ -66,8 +74,12 @@ internal class AiReplyTaskOwnership(
     val crossTaskGreetingsHandoffRetryGate = CrossTaskGreetingsHandoffRetryGate()
     var crossTaskGreetingsHandoffRetryTask: ScheduledTask? = null
 
-    fun retainPrivateQuotaReceipt(sendConfirmationId: String) {
+    fun retainPrivateQuotaReceipt(sendConfirmationId: String, participantKey: String = sendConfirmationId) {
+        if (sendConfirmationId.isBlank() || participantKey.isBlank() || privateQuotaReturnReady ||
+            pendingPrivateQuotaReceipt == sendConfirmationId
+        ) return
         pendingPrivateQuotaReceipt = sendConfirmationId
+        pendingPrivateQuotaParticipantKey = participantKey
         privateQuotaReturnReady = false
     }
 
@@ -79,10 +91,12 @@ internal class AiReplyTaskOwnership(
 
     fun discardUnreadyPrivateQuotaReceipt() {
         if (!privateQuotaReturnReady) pendingPrivateQuotaReceipt = null
+        if (!privateQuotaReturnReady) pendingPrivateQuotaParticipantKey = null
     }
 
     fun clearPrivateQuotaReceipt() {
         pendingPrivateQuotaReceipt = null
+        pendingPrivateQuotaParticipantKey = null
         privateQuotaReturnReady = false
     }
 
