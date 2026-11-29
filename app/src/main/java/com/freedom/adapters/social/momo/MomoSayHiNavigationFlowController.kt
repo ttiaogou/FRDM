@@ -5,6 +5,13 @@ package com.freedom.adapters.social.momo
  * card, and the actual received-greetings message list. A list Activity seen before the card's
  * explicit "列表" control is tapped is only an intermediate Activity and must not be scanned.
  */
+/** Result of observing the received-greetings entry candidate. */
+internal enum class EntryTargetStabilityResult {
+    STABLE,
+    WAITING_FOR_STABLE_SAMPLE,
+    NOT_LOCATING_ENTRY
+}
+
 internal enum class MomoSayHiNavigationPhase {
     IDLE,
     LOCATING_ENTRY,
@@ -76,9 +83,20 @@ internal class MomoSayHiNavigationFlowController(
             phase == MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD
 
     @Synchronized
-    fun observeStableEntryTarget(windowKey: String, signature: String, capturedAtMs: Long): Boolean =
-        phase == MomoSayHiNavigationPhase.LOCATING_ENTRY &&
-            recordStableSample(windowKey, signature, capturedAtMs)
+    fun observeStableEntryTarget(
+        windowKey: String,
+        signature: String,
+        capturedAtMs: Long
+    ): EntryTargetStabilityResult {
+        if (phase != MomoSayHiNavigationPhase.LOCATING_ENTRY) {
+            return EntryTargetStabilityResult.NOT_LOCATING_ENTRY
+        }
+        return if (recordStableSample(windowKey, signature, capturedAtMs)) {
+            EntryTargetStabilityResult.STABLE
+        } else {
+            EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE
+        }
+    }
 
     @Synchronized
     fun invalidateEntryStability() {
