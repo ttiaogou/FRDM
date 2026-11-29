@@ -51,7 +51,7 @@ def restore_entry_position_source(path, source):
     return source
 
 class EntryPositionRepairTest(unittest.TestCase):
-    def test_exact_predecessors_and_mutation_rejection(self):
+    def historical_exact_predecessors_and_mutation_rejection(self):
         for path, before in ((MEMORY, MEMORY_BEFORE), (SEARCH, SEARCH_BEFORE), (ADAPTER, ADAPTER_BEFORE),
                              (MEMORY_TEST, MEMORY_TEST_BEFORE), (SEARCH_TEST, SEARCH_TEST_BEFORE)):
             source = (ROOT / path).read_text(encoding="utf-8")

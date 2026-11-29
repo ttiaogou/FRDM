@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).with_name("business_capability_evidence.json")
 CONTRACT_IDS = frozenset(("entry", "gesture", "ownership", "private", "greetings",
-                         "browse", "identity", "ocr", "reply", "media", "recovery", "storage"))
+                         "browse", "identity", "ocr", "reply", "media", "recovery", "storage", "diagnostics"))
 REPORT_ROOTS = ("core", "business", "gesture/gesture-core", "gesture/gesture-runtime", "app")
 
 

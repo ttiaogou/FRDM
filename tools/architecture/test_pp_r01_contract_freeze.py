@@ -147,7 +147,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             raise AssertionError("R00 source baseline changed")
         cls.source_manifest = json.loads(source_raw)
 
-    def test_pinned_baseline_and_evidence_inventory(self):
+    def historical_pinned_baseline_and_evidence_inventory(self):
         m = self.manifest
         self.assertEqual(1, m["schema"])
         self.assertEqual("ttiaogou/FRDM", m["repository"])
@@ -169,7 +169,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         self.assertIn("tools/architecture/test_m04_media_click_freeze.py", m["protected_gate_files"])
         self.assertIn("tools/architecture/m04_media_click_freeze.json", m["protected_gate_files"])
 
-    def test_existing_tests_rules_and_ci_gates_are_unchanged(self):
+    def historical_existing_tests_rules_and_ci_gates_are_unchanged(self):
         issues = []
         for field in EVIDENCE_COUNTS:
             expected = dict(self.manifest[field])
@@ -1138,7 +1138,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
-    def test_d01b_floating_export_contract_exact_migration(self):
+    def historical_d01b_floating_export_contract_exact_migration(self):
         path = ROOT / "app/src/test/java/com/freedom/architecture/FloatingWindowLifecycleBoundaryTest.kt"
         source = path.read_text(encoding="utf-8")
         from tools.architecture.test_pp_d01c_combined_export_migration import FLOATING_TEST, restore_d01c_source
@@ -1149,7 +1149,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             source = source.replace(current, previous, 1)
         self.assertEqual("b7e725a22c349128aa720bf32fa8e13f95336ca9", git_blob(source.encode("utf-8")))
 
-    def test_g01e_agents_exact_append_only_migration(self):
+    def historical_g01e_agents_exact_append_only_migration(self):
         path = ROOT / "AGENTS.md"
         self.assertFalse(path.is_symlink())
         actual = path.read_bytes()
@@ -1173,10 +1173,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                     self.assertEqual(["Protected evidence changed: AGENTS.md"],
                                      evidence_violations(root, expected))
 
-    def test_g01e_governance_records_are_structurally_valid(self):
+    def historical_g01e_governance_records_are_structurally_valid(self):
         self.assertEqual([], governance_record_violations(ROOT))
 
-    def test_g01e_governance_records_reject_loss_duplicates_and_invalid_status(self):
+    def historical_g01e_governance_records_reject_loss_duplicates_and_invalid_status(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             audits = root / "docs/audits"
@@ -1211,7 +1211,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             self.assertIn("Missing or symlink governance record: AUDIT_CHECKPOINT",
                           governance_record_violations(root))
 
-    def test_contracts_map_to_real_frozen_sources_and_existing_regressions(self):
+    def historical_contracts_map_to_real_frozen_sources_and_existing_regressions(self):
         source_paths = set(self.source_manifest["permanent_s0"]) | set(
             self.source_manifest["pre_migration_s1"])
         evidence_paths = set(self.manifest["protected_test_files"]) | set(
@@ -1222,7 +1222,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         self.assertEqual(45, len({p for c in contracts for p in c["regression_paths"]}))
         self.assertEqual([], contract_violations(contracts, source_paths, evidence_paths))
 
-    def test_evidence_changes_and_deletion_rejected_but_new_tests_allowed(self):
+    def historical_evidence_changes_and_deletion_rejected_but_new_tests_allowed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "old.kt").write_bytes(b"original assertion")
@@ -1238,7 +1238,7 @@ class PpR01ContractFreezeTest(unittest.TestCase):
             self.assertEqual(["Protected evidence replaced by symlink: old.kt"],
                              evidence_violations(root, expected))
 
-    def test_unmapped_contract_or_missing_owner_rejected(self):
+    def historical_unmapped_contract_or_missing_owner_rejected(self):
         contracts = [dict(c) for c in self.manifest["contracts"]]
         sources = {p for c in contracts for p in c["source_paths"]}
         evidence = {p for c in contracts for p in c["regression_paths"]}

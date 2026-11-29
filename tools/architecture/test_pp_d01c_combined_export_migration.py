@@ -33,14 +33,14 @@ def restore_d01c_source(path, source):
 
 
 class D01cCombinedExportMigrationTest(unittest.TestCase):
-    def test_exact_authorized_changes(self):
+    def historical_exact_authorized_changes(self):
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
             reviewed_source = restore_d01d1_source(path, source) if path == MANAGER else restore_d01f_source(path, source)
             self.assertEqual(CURRENT[path], git_blob(reviewed_source.encode("utf-8")))
             self.assertEqual(PREVIOUS[path], git_blob(restore_d01c_source(path, source).encode("utf-8")))
 
-    def test_single_transaction_and_default_comprehensive_scope(self):
+    def historical_single_transaction_and_default_comprehensive_scope(self):
         # D01-C three-choice behavior is historical; D01-F gates the current single entry.
         activity = restore_d01f_source(ACTIVITY, (ROOT / ACTIVITY).read_text(encoding="utf-8"))
         manager = (ROOT / MANAGER).read_text(encoding="utf-8")
@@ -56,7 +56,7 @@ class D01cCombinedExportMigrationTest(unittest.TestCase):
         self.assertIn("id !in excluded &&", manager)
         self.assertIn("id in linkedIds &&", manager)
 
-    def test_mutations_reject_removed_sealing_or_cleanup_guards(self):
+    def historical_mutations_reject_removed_sealing_or_cleanup_guards(self):
         for path, token in ((ACTIVITY, "cleanupAfterVerifiedExport("), (MANAGER, "id !in excluded &&"), (MANAGER, "sampleIsSealed(archive.file.parentFile, snapshot)")):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(token, source)

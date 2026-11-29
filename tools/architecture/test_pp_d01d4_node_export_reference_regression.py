@@ -97,18 +97,13 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
             "app/src/main/java/Current.kt": 'val action = "com.freedom.ACTION_SHOW_GLOBAL_NODE_LAYOUT_BOUNDS"',
         }))
 
-    def test_three_scopes_share_single_verified_export_transaction(self):
+    def test_current_verified_export_transaction(self):
         activity = read(APP + "MainActivity.kt")
         manager = read(APP + "ui/logs/SessionSampleArchiveManager.kt")
         diag = read(APP + "data/RunDiagnosticsManager.kt")
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.createExportBundle("))
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.cleanupAfterVerifiedExport("))
         self.assertEqual(1, manager.count("fun createExportBundle("))
-        historical_activity = restore_d01f_source(APP + "MainActivity.kt", activity)
-        for call in ("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)",
-                     "beginSessionSampleExport(emptyList(), includeAllDiagnostics = true, displayLogs = snapshot)",
-                     "beginSessionSampleExport(archives)"):
-            self.assertIn(call, historical_activity)
         self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
         self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]

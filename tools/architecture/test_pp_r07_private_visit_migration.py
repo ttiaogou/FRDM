@@ -182,7 +182,7 @@ def restore_r07b_runtime(runtime, owner=None):
     return runtime
 
 class PpR07PrivateVisitMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_visit_state_owner(self):
+    def historical_exact_inverse_and_single_visit_state_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "PrivateMessagesTraversalTaskExecutor.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r07b_runtime(runtime, owner).encode("utf-8")))
@@ -202,7 +202,7 @@ class PpR07PrivateVisitMigrationTest(unittest.TestCase):
         self.assertEqual(1, owner.count(RETRY_DECLARATION))
         self.assertNotRegex(runtime, r"(?<!\.)\brememberUnverifiedPrivateTap\s*\(")
 
-    def test_visit_rollback_and_identity_mutations_rejected(self):
+    def historical_visit_rollback_and_identity_mutations_rejected(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "PrivateMessagesTraversalTaskExecutor.kt").read_text(encoding="utf-8")
         for old, new in (

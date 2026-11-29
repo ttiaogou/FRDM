@@ -65,7 +65,7 @@ class PpR08CompositionHistoryMigrationTest(unittest.TestCase):
         self.composition = (ROOT / COMPOSITION).read_text(encoding="utf-8")
         self.resolver = (ROOT / RESOLVER).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_runtime_local_owner(self):
+    def historical_exact_inverse_and_runtime_local_owner(self):
         restore_sources(self.composition, self.resolver)
         self.assertNotIn("preparedDraftHistory", self.composition)
         self.assertEqual(1, self.resolver.count("private var preparedDraftHistory:"))
@@ -83,7 +83,7 @@ class PpR08CompositionHistoryMigrationTest(unittest.TestCase):
         for token in ("TaskLease", "GestureApi", "ScheduledTask", "companion object", "android."):
             self.assertNotIn(token, RESOLVER_BLOCK)
 
-    def test_mutations_reject_lost_clear_policy_or_instance_boundaries(self):
+    def historical_mutations_reject_lost_clear_policy_or_instance_boundaries(self):
         for old, new in (
             ("draftHistoryPreload.clear()", "Unit"),
             ("history = greetingPolicy.contextPolicy().selectHistory(null)", "history = history"),

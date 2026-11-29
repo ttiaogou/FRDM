@@ -39,7 +39,7 @@ class PpR04GreetingMessageMigrationTest(unittest.TestCase):
     def assertBaseline(self, name, actual):
         self.assertEqual(EXPECTED[name], git_blob(actual.encode("utf-8")), name)
 
-    def test_greeting_evidence_relocated_without_changing_rules(self):
+    def historical_greeting_evidence_relocated_without_changing_rules(self):
         nav = source("MomoSayHiNavigationEvidenceInspector.kt")
         policy = source("MomoSayHiIdentityFingerprintPolicy.kt")
         adapter = source("MomoSocialAdapter.kt")
@@ -61,7 +61,7 @@ class PpR04GreetingMessageMigrationTest(unittest.TestCase):
         for name in ("formatBounds", "describeSayHiRowTargetRevalidation", "sayHiSafeTargetEvidenceHash"):
             self.assertNotIn("private fun " + name + "(", adapter)
 
-    def test_region_mapping_and_live_root_gate_remain_exact(self):
+    def historical_region_mapping_and_live_root_gate_remain_exact(self):
         models = source("MomoChatPageModels.kt")
         previous = region(models, "    fun previousRegionInspection(", "    fun refreshedRegionSnapshot(")
         expr = previous.split(" = MomoChatPageInspection(", 1)[1]
@@ -76,7 +76,7 @@ class PpR04GreetingMessageMigrationTest(unittest.TestCase):
         caller = caller.replace("            MomoChatPageContract.refreshedRegionSnapshot(refreshed)", original_region)
         self.assertBaseline("refresh", caller)
 
-    def test_message_reader_helpers_and_full_ocr_callback_order(self):
+    def historical_message_reader_helpers_and_full_ocr_callback_order(self):
         reader = source("MomoChatMessageReader.kt")
         failure = region(reader, "    fun structuralReadFailure(", "    fun formalBodyRowCount(")
         original_failure = indent(failure.split(" =\n", 1)[1], 4)

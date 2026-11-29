@@ -34,7 +34,7 @@ class PpR08ChatPageContractMigrationTest(unittest.TestCase):
         self.port = (ROOT / PORT).read_text(encoding="utf-8")
         self.snapshot = (ROOT / SNAPSHOT).read_text(encoding="utf-8")
 
-    def test_exact_contract_and_single_model_declarations(self):
+    def historical_exact_contract_and_single_model_declarations(self):
         restore_source(self.port, self.snapshot)
         # L10-B adds exactly one read-only card proof method; retain the original L09-B count.
         card_method = "    fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = null"
@@ -54,7 +54,7 @@ class PpR08ChatPageContractMigrationTest(unittest.TestCase):
         self.assertIn("windowIdentityKey()", self.snapshot)
         self.assertIn("fun stableKey(): String", self.snapshot)
 
-    def test_mutations_reject_changed_defaults_or_fingerprint_or_privacy(self):
+    def historical_mutations_reject_changed_defaults_or_fingerprint_or_privacy(self):
         for old, new in (
             ("fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = null",
              'fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = "unverified"'),

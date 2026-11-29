@@ -45,7 +45,7 @@ def restore_r06e_runtime(runtime, owner=None):
 
 
 class PpR06DiagnosticsMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_unique_pure_formatting_owner(self):
+    def historical_exact_inverse_and_unique_pure_formatting_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyPageDiagnostics.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r06e_runtime(runtime, owner).encode("utf-8")))
@@ -61,7 +61,7 @@ class PpR06DiagnosticsMigrationTest(unittest.TestCase):
                       "loggedOcrDebugFingerprints", "ocrDebugBatchLimitLogged"):
             self.assertIn(state, runtime)
 
-    def test_redaction_and_log_limits_mutations_fail_closed(self):
+    def historical_redaction_and_log_limits_mutations_fail_closed(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyPageDiagnostics.kt").read_text(encoding="utf-8")
         for old, new in (

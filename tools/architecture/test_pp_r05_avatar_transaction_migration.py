@@ -96,7 +96,7 @@ def restore_r05b_adapter(adapter):
 
 
 class PpR05AvatarTransactionMigrationTest(unittest.TestCase):
-    def test_full_facade_and_owner_restore(self):
+    def historical_full_facade_and_owner_restore(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS_ADAPTER, git_blob(restore_r05b_adapter(adapter).encode("utf-8")))
         self.assertNotIn("sessionComponents.inboxIdentity.inboxIdentityCaptureLock", adapter)

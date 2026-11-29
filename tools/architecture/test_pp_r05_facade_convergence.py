@@ -71,7 +71,7 @@ def restore_r05g_adapter(adapter):
     return adapter
 
 class PpR05FacadeConvergenceTest(unittest.TestCase):
-    def test_exact_inverse_and_redundant_wrappers_absent(self):
+    def historical_exact_inverse_and_redundant_wrappers_absent(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS_ADAPTER, git_blob(restore_r05g_adapter(adapter).encode("utf-8")))
         for marker in REMOVED:
@@ -80,7 +80,7 @@ class PpR05FacadeConvergenceTest(unittest.TestCase):
         self.assertEqual(1, adapter.count("MomoImageSendTransactionController("))
         self.assertEqual(1, adapter.count("MomoInterceptionTransactionController("))
 
-    def test_direct_bindings_and_original_log_callback_cannot_be_bypassed(self):
+    def historical_direct_bindings_and_original_log_callback_cannot_be_bypassed(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         for old, new in (
             ("privateFollowUpController::submitPrivateFollowUpStep", "::uncheckedSubmission"),

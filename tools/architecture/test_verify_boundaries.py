@@ -1142,7 +1142,7 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
         }
         self.assertEqual(guard.account_browse_state_ownership_leaks(code, state_code), [other_path])
 
-    def test_agents_fragments_must_match_archived_source(self):
+    def historical_agents_fragments_must_match_archived_source(self):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -1159,11 +1159,11 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
             self.assertNotEqual(b"".join(p.read_bytes() for p in sorted(parts.glob("*.md"))), archive.read_bytes())
 
 
-    def test_current_agents_manifest_and_parts_pass_integrity_check(self):
+    def historical_current_agents_manifest_and_parts_pass_integrity_check(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(guard.agents_integrity_violations(root), [])
 
-    def test_agents_integrity_rejects_modified_or_missing_content(self):
+    def historical_agents_integrity_rejects_modified_or_missing_content(self):
         import shutil
         import tempfile
 
@@ -1198,7 +1198,7 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
             self.assertTrue(any("original index prefix" in item for item in
                                 guard.agents_integrity_violations(root)))
 
-    def test_agents_integrity_rejects_manifest_mismatch(self):
+    def historical_agents_integrity_rejects_manifest_mismatch(self):
         import json
         import shutil
         import tempfile

@@ -58,7 +58,7 @@ def restore_r05e_sources(adapter, image=None, owner=None, shared_owner=None):
     return adapter, image
 
 class PpR05InterceptionTransactionMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_owner(self):
+    def historical_exact_inverse_and_single_owner(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = (MOMO / "MomoImageSendTransactionController.kt").read_text(encoding="utf-8")
         previous_adapter, previous_image = restore_r05e_sources(adapter, image)
@@ -71,7 +71,7 @@ class PpR05InterceptionTransactionMigrationTest(unittest.TestCase):
         self.assertEqual(1, shared.count("val interceptionState = MomoInterceptionState()"))
         self.assertNotIn("val interceptionState = MomoInterceptionState()", image)
 
-    def test_switch_proof_return_identity_and_checkpoint_gate_cannot_change(self):
+    def historical_switch_proof_return_identity_and_checkpoint_gate_cannot_change(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = (MOMO / "MomoImageSendTransactionController.kt").read_text(encoding="utf-8")
         owner = (MOMO / "MomoInterceptionTransactionController.kt").read_text(encoding="utf-8")

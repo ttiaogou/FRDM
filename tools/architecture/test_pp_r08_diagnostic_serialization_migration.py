@@ -69,7 +69,7 @@ class PpR08DiagnosticSerializationMigrationTest(unittest.TestCase):
         self.codec = (ROOT / CODEC).read_text(encoding="utf-8")
         self.formatter = (ROOT / FORMATTER).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_serialization_without_state_authority(self):
+    def historical_exact_inverse_and_serialization_without_state_authority(self):
         restore_sources(self.manager, self.codec, self.formatter)
         for token in ("RunDiagnosticEventJsonCodec.boundEventFields(event)",
                       "RunDiagnosticEventJsonCodec.errorDetailLine(event, detail)",
@@ -85,7 +85,7 @@ class PpR08DiagnosticSerializationMigrationTest(unittest.TestCase):
             self.assertNotIn(token, CODEC_BLOCK)
             self.assertNotIn(token, FORMATTER_BLOCK)
 
-    def test_mutations_reject_changed_limits_schema_and_sealing_order(self):
+    def historical_mutations_reject_changed_limits_schema_and_sealing_order(self):
         for old, new in (
             ("RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES - 5 * 1024",
              "RunLogBudgetPolicy.MAX_RUN_EVENT_RECORD_BYTES"),

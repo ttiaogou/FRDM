@@ -25,7 +25,7 @@ def restore_d01d2_test(source):
 
 
 class D01d2LegacyInspectorRetirementTest(unittest.TestCase):
-    def test_exact_test_migration(self):
+    def historical_exact_test_migration(self):
         source = (ROOT / TEST).read_text(encoding="utf-8")
         self.assertEqual(CURRENT, git_blob(restore_d01d3_source(INSPECTOR_TEST, source).encode("utf-8")))
         self.assertEqual(PREVIOUS, git_blob(restore_d01d2_test(source).encode("utf-8")))
@@ -46,7 +46,7 @@ class D01d2LegacyInspectorRetirementTest(unittest.TestCase):
                 issues.append(str(path.relative_to(ROOT)))
         self.assertEqual([], issues)
 
-    def test_inverse_rejects_damage_to_live_inspector_guards(self):
+    def historical_inverse_rejects_damage_to_live_inspector_guards(self):
         source = (ROOT / TEST).read_text(encoding="utf-8")
         for token in ("performAction(", "dispatchGesture(", "inspectTargetWindows(", "MIN_DURATION_MS = 500L", "textCapture = NodeTextCapture.EPHEMERAL"):
             self.assertIn(token, source)

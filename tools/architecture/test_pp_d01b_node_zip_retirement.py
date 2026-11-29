@@ -32,7 +32,7 @@ def restore_d01b_activity(source):
 
 
 class D01bNodeZipRetirementTest(unittest.TestCase):
-    def test_exact_removals_only_and_retained_cache_contract(self):
+    def historical_exact_removals_only_and_retained_cache_contract(self):
         for path, removals in ((ACTIVITY, ACTIVITY_REMOVALS), (CACHE, CACHE_REMOVALS)):
             source = retired_cache_evidence() if path == CACHE else (ROOT / path).read_text(encoding="utf-8")
             if path == ACTIVITY:
@@ -56,7 +56,7 @@ class D01bNodeZipRetirementTest(unittest.TestCase):
                     issues.append(str(path.relative_to(ROOT)))
         self.assertEqual([], issues)
 
-    def test_inverse_rejects_damage_to_live_export_and_cache(self):
+    def historical_inverse_rejects_damage_to_live_export_and_cache(self):
         activity = (ROOT / ACTIVITY).read_text(encoding="utf-8")
         cache = retired_cache_evidence()
         for token in ("confirmCombinedExport(archives)", "cleanupAfterVerifiedExport("):

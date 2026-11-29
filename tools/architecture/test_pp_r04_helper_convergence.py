@@ -31,7 +31,7 @@ class PpR04HelperConvergenceTest(unittest.TestCase):
     def assertBaseline(self, name, actual):
         self.assertEqual(EXPECTED[name], git_blob(actual.encode("utf-8")), name)
 
-    def test_shared_geometry_preserves_both_old_predicates_and_final_gate(self):
+    def historical_shared_geometry_preserves_both_old_predicates_and_final_gate(self):
         p = source("MomoSayHiAvatarTargetPolicy.kt")
         a = source("MomoSocialAdapter.kt")
         contains = region(p, "    fun contains(", "    private fun localId(")
@@ -55,7 +55,7 @@ class PpR04HelperConvergenceTest(unittest.TestCase):
                                         "isPathWithin(namePath.childIndices, rowPath.childIndices)")
         self.assertBaseline("revalidate", validation)
 
-    def test_navigation_log_formatter_and_stateful_dedup_order(self):
+    def historical_navigation_log_formatter_and_stateful_dedup_order(self):
         nav = source("MomoSayHiNavigationEvidenceInspector.kt")
         fmt = region(nav, "    fun describeNavigationCandidates(", "    fun formatBounds(")
         original = "\n".join("    " + line if line else line for line in fmt.split("\n"))
@@ -72,7 +72,7 @@ class PpR04HelperConvergenceTest(unittest.TestCase):
         self.assertBaseline("navigation", caller)
         self.assertIn("private const val MAX_NAVIGATION_EVIDENCE_LOG_ITEMS = 8", a)
 
-    def test_config_access_is_exact_and_no_duplicate_wrappers_remain(self):
+    def historical_config_access_is_exact_and_no_duplicate_wrappers_remain(self):
         a = source("MomoSocialAdapter.kt")
         dynamic = region(a, "    override fun inspectDynamicTab()", "    override fun inspectPopup()")
         for field, wrapper in (

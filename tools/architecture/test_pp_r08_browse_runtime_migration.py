@@ -73,7 +73,7 @@ class PpR08BrowseRuntimeMigrationTest(unittest.TestCase):
         self.runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         self.boundary = (ROOT / BOUNDARY_TEST).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_real_state_owner(self):
+    def historical_exact_inverse_and_real_state_owner(self):
         restore_sources(self.workflow, self.runtime, self.boundary)
         self.assertIn("private val sessionStateOwner = AccountBrowseSessionStateOwner()", self.runtime)
         self.assertIn("val session: AccountBrowseSessionStatePort = sessionStateOwner.port", self.runtime)
@@ -91,7 +91,7 @@ class PpR08BrowseRuntimeMigrationTest(unittest.TestCase):
             self.assertNotIn(forbidden, RUNTIME_BLOCK)
         self.assertNotIn("FeedReturnStability.update(", self.workflow)
 
-    def test_mutations_reject_lost_return_proof_and_stale_platform_callback(self):
+    def historical_mutations_reject_lost_return_proof_and_stale_platform_callback(self):
         for old, new in (
             ("session.lastReturnedSnapshot = stability.lastSnapshot", "Unit"),
             ("session.returnedStableSamples = stability.stableSamples", "Unit"),

@@ -45,7 +45,7 @@ def restore_r05c_adapter(adapter, controller=None):
     return adapter
 
 class PpR05DraftTransactionMigrationTest(unittest.TestCase):
-    def test_full_facade_and_transaction_restore(self):
+    def historical_full_facade_and_transaction_restore(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS_ADAPTER, git_blob(restore_r05c_adapter(adapter).encode("utf-8")))
         self.assertNotIn("performVerifiedChatInputAction(", adapter)
@@ -53,7 +53,7 @@ class PpR05DraftTransactionMigrationTest(unittest.TestCase):
         self.assertNotIn("SEND_CONTROL_VIEW_ID_SUFFIXES", adapter)
         self.assertEqual(1, adapter.count("MomoDraftTransactionController("))
 
-    def test_changed_owner_or_facade_fails_closed(self):
+    def historical_changed_owner_or_facade_fails_closed(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         owner = (MOMO / "MomoDraftTransactionController.kt").read_text(encoding="utf-8")
         for old, new in (

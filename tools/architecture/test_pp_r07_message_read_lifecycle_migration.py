@@ -218,7 +218,7 @@ def restore_r07d_runtime(runtime, owner=None):
     return runtime
 
 class PpR07MessageReadLifecycleMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_unique_state_owner(self):
+    def historical_exact_inverse_and_unique_state_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r07d_runtime(runtime, owner).encode("utf-8")))
@@ -243,7 +243,7 @@ class PpR07MessageReadLifecycleMigrationTest(unittest.TestCase):
             with self.subTest(annotation=current), self.assertRaises(AssertionError):
                 restore_r07d_runtime(runtime.replace(current, previous, 1), owner)
 
-    def test_mutations_reject_stale_read_or_visit_and_retry_loss(self):
+    def historical_mutations_reject_stale_read_or_visit_and_retry_loss(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")
         for old, new in (

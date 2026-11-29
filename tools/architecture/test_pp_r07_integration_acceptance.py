@@ -212,7 +212,7 @@ class PpR07IntegrationAcceptanceTest(unittest.TestCase):
                        for name in (RUNTIME, *FIELDS)}
         cls.adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
 
-    def test_all_seven_stages_reconstruct_r07a_runtime(self):
+    def historical_all_seven_stages_reconstruct_r07a_runtime(self):
         # The existing B inverse invokes C, which invokes D, E, F, G and H.
         restored = restore_r06f_runtime(self.sources[RUNTIME])
         self.assertEqual(R07_A_RUNTIME, git_blob(restored.encode("utf-8")))

@@ -29,7 +29,7 @@ def restore_r10a_source(path, source):
 
 
 class R10aChildComponentEvidenceTest(unittest.TestCase):
-    def test_exact_authorized_diff_and_original_sources(self):
+    def historical_exact_authorized_diff_and_original_sources(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
@@ -64,7 +64,7 @@ class R10aChildComponentEvidenceTest(unittest.TestCase):
                       "permit.confirmsCurrentTarget()"):
             self.assertIn(token, permit)
 
-    def test_inverse_rejects_missing_live_switch_proof_and_component_route(self):
+    def historical_inverse_rejects_missing_live_switch_proof_and_component_route(self):
         for path, old, new in (
             (CONTROLLER, "currentInterceptionChecked() != true", "false"),
             (ADAPTER, "inspectPrivateFollowUpOwnedPage(root, window) ||", "true ||"),

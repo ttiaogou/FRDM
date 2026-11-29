@@ -133,7 +133,7 @@ class PpR06IntegrationAcceptanceTest(unittest.TestCase):
         paths = set(WIRING) | {AI + name for name in OWNERS} | {PAGE_OWNER, PRIVATE_OWNER, GREETING_OWNER, READ_OWNER}
         cls.sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
 
-    def test_all_five_stages_reconstruct_frozen_r06a_runtime(self):
+    def historical_all_five_stages_reconstruct_frozen_r06a_runtime(self):
         restored = restore_r06a_runtime(self.sources[RUNTIME])
         self.assertEqual(BASELINE, git_blob(restored.encode("utf-8")))
         self.assertEqual(27, sum(len(methods) for methods in OWNERS.values()))

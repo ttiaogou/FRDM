@@ -850,6 +850,12 @@ class ArchitectureBoundaryTest {
             return remainder.substring(0, nextJob?.range?.first ?: remainder.length)
         }
 
+        fun jobDependencies(body: String): Set<String> {
+            val value = Regex("(?m)^    needs:[ \\t]*(.+)$").find(body)?.groupValues?.get(1).orEmpty().trim()
+            return value.removePrefix("[").removeSuffix("]").split(",").map { it.trim() }
+                .filter { it.isNotEmpty() }.toSet()
+        }
+
         val architectureJob = jobBody("arch-guard")
         val verifierUnitTests = architectureJob.indexOf("python3 -m unittest discover -s tools/architecture")
         val architectureGate = architectureJob.indexOf("python3 tools/architecture/verify_boundaries.py")
@@ -865,7 +871,7 @@ class ArchitectureBoundaryTest {
             val body = jobBody(jobId)
             assertTrue(
                 "$jobId must wait for the full architecture and resource gate",
-                Regex("(?m)^    needs: arch-guard\\s*$").containsMatchIn(body)
+                jobDependencies(body).contains("arch-guard")
             )
             assertTrue("$jobId must execute its own Gradle task", body.contains("gradle --no-daemon"))
         }
@@ -878,7 +884,11 @@ class ArchitectureBoundaryTest {
         assertTrue("Android build must execute app architecture tests", testJob.contains(":app:testDebugUnitTest"))
         assertTrue("Failed tests must still upload their reports", testJob.contains("if: always()"))
 
+        assertTrue("CI must require actual business capability results",
+            testJob.contains("python3 tools/architecture/verify_business_results.py"))
         val freedomJob = jobBody("build-freedom-apk")
+        assertTrue("Delivery APK must wait for all required verification jobs",
+            jobDependencies(freedomJob).containsAll(setOf("arch-guard", "test", "build-ocr-plugin-apk", "codeql")))
         val ocrJob = jobBody("build-ocr-plugin-apk")
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
         assertTrue("CI must build the OCR plugin debug APK", ocrJob.contains(":ocr-plugin:assembleDebug"))

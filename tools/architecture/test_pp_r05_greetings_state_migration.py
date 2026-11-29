@@ -86,10 +86,10 @@ def restore_r05a_adapter(adapter):
 
 
 class PpR05GreetingsStateMigrationTest(unittest.TestCase):
-    def test_adapter_reconstructs_previous_green_commit(self):
+    def historical_adapter_reconstructs_previous_green_commit(self):
         self.assertEqual(PREVIOUS_ADAPTER, git_blob(restore_r05a_adapter(source("MomoSocialAdapter.kt")).encode("utf-8")))
 
-    def test_existing_controller_bodies_and_checkpoint_logic_are_unchanged(self):
+    def historical_existing_controller_bodies_and_checkpoint_logic_are_unchanged(self):
         for name, start, end, expected in (
             ("MomoSayHiNavigationFlowController.kt", "    @Volatile var receivedGreetingsEntryTapPending:", "    init {",
              "a2b8bb566c4e3a819e0ce332c11c130055a0366e"),

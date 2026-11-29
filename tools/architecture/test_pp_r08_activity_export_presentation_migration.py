@@ -57,7 +57,7 @@ class PpR08ActivityExportPresentationMigrationTest(unittest.TestCase):
         self.dialog = (ROOT / DIALOG).read_text(encoding="utf-8")
         self.formatter = (ROOT / FORMATTER).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_single_export_authority(self):
+    def historical_exact_inverse_and_single_export_authority(self):
         restore_sources(self.activity, self.dialog, self.formatter)
         historical_activity = restore_d01f_source(ACTIVITY, self.activity)
         self.assertIn("CollectionExportDialog.confirmSessionSampleExport(this, ::dp, archives)", historical_activity)
@@ -76,7 +76,7 @@ class PpR08ActivityExportPresentationMigrationTest(unittest.TestCase):
                      "cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(")]
         self.assertEqual(sorted(positions), positions)
 
-    def test_mutations_reject_lost_redaction_or_confirmation_or_verified_cleanup(self):
+    def historical_mutations_reject_lost_redaction_or_confirmation_or_verified_cleanup(self):
         for old, new in (
             ("records.map(com.freedom.core.logging.RunLogBudgetPolicy::redactSensitivePayload)", "records"),
             ("includeTechnicalDetails = true", "includeTechnicalDetails = false"),

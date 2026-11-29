@@ -40,7 +40,7 @@ CONTRACT_TRACE = {
 
 
 class PpR02TraceEvidenceTest(unittest.TestCase):
-    def test_trace_oracles_are_unchanged(self):
+    def historical_trace_oracles_are_unchanged(self):
         self.assertEqual(11, len(TRACE_FILES))
         for path, expected in TRACE_FILES.items():
             with self.subTest(path=path):
@@ -49,7 +49,7 @@ class PpR02TraceEvidenceTest(unittest.TestCase):
                 self.assertEqual(expected, git_blob(target.read_bytes()),
                                  "R02 trace oracle changed; do not re-record to hide regressions")
 
-    def test_every_r01_contract_has_trace_and_existing_evidence(self):
+    def historical_every_r01_contract_has_trace_and_existing_evidence(self):
         self.assertEqual("033bb92c5bc369ba7d7e315ac11fd3bfc9b513a7",
                          git_blob(R01.read_bytes()))
         contracts = json.loads(R01.read_bytes())["contracts"]

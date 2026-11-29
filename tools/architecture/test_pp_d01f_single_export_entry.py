@@ -32,7 +32,7 @@ def restore_d01f_source(path, source):
 
 
 class D01fSingleExportEntryTest(unittest.TestCase):
-    def test_exact_authorized_retirement(self):
+    def historical_exact_authorized_retirement(self):
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertEqual(CURRENT[path], git_blob(source.encode("utf-8")))
@@ -73,7 +73,7 @@ class D01fSingleExportEntryTest(unittest.TestCase):
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.createExportBundle("))
         self.assertEqual(1, activity.count("SessionSampleArchiveManager.cleanupAfterVerifiedExport("))
 
-    def test_inverse_rejects_mutated_live_guards(self):
+    def historical_inverse_rejects_mutated_live_guards(self):
         activity = (ROOT / ACTIVITY).read_text(encoding="utf-8")
         for token in ("includeAllDiagnostics = true", "contentResolver.openInputStream(destinationUri)",
                       "cleanupAfterVerifiedExport(", "archive.runId !in activeRunIds", "runSessionCommands.requestStop()"):

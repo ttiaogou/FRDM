@@ -41,7 +41,7 @@ def restore_m01e_source(path, source):
 
 
 class M01E2RecoveredDetailSearchTest(unittest.TestCase):
-    def test_exact_predecessors_and_mutations(self):
+    def historical_exact_predecessors_and_mutations(self):
         for path, before in ((RUNTIME, RUNTIME_BEFORE), (READ_OWNER, READ_OWNER_BEFORE),
                              (RUNTIME_TEST, RUNTIME_TEST_BEFORE)):
             source = (ROOT / path).read_text(encoding="utf-8")

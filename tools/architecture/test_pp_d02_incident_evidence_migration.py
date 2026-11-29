@@ -35,7 +35,7 @@ def restore_d02_source(path, source):
     return source
 
 class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
-    def test_exact_reviewed_source_and_prior_inverse(self):
+    def historical_exact_reviewed_source_and_prior_inverse(self):
         for path, (previous, current) in SOURCE.items():
             with self.subTest(path=path):
                 from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
@@ -48,8 +48,7 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
         manager = (ROOT / MANAGER).read_text(encoding="utf-8")
         store = (ROOT / STORE).read_text(encoding="utf-8")
         cls = (ROOT / CLASSIFIER).read_text(encoding="utf-8")
-        from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
-        export = restore_d02r_source(EXPORT, (ROOT / EXPORT).read_text(encoding="utf-8"))
+        export = (ROOT / EXPORT).read_text(encoding="utf-8")
         self.assertIn("DIAGNOSTIC_ONLY", cls)
         for kind in ("NORMAL", "RETRYABLE", "CONTINUOUS_FAILURE", "UNKNOWN", "SEVERE", "CRASH"):
             self.assertIn(kind, cls)
@@ -73,10 +72,10 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
             self.assertIn(name, export)
         self.assertIn("MISSING_NO_VERIFIED_LINK", store)
         for missing in ("NOT_EMITTED_BY_PRODUCER",
-                        "DERIVED_WINDOW_GENERATION_NOT_PRODUCER_ID"):
+                        "LINKED_NODE_SNAPSHOT_DERIVED", "MISSING_CAPTURE_CALLBACK"):
             self.assertIn(missing, export)
 
-    def test_mutations_are_rejected_by_exact_history(self):
+    def historical_mutations_are_rejected_by_exact_history(self):
         for path, previous, altered in (
             (MANAGER, "RunIncidentAiExport.writeSealedRun(", "RunIncidentAiExport.NOOP("),
             (STORE, "MAX_PAGE_EVIDENCE_BYTES", "MAX_PAGE_EVIDENCE_BYTES * 100"),

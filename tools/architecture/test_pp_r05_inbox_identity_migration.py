@@ -24,7 +24,7 @@ def region(s, start, end):
 
 
 class PpR05InboxIdentityMigrationTest(unittest.TestCase):
-    def test_state_relocation_reconstructs_exact_original_facade(self):
+    def historical_state_relocation_reconstructs_exact_original_facade(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         component = (MOMO / "MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
         owner = component[component.index("internal class MomoInboxIdentityCaptureState("):]

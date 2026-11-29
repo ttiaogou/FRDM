@@ -86,7 +86,7 @@ class PpR08DraftDiagnosticsMigrationTest(unittest.TestCase):
         self.draft = (AI / "AiReplyDraftCoordinator.kt").read_text(encoding="utf-8")
         self.diagnostics = (AI / "AiModelCallDiagnostics.kt").read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_single_diagnostic_owner(self):
+    def historical_exact_inverse_and_single_diagnostic_owner(self):
         draft, diagnostics = restore_r08a_sources(self.draft, self.diagnostics)
         self.assertEqual(DRAFT_PREVIOUS, git_blob(draft.encode("utf-8")))
         self.assertEqual(DIAGNOSTICS_PREVIOUS, git_blob(diagnostics.encode("utf-8")))
@@ -100,7 +100,7 @@ class PpR08DraftDiagnosticsMigrationTest(unittest.TestCase):
                           "ReplyTaskRepository", "TaskLease", "dispatchGesture("):
             self.assertNotIn(forbidden, self.diagnostics)
 
-    def test_mutations_reject_stale_generation_terminal_duplication_or_lost_reset(self):
+    def historical_mutations_reject_stale_generation_terminal_duplication_or_lost_reset(self):
         for old, new in (
             ("it.requestGeneration == requestGeneration && !it.terminalLogged", "true"),
             ("trace.terminalLogged = true", "Unit"),

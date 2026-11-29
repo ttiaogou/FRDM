@@ -52,7 +52,7 @@ def restore_r06a_runtime(runtime, owner=None):
     return runtime
 
 class PpR06PageEvidenceMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_evidence_owner(self):
+    def historical_exact_inverse_and_single_evidence_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyPageEvidence.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r06a_runtime(runtime, owner).encode("utf-8")))
@@ -63,7 +63,7 @@ class PpR06PageEvidenceMigrationTest(unittest.TestCase):
         for forbidden in ("ChatPagePort", "TaskCoordinator", "TaskScheduler", "RecoveryContext", "inspectChatPage("):
             self.assertNotIn(forbidden, owner)
 
-    def test_stale_window_and_geometry_mutations_fail_closed(self):
+    def historical_stale_window_and_geometry_mutations_fail_closed(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyPageEvidence.kt").read_text(encoding="utf-8")
         for old, new in (

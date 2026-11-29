@@ -15,7 +15,9 @@
     ],
     "ownership": [
       "UiOperationOwnershipCoordinatorTest",
-      "RunSessionCoordinatorTest"
+      "RunSessionCoordinatorTest",
+      "UiWriteAuthorizationTest",
+      "R09cPageWriteAuthorityTest"
     ],
     "private": [
       "PrivateMessagesTraversalTaskExecutorTest",
@@ -42,7 +44,10 @@
     "identity": [
       "ContactIdentityManagerTest",
       "MomoIdentityVerificationResultTest",
-      "MomoSayHiIdentityFingerprintPolicyTest"
+      "MomoSayHiIdentityFingerprintPolicyTest",
+      "MomoAvatarClickTransactionStateTest",
+      "M02PrivateInboxIdentityReuseTest",
+      "R05InboxIdentityStateTest"
     ],
     "ocr": [
       "ChatMessageReadCoordinatorTest",
@@ -58,7 +63,7 @@
       "MomoSendControlEligibilityTest"
     ],
     "media": [
-      "TemporaryContactMessageLedgerTest",
+      "ContactMessageLedgerTest",
       "MomoImageEntryPolicyTest",
       "MomoImageSendEvidenceInspectorTest",
       "MomoAlbumGesturePermitTest",
@@ -74,13 +79,31 @@
       "RecoveryEventDispatcherTest",
       "RecoverySchedulerTest",
       "RecoveryCheckpointVerificationCoordinatorTest",
-      "RunSessionCoordinatorTest"
+      "RunSessionCoordinatorTest",
+      "R09dRecoveryIsolationTest"
     ],
     "storage": [
-      "TemporaryContactMessageLedgerTest",
+      "ContactMessageLedgerTest",
       "MomoSayHiTraversalStateTest",
       "PrivateMessagesCheckpointRecoveryTest",
       "AccountBrowseSessionStateOwnerTest"
+    ],
+    "diagnostics": [
+      "RunDiagnosticEventSchemaTest",
+      "RunDiagnosticTypedIngressCompatibilityTest",
+      "RunLogBudgetPolicyTest",
+      "RunIncidentClassificationPolicyTest",
+      "D02RClassificationPriorityTest",
+      "D02RIncidentLifecycleTest",
+      "D02RIncidentExportTest",
+      "D02RRecoveryNodeEvidenceTest",
+      "RunIncidentAiExportSelectionTest",
+      "RunIncidentEvidenceStoreTest",
+      "R10bAnomalyNodeEvidenceTest",
+      "D01cCombinedExportTest",
+      "SessionSampleArchiveManagerTest",
+      "SessionSampleArchiveIntegrityTest",
+      "SessionSampleArchiveRecoveryTest"
     ]
   },
   "trace_suites": [

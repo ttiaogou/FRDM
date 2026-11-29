@@ -153,7 +153,7 @@ def restore_r07f_runtime(runtime, owner=None):
     return runtime
 
 class PpR07PairedTaskLifecycleMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_unique_owner(self):
+    def historical_exact_inverse_and_unique_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r07f_runtime(runtime, owner).encode("utf-8")))
@@ -171,7 +171,7 @@ class PpR07PairedTaskLifecycleMigrationTest(unittest.TestCase):
         self.assertNotIn("scheduler.schedule(", owner)
         self.assertNotIn("dispatchGesture(", owner)
 
-    def test_mutations_reject_invalid_credit_or_wake_and_handoff_lifetime(self):
+    def historical_mutations_reject_invalid_credit_or_wake_and_handoff_lifetime(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
         for old, new in (

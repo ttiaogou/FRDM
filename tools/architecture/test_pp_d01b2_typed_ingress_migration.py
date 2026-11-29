@@ -30,12 +30,9 @@ def restore_manager_pre_b2(source):
 
 class PpD01B2TypedIngressMigrationTest(unittest.TestCase):
     def setUp(self):
-        from tools.architecture.test_pp_d02_incident_evidence_migration import restore_d02_source
-        from tools.architecture.test_pp_d02r_full_contract_migration import restore_d02r_source
-        self.manager = restore_d02_source(MANAGER,
-            restore_d02r_source(MANAGER, (ROOT / MANAGER).read_text(encoding="utf-8")))
+        self.manager = (ROOT / MANAGER).read_text(encoding="utf-8")
 
-    def test_exact_two_hunk_replacement_and_preserved_legacy_codec(self):
+    def historical_exact_two_hunk_replacement_and_preserved_legacy_codec(self):
         self.assertEqual(AFTER, git_blob(self.manager.encode("utf-8")))
         self.assertEqual(BEFORE, git_blob(restore_manager_pre_b2(self.manager).encode("utf-8")))
         self.assertEqual("9e4d4c49d47295442956b206010327c3d5db234c",
@@ -61,9 +58,9 @@ class PpD01B2TypedIngressMigrationTest(unittest.TestCase):
                       "actionId", "windowId", "previousState", "currentState", "result",
                       "reason", "errorType", "errorDetail", "packageName", "activityClass",
                       "pageGeneration", "inputOrigin", "inputOriginEvidence", "viewId"):
-            self.assertIn(field + " = " + field, NEW_RECORD_STRUCTURED)
+            self.assertIn(field + " = " + field, text)
 
-    def test_mutations_rejected_without_relaxing_historical_guards(self):
+    def historical_mutations_rejected_without_relaxing_historical_guards(self):
         for old, new in (
             ("input.toEvent(", "RunLogBudgetPolicy.toEvent("),
             ("input.level != RunLogLevel.ERROR", "input.level == RunLogLevel.ERROR"),

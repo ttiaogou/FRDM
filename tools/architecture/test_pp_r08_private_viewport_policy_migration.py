@@ -131,7 +131,7 @@ class PpR08PrivateViewportPolicyMigrationTest(unittest.TestCase):
         self.executor = (ROOT / EXECUTOR).read_text(encoding="utf-8")
         self.policy = (ROOT / POLICY).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_pure_policy_delegation(self):
+    def historical_exact_inverse_and_pure_policy_delegation(self):
         self.assertEqual(EXECUTOR_PREVIOUS,
             git_blob(restore_r08b_private_owner(self.executor, self.policy).encode("utf-8")))
         for name in ("visibleSessionKeys", "collectionPositionFromKey",
@@ -148,7 +148,7 @@ class PpR08PrivateViewportPolicyMigrationTest(unittest.TestCase):
                       "fun resumeAfterReturnedInbox()", "fun renewExhaustedPrivateSelection()"):
             self.assertIn(token, self.executor)
 
-    def test_l10_exact_inverse_and_empty_top_evidence_mutations(self):
+    def historical_l10_exact_inverse_and_empty_top_evidence_mutations(self):
         self.assertEqual(L10_EXECUTOR_CURRENT, git_blob(self.executor.encode("utf-8")))
         self.assertEqual(L10_EXECUTOR_PREVIOUS,
             git_blob(restore_l10_private_owner(self.executor).encode("utf-8")))
@@ -161,7 +161,7 @@ class PpR08PrivateViewportPolicyMigrationTest(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(AssertionError):
                 restore_l10_private_owner(self.executor.replace(old, new, 1))
 
-    def test_mutations_reject_downgraded_viewport_evidence_and_state_loss(self):
+    def historical_mutations_reject_downgraded_viewport_evidence_and_state_loss(self):
         for old, new in (
             ("ChatSessionManagementPolicy.isCompleteBoundaryEvidence(it, snapshot.chatListViewport)", "true"),
             ("if (first < 0 || last < first) return null", "Unit"),

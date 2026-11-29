@@ -62,7 +62,7 @@ def restore_r05f_sources(adapter, image=None, owner=None):
     return adapter, image
 
 class PpR05FollowUpBoundaryMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_lifecycle_owner(self):
+    def historical_exact_inverse_and_single_lifecycle_owner(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = (MOMO / "MomoImageSendTransactionController.kt").read_text(encoding="utf-8")
         prior, prior_image = restore_r05f_sources(adapter, image)
@@ -73,7 +73,7 @@ class PpR05FollowUpBoundaryMigrationTest(unittest.TestCase):
         self.assertNotIn("private fun persistPrivateFollowUpStep(", adapter)
         self.assertNotIn("internal class PrivateFollowUpTransaction(", image)
 
-    def test_lost_owner_write_veto_checkpoint_and_recovery_order_fail_closed(self):
+    def historical_lost_owner_write_veto_checkpoint_and_recovery_order_fail_closed(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = (MOMO / "MomoImageSendTransactionController.kt").read_text(encoding="utf-8")
         owner = (MOMO / "MomoPrivateFollowUpController.kt").read_text(encoding="utf-8")

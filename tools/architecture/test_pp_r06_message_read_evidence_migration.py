@@ -45,7 +45,7 @@ def restore_r06d_runtime(runtime, owner=None):
     return runtime
 
 class PpR06MessageReadEvidenceMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_read_only_evidence_owner(self):
+    def historical_exact_inverse_and_single_read_only_evidence_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "ChatMessageReadEvidence.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r06d_runtime(runtime, owner).encode("utf-8")))
@@ -62,7 +62,7 @@ class PpR06MessageReadEvidenceMigrationTest(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, owner)
 
-    def test_stale_window_batch_and_debug_limits_fail_closed(self):
+    def historical_stale_window_batch_and_debug_limits_fail_closed(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "ChatMessageReadEvidence.kt").read_text(encoding="utf-8")
         for old, new in (

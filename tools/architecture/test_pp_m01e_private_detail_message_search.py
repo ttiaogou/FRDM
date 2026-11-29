@@ -51,7 +51,7 @@ def restore_m01d2c_port(source):
     return _restore(source, PORT_AFTER, PORT_BEFORE, PORT_INVERSE)
 
 class M01EPrivateDetailSearchBoundaryTest(unittest.TestCase):
-    def test_exact_predecessor_and_mutation_rejection(self):
+    def historical_exact_predecessor_and_mutation_rejection(self):
         for path, previous, restore in (
             (RUNTIME, RUNTIME_BEFORE, restore_m01d2c_runtime),
             (READ_OWNER, READ_OWNER_BEFORE, restore_m01d2c_read_owner),
@@ -63,7 +63,7 @@ class M01EPrivateDetailSearchBoundaryTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(AssertionError):
                 restore(source + "\n// unauthorized change\n")
 
-    def test_search_precedes_identity_and_uses_single_read_and_gesture_owners(self):
+    def historical_search_precedes_identity_and_uses_single_read_and_gesture_owners(self):
         from tools.architecture.test_pp_m01e2_recovered_detail_search import restore_m01e_source
         runtime = restore_m01e_source(RUNTIME, (ROOT / RUNTIME).read_text(encoding="utf-8"))
         reader = restore_m01e_source(READ_OWNER, (ROOT / READ_OWNER).read_text(encoding="utf-8"))

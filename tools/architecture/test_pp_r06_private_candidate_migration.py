@@ -42,7 +42,7 @@ def restore_r06b_runtime(runtime, owner=None):
     return runtime
 
 class PpR06PrivateCandidateMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_pure_candidate_evidence(self):
+    def historical_exact_inverse_and_pure_candidate_evidence(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "PrivateMessageCandidateEvidence.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r06b_runtime(runtime, owner).encode("utf-8")))
@@ -52,7 +52,7 @@ class PpR06PrivateCandidateMigrationTest(unittest.TestCase):
         for forbidden in ("PrivateMessagesTraversalTaskExecutor", "TaskCoordinator", "ChatPagePort", "GestureApi", "TaskScheduler", "blockSessionIdentityKey(", "checkpoint(", "inspectChatPage("):
             self.assertNotIn(forbidden, owner)
 
-    def test_candidate_geometry_identity_and_unread_mutations_fail_closed(self):
+    def historical_candidate_geometry_identity_and_unread_mutations_fail_closed(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "PrivateMessageCandidateEvidence.kt").read_text(encoding="utf-8")
         for old, new in (

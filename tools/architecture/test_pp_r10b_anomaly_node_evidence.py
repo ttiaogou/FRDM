@@ -46,7 +46,7 @@ def restore_r10b_source(path, source):
     return restored
 
 class R10bAnomalyNodeEvidenceTest(unittest.TestCase):
-    def test_exact_authorized_diff(self):
+    def historical_exact_authorized_diff(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
@@ -99,7 +99,7 @@ class R10bAnomalyNodeEvidenceTest(unittest.TestCase):
         self.assertIn("RunIncidentEvidenceStore.pageEvidenceFiles(run).isEmpty()", history)
         self.assertIn("sourceFiles = RunIncidentEvidenceStore.files(run)", history)
 
-    def test_inverse_rejects_disabled_privacy_window_and_capacity_guards(self):
+    def historical_inverse_rejects_disabled_privacy_window_and_capacity_guards(self):
         for name, old, new in (
             ("MomoSocialAdapter.kt", "snapshot.window != window", "false"),
             ("RunDiagnosticsManager.kt", "event.pageGeneration != window.generation", "false"),

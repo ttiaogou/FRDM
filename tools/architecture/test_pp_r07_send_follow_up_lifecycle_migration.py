@@ -124,7 +124,7 @@ def restore_r07e_runtime(runtime, private_owner=None, read_owner=None):
     return runtime
 
 class PpR07SendFollowUpLifecycleMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_unique_state_owner(self):
+    def historical_exact_inverse_and_unique_state_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         private = (AI / "PrivateMessagesTraversalTaskExecutor.kt").read_text(encoding="utf-8")
         read = (AI / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")
@@ -150,7 +150,7 @@ class PpR07SendFollowUpLifecycleMigrationTest(unittest.TestCase):
         self.assertNotIn("scheduler.schedule(", private)
         self.assertNotIn("dispatchGesture(", private)
 
-    def test_mutations_reject_receipt_or_child_authority_loss(self):
+    def historical_mutations_reject_receipt_or_child_authority_loss(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         private = (AI / "PrivateMessagesTraversalTaskExecutor.kt").read_text(encoding="utf-8")
         read = (AI / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")

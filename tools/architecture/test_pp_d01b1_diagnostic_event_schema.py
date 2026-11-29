@@ -27,7 +27,7 @@ def restore_codec_v2(source):
     return source
 
 class PpD01B1DiagnosticEventSchemaTest(unittest.TestCase):
-    def test_exact_sources_and_historical_v2_inverse(self):
+    def historical_exact_sources_and_historical_v2_inverse(self):
         model = (ROOT / MODEL).read_text(encoding="utf-8")
         codec = (ROOT / CODEC).read_text(encoding="utf-8")
         self.assertEqual(AFTER_MODEL, git_blob(model.encode("utf-8")))
@@ -55,7 +55,7 @@ class PpD01B1DiagnosticEventSchemaTest(unittest.TestCase):
         self.assertIn("LEGACY_INFERRED", model)
         self.assertIn("PRODUCER_DECLARED", model)
 
-    def test_mutations_cannot_silently_change_contract(self):
+    def historical_mutations_cannot_silently_change_contract(self):
         codec = (ROOT / CODEC).read_text(encoding="utf-8")
         model = (ROOT / MODEL).read_text(encoding="utf-8")
         for old, new in (

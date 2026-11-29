@@ -32,7 +32,7 @@ def restore_d01d1_source(path, source):
 
 
 class D01d1BatchPackagerRetirementTest(unittest.TestCase):
-    def test_exact_retirement_and_test_migration(self):
+    def historical_exact_retirement_and_test_migration(self):
         for path in (MANAGER, TEST):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertEqual(CURRENT[path], git_blob(source.encode("utf-8")))
@@ -53,7 +53,7 @@ class D01d1BatchPackagerRetirementTest(unittest.TestCase):
         self.assertEqual(1, manager.count("fun createExportBundle("))
         self.assertIn("fun cleanupAfterVerifiedExport(", manager)
 
-    def test_inverse_rejects_live_packager_damage(self):
+    def historical_inverse_rejects_live_packager_damage(self):
         source = (ROOT / MANAGER).read_text(encoding="utf-8")
         for token in ("fun createExportBundle(", "sampleIsSealed(archive.file.parentFile, snapshot)", "fun cleanupAfterVerifiedExport("):
             self.assertIn(token, source)

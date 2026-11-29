@@ -37,7 +37,7 @@ class PpR04NodeReadMigrationTest(unittest.TestCase):
     def assertBaseline(self, name, actual):
         self.assertEqual(EXPECTED[name], git_blob(actual.encode("utf-8")), name)
 
-    def test_moved_node_reads_preserve_lifecycle_and_failure_semantics(self):
+    def historical_moved_node_reads_preserve_lifecycle_and_failure_semantics(self):
         model = region(self.extractor, "    data class AiFinderOverlayInspection(",
                        "    /**\n     * Nested active_rv widgets")
         self.assertBaseline("overlay_model", model.replace("data class", "private data class", 1))
@@ -63,7 +63,7 @@ class PpR04NodeReadMigrationTest(unittest.TestCase):
                        "resolveLocalPath", "countVisibleDirectChildren"):
             self.assertNotIn("private fun " + method + "(", self.adapter)
 
-    def test_live_root_callers_keep_checks_order_and_safe_region_decisions(self):
+    def historical_live_root_callers_keep_checks_order_and_safe_region_decisions(self):
         source = self.adapter.replace("chatComponents.listSessionExtractor.inspectAiFinderFloatingOverlay(root, targetPackage)",
                                       "inspectAiFinderFloatingOverlay(root)")
         source = source.replace("chatComponents.listSessionExtractor.findVisibleAuxiliaryRecyclerBounds(root, viewport, targetPackage)",

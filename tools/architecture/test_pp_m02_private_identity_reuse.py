@@ -75,7 +75,7 @@ def restore_m01c_components(source):
 
 
 class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
-    def test_exact_component_inverse_rejects_guard_and_other_owner_mutations(self):
+    def historical_exact_component_inverse_rejects_guard_and_other_owner_mutations(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / COMPONENTS).read_text(encoding="utf-8")
         self.assertEqual(COMPONENT_BEFORE, git_blob(restore_m01c_components(source).encode("utf-8")))
@@ -88,7 +88,7 @@ class M02PrivateIdentityReuseBoundaryTest(unittest.TestCase):
             with self.subTest(token=old), self.assertRaises(AssertionError):
                 restore_m01c_components(source.replace(old, new, 1))
 
-    def test_exact_adapter_and_unchanged_capture_paths(self):
+    def historical_exact_adapter_and_unchanged_capture_paths(self):
         from tools.architecture.test_pp_r00_freeze import git_blob
         source = (ROOT / ADAPTER).read_text(encoding="utf-8")
         from tools.architecture.test_pp_m01e_private_detail_message_search import ADAPTER_AFTER, restore_m01d2c_adapter

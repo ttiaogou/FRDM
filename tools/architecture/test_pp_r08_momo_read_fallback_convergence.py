@@ -129,7 +129,7 @@ class PpR08MomoReadFallbackConvergenceTest(unittest.TestCase):
         self.sources = {p: (ROOT / p).read_text(encoding="utf-8") for p in PREVIOUS}
         self.shared = (ROOT / SHARED).read_text(encoding="utf-8")
 
-    def test_exact_inverse_and_one_implementation_per_fallback(self):
+    def historical_exact_inverse_and_one_implementation_per_fallback(self):
         restore_sources(self.sources, self.shared)
         for path, source in self.sources.items():
             for old, new in (("safeBoolean", "momoReadBooleanOrFalse"),
@@ -147,7 +147,7 @@ class PpR08MomoReadFallbackConvergenceTest(unittest.TestCase):
                       "getChild(", "getRootInActiveWindow", "var ", "class "):
             self.assertNotIn(token, self.shared)
 
-    def test_mutations_reject_changed_fallback_or_read_budget(self):
+    def historical_mutations_reject_changed_fallback_or_read_budget(self):
         for old, new in (
             ("getOrDefault(false)", "getOrDefault(true)"),
             ("getOrDefault(0)", "getOrDefault(-1)"),

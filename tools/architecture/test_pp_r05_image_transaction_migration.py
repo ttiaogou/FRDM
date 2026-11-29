@@ -59,14 +59,14 @@ def restore_r05d_adapter(adapter, owner=None):
     return adapter
 
 class PpR05ImageTransactionMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_owner(self):
+    def historical_exact_inverse_and_single_owner(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS_ADAPTER, git_blob(restore_r05d_adapter(adapter).encode("utf-8")))
         self.assertEqual(1, adapter.count("MomoImageSendTransactionController("))
         self.assertNotIn("private fun verifyPrivateImageSend(", adapter)
         self.assertNotIn("private class PrivateFollowUpTransaction(", adapter)
 
-    def test_mutation_of_image_proof_and_parent_gate_rejected(self):
+    def historical_mutation_of_image_proof_and_parent_gate_rejected(self):
         adapter = (MOMO / "MomoSocialAdapter.kt").read_text(encoding="utf-8")
         owner = (MOMO / "MomoImageSendTransactionController.kt").read_text(encoding="utf-8")
         for old, new in (

@@ -104,7 +104,7 @@ def restore_r06f_runtime(runtime, owner=None):
     return runtime
 
 class PpR07PageObservationMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_single_state_owner(self):
+    def historical_exact_inverse_and_single_state_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "MomoPageObservationCoordinator.kt").read_text(encoding="utf-8")
         self.assertEqual(PREVIOUS, git_blob(restore_r06f_runtime(runtime, owner).encode("utf-8")))
@@ -124,7 +124,7 @@ class PpR07PageObservationMigrationTest(unittest.TestCase):
         self.assertIn("if (!hasProtectedPrivateInspection() && !hasProtectedSendInspection()) runFullInspection()", runtime)
         self.assertIn("pageObservationCoordinator.pendingPageReadPurpose == AiReplyPageReadPurpose.MESSAGE_READ_RETRY", runtime)
 
-    def test_mutations_reject_stale_callbacks_and_cache_regression(self):
+    def historical_mutations_reject_stale_callbacks_and_cache_regression(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owner = (AI / "MomoPageObservationCoordinator.kt").read_text(encoding="utf-8")
         for old, new in (

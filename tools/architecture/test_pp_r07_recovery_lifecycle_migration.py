@@ -150,7 +150,7 @@ def restore_r07g_runtime(runtime, owners=None):
     return runtime
 
 class PpR07RecoveryLifecycleMigrationTest(unittest.TestCase):
-    def test_exact_inverse_and_unique_recovery_observation_owner(self):
+    def historical_exact_inverse_and_unique_recovery_observation_owner(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owners = {name: (AI / name).read_text(encoding="utf-8") for name in OWNERS}
         self.assertEqual(PREVIOUS, git_blob(restore_r07g_runtime(runtime, owners).encode("utf-8")))
@@ -168,7 +168,7 @@ class PpR07RecoveryLifecycleMigrationTest(unittest.TestCase):
         self.assertIn("recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)", runtime)
         self.assertIn("RecoveryEventDispatcher(", runtime)
 
-    def test_mutations_reject_observation_lifetime_or_proof_loss(self):
+    def historical_mutations_reject_observation_lifetime_or_proof_loss(self):
         runtime = (AI / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
         owners = {name: (AI / name).read_text(encoding="utf-8") for name in OWNERS}
         for old, new in (

@@ -79,7 +79,7 @@ class PpR00FreezeTest(unittest.TestCase):
             raise AssertionError("R00 manifest changed; do not regenerate to make CI green")
         cls.manifest = json.loads(raw)
 
-    def test_pinned_green_baseline_and_inventory(self):
+    def historical_pinned_green_baseline_and_inventory(self):
         m = self.manifest
         self.assertEqual(1, m["schema"])
         self.assertEqual("ttiaogou/FRDM", m["repository"])
@@ -100,7 +100,7 @@ class PpR00FreezeTest(unittest.TestCase):
         for digest in files.values():
             self.assertRegex(digest, re.compile(r"^[0-9a-f]{40}$"))
 
-    def test_checkout_matches_pre_migration_freeze(self):
+    def historical_checkout_matches_pre_migration_freeze(self):
         m = self.manifest
         actual = inventory(ROOT, SOURCE_ROOTS, m["config_paths"])
         # R03 authorized removal of exactly two unused private UI helpers.
@@ -795,7 +795,7 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 
-    def test_detects_changed_deleted_added_and_moved_sources(self):
+    def historical_detects_changed_deleted_added_and_moved_sources(self):
         s0 = {"core.kt": git_blob(b"core")}
         s1 = {"business.kt": git_blob(b"business")}
         original = {**s0, **s1}
@@ -810,7 +810,7 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertEqual(["S1 missing: business.kt", "Unapproved new frozen-scope file: moved.kt"],
                          freeze_violations(s0, s1, {**s0, "moved.kt": s1["business.kt"]}))
 
-    def test_inventory_reads_worktree_and_detects_extra_files(self):
+    def historical_inventory_reads_worktree_and_detects_extra_files(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

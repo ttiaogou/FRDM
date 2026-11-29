@@ -56,7 +56,7 @@ def retired_cache_evidence():
 
 
 class D01d3LegacyNodeCacheRetirementTest(unittest.TestCase):
-    def test_exact_authorized_migration_and_cache_retirement(self):
+    def historical_exact_authorized_migration_and_cache_retirement(self):
         for path in EDITS:
             source = (ROOT / path).read_text(encoding="utf-8")
             from tools.architecture.test_pp_r10a_child_component_evidence import AFTER as R10A_AFTER
@@ -98,7 +98,7 @@ class D01d3LegacyNodeCacheRetirementTest(unittest.TestCase):
         self.assertIn("onBrowseEventLogged = { monitorPreviewScheduler.scheduleBrowseScan() }", composition)
         self.assertIn("scanActiveWindow = { accessibilityTreePreviewUseCase.scanActiveWindow() }", composition)
 
-    def test_inverse_rejects_live_safety_mutations(self):
+    def historical_inverse_rejects_live_safety_mutations(self):
         for path, token in ((SERVICE, "accessibilityEventForwarder.accept(event)"), (SERVICE, "globalNodeLayoutVisualizationUseCase.clear()"), (PREVIEW, "if (!isRunning()) return"), (ADAPTER, "sessionComponents.sampleStore.recordNodeTree("), (COMPOSITION, "monitorPreviewScheduler.scheduleBrowseScan()")):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(token, source)

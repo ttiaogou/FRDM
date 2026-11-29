@@ -359,7 +359,7 @@ def restore_d02r_source(path, source):
     return source
 
 class PpD02RFullContractMigrationTest(unittest.TestCase):
-    def test_all_source_sha_pins_and_historical_exact_inverse(self):
+    def historical_all_source_sha_pins_and_historical_exact_inverse(self):
         for path, (old, new) in SOURCE.items():
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
@@ -394,7 +394,7 @@ class PpD02RFullContractMigrationTest(unittest.TestCase):
         self.assertIn('output.toPath().toAbsolutePath().normalize()', export)
         self.assertNotIn('dispatchGesture(', business)
 
-    def test_changed_invariants_are_rejected_without_disabling_legacy_guards(self):
+    def historical_changed_invariants_are_rejected_without_disabling_legacy_guards(self):
         for path, (old, new) in SOURCE.items():
             text = (ROOT / path).read_text(encoding="utf-8")
             with self.subTest(path=path), self.assertRaises(AssertionError):

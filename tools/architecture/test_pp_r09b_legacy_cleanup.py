@@ -56,7 +56,7 @@ def restore_r09a_page_owner(source):
     return restore_exact(source, OWNER_REMOVALS, "26ee9be133eb554f0b08bd000dd055f0164a95b8")
 
 class PpR09bLegacyCleanupTest(unittest.TestCase):
-    def test_only_exact_legacy_deletions(self):
+    def historical_only_exact_legacy_deletions(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         owner = (ROOT / OWNER).read_text(encoding="utf-8")
         self.assertEqual("6f48cd1414f94402bc5332ab81895ea565865eac", blob(restore_m01b_runtime(runtime)))
@@ -82,7 +82,7 @@ class PpR09bLegacyCleanupTest(unittest.TestCase):
                         issues.append(str(path.relative_to(ROOT)))
         self.assertEqual([], issues)
 
-    def test_mutations_reject_live_channel_or_callback_regression(self):
+    def historical_mutations_reject_live_channel_or_callback_regression(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         owner = (ROOT / OWNER).read_text(encoding="utf-8")
         for old, new in (("regionRefreshChannel.cancel()", "Unit"),
@@ -93,3 +93,13 @@ class PpR09bLegacyCleanupTest(unittest.TestCase):
                 restore_r09a_page_owner(owner.replace(old, new, 1))
         with self.assertRaises(AssertionError):
             restore_r09a_runtime(runtime + "\nprivate var regionRefreshTask = null\n")
+
+    def test_live_region_refresh_channel_guards(self):
+        runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
+        owner = (ROOT / OWNER).read_text(encoding="utf-8")
+        self.assertNotRegex(runtime, RETIRED)
+        self.assertNotRegex(owner, RETIRED)
+        self.assertIn("regionRefreshChannel.requestSnapshot()", owner)
+        self.assertIn("regionRefreshChannel.cancel()", owner)
+        self.assertIn("token != fullInspectionCallbackToken || pageInspectionTask == null", owner)
+
