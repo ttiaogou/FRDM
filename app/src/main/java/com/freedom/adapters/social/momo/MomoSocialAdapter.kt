@@ -1739,7 +1739,7 @@ internal class MomoSocialAdapter(
                     EntryTargetStabilityResult.STABLE -> error("unreachable")
                 }
             )
-            return false
+            return entryStabilityResult == EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE
         }
 
         // This second tree is acquired immediately before dispatch. It must still identify the
