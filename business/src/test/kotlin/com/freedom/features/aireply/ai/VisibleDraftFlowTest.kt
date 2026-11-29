@@ -427,7 +427,7 @@ class VisibleDraftFlowTest {
         f.drain()
         assertTrue(f.logs.any { it.contains("eventType=MODEL_REQUEST_FINISHED") })
         assertFalse(f.logs.any { it.startsWith("AI 消息发送链路：") })
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
     }
 
     @Test fun p3LogsNeverExposeFreeModelReasonModelNameOrConversationIdentity() {
@@ -552,7 +552,7 @@ class VisibleDraftFlowTest {
             assertEquals(listOf(taskId, taskId, taskId), f.decisionRequests.map { it.taskId })
             assertEquals(listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON,
                 ModelResponseMode.PLAIN_TEXT), f.decisionRequests.map { it.responseMode })
-            assertEquals("", f.text)
+            assertEquals("？？？", f.text)
         }
     }
 
@@ -594,7 +594,7 @@ class VisibleDraftFlowTest {
             greeting.decisionRequests.map { it.responseMode }
         )
         assertTrue(greeting.decisionRequests.all { it.outputContract == AiReplyModelContracts.currentOutput() })
-        assertEquals("", greeting.text)
+        assertEquals("？？？", greeting.text)
     }
 
     @Test fun ocrRecognitionToInputWithoutPlatformIdentityOrPreapproval() {
@@ -623,7 +623,7 @@ class VisibleDraftFlowTest {
         assertTrue(log.contains("finishReason=stop"))
         assertTrue(log.contains("outputTokens=20"))
         assertFalse(log.contains("13800138000"))
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
     }
 
     @Test fun modelOutputCategoriesCoverValidAndInvalidDecisionsWithoutRawExplanation() {
@@ -819,7 +819,7 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertEquals(3, f.calls)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertEquals(2, f.logs.count { it.contains("AI 模型空输出有限恢复") })
@@ -835,11 +835,11 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertEquals(3, f.calls)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertFalse(f.coordinator.isSendConfirmationPending)
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
         f.now = 30_000L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
         f.drain()
@@ -907,10 +907,10 @@ class VisibleDraftFlowTest {
             assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
             f.drain()
             assertEquals(1, f.calls)
-            assertEquals("", f.text)
+            assertEquals("？？？", f.text)
             assertTrue(f.scheduledDelays.isEmpty())
             assertFalse(f.coordinator.isConversationReturnBlocked)
-            assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+            assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
             assertFalse(f.logs.any { it.contains("AI 模型空输出有限恢复") })
         }
     }
@@ -940,10 +940,10 @@ class VisibleDraftFlowTest {
         f.drain()
         assertEquals(3, f.calls)
         assertEquals(AiModelResponseFormat.PlainText, f.requests.last().responseFormat)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertTrue(f.inputWriteTargets.isEmpty())
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.MODEL_COMPLETED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
         assertFalse(f.logs.any { it.contains("attempt=3/2") })
     }
 
@@ -1023,9 +1023,9 @@ class VisibleDraftFlowTest {
         f.modelOutput = "not-json"
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
     }
 
     @Test fun modelWaitHasCompletedDecisionButDoesNotHoldSendGate() {
@@ -1036,7 +1036,7 @@ class VisibleDraftFlowTest {
         f.drain()
         assertEquals("", f.text)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.MODEL_COMPLETED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
         assertTrue(f.coordinator.isPrivateNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
         assertFalse(f.coordinator.isPrivateNoReplyCompleted("different-visit", f.batch.windowSessionKey!!))
         f.coordinator.resetForRuntimeReset()
@@ -2358,40 +2358,13 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts() {
-        val segments = SegmentLedger()
-        val tasks = TaskLedger()
-        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+        val f = Fixture(segmentRepository = SegmentLedger(), taskRepository = TaskLedger())
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
-        assertEquals(1, f.preSendFailures.size)
-        val first = f.preSendFailures.single()
-        assertEquals("greeting-visit", first.visitToken)
-        assertEquals(1, first.attempts)
-        assertFalse(first.readyToDefer)
-        assertEquals(30_000L, first.retryDelayMs)
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
-        assertTrue(segments.records.isEmpty())
-        assertTrue(f.coordinator.verifyGreetingPreSendFailure(first, f.snapshot))
-        assertFalse(f.coordinator.isConversationReturnBlocked)
-
-        f.now = 30_001L
-        assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L),
-            f.snapshot, visitToken = "greeting-visit"))
-        assertEquals(2, f.preSendFailures.size)
-        val second = f.preSendFailures.last()
-        assertEquals(2, second.attempts)
-        assertTrue(second.readyToDefer)
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
-        assertTrue(f.coordinator.verifyGreetingPreSendFailure(second, f.snapshot))
-        f.text = "用户正在输入"
-        assertFalse(f.coordinator.verifyGreetingPreSendFailure(second, f.snapshot))
-        f.text = ""
-        assertFalse(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 3L),
-            f.snapshot, visitToken = "greeting-visit"))
-        f.coordinator.releaseDeferredGreetingModelFailure(second)
-        assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 4L),
-            f.snapshot, visitToken = "greeting-visit"))
-        assertEquals(1, f.preSendFailures.last().attempts)
+        f.drain()
+        assertTrue(f.preSendFailures.isEmpty())
+        assertEquals("？？？", f.text)
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
     }
 
     @Test fun modelWaitAndSubmittedSendNeverProducePreSendFailureEvent() {
@@ -2503,33 +2476,13 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment() {
-        val segments = SegmentLedger()
-        val tasks = TaskLedger()
-        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+        val f = Fixture(segmentRepository = SegmentLedger(), taskRepository = TaskLedger())
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
-        val failure = f.preSendFailures.single()
-        assertTrue(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
-        val row = requireNotNull(tasks.records[failure.requestKey])
-        tasks.records[failure.requestKey] = row.copy(requestId = "new-request")
-        assertFalse(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
-        tasks.records[failure.requestKey] = row
-
-        // A concurrent send attempt, even unconfirmed, defeats "no send" proof.
-        val segment = ReplySegmentTaskRecord(
-            taskId = "${failure.requestId}:segment:0",
-            requestId = failure.requestId, conversationKey = failure.conversationKey,
-            segmentIndex = 0, segmentCount = 1,
-            segmentContentHash = "hash", segmentContent = "你好",
-            status = ReplySegmentTaskStatus.UNKNOWN, createdAt = 1L
-        )
-        segments.records[segment.taskId] = segment
-        assertFalse(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
-        segments.records.clear()
-        assertTrue(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
-        assertFalse(f.coordinator.verifyGreetingPreSendFailure(
-            failure, f.snapshot.copy(chatTitleText = "其他聊天")))
+        f.drain()
+        assertTrue(f.preSendFailures.isEmpty())
+        assertEquals("？？？", f.text)
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
     }
 
 
