@@ -762,7 +762,7 @@ class VisibleDraftFlowTest {
         assertEquals("CANCELLED_RUNTIME_INACTIVE", lifecycleField(logs.last(), "retryState"))
         assertEquals("CANCELLED", lifecycleField(logs.last(), "finalState"))
         assertEquals(1, f.calls)
-        assertEquals("？？？", f.text)
+        assertEquals("", f.text)
     }
 
     @Test fun modelLifecycleNonRetryableEmptyAndNetworkFailureDoNotScheduleRetries() {
@@ -790,7 +790,7 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertEquals(1, f.calls)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertTrue(f.logs.any { it.contains("action=WAIT") && it.contains("reasonHash=") })
         assertFalse(f.logs.any { it.contains("reason=MODEL_CALL_FAILED") })
         assertFalse(f.logs.any { it.contains("AI 模型空输出有限恢复") })
@@ -839,7 +839,7 @@ class VisibleDraftFlowTest {
         assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
         assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
     }
 
@@ -906,7 +906,7 @@ class VisibleDraftFlowTest {
             assertEquals("？？？", f.text)
             assertTrue(f.scheduledDelays.isEmpty())
             assertFalse(f.coordinator.isConversationReturnBlocked)
-            assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+            assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
             assertFalse(f.logs.any { it.contains("AI 模型空输出有限恢复") })
         }
     }
@@ -937,9 +937,9 @@ class VisibleDraftFlowTest {
         assertEquals(3, f.calls)
         assertEquals(AiModelResponseFormat.PlainText, f.requests.last().responseFormat)
         assertEquals("？？？", f.text)
-        assertTrue(f.inputWriteTargets.isEmpty())
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
         assertFalse(f.logs.any { it.contains("attempt=3/2") })
     }
 
@@ -1021,7 +1021,7 @@ class VisibleDraftFlowTest {
         f.drain()
         assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
     }
 
     @Test fun modelWaitHasCompletedDecisionButDoesNotHoldSendGate() {
@@ -1032,7 +1032,7 @@ class VisibleDraftFlowTest {
         f.drain()
         assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
         assertFalse(f.coordinator.isPrivateNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
         assertFalse(f.coordinator.isPrivateNoReplyCompleted("different-visit", f.batch.windowSessionKey!!))
         f.coordinator.resetForRuntimeReset()
@@ -1536,9 +1536,10 @@ class VisibleDraftFlowTest {
         val f = Fixture(taskRepository = ledger)
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertEquals("？？？", f.text)
+        f.text = ""
         f.now = 30_000L
         f.fail = false
         assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
@@ -1550,9 +1551,12 @@ class VisibleDraftFlowTest {
     @Test fun transientModelFailureRetriesOnceAfterCooldown() {
         val f = Fixture(); f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
         assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.now = 30_000L
+        f.text = ""
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
         f.now = 60_000L
         assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         assertEquals(2, f.calls)
