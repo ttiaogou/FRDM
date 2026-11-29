@@ -102,6 +102,9 @@ class D02RIncidentExportTest {
         assertEquals("EXACT_TERMINAL_EVENT", recovery.getString("terminalEvidenceStatus"))
         assertEquals(3L, recovery.getLong("terminalEvidenceSequence"))
         assertEquals("latest_evidence.json", recovery.getString("terminalEvidencePath"))
+        // The canonical AI index is not itself the diagnostic seal. Preserve the
+        // existing selected-export guard and provide the same seal fixture as writeRun.
+        File(dir, "diagnostic_manifest.json").writeText("""{"schemaVersion":1}""")
         val selected = RunIncidentAiExport.writeSelectedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED",
             RunIncidentAiExport.Selection(incidentId = "incident-1"), File(folder.root, "late-selection"))
         val pointers = File(selected, "timeline.jsonl").readLines().map { JSONObject(it).getLong("sequence") }

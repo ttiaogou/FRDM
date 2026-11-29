@@ -217,3 +217,5 @@ REC-ISOLATION-001 CI 接续：PP `aa004ab557a3818fac875fb8639a71ea4307cdda`，Fr
 | OBS-CLOSURE-002 | 导出关联/中 | incident-123 latest_evidence seq148 为精确终态；单 incident 导出原来只从 timeline 收集序号，窗口后终态可能遗漏。原导出使用 occurrences 而非 consecutiveFailures 分类；未关联的 15 条不是业务恢复失败证明。 | VERIFY_PENDING | 复用 transactionKey/outcome 验证终态身份、序号、状态；导出明确证据路径/序号/状态，选定 incident 引入可证终态引用且仍遵循时间/任务筛选；分类用连续失败数，资源指标显式报告原有缺口。缺失或错代次不推定恢复，旧存储状态原样展示。 |
 
 新增三项回归及现有结果映射。未改变业务任务、手势、页面指纹、恢复 reducer、统一入口、ZIP 打包接口或协议版本；无新增 owner。无本地 Gradle 或完整 checkout，真机回归待验。分配保留只保护显式键免受无键 WARN 竞争，不能保证无限或任意多的已关联 WARN 全部取证；原始日志继续有界留存，不把所有 WARN 或预算拒绝当成业务失败。其他误分类候选（未读审计聚合字段、结构探针、legacy recovery 重复记录）仍待精确生产者证据审计，不进行宽泛降级或猜测合并。
+
+OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，Freedom CI 46288373019 job 141426688791，core 307 项中 1 项失败（正常 CHAT_DETAIL_VERIFIED 仍为 WARN），app 1010 项中 1 项失败（Only a sealed run can be selectively indexed）。精确正常里程碑匹配移至通用关键词判断前，保持完整匹配、真实异常后缀及显式 producer WARN 原断言；具体分类运行分支未本地复现。新增晚到终态测试补原有 diagnostic_manifest.json 封存 fixture，不修改生产封存门禁、期望值或删减断言。架构、Freedom APK、OCR APK 及源码导出已通过，上一轮单测失败；本轮完整 CI 待验。

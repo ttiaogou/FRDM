@@ -411,3 +411,5 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - OBS-CLOSURE-001/002：精确正常里程碑分类、无键告警配额隔离、精确终态证据导出关联及连续失败分类；保留现有容量上限、任务恢复与唯一导出接口。
 - 第二批修复 CI 46287365781 初查架构/单测/Freedom APK/OCR APK success，CodeQL in_progress；不提前标完整 CI 成功。第三批新增3项实际回归，纳入原业务结果映射；静态差异复核，完整 CI 待验，设备 NOT_RUN。
 - 原包 15 个未确认 incident 不等于 15 次业务失败。无精确证据不猜测，仍存在有限预算、未关联历史日志及真机复测缺口。详见 AUDIT_REGISTER.md OBS-CLOSURE-001/002。
+
+- 第三批 CI 接续：reviewedHead `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，reviewedTree `0b27d446c21e7df9e45407503f5526158efe816f`；46288373019 单测两项失败，按 OBS-CLOSURE-001/002 修正精确正常事件判定顺序及补封存测试 fixture；不修改业务、容量、恢复关联、生产导出门禁、CI 或断言。新 CI 待验，本地 Gradle/设备 NOT_RUN。

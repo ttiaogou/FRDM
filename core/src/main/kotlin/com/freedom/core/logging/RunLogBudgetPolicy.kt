@@ -265,6 +265,14 @@ object RunLogBudgetPolicy {
         // transaction for a fresh observation. It is not a terminal capture fault.
         // Do not suppress any appended exception, timeout, or explicit producer severity.
         if (body == "AI 联系人身份采集失败：LEFT_AVATAR_TARGET_INVALID；不可见或边界为空") return true
+        // Exact normal business milestones from the legacy producer. Keep actual
+        // timeout/failure suffixes and explicit producer severity visible.
+        if (body in setOf(
+                "收到招呼业务导航[CHAT_DETAIL_VERIFIED]：联系人ID、聊天标题、窗口和任务租约已复核；保留收到招呼任务继续读取消息",
+                "AI 发送确认[READ_ONLY_RECHECK]：当前目标聊天与任务租约已验证；重新读取消息，不发送",
+                "GREETING_SEND_FACT_PERSISTED：已确认发送事实落盘；尚未确认安全返回"
+            )) return true
+
         // Recognize the exact success producer before scanning free-form failure keywords.
         // The directory is metadata, not an outcome; a suffix is not a directory.
         val startupPrefix = "AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录="
@@ -310,14 +318,6 @@ object RunLogBudgetPolicy {
                 else -> false
             }) return true
         }
-
-        // Exact normal business milestones from the legacy producer. Keep actual
-        // timeout/failure suffixes and explicit producer severity visible.
-        if (body in setOf(
-                "收到招呼业务导航[CHAT_DETAIL_VERIFIED]：联系人ID、聊天标题、窗口和任务租约已复核；保留收到招呼任务继续读取消息",
-                "AI 发送确认[READ_ONLY_RECHECK]：当前目标聊天与任务租约已验证；重新读取消息，不发送",
-                "GREETING_SEND_FACT_PERSISTED：已确认发送事实落盘；尚未确认安全返回"
-            )) return true
 
         // A navigation attribution miss alone is not a failed navigation or a recovery outcome.
         if (Regex("""^导航事务\[UNMATCHED\]：未找到唯一来源点击；package=[A-Za-z0-9_.]+；targetActivity=[A-Za-z0-9_.$]+；sourcePageGeneration=-?\d+；targetPageGeneration=-?\d+；targetWindowId=-?\d+；transitionAtUptimeMs=\d+$""").matches(body)) return true
