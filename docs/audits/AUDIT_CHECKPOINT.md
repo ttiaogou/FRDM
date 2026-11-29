@@ -209,6 +209,6 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 
 - 施工前确认仓库 `ttiaogou/FRDM`、唯一授权分支 `PP`，reviewed HEAD `1613509325f600bb40f69bb33d3b550ee1245055`、tree `4a2afc550c52c22802afb1045fa0ffb903c0d4ee`；通过 GitHub 远端 tree 及 commits 审计，本轮无本地 checkout，不能声称已执行本地 `git status`。
 - 实际审计现行 AGENTS §0/导航、按需规则、统一无障碍入口、RunSessionCoordinator/PageObservationCoordinator、业务 owner、既有 R02 测试和 2026-11-29 用户验收基线；未改运行时链路。
-- 仅新增 `docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md`，在 `AGENTS.md` 接入必读导航，更新本检查点；不修改旧验收轨迹、测试、手势、业务算法、页面指纹、安全断言或 CI 配置。
+- 新增 `docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md`，在 `README.md` 接入施工阅读导航，更新本检查点；`AGENTS.md` 保持原精确冻结字节不变，不修改旧验收轨迹、测试、手势、业务算法、页面指纹、安全断言或 CI 配置。
 - 已识别的门禁风险：`build-freedom-apk` 当前只依赖 `arch-guard`，未串行依赖 `test`，因此单测失败仍可能上传 APK；本批仅记载，留待明确的门禁建设批处理，禁止宣称已修好。
-- 验证状态：规范文档/引用及 GitHub 提交差异以本轮真实结果为准；完整 CI、APK 和真机结果须在提交后另核实。2026-11-29 的验收来源与测试映射仍以既有 `DEVICE-ACCEPTED-BEHAVIOR-20261129.md` 为准；设备 APK SHA 未知不伪报。
+- 首次 CI `46238222781` 的架构 job 因新增 AGENTS 导航违反原 R01/G01-E 的字节精确保护而失败（2 项）；本次接续恢复 AGENTS 原 blob 并改在 README 导航，不修改测试/哈希规则，不降级断言。最终 CI、APK 和真机结果须在接续提交后另核实。2026-11-29 的验收来源与测试映射仍以既有 `DEVICE-ACCEPTED-BEHAVIOR-20261129.md` 为准；设备 APK SHA 未知不伪报。
