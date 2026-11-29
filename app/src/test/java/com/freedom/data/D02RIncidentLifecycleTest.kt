@@ -34,11 +34,14 @@ class D02RIncidentLifecycleTest {
         assertTrue(File(incident, "capture.json").readText().contains("\"incidentSignature\":\""))
         assertTrue(File(incident, "transaction.json").readText().contains("\"occurrences\":3"))
         assertTrue(File(incident, "transaction.json").readText().contains("\"consecutiveFailures\":3"))
+        assertTrue(store.stats.triggerBytes > 0)
+        assertEquals(1L, store.stats.activeCaptures)
         store.observe(event(4, RunLogLevel.INFO, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE"), emptyList())
         store.observe(event(5, RunLogLevel.WARN), emptyList())
         // Same active transaction may merge; streak itself must reset and start
         // from one, never claiming another continuous failure on first retry.
         assertEquals(1L, store.stats.captured)
+        assertEquals(0L, store.stats.activeCaptures)
     }
 
     @Test fun opensCaptureThenExpiresWithoutNextBusinessEvent() {

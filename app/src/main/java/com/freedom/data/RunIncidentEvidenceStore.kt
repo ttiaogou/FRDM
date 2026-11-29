@@ -38,7 +38,14 @@ internal class RunIncidentEvidenceStore(
         val merged: Long = 0,
         val resolved: Long = 0,
         val unresolved: Long = 0,
-        val interrupted: Long = 0
+        val interrupted: Long = 0,
+        val triggerBytes: Long = 0,
+        val beforeBytes: Long = 0,
+        val afterBytes: Long = 0,
+        val pageEvidenceBytes: Long = 0,
+        val pageEvidenceCount: Long = 0,
+        val activeCaptures: Long = 0,
+        val budgetRejected: Long = 0
     )
 
     private data class Transaction(
@@ -208,6 +215,10 @@ internal class RunIncidentEvidenceStore(
             pageSignatures.add(signature)
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
+            stats = stats.copy(
+                pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
+                pageEvidenceCount = pageEvidenceCount.toLong()
+            )
             true
         }.getOrElse {
             stats = stats.copy(writeFailures = stats.writeFailures + 1)
@@ -317,6 +328,7 @@ internal class RunIncidentEvidenceStore(
                 appendLine(File(capture.directory, TIMELINE), line)
                 capture.afterBytes += size
                 capture.afterRecords++
+                stats = stats.copy(afterBytes = stats.afterBytes + size)
                 if (relation == Relation.NEARBY_UNCORRELATED) {
                     capture.nearbyRecords++
                     capture.nearbyBytes += size
@@ -335,7 +347,7 @@ internal class RunIncidentEvidenceStore(
             (level == RunLogLevel.WARN && warningClaims >= MAX_WARNING_CAPTURES) ||
             (level != RunLogLevel.FATAL && nonFatalClaims >= MAX_NON_FATAL_CAPTURES)
         ) {
-            stats = stats.copy(rejected = stats.rejected + 1)
+            stats = stats.copy(rejected = stats.rejected + 1, budgetRejected = stats.budgetRejected + 1)
             return
         }
         claimed++
@@ -348,6 +360,8 @@ internal class RunIncidentEvidenceStore(
             val triggerLine = envelope("TRIGGER", "TRIGGER", event)
             check(bytes(triggerLine) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
             val before = selectBefore(event, recent)
+            val triggerBytes = bytes(triggerLine)
+            val beforeBytes = before.sumOf { bytes(it.second) }
             val initial = (before.map { it.second } + triggerLine).joinToString("")
             writeAtomic(File(directory, TIMELINE), initial)
             event.errorDetail?.let { detail ->
@@ -370,13 +384,16 @@ internal class RunIncidentEvidenceStore(
             check(persistTransaction(capture, capture.transaction, null)) { "initial transaction persistence failed" }
             transactions.add(capture)
             if (key != null) byKey[key] = capture
-            stats = stats.copy(captured = stats.captured + 1)
+            stats = stats.copy(captured = stats.captured + 1,
+                triggerBytes = stats.triggerBytes + triggerBytes,
+                beforeBytes = stats.beforeBytes + beforeBytes)
             refreshOutcomes()
             val slotAvailable = open.size < MAX_OPEN &&
                 (level != RunLogLevel.WARN || open.count { it.level == RunLogLevel.WARN } < MAX_OPEN_WARNINGS) &&
                 (level == RunLogLevel.FATAL || open.count { it.level != RunLogLevel.FATAL } < MAX_OPEN - 1)
             if (slotAvailable) open.add(capture)
             else close(capture, "POST_WINDOW_LIMIT")
+            refreshOutcomes()
         } catch (_: Exception) {
             // Leave any successfully frozen files intact. Do not fail the ordinary event write.
             stats = stats.copy(writeFailures = stats.writeFailures + 1)
@@ -416,6 +433,7 @@ internal class RunIncidentEvidenceStore(
 
     private fun close(capture: OpenCapture, status: String) {
         open.remove(capture)
+        refreshOutcomes()
         if (status == "POST_WINDOW_LIMIT" || status == "POST_BYTE_LIMIT") {
             stats = stats.copy(postLimited = stats.postLimited + 1)
         }
@@ -453,7 +471,8 @@ internal class RunIncidentEvidenceStore(
             interrupted = transactions.count { it.transaction.state == Outcome.INTERRUPTED }.toLong(),
             unresolved = transactions.count {
                 it.transaction.state in Lifecycle.active || it.transaction.state == Outcome.UNRESOLVED
-            }.toLong()
+            }.toLong(),
+            activeCaptures = open.size.toLong()
         )
     }
 
