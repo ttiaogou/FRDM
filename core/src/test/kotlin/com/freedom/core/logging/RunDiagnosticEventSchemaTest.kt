@@ -15,6 +15,8 @@ class RunDiagnosticEventSchemaTest {
             listOf(
                 "schemaVersion", "sequence", "eventId", "runId", "taskId", "traceId",
                 "processSessionId", "observationId", "captureId", "requestId", "parentEventId", "incidentId",
+                "evidencePhase", "capturedAtEpochMs", "captureDelayMs", "windowGeneration",
+                "evidenceTruncated", "evidenceMissingReason",
                 "timestampEpochMs", "elapsedRealtimeMs", "level", "category", "component",
                 "eventType", "message", "actionId", "windowId", "packageName", "activityClass",
                 "pageGeneration", "inputOrigin", "inputOriginEvidence", "viewId", "previousState",
@@ -48,6 +50,7 @@ class RunDiagnosticEventSchemaTest {
         assertEquals("ACTION_B1", event.observationId)
         assertEquals("ACTION_B1", event.captureId)
         assertEquals(null, event.parentEventId)
+        assertEquals(null, event.evidencePhase)
         assertEquals("reply_complete", event.eventType)
         assertEquals(7L, event.sequence)
         assertFalse(event.eventId.isBlank())
@@ -66,6 +69,12 @@ class RunDiagnosticEventSchemaTest {
             requestId = "request-1",
             parentEventId = "event-0",
             incidentId = "incident-1"
+            ,evidencePhase = EvidencePhase.AT_TRIGGER
+            ,capturedAtEpochMs = 101L
+            ,captureDelayMs = 1L
+            ,windowGeneration = 7L
+            ,evidenceTruncated = false
+            ,evidenceMissingReason = null
         ).toEvent("RUN_B1", 9, 100L, 200L, processSessionId = "process-1")
         assertEquals("process-1", event.processSessionId)
         assertEquals("observation-1", event.observationId)
@@ -73,6 +82,11 @@ class RunDiagnosticEventSchemaTest {
         assertEquals("request-1", event.requestId)
         assertEquals("event-0", event.parentEventId)
         assertEquals("incident-1", event.incidentId)
+        assertEquals(EvidencePhase.AT_TRIGGER, event.evidencePhase)
+        assertEquals(101L, event.capturedAtEpochMs)
+        assertEquals(1L, event.captureDelayMs)
+        assertEquals(7L, event.windowGeneration)
+        assertEquals(false, event.evidenceTruncated)
     }
 
     @Test

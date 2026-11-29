@@ -14,6 +14,7 @@ import com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome
 import com.freedom.core.logging.RunIncidentEvidencePolicy.TransactionKey
 import com.freedom.core.logging.RunLogBudgetPolicy
 import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.EvidencePhase
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -139,7 +140,7 @@ internal class RunIncidentEvidenceStore(
                     maxDepth = 6, includeText = false, indent = ""))
                 // Code-only values are validated above; keep JSON construction
                 // platform-neutral so the existing local JVM evidence tests work.
-                val incidentJson = matched?.let { "\"incident-" + it.trigger.sequence + "\"" } ?: "null"
+                val incidentJson = matched?.let { "\"" + (it.trigger.incidentId ?: "incident-" + it.trigger.sequence) + "\"" } ?: "null"
                 val delayJson = matched?.let {
                     (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).coerceAtLeast(0L).toString()
                 } ?: "null"
@@ -147,30 +148,39 @@ internal class RunIncidentEvidenceStore(
                     (it.trigger.windowId != snapshot.windowId ||
                         it.trigger.pageGeneration != snapshot.window.generation).toString()
                 } ?: "null"
-                val observationId = MessageDigest.getInstance("SHA-256")
-                    .digest(listOf(runDirectory.name, taskId, snapshot.windowId,
-                        snapshot.window.generation, snapshot.capturedAtEpochMs).joinToString("|")
-                        .toByteArray(Charsets.UTF_8))
-                    .joinToString("") { "%02x".format(it) }.take(32)
                 val phase = when {
-                    matched == null -> "UNLINKED"
-                    recoveryConfirmedAt != null -> "POST_RECOVERY"
-                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs -> "POST_TRIGGER"
-                    else -> "AT_TRIGGER"
+                    recoveryConfirmedAt != null -> EvidencePhase.POST_RECOVERY
+                    matched == null -> EvidencePhase.LAST_KNOWN
+                    snapshot.capturedAtEpochMs == matched.trigger.timestampEpochMs -> EvidencePhase.AT_TRIGGER
+                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs -> EvidencePhase.POST_TRIGGER
+                    else -> EvidencePhase.LAST_KNOWN
+                }
+                val observationId = matched?.trigger?.observationId
+                val captureId = matched?.trigger?.captureId
+                val missingReason = when {
+                    matched == null -> "NO_MATCHING_TRIGGER"
+                    observationId.isNullOrBlank() -> "TRIGGER_OBSERVATION_ID_MISSING"
+                    else -> null
                 }
                 val correlation = StringBuilder()
-                    .append("{\"phase\":\"").append(phase).append("\"")
+                    .append("{\"phase\":\"").append(phase.name).append("\"")
                     .append(",\"capturedAtEpochMs\":").append(snapshot.capturedAtEpochMs)
                     .append(",\"windowId\":").append(snapshot.windowId)
                     .append(",\"pageGeneration\":").append(snapshot.window.generation)
-                    .append(",\"observationId\":\"").append(observationId).append("\"")
-                    .append(",\"observationIdSource\":\"DERIVED_LOCAL_NOT_PRODUCER_DECLARED\"")
+                    .append(",\"windowGeneration\":").append(snapshot.window.generation)
+                    .append(",\"observationId\":").append(observationId?.let { "\"$it\"" } ?: "null")
+                    .append(",\"captureId\":").append(captureId?.let { "\"$it\"" } ?: "null")
+                    .append(",\"observationIdSource\":\"")
+                    .append(if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
+                    .append("\"")
                     .append(",\"incidentId\":").append(incidentJson)
                     .append(",\"incidentLinkStatus\":\"")
                     .append(if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")
                     .append(",\"captureDelayMs\":").append(delayJson)
                     .append(",\"windowChanged\":").append(windowChangedJson)
+                    .append(",\"truncated\":").append(dump.truncated)
+                    .append(",\"missingReason\":").append(missingReason?.let { "\"$it\"" } ?: "null")
                     .append(",\"levels\":[\"SUMMARY\",\"COMPACT_TREE\",\"BOUNDED_FULL_TREE\"]")
                     .append(",\"summary\":{\"nodeCount\":").append(snapshot.nodes.size)
                     .append(",\"truncated\":").append(dump.truncated)

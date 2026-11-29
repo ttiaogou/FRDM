@@ -7,10 +7,17 @@ import com.freedom.core.logging.RunDiagnosticEvent
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.logging.RunLogBudgetPolicy
+import com.freedom.core.logging.EvidencePhase
 import org.json.JSONObject
 
 /** Keeps the persisted diagnostic event schema in one place. Field names are compatibility data. */
 internal object RunDiagnosticEventJsonCodec {
+    private fun JSONObject.longOrNull(name: String): Long? =
+        if (has(name) && !isNull(name)) optLong(name) else null
+
+    private fun JSONObject.booleanOrNull(name: String): Boolean? =
+        if (has(name) && !isNull(name)) optBoolean(name) else null
+
     fun encode(event: RunDiagnosticEvent): String = JSONObject()
         .put(RunDiagnosticEventSchema.SCHEMA_VERSION, RunDiagnosticEventSchema.CURRENT_VERSION)
         .put(RunDiagnosticEventSchema.SEQUENCE, event.sequence)
@@ -24,6 +31,12 @@ internal object RunDiagnosticEventJsonCodec {
         .put(RunDiagnosticEventSchema.REQUEST_ID, event.requestId ?: JSONObject.NULL)
         .put(RunDiagnosticEventSchema.PARENT_EVENT_ID, event.parentEventId ?: JSONObject.NULL)
         .put(RunDiagnosticEventSchema.INCIDENT_ID, event.incidentId ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.EVIDENCE_PHASE, event.evidencePhase?.name ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.CAPTURED_AT_EPOCH_MS, event.capturedAtEpochMs ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.CAPTURE_DELAY_MS, event.captureDelayMs ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.WINDOW_GENERATION, event.windowGeneration ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.EVIDENCE_TRUNCATED, event.evidenceTruncated ?: JSONObject.NULL)
+        .put(RunDiagnosticEventSchema.EVIDENCE_MISSING_REASON, event.evidenceMissingReason ?: JSONObject.NULL)
         .put(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS, event.timestampEpochMs)
         .put(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS, event.elapsedRealtimeMs)
         .put(RunDiagnosticEventSchema.LEVEL, event.level.name)
@@ -60,6 +73,12 @@ internal object RunDiagnosticEventJsonCodec {
         requestId = json.optString(RunDiagnosticEventSchema.REQUEST_ID).takeIf(String::isNotBlank),
         parentEventId = json.optString(RunDiagnosticEventSchema.PARENT_EVENT_ID).takeIf(String::isNotBlank),
         incidentId = json.optString(RunDiagnosticEventSchema.INCIDENT_ID).takeIf(String::isNotBlank),
+        evidencePhase = runCatching { EvidencePhase.valueOf(json.optString(RunDiagnosticEventSchema.EVIDENCE_PHASE)) }.getOrNull(),
+        capturedAtEpochMs = json.longOrNull(RunDiagnosticEventSchema.CAPTURED_AT_EPOCH_MS),
+        captureDelayMs = json.longOrNull(RunDiagnosticEventSchema.CAPTURE_DELAY_MS),
+        windowGeneration = json.longOrNull(RunDiagnosticEventSchema.WINDOW_GENERATION),
+        evidenceTruncated = json.booleanOrNull(RunDiagnosticEventSchema.EVIDENCE_TRUNCATED),
+        evidenceMissingReason = json.optString(RunDiagnosticEventSchema.EVIDENCE_MISSING_REASON).takeIf(String::isNotBlank),
         timestampEpochMs = json.optLong(RunDiagnosticEventSchema.TIMESTAMP_EPOCH_MS),
         elapsedRealtimeMs = json.optLong(RunDiagnosticEventSchema.ELAPSED_REALTIME_MS),
         level = runCatching { RunLogLevel.valueOf(json.optString(RunDiagnosticEventSchema.LEVEL)) }.getOrDefault(RunLogLevel.INFO),
@@ -105,6 +124,7 @@ internal object RunDiagnosticEventJsonCodec {
             requestId = event.requestId?.take(128),
             parentEventId = event.parentEventId?.take(128),
             incidentId = event.incidentId?.take(128),
+            evidenceMissingReason = event.evidenceMissingReason?.take(160),
             component = event.component.take(80),
             eventType = event.eventType.take(100),
             message = RunLogBudgetPolicy.truncateUtf8(

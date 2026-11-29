@@ -16,6 +16,12 @@ object RunDiagnosticEventSchema {
     const val REQUEST_ID = "requestId"
     const val PARENT_EVENT_ID = "parentEventId"
     const val INCIDENT_ID = "incidentId"
+    const val EVIDENCE_PHASE = "evidencePhase"
+    const val CAPTURED_AT_EPOCH_MS = "capturedAtEpochMs"
+    const val CAPTURE_DELAY_MS = "captureDelayMs"
+    const val WINDOW_GENERATION = "windowGeneration"
+    const val EVIDENCE_TRUNCATED = "evidenceTruncated"
+    const val EVIDENCE_MISSING_REASON = "evidenceMissingReason"
     const val TIMESTAMP_EPOCH_MS = "timestampEpochMs"
     const val ELAPSED_REALTIME_MS = "elapsedRealtimeMs"
     const val LEVEL = "level"
@@ -53,6 +59,12 @@ object RunDiagnosticEventSchema {
         REQUEST_ID,
         PARENT_EVENT_ID,
         INCIDENT_ID,
+        EVIDENCE_PHASE,
+        CAPTURED_AT_EPOCH_MS,
+        CAPTURE_DELAY_MS,
+        WINDOW_GENERATION,
+        EVIDENCE_TRUNCATED,
+        EVIDENCE_MISSING_REASON,
         TIMESTAMP_EPOCH_MS,
         ELAPSED_REALTIME_MS,
         LEVEL,
@@ -78,6 +90,14 @@ object RunDiagnosticEventSchema {
     )
 }
 
+/** Stable evidence lifecycle labels shared by event and attachment metadata. */
+enum class EvidencePhase {
+    LAST_KNOWN,
+    AT_TRIGGER,
+    POST_TRIGGER,
+    POST_RECOVERY
+}
+
 /** Severity levels are stable machine-readable values used by reports and UI filters. */
 enum class RunLogLevel { TRACE, DEBUG, INFO, WARN, ERROR, FATAL }
 
@@ -100,6 +120,12 @@ data class RunDiagnosticInput(
     val requestId: String? = null,
     val parentEventId: String? = null,
     val incidentId: String? = null,
+    val evidencePhase: EvidencePhase? = null,
+    val capturedAtEpochMs: Long? = null,
+    val captureDelayMs: Long? = null,
+    val windowGeneration: Long? = null,
+    val evidenceTruncated: Boolean? = null,
+    val evidenceMissingReason: String? = null,
     val result: String? = null,
     val reason: String? = null,
     val requestGeneration: Long? = null,
@@ -135,6 +161,12 @@ data class RunDiagnosticInput(
         requestId = request,
         parentEventId = parentEventId,
         incidentId = incidentId,
+        evidencePhase = evidencePhase,
+        capturedAtEpochMs = capturedAtEpochMs,
+        captureDelayMs = captureDelayMs,
+        windowGeneration = windowGeneration,
+        evidenceTruncated = evidenceTruncated,
+        evidenceMissingReason = evidenceMissingReason,
         timestampEpochMs = timestampEpochMs,
         elapsedRealtimeMs = elapsedRealtimeMs,
         level = level,
@@ -187,6 +219,12 @@ data class RunDiagnosticEvent(
     val requestId: String? = null,
     val parentEventId: String? = null,
     val incidentId: String? = null,
+    val evidencePhase: EvidencePhase? = null,
+    val capturedAtEpochMs: Long? = null,
+    val captureDelayMs: Long? = null,
+    val windowGeneration: Long? = null,
+    val evidenceTruncated: Boolean? = null,
+    val evidenceMissingReason: String? = null,
     val timestampEpochMs: Long,
     val elapsedRealtimeMs: Long,
     val level: RunLogLevel,
