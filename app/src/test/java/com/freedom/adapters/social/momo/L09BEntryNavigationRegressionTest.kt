@@ -30,10 +30,10 @@ class L09BEntryNavigationRegressionTest {
         assertFalse(nav.reserveEntryTap("premature"))
         route = route.copy(lifecycle = PageRuntimeLifecycle.READY, routeRevision = 2L)
         assertTrue(gate.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease))
-        assertFalse(nav.observeStableEntryTarget("window", "entry@100", 1_000L))
-        assertFalse(nav.observeStableEntryTarget("window", "entry@110", 1_250L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@100", 1_000L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@110", 1_250L))
         assertFalse(nav.reserveEntryTap("moving"))
-        assertTrue(nav.observeStableEntryTarget("window", "entry@110", 1_500L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("window", "entry@110", 1_500L))
         assertTrue(nav.reserveEntryTap("attempt-1"))
         // During the operation delay the source loses write authorization.
         route = route.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED, routeRevision = 3L)
@@ -45,8 +45,8 @@ class L09BEntryNavigationRegressionTest {
         assertEquals(0, platformWrites)
 
         route = route.copy(lifecycle = PageRuntimeLifecycle.READY, routeRevision = 4L)
-        assertFalse(nav.observeStableEntryTarget("window", "entry@120", 2_000L))
-        assertTrue(nav.observeStableEntryTarget("window", "entry@120", 2_250L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@120", 2_000L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("window", "entry@120", 2_250L))
         assertTrue(nav.reserveEntryTap("attempt-2"))
         assertFalse(nav.finishEntryTap("attempt-1", false, 2_300L))
         assertEquals(1, gate.withBoundAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, lease) {
@@ -74,8 +74,8 @@ class L09BEntryNavigationRegressionTest {
         repeat(5) { index ->
             val now = 1_000L + index * 1_000L
             val id = "entry-$index"
-            assertFalse(nav.observeStableEntryTarget("w", "target", now))
-            assertTrue(nav.observeStableEntryTarget("w", "target", now + 250L))
+            assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", now))
+            assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", now + 250L))
             assertTrue(nav.reserveEntryTap(id))
             assertTrue(nav.finishEntryTap(id, false, now + 500L))
             assertFalse(nav.finishEntryTap(id, true, now + 501L))
@@ -91,17 +91,17 @@ class L09BEntryNavigationRegressionTest {
     @Test fun dispatchedButUnconfirmedAttemptRetainsCooldownAndNeedsFreshSamples() {
         val nav = MomoSayHiNavigationFlowController()
         nav.beginEntrySearch()
-        assertFalse(nav.observeStableEntryTarget("w", "target", 1_000L))
-        assertTrue(nav.observeStableEntryTarget("w", "target", 1_250L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", 1_000L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", 1_250L))
         assertTrue(nav.reserveEntryTap("tap"))
         assertTrue(nav.recordEntryDispatch("tap", 1_500L))
         assertTrue(nav.finishEntryTap("tap", true, 1_600L))
         assertFalse(nav.reserveEntryTap("second"))
         nav.beginEntrySearch(preserveDispatchedCooldown = true)
         assertEquals(1_500L, nav.lastReceivedGreetingsEntryTapAtMs)
-        assertFalse(nav.observeStableEntryTarget("w", "target", 5_800L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", 5_800L))
         assertFalse(nav.reserveEntryTap("old-samples"))
-        assertTrue(nav.observeStableEntryTarget("w", "target", 6_050L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", 6_050L))
         assertTrue(nav.isEntryNavigationPending())
     }
 }
