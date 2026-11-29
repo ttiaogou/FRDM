@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 61e8908b13c85ba21094568ba6033fb0084f292f |
-| reviewedTree | d92dd3689a74472066c04ff47b5c87eacfba9105 |
-| 已验收工程基线 | PP 61e8908b13c85ba21094568ba6033fb0084f292f；[完整 CI 46235033517](https://github.com/ttiaogou/FRDM/actions/runs/46235033517) completed/success |
-| 当前任务 | 2026-11-29 用户真机正向验收永久回归保护 |
-| 当前状态 | 三批工程 CI 全通过；用户确认两份正常真机行为；永久回归新增测试 CI 待验 |
-| 验证策略 | 既有保护全部保留；固定用户验收的业务结果与真实事件顺序；真实 runtime、账本、配额/租约、拦截策略和平台反馈组合测试；精确历史逆向和 R01 固化 |
+| reviewedHead | f7bed00179aef8091e6794c9d40ca65507cd6fc1 |
+| reviewedTree | 0070db9ebe28d0b0fe682d8697a859f474c8461d |
+| 已验收工程基线 | PP f7bed00179aef8091e6794c9d40ca65507cd6fc1；[完整 CI 46255846854](https://github.com/ttiaogou/FRDM/actions/runs/46255846854) completed/success |
+| 当前任务 | BGP-02 冻结与施工文档适用范围复核 |
+| 当前状态 | 规范澄清、原指纹和有效断言保留；当前提交 CI 待验；FRZ-001 机器门禁替代未完成 |
+| 验证策略 | 精确保留 AGENTS 历史前缀、完整新指纹及原 R01 断言；现有生产文件、规则分片、测试与构建保护不变 |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 40 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 20 |
+| 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 4、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 21 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 仅 runtime 测试增量、新拦截策略与操作权组合测试、R01/L09-B 精确保护、用户验收契约及治理记录；生产源码/手势/页面指纹/安全门禁不变 |
-| 下一阶段 | 核验新增回归完整 CI；未来每次相关改动须通过固定行为回归及相应真机复测，不重录预期 |
+| 改动范围 | 仅 AGENTS、业务保护规范、R00/R01 历史适用说明、治理记录及 R01 文档精确迁移；不改生产源码或业务测试 |
+| 下一阶段 | 核验当前提交完整 CI；对冻结维护负担逐项补足等价行为证据后迁移，不降低验证能力 |
 
 ## R11-B 证据
 
@@ -297,3 +297,18 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 
 - PP 基线 `892574e49d4a6d80f4220b76d1ccb855fcf73ac4`。现有诊断 FIFO writer 内以明确 TransactionKey 独立记录有界连续失败计数，仅同事务明确终态清理；缺少可信事务身份的事件不累加。既有异常触发、业务恢复、窗口/手势门禁及采集预算不变。
 - 增加交替事务、无关成功及真实恢复终态回归；保留精确历史逆向和冻结门禁。统一源头 observationId/incidentId、分类驱动实际取证及完整集成验收尚未实施；新 CI 待验证，真机未运行。
+
+## BGP-02 复核记录
+
+- 前一检查点字段（保留历史事实，不作为当前施工授权）：
+- reviewedHead：61e8908b13c85ba21094568ba6033fb0084f292f
+- reviewedTree：d92dd3689a74472066c04ff47b5c87eacfba9105
+- 已验收工程基线：PP 61e8908b13c85ba21094568ba6033fb0084f292f；[完整 CI 46235033517](https://github.com/ttiaogou/FRDM/actions/runs/46235033517) completed/success
+- 当前任务：2026-11-29 用户真机正向验收永久回归保护
+- 当前状态：三批工程 CI 全通过；用户确认两份正常真机行为；永久回归新增测试 CI 待验
+- 验证策略：既有保护全部保留；固定用户验收的业务结果与真实事件顺序；真实 runtime、账本、配额/租约、拦截策略和平台反馈组合测试；精确历史逆向和 R01 固化
+- 台账：40 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 20
+- 改动范围：仅 runtime 测试增量、新拦截策略与操作权组合测试、R01/L09-B 精确保护、用户验收契约及治理记录；生产源码/手势/页面指纹/安全门禁不变
+- 下一阶段：核验新增回归完整 CI；未来每次相关改动须通过固定行为回归及相应真机复测，不重录预期
+- 本次复核实际读取统一入口、Forwarder、Pipeline、PageObservationCoordinator、TaskCoordinator、UiOperationOwnershipCoordinator、RunSessionCoordinator、CompositionRoot 的相关源码及治理三表。无生产职责变更，不刷职责表；FRZ-001/002 已登记。
+- 本地网络无法解析 GitHub，采用远端固定 tree/compare 施工；本地 Gradle 与真机未运行，CI 状态以实际 Actions 为准。
