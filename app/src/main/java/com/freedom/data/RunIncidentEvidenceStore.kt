@@ -49,7 +49,8 @@ internal class RunIncidentEvidenceStore(
         val progressEvents: Long = 0,
         val lastProgressSequence: Long? = null,
         val lastProgressCode: String = "NONE",
-        val endReason: String = "NONE"
+        val endReason: String = "NONE",
+        val recoveryConfirmedAt: Long? = null
     )
 
     private data class OpenCapture(
@@ -99,8 +100,17 @@ internal class RunIncidentEvidenceStore(
             // The formatter is deterministic; remove only its top-level capture timestamp.
             val structure = full.content.replaceFirst(
                 "\"capturedAtEpochMs\": ${snapshot.capturedAtEpochMs}", "\"capturedAtEpochMs\": 0")
+            val matched = transactions.asReversed().firstOrNull { previous ->
+                previous.trigger.taskId == taskId &&
+                    previous.trigger.windowId == snapshot.windowId &&
+                    previous.trigger.pageGeneration == snapshot.window.generation &&
+                    snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS
+            }
+            val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
+                ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
-                stopReason, snapshot.truncated.toString(), structure).joinToString("|")
+                stopReason, snapshot.truncated.toString(), structure).joinToString("|") +
+                if (recoveryConfirmedAt != null) "|POST_RECOVERY|${matched?.trigger?.sequence}" else ""
             val signature = MessageDigest.getInstance("SHA-256")
                 .digest(signatureMaterial.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
@@ -123,12 +133,6 @@ internal class RunIncidentEvidenceStore(
                 payload = """{"schemaVersion":1,"capturePriority":"ANOMALY","taskId":"$taskId","runGeneration":$runGeneration,"reason":"$reason","signature":"$signature","snapshotTruncated":${snapshot.truncated},"snapshotStopReason":"$stopReason","manifest":${dump.manifestJson},"tree":${dump.content}}"""
                 // Add a bounded, explicitly qualified evidence association without
                 // altering the existing v1 tree, manifest, signature or field ordering.
-                val matched = transactions.asReversed().firstOrNull { previous ->
-                    previous.trigger.taskId == taskId &&
-                        previous.trigger.windowId == snapshot.windowId &&
-                        previous.trigger.pageGeneration == snapshot.window.generation &&
-                        snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS
-                }
                 val latestSameTask = transactions.asReversed().firstOrNull { it.trigger.taskId == taskId }
                 val compact = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
                     format = NodeDumpFormat.JSON, maxNodes = 32,
@@ -148,9 +152,12 @@ internal class RunIncidentEvidenceStore(
                         snapshot.window.generation, snapshot.capturedAtEpochMs).joinToString("|")
                         .toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it) }.take(32)
-                val phase = if (matched == null) "UNLINKED" else if (
-                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs
-                ) "POST_TRIGGER" else "AT_TRIGGER"
+                val phase = when {
+                    matched == null -> "UNLINKED"
+                    recoveryConfirmedAt != null -> "POST_RECOVERY"
+                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs -> "POST_TRIGGER"
+                    else -> "AT_TRIGGER"
+                }
                 val correlation = StringBuilder()
                     .append("{\"phase\":\"").append(phase).append("\"")
                     .append(",\"capturedAtEpochMs\":").append(snapshot.capturedAtEpochMs)
@@ -239,6 +246,9 @@ internal class RunIncidentEvidenceStore(
                     lastProgressSequence = if (outcome == Outcome.RECOVERING) event.sequence else prior.lastProgressSequence,
                     lastProgressCode = if (outcome == Outcome.RECOVERING) safeCode(event.reason ?: event.eventType)
                         else prior.lastProgressCode,
+                    recoveryConfirmedAt = if (outcome == Outcome.RESOLVED &&
+                        key.family == "RECOVERY" && event.timestampEpochMs >= matching.trigger.timestampEpochMs
+                    ) event.timestampEpochMs else prior.recoveryConfirmedAt,
                     endReason = when (outcome) {
                         Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED -> "EXPLICIT_EVENT"
                         Outcome.RECOVERING -> "NONE"

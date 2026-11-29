@@ -17,6 +17,20 @@ EXPORT_FOLLOWUP_EDITS = [
     ("                        .put(\"eventSequence\", event.optLong(\"sequence\"))\n                        .put(\"phase\", if (event.optString(\"eventType\") == \"RECOVERY_TRANSACTION_RESOLVED\" &&",
      "                        .put(\"eventSequence\", event.optLong(\"sequence\"))\n                        .put(\"eventId\", event.opt(\"eventId\") ?: JSONObject.NULL)\n                        .put(\"eventType\", event.opt(\"eventType\") ?: JSONObject.NULL)\n                        .put(\"traceId\", event.opt(\"traceId\") ?: JSONObject.NULL)\n                        .put(\"actionId\", event.opt(\"actionId\") ?: JSONObject.NULL)\n                        .put(\"phase\", if (event.optString(\"eventType\") == \"RECOVERY_TRANSACTION_RESOLVED\" &&"),
 ]
+STORE_PATH = "app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt"
+STORE_SUCCESSOR = "5a56d042a8d969847590548abf63f5164e0afba2"
+STORE_FOLLOWUP_EDITS = [
+    ("        val endReason: String = \"NONE\"\n    )",
+     "        val endReason: String = \"NONE\",\n        val recoveryConfirmedAt: Long? = null\n    )"),
+    ("            val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,\n                stopReason, snapshot.truncated.toString(), structure).joinToString(\"|\")",
+     "            val matched = transactions.asReversed().firstOrNull { previous ->\n                previous.trigger.taskId == taskId &&\n                    previous.trigger.windowId == snapshot.windowId &&\n                    previous.trigger.pageGeneration == snapshot.window.generation &&\n                    snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS\n            }\n            val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt\n                ?.takeIf { snapshot.capturedAtEpochMs > it }\n            val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,\n                stopReason, snapshot.truncated.toString(), structure).joinToString(\"|\") +\n                if (recoveryConfirmedAt != null) \"|POST_RECOVERY|${matched?.trigger?.sequence}\" else \"\""),
+    ("                val matched = transactions.asReversed().firstOrNull { previous ->\n                    previous.trigger.taskId == taskId &&\n                        previous.trigger.windowId == snapshot.windowId &&\n                        previous.trigger.pageGeneration == snapshot.window.generation &&\n                        snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS\n                }\n                val latestSameTask = transactions.asReversed().firstOrNull { it.trigger.taskId == taskId }",
+     "                val latestSameTask = transactions.asReversed().firstOrNull { it.trigger.taskId == taskId }"),
+    ("                val phase = if (matched == null) \"UNLINKED\" else if (\n                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs\n                ) \"POST_TRIGGER\" else \"AT_TRIGGER\"",
+     "                val phase = when {\n                    matched == null -> \"UNLINKED\"\n                    recoveryConfirmedAt != null -> \"POST_RECOVERY\"\n                    snapshot.capturedAtEpochMs > matched.trigger.timestampEpochMs -> \"POST_TRIGGER\"\n                    else -> \"AT_TRIGGER\"\n                }"),
+    ("                    endReason = when (outcome) {",
+     "                    recoveryConfirmedAt = if (outcome == Outcome.RESOLVED &&\n                        key.family == \"RECOVERY\" && event.timestampEpochMs >= matching.trigger.timestampEpochMs\n                    ) event.timestampEpochMs else prior.recoveryConfirmedAt,\n                    endReason = when (outcome) {"),
+]
 SOURCE = {
   "core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt": [
     "2f1c2a655119fb74e652f2e489db23651e2a3d79",
@@ -275,6 +289,15 @@ EDITS = {
 }
 
 def restore_d02r_source(path, source):
+    if path == STORE_PATH:
+        if git_blob(source.encode("utf-8")) != STORE_SUCCESSOR:
+            raise AssertionError("D02-R recovery evidence follow-up SHA changed")
+        for old, new in reversed(STORE_FOLLOWUP_EDITS):
+            if source.count(new) != 1:
+                raise AssertionError("D02-R recovery evidence inverse anchor ambiguous")
+            source = source.replace(new, old, 1)
+        if git_blob(source.encode("utf-8")) != SOURCE[path][1]:
+            raise AssertionError("D02-R recovery evidence predecessor not reconstructed")
     if path == EXPORT_PATH:
         if git_blob(source.encode("utf-8")) != EXPORT_SUCCESSOR:
             raise AssertionError("D02-R export follow-up SHA changed")
@@ -302,7 +325,7 @@ class PpD02RFullContractMigrationTest(unittest.TestCase):
         for path, (old, new) in SOURCE.items():
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                current = EXPORT_SUCCESSOR if path == EXPORT_PATH else new
+                current = {EXPORT_PATH: EXPORT_SUCCESSOR, STORE_PATH: STORE_SUCCESSOR}.get(path, new)
                 self.assertEqual(current, git_blob(source.encode("utf-8")))
                 self.assertEqual(old, git_blob(restore_d02r_source(path, source).encode("utf-8")))
 
