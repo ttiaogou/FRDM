@@ -236,7 +236,10 @@ class ChatMessageReadCoordinatorTest {
         requireNotNull(port.pendingCallback)(batch())
         // Structural adapters may complete inline; then the requested snapshot is authoritative.
         // This test verifies only that the refreshed read is admitted and the stale OCR ignored.
-        assertEquals(1, validated)
+        // A structural read is accepted only after the owner verifies current-page identity.
+        // The fixture deliberately reports UNKNOWN and must therefore not be accepted as a
+        // validated business result; most importantly the expired OCR cannot be resurrected.
+        assertEquals(0, validated)
         assertFalse(coordinator.isInFlight)
     }
 
