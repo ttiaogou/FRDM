@@ -204,3 +204,11 @@ L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 462335195
 L10-003 第二次 CI 接续：PP 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d CI 46234163628 架构、Freedom/OCR APK、CodeQL success；business 1022 项中 1 项失败，r04c 同一断言。日志明确显示 RECEIPT_RETAINED、INBOX_RECOVERY_VERIFIED、Android READY/双快照/UI操作权通过，随后原启动工作区 RECOVERY_REVERIFY、INBOX_ALREADY_VISIBLE，测试仅直接调用 runFullInspection，没有执行 AiReplyStartupReadinessCoordinator 所有的两次 300ms 新鲜稳定采样任务。修正测试驱动为实际执行既有 FakeScheduler 回调，新增恢复后仍 0/收据 ready、第二份稳定证据后仍 0、三份确认先于计数的断言；原计数及去重断言均保留，生产源码、门禁、参数不变。新 CI/真机待验；L10-003 VERIFY_PENDING。
 
 L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基线 61e8908b13c85ba21094568ba6033fb0084f292f，CI 46235033517 完整 success。用户确认两份正常运行：150454-430（私聊 2→招呼 2→私聊 2→再进入招呼列表；含一次视觉延期不计配额），150757-156（文本发送→消息拦截，拒绝/取消后自主恢复→开关 ON→原聊天→列表→1/2）。建立 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)，按真实事件序号和测试映射固化，强化真实 runtime 多轮计数/转交轨迹，新增拦截 policy/操作权与拦截-only runtime/账本/返回配额组合测试；全部旧断言、生产源码、CI 及规则原文保留。原始 ZIP 不入库。设备 APK SHA 未记录，未覆盖实际 Android 完整重放或历史所有异常分支；保留各原问题 VERIFY_PENDING 的其余待验边界，不能以本次成功抹除历史限制。新测试 CI 待验。
+
+## BGP-01 首批业务回归保护治理规范（2026-11-29）
+
+- 施工前确认仓库 `ttiaogou/FRDM`、唯一授权分支 `PP`，reviewed HEAD `1613509325f600bb40f69bb33d3b550ee1245055`、tree `4a2afc550c52c22802afb1045fa0ffb903c0d4ee`；通过 GitHub 远端 tree 及 commits 审计，本轮无本地 checkout，不能声称已执行本地 `git status`。
+- 实际审计现行 AGENTS §0/导航、按需规则、统一无障碍入口、RunSessionCoordinator/PageObservationCoordinator、业务 owner、既有 R02 测试和 2026-11-29 用户验收基线；未改运行时链路。
+- 仅新增 `docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md`，在 `AGENTS.md` 接入必读导航，更新本检查点；不修改旧验收轨迹、测试、手势、业务算法、页面指纹、安全断言或 CI 配置。
+- 已识别的门禁风险：`build-freedom-apk` 当前只依赖 `arch-guard`，未串行依赖 `test`，因此单测失败仍可能上传 APK；本批仅记载，留待明确的门禁建设批处理，禁止宣称已修好。
+- 验证状态：规范文档/引用及 GitHub 提交差异以本轮真实结果为准；完整 CI、APK 和真机结果须在提交后另核实。2026-11-29 的验收来源与测试映射仍以既有 `DEVICE-ACCEPTED-BEHAVIOR-20261129.md` 为准；设备 APK SHA 未知不伪报。
