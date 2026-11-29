@@ -51,9 +51,12 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
         self.assertIn("DIAGNOSTIC_ONLY", cls)
         for kind in ("NORMAL", "RETRYABLE", "CONTINUOUS_FAILURE", "UNKNOWN", "SEVERE", "CRASH"):
             self.assertIn(kind, cls)
-        for code in ('"incidentId"', '"observationId"', '"captureDelayMs"', '"compactTree"',
-                     '"windowChanged"', '"capturedAtEpochMs"', '"screenshotStatus"', '"ocrStatus"'):
-            self.assertIn(code, store)
+        for code in ("incidentId", "observationId", "captureDelayMs", "compactTree",
+                     "windowChanged", "capturedAtEpochMs", "screenshotStatus", "ocrStatus"):
+            # Kotlin encodes double quotes in the source; check the exact JSON
+            # append-key construction rather than an unescaped source token.
+            wire_key = '.append(",' + chr(92) + '"' + code + chr(92) + '":'
+            self.assertIn(wire_key, store)
         self.assertIn("includeText = false", store)
         self.assertIn("MAX_PAGE_EVIDENCE_BYTES", store)
         self.assertIn("WINDOW_MS = 30_000L", store)
@@ -74,7 +77,7 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
         for path, previous, altered in (
             (MANAGER, "RunIncidentAiExport.writeSealedRun(", "RunIncidentAiExport.NOOP("),
             (STORE, "MAX_PAGE_EVIDENCE_BYTES", "MAX_PAGE_EVIDENCE_BYTES * 100"),
-            (STORE, '"MISSING_NO_VERIFIED_LINK"', '"PRESENT_UNVERIFIED"'),
+            (STORE, 'MISSING_NO_VERIFIED_LINK', 'PRESENT_UNVERIFIED'),
         ):
             text = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(previous, text)

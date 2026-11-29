@@ -1056,6 +1056,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         }.items():
             self.assertNotIn(path, reviewed_migration_evidence)
             reviewed_migration_evidence[path] = digest
+        # D02 CI fixture correction: keep the original exact test pin,
+        # then require the literal escaped-wire-key assertions as successor.
+        path = "tools/architecture/test_pp_d02_incident_evidence_migration.py"
+        self.assertEqual("34243fef62ab13116b8a26fd00516fe80ab064d2", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "3bcc1bb238b92bd841b3eac610213a9aa5bf3625"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
