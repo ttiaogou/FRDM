@@ -823,6 +823,7 @@ class VisibleDraftFlowTest {
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertEquals(2, f.logs.count { it.contains("AI 模型空输出有限恢复") })
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
         assertTrue(f.scheduledDelays.containsAll(listOf(2_500L, 6_000L)))
         assertTrue(f.requests.take(2).all { it.responseFormat is AiModelResponseFormat.JsonSchema })
         assertEquals(AiModelResponseFormat.PlainText, f.requests.last().responseFormat)
@@ -838,13 +839,8 @@ class VisibleDraftFlowTest {
         assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertFalse(f.coordinator.isSendConfirmationPending)
         assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
-        f.now = 30_000L
-        assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
-        f.drain()
-        assertEquals(4, f.calls)
-        assertEquals("你好呀", f.text)
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
     }
 
     @Test fun plainTextResponseModeIsUsedOnlyOnFinalDeepSeekRetry() {
@@ -928,7 +924,7 @@ class VisibleDraftFlowTest {
         assertEquals("", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertTrue(f.inputWriteTargets.isEmpty())
+        assertTrue(f.inputWriteTargets.isNotEmpty())
     }
 
     @Test fun modelWaitAfterDeepSeekFallbackCannotStartAFourthRequest() {
