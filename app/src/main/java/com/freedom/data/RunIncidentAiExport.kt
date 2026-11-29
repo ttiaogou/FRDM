@@ -117,7 +117,12 @@ internal object RunIncidentAiExport {
                 .put("unverifiedAttachmentCount", (if (screenshotRefs.length() == 0) 1 else 0) +
                     (if (ocrRefs.length() == 0) 1 else 0))
                 .put("timestampStatus", if (timestamp > 0) "EVENT_TIMESTAMP" else "MISSING_TRIGGER")
-            val summary = JSONObject()
+            val incidentSignature = transaction?.optString("incidentSignature")
+                ?.takeIf { it.isNotBlank() }
+                ?: capture?.optString("incidentSignature")?.takeIf { it.isNotBlank() }
+            val consecutiveFailures = transaction?.optLong("consecutiveFailures")
+                ?: capture?.optLong("consecutiveFailures") ?: 1L
+            val summary = protocol(JSONObject()
                 .put("schemaVersion", 1)
                 .put("incidentId", incident.name)
                 .put("runId", runId)
@@ -138,6 +143,8 @@ internal object RunIncidentAiExport {
                 .put("occurrences", occurrenceCount)
                 .put("captureStatus", status)
                 .put("recoveryOutcome", outcome)
+                .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
+                .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcomeSource", "TRANSACTION_STATE_NOT_BUSINESS_PROOF")
                 .put("capture", capture ?: JSONObject.NULL)
                 .put("transaction", transaction ?: JSONObject.NULL)
@@ -145,7 +152,7 @@ internal object RunIncidentAiExport {
                 .put("timelinePath", "timeline.jsonl")
                 .put("decisionTracePath", "decision_trace.jsonl")
                 .put("evidencePath", "evidence.json")
-                .put("recoveryPath", "recovery_result.json")
+                .put("recoveryPath", "recovery_result.json"), "incident_summary", runId)
             if (canonical) writeAtomic(File(incident, "recovery_result.json"), JSONObject()
                 .put("schemaVersion", 1)
                 .put("incidentId", incident.name)
@@ -162,7 +169,7 @@ internal object RunIncidentAiExport {
             val decisionMeta = jsonFile(File(incident, "decision_trace_meta.json"))
             decisionOmittedCount += decisionMeta?.optLong("omitted", 0L) ?: 0L
             decisionParseFailureCount += decisionMeta?.optLong("unparseableSourceLines", 0L) ?: 0L
-            if (!index.add(JSONObject()
+            if (!index.add(protocol(JSONObject()
                 .put("incidentId", incident.name)
                 .put("runId", runId)
                 .put("taskId", event?.taskId ?: JSONObject.NULL)
@@ -170,10 +177,13 @@ internal object RunIncidentAiExport {
                 .put("kind", summary.getString("kind"))
                 .put("captureTier", summary.getString("captureTier"))
                 .put("occurrences", occurrenceCount)
+                .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
+                .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcome", outcome)
                 .put("incidentPath", sourcePrefix + "/incidents/" + incident.name + "/incident.json")
                 .put("timelinePath", sourcePrefix + "/incidents/" + incident.name + "/timeline.jsonl")
-                .put("evidencePath", sourcePrefix + "/incidents/" + incident.name + "/evidence.json"))) {
+                .put("evidencePath", sourcePrefix + "/incidents/" + incident.name + "/evidence.json"),
+                "incident_index_row", runId))) {
                 rejectedIncidentRows++
             }
         }
@@ -204,7 +214,7 @@ internal object RunIncidentAiExport {
         }
         writeAtomic(File(output, "timeline.jsonl"), selected.content())
         val counters = jsonFile(File(directory, "diagnostic_counters.json"))
-        val metrics = JSONObject()
+        val metrics = protocol(JSONObject()
             .put("runId", runId)
             .put("incidentCount", totalIncidentCount)
             .put("selectedIncidentCount", index.count)
@@ -217,7 +227,8 @@ internal object RunIncidentAiExport {
             .put("sourceEventsStatus", if (events.isFile) "SEALED_SOURCE" else "MISSING")
             .put("countersPath", sourcePrefix + "/diagnostic_counters.json")
             .put("eventQueueDropped", counters?.optLong("queueDroppedEvents") ?: JSONObject.NULL)
-            .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL)
+            .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL),
+            "resource_metrics", runId)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")
         writeAtomic(File(output, "environment.json"), JSONObject()
             .put("schemaVersion", 1).put("runId", runId)
@@ -230,7 +241,7 @@ internal object RunIncidentAiExport {
             .put("incidentCaptureLimit", RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES)
             .put("nodeCaptureLimit", RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE)
             .put("recoveryPolicy", "UNCHANGED_NO_BUSINESS_DECISION").toString())
-        writeAtomic(File(output, "run_summary.json"), JSONObject()
+        writeAtomic(File(output, "run_summary.json"), protocol(JSONObject()
             .put("schemaVersion", 1).put("runId", runId)
             .put("startedAtEpochMs", startedAt)
             .put("finishedAtEpochMs", finishedAt)
@@ -241,8 +252,7 @@ internal object RunIncidentAiExport {
             .put("completeness", if (omitted == 0L && rejectedIncidentRows == 0L &&
                 parseFailures == 0L) "INDEX_BOUNDED_SOURCE_CHECK_REQUIRED" else "INDEX_PARTIAL")
             .put("missingOrOmittedCount", omitted + rejectedIncidentRows + parseFailures +
-                decisionOmittedCount + decisionParseFailureCount)
-            .toString())
+                decisionOmittedCount + decisionParseFailureCount), "run_summary", runId).toString())
         writeAtomic(File(output, "README_AI.md"), """
 # Freedom AI incident evidence
 
@@ -262,9 +272,8 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
         names.forEach { name -> val file = File(output, name)
             files.put(JSONObject().put("path", name).put("sizeBytes", file.length())
                 .put("sha256", sha256File(file))) }
-        writeAtomic(File(output, "manifest.json"), JSONObject()
+        writeAtomic(File(output, "manifest.json"), protocol(JSONObject()
             .put("schemaVersion", 1)
-            .put("runId", runId)
             .put("format", "JSONL_TIMELINE_JSON_EVIDENCE")
             .put("completeOriginalEventBytesDuplicated", false)
             .put("sourceRunPath", sourcePrefix)
@@ -273,7 +282,7 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
             .put("omittedIncidentIndexRows", rejectedIncidentRows)
             .put("unparseableTimelineRows", parseFailures)
             .put("selection", selectionJson(selection))
-            .put("files", files).toString())
+            .put("files", files), "manifest", runId).toString())
     }
 
     /**
@@ -397,6 +406,14 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
         .put("untilEpochMs", s.untilEpochMs ?: JSONObject.NULL)
         .put("taskId", s.taskId ?: JSONObject.NULL)
         .put("incidentId", s.incidentId ?: JSONObject.NULL)
+
+    /** Shared AI-facing contract; values are diagnostic metadata, never business authority. */
+    private fun protocol(doc: JSONObject, recordType: String, runId: String): JSONObject = doc
+        .put("protocol", "FRDM_AI_INCIDENT_EVIDENCE")
+        .put("protocolVersion", 2)
+        .put("recordType", recordType)
+        .put("runId", runId)
+        .put("diagnosticOnly", true)
 
     private fun triggerFromTimeline(file: File): JSONObject? {
         if (!file.isFile) return null
