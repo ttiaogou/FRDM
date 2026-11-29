@@ -132,10 +132,9 @@ jobs:
 
   build-freedom-apk:
     name: Build Freedom debug APK
-    # Compilation is independent of the other checks; only delivery waits for them.
+    # Upload build artifacts independently of the other verification jobs.
+    # The overall workflow must still pass before source code is accepted.
     needs: arch-guard
-    outputs:
-      candidate-name: ${{ steps.prepare-candidate.outputs.name }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -172,12 +171,12 @@ jobs:
         run: |
           gradle --no-daemon --build-cache :app:assembleDebug
 
-      - name: Test and build matching OCR delivery APK on this runner
+      - name: Build matching OCR delivery APK on this runner
         run: |
           mkdir -p "$HOME/.cache/freedom-ocr"
           gradle --no-daemon --build-cache \
             -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
-            :ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug
+            :ocr-plugin:assembleDebug
 
       - name: Verify all delivery APK signatures before upload
         shell: bash
@@ -203,52 +202,11 @@ jobs:
           fi
           echo "R09F_APK_SIGNING_PAIR_VERIFIED SHA256=$ordinary"
 
-      - name: Prepare verified APK build candidate (not for delivery)
-        id: prepare-candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          staging="$RUNNER_TEMP/freedom-apk-candidate"
-          mkdir -p "$staging"
-          cp app/build/outputs/apk/debug/app-debug.apk "$staging/app-debug.apk"
-          cp ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk "$staging/ocr-plugin-debug.apk"
-          (cd "$staging" && sha256sum app-debug.apk ocr-plugin-debug.apk > SHA256SUMS)
-          echo "name=INTERNAL-NOT-FOR-DELIVERY-apk-candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-
-      - name: Stage verified APK candidate for delivery job
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.prepare-candidate.outputs.name }}
-          path: ${{ runner.temp }}/freedom-apk-candidate/
-          if-no-files-found: error
-          retention-days: 1
-
-  publish-apks:
-    name: Publish verified Freedom APKs
-    # Default success condition is intentional: failure, cancellation or skip blocks delivery.
-    needs: [arch-guard, test, codeql, build-freedom-apk]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download verified APK candidate from this run
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build-freedom-apk.outputs.candidate-name }}
-          path: ${{ runner.temp }}/freedom-apk-candidate
-
-      - name: Verify staged APK bytes before official delivery
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/freedom-apk-candidate"
-          test -s app-debug.apk
-          test -s ocr-plugin-debug.apk
-          sha256sum --strict --check SHA256SUMS
-
       - name: Upload Freedom debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Freedom-debug-apk
-          path: ${{ runner.temp }}/freedom-apk-candidate/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -256,9 +214,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Freedom-OCR-plugin-debug-apk
-          path: ${{ runner.temp }}/freedom-apk-candidate/ocr-plugin-debug.apk
+          path: ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Run OCR plugin unit tests
+        # Failure still fails the workflow, but cannot withhold built artifacts.
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$HOME/.cache/freedom-ocr"
+          gradle --no-daemon --build-cache \
+            -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
+            :ocr-plugin:testDebugUnitTest
 
   codeql:
     name: Java and Kotlin CodeQL analysis

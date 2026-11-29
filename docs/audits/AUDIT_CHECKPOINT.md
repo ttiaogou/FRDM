@@ -5,20 +5,26 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | ac796d7d89b7c83917e515de5ba0f228adddc60e |
-| reviewedTree | 41e2f90e380b5893d4516d12497ee3f13b8477e0 |
+| reviewedHead | d2dd0c3445634cd825347d0558615cd67bf02470 |
+| reviewedTree | 66a380e49f67a78c2079fa7d670a6c5277b8c764 |
 | 已验收工程基线 | PP fe8a580f3f2ef00bd73de915fc8ef15b84ac8894；[完整 CI 46275570577](https://github.com/ttiaogou/FRDM/actions/runs/46275570577) completed/success |
-| 当前任务 | PP CI：用户授权取消重复 OCR APK 构建和精简对比 APK，保留并行编译及正式发布门禁 |
-| 当前状态 | 同 runner 主 APK + OCR 测试/唯一构建，发布两份 APK；补齐 Kotlin CI 结构回归适配；新 CI 待验 |
-| 验证策略 | 原有全部架构、业务回归、OCR 测试、CodeQL 不变；同 runner 两 APK 签名一致、候选 SHA256、发布依赖和唯一构建测试；无本地 Gradle/checkout，完整验证依赖 Actions |
+| 当前任务 | PP CI：用户明确要求构建产物直接上传，源代码验收由完整 CI 结果决定 |
+| 当前状态 | 移除独立发布 job 和候选传输；两 APK 同 runner 签名后上传，OCR 测试移至上传之后且失败仍使 CI 失败；新 CI 待验 |
+| 验证策略 | 原架构、业务结果、全部回归和 CodeQL 继续执行；保留配套签名、APK 路径、缺失失败和唯一构建断言；不允许 continue-on-error；完整验证依赖 Actions |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | android-build.yml、R09-F Python 门禁、ArchitectureBoundaryTest、README、R09-F 验收说明及本检查点；不改生产源码/Gradle 默认行为 |
-| 下一阶段 | 核验本次 CI 五 job、正式两份 APK、签名与实际耗时；设备 NOT_RUN |
+| 改动范围 | android-build.yml、R09-F Python 门禁、ArchitectureBoundaryTest、当前检查点；不改生产源码、交付规范正文或 README |
+| 下一阶段 | 核验四 job、两件直接上传、完整 CI 结论；用户自行更新交付规范说明，设备 NOT_RUN |
 
-## CI 去除重复构建（用户授权 2026-11-29）
+## CI 产物上传与源代码验收分离（用户授权 2026-11-29）
+
+- 用户明确区分 APK 构建产物与源代码验收：构建及配套签名成功即可上传，业务回归/CodeQL 失败仍阻断源代码验收，禁止把红色 CI 或未完成检查当成通过。取消 publish-apks 及跨 runner 候选打包、下载、重复上传；不修改交付规范正文，原说明与现行授权的差异由用户后续维护。
+- OCR 单测在同 runner 两件上传后执行，取消时不执行，失败照常使 job/CI 失败；不移除原 Gradle 测试，不改变签名、权限或生产源码。架构门禁仍先于构建；测试/扫描/构建三个 job 仍并行。
+- 上轮 CI 46282535084 已确认架构通过及三个分支同时启动，查询时未完成；本轮完整 CI 及实际工件待核验。
+
+## CI 去除重复构建（上一轮历史）
 
 - R09-F 5608cf2873c5e9e96104ea8caec1cc8805532457 增加同 runner OCR 配套构建，独立 OCR job 同时保留；历史精简对比仅少 1806 bytes。CI 46275570577 精简构建 61s、配套 OCR 45s、独立 OCR 测试及构建 39s。
 - 保留同 runner 原 debug 签名策略，主 APK assemble 一次，OCR testDebugUnitTest + assembleDebug 一次，移除重复的独立 OCR job 和例行 shrink 对比；保留可手工使用的 Gradle shrink 参数，不更改生产构建默认配置。CodeQL 仅编译源码，不算 APK 打包。发布仍要求架构、测试、CodeQL、配套构建全成功，并校验两件 SHA256。

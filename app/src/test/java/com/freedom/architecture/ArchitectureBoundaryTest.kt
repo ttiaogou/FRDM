@@ -836,8 +836,8 @@ class ArchitectureBoundaryTest {
             .map { it.groupValues[1] }
             .toList()
         assertEquals(
-            "CI must keep the architecture gate, tests, paired APK build, gated publication and CodeQL",
-            listOf("arch-guard", "test", "build-freedom-apk", "publish-apks", "codeql"),
+            "CI must keep the architecture gate, tests, paired APK build and CodeQL",
+            listOf("arch-guard", "test", "build-freedom-apk", "codeql"),
             jobIds
         )
 
@@ -887,14 +887,12 @@ class ArchitectureBoundaryTest {
         assertTrue("CI must require actual business capability results",
             testJob.contains("python3 tools/architecture/verify_business_results.py"))
         val freedomJob = jobBody("build-freedom-apk")
-        val publishJob = jobBody("publish-apks")
         assertEquals("APK compilation must run in parallel with tests and CodeQL",
             setOf("arch-guard"), jobDependencies(freedomJob))
-        assertEquals("Official delivery must wait for every required verification job",
-            setOf("arch-guard", "test", "codeql", "build-freedom-apk"), jobDependencies(publishJob))
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
-        assertTrue("CI must test and build the matching OCR plugin on the same runner",
-            freedomJob.contains(":ocr-plugin:testDebugUnitTest :ocr-plugin:assembleDebug"))
+        assertTrue("CI must build the matching OCR plugin on the same runner",
+            freedomJob.contains(":ocr-plugin:assembleDebug"))
+        assertTrue("CI must run OCR plugin tests", freedomJob.contains(":ocr-plugin:testDebugUnitTest"))
         for (task in listOf(":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest")) {
             assertEquals("Required task must execute exactly once: $task",
                 1, Regex(Regex.escape(task)).findAll(workflow).count())
@@ -903,20 +901,21 @@ class ArchitectureBoundaryTest {
         assertFalse("Routine CI must not upload the comparison APK", workflow.contains("Freedom-slim-debug-apk"))
         val signatureGate = freedomJob.indexOf("- name: Verify all delivery APK signatures before upload")
         assertTrue("CI must verify delivery signatures", signatureGate >= 0)
-        assertTrue("Candidate upload must follow signature verification",
-            freedomJob.indexOf("- name: Stage verified APK candidate for delivery job") > signatureGate)
-        val integrityGate = publishJob.indexOf("sha256sum --strict --check SHA256SUMS")
-        assertTrue("Delivery must verify the staged APK bytes", integrityGate >= 0)
+        val ocrTest = freedomJob.indexOf("- name: Run OCR plugin unit tests")
+        assertTrue("OCR test failures must not withhold successfully built APKs", ocrTest >= 0)
         for ((upload, artifact) in listOf(
             "Upload Freedom debug APK" to "Freedom-debug-apk",
             "Upload OCR plugin debug APK" to "Freedom-OCR-plugin-debug-apk"
         )) {
-            assertTrue("$upload must follow the integrity gate", publishJob.indexOf("- name: $upload") > integrityGate)
-            assertTrue("$artifact must be uploaded", publishJob.contains(artifact))
-            assertFalse("Build runner must not publish unapproved APKs", freedomJob.contains(artifact))
+            val uploadIndex = freedomJob.indexOf("- name: $upload")
+            assertTrue("$upload must follow signature verification", uploadIndex > signatureGate)
+            assertTrue("$upload must precede OCR tests", uploadIndex < ocrTest)
+            assertTrue("$artifact must be uploaded by its build runner", freedomJob.contains(artifact))
         }
-        assertFalse("Publication must not bypass failed prerequisites",
-            Regex("(?m)^\\s*(if|continue-on-error):").containsMatchIn(publishJob))
+        assertFalse("No additional APK publication job or candidate transfer",
+            workflow.contains("publish-apks:") || workflow.contains("actions/download-artifact"))
+        assertFalse("Failed checks must fail CI",
+            Regex("(?m)^\\s*continue-on-error:").containsMatchIn(workflow))
 
         val codeqlJob = jobBody("codeql")
         assertTrue(
