@@ -1061,6 +1061,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_d02_incident_evidence_migration.py"
         self.assertEqual("34243fef62ab13116b8a26fd00516fe80ab064d2", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "3bcc1bb238b92bd841b3eac610213a9aa5bf3625"
+        # D02 second fixture correction: require missing-attachment markers in
+        # their actual node owner while preserving all prior protected test pins.
+        path = "tools/architecture/test_pp_d02_incident_evidence_migration.py"
+        self.assertEqual("3bcc1bb238b92bd841b3eac610213a9aa5bf3625", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "204d40c1df38386de50c0e904d4d348517787bf5"
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 

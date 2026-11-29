@@ -69,7 +69,8 @@ class PpD02IncidentEvidenceMigrationTest(unittest.TestCase):
                      "timeline.jsonl", "resource_metrics.jsonl", "incident.json",
                      "decision_trace.jsonl", "recovery_result.json", "evidence.json"):
             self.assertIn(name, export)
-        for missing in ("MISSING_NO_VERIFIED_LINK", "NOT_EMITTED_BY_PRODUCER",
+        self.assertIn("MISSING_NO_VERIFIED_LINK", store)
+        for missing in ("NOT_EMITTED_BY_PRODUCER",
                         "DERIVED_WINDOW_GENERATION_NOT_PRODUCER_ID"):
             self.assertIn(missing, export)
 
