@@ -2551,5 +2551,25 @@ class VisibleDraftFlowTest {
         assertFalse(f.logs.any { it.contains("MESSAGE_SEND_CONFIRMED") })
     }
 
+    @Test fun conservativeFallbackUsesExistingFailureCapBeforeRejectingCurrentUser() {
+        val ledger = TaskLedger()
+        val f = Fixture(taskRepository = ledger)
+        f.modelOutput = """{"action":"WAIT","reason":"SAFE_SKIP","draft":null}"""
+        f.focusRejectionsRemaining = 2
+
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+
+        f.now = 30_000L
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
+        f.drain()
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+
+        assertFalse(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 3L), f.snapshot))
+        assertTrue(f.logs.any { it.contains("DRAFT_FAILURE_COOLDOWN_OR_RETRY_LIMIT") })
+        assertFalse(f.logs.any { it.contains("MESSAGE_SEND_CONFIRMED") })
+    }
+
 
 }
