@@ -262,12 +262,20 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     /** Typed producers share the same sequence, storage and lifecycle as legacy logs. */
     @Synchronized
     override fun recordInput(input: RunDiagnosticInput) {
+        recordTypedInput(input,
+            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
+    }
+
+    /** Single typed event conversion, identity allocation, and submission owner.
+     *  Each public entry retains its original deduplication admission policy.
+     */
+    @Synchronized
+    private fun recordTypedInput(input: RunDiagnosticInput, allowDedup: Boolean) {
         val current = activeRun ?: return
         val event = input.toEvent(
             current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime()
         )
-        recordInternal(current, event,
-            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
+        recordInternal(current, event, allowDedup = allowDedup)
     }
 
     /** A page-related warning is useful only with explicit matching live window evidence. */
@@ -400,9 +408,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         inputOriginEvidence: String?,
         viewId: String?
     ) {
-        val state = activeRun ?: return
-        val event = synchronized(this) {
-            if (activeRun !== state) return
+        recordTypedInput(
             RunDiagnosticInput(
                 eventType = eventType, level = level, category = category,
                 component = component, message = message, actionId = actionId,
@@ -410,9 +416,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 result = result, reason = reason, errorType = errorType, errorDetail = errorDetail,
                 packageName = packageName, activityClass = activityClass, pageGeneration = pageGeneration,
                 inputOrigin = inputOrigin, inputOriginEvidence = inputOriginEvidence, viewId = viewId
-            ).toEvent(state.runId, state.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime())
-        }
-        recordInternal(state, event, allowDedup = result == "DEDUPLICATED")
+            ),
+            allowDedup = result == "DEDUPLICATED"
+        )
     }
 
     override fun recordException(

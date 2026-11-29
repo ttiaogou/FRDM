@@ -730,6 +730,11 @@ class PpR00FreezeTest(unittest.TestCase):
         path = "core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticsModels.kt"
         self.assertEqual("6834ad927bea816fdadcf8db684af2e25f463b85", reviewed_s1[path])
         reviewed_s1[path] = "9594561053c79f362fbb1911592ee0c084eb0b32"
+        # AI-OBS D01-B2: typed ingestion converges inside the existing
+        # diagnostics owner; pin the exact predecessor and reviewed successor.
+        path = "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt"
+        self.assertEqual("02fd54b52c18a9b0aae0cb0b4f31b6bdd6f65ba4", reviewed_s1[path])
+        reviewed_s1[path] = "f9d77c248ba6b47a66c4d4214e333fe2108cf959"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

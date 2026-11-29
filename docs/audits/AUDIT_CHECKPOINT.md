@@ -239,3 +239,12 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - **永久检测**：新增 core JUnit `RunDiagnosticEventSchemaTest` 保护 v2 28 字段、版本及声明级别/legacy provenance；新增 Python `test_pp_d01b1_diagnostic_event_schema.py` 证明 v2 编解码器/模型精确 SHA 及逆向。R00/R01 以原历史 SHA 为前驱新增精确后继 SHA；R08-E 原先的回退和故障注入断言保留，先逆向撤销 B1 替换再验证旧 R08 源码。
 - **文件审查**：仅 core 模型、data codec、三项既有冻结回归、两项新增回归及本检查点；零删除，无业务、Android Service、Task/UI、持久存储预算、工作流配置变更。D01-A 的 AIOBS-001～012 与旧 D01-013/014、R09G 候选保留。
 - **验证待填**：远端比较提交 diff、架构和全部 JUnit/CodeQL/Freedom+OCR APK 以本轮实际 Actions 结果核实；此静态记录不将尚未完成的 CI 或真机验收写为 PASS。下一步 B2 须独立授权。
+
+## AI 运行观测系统 D01-B / B2–B6 — 2026-11-29
+
+- **已核实分支/基线**：`ttiaogou/FRDM` 的 `PP`，HEAD `30a7e9d005b3c804de77d23b74a394aab8673a04`，tree `0031256688590b963ff40e56ec3bea7a7935e05e`；B1 完整 CI [46241703726](https://github.com/ttiaogou/FRDM/actions/runs/46241703726) success（架构、单测、CodeQL、Freedom/OCR APK）。仅通过远端 GitHub API 施工；本地 checkout/status 不适用，必须在交付时核实远端 diff/HEAD。
+- **现行架构/作用域**：遵守 AGENTS 第 0 节、01/02/03/10、BGP-01、用户真机两人配额/招呼交替及拦截自动恢复黄金证据；`RunDiagnosticsManager` 继续为唯一事件转换/写入/生命周期 owner，`RunDiagnosticsPort` 契约与统一无障碍入口不动。不新增任何日志/事件 manager、状态机或调度通道。
+- **B2 生产收敛**：原 `recordInput()` 与 `recordStructured()` 分别物化 `RunDiagnosticInput.toEvent()`，现改为同一 `recordTypedInput()` 完成当前 run 校验、单一序号分配、时钟取值、`toEvent()`、`recordInternal()`。双方保持原 `@Synchronized` 保护；`recordInput` 仍仅允许非 ERROR/FATAL 普通去重；`recordStructured` 仍仅允许 `result=DEDUPLICATED` 去重。
+- **B3/B4 兼容**：`RunDiagnosticInput` 原有 `PRODUCER_DECLARED` 的 level 不从 message 二次推断；旧文本 `recordLog → RunLogBudgetPolicy.toEvent` 保留 `LEGACY_INFERRED`；JSONL v2 codec 保持 B1 完整源 hash `9e4d4c49d47295442956b206010327c3d5db234c`；独立 `errorDetail` 脱敏、字节配额及异步保存路径不变。无消息正文扩展采集、预算/写入语义变更。
+- **B5 回归与旧保护**：新增 core JUnit 覆盖 INFO 包含“失败=0”、WARN/ERROR 与文字无关、ID/代次、脱敏、legacy 级别来源；新增架构测试严格逆向 B2 两处改动至旧 manager SHA，并验证 codec/legacy policy 原 SHA、原去重/异常存储/事件级别规则。R10-B 先严格逆向 B2 再运行原行级历史逆向；R00/R01 精确递进登记，历史断言保留。无测试删除/门禁豁免。
+- **施工范围及待验**：仅 `RunDiagnosticsManager`、R10-B/R00/R01 保护、两项新增测试及本检查点；零删除。不提前执行 D01-C 因果字段、D01-D 读取共享或 D01-E 双层缓冲。CI 与 APK 必须以本轮 Actions 全部作业最终结果为准，真机/长期性能未在本轮运行。原 AIOBS-001～012 等候选不关闭。

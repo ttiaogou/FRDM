@@ -339,6 +339,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
                 # exact successor registering both unchanged-history schema files.
                 self.assertEqual("355ff5ffd1d7b1a45dd67a2e3927440eae0eefe7", expected[path])
                 expected[path] = "cc2ae4828af052b16074fbd0fddfc280da92ede3"
+                # AI-OBS D01-B2: retain B1 source pin and register exact
+                # successor for the shared typed ingress conversion.
+                self.assertEqual("cc2ae4828af052b16074fbd0fddfc280da92ede3", expected[path])
+                expected[path] = "e6f2abfd586cfdf243ee9e38d4e069a50ac485cb"
                 # R05-E relocates the image order check to the actual image owner;
                 # the original M04 manifest and every frozen action assertion remain pinned.
                 path = "tools/architecture/test_m04_media_click_freeze.py"
@@ -1016,6 +1020,17 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         path = "tools/architecture/test_pp_r08_diagnostic_serialization_migration.py"
         self.assertEqual("32c7240b5e60dd0a14cce4c0195334e87129adbc", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "726941aa360e75f5721b83b5e668dae2092a955a"
+        # AI-OBS D01-B2/B5: R10-B historical inverse now reverses the exact
+        # approved B2 hunk first. R08-E, M02 and all prior test pins remain.
+        path = "tools/architecture/test_pp_r10b_anomaly_node_evidence.py"
+        self.assertEqual("125043feebc3a1077f5129e18d4feee6633f62de", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "10e34ba533787e783e73ba21696bc12adac34440"
+        for path, successor in {
+            "tools/architecture/test_pp_d01b2_typed_ingress_migration.py": "d74442d0c6f5fd7613decfa76862c6b85b1b3518",
+            "core/src/test/kotlin/com/freedom/core/logging/RunDiagnosticTypedIngressCompatibilityTest.kt": "dc2eec22f6479a520abaa17c7ef11a810bf4bcc5",
+        }.items():
+            self.assertNotIn(path, reviewed_migration_evidence)
+            reviewed_migration_evidence[path] = successor
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
