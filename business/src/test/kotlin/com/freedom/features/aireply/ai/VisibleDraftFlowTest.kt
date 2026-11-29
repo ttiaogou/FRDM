@@ -387,7 +387,7 @@ class VisibleDraftFlowTest {
         assertEquals(listOf("先发"), sent)
     }
 
-    @Test fun validNoSendModelTerminalIsDeliveredToBothBusinessesWithOriginalBinding() {
+    @Test fun validNoSendModelDecisionUsesConservativeReplyForBothBusinesses() {
         for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
             for (action in listOf("WAIT", "DO_NOT_REPLY")) {
                 val f = Fixture()
@@ -395,24 +395,14 @@ class VisibleDraftFlowTest {
                 f.modelOutput = """{"action":"$action","reason":"BUSINESS_DECISION","draft":null}"""
                 assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = visit, taskId = taskId))
                 f.drain()
-                val terminal = f.noSendTerminals.single()
-                assertEquals(taskId, terminal.taskId)
-                assertEquals(visit, terminal.visitToken)
-                assertEquals(f.batch.windowSessionKey, terminal.windowSessionKey)
-                assertEquals("MODEL_BUSINESS_$action", terminal.reasonCode)
-                assertTrue(terminal.requestId.isNotBlank())
-                assertFalse(f.coordinator.isConversationReturnBlocked)
-                assertFalse(f.coordinator.isSendConfirmationPending)
-                assertEquals(taskId == AiDecisionTaskIds.PRIVATE_MESSAGES,
-                    f.coordinator.isPrivateNoReplyCompleted(visit, terminal.windowSessionKey))
-                assertEquals(taskId == AiDecisionTaskIds.RECEIVED_GREETINGS,
-                    f.coordinator.isGreetingNoReplyCompleted(visit, terminal.windowSessionKey))
-                assertFalse(f.coordinator.isGreetingNoReplyCompleted("old-visit", terminal.windowSessionKey))
-                assertEquals("", f.text)
+                assertTrue(f.noSendTerminals.isEmpty())
+                assertFalse(f.coordinator.isPrivateNoReplyCompleted(visit, f.batch.windowSessionKey!!))
+                assertFalse(f.coordinator.isGreetingNoReplyCompleted(visit, f.batch.windowSessionKey!!))
+                assertEquals("？？？", f.text)
                 assertTrue(f.preSendFailures.isEmpty())
-                assertFalse(f.logs.any { it.startsWith("AI 消息发送链路：") })
+                assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
                 f.coordinator.resetForRuntimeReset()
-                assertFalse(f.coordinator.isGreetingNoReplyCompleted(visit, terminal.windowSessionKey))
+                assertFalse(f.coordinator.isGreetingNoReplyCompleted(visit, f.batch.windowSessionKey!!))
             }
         }
     }
@@ -425,6 +415,8 @@ class VisibleDraftFlowTest {
             f.drain()
             assertTrue(f.noSendTerminals.isEmpty())
             assertFalse(f.coordinator.isGreetingNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
+            assertEquals("？？？", f.text)
+            assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
         }
     }
 
