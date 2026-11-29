@@ -8,6 +8,15 @@ from pathlib import Path
 from tools.architecture.test_pp_r00_freeze import git_blob
 
 ROOT = Path(__file__).resolve().parents[2]
+EXPORT_PATH = "app/src/main/java/com/freedom/data/RunIncidentAiExport.kt"
+EXPORT_PREDECESSOR = "a218d68b2203a5a4b3279dc8ecefe1dcf25444eb"
+EXPORT_SUCCESSOR = "52e55b88be4e0ba2e3e9e691d28f3ee70ed4a097"
+EXPORT_FOLLOWUP_EDITS = [
+    ("                if (relation !in setOf(\"SAME_TRACE\", \"TRIGGER\") &&\n                    observationId != triggerTraceId) return@forEach",
+     "                if (relation !in setOf(\"SAME_TRACE\", \"TRIGGER\") ||\n                    observationId != triggerTraceId) return@forEach"),
+    ("                        .put(\"eventSequence\", event.optLong(\"sequence\"))\n                        .put(\"phase\", if (event.optString(\"eventType\") == \"RECOVERY_TRANSACTION_RESOLVED\" &&",
+     "                        .put(\"eventSequence\", event.optLong(\"sequence\"))\n                        .put(\"eventId\", event.opt(\"eventId\") ?: JSONObject.NULL)\n                        .put(\"eventType\", event.opt(\"eventType\") ?: JSONObject.NULL)\n                        .put(\"traceId\", event.opt(\"traceId\") ?: JSONObject.NULL)\n                        .put(\"actionId\", event.opt(\"actionId\") ?: JSONObject.NULL)\n                        .put(\"phase\", if (event.optString(\"eventType\") == \"RECOVERY_TRANSACTION_RESOLVED\" &&"),
+]
 SOURCE = {
   "core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt": [
     "2f1c2a655119fb74e652f2e489db23651e2a3d79",
@@ -266,6 +275,15 @@ EDITS = {
 }
 
 def restore_d02r_source(path, source):
+    if path == EXPORT_PATH:
+        if git_blob(source.encode("utf-8")) != EXPORT_SUCCESSOR:
+            raise AssertionError("D02-R export follow-up SHA changed")
+        for old, new in reversed(EXPORT_FOLLOWUP_EDITS):
+            if source.count(new) != 1:
+                raise AssertionError("D02-R export follow-up inverse anchor ambiguous")
+            source = source.replace(new, old, 1)
+        if git_blob(source.encode("utf-8")) != EXPORT_PREDECESSOR:
+            raise AssertionError("D02-R export predecessor not reconstructed")
     if path not in EDITS:
         return source
     previous, current = SOURCE[path]
@@ -284,7 +302,8 @@ class PpD02RFullContractMigrationTest(unittest.TestCase):
         for path, (old, new) in SOURCE.items():
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding="utf-8")
-                self.assertEqual(new, git_blob(source.encode("utf-8")))
+                current = EXPORT_SUCCESSOR if path == EXPORT_PATH else new
+                self.assertEqual(current, git_blob(source.encode("utf-8")))
                 self.assertEqual(old, git_blob(restore_d02r_source(path, source).encode("utf-8")))
 
     def test_diagnostic_only_and_real_producer_linkage(self):

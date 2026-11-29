@@ -780,6 +780,10 @@ class PpR00FreezeTest(unittest.TestCase):
         self.assertNotIn(path, reviewed_s0)
         self.assertEqual("f4429c6b4636875653fa0bc9abc00a5bfef6c451", reviewed_s1[path])
         reviewed_s1[path] = "df8f1e99c47c400da7075de293064b256bf40f1f"
+        path = "app/src/main/java/com/freedom/data/RunIncidentAiExport.kt"
+        self.assertNotIn(path, reviewed_s0)
+        self.assertEqual("a218d68b2203a5a4b3279dc8ecefe1dcf25444eb", reviewed_s1[path])
+        reviewed_s1[path] = "52e55b88be4e0ba2e3e9e691d28f3ee70ed4a097"
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

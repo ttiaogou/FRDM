@@ -121,4 +121,26 @@ class D02RIncidentExportTest {
         assertEquals(sealedFiles, dir.walkTopDown().filter(File::isFile)
             .associate { it.relativeTo(dir).path to it.readBytes().toList() })
     }
+
+    @Test fun evidenceExportRejectsWrongBatchAndPreservesActionIdentity() {
+        val dir = writeRun(folder.root)
+        val incident = File(dir, "incidents/incident-2")
+        val timeline = File(incident, "timeline.jsonl")
+        val rows = timeline.readLines().map(::JSONObject)
+        val decision = rows.last().getJSONObject("event")
+        decision.put("actionId", "verified-action")
+        val unrelated = JSONObject(rows.first().toString())
+        unrelated.getJSONObject("event").put("traceId", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        timeline.writeText((rows + unrelated).joinToString("\n") + "\n")
+
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED")
+
+        val evidence = JSONObject(File(incident, "evidence.json").readText())
+        assertEquals(1, evidence.getJSONArray("screenshotReferences").length())
+        val decisions = File(incident, "decision_trace.jsonl").readLines().map(::JSONObject)
+        val exported = decisions.single { it.getString("eventType") == "EVIDENCE_STATE_DECISION" }
+        assertEquals("verified-action", exported.getString("actionId"))
+        assertEquals(decision.getString("eventId"), exported.getString("eventId"))
+        assertEquals(decision.getString("traceId"), exported.getString("traceId"))
+    }
 }

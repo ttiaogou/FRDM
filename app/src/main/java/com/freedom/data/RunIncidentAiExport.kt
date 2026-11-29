@@ -327,7 +327,7 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                 if (target.length() >= 32) return@forEach
                 // Exact source identity is required. No same-window guessing.
                 val relation = envelope.optString("relation")
-                if (relation !in setOf("SAME_TRACE", "TRIGGER") &&
+                if (relation !in setOf("SAME_TRACE", "TRIGGER") ||
                     observationId != triggerTraceId) return@forEach
                 val phase = when (envelope.optString("phase")) {
                     "BEFORE" -> "LAST_KNOWN"
@@ -415,6 +415,10 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                     }
                     val record = JSONObject()
                         .put("eventSequence", event.optLong("sequence"))
+                        .put("eventId", event.opt("eventId") ?: JSONObject.NULL)
+                        .put("eventType", event.opt("eventType") ?: JSONObject.NULL)
+                        .put("traceId", event.opt("traceId") ?: JSONObject.NULL)
+                        .put("actionId", event.opt("actionId") ?: JSONObject.NULL)
                         .put("phase", if (event.optString("eventType") == "RECOVERY_TRANSACTION_RESOLVED" &&
                             event.optString("result") == "ACTIVE") "POST_RECOVERY"
                             else envelope.optString("phase"))
