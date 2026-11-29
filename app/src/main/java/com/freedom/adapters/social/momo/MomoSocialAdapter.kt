@@ -1727,12 +1727,18 @@ internal class MomoSocialAdapter(
             firstInspection.target.tapBounds, firstInspection.target.clickableAncestorBounds
         ).joinToString("|")
         val entryWindow = firstInspection.tree.window
-        if (!sayHiNavigationFlowController.observeStableEntryTarget(
-                "${entryWindow.packageName}|${entryWindow.activityClass}|${entryWindow.windowId}|${entryWindow.generation}",
-                entrySignature, firstInspection.tree.capturedAtEpochMs
+        val entryStabilityResult = sayHiNavigationFlowController.observeStableEntryTarget(
+            "${entryWindow.packageName}|${entryWindow.activityClass}|${entryWindow.windowId}|${entryWindow.generation}",
+            entrySignature, firstInspection.tree.capturedAtEpochMs
+        )
+        if (entryStabilityResult != EntryTargetStabilityResult.STABLE) {
+            logReceivedGreetingsEntrySkip(
+                when (entryStabilityResult) {
+                    EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE -> "ENTRY_TARGET_STABILITY_WAIT"
+                    EntryTargetStabilityResult.NOT_LOCATING_ENTRY -> "ENTRY_TARGET_OBSERVATION_NOT_ACTIVE"
+                    EntryTargetStabilityResult.STABLE -> error("unreachable")
+                }
             )
-        ) {
-            logReceivedGreetingsEntrySkip("ENTRY_TARGET_STABILITY_WAIT")
             return false
         }
 
