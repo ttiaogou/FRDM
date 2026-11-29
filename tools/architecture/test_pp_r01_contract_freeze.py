@@ -955,6 +955,10 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         # L10-B: feed exact predecessor evidence to every L09-B historical gate.
         self.assertEqual("fa203f66637628bd38480602a17e926d8c6b25e8", reviewed_migration_evidence[path])
         reviewed_migration_evidence[path] = "76576502cd628599ecdb56fdbf2023ff1a6b076e"
+        # L10-B: retain historic method counts and explicitly register the new read-only proof.
+        path = "tools/architecture/test_pp_r08_chat_page_contract_migration.py"
+        self.assertEqual("184b96832093269a64a7cb6ffb753439fab4f9ad", reviewed_migration_evidence[path])
+        reviewed_migration_evidence[path] = "3de848da2f90478461bb5568780560b6258cda39"
         # Protect the new OCR binding lifecycle regression against future removal.
         path = "app/src/test/java/com/freedom/ocr/OcrBindingRegistrationTest.kt"
         self.assertNotIn(path, reviewed_migration_evidence)

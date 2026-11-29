@@ -36,7 +36,11 @@ class PpR08ChatPageContractMigrationTest(unittest.TestCase):
 
     def test_exact_contract_and_single_model_declarations(self):
         restore_source(self.port, self.snapshot)
-        self.assertEqual(METHOD_COUNT + 1, len(re.findall(r"^    fun ", self.port, re.M)))
+        # L10-B adds exactly one read-only card proof method; retain the original L09-B count.
+        card_method = "    fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = null"
+        self.assertEqual(1, self.port.count(card_method))
+        self.assertEqual(METHOD_COUNT + 1, len(re.findall(r"^    fun ", self.port.replace(card_method, "", 1), re.M)))
+        self.assertEqual(METHOD_COUNT + 2, len(re.findall(r"^    fun ", self.port, re.M)))
         self.assertIn("fun isReceivedGreetingsEntryNavigationPending(): Boolean = false", self.port)
         self.assertEqual(1, self.port.count("interface ChatPagePort {"))
         for name in MODEL_TYPES:
@@ -52,6 +56,8 @@ class PpR08ChatPageContractMigrationTest(unittest.TestCase):
 
     def test_mutations_reject_changed_defaults_or_fingerprint_or_privacy(self):
         for old, new in (
+            ("fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = null",
+             'fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? = "unverified"'),
             ("fun ensureMessageWorkArea(): Boolean = true", "fun ensureMessageWorkArea(): Boolean = false"),
             ("fun supportsVerifiedMessageWorkAreaNavigation(): Boolean = false", "fun supportsVerifiedMessageWorkAreaNavigation(): Boolean = true"),
             ("ReceivedGreetingsBackResult.REJECTED", "ReceivedGreetingsBackResult.BACK_SUBMITTED"),
