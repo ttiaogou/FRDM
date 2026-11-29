@@ -400,3 +400,5 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - REC-ISOLATION-001：已验证成功恢复关闭后退役分发器/状态机身份；无激活的旧显式事件拒绝，按当前 task/run/checkpoint 关联重试，旧私聊延迟回调隔离。保留尚未完成的跨任务挂起检查点及 manager lane；不改手势、页面指纹、配额、持久化或恢复参数。
 - 新增三项实际组件/runtime 回归并纳入现有业务结果门禁；生产变更 RecoveryEventDispatcher、AiReplyObservationRuntime。静态差异复核，完整 CI 待验；本地 Gradle 未执行、设备 NOT_RUN。
 - 第三批异常证据预算及恢复关联另处理；不关闭真实设备验收缺口。详见 AUDIT_REGISTER.md REC-ISOLATION-001。
+
+- 第二批 CI 接续基线：`aa004ab557a3818fac875fb8639a71ea4307cdda`（tree `13ed2c59654709fe9e976cf9acd347bf3d650234`）；46286911275 架构 159/160，唯一失败为 P6 accepted 身份赋值表达式匹配。仅等价调整 RecoveryEventDispatcher 的接受后赋值与完成清理顺序，保持第二批生命周期、旧事件拒绝与检查点保护；不修改检测、测试或 CI。源码导出 46286911273 success；新 CI 待验，设备 NOT_RUN。

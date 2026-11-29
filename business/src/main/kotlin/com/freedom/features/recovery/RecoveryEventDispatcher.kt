@@ -57,18 +57,15 @@ class RecoveryEventDispatcher(
         }
         val after = result?.state ?: transaction.dispatch(envelope)
         val accepted = result?.accepted ?: true
-        if (accepted) {
-            if (event == RecoveryTransactionEvent.ResumeCompleted &&
-                before == RecoveryTransactionState.RESUMING &&
-                after == RecoveryTransactionState.ACTIVE
-            ) {
-                // The manager has already consumed the completed lane. Retire both
-                // local identities and fingerprint samples together, not on a mere
-                // retry, premature completion, or task suspension.
-                reset()
-            } else {
-                activeIdentity = eventIdentity
-            }
+        if (accepted) activeIdentity = eventIdentity
+        if (accepted && event == RecoveryTransactionEvent.ResumeCompleted &&
+            before == RecoveryTransactionState.RESUMING &&
+            after == RecoveryTransactionState.ACTIVE
+        ) {
+            // The manager has already consumed the completed lane. Retire both
+            // local identities and fingerprint samples together, not on a mere
+            // retry, premature completion, or task suspension.
+            reset()
         }
         onLog(eventIdentity.logFields("recovery_event", event.javaClass.simpleName) +
             "; stateBefore=$before; stateAfter=$after; accepted=$accepted")
