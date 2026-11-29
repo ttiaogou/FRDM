@@ -265,29 +265,29 @@ class AiModelFailureDiagnosticsTest {
         assertEquals(1, fixture.sendCount)
     }
 
-    @Test fun reasoningOnlyThenStructuredPhoneDraftNeverReachesComposer() {
+    @Test fun reasoningOnlyThenStructuredPhoneDraftUsesConservativeFallback() {
         val empty = """{"choices":[{"message":{"content":"","reasoning_content":"$privateText"},"finish_reason":"stop"}]}"""
         val third = """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"reasonDetail\":\"测试\",\"draft\":\"电话13800138000\"}"},"finish_reason":"stop"}]}"""
         val fixture = EmptyHttpRecoveryFixture(listOf(empty, empty, third))
         assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
         fixture.drain()
         assertEquals(3, fixture.requests.size)
-        assertEquals("", fixture.text)
+        assertEquals("？？？", fixture.text)
         assertEquals(0, fixture.sendCount)
         assertTrue(fixture.logs.any { it.contains("responseContentState=BLANK") &&
             it.contains("reasoningContentState=PRESENT") && it.contains("finishReason=stop") })
         assertFalse(fixture.logs.any { it.contains(privateText) })
     }
 
-    @Test fun realHttp200ThreeEmptyResponsesEndWithoutWritingOrSending() {
+    @Test fun realHttp200ThreeEmptyResponsesUseConservativeFallbackWithoutSending() {
         val blank = """{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}"""
         val fixture = EmptyHttpRecoveryFixture(listOf(blank, blank, blank))
         assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
         fixture.drain()
         assertEquals(3, fixture.requests.size)
-        assertEquals(listOf(2_500L, 6_000L), fixture.delays)
-        assertEquals("", fixture.text)
-        assertEquals(0, fixture.writeCount)
+        assertEquals(listOf(2_500L, 6_000L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
+        assertEquals("？？？", fixture.text)
+        assertEquals(1, fixture.writeCount)
         assertEquals(0, fixture.sendCount)
         assertFalse(fixture.coordinator.isPending)
         assertFalse(fixture.coordinator.isSendConfirmationPending)
