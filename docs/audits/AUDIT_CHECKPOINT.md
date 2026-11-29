@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 41a421a0bb4f10b88d54f486c41a4d2148a57a7a |
-| reviewedTree | d97da7c1e48e0f82c7a500151f47801b7ea88c85 |
+| reviewedHead | d29024a1a4c76d5c3c764cd510632f7f9fc88a2f |
+| reviewedTree | 70516c2a56fe85fc52e11de7617fd16ab0dd6fc4 |
 | 已验收工程基线 | PP b9adcef41e986305905dcb8dad14cbe72bc99e6b；[完整 CI 46263869251](https://github.com/ttiaogou/FRDM/actions/runs/46263869251) completed/success |
-| 当前任务 | PP CI 修复：统一观测 ID 后两处测试构造参数错位 |
-| 当前状态 | [CI 46266031060](https://github.com/ttiaogou/FRDM/actions/runs/46266031060) architecture/OCR success，单测与 CodeQL 均在 :app:compileDebugUnitTestKotlin 失败，主 APK skipped；两处 fixture 迁移为命名参数，本次 CI 待验 |
+| 当前任务 | PP CI 修复：断言导入与 UNRESOLVED 统计回归 |
+| 当前状态 | CI 46270782898 单测/CodeQL 失败；修复缺失 JUnit 导入及终态 UNRESOLVED 漏计；新 CI 待验 |
 | 验证策略 | 保留原测试数据、断言及全部门禁；完整 Gradle、CodeQL、架构检查及 APK 由本次提交触发；无本地 Gradle/checkout |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 仅 R10bAnomalyNodeEvidenceTest.kt、RunIncidentEvidenceStoreTest.kt 构造调用及本检查点；无生产源码、业务算法、测试断言或 CI 配置改动 |
-| 下一阶段 | 核验新提交完整 CI/APK；真机未执行，不将测试编译修复等同观测链路验收 |
+| 改动范围 | 诊断统计一处、测试导入及新增终态统计回归、检查点；业务操作与安全门禁不变 |
+| 下一阶段 | 核验完整 CI/APK；真机未执行 |
 
 ## R11-B 证据
 

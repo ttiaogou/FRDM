@@ -151,6 +151,22 @@ class RunIncidentEvidenceStoreTest {
         assertEquals(RunIncidentEvidencePolicy.Outcome.RESOLVED, RunIncidentEvidenceStore.transactionState(original))
     }
 
+    @Test fun explicitFailedModelRequestRemainsCountedAsUnresolved() {
+        val directory = temp.newFolder()
+        val store = store(directory)
+        val trigger = event(1, RunLogLevel.WARN, result = "EMPTY_MODEL_OUTPUT").copy(
+            component = "AiModel", eventType = "MODEL_ATTEMPT_FINISHED", requestGeneration = 7)
+        store.observe(trigger, emptyList())
+        store.observe(event(2, result = "FAILED").copy(component = "AiModel",
+            eventType = "MODEL_REQUEST_FINISHED", requestGeneration = 7), emptyList())
+        assertEquals(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            RunIncidentEvidenceStore.transactionState(java.io.File(directory, "incidents/incident-1")))
+        assertEquals(1L, store.stats.unresolved)
+        assertEquals(0L, store.stats.resolved)
+        store.finish()
+        assertEquals(1L, store.stats.unresolved)
+    }
+
     @Test fun sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked() {
         val directory = temp.newFolder()
         val store = store(directory)

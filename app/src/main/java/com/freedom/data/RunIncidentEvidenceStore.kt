@@ -451,7 +451,9 @@ internal class RunIncidentEvidenceStore(
         stats = stats.copy(
             resolved = transactions.count { it.transaction.state == Outcome.RESOLVED }.toLong(),
             interrupted = transactions.count { it.transaction.state == Outcome.INTERRUPTED }.toLong(),
-            unresolved = transactions.count { !Lifecycle.isTerminal(it.transaction.state) }.toLong()
+            unresolved = transactions.count {
+                it.transaction.state in Lifecycle.active || it.transaction.state == Outcome.UNRESOLVED
+            }.toLong()
         )
     }
 
