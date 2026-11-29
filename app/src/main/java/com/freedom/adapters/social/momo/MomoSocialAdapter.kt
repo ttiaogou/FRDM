@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 108912)
-Total output lines: 7753
-
 package com.freedom.adapters.social.momo
 
 import com.freedom.gesture.api.GestureApi
@@ -3511,7 +3508,666 @@ internal class MomoSocialAdapter(
             )
             return returnFromSayHiIdentityProfile(true)
         }
-        if (!isIdentityProfileA…8912 tokens truncated…stem.currentTimeMillis()
+        if (!isIdentityProfileActionWindow(tree)) {
+            sayHiProfileScrollAttempted = false
+            onLog("收到招呼身份采集：资料页窗口在滑动准备期间发生变化；丢弃旧坐标")
+            return true
+        }
+        val executionContext = gesturePolicy.captureContext(
+            tree.window,
+            metrics.toGestureCoordinateContext()
+        ) ?: run {
+            // No platform gesture was submitted. Preserve the one permitted scroll attempt for
+            // a later fresh snapshot instead of consuming it on a stale execution context.
+            sayHiProfileScrollAttempted = false
+            sayHiProfileScrollFailed = false
+            onLog("收到招呼身份采集：资料页滑动坐标上下文已失效；等待新鲜快照，不使用旧视口")
+            return true
+        }
+        val request = GestureIntentRequest(
+            id = "momo-sayhi-profile-id-scroll-${System.nanoTime()}",
+            intent = GestureIntent.VerticalSwipe(
+                viewport = viewport,
+                direction = VerticalSwipeDirection.UP,
+                durationMs = SAYHI_PROFILE_IDENTITY_SCROLL_DURATION_MS
+            ),
+            description = "收到招呼用户资料页身份字段只读上滑",
+            executionContext = executionContext
+        )
+        sayHiProfileScrollRequestId = request.id
+        sayHiProfileScrollWindowId = tree.window.windowId
+        sayHiProfileScrollInFlight = true
+        sayHiProfileScrollFailed = false
+        sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_SCROLL_PENDING
+        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+        sayHiNonSearchGestureInFlight = true
+        onLog(
+            "收到招呼身份采集[PROFILE_SCROLL]：已唯一确认可滚动资料内容视口；" +
+                "candidates=${decision.candidateCount}；fingerprint=${decision.reason}；" +
+                "targetPath=${decision.targetPath ?: "none"}；" +
+                "bounds=${viewport.left},${viewport.top},${viewport.right},${viewport.bottom}；" +
+                "direction=UP；count=1"
+        )
+        val callbackGeneration = sayHiRunGenerationGuard.capture()
+        val submission = runCatching {
+            gesturePolicy.execute(request, GestureExecutionListener { result ->
+                if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
+                if (sayHiProfileScrollRequestId != request.id) return@GestureExecutionListener
+                sayHiNonSearchGestureInFlight = false
+                sayHiProfileScrollInFlight = false
+                sayHiProfileScrollRequestId = null
+                if (result.status == GestureExecutionStatus.COMPLETED) {
+                    sayHiProfileScrollAttempted = true
+                    sayHiProfileDeferredRetryGate.reset()
+                    sayHiProfileScrollFailed = false
+                    sayHiProfileScrollSettledAtMs = System.currentTimeMillis()
+                    sayHiProfileReadAttempts = 0
+                    sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+                    sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                    onLog("收到招呼身份采集[PROFILE_SCROLL_COMPLETED]：单次向上滑动完成；等待新鲜资料页快照后重新提取 ID")
+                } else if (result.status == GestureExecutionStatus.DEFERRED) {
+                    sayHiProfileDeferredRetryGate.onDeferred(
+                        request.id, tree.window, SystemClock.uptimeMillis()
+                    )
+                    sayHiProfileScrollFailed = false
+                    sayHiProfileScrollAttempted = false
+                    sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+                    sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                    onLog("收到招呼身份采集[PROFILE_SCROLL_DEFERRED]：资料页未发生滑动；保留唯一滑动机会，等待新鲜快照")
+                } else {
+                    sayHiProfileScrollFailed = true
+                    sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+                    sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                    onLog("收到招呼身份采集[PROFILE_SCROLL_FAILED]：status=${result.status}；reason=${result.reason}；不重复滑动")
+                }
+            })
+        }.getOrElse {
+            sayHiNonSearchGestureInFlight = false
+            sayHiProfileScrollInFlight = false
+            sayHiProfileScrollRequestId = null
+            sayHiProfileScrollFailed = true
+            sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+            onLog("收到招呼身份采集：资料页上滑协调器异常；type=${it.javaClass.simpleName}；不重复滑动")
+            return true
+        }
+        if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+            sayHiProfileDeferredRetryGate.onDeferred(request.id, tree.window, SystemClock.uptimeMillis())
+            sayHiNonSearchGestureInFlight = false
+            sayHiProfileScrollInFlight = false
+            sayHiProfileScrollRequestId = null
+            sayHiProfileScrollAttempted = false
+            sayHiProfileScrollFailed = false
+            sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+            onLog("收到招呼身份资料页上滑[DEFERRED_NOT_READY]：页面暂不可操作，未派发滑动且不消耗唯一滑动机会；等待新鲜资料页快照")
+        } else if (submission != GestureSubmission.ACCEPTED) {
+            sayHiNonSearchGestureInFlight = false
+            sayHiProfileScrollInFlight = false
+            sayHiProfileScrollRequestId = null
+            sayHiProfileScrollFailed = true
+            sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+            onLog("收到招呼身份采集：统一手势协调器拒绝资料页上滑；submission=$submission；不重复滑动")
+        }
+        return true
+    }
+
+    /**
+     * Read-only identity is established by the existing unique-ID parser. For a UI action
+     * before an ID becomes visible, require the existing profile Activity in a fresh
+     * current target window. Never issue a profile action on a confirmed source page.
+     * This is action safety, not a prerequisite for extracting an ID.
+     */
+    private fun isIdentityProfileActionWindow(tree: AccessibilityTreeSnapshot): Boolean {
+        if (tree.truncated || tree.window.packageName != targetPackage ||
+            tree.window.windowId < 0 || !accessibilityGateway.isWindowCurrent(tree.window)
+        ) return false
+        if (isReceivedGreetingsListConfirmed() || inspectCurrentChatDetailFingerprint() != null) return false
+        val evidence = tree.window.activityClass == MomoSayHiPageContract.PROFILE_ACTIVITY ||
+            MomoSayHiPlatformIdentityParser.parse(tree.nodes).status == MomoSayHiPlatformIdentityStatus.CONFIRMED
+        return evidence && accessibilityGateway.isWindowCurrent(tree.window)
+    }
+
+    private fun isSayHiProfileSurfacePresent(): Boolean {
+        val tree = runCatching {
+            accessibilityGateway.inspectActiveWindow(
+                TreeInspectionRequest(maxNodes = 1_200, maxDepth = 48, maxDurationMs = 800L,
+                    textCapture = NodeTextCapture.EPHEMERAL)
+            )
+        }.getOrNull() ?: return false
+        return isIdentityProfileActionWindow(tree)
+    }
+
+    private fun returnFromSayHiIdentityProfile(pageChanged: Boolean): Boolean {
+        val selected = sayHiSelectedGreeting ?: return false
+        if (!pageChanged) {
+            deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
+            clearSayHiSelectedGreeting()
+            return inspectSayHiPageAndAutonomousBrowse(
+                allowAutonomousScroll = true, minimumIntervalMs = 0L, forceFresh = true
+            )
+        }
+        val accepted = requestSayHiProfileBack()
+        if (!accepted) {
+            onLog("收到招呼身份页面：资料页专用 BACK 未通过新鲜窗口/弹层安全检查；保留现场并暂停后续行点击")
+        }
+        return accepted
+    }
+
+    /**
+     * A ChatActivity BACK is permitted only after re-resolving the exact active Momo window and
+     * completing the bounded overlay scan for both the activity and any currently observed
+     * dialog.h window. The caller must still verify the destination page after dispatch.
+     */
+    private fun requestChatActivityBack(
+        reason: String,
+        expectedWindow: WindowRef? = null,
+        targetActivityClass: String = MomoSayHiPageContract.LIST_ACTIVITY,
+        onSubmitted: (WindowRef) -> Unit = {}
+    ): Boolean {
+        val dialogObservation = latestDialogWindowObservation()
+        val inspection = rootAccess.withTargetWindowRoots { windows ->
+            if (windows.isEmpty()) return@withTargetWindowRoots null
+            val active = windows.firstOrNull { it.active }
+                ?: windows.firstOrNull { it.focused }
+                ?: run {
+                    onLog("ChatActivity BACK 安全检查拒绝：没有可确认的活动/焦点窗口；reason=$reason")
+                    return@withTargetWindowRoots null
+                }
+            if (active.window.packageName != targetPackage || active.window.windowId < 0 ||
+                !accessibilityGateway.isWindowCurrent(active.window)
+            ) {
+                onLog(
+                    "ChatActivity BACK 安全检查拒绝：活动窗口身份不匹配；" +
+                        "package=${active.window.packageName}；activityHint=${active.window.activityClass}；" +
+                        "windowId=${active.window.windowId}；reason=$reason"
+                )
+                return@withTargetWindowRoots null
+            }
+            if (sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(
+                    active.root, targetPackage
+                )
+            ) {
+                onLog(
+                    "ChatActivity BACK 安全检查拒绝：当前活动根节点已出现收到招呼 listview；" +
+                        "页面身份可能尚未同步，禁止从列表页再次返回；reason=$reason"
+                )
+                return@withTargetWindowRoots null
+            }
+
+            val chatFingerprint = chatComponents.pageInspector.inspectRoot(
+                root = AccessibilityNodeInfo.obtain(active.root),
+                targetPackage = targetPackage,
+                activityClass = active.window.activityClass
+            )
+            if (chatFingerprint.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE ||
+                !chatFingerprint.hasStableChatDetailFingerprint
+            ) {
+                onLog(
+                    "ChatActivity BACK 安全检查拒绝：当前活动窗口未通过统一聊天详情页指纹；" +
+                        "${chatFingerprint.summary()}；reason=$reason"
+                )
+                return@withTargetWindowRoots null
+            }
+            onLog(
+                "ChatActivity BACK 页面指纹通过：至少一条完整的同窗口聊天详情识别路径已命中，" +
+                    "且当前活动窗口/页面代次已独立复核；windowId=${active.window.windowId}；" +
+                    "generation=${active.window.generation}；reason=$reason"
+            )
+
+            val dialogRoot = dialogObservation?.let { observed ->
+                windows.firstOrNull { it.window.windowId == observed.windowId }
+            }
+            if (dialogObservation != null && dialogRoot == null) {
+                val dialogPresent = rootAccess.isTargetWindowPresent(dialogObservation.windowId)
+                if (dialogPresent != false) {
+                    onLog(
+                        "ChatActivity BACK 安全检查拒绝：观察到 dialog.h，但无法取得其当前窗口根节点" +
+                            "或证明该窗口已消失；windowId=${dialogObservation.windowId}；reason=$reason"
+                    )
+                    return@withTargetWindowRoots null
+                }
+                onLog(
+                    "ChatActivity BACK 安全取证[DIALOG_WINDOW_GONE]：" +
+                        "observedWindowId=${dialogObservation.windowId}；" +
+                        "activeWindowId=${active.window.windowId}；已确认过期弹层窗口消失"
+                )
+            }
+
+            val rootsToInspect = buildList {
+                add(active)
+                if (dialogRoot != null && dialogRoot.window.windowId != active.window.windowId) {
+                    add(dialogRoot)
+                }
+            }
+            for (candidate in rootsToInspect) {
+                val isObservedDialog = dialogObservation?.windowId == candidate.window.windowId
+                val inspectionActivity = if (isObservedDialog) {
+                    dialogObservation?.className
+                } else {
+                    candidate.window.activityClass
+                }
+                val safety = browseComponents.popupInspector.inspectBlockingOverlay(
+                    candidate.root,
+                    inspectionActivity
+                )
+                onLog(
+                    "ChatActivity BACK 安全取证[WINDOW]：windowId=${candidate.window.windowId}；" +
+                        "active=${candidate.active}；focused=${candidate.focused}；" +
+                        "root=${if (isObservedDialog) dialogObservation?.className else candidate.window.activityClass}；" +
+                        "visited=${safety.visitedNodes}；elapsedMs=${safety.elapsedMs}；" +
+                        "complete=${safety.complete}；stopReason=${safety.stopReason ?: "none"}；" +
+                        "popupCandidates=${safety.popupCandidateCount}；" +
+                        "blocking=${safety.blockingReason?.take(120) ?: "none"}"
+                )
+                if (!safety.complete || !safety.blockingReason.isNullOrBlank()) {
+                    onLog("ChatActivity BACK 安全检查拒绝：窗口扫描不完整或存在阻断弹层；reason=$reason")
+                    return@withTargetWindowRoots null
+                }
+            }
+            ChatActivityBackInspection(active.window)
+        } ?: return false
+
+        if (expectedWindow != null && (
+                inspection.window.packageName != expectedWindow.packageName ||
+                    inspection.window.windowId != expectedWindow.windowId ||
+                    inspection.window.generation != expectedWindow.generation
+                )
+        ) {
+            onLog(
+                "ChatActivity 安全 BACK 拒绝：当前窗口身份与首次 BACK 的来源窗口不一致；" +
+                    "expected=${expectedWindow.windowId}/${expectedWindow.generation}；" +
+                    "actual=${inspection.window.windowId}/${inspection.window.generation}；reason=$reason"
+            )
+            return false
+        }
+        val stillSameDetail = rootAccess.withActiveTargetRoot { root, window ->
+            sameMomoWindowGeneration(window, inspection.window) &&
+                chatComponents.pageInspector.inspectRoot(
+                    root = AccessibilityNodeInfo.obtain(root),
+                    targetPackage = targetPackage,
+                    activityClass = window.activityClass
+                ).let { page ->
+                    page.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+                        page.hasStableChatDetailFingerprint
+                }
+        } ?: false
+        if (!stillSameDetail || !accessibilityGateway.isWindowCurrent(inspection.window)) {
+            onLog("聊天详情结构安全 BACK 拒绝：弹层检查后页面指纹、窗口或页面代次发生变化；reason=$reason")
+            return false
+        }
+        val accepted = accessibilityGateway.performVerifiedNavigationBack(
+            inspection.window,
+            inspection.window.activityClass,
+            targetActivityClass
+        )
+        onLog(
+            "ChatActivity 安全 BACK 派发：windowId=${inspection.window.windowId}；" +
+                "generation=${inspection.window.generation}；platformAccepted=$accepted；" +
+                "reason=$reason；path=${if (accepted) "VERIFIED_NAVIGATION_BACK" else "REJECTED"}"
+        )
+        if (accepted) onSubmitted(inspection.window)
+        return accepted
+    }
+
+    /** Structural identity confirmation; Activity names and stale list-view events are not enough. */
+    private fun isReceivedGreetingsListConfirmed(): Boolean = isReceivedGreetingsListStructureVisible()
+
+    /** Current list identity includes the actual Android window and page generation. */
+    private fun receivedGreetingsListWindowIdentity(): String? =
+        rootAccess.withActiveTargetRoot { root, window ->
+            if (window.packageName != targetPackage || window.windowId < 0 ||
+                !accessibilityGateway.isWindowCurrent(window) ||
+                !sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)
+            ) return@withActiveTargetRoot null
+            if (!accessibilityGateway.isWindowCurrent(window)) return@withActiveTargetRoot null
+            MomoWindowPageFingerprint.windowIdentity(
+                window = window,
+                targetPackage = targetPackage,
+                pageKind = "RECEIVED_GREETINGS_LIST"
+            )
+        }
+
+    private fun isReceivedGreetingsListStructureVisible(): Boolean =
+        rootAccess.withActiveTargetRoot { root, window ->
+            window.packageName == targetPackage && window.windowId >= 0 &&
+                accessibilityGateway.isWindowCurrent(window) &&
+                sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage) &&
+                accessibilityGateway.isWindowCurrent(window)
+        } == true
+
+    override fun receivedGreetingsRecoveryFingerprint(): String? =
+        receivedGreetingsListWindowIdentity()
+
+    override fun reloadReceivedGreetingsCheckpointAfterServiceReconnect(): Boolean {
+        val restored = sayHiTraversalState.restore() ?: return false
+        val pageVerified = isReceivedGreetingsListStructureVisible()
+        onLog(
+            "收到招呼服务重连：已重新读取断点；成功记录=${restored.processedRows}；" +
+                "待恢复用户=${restored.deferredRows}；当前列表指纹=${if (pageVerified) "已确认" else "待重新确认"}"
+        )
+        return pageVerified
+    }
+
+    override fun persistReceivedGreetingsCheckpoint() {
+        persistSayHiTraversalCheckpoint()
+    }
+
+    override fun hasRestorableReceivedGreetingsCheckpoint(): Boolean =
+        sayHiTraversalState.hasRestorableCheckpoint
+
+    private fun resetSayHiDetailBackReturnTracking() {
+        sayHiDetailBackRecoveryWindowStartedAtUptimeMs = 0L
+        sayHiDetailBackRecoveryAttempted = false
+        sayHiDetailBackSourceWindow = null
+        sayHiDetailBackReturnConfirmation.reset()
+    }
+
+    private data class SayHiProfileBackInspection(
+        val window: WindowRef,
+        val dialogHPresent: Boolean,
+        val dialogHWindowId: Int,
+        val profileIdVerified: Boolean
+    )
+
+    /**
+     * Confirms the shared Momo chat-detail fingerprint from one fresh active-window tree.
+     * Received-greetings and private-message detail pages use the same three UI anchors:
+     * chat_user_name, message_ed_msgeditor, and message_btn_openemotes. Activity name,
+     * message cards, avatars, and recycler contents are not page prerequisites.
+     */
+    private fun inspectCurrentChatDetailFingerprint(expectedTitle: String? = null): Pair<WindowRef, MomoChatPageInspection>? {
+        val observed = rootAccess.withActiveTargetRoot { root, window ->
+            if (window.packageName != targetPackage || window.windowId < 0 ||
+                !accessibilityGateway.isWindowCurrent(window)
+            ) {
+                return@withActiveTargetRoot null
+            }
+            val inspection = chatComponents.pageInspector.inspectRoot(
+                root = AccessibilityNodeInfo.obtain(root),
+                targetPackage = targetPackage,
+                activityClass = window.activityClass
+            )
+            window to inspection
+        }
+        if (observed == null) {
+            if (expectedTitle != null) {
+                onLog("AI 联系人身份返回聊天页检查：rootWindow=缺失；chat_user_name=缺失；chatTitleText=为空；message_ed_msgeditor=缺失；message_btn_openemotes=缺失；titleMatch=false")
+            }
+            return null
+        }
+
+        val (window, inspection) = observed
+        if (expectedTitle != null) {
+            val title = extractChatPeerName(inspection.chatTitleText)
+            val expected = normalizeIdentityDisplayName(expectedTitle)
+            onLog(
+                "AI 联系人身份返回聊天页检查：" +
+                    "rootWindow=${if (accessibilityGateway.isWindowCurrent(window)) "当前" else "非当前"}；" +
+                    "chat_user_name=${if (inspection.hasChatTitleAnchor) "存在" else "缺失"}；" +
+                    "chatTitleText=${if (title.isNotBlank()) "非空" else "为空"}；" +
+                    "message_ed_msgeditor=${if (inspection.hasMessageComposerAnchor) "存在" else "缺失"}；" +
+                    "message_btn_openemotes=${if (inspection.hasMessageEmotesAnchor) "存在" else "缺失"}；" +
+                    "titleMatch=${title.isNotBlank() && expected.isNotBlank() && title == expected}"
+            )
+        }
+        if (window.windowId < 0 ||
+            !accessibilityGateway.isWindowCurrent(window) ||
+            inspection.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE ||
+            !inspection.hasStableChatDetailFingerprint ||
+            inspection.chatTitleText.isNullOrBlank()
+        ) {
+            return null
+        }
+        return observed
+    }
+
+    private data class ChatActivityBackInspection(
+        val window: WindowRef
+    )
+
+    /**
+     * Dedicated back admission for the verified received-greetings profile flow. It performs a
+     * bounded popup-safety inspection of the current profile window and any currently-present
+     * dialog.h window, then asks the gateway to revalidate the exact active WindowRef immediately
+     * before BACK. A stale dialog event is diagnostic only and never blocks a verified profile.
+     */
+    private fun requestSayHiProfileBack(): Boolean {
+        if (sayHiProfileBackAttempts >= MAX_SAYHI_PROFILE_BACK_ATTEMPTS) {
+            onLog("资料页专用 BACK 暂缓：本用户已达到有界安全返回尝试次数；保留页面和任务断点，等待新的页面/窗口事件")
+            return false
+        }
+        val inspection = submitVerifiedProfileBackNavigation() ?: return false
+        sayHiProfileBackAttempts++
+        sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_BACK_PENDING
+        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+        sayHiProfileBackDialogPending = inspection.dialogHPresent
+        sayHiProfileBackDialogWindowId = inspection.dialogHWindowId
+        sayHiProfileBackWindowId = inspection.window.windowId
+        onLog(
+            if (inspection.dialogHPresent) {
+                "收到招呼身份页面：当前 dialog.h 窗口已完成安全检查并提交 BACK；等待确认其从窗口集合消失，再对资料页执行独立安全返回"
+            } else {
+                "收到招呼身份页面：资料页专用 BACK 已通过弹层安全检查并提交；等待收到招呼列表验证"
+            }
+        )
+        return true
+    }
+
+    /**
+     * Shared verified profile return used by Received Greetings and inbox identity capture.
+     * Keeps the existing active-window, dialog.h, popup-blocker and WindowRef checks in one path.
+     */
+    private fun submitVerifiedProfileBackNavigation(
+        targetActivityClass: String = MomoSayHiPageContract.LIST_ACTIVITY
+    ): SayHiProfileBackInspection? {
+        val dialogObservation = latestDialogWindowObservation()
+        val inspection = rootAccess.withTargetWindowRoots { windows ->
+            if (windows.isEmpty()) return@withTargetWindowRoots null
+            val active = windows.firstOrNull { it.active }
+                ?: windows.firstOrNull { it.focused }
+                ?: return@withTargetWindowRoots null
+            if (active.window.packageName != targetPackage || active.window.windowId < 0)
+                return@withTargetWindowRoots null
+            val profileTree = accessibilityGateway.inspectActiveWindow(
+                TreeInspectionRequest(maxNodes = 1_800, maxDepth = 48, maxDurationMs = 1_000L,
+                    textCapture = NodeTextCapture.EPHEMERAL)
+            ) ?: return@withTargetWindowRoots null
+            if (profileTree.window != active.window || !isIdentityProfileActionWindow(profileTree)) {
+                onLog("资料页 BACK 拒绝[PROFILE_SOURCE_UNVERIFIED]：当前资料页或窗口证据不足")
+                return@withTargetWindowRoots null
+            }
+            // Use the current tree, not a cached ID or an inferred Activity.
+            val profileIdVerified = MomoSayHiPlatformIdentityParser.parse(profileTree.nodes)
+                .status == MomoSayHiPlatformIdentityStatus.CONFIRMED
+
+            val dialogRoot = dialogObservation?.let { observation ->
+                windows.firstOrNull { it.window.windowId == observation.windowId }
+            }
+            if (dialogObservation != null && dialogRoot == null) {
+                val dialogWindowPresent = rootAccess.isTargetWindowPresent(dialogObservation.windowId)
+                if (dialogWindowPresent != false) {
+                    onLog(
+                        "资料页 BACK 安全取证[DIALOG_H_ROOT_UNAVAILABLE]：" +
+                            "observedClass=${dialogObservation.className}；" +
+                            "observedWindowId=${dialogObservation.windowId}；" +
+                            "windowPresent=$dialogWindowPresent；" +
+                            "说明=无法取得当前 dialog.h 根节点或证明窗口已消失；拒绝 BACK"
+                    )
+                    return@withTargetWindowRoots null
+                }
+                onLog(
+                    "资料页 BACK 安全取证[DIALOG_WINDOW_GONE]：" +
+                        "observedClass=${dialogObservation.className}；" +
+                        "observedWindowId=${dialogObservation.windowId}；" +
+                        "observedAtUptimeMs=${dialogObservation.observedAtUptimeMs}；" +
+                        "activeWindowId=${active.window.windowId}；" +
+                        "说明=窗口集合已确认该 dialog.h 窗口消失；按当前资料页重新检查"
+                )
+            }
+
+            val dialogPresent = dialogRoot != null
+            val rootsToInspect = buildList {
+                add(active)
+                if (dialogRoot != null && dialogRoot.window.windowId != active.window.windowId) add(dialogRoot)
+            }
+            for (candidate in rootsToInspect) {
+                val isDialogH = dialogObservation?.windowId == candidate.window.windowId
+                val safety = browseComponents.popupInspector.inspectBlockingOverlay(
+                    candidate.root,
+                    if (isDialogH) dialogObservation?.className else candidate.window.activityClass
+                )
+                onLog(
+                    "资料页 BACK 安全取证[WINDOW]：windowId=${candidate.window.windowId}；" +
+                        "active=${candidate.active}；focused=${candidate.focused}；" +
+                        "eventClass=${if (isDialogH) dialogObservation?.className else candidate.window.activityClass}；" +
+                        "visited=${safety.visitedNodes}；elapsedMs=${safety.elapsedMs}；" +
+                        "complete=${safety.complete}；stopReason=${safety.stopReason ?: "none"}；" +
+                        "popupCandidates=${safety.popupCandidateCount}；" +
+                        "blocking=${safety.blockingReason?.take(120) ?: "none"}"
+                )
+                if (!safety.complete || !safety.blockingReason.isNullOrBlank()) {
+                    onLog("资料页 BACK 安全检查拒绝：活动窗口或当前存在的 dialog.h 窗口未能通过完整无阻断检查")
+                    return@withTargetWindowRoots null
+                }
+            }
+            SayHiProfileBackInspection(
+                window = active.window,
+                dialogHPresent = dialogPresent,
+                dialogHWindowId = dialogRoot?.window?.windowId ?: -1,
+                profileIdVerified = profileIdVerified && !dialogPresent
+            )
+        } ?: return null
+
+        if (!accessibilityGateway.isWindowCurrent(inspection.window)) {
+            onLog("资料页专用 BACK 拒绝：安全检查后活动窗口或页面代次发生变化")
+            return null
+        }
+        val accepted = accessibilityGateway.performVerifiedNavigationBack(
+            inspection.window,
+            inspection.window.activityClass,
+            targetActivityClass.takeUnless { inspection.dialogHPresent },
+            sourceIdentityVerified = inspection.profileIdVerified
+        )
+        onLog("资料页 BACK 提交结果：accepted=$accepted；sourceEvidence=" +
+            if (inspection.profileIdVerified) "PROFILE_ID" else "ACTIVITY")
+        if (!accepted) return null
+        return inspection
+    }
+
+    private fun selectedContactId(): String? =
+        sayHiSelectedContactIdentity?.contactId?.takeIf(String::isNotBlank)
+
+    private fun clearSayHiSelectedGreeting() {
+        sayHiSelectedGreeting = null
+        sayHiSelectedContactIdentity = null
+        sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
+        sayHiProfileReadAttempts = 0
+        sayHiProfileScrollAttempted = false
+        sayHiProfileDeferredRetryGate.reset()
+        sayHiProfileScrollFailed = false
+        sayHiProfileScrollInFlight = false
+        sayHiProfileScrollWindowId = -1
+        sayHiProfileScrollRequestId = null
+        sayHiProfileScrollSettledAtMs = 0L
+        sayHiProfileBackDialogPending = false
+        sayHiProfileBackDialogWindowId = -1
+        sayHiProfileBackWindowId = -1
+        sayHiProfileBackAttempts = 0
+        sayHiProfileRowRecoveryAttempts = 0
+        clearSayHiRowTapEvidence()
+        sayHiReadOnlyStage = SayHiReadOnlyStage.IDLE
+        sayHiReadOnlyStageStartedAtMs = 0L
+        resetSayHiDetailBackReturnTracking()
+    }
+
+    private fun returnFromUnverifiedSayHiDetailNavigation(
+        currentActivity: String,
+        reason: String = "CHAT_ACTIVITY_NOT_CONFIRMED"
+    ): Boolean {
+        if (currentActivity.isBlank() || isReceivedGreetingsListStructureVisible() ||
+            inspectCurrentChatDetailFingerprint() != null
+        ) return false
+        val selected = sayHiSelectedGreeting
+        if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
+            selected?.let { if (!sayHiTraversalState.isDeferredRow(it.rowKey)) deferSayHiRow(it.rowKey, "DETAIL_NAVIGATION_UNVERIFIED") }
+            sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+            val accepted = requestSayHiProfileBack()
+            onLog(
+                if (accepted) {
+                    "收到招呼误入资料页识别[PROFILE_OR_AVATAR_PAGE]：第二阶段行区域点击命中头像/资料入口；" +
+                        "已复用资料页弹层安全检查并派发 VERIFIED_NAVIGATION_BACK；等待收到招呼列表确认；不读取资料页、不执行 OCR"
+                } else {
+                    "收到招呼误入资料页安全返回暂未通过：保留资料页和用户断点；等待新的窗口/弹层快照，不继续点击"
+                }
+            )
+            return true
+        }
+        // An unknown intermediate Activity is not proof that BACK is safe. Keep the captured row
+        // and wait for a structural page fingerprint instead of blindly navigating away.
+        onLog(
+            "收到招呼详情导航处于未知页面：reason=$reason；Activity=${currentActivity.ifBlank { "未知" }}；" +
+                "未确认聊天详情指纹/资料页结构，因此不发送全局 BACK、不执行 OCR，保留事务等待新鲜页面复核"
+        )
+        return true
+    }
+
+    override fun receivedGreetingsCurrentDisplayName(): String? =
+        sayHiSelectedGreeting?.displayName?.takeIf(String::isNotBlank)
+
+    override fun receivedGreetingsCurrentContactIdentity(): ContactRowIdentity? =
+        sayHiSelectedContactIdentity?.takeIf { it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED }
+
+    override fun receivedGreetingsCurrentRowKeyHash(): String? = sayHiSelectedGreeting?.rowKey
+
+    override fun receivedGreetingsCurrentIdentityStatus(): String? = sayHiSelectedIdentityStatus.name
+
+    override fun persistReceivedGreetingConfirmedSend(confirmationId: String): Boolean {
+        if (confirmationId.isBlank() ||
+            sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
+            sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.VERIFIED
+        ) return false
+        val selected = sayHiSelectedGreeting ?: return false
+        val verifiedId = selectedContactId()?.takeIf {
+            sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.CONFIRMED &&
+                sayHiSelectedContactIdentity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+        } ?: return false
+        val saved = runCatching {
+            sayHiSendReturnJournal.recordConfirmedSend(
+                selected.rowKey,
+                MomoSayHiIdentityFingerprintPolicy.contactIdHash(verifiedId),
+                MomoSayHiIdentityFingerprintPolicy.contactIdHash(confirmationId)
+            )
+        }.getOrDefault(false)
+        if (saved) recordSayHiRunSendReceipt(MomoSayHiIdentityFingerprintPolicy.contactIdHash(confirmationId))
+        onLog(
+            if (saved) "GREETING_SEND_FACT_PERSISTED：发送证明已与原始招呼行及平台身份哈希绑定"
+            else "GREETING_SEND_FACT_REJECTED：发送确认未可靠落盘；禁止推进返回"
+        )
+        return saved
+    }
+
+    override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean =
+        completeReceivedGreetingDetailInspectionInternal(success, "DETAIL_SAMPLE_ARCHIVE_FAILED")
+
+    override fun completeReceivedGreetingNoSendDetailInspection(): Boolean {
+        if (sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
+            sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.VERIFIED ||
+            sayHiSelectedGreeting == null
+        ) return false
+        val confirmedDetail = inspectCurrentChatDetailFingerprint()
+        if (confirmedDetail == null || sayHiGestureInFlight) return false
+        var dispatchedBackWindow: WindowRef? = null
+        val accepted = requestChatActivityBack(
+            reason = "收到招呼合法模型无发送终态后返回列表",
+            expectedWindow = confirmedDetail.first,
+            onSubmitted = { window -> dispatchedBackWindow = window }
+        )
+        if (!accepted) return false
+        sayHiPendingNoSendReturnRow = sayHiSelectedGreeting?.rowKey
+        sayHiReadOnlyStage = SayHiReadOnlyStage.DETAIL_BACK_PENDING
+        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
         resetSayHiDetailBackReturnTracking()
         sayHiDetailBackSourceWindow = dispatchedBackWindow
         onLog("收到招呼合法无发送终态：安全BACK已提交；等待列表双快照确认；不写发送收据、不计配额")
