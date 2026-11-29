@@ -762,7 +762,7 @@ class VisibleDraftFlowTest {
         assertEquals("CANCELLED_RUNTIME_INACTIVE", lifecycleField(logs.last(), "retryState"))
         assertEquals("CANCELLED", lifecycleField(logs.last(), "finalState"))
         assertEquals(1, f.calls)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
     }
 
     @Test fun modelLifecycleNonRetryableEmptyAndNetworkFailureDoNotScheduleRetries() {
@@ -794,7 +794,7 @@ class VisibleDraftFlowTest {
         assertTrue(f.logs.any { it.contains("action=WAIT") && it.contains("reasonHash=") })
         assertFalse(f.logs.any { it.contains("reason=MODEL_CALL_FAILED") })
         assertFalse(f.logs.any { it.contains("AI 模型空输出有限恢复") })
-        assertFalse(f.logs.any { it.startsWith("AI 程序执行状态：") })
+        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
     }
 
     @Test fun emptyModelOutputRetriesExactlyOnceAfterValidatedDelayAndThenWritesDraft() {
@@ -1034,10 +1034,10 @@ class VisibleDraftFlowTest {
         f.modelOutput = """{"action":"WAIT","reason":"FINANCIAL_TRANSACTION_REVIEW","draft":null}"""
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
-        assertTrue(f.coordinator.isPrivateNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
+        assertFalse(f.coordinator.isPrivateNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
         assertFalse(f.coordinator.isPrivateNoReplyCompleted("different-visit", f.batch.windowSessionKey!!))
         f.coordinator.resetForRuntimeReset()
         assertFalse(f.coordinator.isPrivateNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
@@ -1520,7 +1520,7 @@ class VisibleDraftFlowTest {
         f.drain()
         assertEquals(1, f.calls)
         assertFalse(f.coordinator.isPending)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
     }
 
     @Test fun emptyOutputRetryDoesNotCallModelAfterComposerChangedOrReset() {
@@ -2045,6 +2045,8 @@ class VisibleDraftFlowTest {
         val f = Fixture()
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
+        assertEquals("？？？", f.text)
         assertFalse(f.coordinator.isPending)
         assertFalse(f.coordinator.isConversationReturnBlocked)
         f.coordinator.resetForRuntimeReset()
@@ -2517,6 +2519,40 @@ class VisibleDraftFlowTest {
         assertEquals(listOf("今晚有空吗"), f.requests.single().conversation.map { it.content })
         assertEquals(raw, batch.messages.single().content)
         assertEquals(original.id, batch.messages.single().id)
+    }
+
+    @Test fun conservativeFallbackOnlyCreatesSendPendingAfterPlatformAcceptsSend() {
+        var acceptedSends = 0
+        val f = Fixture(object : ChatDraftSendPort {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                acceptedSends++
+                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+            }
+        }, SegmentLedger(), TaskLedger())
+        f.modelOutput = """{"action":"WAIT","reason":"SAFE_SKIP","draft":null}"""
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
+        assertEquals("？？？", f.text)
+        assertEquals(1, acceptedSends)
+        assertTrue(f.coordinator.isSendConfirmationPending)
+        assertTrue(f.coordinator.isConversationReturnBlocked)
+    }
+
+    @Test fun conservativeFallbackSendRejectionDoesNotCreateConfirmedReplyFact() {
+        var attemptedSends = 0
+        val f = Fixture(object : ChatDraftSendPort {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                attemptedSends++
+                return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "TEST_REJECTED")
+            }
+        }, SegmentLedger(), TaskLedger())
+        f.modelOutput = """{"action":"DO_NOT_REPLY","reason":"SAFE_SKIP","draft":null}"""
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        f.drain()
+        assertEquals("？？？", f.text)
+        assertEquals(1, attemptedSends)
+        assertFalse(f.coordinator.isSendConfirmationPending)
+        assertFalse(f.logs.any { it.contains("MESSAGE_SEND_CONFIRMED") })
     }
 
 
