@@ -64,6 +64,16 @@ data class AiReplyPreSendModelFailure(
     val readyToDefer: Boolean
 )
 
+/** Immutable handoff of a valid no-send model decision; not a send receipt or UI permit. */
+data class AiReplyModelNoSendTerminal(
+    val taskId: String,
+    val requestId: String,
+    val visitToken: String,
+    val windowSessionKey: String,
+    val taskLease: TaskLease?,
+    val reasonCode: String
+)
+
 data class ReplySendTransactionOutcome(
     val status: SendConfirmationResult,
     val finalSendConfirmationId: String? = null
@@ -99,6 +109,8 @@ class AiReplyDraftCoordinator(
     private val captureTaskLease: () -> TaskLease? = { null },
     /** Delivered after a durable, no-send technical failure to the task-specific runtime. */
     private val onPreSendModelFailure: (AiReplyPreSendModelFailure) -> Unit = {},
+    /** For a valid no-send model outcome; never authorizes navigation or a send. */
+    private val onModelNoSendTerminal: (AiReplyModelNoSendTerminal) -> Unit = {},
     /** Same immutable registry used by the composition root; never grants UI ownership. */
     private val policyRegistry: PolicyRegistry = AiReplyPolicyRegistry,
     /** Requests the existing read-only page observer after a correlated platform completion. */
@@ -128,9 +140,13 @@ class AiReplyDraftCoordinator(
     private var activeExistingOutgoingKeys: Set<String> = emptySet()
     private var activeTaskId: String? = null
     private var completedPrivateNoReplyVisit: Pair<String, String>? = null
+    private var completedGreetingNoReplyVisit: Pair<String, String>? = null
 
     fun isPrivateNoReplyCompleted(visitToken: String, windowSessionKey: String): Boolean =
         synchronized(lock) { completedPrivateNoReplyVisit == (visitToken to windowSessionKey) }
+
+    fun isGreetingNoReplyCompleted(visitToken: String, windowSessionKey: String): Boolean =
+        synchronized(lock) { completedGreetingNoReplyVisit == (visitToken to windowSessionKey) }
     private var pendingSendConfirmation: PendingSendConfirmation? = null
     /** A confirmed segment must obtain a fresh chat/composer observation before the next one starts. */
     private var pendingNextMessageSegment: PendingNextMessageSegment? = null
@@ -367,6 +383,7 @@ class AiReplyDraftCoordinator(
             activeExistingOutgoingKeys = emptySet()
             activeTaskId = null
             completedPrivateNoReplyVisit = null
+            completedGreetingNoReplyVisit = null
             pendingSendConfirmation = null
             pendingNextMessageSegment = null
             readOnlyRecoveredMatch = null
@@ -2045,6 +2062,7 @@ class AiReplyDraftCoordinator(
 
     private fun finish(reasonCode: String, requestGeneration: Long) {
         var terminalLog: RunDiagnosticInput? = null
+        var noSendTerminal: AiReplyModelNoSendTerminal? = null
         val technicalPreSendFailure = reasonCode in setOf(
             "DRAFT_GENERATION_FAILED", "BACKGROUND_EXECUTOR_REJECTED",
             "MODEL_DECISION_MODEL_CALL_FAILED", "MODEL_DECISION_EMPTY_MODEL_OUTPUT",
@@ -2074,10 +2092,22 @@ class AiReplyDraftCoordinator(
             activeRequestId = null
             activeDraftTarget = null
             activeDraftVisitToken = null
-            if (preSend && activeTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES &&
-                reasonCode in setOf("MODEL_BUSINESS_WAIT", "MODEL_BUSINESS_DO_NOT_REPLY") &&
-                visitToken != null && originalTarget != null
-            ) completedPrivateNoReplyVisit = visitToken to originalTarget.windowSessionKey
+            if (preSend && reasonCode in setOf("MODEL_BUSINESS_WAIT", "MODEL_BUSINESS_DO_NOT_REPLY") &&
+                visitToken != null && originalTarget != null && id != null
+            ) {
+                val visitKey = visitToken to originalTarget.windowSessionKey
+                when (activeTaskId) {
+                    AiDecisionTaskIds.PRIVATE_MESSAGES -> completedPrivateNoReplyVisit = visitKey
+                    AiDecisionTaskIds.RECEIVED_GREETINGS -> completedGreetingNoReplyVisit = visitKey
+                }
+                if (activeTaskId in setOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+                    noSendTerminal = AiReplyModelNoSendTerminal(
+                        taskId = activeTaskId!!, requestId = id, visitToken = visitToken,
+                        windowSessionKey = originalTarget.windowSessionKey,
+                        taskLease = originalTarget.taskLease, reasonCode = reasonCode
+                    )
+                }
+            }
             var attempts = 0
             if (key != null && (technicalPreSendFailure ||
                     reasonCode == "DRAFT_INPUT_CONFIRMED_EMPTY_RETRYABLE")) {
@@ -2104,6 +2134,12 @@ class AiReplyDraftCoordinator(
         }
         terminalLog?.let { runCatching { onDiagnosticLog(it) } }
         onLog("AI 回复草稿处理结束：$reasonCode")
+        noSendTerminal?.let { terminal ->
+            onLog("MODEL_NO_SEND_TERMINAL_DELIVERED taskId=${terminal.taskId};reason=${terminal.reasonCode};sendConfirmed=false")
+            runCatching { onModelNoSendTerminal(terminal) }.onFailure {
+                onLog("MODEL_NO_SEND_TERMINAL_DELIVERY_FAILED：保留原会话结果；等待下一次页面观察")
+            }
+        }
         if (event != null) {
             onLog("AI 模型失败交接[PRE_SEND_NO_GESTURE]：reason=${event.reasonCode}；" +
                 "attempt=${event.attempts}/$MODEL_FAILURE_MAX_ATTEMPTS；defer=${event.readyToDefer}")

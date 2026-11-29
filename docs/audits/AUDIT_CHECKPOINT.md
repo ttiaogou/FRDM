@@ -429,3 +429,11 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 范围 FULL-03/05/07。OCR timeout 连接隔离仅在唯一 winning callback 执行；用户停止收尾进程级未决恢复 lane 并记录 INTERRUPTED；旧调度回调的共享句柄清理受 visit/代次/调度令牌约束。
 - 修改既有业务/Android 文件、已有 Kotlin 回归文件及两份治理记录。无新文件、无删除、无架构 owner、无指纹/手势/时间参数/安全断言更改。观测沿用原统一诊断。
 - 本地 Android Gradle 与真机 NOT_RUN；完整 CI/APK 以及二次 Git diff 以实际运行结果为准，未验证不得关闭 FULL-03/05/07。第三批 FULL-08/09 独立保留。
+
+
+## FULL-10 第一缺口：合法模型无发送终态完整交接
+
+- 仓库/授权分支 `ttiaogou/FRDM` / `PP`；reviewedHead `ab9bbecd15b6c25c77a41c4646534e7bfffe8aa3`，reviewedTree `c0c0f3a3521f29a6b5b0061cf095e4dfb2468cb9`。
+- 阅读 AGENTS.md、§0、02/03/04/09/10、职责表、业务保护规范与已验收真机契约。根因：合法 WAIT/DO_NOT_REPLY 仅为私聊保存终态，未把招呼合法无发送事实交给现有业务 Runtime。
+- 本次只改草稿协调器的统一终态产生、现有 Runtime 的同一任务/visit/窗口/租约异步接收与只读观察唤醒、composition 接线、既有 Kotlin 回归测试与两份台账；不改变招呼的最终安全返回消费者（FULL-12 留后续）。
+- 无新增/删除文件；无新状态 owner；观测复用原日志入口，不采集消息正文。CI/测试与设备结论必须依实际执行更新，真机 NOT_RUN；未通过前不标 CLOSED。

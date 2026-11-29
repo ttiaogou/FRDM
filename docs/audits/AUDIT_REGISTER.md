@@ -242,3 +242,12 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | FULL-07 | 回调隔离/高 | `AiReplyObservationRuntime` 的部分重试任务曾在检查旧代次/旧 visit 之前清空共享句柄。现有单一 sessionTransition 句柄通过调度令牌与现有 run/action 代次隔离；消息读取、草稿、模型恢复、准备重试先校验代次再清句柄，取消时推进代次，原定时参数与原租约/指纹/发送保护不变。 | VERIFY_PENDING | 需核实 CI 现有全量 Kotlin 回归与真机跨任务切换；不宣称已穷尽全部异步回调。 |
 
 保留 FULL-08（发送成功证据边界）与 FULL-09（生产完整链路组合回归）为后续独立任务。本轮不改手势算法、UI 写授权、安全断言、页面指纹、重试间隔、配额或持久数据契约；不删除测试及文件。观测系统复用现有诊断事件与日志入口，不新增 owner、导出接口或采集预算。尚无证据证明可删除旧代码。
+
+
+## FULL-10：合法模型终态完整交接（2026-11-29）
+
+| ID | 当前实现/源码根因 | 本次修复 | 状态/验证 |
+| --- | --- | --- | --- |
+| FULL-10 | PP 审计基线 `ab9bbecd15b6c25c77a41c4646534e7bfffe8aa3`；`AiReplyDraftCoordinator.finish()` 对 `MODEL_BUSINESS_WAIT/DO_NOT_REPLY` 清除草稿等待，但仅对 PRIVATE 记录 visit/window 成功终态；招呼缺少同等合法无发送事实与异步通知。 | 保持唯一状态 owner；对私聊及招呼记录原 visit/window 的合法无发送终态，并通过包含 task/request/visit/window/lease/reason 的不可变事件通知现有 Runtime。Runtime 仅对当前任务和会话校验后请求原有只读页面观察；不执行 BACK、发送或配额动作。结构化日志不包含原始消息/用户 ID/会话键。复用原 VisibleDraftFlowTest 验证两业务 WAIT/DO_NOT_REPLY 与技术失败隔离。 | VERIFY_PENDING：CI/业务实际续接及真机待核；原 FULL-12（招呼从终态安全返回的消费者处理）独立保留，不因本次事件补齐宣称已修复停滞。 |
+
+无新增状态机/协调器/观察系统；未改手势、提示词、OCR、页面指纹、发送安全断言、恢复参数、任务配额、原文档规范及现有测试门禁。无已证实可删旧代码。

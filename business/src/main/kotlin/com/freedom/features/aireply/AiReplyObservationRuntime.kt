@@ -696,6 +696,43 @@ class AiReplyObservationRuntime(
      * arrive from the model executor after a page switch; always pass through the runtime
      * scheduler and the original greeting visit/lease before considering any UI action.
      */
+    /** A model-only terminal requests fresh observation, not a BACK or synthetic send proof. */
+    fun onModelNoSendTerminal(terminal: com.freedom.features.aireply.ai.AiReplyModelNoSendTerminal) {
+        runCatching {
+            scheduler.schedule(0L) {
+                if (!sessionRunStarted || !isAiReplyActive() || recoveryContext.pending) return@schedule
+                val currentTask = if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID
+                if (terminal.taskId != currentTask || !ownsTask(currentTask)) {
+                    onLog("MODEL_NO_SEND_TERMINAL_STALE_IGNORED reason=TASK_CHANGED")
+                    return@schedule
+                }
+                if (receivedGreetingsTaskActive) {
+                    val binding = receivedGreetingsTaskFlow.greetingChatBinding
+                    if (binding == null || binding.visitToken != terminal.visitToken ||
+                        binding.windowSessionKey != terminal.windowSessionKey ||
+                        binding.taskLease != terminal.taskLease || binding.runGeneration != currentRunGeneration()
+                    ) {
+                        onLog("MODEL_NO_SEND_TERMINAL_STALE_IGNORED reason=GREETING_BINDING_CHANGED")
+                        return@schedule
+                    }
+                } else if (messageReadCoordinator.draftVisitToken != terminal.visitToken ||
+                    currentSessionWindowKey != terminal.windowSessionKey ||
+                    sessionManagerState != SessionManagerState.READING_SESSION ||
+                    !canPerformPrivateMessagesUiAction()
+                ) {
+                    onLog("MODEL_NO_SEND_TERMINAL_STALE_IGNORED reason=PRIVATE_BINDING_CHANGED")
+                    return@schedule
+                }
+                if (isConversationDraftPending() || isSendConfirmationPending() || isSendControlRecoveryPending()) {
+                    onLog("MODEL_NO_SEND_TERMINAL_HELD reason=SEND_OR_DRAFT_PENDING")
+                    return@schedule
+                }
+                onLog("MODEL_NO_SEND_TERMINAL_OBSERVATION_REQUESTED taskId=${terminal.taskId};reason=${terminal.reasonCode};sendConfirmed=false")
+                scheduleFullInspectionAfter(0L)
+            }
+        }.onFailure { onLog("MODEL_NO_SEND_TERMINAL_OBSERVATION_DEFERRED：等待现有页面观察") }
+    }
+
     fun onPreSendModelFailure(failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) {
         runCatching {
             scheduler.schedule(0L) {

@@ -652,6 +652,9 @@ internal class AccessibilityServiceDependencies internal constructor(
                 // It cannot grant a new task lease or authorize a stale greeting BACK.
                 aiReplyObservationRuntime.onPreSendModelFailure(failure)
             },
+            onModelNoSendTerminal = { terminal ->
+                aiReplyObservationRuntime.onModelNoSendTerminal(terminal)
+            },
             onSendConfirmationObservationRequested = {
                 aiReplyObservationRuntime.onSendConfirmationObservationRequested()
             },

@@ -29,6 +29,7 @@ class VisibleDraftFlowTest {
         val inputWriteTargets = mutableListOf<ChatDraftInputTarget>()
         val logs = mutableListOf<String>()
         val preSendFailures = mutableListOf<AiReplyPreSendModelFailure>()
+        val noSendTerminals = mutableListOf<AiReplyModelNoSendTerminal>()
         var completionObservationRequests = 0
         var capturedPrivateOutgoingKeys: Set<String>? = null
         var configuredModelName = "test"
@@ -106,6 +107,7 @@ class VisibleDraftFlowTest {
             replySegmentTaskRepository = segmentRepository,
             replyTaskRepository = taskRepository,
             onPreSendModelFailure = { preSendFailures.add(it) },
+            onModelNoSendTerminal = { noSendTerminals.add(it) },
             policyRegistry = policyRegistry,
             onSendConfirmationObservationRequested = { completionObservationRequests++ },
             capturePrivatePreSendOutgoingKeys = { capturedPrivateOutgoingKeys })
@@ -383,6 +385,47 @@ class VisibleDraftFlowTest {
         assertTrue(f.logs.any { it.contains("eventType=MODEL_REQUEST_FINISHED") &&
             it.contains("finalState=SUCCEEDED") })
         assertEquals(listOf("先发"), sent)
+    }
+
+    @Test fun validNoSendModelTerminalIsDeliveredToBothBusinessesWithOriginalBinding() {
+        for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+            for (action in listOf("WAIT", "DO_NOT_REPLY")) {
+                val f = Fixture()
+                val visit = "original-visit"
+                f.modelOutput = """{"action":"$action","reason":"BUSINESS_DECISION","draft":null}"""
+                assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = visit, taskId = taskId))
+                f.drain()
+                val terminal = f.noSendTerminals.single()
+                assertEquals(taskId, terminal.taskId)
+                assertEquals(visit, terminal.visitToken)
+                assertEquals(f.batch.windowSessionKey, terminal.windowSessionKey)
+                assertEquals("MODEL_BUSINESS_$action", terminal.reasonCode)
+                assertTrue(terminal.requestId.isNotBlank())
+                assertFalse(f.coordinator.isConversationReturnBlocked)
+                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertEquals(taskId == AiDecisionTaskIds.PRIVATE_MESSAGES,
+                    f.coordinator.isPrivateNoReplyCompleted(visit, terminal.windowSessionKey))
+                assertEquals(taskId == AiDecisionTaskIds.RECEIVED_GREETINGS,
+                    f.coordinator.isGreetingNoReplyCompleted(visit, terminal.windowSessionKey))
+                assertFalse(f.coordinator.isGreetingNoReplyCompleted("old-visit", terminal.windowSessionKey))
+                assertEquals("", f.text)
+                assertTrue(f.preSendFailures.isEmpty())
+                assertFalse(f.logs.any { it.startsWith("AI 消息发送链路：") })
+                f.coordinator.resetForRuntimeReset()
+                assertFalse(f.coordinator.isGreetingNoReplyCompleted(visit, terminal.windowSessionKey))
+            }
+        }
+    }
+
+    @Test fun technicalModelFailureDoesNotProduceBusinessNoSendTerminal() {
+        for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+            val f = Fixture()
+            f.fail = true
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, taskId = taskId))
+            f.drain()
+            assertTrue(f.noSendTerminals.isEmpty())
+            assertFalse(f.coordinator.isGreetingNoReplyCompleted(f.batch.windowSessionKey!!, f.batch.windowSessionKey!!))
+        }
     }
 
     @Test fun modelWaitHasNoSendTraceEvents() {
