@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | f7bed00179aef8091e6794c9d40ca65507cd6fc1 |
-| reviewedTree | 0070db9ebe28d0b0fe682d8697a859f474c8461d |
-| 已验收工程基线 | PP f7bed00179aef8091e6794c9d40ca65507cd6fc1；[完整 CI 46255846854](https://github.com/ttiaogou/FRDM/actions/runs/46255846854) completed/success |
-| 当前任务 | BGP-02 冻结与施工文档适用范围复核 |
-| 当前状态 | 规范澄清、原指纹和有效断言保留；当前提交 CI 待验；FRZ-001 机器门禁替代未完成 |
-| 验证策略 | 精确保留 AGENTS 历史前缀、完整新指纹及原 R01 断言；现有生产文件、规则分片、测试与构建保护不变 |
+| reviewedHead | 97e1c043961db60d8638ae3b1d4b677092cbedac |
+| reviewedTree | de75abec2dcc1ef81c1b1faf6b3f23a7ff52bf31 |
+| 已验收工程基线 | PP 97e1c043961db60d8638ae3b1d4b677092cbedac；[完整 CI 46259778074](https://github.com/ttiaogou/FRDM/actions/runs/46259778074) completed/success |
+| 当前任务 | BGP-03 实际机械冻结分离与业务回归报告门禁 |
+| 当前状态 | R00/R01/R02/M04 九项历史字节检查分离；业务报告与 APK 依赖已实施；当前提交 CI 待验；专项冻结未全部迁移 |
+| 验证策略 | 历史基线完整架构 suite；当前剩余安全/架构检查、全部现有 Gradle 回归及关键用例报告、失败阻断 APK；不宣称真机覆盖 |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
-| 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 4、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 21 |
+| 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、IN_PROGRESS 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 21 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 仅 AGENTS、业务保护规范、R00/R01 历史适用说明、治理记录及 R01 文档精确迁移；不改生产源码或业务测试 |
-| 下一阶段 | 核验当前提交完整 CI；对冻结维护负担逐项补足等价行为证据后迁移，不降低验证能力 |
+| 改动范围 | 仅架构测试执行入口、M04 指纹/顺序分离、业务报告验证与用例映射、CI 及相关文档；生产/Kotlin 测试不变 |
+| 下一阶段 | 核验当前完整 CI；专项逆向与真实行为断言逐项分离并验证 |
 
 ## R11-B 证据
 
@@ -312,3 +312,17 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 下一阶段：核验新增回归完整 CI；未来每次相关改动须通过固定行为回归及相应真机复测，不重录预期
 - 本次复核实际读取统一入口、Forwarder、Pipeline、PageObservationCoordinator、TaskCoordinator、UiOperationOwnershipCoordinator、RunSessionCoordinator、CompositionRoot 的相关源码及治理三表。无生产职责变更，不刷职责表；FRZ-001/002 已登记。
 - 本地网络无法解析 GitHub，采用远端固定 tree/compare 施工；本地 Gradle 与真机未运行，CI 状态以实际 Actions 为准。
+
+## BGP-03 复核记录
+
+- 前一检查点字段保留：
+- reviewedHead：f7bed00179aef8091e6794c9d40ca65507cd6fc1
+- reviewedTree：0070db9ebe28d0b0fe682d8697a859f474c8461d
+- 已验收工程基线：PP f7bed00179aef8091e6794c9d40ca65507cd6fc1；[完整 CI 46255846854](https://github.com/ttiaogou/FRDM/actions/runs/46255846854) completed/success
+- 当前任务：BGP-02 冻结与施工文档适用范围复核
+- 当前状态：规范澄清、原指纹和有效断言保留；当前提交 CI 待验；FRZ-001 机器门禁替代未完成
+- 验证策略：精确保留 AGENTS 历史前缀、完整新指纹及原 R01 断言；现有生产文件、规则分片、测试与构建保护不变
+- 台账：54 项：RETAINED 3、CANDIDATE 16、OPEN 4、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 21
+- 改动范围：仅 AGENTS、业务保护规范、R00/R01 历史适用说明、治理记录及 R01 文档精确迁移；不改生产源码或业务测试
+- 下一阶段：核验当前提交完整 CI；对冻结维护负担逐项补足等价行为证据后迁移，不降低验证能力
+- 远端 PP 97e1c043961db60d8638ae3b1d4b677092cbedac 完整 CI 46259778074 成功。现有生产、Kotlin 回归、原始清单及手势、安全逻辑未修改。本地网络无法解析 GitHub，未本地 Gradle 或设备验证；新 CI 待验。

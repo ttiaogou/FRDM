@@ -41,8 +41,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Test historical architecture evidence on accepted baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=97e1c043961db60d8638ae3b1d4b677092cbedac
+          git fetch --no-tags origin "$baseline"
+          historical="$RUNNER_TEMP/freedom-historical-audit"
+          git worktree add --detach "$historical" "$baseline"
+          trap 'git worktree remove --force "$historical"' EXIT
+          (cd "$historical" && python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v)
+
       - name: Test architecture verifier
-        run: python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
+        run: python3 tools/architecture/run_live_checks.py
 
       - name: Enforce architecture boundaries
         run: python3 tools/architecture/verify_boundaries.py --root . --show-advisories
@@ -95,6 +106,9 @@ jobs:
             :gesture-runtime:test \
             :app:testDebugUnitTest
 
+      - name: Require executed business capability regressions
+        run: python3 tools/architecture/verify_business_results.py
+
       - name: Summarize test reports on failure
         if: failure()
         run: |
@@ -129,7 +143,7 @@ jobs:
 
   build-freedom-apk:
     name: Build Freedom debug APK
-    needs: arch-guard
+    needs: [arch-guard, test, build-ocr-plugin-apk, codeql]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source

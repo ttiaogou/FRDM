@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "capabilities": {
+    "entry": [
+      "AndroidAccessibilityEventPipelineTest",
+      "PageObservationCoordinatorTest",
+      "PageFingerprintRouterTest"
+    ],
+    "gesture": [
+      "GestureExecutionCoordinatorTest",
+      "GestureCommandCompilerTest",
+      "GestureGeometryPolicyTest",
+      "GestureDynamicsPolicyTest",
+      "GestureChoreographyRunnerTest"
+    ],
+    "ownership": [
+      "UiOperationOwnershipCoordinatorTest",
+      "RunSessionCoordinatorTest"
+    ],
+    "private": [
+      "PrivateMessagesTraversalTaskExecutorTest",
+      "PrivateMessagesCheckpointRecoveryTest",
+      "MessageListCheckpointVerificationTest",
+      "AiReplyObservationRuntimeTest",
+      "PrivateMessagesUnreadBoundaryCoverageTest"
+    ],
+    "greetings": [
+      "MomoSayHiTraversalStateTest",
+      "MomoSayHiListReturnConfirmationPolicyTest",
+      "ReceivedGreetingsCheckpointVerificationTest",
+      "ReceivedGreetingsSendReturnJournalTest",
+      "L09BEntryNavigationRegressionTest",
+      "MomoSayHiCardListTapPolicyTest"
+    ],
+    "browse": [
+      "AccountBrowseStateMachineTest",
+      "AccountBrowseManualRecoveryTest",
+      "FeedReturnVerificationPolicyTest",
+      "ImagePagingProgressTest",
+      "AccountBrowseManualHandoffBoundaryTest"
+    ],
+    "identity": [
+      "ContactIdentityManagerTest",
+      "MomoIdentityVerificationResultTest",
+      "MomoSayHiIdentityFingerprintPolicyTest"
+    ],
+    "ocr": [
+      "ChatMessageReadCoordinatorTest",
+      "OcrBatchAdmissionGateTest",
+      "MomoOcrP4PipelineRegressionTest",
+      "AiOcrP4ContextRegressionTest"
+    ],
+    "reply": [
+      "AiReplyDecisionEngineTest",
+      "DraftInputFlowTest",
+      "VisibleDraftFlowTest",
+      "MomoDraftInputControllerTest",
+      "MomoSendControlEligibilityTest"
+    ],
+    "media": [
+      "TemporaryContactMessageLedgerTest",
+      "MomoImageEntryPolicyTest",
+      "MomoImageSendEvidenceInspectorTest",
+      "MomoAlbumGesturePermitTest",
+      "MomoInterceptionRecoveryPolicyTest",
+      "MomoAlbumArrivalInspectorTest",
+      "MomoAlbumDirectoryInspectorTest",
+      "MomoAlbumSelectorInspectorTest",
+      "MomoFreedomAlbumInspectorTest",
+      "DeviceAcceptedInterceptionTraceTest"
+    ],
+    "recovery": [
+      "UnifiedRecoveryTransactionManagerTest",
+      "RecoveryEventDispatcherTest",
+      "RecoverySchedulerTest",
+      "RecoveryCheckpointVerificationCoordinatorTest",
+      "RunSessionCoordinatorTest"
+    ],
+    "storage": [
+      "TemporaryContactMessageLedgerTest",
+      "MomoSayHiTraversalStateTest",
+      "PrivateMessagesCheckpointRecoveryTest",
+      "AccountBrowseSessionStateOwnerTest"
+    ]
+  },
+  "trace_suites": [
+    "R02GreetingsTraceTest",
+    "R02ImagePagingTraceTest",
+    "R02MessageReadTraceTest",
+    "R02PrivateReturnTraceTest",
+    "R02DraftInputTraceTest",
+    "R02MediaLedgerTraceTest",
+    "R02IdentityTraceTest",
+    "R02RecoveryTraceTest",
+    "R02OwnershipTraceTest",
+    "R02PageRoutingTraceTest",
+    "R02GestureDispatchTraceTest"
+  ],
+  "accepted_cases": {
+    "AiReplyObservationRuntimeTest": [
+      "pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture",
+      "identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified",
+      "verifiedGreetingAvatarProfileStaysInOwnedWorkflowAcrossDialogGeneration",
+      "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
+      "greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn",
+      "greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded",
+      "l10bHostThenVerifiedEntryCardKeepsOriginalNavigationAndEntersListOnce",
+      "l10bPendingRecoveryRequiresTwoSameCardSamplesThenResumesCardNotList",
+      "l08cGreetingStableVisualTailDefersWithoutDraftOrSendReceipt",
+      "l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts",
+      "pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion",
+      "l10cReadyPrivateReceiptCannotBeOverwrittenAndCheckpointFailureKeepsQuota",
+      "l10cSendControlRecoveryBlocksPrivateQuotaAndHandoffUntilResolved",
+      "deviceAcceptedInterceptionOnlySettlesOneReplyAfterOriginalChatAndInboxReturn"
+    ],
+    "DeviceAcceptedInterceptionTraceTest": [
+      "rejectedControlAndCancelledReturnKeepOneParentAndProveOnBeforeCompletion"
+    ],
+    "R02IdentityTraceTest": [
+      "provisionalAndDuplicateNamesStayTransientUntilPlatformEvidence"
+    ],
+    "R02DraftInputTraceTest": [
+      "orderedWritesReadsAndFixedDwellRemainUnchanged"
+    ],
+    "R02PrivateReturnTraceTest": [
+      "restoredBottomToTopCursorRetainsProcessedRowAndNextCandidate"
+    ]
+  }
+}

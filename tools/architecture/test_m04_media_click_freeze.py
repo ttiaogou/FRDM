@@ -34,8 +34,12 @@ def freeze_violations(manifest, sources):
         ) != region["sha1"]:
             issues.append(f"Frozen media action changed, missing or duplicated: {path}: {region['anchor'].strip()}")
 
-    # R05-E/F moved observation call sites; the frozen action implementations
-    # remain in the adapter and are still checked above against the original manifest.
+    return issues + dispatch_violations(manifest, sources)
+
+
+def dispatch_violations(manifest, sources):
+    """Live safety/order checks, independent of historical implementation hashes."""
+    issues = []
     interception_owner = sources.get(INTERCEPTION_OWNER, "")
     interception_start = interception_owner.find("    fun observe(child: PrivateFollowUpTransaction) {")
     observe = interception_owner[interception_start:] if interception_start >= 0 else ""
@@ -115,7 +119,7 @@ class M04MediaClickFreezeTest(unittest.TestCase):
         ):
             with self.subTest(changed=changed[-80:]):
                 sources[IMAGE_OWNER] = changed
-                self.assertTrue(freeze_violations(self.manifest, sources))
+                self.assertTrue(dispatch_violations(self.manifest, sources))
 
     def test_migrated_interception_order_rejects_missing_and_duplicate_resolvers(self):
         sources = dict(self.sources)
@@ -125,12 +129,19 @@ class M04MediaClickFreezeTest(unittest.TestCase):
         for changed in (original.replace(resolver, "", 1), original + "\n" + resolver):
             with self.subTest(changed=changed[-80:]):
                 sources[INTERCEPTION_OWNER] = changed
-                self.assertTrue(freeze_violations(self.manifest, sources))
+                self.assertTrue(dispatch_violations(self.manifest, sources))
 
     def test_unrelated_adapter_code_is_not_frozen(self):
         sources = dict(self.sources)
         sources[self.manifest["adapter"]] += "\n// unrelated orchestration documentation\n"
         self.assertEqual([], freeze_violations(self.manifest, sources))
+
+    def test_live_media_dispatch_order_and_target_evidence(self):
+        self.assertEqual([], dispatch_violations(self.manifest, self.sources))
+        for resolver in self.manifest["interception_resolvers"]:
+            sources = dict(self.sources)
+            sources[INTERCEPTION_OWNER] = sources[INTERCEPTION_OWNER].replace(resolver, "uncheckedResolver", 1)
+            self.assertTrue(dispatch_violations(self.manifest, sources))
 
     def test_retired_manual_media_entry_is_absent(self):
         paths = [
