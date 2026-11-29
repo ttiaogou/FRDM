@@ -233,11 +233,12 @@ class ChatMessageReadCoordinatorTest {
         assertEquals(listOf(page, refreshed), port.requestedSnapshots)
         expiredCallback(batch())
         assertTrue(coordinator.isInFlight)
-        requireNotNull(port.pendingCallback)(batch())
-        // The stale OCR callback must not close the new, independently requested structure read.
-        // This asynchronous fixture holds the new read until its scheduler delivery is processed.
-        scheduler.runNext(0L)
-        assertEquals(0, validated)
+        val freshCallback = requireNotNull(port.pendingCallback)
+        freshCallback(batch())
+        // The callback delivery can be queued; drain only the current read's 0ms callbacks.
+        // A cancelled OCR completion must never close this fresh structural transaction.
+        while (scheduler.pendingDelays().contains(0L)) scheduler.runNext(0L)
+        assertEquals(1, validated)
         assertFalse(coordinator.isInFlight)
     }
 
