@@ -1017,8 +1017,14 @@ class AiReplyDraftCoordinator(
                     "reasonHash=${diagnosticHash(decision.reason)}；reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
                     "action=${decision.action.name}；draftPresent=${!decision.draft.isNullOrBlank()}"
             )
-            // Never interpret an untrusted model reason as a technical retry code.
-            finish("MODEL_BUSINESS_${decision.action.name}", requestGeneration)
+            // A valid remote no-send decision is still eligible for the shared
+            // conservative reply strategy; it is not a completed no-send terminal.
+            startLocalConservativeReply(
+                target = target,
+                requestGeneration = requestGeneration,
+                requestId = requestId,
+                trigger = "MODEL_BUSINESS_${decision.action.name}"
+            )
             return
         }
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
