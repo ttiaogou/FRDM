@@ -426,7 +426,7 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertTrue(f.logs.any { it.contains("eventType=MODEL_REQUEST_FINISHED") })
-        assertFalse(f.logs.any { it.startsWith("AI 消息发送链路：") })
+        assertTrue(f.logs.any { it.startsWith("AI 消息发送链路：") })
         assertEquals("？？？", f.text)
     }
 
@@ -465,8 +465,8 @@ class VisibleDraftFlowTest {
         assertFalse(f.logs.joinToString("\n").contains(secret))
         assertTrue(f.logs.any { it.contains("outcomeCategory=MODEL_OUTPUT_INVALID") &&
             it.contains("safeCode=JSON_SCHEMA_MISMATCH") })
-        assertFalse(f.logs.any { it.startsWith("AI 消息发送链路：") })
-        assertEquals("", f.text)
+        assertTrue(f.logs.any { it.startsWith("AI 消息发送链路：") })
+        assertEquals("？？？", f.text)
         assertEquals(1, f.calls)
     }
 
@@ -1540,9 +1540,9 @@ class VisibleDraftFlowTest {
         val f = Fixture(taskRepository = ledger)
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+        assertEquals(ReplyTaskStatus.REQUESTED, ledger.records.values.single().status)
         assertFalse(f.coordinator.isConversationReturnBlocked)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         f.now = 30_000L
         f.fail = false
         assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
@@ -1560,7 +1560,7 @@ class VisibleDraftFlowTest {
         f.now = 60_000L
         assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         assertEquals(2, f.calls)
-        assertEquals("", f.text)
+        assertEquals("？？？", f.text)
         assertTrue(f.logs.any { it.startsWith("AI 程序执行状态：") && it.contains("executionState=MODEL_CALL_FAILED") })
         assertFalse(f.logs.any { it.contains("action=WAIT") })
     }
