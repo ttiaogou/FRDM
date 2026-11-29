@@ -187,3 +187,12 @@ BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 �
 | BGP-AUD-003 | 历史冗余/低 | R00/R01/R02/M04 四个历史测试文件共约 2317 行，含非发现历史方法及仍有效检查；尚未逐项证明可删。 | CANDIDATE | 如后续获授权，核对引用及现行安全/行为检查，区分历史代码与有效测试；不恢复历史冻结，不凭行数删除。 |
 
 本轮未运行本地 Gradle、真机或全量故障注入，未逐项审计全部业务测试；不将 CI 成功等同于设备能力验收。原真机基线及其他专项状态不变。
+
+
+## 招呼聊天首次绑定与导航续接（第一批，2026-11-29）
+
+| ID | 类型 | 证据与影响 | 状态 | 后续动作 |
+| --- | --- | --- | --- | --- |
+| GREET-BIND-001 | 招呼活性/高 | OWN-05/07/10/23；PP `1bcc7795ebb8202799b1ff0e159e363f51c7046b`。真机 231347-653，seq2943、2946、2951–2954、2962、2977–2992：行点击及导航证据已确认，屏幕外节点正确延期绑定；区域刷新清空路径，后续路由比较失去屏幕外证明，等待耗尽后 PAGE_ROUTE_CHANGED。原判定至少自 660efd431521 存在。 | VERIFY_PENDING | 复用原只读导航来源保留逻辑，屏幕外详情不替代来源；首次绑定仅全量新鲜观察准入。保留原身份、窗口、租约、指纹、读写门禁及恢复期限；补真实 runtime/fake port 正负向组合回归，CI 与真机待验。 |
+
+原始 ZIP SHA-256 `7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85`；安装 APK Git SHA 未确认，原 ZIP 不入库。正常证据沿用 DEVICE-ACCEPTED-BEHAVIOR-20261129.md A 与本包第一位招呼完成 seq2853。新增测试：`AiReplyObservationRuntimeTest.unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding`、`unboundGreetingRegionRefreshCannotAdmitDifferentChat`，纳入现行结果证据映射，保留既有首次绑定、绑定后刷新、不同窗口拒绝、回调等待、期限耗尽等全部断言。组件回放非 Android 真机端到端；本地 checkout/Gradle 不可用，未执行修复前失败/修复后通过的实测，不预报 CI 结果。旧私人任务恢复标识与取证预算问题另列第二、三批，不在本批改动。无新职责 owner，不变更职责表。

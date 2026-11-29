@@ -2903,10 +2903,22 @@ class AiReplyObservationRuntimeTest {
         runGreetingChatDetailRouteCase(pendingArrival = true, conflictingHeader = true)
     }
 
+    @Test
+    fun unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding() {
+        runGreetingChatDetailRouteCase(refreshBeforeBinding = true)
+    }
+
+    @Test
+    fun unboundGreetingRegionRefreshCannotAdmitDifferentChat() {
+        runGreetingChatDetailRouteCase(refreshBeforeBinding = true, conflictingHeaderAfterDeferral = true)
+    }
+
     private fun runGreetingChatDetailRouteCase(
         pendingArrival: Boolean = false,
         expireArrival: Boolean = false,
-        conflictingHeader: Boolean = false
+        conflictingHeader: Boolean = false,
+        refreshBeforeBinding: Boolean = false,
+        conflictingHeaderAfterDeferral: Boolean = false
     ) {
         val scheduler = FakeScheduler()
         val listActivity = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity"
@@ -3044,10 +3056,44 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.ocrAsyncReadRequests)
         assertEquals(0, greetingDrafts)
 
-        port.page = chatDetailSnapshot()
+        val leaseBeforeBinding = requireNotNull(owner.currentLease())
+        if (refreshBeforeBinding) {
+            // Device 231347-653, seq 2951-2977: initial admission deferred, then
+            // the real region callback observes obsolete locator paths before binding.
+            val originalRegionResult = port.regionResult
+            port.regionResult = ChatRegionSnapshot(true, 0, 0, 0, 0, false)
+            port.page = chatDetailSnapshot()
+            val preBindingRefresh = runtime.javaClass.getDeclaredMethod("runRegionRefresh").apply {
+                isAccessible = true
+            }
+            repeat(2) { preBindingRefresh.invoke(runtime) }
+            assertEquals(leaseBeforeBinding, owner.currentLease())
+            assertFalse(runtime.isReceivedGreetingsRecoveryPending())
+            assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
+            assertEquals(0, port.ocrAsyncReadRequests)
+            assertEquals(0, greetingDrafts)
+            assertEquals(0, privateDrafts)
+            port.regionResult = originalRegionResult
+        }
+
+        port.page = chatDetailSnapshot().let {
+            if (conflictingHeaderAfterDeferral) it.copy(chatTitleText = "与Different Contact对话") else it
+        }
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
         scheduler.runNextWithDelay(300L)
+        if (conflictingHeaderAfterDeferral) {
+            assertTrue(runtime.isReceivedGreetingsRecoveryPending())
+            assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
+            assertEquals(0, port.ocrAsyncReadRequests)
+            assertEquals(0, greetingDrafts)
+            assertEquals(0, privateDrafts)
+            return
+        }
         runUntil(scheduler, 40) { greetingDrafts == 1 }
+        if (refreshBeforeBinding) {
+            assertEquals(leaseBeforeBinding, owner.currentLease())
+            assertEquals(1, logs.count { it.contains("GREETING_CHAT_BINDING_CREATED") })
+        }
         assertEquals(1, port.ocrAsyncReadRequests)
 
         assertEquals(1, greetingDrafts)

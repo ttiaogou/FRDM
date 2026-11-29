@@ -1328,6 +1328,16 @@ class AiReplyObservationRuntime(
         handleInspectionSnapshot(observationDecision.copy(snapshot = recovered))
     }
 
+    /** Retain only the route comparison source, never its departed window's action targets. */
+    private fun retainReadOnlyGreetingNavigationSource(source: ChatPageSnapshot) {
+        pageObservationCoordinator.lastPageInspection = source.copy(
+            messageListTarget = null,
+            inputFieldTarget = null,
+            sessionListNavigationTarget = null,
+            chatListCandidates = emptyList()
+        )
+    }
+
     /** Keep an unconfirmed business transition read-only without creating a recovery transaction. */
     private fun waitForPendingGreetingsNavigationEvidence(snapshot: ChatPageSnapshot): Boolean {
         if (!sessionRunStarted || !receivedGreetingsTaskActive ||
@@ -2023,12 +2033,7 @@ class AiReplyObservationRuntime(
             // source identity for the next route comparison, but retire its locators:
             // the unconfirmed destination must not become the comparison baseline or
             // allow a region refresh/action to reuse the departed window's targets.
-            pageObservationCoordinator.lastPageInspection = previous.copy(
-                messageListTarget = null,
-                inputFieldTarget = null,
-                sessionListNavigationTarget = null,
-                chatListCandidates = emptyList()
-            )
+            retainReadOnlyGreetingNavigationSource(previous)
             return
         }
 
@@ -2832,6 +2837,22 @@ class AiReplyObservationRuntime(
                 if (sessionRunStarted && receivedGreetingsTaskActive) {
                     // The flow decision already selected the verified detail branch. Admit
                     // and bind only once at the message-read entry; it owns the full proof.
+                    // During initial arrival, the destination can pass identity/navigation
+                    // checks while its composer is still outside the display. Do not promote
+                    // that transient snapshot to the route comparison source: a region refresh
+                    // can otherwise erase its locators before the first binding is created.
+                    // Preserve the original NON_CHAT source, with no reusable targets.
+                    if (receivedGreetingsChatDetailTransition &&
+                        previous != null && previous.pageKind == ChatPageKind.NON_CHAT &&
+                        receivedGreetingsTaskFlow.greetingChatBinding == null &&
+                        hasOffscreenGreetingChatLocators(inspection)
+                    ) {
+                        retainReadOnlyGreetingNavigationSource(previous)
+                        pageObservationCoordinator.cancelRegionRefresh()
+                        pageObservationCoordinator.lastRegionFingerprint = ""
+                    }
+                    // The existing offscreen admission gate schedules the fresh observation.
+                    // The current (unmodified) snapshot still must pass every binding check.
                     readVisibleMessages(inspection)
                     return
                 }
@@ -3346,6 +3367,12 @@ class AiReplyObservationRuntime(
         val previous = pageObservationCoordinator.lastPageInspection
             ?.takeIf { it.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE }
             ?: return
+        // A region refresh uses a cached page identity and cannot establish a first
+        // greeting binding. Re-enter the same full observation/route admission path.
+        if (receivedGreetingsTaskActive && receivedGreetingsTaskFlow.greetingChatBinding == null) {
+            scheduleFullInspection()
+            return
+        }
         val refresh = chatPagePort.refreshKnownChatRegions(previous)
         if (!refresh.pathsResolved) {
             onLog("AI 模式聊天区域定位已失效；等待下一次页面结构/导航事件重新识别")

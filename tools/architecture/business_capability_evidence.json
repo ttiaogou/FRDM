@@ -124,6 +124,8 @@
       "pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture",
       "identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified",
       "verifiedGreetingAvatarProfileStaysInOwnedWorkflowAcrossDialogGeneration",
+      "unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding",
+      "unboundGreetingRegionRefreshCannotAdmitDifferentChat",
       "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
       "greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn",
       "greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded",
