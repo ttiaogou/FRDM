@@ -14,8 +14,9 @@ class RunIncidentEvidenceStoreTest {
         trace: String = "request-a", task: String = "private", run: String = "run",
         elapsed: Long = sequence * 100L, result: String? = null
     ) = RunDiagnosticEvent(
-        sequence, "event-$sequence", run, task, trace, elapsed, elapsed,
-        level, RunLogCategory.TASK, "Test", "test_event", "bounded evidence",
+        sequence = sequence, eventId = "event-$sequence", runId = run, taskId = task, traceId = trace,
+        timestampEpochMs = elapsed, elapsedRealtimeMs = elapsed, level = level,
+        category = RunLogCategory.TASK, component = "Test", eventType = "test_event", message = "bounded evidence",
         result = result, severitySource = RunLogSeveritySource.PRODUCER_DECLARED
     )
 

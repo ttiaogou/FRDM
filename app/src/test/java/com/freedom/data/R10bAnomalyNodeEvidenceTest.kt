@@ -60,8 +60,11 @@ class R10bAnomalyNodeEvidenceTest {
         val directory = temp.newFolder()
         val store = store(directory)
         for (i in 1L..40L) {
-            store.observe(RunDiagnosticEvent(i, "event-$i", "run", "task", "trace-$i",
-                i, i, RunLogLevel.WARN, RunLogCategory.NAVIGATION, "Test", "failure", "bounded"), emptyList())
+            store.observe(RunDiagnosticEvent(
+                sequence = i, eventId = "event-$i", runId = "run", taskId = "task", traceId = "trace-$i",
+                timestampEpochMs = i, elapsedRealtimeMs = i, level = RunLogLevel.WARN,
+                category = RunLogCategory.NAVIGATION, component = "Test", eventType = "failure", message = "bounded"
+            ), emptyList())
         }
         assertTrue(store.stats.rejected > 0)
         for (i in 1..RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE) {

@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | 96f7c87b5aa6b963798a17339b20ca17fed1d0ef |
-| reviewedTree | f6c316434e40c9fd10fb9ab898744e20938ec930 |
-| 已验收工程基线 | PP 97e1c043961db60d8638ae3b1d4b677092cbedac；[完整 CI 46259778074](https://github.com/ttiaogou/FRDM/actions/runs/46259778074) completed/success |
-| 当前任务 | BGP-04 用户授权解除全部历史实现冻结与正常施工阻断 |
-| 当前状态 | 历史指纹/逆向用例从正常发现移出；历史工作树门禁移除；实际回归和安全检测继续；本次 CI 待验 |
-| 验证策略 | 正常发现现行架构/安全测试，全部 Gradle 回归、关键报告、OCR、CodeQL；依赖成功才交付 APK；历史只追溯 |
+| reviewedHead | 41a421a0bb4f10b88d54f486c41a4d2148a57a7a |
+| reviewedTree | d97da7c1e48e0f82c7a500151f47801b7ea88c85 |
+| 已验收工程基线 | PP b9adcef41e986305905dcb8dad14cbe72bc99e6b；[完整 CI 46263869251](https://github.com/ttiaogou/FRDM/actions/runs/46263869251) completed/success |
+| 当前任务 | PP CI 修复：统一观测 ID 后两处测试构造参数错位 |
+| 当前状态 | [CI 46266031060](https://github.com/ttiaogou/FRDM/actions/runs/46266031060) architecture/OCR success，单测与 CodeQL 均在 :app:compileDebugUnitTestKotlin 失败，主 APK skipped；两处 fixture 迁移为命名参数，本次 CI 待验 |
+| 验证策略 | 保留原测试数据、断言及全部门禁；完整 Gradle、CodeQL、架构检查及 APK 由本次提交触发；无本地 Gradle/checkout |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 历史测试发现分离、实际架构/安全测试、CI 依赖验证、业务报告映射及规范；不改生产代码 |
-| 下一阶段 | 核验本次 CI/APK；实际设备验收按能力契约，不恢复源码指纹门禁 |
+| 改动范围 | 仅 R10bAnomalyNodeEvidenceTest.kt、RunIncidentEvidenceStoreTest.kt 构造调用及本检查点；无生产源码、业务算法、测试断言或 CI 配置改动 |
+| 下一阶段 | 核验新提交完整 CI/APK；真机未执行，不将测试编译修复等同观测链路验收 |
 
 ## R11-B 证据
 
