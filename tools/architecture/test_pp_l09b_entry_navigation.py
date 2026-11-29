@@ -285,6 +285,11 @@ def restore_l10c_scheduler_source(path, source):
     return source
 
 def restore_l10c_fixture_source(path, source):
+    # Direct legacy fixture tests also see the D02-R current source. Restore
+    # only its exact approved SHA, then retain every L10 fixture assertion.
+    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
+    if path in D02R_SOURCE and git_blob(source.encode("utf-8")) == D02R_SOURCE[path][1]:
+        source = restore_d02r_source(path, source)
     source = restore_l10c_scheduler_source(path, source)
     if path != RUNTIME_TEST:
         return source

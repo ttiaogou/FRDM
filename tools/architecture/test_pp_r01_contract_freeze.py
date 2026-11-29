@@ -1085,6 +1085,11 @@ class PpR01ContractFreezeTest(unittest.TestCase):
         for path, predecessor, successor in [["tools/architecture/test_pp_l09b_entry_navigation.py","4022b028a3b5d12f9e22906dc2e77b55f7aa721b","cd4a508a7ff7aa2b31fd41c4cda275c289c293a5"],["tools/architecture/test_pp_m02_private_identity_reuse.py","bc43f61d11e3bb6a589d5ae7e72d214e0b4490c8","7eef490168f7a066c960555ca794c4a91c301f13"],["tools/architecture/test_pp_d02_incident_evidence_migration.py","66bdd1783fbba1cf67ca65a2746ea7e8030bf412","efbcce2bcd013786065688f7136c1e81c19bceb1"],["tools/architecture/test_pp_d02r_full_contract_migration.py","a60a692fecfce960739dd7cd10755daff1392b26","e07023238d1eed6d786edda4f27c3ebac4a6eb66"],["app/src/test/java/com/freedom/data/D02RIncidentExportTest.kt","ffe880cecd5c3651b498eeeda1e3d5246a08da0d","c3cd387ca9b602ec78a4263c2cb28fbed9d337ac"]]:
             self.assertEqual(predecessor, reviewed_migration_evidence[path])
             reviewed_migration_evidence[path] = successor
+        # D02-R historical nested inverse order: keep the exact previous pins
+        # and require the guarded direct L10 fixture/R10-B restoration.
+        for path, predecessor, successor in [["tools/architecture/test_pp_l09b_entry_navigation.py","cd4a508a7ff7aa2b31fd41c4cda275c289c293a5","a651495f535ced85a371d60f7da96f67670e6203"],["tools/architecture/test_pp_r10b_anomaly_node_evidence.py","e3a5dc1e77e2a0582a041361f58c0d5a20047cf5","fcad4e0dfd4fef23a269c4fb61ed576224e026ca"]]:
+            self.assertEqual(predecessor, reviewed_migration_evidence[path])
+            reviewed_migration_evidence[path] = successor
         issues.extend(evidence_violations(ROOT, reviewed_migration_evidence))
         self.assertEqual([], issues)
 
