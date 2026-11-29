@@ -167,3 +167,9 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 BGP-03 基线 97e1c043961db60d8638ae3b1d4b677092cbedac（完整 CI 46259778074 success）；生产及 Kotlin 测试不变。当前 CI 新门禁和构建依赖待验，不宣称全部机械冻结退役。FRZ-002 维持待验。
 
 BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 架构及 OCR 通过、单元测试失败（CI needs 逐字匹配），本轮按真实依赖集合更新该测试；账本实际类名为 ContactMessageLedgerTest。生产代码未改，本轮 CI 待验。
+
+## AI 运行观测三批闭环验收 — 2026-11-29
+
+| ID | 类型 | 当前证据 | 状态 | 边界 |
+| --- | --- | --- | --- | --- |
+| AIOBS-THREE-BATCH | 观测系统核心验收 | PP `fe8a580f3f2ef00bd73de915fc8ef15b84ac8894`；Freedom CI `46275570577` success；Source TXT `46275570550` success；156 项架构回归通过；最新 PP 真机 ZIP 的 v2 AI 导出协议、16 条 incident 索引、manifest 哈希和资源证据通过核验 | CLOSED | 仅关闭施工文档定义的 AI 运行观测与异常证据三批核心目标；其他业务专项、R09-F 独立设备清单和长期压力测试不随之关闭 |

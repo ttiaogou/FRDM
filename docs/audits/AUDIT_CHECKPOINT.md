@@ -331,3 +331,13 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 
 - 上一轮 PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef CI 46262272694 的 architecture gate 已通过，OCR job 通过；Unit tests and reports 失败于 ArchitectureBoundaryTest.ciRunsTheArchitectureGateBeforeAndroidBuild，旧正则仅接受单个 needs，现修正为依赖集合并要求全部验证 job。账本映射按实际报告类名修正。
 - 历史精确比对方法保留但不参与正常发现；不删除生产/真实业务回归，不更改运行逻辑。当前提交完整 CI/APK 与设备验收尚待实际核验。
+
+## AI 运行观测与异常证据系统三批闭环验收 — 2026-11-29
+
+- 当前验收基线：`ttiaogou/FRDM` / `PP` / `fe8a580f3f2ef00bd73de915fc8ef15b84ac8894`。
+- 三批核心施工已完成：观测上下文与证据元数据、异常签名/分类/incident 生命周期/资源计量、统一 AI 导出协议。
+- 唯一用户导出链路为 `showCollectionExportActions()` → `beginSessionSampleExport()` → `SessionSampleArchiveManager.createExportBundle()`；运行封存生成 `ai_evidence` 的 `RunIncidentAiExport` 不构成第二个用户导出接口。
+- CI 证据：Freedom CI [46275570577](https://github.com/ttiaogou/FRDM/actions/runs/46275570577) success；Source TXT [46275570550](https://github.com/ttiaogou/FRDM/actions/runs/46275570550) success；架构/资源、全模块单测、CodeQL、Freedom debug/shrink-only/OCR APK 及签名检查全部 success。
+- 真机证据：用户提供的最新 PP 构建 ZIP 已核验 `diagnostics/<runId>/ai_evidence`，协议为 `FRDM_AI_INCIDENT_EVIDENCE` v2；16 条 incident 索引全部有有效路径，manifest 哈希/大小全部匹配，394 条事件和 47 份节点树采集，节点树/截图/归档写入失败均为 0。
+- 当前结论：施工文档定义的 AI 运行观测与异常证据三批核心目标可正式验收完成。历史 D01/D02 中的阶段性“待验”文字保留为历史记录，本节为当前闭环状态；不关闭其他业务专项或 R09-F 独立设备清单。
+- 详细证据：[三批验收报告](FRDM-PP-AI-OBS-THREE-BATCH-ACCEPTANCE.md)。
