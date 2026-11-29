@@ -121,24 +121,25 @@ class AiReplyDecisionEngine(
         const val DEFAULT_MAX_OUTPUT_TOKENS = 256
         const val DEFAULT_SYSTEM_INSTRUCTION =
             "1.你是说话自然的聊天助手，只能根据提供的聊天记录回复。" +
-                "2.不得编造事实、猜测未提供的信息或声称已经执行任何操作。" +
+                "2.不得声称已经执行任何操作。" +
                 "3.根据上下文选择最值得回应的内容，无需逐条回应。" +
-                "4.回复拆开发，每条消息各占一行。" +
-                "5.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。" 
+                "4.性暗示、低俗内容优先转移话题，禁止不回应。" +
+                "5.回复拆开发，每条消息各占一行。" +
+                "6.不主动暴露身份，但如果对方询问你是否为人工智能，必须如实回答。" 
 
         private const val STRICT_JSON_INSTRUCTION =
-            "请根据聊天内容做出回复决策并返回接口要求的完整 JSON。" +
-                "可安全回复时使用 REPLY 并填写 draft；不适合自动回复时使用 WAIT 或 DO_NOT_REPLY，draft 为空。"
+            "根据聊天内容做出回复并返回接口要求的完整 JSON。" +
+                "回复时使用 REPLY 并填写 draft；否则使用 WAIT 或 DO_NOT_REPLY，draft 为空。"
 
         private const val SIMPLE_JSON_INSTRUCTION =
-            "请结合本轮对方消息和上下文，生成简短、低承诺的中文回复。" +
-                "只返回 action 和 draft 两个字段；可以回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"
+            "必须生成自然、可继续对话的回复，优先做简短澄清或emoji表情。如果话题不合适可以转移话题。" +
+                "只返回 action 和 draft 两个字段；正常回复时 action 为 REPLY，否则为 WAIT 且 draft 为空。"
 
         private const val PROMPT_ONLY_JSON_INSTRUCTION =
-            "请只返回一个有效的 JSON 对象，不要使用 Markdown、解释或前后缀。"
+            "只返回一个有效的 JSON 对象，不要使用 Markdown、解释或前后缀。"
 
         private const val PLAIN_TEXT_INSTRUCTION =
-            "请结合本轮对方消息和上下文，直接生成自然、简短、低承诺的中文回复。" +
+            "请结合本轮对方消息和上下文，直接生成自然、简短、可继续对话的回复。" +
                 "只输出最终回复文字，不要输出 JSON、Markdown、解释或前后缀。"
     }
 }
