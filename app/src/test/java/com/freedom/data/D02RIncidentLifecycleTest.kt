@@ -36,12 +36,24 @@ class D02RIncidentLifecycleTest {
         assertTrue(File(incident, "transaction.json").readText().contains("\"consecutiveFailures\":3"))
         assertTrue(store.stats.triggerBytes > 0)
         assertEquals(1L, store.stats.activeCaptures)
+        // A recovery-looking event from another producer is not terminal proof
+        // for the State/RETRY transaction, even when its trace and task match.
         store.observe(event(4, RunLogLevel.INFO, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE"), emptyList())
+        assertEquals(RunIncidentEvidencePolicy.Outcome.OPEN,
+            RunIncidentEvidenceStore.transactionState(incident))
         store.observe(event(5, RunLogLevel.WARN), emptyList())
-        // Same active transaction may merge; streak itself must reset and start
-        // from one, never claiming another continuous failure on first retry.
+        // The same State/RETRY transaction still merges while the bounded
+        // evidence window remains open; unrelated success never resets its streak.
         assertEquals(1L, store.stats.captured)
+        assertEquals(3L, store.stats.merged)
+        assertEquals(1L, store.stats.activeCaptures)
+        assertTrue(File(incident, "transaction.json").readText().contains("\"consecutiveFailures\":4"))
+        // Capture-window expiry is independent from authoritative resolution.
+        store.expireAt(30_101L)
         assertEquals(0L, store.stats.activeCaptures)
+        assertTrue(File(incident, "capture_end.json").readText().contains("WINDOW_ELAPSED_TIMER"))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.OPEN,
+            RunIncidentEvidenceStore.transactionState(incident))
     }
 
     @Test fun opensCaptureThenExpiresWithoutNextBusinessEvent() {

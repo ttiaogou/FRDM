@@ -5,18 +5,18 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | d29024a1a4c76d5c3c764cd510632f7f9fc88a2f |
-| reviewedTree | 70516c2a56fe85fc52e11de7617fd16ab0dd6fc4 |
+| reviewedHead | a2db253bfb0d0a26fdf1abf9572c368dc65e8f27 |
+| reviewedTree | ed30580e451ff380e7bd3f0ef0018987f7c8c5e5 |
 | 已验收工程基线 | PP b9adcef41e986305905dcb8dad14cbe72bc99e6b；[完整 CI 46263869251](https://github.com/ttiaogou/FRDM/actions/runs/46263869251) completed/success |
-| 当前任务 | PP CI 修复：断言导入与 UNRESOLVED 统计回归 |
-| 当前状态 | CI 46270782898 单测/CodeQL 失败；修复缺失 JUnit 导入及终态 UNRESOLVED 漏计；新 CI 待验 |
-| 验证策略 | 保留原测试数据、断言及全部门禁；完整 Gradle、CodeQL、架构检查及 APK 由本次提交触发；无本地 Gradle/checkout |
+| 当前任务 | PP CI 修复：D02RIncidentLifecycleTest 精确事务恢复和取证窗口期望不一致 |
+| 当前状态 | CI 46272969607 单测 D02RIncidentLifecycleTest:44 失败；架构、OCR、CodeQL 成功，Freedom APK skipped；仅修正测试场景对非匹配终态及取证窗口独立性的验证，新 CI 待验 |
+| 验证策略 | 保留原连续失败、聚合、证据断言；新增非匹配恢复事件不结案、相同事务第4次失败、超时关闭窗口的明确验证；完整 Gradle、CodeQL、架构检查、APK 由提交 CI 核验；无本地 Gradle/checkout |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 诊断统计一处、测试导入及新增终态统计回归、检查点；业务操作与安全门禁不变 |
-| 下一阶段 | 核验完整 CI/APK；真机未执行 |
+| 改动范围 | 仅 D02RIncidentLifecycleTest.kt 与本检查点；生产业务、手势、安全断言、事务匹配和窗口时长不改 |
+| 下一阶段 | 核验新提交完整 CI/APK；真机未执行 |
 
 ## R11-B 证据
 
