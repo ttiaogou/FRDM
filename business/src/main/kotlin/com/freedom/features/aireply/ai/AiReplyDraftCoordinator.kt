@@ -2398,3 +2398,17 @@ class AiReplyDraftCoordinator(
         private const val MODEL_FAILURE_RETRY_DELAY_MS = 30_000L
         private const val MIN_VERIFY_DWELL_DELAY_MS = 500
         private const val MAX_VERIFY_DWELL_DELAY_MS = 900
+        private const val RECOVERY_VERIFY_RETRY_DELAY_MS = 5_000L
+        private const val MAX_RECOVERY_VERIFY_RETRIES = 2
+        private const val REPLY_TASK_REQUEST_TIMEOUT_MILLIS = 120_000L
+        private const val SEND_CONFIRMATION_TIMEOUT_MILLIS = 8_000L
+        private const val SEND_CONFIRMATION_MAX_CHECKS = 2
+        private const val MAX_EMPTY_MODEL_RETRIES = 2
+        private const val FIRST_EMPTY_MODEL_RETRY_DELAY_MS = 2_500L
+        private const val SECOND_EMPTY_MODEL_RETRY_DELAY_MS = 6_000L
+
+        private fun newDraftExecutor() = Executors.newSingleThreadExecutor(ThreadFactory { runnable ->
+            Thread(runnable, "frdm-ai-model-request").apply { isDaemon = true }
+        })
+    }
+}
