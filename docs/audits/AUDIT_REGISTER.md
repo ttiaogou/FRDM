@@ -251,3 +251,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | FULL-10 | PP 审计基线 `ab9bbecd15b6c25c77a41c4646534e7bfffe8aa3`；`AiReplyDraftCoordinator.finish()` 对 `MODEL_BUSINESS_WAIT/DO_NOT_REPLY` 清除草稿等待，但仅对 PRIVATE 记录 visit/window 成功终态；招呼缺少同等合法无发送事实与异步通知。 | 保持唯一状态 owner；对私聊及招呼记录原 visit/window 的合法无发送终态，并通过包含 task/request/visit/window/lease/reason 的不可变事件通知现有 Runtime。Runtime 仅对当前任务和会话校验后请求原有只读页面观察；不执行 BACK、发送或配额动作。结构化日志不包含原始消息/用户 ID/会话键。复用原 VisibleDraftFlowTest 验证两业务 WAIT/DO_NOT_REPLY 与技术失败隔离。 | VERIFY_PENDING：CI/业务实际续接及真机待核；原 FULL-12（招呼从终态安全返回的消费者处理）独立保留，不因本次事件补齐宣称已修复停滞。 |
 
 无新增状态机/协调器/观察系统；未改手势、提示词、OCR、页面指纹、发送安全断言、恢复参数、任务配额、原文档规范及现有测试门禁。无已证实可删旧代码。
+
+## FULL-12：收到招呼合法无发送终态消费者闭环（2026-11-29）
+
+| ID | 当前根因 | 本次修复 | 状态/验证 |
+| --- | --- | --- | --- |
+| FULL-12 | FULL-10 已将 `WAIT/DO_NOT_REPLY` 终态交给 Runtime，但收到招呼消息读取分支仍把空草稿视为未完成，未进入现有安全详情返回与列表双快照消费链。 | 复用现有详情页安全 BACK、列表双快照和唯一收到招呼任务租约；新增合法无发送返回事实。列表确认后推进当前行并清理临时绑定，不写发送收据、不生成配额凭证、不消耗 2 人配额。 | VERIFY_PENDING：本地 Gradle/CI、收到招呼组件回归及真机交替运行待验证；未验证前不宣称 CLOSED。 |
+
+本次未修改手势算法、页面指纹、发送安全断言、模型决策、配额计数规则或原有失败延期路径；无新增文件、无删除文件。未发现与 FULL-12 直接相关且已有证据证明可删除的冗余或旧代码。

@@ -756,6 +756,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             privateNoReplyCompleted = { visit, window ->
                 aiReplyDraftCoordinator.isPrivateNoReplyCompleted(visit, window)
             },
+            greetingNoReplyCompleted = { visit, window ->
+                aiReplyDraftCoordinator.isGreetingNoReplyCompleted(visit, window)
+            },
             onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt ->
                 aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt)
             },

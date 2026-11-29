@@ -192,6 +192,9 @@ internal class ReceivedGreetingsTaskFlowController(
     fun completeDetailInspection(success: Boolean): Boolean =
         executor.completeDetailInspection(success)
 
+    fun completeNoSendDetailInspection(): Boolean =
+        executor.completeNoSendDetailInspection()
+
     fun deferAfterModelFailure(): Boolean = executor.deferAfterModelFailure()
 
     fun deferAfterUnreadableContent(): Boolean =

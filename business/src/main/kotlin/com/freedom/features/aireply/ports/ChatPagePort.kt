@@ -201,6 +201,9 @@ interface ChatPagePort {
     /** Requests a safe BACK after confirmed sending; list return must be independently verified. */
     fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = false
 
+    /** Safe detail return for a verified model no-send terminal; never creates a send receipt. */
+    fun completeReceivedGreetingNoSendDetailInspection(): Boolean = false
+
     /**
      * Defers a verified, unsent greeting after a model-only failure. Must revalidate
      * the current detail and use the existing safe BACK transaction. This never

@@ -191,4 +191,10 @@ internal class ReceivedGreetingsTaskExecutor(
         return runCatching { pagePort.completeReceivedGreetingDetailInspection(success) }
             .getOrDefault(false)
     }
+
+    fun completeNoSendDetailInspection(): Boolean {
+        if (!ownsTask()) return false
+        return runCatching { pagePort.completeReceivedGreetingNoSendDetailInspection() }
+            .getOrDefault(false)
+    }
 }
