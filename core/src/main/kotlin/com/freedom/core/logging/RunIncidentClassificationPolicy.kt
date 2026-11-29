@@ -1,5 +1,7 @@
 package com.freedom.core.logging
 
+import java.security.MessageDigest
+
 /** Diagnostic-only interpretation. These labels MUST NOT drive task state or recovery. */
 enum class RunIncidentKind { NORMAL, RETRYABLE, CONTINUOUS_FAILURE, UNKNOWN, SEVERE, CRASH }
 enum class RunIncidentCaptureTier { NONE, CONTEXT, SUMMARY, FULL }
@@ -7,11 +9,32 @@ enum class RunIncidentCaptureTier { NONE, CONTEXT, SUMMARY, FULL }
 data class RunIncidentClassification(
     val kind: RunIncidentKind,
     val captureTier: RunIncidentCaptureTier,
-    val evidenceReason: String
+    val evidenceReason: String,
+    val signature: String = "",
+    val consecutiveFailures: Long = 1L
 )
+
+/** Stable, diagnostic-only identity for one class of producer failure. */
+data class RunIncidentSignature(val value: String) {
+    init { require(value.matches(Regex("[a-f0-9]{64}"))) }
+}
 
 /** Classify existing producer evidence without altering the legacy incident trigger gate. */
 object RunIncidentClassificationPolicy {
+    fun signature(event: RunDiagnosticEvent): RunIncidentSignature {
+        // Deliberately omit timestamps, sequence, message and payload. The digest
+        // keeps bounded metadata free of raw IDs or user text while preserving
+        // distinctions needed to reset a diagnostic streak.
+        val material = listOf(
+            event.component, event.eventType, event.level.name, event.reason.orEmpty(),
+            event.result.orEmpty()
+        ).joinToString("\u001f")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(material.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return RunIncidentSignature(digest)
+    }
+
     fun classify(event: RunDiagnosticEvent, occurrences: Long = 1L): RunIncidentClassification {
         val category = when {
             event.eventType == "previous_run_recovered_uncleanly" ||
@@ -40,6 +63,7 @@ object RunIncidentClassificationPolicy {
                 RunIncidentCaptureTier.SUMMARY
             RunIncidentKind.SEVERE, RunIncidentKind.CRASH -> RunIncidentCaptureTier.FULL
         }
-        return RunIncidentClassification(category, tier, "DIAGNOSTIC_ONLY")
+        return RunIncidentClassification(category, tier, "DIAGNOSTIC_ONLY",
+            signature(event).value, occurrences.coerceAtLeast(1L))
     }
 }

@@ -51,7 +51,9 @@ internal class RunIncidentEvidenceStore(
         val lastProgressSequence: Long? = null,
         val lastProgressCode: String = "NONE",
         val endReason: String = "NONE",
-        val recoveryConfirmedAt: Long? = null
+        val recoveryConfirmedAt: Long? = null,
+        val incidentSignature: String = "",
+        val consecutiveFailures: Long = 1
     )
 
     private data class OpenCapture(
@@ -72,7 +74,7 @@ internal class RunIncidentEvidenceStore(
     private val byKey = mutableMapOf<TransactionKey, OpenCapture>()
     // Writer-owned, bounded streaks. Only explicitly identified transactions can
     // accumulate failures or clear their own streak on authoritative terminal proof.
-    private data class FailureStreak(val signature: Pair<String, String?>, val count: Long, val elapsedMs: Long)
+    private data class FailureStreak(val signature: String, val count: Long, val elapsedMs: Long)
     private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
@@ -228,7 +230,7 @@ internal class RunIncidentEvidenceStore(
         }
         val consecutiveFailures = if (level != null && key != null &&
             terminal !in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED, Outcome.UNRESOLVED)) {
-            val signature = event.eventType to event.reason
+            val signature = RunIncidentClassificationPolicy.signature(event).value
             val previous = failureStreaks.remove(key)
             val count = if (previous != null && previous.signature == signature &&
                 event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS)
@@ -259,6 +261,9 @@ internal class RunIncidentEvidenceStore(
                     lastProgressSequence = if (outcome == Outcome.RECOVERING) event.sequence else prior.lastProgressSequence,
                     lastProgressCode = if (outcome == Outcome.RECOVERING) safeCode(event.reason ?: event.eventType)
                         else prior.lastProgressCode,
+                    incidentSignature = if (level != null) classification.signature else prior.incidentSignature,
+                    consecutiveFailures = if (level != null) classification.consecutiveFailures
+                        else prior.consecutiveFailures,
                     recoveryConfirmedAt = if (outcome == Outcome.RESOLVED &&
                         key.family == "RECOVERY" && event.timestampEpochMs >= matching.trigger.timestampEpochMs
                     ) event.timestampEpochMs else prior.recoveryConfirmedAt,
@@ -274,7 +279,7 @@ internal class RunIncidentEvidenceStore(
                         // An update is bounded by the same incident slot; no new
                         // recovery action or incident directory is authorized.
                         runCatching { writeAtomic(File(matching.directory, "change_evidence.json"),
-                            """{"schemaVersion":1,"eventSequence":${event.sequence},"kind":"${classification.kind}","captureTier":"${classification.captureTier}","trigger":"LEVEL_OR_STREAK_CHANGE"}""") }
+                            """{"schemaVersion":1,"eventSequence":${event.sequence},"kind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures},"trigger":"LEVEL_OR_STREAK_CHANGE"}""") }
                     }
                     if (level != null) stats = stats.copy(merged = stats.merged + 1)
                     if (updated.state in setOf(Outcome.RESOLVED, Outcome.INTERRUPTED)) byKey.remove(key)
@@ -352,11 +357,13 @@ internal class RunIncidentEvidenceStore(
                 writeAtomic(File(directory, "error_detail.txt"), safe)
             }
             writeAtomic(File(directory, CAPTURE),
-                """{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN","diagnosticKind":"${classification.kind}","captureTier":"${classification.captureTier}","consecutiveFailures":$consecutiveFailures}""")
+                """{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN","diagnosticKind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures}}""")
             val capture = OpenCapture(directory, event, level, key,
                 Transaction(state = key?.let { RunIncidentEvidencePolicy.outcome(event, it) } ?: Outcome.OPEN,
                     lastTriggerSequence = event.sequence, lastTriggerAt = event.timestampEpochMs,
                     highestLevel = level, lastEvidenceSequence = event.sequence,
+                    incidentSignature = classification.signature,
+                    consecutiveFailures = classification.consecutiveFailures,
                     endReason = if (key?.let { RunIncidentEvidencePolicy.outcome(event, it) } == Outcome.UNRESOLVED)
                         "EXPLICIT_EVENT" else "NONE"))
             check(persistTransaction(capture, capture.transaction, null)) { "initial transaction persistence failed" }
@@ -430,7 +437,7 @@ internal class RunIncidentEvidenceStore(
                 writeAtomic(File(capture.directory, LATEST), line)
             }
             writeAtomic(File(capture.directory, TRANSACTION),
-                """{"schemaVersion":1,"state":"${updated.state.name}","occurrences":${updated.occurrences},"firstTriggerSequence":${capture.trigger.sequence},"firstTriggerAt":${capture.trigger.timestampEpochMs},"lastTriggerSequence":${updated.lastTriggerSequence},"lastTriggerAt":${updated.lastTriggerAt},"highestLevel":"${updated.highestLevel.name}","lastEvidenceSequence":${updated.lastEvidenceSequence},"progressEvents":${updated.progressEvents},"lastProgressSequence":${updated.lastProgressSequence ?: "null"},"lastProgressCode":"${updated.lastProgressCode}","endReason":"${updated.endReason}"}""")
+                """{"schemaVersion":1,"state":"${updated.state.name}","occurrences":${updated.occurrences},"firstTriggerSequence":${capture.trigger.sequence},"firstTriggerAt":${capture.trigger.timestampEpochMs},"lastTriggerSequence":${updated.lastTriggerSequence},"lastTriggerAt":${updated.lastTriggerAt},"highestLevel":"${updated.highestLevel.name}","lastEvidenceSequence":${updated.lastEvidenceSequence},"progressEvents":${updated.progressEvents},"lastProgressSequence":${updated.lastProgressSequence ?: "null"},"lastProgressCode":"${updated.lastProgressCode}","endReason":"${updated.endReason}","incidentSignature":"${updated.incidentSignature}","consecutiveFailures":${updated.consecutiveFailures}}""")
             capture.transaction = updated
             true
         } catch (_: Exception) {

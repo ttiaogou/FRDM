@@ -35,4 +35,15 @@ class RunIncidentClassificationPolicyTest {
         assertEquals(RunIncidentCaptureTier.FULL,
             RunIncidentClassificationPolicy.classify(event(RunLogLevel.ERROR, "FAILED")).captureTier)
     }
+
+    @Test fun signatureIsStableForSameCauseAndChangesForDifferentCause() {
+        val first = event(RunLogLevel.WARN, "RETRY")
+        val same = first.copy(sequence = 99L, timestampEpochMs = 999L, elapsedRealtimeMs = 999L)
+        val different = event(RunLogLevel.WARN, "RETRY", result = "DIFFERENT")
+        assertEquals(RunIncidentClassificationPolicy.signature(first),
+            RunIncidentClassificationPolicy.signature(same))
+        org.junit.Assert.assertNotEquals(RunIncidentClassificationPolicy.signature(first),
+            RunIncidentClassificationPolicy.signature(different))
+        assertEquals(64, RunIncidentClassificationPolicy.signature(first).value.length)
+    }
 }

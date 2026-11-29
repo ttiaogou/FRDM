@@ -30,7 +30,10 @@ class D02RIncidentLifecycleTest {
         assertEquals(2L, store.stats.merged)
         assertTrue(File(incident, "change_evidence.json").isFile)
         assertTrue(File(incident, "change_evidence.json").readText().contains("LEVEL_OR_STREAK_CHANGE"))
+        assertTrue(File(incident, "change_evidence.json").readText().contains("\"consecutiveFailures\":3"))
+        assertTrue(File(incident, "capture.json").readText().contains("\"incidentSignature\":\""))
         assertTrue(File(incident, "transaction.json").readText().contains("\"occurrences\":3"))
+        assertTrue(File(incident, "transaction.json").readText().contains("\"consecutiveFailures\":3"))
         store.observe(event(4, RunLogLevel.INFO, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE"), emptyList())
         store.observe(event(5, RunLogLevel.WARN), emptyList())
         // Same active transaction may merge; streak itself must reset and start
