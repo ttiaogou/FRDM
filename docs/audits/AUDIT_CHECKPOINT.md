@@ -5,18 +5,24 @@
 | 字段 | 当前记录 |
 | --- | --- |
 | repository / branch | ttiaogou/FRDM / PP |
-| reviewedHead | a2db253bfb0d0a26fdf1abf9572c368dc65e8f27 |
-| reviewedTree | ed30580e451ff380e7bd3f0ef0018987f7c8c5e5 |
-| 已验收工程基线 | PP b9adcef41e986305905dcb8dad14cbe72bc99e6b；[完整 CI 46263869251](https://github.com/ttiaogou/FRDM/actions/runs/46263869251) completed/success |
-| 当前任务 | PP CI 修复：D02RIncidentLifecycleTest 精确事务恢复和取证窗口期望不一致 |
-| 当前状态 | CI 46272969607 单测 D02RIncidentLifecycleTest:44 失败；架构、OCR、CodeQL 成功，Freedom APK skipped；仅修正测试场景对非匹配终态及取证窗口独立性的验证，新 CI 待验 |
-| 验证策略 | 保留原连续失败、聚合、证据断言；新增非匹配恢复事件不结案、相同事务第4次失败、超时关闭窗口的明确验证；完整 Gradle、CodeQL、架构检查、APK 由提交 CI 核验；无本地 Gradle/checkout |
+| reviewedHead | 215b4c1642cd73eb4d276ccd965b3aa41199ca61 |
+| reviewedTree | 4d7562f747c69a8ba37fab97b5db8d424a152eaf |
+| 已验收工程基线 | PP fe8a580f3f2ef00bd73de915fc8ef15b84ac8894；[完整 CI 46275570577](https://github.com/ttiaogou/FRDM/actions/runs/46275570577) completed/success |
+| 当前任务 | PP CI：恢复 APK 并行构建，正式发布继续依赖全部必要检查 |
+| 当前状态 | BGP-03 串行等待已定位；并行构建与正式上传拆分，签名/完整性校验保留；新 CI 待验 |
+| 验证策略 | 保留全部架构、Gradle、业务结果、OCR 和 CodeQL 检查；R09-F 保留同 runner 配套签名，新增发布依赖、候选字节校验和负向门禁测试；无本地 checkout/Gradle，完整验证依赖 Actions |
 | 设备验收 | 用户认可 150454-430 2+2+2 及再次进入招呼列表、150757-156 拦截成功与 1/2；详见 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)；APK SHA 未核验，历史其余未覆盖场景保留 |
 | 当前职责建档 | 32 项：A 16、B 12、C 4；证据基线仍按职责表，不虚报逐方法核查 |
 | 台账 | 54 项：RETAINED 3、CANDIDATE 16、OPEN 3、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 22 |
 | 工作区 | 远端 Git tree/compare；无本地 checkout 验证 |
-| 改动范围 | 仅 D02RIncidentLifecycleTest.kt 与本检查点；生产业务、手势、安全断言、事务匹配和窗口时长不改 |
-| 下一阶段 | 核验新提交完整 CI/APK；真机未执行 |
+| 改动范围 | 仅 android-build.yml、test_pp_r09f_apk_delivery.py 与本检查点；不改生产源码、业务回归或安全断言 |
+| 下一阶段 | 核验新提交各 job、正式三份 APK、签名和并行实际耗时；真机不涉及本次 CI 变更，未执行 |
+
+## CI 并行构建证据
+
+- BGP-03（96f7c87b5aa6b963798a17339b20ca17fed1d0ef）将 build-freedom-apk 的 needs 从 arch-guard 扩为四个 gate。CI 46275570577：架构 129s，测试 221s，OCR 62s，CodeQL 328s，主 APK 289s；主 APK 在架构完成 333s 后开始，整轮 755s。
+- 现行方案：主 APK 构建恢复只依赖 arch-guard；普通、精简与配套 OCR 仍在同 runner 构建和签名校验，内部候选仅作 job 间传输、保留 1 天，非正式交付。发布 job 依赖全部五项前置成功，校验候选 SHA256 后才发布原三份正式工件。候选仍对有 Actions 工件访问权限者可见；不作为验收或正式交付凭据。
+- 独立 OCR 构建与配套 OCR 构建有重复编译成本，但分别承担独立测试和同签名交付，暂保留。CodeQL stub 按现有兼容用途保留，不删除。无生产职责变化。新 CI、APK 实物、实际性能待核验。
 
 ## R11-B 证据
 
