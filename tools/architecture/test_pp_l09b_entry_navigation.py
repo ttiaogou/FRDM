@@ -299,6 +299,11 @@ def restore_l10c_fixture_source(path, source):
     return source
 
 def restore_l10c_source(path, source):
+    # D02-R is a strict, independently pinned successor. Reconstruct it
+    # before any L10-C/B historical line inverse, without changing old SHA.
+    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
+    if path in D02R_SOURCE and git_blob(source.encode("utf-8")) == D02R_SOURCE[path][1]:
+        source = restore_d02r_source(path, source)
     source = restore_l10c_fixture_source(path, source)
     if path not in L10C_MIGRATIONS:
         return source

@@ -763,6 +763,18 @@ class PpR00FreezeTest(unittest.TestCase):
             self.assertNotIn(path, reviewed_s0)
             self.assertEqual(predecessor, reviewed_s1[path])
             reviewed_s1[path] = successor
+        # D02-R follow-up: exact successor for codec-budget-safe decision evidence.
+        for path, predecessor, successor in (
+            ("app/src/main/java/com/freedom/data/RunIncidentAiExport.kt",
+             "ed37810bd3ea8ea6ad2ce92fe63a849f02f43d48",
+             "a218d68b2203a5a4b3279dc8ecefe1dcf25444eb"),
+            ("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt",
+             "506727fa7aa4f15d70b16bf9b126cb5fa9a173d7",
+             "c4fc2b356c466de4713e457dda66908983c74f15"),
+        ):
+            self.assertNotIn(path, reviewed_s0)
+            self.assertEqual(predecessor, reviewed_s1[path])
+            reviewed_s1[path] = successor
         self.assertEqual([], freeze_violations(
             reviewed_s0, reviewed_s1, actual))
 

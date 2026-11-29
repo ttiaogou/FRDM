@@ -214,8 +214,9 @@ class AiReplyObservationRuntime(
                 reason = rule,
                 result = actual,
                 inputOrigin = "STATE_MACHINE_DECISION",
-                inputOriginEvidence = "rule=" + rule + ";expected=" + expected +
-                    ";next=" + nextAction
+                // Codec caps this field at 80 chars; rule is the typed
+                // reason field and the other two facts remain complete here.
+                inputOriginEvidence = "expected=" + expected + ";next=" + nextAction
             ))
         }
     }

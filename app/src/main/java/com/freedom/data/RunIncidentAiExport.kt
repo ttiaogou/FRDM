@@ -418,7 +418,10 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                         .put("phase", if (event.optString("eventType") == "RECOVERY_TRANSACTION_RESOLVED" &&
                             event.optString("result") == "ACTIVE") "POST_RECOVERY"
                             else envelope.optString("phase"))
-                        .put("rule", token("rule") ?: "NOT_EMITTED_BY_PRODUCER")
+                        .put("rule", token("rule") ?:
+                            (if (producer) event.optString("reason").takeIf {
+                                it.matches(Regex("[A-Z0-9_]{1,100}"))
+                            } else null) ?: "NOT_EMITTED_BY_PRODUCER")
                         .put("decisionSource", if (producer) "PRODUCER_BRANCH" else "LEGACY_EVENT_SUMMARY")
                         .put("decisionInput", JSONObject()
                             .put("previousState", event.opt("previousState") ?: JSONObject.NULL)

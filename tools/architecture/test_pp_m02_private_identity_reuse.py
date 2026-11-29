@@ -19,6 +19,9 @@ D2C_PERSIST_AFTER = "        if (batch.windowSessionKey.isNullOrBlank()) return\
 def restore_m02_adapter(source):
     """Reverse exactly the D2-C history admission hunk before the existing M02 proof."""
     from tools.architecture.test_pp_r00_freeze import git_blob
+    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
+    if git_blob(source.encode("utf-8")) == D02R_SOURCE[ADAPTER][1]:
+        source = restore_d02r_source(ADAPTER, source)
     from tools.architecture.test_pp_m01e_private_detail_message_search import restore_m01d2c_adapter
     if "    override fun resolveChatDetailSearchSwipeViewport(" in source:
         source = restore_m01d2c_adapter(source)
@@ -34,6 +37,9 @@ def restore_m02_adapter(source):
 def restore_m01c_adapter(path, source):
     """Reverse only the reviewed M02 hunk; historical inverses remain exact."""
     from tools.architecture.test_pp_r00_freeze import git_blob
+    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
+    if path == ADAPTER and git_blob(source.encode("utf-8")) == D02R_SOURCE[ADAPTER][1]:
+        source = restore_d02r_source(ADAPTER, source)
     if path != ADAPTER:
         return source
     if D2C_PERSIST_AFTER in source:
@@ -55,6 +61,9 @@ COMPONENT_INSERTION = "    /** Do not use a name lookup to bypass an already blo
 def restore_m01c_components(source):
     """Reverse only the M02 read-only query, checking both exact owner versions."""
     from tools.architecture.test_pp_r00_freeze import git_blob
+    from tools.architecture.test_pp_d02r_full_contract_migration import SOURCE as D02R_SOURCE, restore_d02r_source
+    if git_blob(source.encode("utf-8")) == D02R_SOURCE[COMPONENTS][1]:
+        source = restore_d02r_source(COMPONENTS, source)
     if git_blob(source.encode("utf-8")) != COMPONENT_AFTER:
         raise AssertionError("M02 live identity owner changed")
     if source.count(COMPONENT_INSERTION) != 1:

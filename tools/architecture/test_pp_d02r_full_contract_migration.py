@@ -23,7 +23,7 @@ SOURCE = {
   ],
   "app/src/main/java/com/freedom/data/RunIncidentAiExport.kt": [
     "e35674d9a5cc1fae0cdcf1c1799677c32c36b6b1",
-    "ed37810bd3ea8ea6ad2ce92fe63a849f02f43d48"
+    "a218d68b2203a5a4b3279dc8ecefe1dcf25444eb"
   ],
   "app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageOcrProcessor.kt": [
     "a2747a151cca6a3a4d432c996cefd1882a68d17b",
@@ -39,7 +39,7 @@ SOURCE = {
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
     "8ca4a7faca5f477558854f37aa9253ed9b32057f",
-    "506727fa7aa4f15d70b16bf9b126cb5fa9a173d7"
+    "c4fc2b356c466de4713e457dda66908983c74f15"
   ]
 }
 EDITS = {
@@ -196,7 +196,7 @@ EDITS = {
     ],
     [
       "                            event.optString(\"result\") == \"ACTIVE\") \"POST_RECOVERY\"\n                            else envelope.optString(\"phase\"))\n                        .put(\"rule\", \"NOT_EMITTED_BY_PRODUCER\")\n                        .put(\"decisionInput\", JSONObject()\n                            .put(\"previousState\", event.opt(\"previousState\") ?: JSONObject.NULL)",
-      "                            event.optString(\"result\") == \"ACTIVE\") \"POST_RECOVERY\"\n                            else envelope.optString(\"phase\"))\n                        .put(\"rule\", token(\"rule\") ?: \"NOT_EMITTED_BY_PRODUCER\")\n                        .put(\"decisionSource\", if (producer) \"PRODUCER_BRANCH\" else \"LEGACY_EVENT_SUMMARY\")\n                        .put(\"decisionInput\", JSONObject()\n                            .put(\"previousState\", event.opt(\"previousState\") ?: JSONObject.NULL)"
+      "                            event.optString(\"result\") == \"ACTIVE\") \"POST_RECOVERY\"\n                            else envelope.optString(\"phase\"))\n                        .put(\"rule\", token(\"rule\") ?:\n                            (if (producer) event.optString(\"reason\").takeIf {\n                                it.matches(Regex(\"[A-Z0-9_]{1,100}\"))\n                            } else null) ?: \"NOT_EMITTED_BY_PRODUCER\")\n                        .put(\"decisionSource\", if (producer) \"PRODUCER_BRANCH\" else \"LEGACY_EVENT_SUMMARY\")\n                        .put(\"decisionInput\", JSONObject()\n                            .put(\"previousState\", event.opt(\"previousState\") ?: JSONObject.NULL)"
     ],
     [
       "                            .put(\"inputOrigin\", event.opt(\"inputOrigin\") ?: JSONObject.NULL))\n                        .put(\"reason\", event.opt(\"reason\") ?: JSONObject.NULL)\n                        .put(\"expectedResult\", \"NOT_EMITTED_BY_PRODUCER\")\n                        .put(\"actualResult\", event.opt(\"result\") ?: JSONObject.NULL)\n                        .put(\"currentState\", event.opt(\"currentState\") ?: JSONObject.NULL)\n                        .put(\"nextAction\", \"NOT_EMITTED_BY_PRODUCER\")\n                        .put(\"sourcePath\", \"timeline.jsonl\"))\n                }\n            }",
@@ -252,7 +252,7 @@ EDITS = {
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
     [
       "    }\n\n    fun isPrivateFollowUpActive(): Boolean = privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null\n",
-      "    }\n\n    /** Decision evidence at actual branch points; never changes the chosen business action. */\n    private fun recordPrivateDecisionEvidence(\n        rule: String, expected: String, actual: String, nextAction: String\n    ) {\n        runCatching {\n            onDiagnosticLog(RunDiagnosticInput(\n                eventType = \"EVIDENCE_STATE_DECISION\",\n                level = RunLogLevel.INFO,\n                category = RunLogCategory.TASK,\n                component = \"PrivateMessagesTraversal\",\n                message = \"Decision evidence: \" + rule,\n                taskId = \"AI_REPLY_PRIVATE_MESSAGES\",\n                previousState = privateMessagesTraversalTaskExecutor.phase.name,\n                currentState = actual,\n                reason = rule,\n                result = actual,\n                inputOrigin = \"STATE_MACHINE_DECISION\",\n                inputOriginEvidence = \"rule=\" + rule + \";expected=\" + expected +\n                    \";next=\" + nextAction\n            ))\n        }\n    }\n\n    fun isPrivateFollowUpActive(): Boolean = privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null\n"
+      "    }\n\n    /** Decision evidence at actual branch points; never changes the chosen business action. */\n    private fun recordPrivateDecisionEvidence(\n        rule: String, expected: String, actual: String, nextAction: String\n    ) {\n        runCatching {\n            onDiagnosticLog(RunDiagnosticInput(\n                eventType = \"EVIDENCE_STATE_DECISION\",\n                level = RunLogLevel.INFO,\n                category = RunLogCategory.TASK,\n                component = \"PrivateMessagesTraversal\",\n                message = \"Decision evidence: \" + rule,\n                taskId = \"AI_REPLY_PRIVATE_MESSAGES\",\n                previousState = privateMessagesTraversalTaskExecutor.phase.name,\n                currentState = actual,\n                reason = rule,\n                result = actual,\n                inputOrigin = \"STATE_MACHINE_DECISION\",\n                // Codec caps this field at 80 chars; rule is the typed\n                // reason field and the other two facts remain complete here.\n                inputOriginEvidence = \"expected=\" + expected + \";next=\" + nextAction\n            ))\n        }\n    }\n\n    fun isPrivateFollowUpActive(): Boolean = privateMessagesTraversalTaskExecutor.activePrivateFollowUp != null\n"
     ],
     [
       "                \"cacheWrite=false；保持检查点，待原行新鲜可操作证据确认；scope=$scope\")\n            if (!listEvaluation.incompleteUnreadAllowsIndependentTraversal) {\n                recoverRetryablePrivateList(\"PRIVATE_INCOMPLETE_UNREAD_ROW\")\n                return",

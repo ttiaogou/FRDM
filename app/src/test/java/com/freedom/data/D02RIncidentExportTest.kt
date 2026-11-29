@@ -32,8 +32,8 @@ class D02RIncidentExportTest {
             "OCR_BATCH_HASH", "SOURCE_CALLBACK_VERIFIED", "FAILED")
         val decision = typed(3, "EVIDENCE_STATE_DECISION", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             RunLogLevel.INFO, "STATE_MACHINE_DECISION",
-            "rule=INCOMPLETE_UNREAD_EVIDENCE;expected=RETRY_ON_FRESH_LIST;next=RECOVER_RETRYABLE_PRIVATE_LIST",
-            "RETRYABLE")
+            "expected=RETRY_ON_FRESH_LIST;next=RECOVER_RETRYABLE_PRIVATE_LIST",
+            "RETRYABLE").copy(reason = "INCOMPLETE_UNREAD_EVIDENCE")
         val events = listOf(before, trigger, decision)
         File(dir, "events.jsonl").writeText(events.joinToString("\n") {
             RunDiagnosticEventJsonCodec.encode(it)
