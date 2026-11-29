@@ -209,6 +209,35 @@ class ChatMessageReadCoordinatorTest {
         assertEquals(2, port.requestedSnapshots.size)
     }
 
+
+    @Test
+    fun timedOutOcrCanStartFreshStructuralObservationAndRejectLateOcrResult() {
+        val scheduler = FakeScheduler()
+        val page = snapshot("original-detail")
+        val refreshed = snapshot("fresh-detail")
+        val port = TestMessagePort()
+        var validated = 0
+        lateinit var coordinator: ChatMessageReadCoordinator
+        coordinator = coordinator(scheduler, port, inspect = { refreshed },
+            current = { requested, _, active -> requested == refreshed && active == refreshed },
+            onResult = { _, _, _ -> validated++ })
+        assertTrue(coordinator.requestOcr(page, 10,
+            onTimeout = { coordinator.request(refreshed) },
+            onFailure = { error("unexpected read failure") }) { _, _ ->
+            error("expired OCR cannot become a business result")
+        })
+        val expiredCallback = requireNotNull(port.pendingCallback)
+        scheduler.runNext(ChatMessageReadCoordinator.DEFAULT_CALLBACK_TIMEOUT_MS)
+        assertTrue(coordinator.isInFlight)
+        assertEquals(listOf(refreshed), port.requestedSnapshots)
+        expiredCallback(batch())
+        assertTrue(coordinator.isInFlight)
+        requireNotNull(port.pendingCallback)(batch())
+        scheduler.runNext(0L)
+        assertEquals(1, validated)
+        assertFalse(coordinator.isInFlight)
+    }
+
     @Test
     fun ocrTimeoutAndLateCallbackCannotReleaseNewRead() {
         val page = snapshot("same-chat")

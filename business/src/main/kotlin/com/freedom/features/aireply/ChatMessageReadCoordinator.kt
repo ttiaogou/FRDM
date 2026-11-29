@@ -55,6 +55,7 @@ internal class ChatMessageReadCoordinator(
     // R07-E: scheduler-owned visit evidence and retry lifetime. Worker admission still uses
     // requestGeneration only. Runtime continues to supply task, lease and send-proof policy.
     var messageReadRetryTask: ScheduledTask? = null
+    var messageReadRetryGeneration = 0L
     var messageReadRetryCount = 0
     /** Read-only send-proof admission failures use the existing unbounded recovery backoff. */
     var deferredSendProofRetryAttempt = 0
@@ -67,6 +68,7 @@ internal class ChatMessageReadCoordinator(
     var greetingModelFailureRecovery:
         com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
     var greetingModelFailureRecoveryTask: ScheduledTask? = null
+    var greetingModelFailureRetryGeneration = 0L
 
 
     private data class StableVisualReadFailure(
@@ -84,14 +86,17 @@ internal class ChatMessageReadCoordinator(
         private set
     var draftReadRetries = 0
     var draftRetryTask: ScheduledTask? = null
+    var draftRetryGeneration = 0L
     /** Private retry state never grants UI permission or counts as a send receipt. */
     var privateOcrRecoveryAttempt = 0
     var privateModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
     var privateModelFailureRecoveryTask: ScheduledTask? = null
+    var privateModelFailureRetryGeneration = 0L
     var privateModelRetryAwaitingDraft = false
 
 
     fun clearGreetingModelFailureRetry() {
+        greetingModelFailureRetryGeneration++
         greetingModelFailureRecoveryTask?.cancel()
         greetingModelFailureRecoveryTask = null
         greetingModelFailureRecovery = null
@@ -104,6 +109,8 @@ internal class ChatMessageReadCoordinator(
     }
 
     fun clearPrivateReadAndModelRetry() {
+        draftRetryGeneration++
+        privateModelFailureRetryGeneration++
         draftReadRetries = 0
         draftRetryTask?.cancel()
         draftRetryTask = null
@@ -145,6 +152,7 @@ internal class ChatMessageReadCoordinator(
     }
 
     fun cancelMessageReadRetry() {
+        messageReadRetryGeneration++
         messageReadRetryTask?.cancel()
         messageReadRetryTask = null
         messageReadRetryCount = 0

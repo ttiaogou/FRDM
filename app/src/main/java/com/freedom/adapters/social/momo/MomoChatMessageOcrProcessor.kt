@@ -245,9 +245,11 @@ internal class MomoChatMessageOcrProcessor(
                     AndroidScreenshotScope.DISPLAY -> "整屏截图"
                     AndroidScreenshotScope.TARGET_WINDOW -> "目标窗口截图"
                 } + "；观察期间监控悬浮窗隐藏=${if (frame.monitorOverlayHidden) "是" else "未确认"}"
-                val deliver: (MomoChatOcrResult) -> Unit = { result ->
+                // Timeout may retire only its own winning batch, never a newer Binder request.
+                val deliverWinning: (MomoChatOcrResult, () -> Unit) -> Unit = { result, onWinner ->
                     if (completionDelivered.compareAndSet(false, true)) {
                         timeoutHandler.removeCallbacks(timeoutRunnable)
+                        onWinner()
                         // Only the winning, complete recognition callback can publish reuse
                         // evidence. A timed-out worker must never seed a later batch.
                         val validResult = if (isCurrent()) result else invalidatedResult("BEFORE_DELIVERY")
@@ -284,11 +286,13 @@ internal class MomoChatMessageOcrProcessor(
                         }
                     }
                 }
+                val deliver: (MomoChatOcrResult) -> Unit = { result -> deliverWinning(result) {} }
                 timeoutRunnable = Runnable {
-                    // Returning a timeout to the caller does not release batch admission: the
-                    // worker may still be blocked in a synchronous Binder transaction.
-                    ocrManager.markTimedOut("OCR 批次超过 ${OCR_BATCH_TIMEOUT_MS}ms；结果已对调用方超时")
-                    deliver(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "本地 OCR 超时；已隔离当前批次并停用旧 Binder 连接"))
+                    // Keep the worker lease until its actual exit; a losing timeout is a no-op.
+                    deliverWinning(MomoChatOcrResult(emptyMap(), targets.size, targets.size,
+                        "本地 OCR 超时；已隔离当前批次并停用旧 Binder 连接")) {
+                        ocrManager.markTimedOut("OCR 批次超过 ${OCR_BATCH_TIMEOUT_MS}ms；结果已对调用方超时")
+                    }
                 }
                 if (!timeoutHandler.postDelayed(timeoutRunnable, OCR_BATCH_TIMEOUT_MS)) {
                     runCatching { bitmap.recycle() }

@@ -421,3 +421,11 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - reviewedTree: `13d7e6d5afd727278f087cf4c37055fab3ce61a1`
 - 基线完整 CI 46289072893 success；范围 FULL-01/02/04/06，使用原有 classifier、batch suffix 证明、runtime、read coordinator、恢复调度与日志入口。新增四项脱敏结构/有效序列/私聊招呼组合回归，纳入原结果映射；不变更 owner，不新增或删除文件，不改手势、指纹、发送、配额、CI 或断言。
 - 本地完整 Gradle 未执行，CI 和设备待验；先确认正向正文/媒体保护、未确认行拒绝、结构变化后恢复 OCR 与草稿、未产生虚假配额或返回。FULL-03/05/07/08、FULL-09 后续独立处理。
+
+
+## 全业务链集中施工第二批：OCR恢复续接、任务生命周期与异步回调隔离
+
+- reviewedHead: `627e651183ef5c5e54d90db58541cfee06ca61d6`; reviewedTree: `4fc845dd2dd19301892289d1010ab72716410af9`; baseline Freedom CI 46294707116 success。
+- 范围 FULL-03/05/07。OCR timeout 连接隔离仅在唯一 winning callback 执行；用户停止收尾进程级未决恢复 lane 并记录 INTERRUPTED；旧调度回调的共享句柄清理受 visit/代次/调度令牌约束。
+- 修改既有业务/Android 文件、已有 Kotlin 回归文件及两份治理记录。无新文件、无删除、无架构 owner、无指纹/手势/时间参数/安全断言更改。观测沿用原统一诊断。
+- 本地 Android Gradle 与真机 NOT_RUN；完整 CI/APK 以及二次 Git diff 以实际运行结果为准，未验证不得关闭 FULL-03/05/07。第三批 FULL-08/09 独立保留。

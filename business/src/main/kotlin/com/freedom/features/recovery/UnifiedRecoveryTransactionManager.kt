@@ -218,6 +218,31 @@ class UnifiedRecoveryTransactionManager(
             it.runGeneration == currentRunGeneration()
         }
 
+    /**
+     * Only explicit end of the user run retires unresolved recovery evidence. The run
+     * coordinator revokes the old generation before invoking this hook, so do not filter
+     * these records by the new current generation. A stop is not successful recovery.
+     */
+    @Synchronized
+    fun onUserRunStopped(): Int {
+        val interrupted = transactions.toList()
+        transactions.clear()
+        interrupted.forEach { (key, snapshot) ->
+            diagnostic(
+                RecoveryEventIdentity(
+                    taskId = snapshot.taskId,
+                    routeId = snapshot.routeId,
+                    runGeneration = snapshot.runGeneration,
+                    checkpointId = snapshot.checkpointId,
+                    observationGeneration = snapshot.observationGeneration
+                ),
+                key.laneId, "INTERRUPTED", RecoveryTransactionState.STOPPED_BY_USER,
+                "USER_STOPPED", RunLogLevel.INFO
+            )
+        }
+        return interrupted.size
+    }
+
     @Synchronized
     fun trackedTaskIds(): Set<String> =
         transactions.values.filter { it.runGeneration == currentRunGeneration() }

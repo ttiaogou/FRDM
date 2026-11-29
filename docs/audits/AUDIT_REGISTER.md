@@ -231,3 +231,14 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | FULL-06 | 活性/高 | 原 6324–6332 普通列表私聊 callback=false 后无显式重检；招呼同类。仅已准入但没有草稿占用/成功终态走原有低频重检，不把未启动当成功；private recovery attempt 在草稿实际占用时复位。 | VERIFY_PENDING | 普通私聊 callback 首次拒绝后再次准入组合测试；招呼待真机 |
 
 基线 PP `1522f74d020efd08296bbae9758d9991fc22c9c9`，Freedom CI 46289072893 五 job success。FULL-03/05/07/08 及整条真实业务组合 FULL-09 保留待后续阶段；没有证明可删的旧代码。原始 Android 节点/原生插件与模型服务未执行；组合测试使用脱敏结构及 fake port，不能宣称真机等价。保持原架构、原门禁、手势、页面指纹、发送、配额、持久化、CI 不变。
+
+
+## FULL-03/05/07：OCR恢复续接、用户停止与异步代次隔离（2026-11-29）
+
+| 编号 | 分类 | 源码证据与本轮修复 | 状态 | 验证与遗留 |
+| --- | --- | --- | --- | --- |
+| FULL-03 | OCR恢复/高 | `MomoChatMessageOcrProcessor` 的 60s 批次超时原先在唯一完成 CAS 前执行 `OcrManager.markTimedOut`，存在已完成批次的迟到超时误伤较新 Binder 连接风险。仅让胜出的超时批次隔离连接；原工作线程实际退出前保留独占批次租约。`ChatMessageReadCoordinator` 原 65s watchdog、OCR 结果代次拒绝、原会话新快照重检保留，并加入超时后新鲜结构读取及旧结果拒绝回归。 | VERIFY_PENDING | JVM/CI 组合验证待核；真实 OCR 插件 Binder 超时与恢复必须真机复核，不得推断已恢复成功。 |
+| FULL-05 | 停止终态/高 | `RunSessionCoordinator` 已在清理旧业务运行时前推进运行代次；`AppCompositionRoot.onUserRunEnded` 原仅清理恢复调度与检查点，进程 `UnifiedRecoveryTransactionManager` 可能仍保留旧代次未决事务。增加显式用户运行结束通知，对现有全部未决 lane 记录 `RECOVERY_TRANSACTION_INTERRUPTED` / `STOPPED_BY_USER` 并退休；不记录虚假的 `RESOLVED`，不用于普通 Service 重连或跨任务交接。 | VERIFY_PENDING | 增加跨代次未决事务被用户停止收尾的回归；真实停止/归档关联待真机复核。 |
+| FULL-07 | 回调隔离/高 | `AiReplyObservationRuntime` 的部分重试任务曾在检查旧代次/旧 visit 之前清空共享句柄。现有单一 sessionTransition 句柄通过调度令牌与现有 run/action 代次隔离；消息读取、草稿、模型恢复、准备重试先校验代次再清句柄，取消时推进代次，原定时参数与原租约/指纹/发送保护不变。 | VERIFY_PENDING | 需核实 CI 现有全量 Kotlin 回归与真机跨任务切换；不宣称已穷尽全部异步回调。 |
+
+保留 FULL-08（发送成功证据边界）与 FULL-09（生产完整链路组合回归）为后续独立任务。本轮不改手势算法、UI 写授权、安全断言、页面指纹、重试间隔、配额或持久数据契约；不删除测试及文件。观测系统复用现有诊断事件与日志入口，不新增 owner、导出接口或采集预算。尚无证据证明可删除旧代码。

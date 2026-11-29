@@ -908,6 +908,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                 if (entryPageRetryDelegate.isInitialized()) entryPageRetry.cancel()
             },
             onUserRunEnded = {
+                // An explicit stop must also close older-generation recovery evidence.
+                root.recoveryTransactionManager.onUserRunStopped()
                 root.recoveryScheduleRepository.clear()
                 root.privateMessagesRecoveryScheduleRepository.clear()
                 root.receivedGreetingsRecoveryScheduleRepository.clear()

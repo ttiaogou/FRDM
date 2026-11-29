@@ -52,6 +52,28 @@ class UnifiedRecoveryTransactionManagerTest {
         assertFalse(closed.message.contains("private-checkpoint"))
     }
 
+
+    @Test
+    fun userStopRetiresOlderAndCurrentRecoveryLanesAsInterruptedNotResolved() {
+        val events = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        var runGeneration = 7L
+        val manager = UnifiedRecoveryTransactionManager({ runGeneration }, onDiagnosticLog = events::add)
+        val privateId = identity("AI_REPLY_PRIVATE_MESSAGES", generation = 7L, checkpoint = "private")
+        val greetingId = identity("AI_REPLY_RECEIVED_GREETINGS", generation = 8L, checkpoint = "greeting")
+        assertTrue(manager.dispatch(privateId, RecoveryTransactionEvent.UnknownPage(),
+            RecoveryTransactionState.ACTIVE) { RecoveryTransactionState.RECOVERING }.accepted)
+        runGeneration = 8L
+        assertTrue(manager.dispatch(greetingId, RecoveryTransactionEvent.UnknownPage(),
+            RecoveryTransactionState.ACTIVE) { RecoveryTransactionState.RECOVERING }.accepted)
+        assertEquals(2, manager.onUserRunStopped())
+        assertTrue(manager.trackedTaskIds().isEmpty())
+        assertEquals(0, manager.onUserRunStopped())
+        val interrupted = events.filter { it.eventType == "RECOVERY_TRANSACTION_INTERRUPTED" }
+        assertEquals(2, interrupted.size)
+        assertTrue(interrupted.all { it.result == "STOPPED_BY_USER" && it.reason == "USER_STOPPED" })
+        assertTrue(events.none { it.eventType == "RECOVERY_TRANSACTION_RESOLVED" })
+    }
+
     private fun dispatcher(manager: UnifiedRecoveryTransactionManager) =
         RecoveryEventDispatcher(UnifiedRecoveryTransactionStateMachine(), sharedManager = manager)
 
