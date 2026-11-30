@@ -47,6 +47,14 @@ class PrivateMessagesGoldenClosureTest {
         }
         val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(executor.checkpoint()) }
         val closure = mutableListOf<String>()
+        assertTrue(restored.isRestoredViewportCompatible(snapshot))
+        assertTrue(restored.hasRestoredViewportContinuity(snapshot))
+        val restoredResult = restored.evaluateListSnapshot(snapshot, false, 2)
+        assertEquals(null, restoredResult.unreadAdmissionDecision)
+        assertEquals(SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP, restored.phase)
+        assertEquals(setOf(key(completed)), restored.attemptedSessionKeys)
+        assertEquals(confirmedReceipt, restored.checkpointLastSuccessfulTaskId)
+        assertFalse(restored.scanContinuityRecoveryPending)
         closure += "READ:${restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText}"
 
         // The reply context is built from the same observed incoming message that begins this
