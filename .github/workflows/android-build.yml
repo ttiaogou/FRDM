@@ -93,7 +93,8 @@ jobs:
             :core:test \
             :gesture-core:test \
             :gesture-runtime:test \
-            :app:testDebugUnitTest
+            :app:testDebugUnitTest \
+            :ocr-plugin:testDebugUnitTest
 
       - name: Require executed business capability regressions
         run: python3 tools/architecture/verify_business_results.py
@@ -132,7 +133,7 @@ jobs:
 
   build-freedom-apk:
     name: Build Freedom debug APK
-    needs: arch-guard
+    needs: [arch-guard, test]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -189,7 +190,7 @@ jobs:
 
   build-ocr-plugin-apk:
     name: Build OCR plugin debug APK
-    needs: arch-guard
+    needs: [arch-guard, test]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -250,13 +251,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run OCR plugin unit tests
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p "$HOME/.cache/freedom-ocr"
-          gradle --no-daemon --build-cache \
-            -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
-            :ocr-plugin:testDebugUnitTest
 
       - name: Remove temporary development keystore
         if: ${{ always() }}
@@ -265,7 +259,7 @@ jobs:
 
   codeql:
     name: Java and Kotlin CodeQL analysis
-    needs: arch-guard
+    needs: [arch-guard, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read

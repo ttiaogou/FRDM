@@ -27,11 +27,15 @@ def violations(manifest, reports):
     golden = manifest.get("golden_closures", {})
     if set(golden) != GOLDEN_CLOSURE_IDS:
         issues.append("Golden closure mapping must contain exactly private, greetings and browse")
+    golden_entries = set()
     for closure, mapping in golden.items():
         if not isinstance(mapping, dict) or not mapping.get("suite") or not mapping.get("case"):
             issues.append("Invalid golden closure mapping: " + closure)
             continue
+        golden_entries.add((mapping["suite"], mapping["case"]))
         required.add(mapping["suite"])
+    if len(golden_entries) != len(GOLDEN_CLOSURE_IDS):
+        issues.append("Golden closures must have one distinct suite/case entry per closure")
     for capability, suites in capabilities.items():
         if not suites or len(set(suites)) != len(suites):
             issues.append("Empty or duplicate capability mapping: " + capability)

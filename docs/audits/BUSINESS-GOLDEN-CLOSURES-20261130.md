@@ -118,3 +118,12 @@
 
 `business_capability_evidence.json` 新增 `golden_closures`，`verify_business_results.py` 现在要求三条黄金用例在当前 Gradle XML 报告中实际执行且通过。旧组件、R02 trace、安全边界和历史测试仍保留，未删除、未跳过、未放宽断言。
 
+## 8. 第四批：退化注入与 CI 收敛
+
+本批在不改生产业务代码、不删除旧测试的前提下补充两类保护：
+
+- 退化注入：业务结果验证器现在拒绝任一黄金闭环的失败报告、缺失执行或跳过，并拒绝把三条闭环别名到同一个测试入口；对应 Python 测试逐条注入失败结果确认交付被阻断。
+- CI 收敛：Freedom APK、OCR plugin APK 和 CodeQL 均等待 `test` job 完成；OCR plugin 单元测试并入统一测试 job，避免 APK 已上传后才发现该模块测试失败。
+
+本批只收敛交付顺序和结果门禁，不冻结测试文件、类名或生产实现；真机完整复跑仍需单独验收，不能由 CI 通过替代。
+

@@ -16,9 +16,15 @@ def violations(source):
     issues = []
     parts = re.split(r"(?m)^  ([a-zA-Z0-9_-]+):[ \t]*$", source.split("jobs:\n", 1)[-1])
     jobs = dict(zip(parts[1::2], parts[2::2]))
-    for job in ("test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"):
-        if re.findall(r"^    needs: (.+)$", jobs.get(job, ""), re.M) != ["arch-guard"]:
-            issues.append("job must remain independent after architecture checks: " + job)
+    expected_needs = {
+        "test": ["arch-guard"],
+        "build-freedom-apk": ["[arch-guard, test]"],
+        "build-ocr-plugin-apk": ["[arch-guard, test]"],
+        "codeql": ["[arch-guard, test]"],
+    }
+    for job, expected in expected_needs.items():
+        if re.findall(r"^    needs: (.+)$", jobs.get(job, ""), re.M) != expected:
+            issues.append("job must converge on required checks: " + job)
     if re.search(r"^\s*continue-on-error:", source, re.M):
         issues.append("workflow must not mask failed checks")
     for job, task, artifact, apk in (
@@ -60,14 +66,13 @@ def violations(source):
         if body.count(task) != 1 or source.count(task) != 1:
             issues.append("APK must be built exactly once: " + task)
         conditions = re.findall(r"^\s*if: (.+)$", body, re.M)
-        expected = [TRUSTED] * 3 + (["${{ !cancelled() }}"] if job == "build-ocr-plugin-apk" else []) + ["${{ always() }}"]
+        expected = [TRUSTED] * 3 + ["${{ always() }}"]
         if conditions != expected:
             issues.append("unexpected condition could skip checks or bypass signing: " + job)
     ocr = jobs.get("build-ocr-plugin-apk", "")
-    if source.count(":ocr-plugin:testDebugUnitTest") != 1 or ocr.count(":ocr-plugin:testDebugUnitTest") != 1:
-        issues.append("OCR tests must run exactly once in the OCR job")
-    if not 0 <= ocr.find("- name: Upload OCR plugin debug APK") < ocr.find("- name: Run OCR plugin unit tests"):
-        issues.append("OCR test failure must not withhold a successfully signed build")
+    test_job = jobs.get("test", "")
+    if source.count(":ocr-plugin:testDebugUnitTest") != 1 or test_job.count(":ocr-plugin:testDebugUnitTest") != 1:
+        issues.append("OCR tests must run exactly once in the converged unit-test job")
     for obsolete in ("freedomShrinkDebug", "Freedom-slim-debug-apk", "freedom-slim-debug.apk",
                      "  publish-apks:", "actions/download-artifact", "freedom-apk-candidate"):
         if obsolete in source:
@@ -95,11 +100,11 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
     def test_rejects_serial_build_or_upload_and_failure_masking(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         for old, new in (
-            ("  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: arch-guard",
-             "  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: [arch-guard, test]"),
+            ("  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: [arch-guard, test]",
+             "  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: arch-guard"),
             ("    name: Unit tests and reports", "    name: Unit tests and reports\n    continue-on-error: true"),
             ("path: app/build/outputs/apk/debug/app-debug.apk", "path: arbitrary.apk"),
-            ("${{ !cancelled() }}", "success()"),
+            ("${{ always() }}", "success()"),
             ("  codeql:\n", "  publish-apks:\n    needs: [test, codeql]\n\n  codeql:\n"),
         ):
             self.assertIn(old, source)
