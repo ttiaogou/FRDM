@@ -1,4 +1,4 @@
-# AUDIT_CHECKPOINT — PP 当前治理检查点
+Y��x-���jם��i��+��j[h��ܢ���͵�:-jZ.����)޳p�"�8�S# AUDIT_CHECKPOINT — PP 当前治理检查点
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
@@ -180,271 +180,129 @@
 ## D01-F 本轮证据
 
 - 施工初始 R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68，[CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) 五项全部 success。提交前 PP 前进 R11-A/B，最终基线 04d704ef6137465f23c46768fe1fb5d4274e850a，[CI 46155874225](https://github.com/ttiaogou/FRDM/actions/runs/46155874225) 初查运行中。完整 tree 重新核对并保留 R11 变更及历史证据。用户截图显示三个按钮；授权唯一综合入口。
-- MainActivity 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c → 775008a3cc80927a913e569aa438c8e038dbad59；LogRecordsDialog cc26e51c6a2fb3788359b189ca23f979e1371f4f → 468cbf7f53b5cd88fed715847b09392d25fbabae。仅删独立诊断/归档按钮、launchLogExport、showArchiveExportActions、showSessionSampleArchiveExportPicker、confirmSessionSampleExport（含专属对话框），移除旧 picker 默认回调并更新封存提示。综合导出仍明确 includeAllDiagnostics=true、最近展示日志及全部已封存样本；有活动采集时保留仅导出已封存/确认停止并等待封存两种操作，不停止任务的默认选择不变。底层打包/回读/清理、诊断 writer、异常节点证据、布局保存及节点可视化不改。
-- [D01-F 精确迁移与单入口检测](../../tools/architecture/test_pp_d01f_single_export_entry.py)；原 D01-B/C/D4、R08-D 历史逆向继续核验，Kotlin 浮窗两个测试文件迁移过期 UI 契约；原 S0 与冻结清单不改。新 CI 待验，无本地 Gradle 或真机验收。
-- E02 现行预期改为主界面/悬浮入口均仅一个综合导出按钮。原 E06/E07 独立导出入口已退役，改为验证综合 ZIP 中对应采集/诊断子目录及内容；E08–E10 仍按原安全约束。保留 R11-A/B 最新真机证据及待验证项。
+- MainActivity 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c → 775008a3cc80927a913e569aa438c8e038dbad59；LogRecordsDialog cc26e51c6a2fb3788359b189ca23f979e1371f4f → 468cbf7f53b5cd88fed715847b09392d25fbabae。仅删独立诊断/归档按钮、launchLogExport、showArchiveExportActions、showSessionSampleArchiveExportPicker、confirmSessionSampleExport（含专属对话框），移除旧 picker 默认回调并更新封存提示。综合导出仍明确 includeAllDiagnostics=true、最近展示日志及全郼�]-�G����ƭy�X��ܝ��X�ܙ[�];�#9��:+�y�k��#��k��ԗАU��T�8� �"���y�$y.�y..���9����+�H��ӻ�#:)�k��Q9..�c�. 9c�+��o���i��/��'��!�+�.%9�!���T�U�Q;�#9��9d#9.��b�K���c���.���(K��9��a�y�cy��yk��[��Y[�8� ��"yk��fay���e�9c.�b!�U��Q��T������Q��T��&��.�.c��'�k��al� e9�:-a9��y/�y� HRT��S���#9.#ya`z+�9.�yd#9��c��o.�(c9d"9nm�.#yd#9�iy��8� �c���'�k���Ը� y�*�f�����x� z"��ic�� z`k��(y���.#yc�8� ��H
+���
+���&�d#9�o�d#yo �n.9�����yg*9c��[��Y[�9��oey�+�+�{�#9.)za�y�"�n���%�/���yi,z-)yca���a�yaizh�9��a�H�[��W�]�Y[��K���ۘ;�#9� 9i&�. 9�(yd#9�����:"���z(iza���.�/&��#9.�yc��M�9.�K�L��P�9�.�h�9���g�� ���9���h㹦�9k�za��.#y�/�k�x� ��H
+���J���&�g*9�9�"y��z b��*�+��+�y�k�.#z-��d�:/�y�&9�*�+��f.���y.)9.*��'�k��.&�b�ya���e�b!��+�a�yaiyc�+��U�QS��W��UW�P�T�SӘ;�&�c��a���e�� z` :`o�� y�$�kf9b�9/g9k�9aj9.#yb�8� �RH:/j:/�y/&9ab:a���*9��9i-9�#��k���[K�^X�Yۙ^;�#9am�.幥��.��.��.�y�/��.����SRUQЖW���P�T�;�&�f�9�i9�+:/k�.#y.��(j9�`9�"y.&�b�y⭹� y�.�b!��+�ga�m�)����� ��H
+�������&��!�a�RH��ӋҔ�ӓ9���.�������y�,yc���[�[��Y[�ZQ^ܝ9.���'��#9nm�h��b�9��9���.��L�M�� z(��� y�iy.#���9��z)����9�:(c9�l8� y�'�k���ԋ��*�f��'�.�� !yf�, �o%y�*9c�a���e�/j:/�HY]x� ��f�`"z, ��*ܚ]T�[X�Y�[�9o�zhn�d$y��:/�:(c9��oeyi%��9�빨!���oez/��a��#9.#y/&�a�ya�ym�l ykf:/�:(c;�&�c����9d"�T9.#y`f���9�9.&�b�y�`�fd9��9�`�� �. 9.*��*�f��\�[�[YH9.#y�by.��m�j�:+�H�T:fa9.���&��!�+�.+y�#��k��iy��9.#�kf9`�9/cy�k�� ��H
+��j�9�-�l`:fd
+���&��.�l$y�'��.�.��m�yg.��k�� yk�9�m:-�9�`9�"y⭹� y�.�a���e��y�:)����� y�'�k����K��*�f�n�����. 9c���'�.�� !H؜�\��][ےY;�":"���y��9/&��!y�f��!�T�U�Q;�"x� T��ԑP�ՑT�H9�9g.�aj9�(y� y�ez#��d�9��9���i&��hy.��T9�9���b,9����-��+8� �."�/�: �yb��.#yc��.��%�+�K��H:`&�/����9��y..�m칮�z-��c��)�y�`�� �g 9�"H�H9k��fay�����9b%�a*�)����hn{�#9.#yo����9bcy�!�..�k�9ajT��� �������T��9i&��hy.���f�`"yf�od�i#y�.��H9b'yi��k�z+�yg���..�NLYYYLL��ؙLX���ٍ�XX�Y�LL�L�;�#9.�9.�9g���m�o��/��!��L��Y�̌�M����͍��L��L����L�L�8� ��蹧"H�T�9�'�doydj9�'�� yc�+�x� ya���e�d�9k�9a�.��� ym�g*:/�9�����9.�8� ��H9g*9�蹧"yk�9ab�+�y.+yb�9aiz/�:(c8� y���e�8� y.��b�yd�9o �n.9�9��9d"9�f�`"{�#:j�:+�y.��.��o%y�*9�!�d$y��9���.���#9.%9l ykf9��oeya�yk�z`$9ke�"��/�y� y. :!�8� �)����# �f�9..��f�`"y�(�o%y�'��$9fj;�#9��9����T9.��a�� y�'�k��i&��(y� yf��f-���z+�y�k�d�[���Y9�'��.�j�9�-�.�yo�y�.:j�8� ��+9��9.��H9.�yk�yn�X�[ۜ�9��9� y..�a�� ��H9�+9g,9k�9�m9f�od���:g,�[���Y��H9�jy�*�k���ܙ˚��ۋ���ӓؚ�X��];�#9��9h���b�+�y.$��*��ӈ9k���9d#��T�9k�9a�.#��'�doydj9�'�.$�hnH�:hnz`&�/��� ��9�(zj�9쯹�k��n�+�9��9n�acy�k����� y��9d�9n#;�#9�'�.��/�z-e�.#��蹧"y��z* 9/�y�fx� �������T��ԍH9k�9a�+�y�k�i#y�.��H9g����LY��LXٌX������NY��M�MLYNX���MNX8� ��*�f�.#��Ԉ9al� e9d#9���j�:+�y���e�9��al����d�9�'�.�� !y�ny�(x� �a���e�k�9a�/�y�fy��9.��.���n�g��� y.��.�Q8� z/�z.*�Q9d�9b�9/gQ;�#9�.�i,yke���y/�y�fy..��n�� ���9h��e&y�ny�(yc�b�9/g:.��.�yf�od��#9/�y�fyc���"yc��c�`!�d$zj�:+�x� ��H:"���x� y�*�f�d��Ԉ9d#9��:a��f�� y�h�i#yd#��9g.�� y��9b�9/gQ9�9b!��+�c���9����f�`"H�T9.�yo�yk�9�$8� �k�9�m�H9.�y�+9�(HX�[ۜ�9��9� y..�a��#[���Y9�'��.��*�/�:(c8� �������T��9�h�i#yd#�"���z+�y�k�b!��'�H9g������N�ĽYLM���M�XNML�L�X��ٌX͌�8� �m칧"z"���yo���i�.�yg*9c.zacy�蹧"y.��b�x� y��c��� y.���(yd�9o �n.9���e�9���#9nm�.)y�/9�f�.��d#9.��b�y�9�#��k��h�i#y��9� y����!�..���ԑP�ՑT�X8� ��h�i#ybcyd#��9��9d#9�����9d!9/�y�fy. 9.�{�#9�����y/o��*9c��+�y�k�k�za��d�9c��c�`!�d$zj�:+�x� ��H9.�yi!9�!�m칧"z"���yo���i�� �!�b�:)�c�y�h�i#yd#��*�f�.#��Ը� y."y��z+�y�k��9�'�.�� !y��d#9��9al� e9c�[���Y9�'��.�j�9�-�.�yo�yk�9�$8� �������T��9�*�f�f�, ��iy��9�.:j���H9g�����M��X�؎X��MYL�XM̘YL�M�NYL،�L�8� �k�9a�.�yal� e9d#9�ny�(x� yn��c����9��y.%9�ez#���$9b���9e+�. 9�*�f�f�, �� �`&z`"y�.�i,y�%�a�yi#y����#��k��!�+�8� �fa9.�����.��d#y.�z+�y�#�kf9g*9o%y�*;�&�g*:)��c!y�.:j�9bcy.#yh�9�#�fa9.��kf9g*8� ��H9��9h��`�9b!��Ԉ9i,z-)x� za�yi#y�*�f�c�/��b,9�*�f��9f�od�� �)�k��aiyc�����. Q8� y�h�i#yd#�!�b�:a��f�� y�'�k��fa9.���.:j�9d�9�'��.�j�9�-�.�y�*�k�9�$8� ��������P�H9.��b�z/���yi,z-)z+�y�l:f�9���":`�9b!�k����{�"B��H9g���L�M�MYM�����͙X�؎MY�ٍ��X�8� ��9�"z+⹥�H�Q��ܚ]\�9a�y.�y�#��k��[��X�[ے�^H9��9���+�9oey�"y�c:/���yi,z-)z+�y�l;�#9.�yd#9.��b�y�#��k���9� y�!y�!��&��.�l$yc��/�y.��b�z.��.�y�9.��.��.#y�+�b�8� ��蹧"yo �n.:)�c�x� y.&�b�y�h�i#x� y��c����b�b��e�9�yc�a��f�h�9��.#yc�8� ��H9h��b�9.�9���.��b�x� y��9al��$9b��c��'�k���h�i#y��9� yf�od��&�/�y�fy쯹�k�c��c�`!�d$yd�9a�����e�9�x� ����. 9��9i-؜�\��][ےY�[��Y[�Y8� yb!��n�jlyb�9k��fayc�+�yc�k�9�m:fṢ$:j�9�-�l&��*�k����{�&����H9o�zj�:+�{�#9�'��.��*�/�:(c8� �������L�9i#y�.:+�9oeB��H9bcy. 9��9��y�yke���{�"9/�y�fyc��c�.��k���#9.#y/g9..�od�bcy��ym�y��9�`��"{�&��H�]�Y]�YXY;�&��YNL�L��X�L�LMM��M��٘���L���H�]�Y]�Y�Y{�&�L�͎XM�̌�����؍X��XX٘�NLLB�H9m�j�9�-�m�y�"�g����&��YNL�L��X�L�LMM��M��٘���L���&��k�9�m�H���L��LM�J΋���]X����K�X[���Kє�K�X�[ۜ�ܝ[������L��LM�H��\]Y��X��\�H9od�bcy.��b�{�&����LLKL�H9�*9�-��'��.��h�d$zj�9�-��.9.ayf�od�/�y���H9od�bcy⭹� {�&�."y�nym�y�"��H9aj:`&�/���&��*9�-��k�+�9.)9.�y�h�n.9�'��.�(c9..��&��.9.ayf�od���9h���b�+�H�H9o�zj��H:j�:+�y�e��i{�&��蹧"y/�y��9aj:`�9/�y�f{�&�f�k���*9�-�j�9�-��9.&�b�y�����9.#��'�k��.��.��hn�n���&��'�k���[�[Yx� z-)��+8� zaczh�K����� y�鹢*��e��iyd�9nl�c�9c�zi�9��9d"9�b�+�{�&�쯹�k�c��c�`!�d$yd��H9f�c%��H9c�:-)��&�:hn{�&��URS�Q�� P�S�QUH�� S�S�x� SSRUUSӈx� QQ�T��Qx� P���Q8� U�T�Q�W�S�S����H9�.yb�:# �f�;�&�.�H�[�[YH9�b�+�yh��a��� y��9�鹢*��e��iy.#���y/g9�`���9d"9�b�+�x� T�K�KP�9쯹�k�/�y��8� y�*9�-�j�9�-�idyc⹬���!�+�9oe{�&��'�.����9� K��b�b���hmzgh��!��K�k�yaj:e�9�y.#yc��H9."�. :f-���{�&��.:j�9��9h��f�od�k�9�m�{�&��*��iy����(y��9al��.yb�:hn�`&�/��f�k��(c9..�f�od�c���9n�9�'��.�i#y�b��#9.#za�yoezh�9�'H9�+9�(yi#y�.9k��faz+��c����. 9aiyc��� Q�ܝ�\�\�� T\[[�x� TY�S؜�\��][ې��ܙ[�]ܸ� U\����ܙ[�]ܸ� UZS�\�][ۓ�ۙ\��\��ܙ[�]ܸ� T�[��\��[ې��ܙ[�]ܸ� P��\��][۔���9�9��9al���9� yc⹬���!�."z(j8� ���9�'�.�� c:-(�c�9��;�#9.#yb-� c:-(�(j;�&є��LK��9m��n�+�8� ��H9�+9g,9�dy��9��9��z)�����]X��#:a���*:/�9���f�k���YK���\\�H9��ym�{�&��+9g,ܘYH9.#��'��.��*�/�:(c;�#�H9⭹� y.�yk��faHX�[ۜ�9..�a�� �������L�9i#y�.:+�9oeB��H9bcy. 9��9��y�yke���y/�y�f{�&��H�]�Y]�YXY;�&��ؙYM�XYY�LYM��M�Y�M�ML�����B�H�]�Y]�Y�Y{�&���YX�L���M���M�NNY����Y�H9m�j�9�-�m�y�"�g����&��ؙYM�XYY�LYM��M�Y�M�ML�����{�&��k�9�m�H��MN�MJ΋���]X����K�X[���Kє�K�X�[ۜ�ܝ[�����MN�M
+H��\]Y��X��\�H9od�bcy.��b�{�&���L�9a�����.#���ym�y����h�` ��*:# �f�9i#y�.�H9od�bcy⭹� {�&�)�:# ���9�!x� yc���!��yd�9�"y�b9��z* 9/�y�f{�&�od�bcy��9.��H9o�zj�;�&є��LH9�.�fj:e�9�y���.���*�k�9�$�H:j�:+�y�e��i{�&�쯹�k�/�y�fHQ�S��9c��c�bcy� 8� yk�9�m9��9�!��yc�c���H9��z* ;�&��9�"y�'�.�����.��� z)�9b&yb!��a�� y�b�+�y.#���9n�/�y��9.#yc��H9c�:-)��&�M:hn{�&��URS�Q�� P�S�QUHM�� S�S�8� SSRUUSӈx� QQ�T��Qx� P���Q8� U�T�Q�W�S�S���B�H9�.yb�:# �f�;�&�.�HQ�S��� y.&�b�y/�y��:)�:# �� T�ԌH9c��c�` ��*:+�9�#�� y����!�+�9oeyc��H9����h�쯹�k�/�y����&�.#y�.y�'�.����9� y�%�.&�b�y�b�+�B�H9."�. :f-���{�&��.:j�9od�bcy��9.�9k�9�m�{�&�k�ya�������9��:-'���z`$:hnz(iz-���by.��(c9..�+�y�k�d#�/�y����#9.#zfcy/c�j�:+�z �yb�H:/�9���M�LX��M�Y����YL،Y����L�ؙYX�9k�9�m�H��NM���9�$9b��� ��9�"y�'�.��� R��[�9f�od�� yc��i���!yceyc⹢b�b��� yk�yaj:`.�/�y�*�/빥.x� ��+9g,9�dy��9��9��z)�����]X��#9�*��+9g,ܘYH9�%�+��i!�j�:+�{�&����H9o�zj�8� �������L9i#y�.:+�9oeB��H9."�. :/k�M����؍XXM��M���NLM���X���LMٙYYY��H�����̍�M9�\��]X�\�H�]H9m�`&�/���#�Ԉ�؈:`&�/���&�[�]\��[��\ܝ�9i,z-)y.��\��]X�\�P��[�\�U\���T�[��P\��]X�\�Q�]P�Y�ܙP[���Y�Z[;�#9����h�b&y.�y��yc��cey.*��YY��#9�9/빫h�..�/�z-e�f�d"9nm�)�y�`�aj:`�:j�:+�H�ظ� �-)��+9�(9l!9�"yk��fay��ydb��n�d#y/빫h�� ��H9c��c�쯹�k���9k�y��y��y/�y�fy/a�.#yc�.#��h�n.9c�y�;�&�.#yb(:fi9�'�.����'�k��.&�b�yf�od��#9.#y��9�.z/�:(c:`.�/�x� �od�bcy��9.�9k�9�m�K�T�9.#�+��i!�j�9�-�l&�o�yk��fay�.:j�8� �����RH:/�:(c:)๭b�.#�o �n.:+�y�k�������."y�nze�y��j�9�-�8�%���LLKL�B��H9od�bczj�9�-�g����&�X[���Kє�X���NMN�ٌ�Y����NLMY��Y�MX�X�M8� ��H9."y�ny�.9o����ym�ym�k�9�$;�&�)๭b�."�."����.#�+�y�k�a`��l9�k�� yo �n.9�o�d#K�b!��n��[��Y[�9�'�doydj9�'��-a9��:+�za��� y���. RH9k�9a�cc�+��� ��H9e+�. 9�*9�-�k�9a�d�-��..������X�[ۑ^ܝX�[ۜ�
+X8����Y�[��\��[۔�[\Q^ܝ
 
-## 接续维护
+X8����\��[۔�[\P\��]�SX[�Y�\��ܙX]Q^ܝ�[�J
+X;�&�/�:(c9l ykf9�'��$ZW�]�Y[��X9��[�[��Y[�ZQ^ܝ9.#y��9�$9�+9.�9.*��*9�-�k�9a�yc��� ��H�H:+�y�k��&���YY�H�H����MM�M��J΋���]X����K�X[���Kє�K�X�[ۜ�ܝ[������MM�M��H�X��\���&���\��H����MM�MLJ΋���]X����K�X[���Kє�K�X�[ۜ�ܝ[������MM�ML
+H�X��\���&�������-a9��8� yaj9�(yge�cey�b�� P��TS8� Q��YY�HX�Y����[��[ۛK��ԈT�9c��o�d#y��9��yaj:`��X��\��� ��H9�'��.�+�y�k��&��*9�-���9/���9� 9��9��9n��T9m침.:j�XYۛ��X����[�Y��ZW�]�Y[��X;�#9cc�+��..���W�RW�S��QS��U�QS��X���&�M�9�hH[��Y[�9�(�o%yaj:`�9�"y�"y�b:-��o�;�#X[�Y�\�9d�9n#�i)�l#�aj:`�9c.zac{�#�M9�hy.��.��d��9.�z"���y�$za��f��#:"���y�$K��*�f��od��h�a�yaiyi,z-)yga�..�8� ��H9od�bcy���+���&���ym�y����h�k��.by�RH:/�:(c:)๭b�.#�o �n.:+�y�k�."y�ny�.9o���빨!�c���h�o#�j�9�-�k�9�$8� �c��c�K��9.+y�:f-���y�)��'9o�zj�8�'y���ke�/�y�fy..�c��c�+�9oe{�#9�+:"��..�od�bcze�y��⭹� {�&�.#yal�e�yam�.�.&�b�y.$�hny�%��KQ�9��9���+��i!��!ycex� ��H:+���+�y�k��&��."y�nzj�9�-���ydb�J��KTPRKSД�U�QKP�U�PP��TS��K�Y
+x� �������L9.&�b�z �yb��/�y��9i#yk�y��9��y�{�"���LLKL�{�"B��H�]�Y]�YXY;�&�N�XLM�XLML����X���N�LN͙�����H�]�Y]�Y�Y{�&�L̘ML�����M��M�L���NMٌM؂�H9�*9�-��k�+�9�9�빨!��&�/�y��9.&�b�z/�:(c: �yb�� #:gg�.��� yk���;�&��h�n.9�izj�8� y�h�i#yd�9��y��y/�y� y�h��k��#9a`z+�9�by.��k���9�%:/���#9�'�k��.&�b�z` 9c%�f.���y.�9.�8� ��H9k�z+�y���+��c�d#���y.��hnz)�H�� y��yk�z+�yc�:-)�JUQUԑQ�T�T��Y
+H9���L9.&�b�z �yb��/�y��9i#yk�{�&�i#y�*���LK���#9��9h����PUQL{�g��� �..�)�yc��c�a�����` 9ah�n.9c�y�;�#9.&�b�y�����:e�9�yc�..�T�:j�:+�y/�z-e�m칣�yai{�&��*��m�l/yam�/fy�����9��9��yc��'�k��.&�b�z)����� ��H:j�:+�{�&���9� yk�9a����LMM��X��\���&ќ�YY�H�H���LMM�9��z+蹥�[����ܙ\��� ���9�+9g,�X���]�ܘYH9�%��'��.�i#y�b�� ��H9�+9�(y.�y��9��9.)9.�y����!�+�9oe{�#9��9�'�.��� y�b�+�x� z)�:# �� P�H9�%� c:-(�c�9��;�&�."�. 9�iy�"y�*9�-���9�`�k�z+�y�'�k��.&�b�yf�od��"y�b9�)��#9.#y��9h��a������ yk�y�nyl`��%�a�yi#yc�:-)�� ������9�+9. 9�n{�&� b�i*y��yk��.#�.&�b�yk�:"*�/���y�)��"���LLKL�{�"B��H�]�Y]�YXY;�&�X�����MYX�����NX�Y��LMNYLٍ͌LX�����H�]�Y]�Y�Y{�&�Y�͘�N��Y��NY�Y�M�MYX�M��M��H9.��b�{�&�/�i#HԑQUP�S�L{�&�b'yi����yk���*�l,y���:/���(z+鹠�y.#z)����m��k�+�9k�:"*��iy��;�#9c�+��/�y�fy�iy��9.%:` 9ony���k��/c{�&���9��yk���9c.�g��b-���9f�b,9�9�"yaj:a��)�k��� ���:l�9o���i������z-l9c����9���.��.�K��!�h����c�������URSԑPQH9.#�lc�neyi%�e�9�x� ��H9�'�.��c�9��9.�HZT�\S؜�\��][۔�[�[Y{�&�c��.&�b�y⭹� H�ۙ\�� zhmzgh��!��x� y�b�b��� yc�z` x� zaczh�x� y� y.ayc%�.#��h�i#y�'�fd9.#yc�8� ���9h���h�-'�d$y��9d"9�b�+�ynm�al� e9�:(c9�����:+�y�k��&���9��9c�:-)�d�9�+9��9��y�{�#9��9��9h���%�b(:fi9���.��� ��H:j�:+�{�&�gfy� ym�o �i#y�.;�&���9�+9g,ܘYK�k�9�m�X���];�#�H9o�yk��fay�����;�#:+��i!�i#y�b���ԕS�� ��*���z-��o�zg 9f�od�c�+��i!�j�:+�ybcy.#yk����T�9�h�o#�j�9�-�� ��H:`e��f{�&�-�9.��b�y�h�i#y�!�+�f�9��.#�o �n.:+�y�k�h�9���e�y���"9d#���y.)9�n{�"{�&���9m�+�y�#�c����9��yb(:fi9�9���.��� x� �+�)�HUQUԑQ�T�T��YԑQUP�S�Lx� ������9�+9.�9�n{�&�-�9.��b�y�h�i#y."�."����f�9���"���LLKL�{�"B��H�]�Y]�YXY;�&�L�ؙM�Y�M��ٌ�NLL�Y�L�XM���MY��H�]�Y]�Y�Y{�&��̘�NLL�Y��M͘��X͘�XX�NY�M���H9�+9. 9�nyc���H��LL�L��[��[Y;�&�� 9��9g�����YY�H�H���LM�L�9.�9.*��؈�X��\���#9.�zg 9�+9. 9�nz+��i!�i#y�b�� ��H�P�RT��USӋL{�&�m�j�:+�y�$9b���h�i#yal�e�yd#�` 9onyb!�c�yfj�⭹� y�.�.��.�{�&���9��9�.��9����/�o#�.��.������{�#9�"yod�bcH\��ܝ[���X���[�9al� e:a�z+�{�#9�����z b�n��/��f�, �f�9��� �/�y�fyl&��*�k�9�$9�:-�9.��b�y� �-m���9��y�yc�X[�Y�\�[�{�&�.#y�.y�b�b��� zhmzgh��!��x� zaczh�x� y� y.ayc%��%��h�i#yc๥l8� ��H9��9h��."zhnyk��fay��9.�ܝ[�[YH9f�od�nm���aiy�9�"y.&�b�y�����:e�9�{�&��'�.��c�9���X�ݙ\�Q]�[�\�]�\�� PZT�\S؜�\��][۔�[�[Yx� �gfy� ym�o �i#y�.;�#9k�9�m�H9o�zj�;�&��+9g,ܘYH9�*��i�(c8� z+��i!���ԕS�� ��H9�+9."y�nyo �n.:+�y�k�h�9��c⹠h�i#yal� e9c�i!9�!��&�.#yal�e�y�'�k��+��i!�j�9�-��.�c��� �+�)�HUQUԑQ�T�T��Y�P�RT��USӋLx� ���H9�+9.�9�nH�H9��y��yg����&�XLX�MM�L�N�X��Y����XM�YXM���X;�"�YHL�Y��NM�M�Y�NYNMَ͘XX��ؙ���L��;�"{�&����LLL��H9�����MNK�M�;�#9e+�. 9i,z-)y..��X��\Y:.��.�z-b�`/:(j:/��o#�c.zacx� �.�y�by.��, ��m�X�ݙ\�Q]�[�\�]�\�9�9��yc��d#�-b�`/9.#�k�9�$9�!y�!�hn�n���#9/�y� y�+9.�9�ny�'�doydj9�'�� y���.��.������y.#���9��y�y/�y��;�&�.#y/빥.y��9�b�� y�b�+�y�%��x� ���9� yk�9a����LLL����X��\���&����H9o�zj�;�#:+��i!���ԕS�� ������9�+9."y�n{�&�o �n.9c�+�y.#��h�i#y�����:e�y���"���LLKL�{�"B��H�]�Y]�YXY;�&�L��M��LL��؎�LX�L�NXXL�ٙML�YB�H�]�Y]�Y�Y{�&��MXXM���L���Lٍ���Y��YL��M̘��HД�P���T�KLK���&�쯹�k��h�n.:a�9�"��yb!��n�� y��:e+�db�+i�aczh�zf�9��� y쯹�k���9� z+�y�k�k�9a�al� e9c�/���yi,z-)yb!��n��&�/�y�fy�9�"yk�za��."�fd8� y.��b�y�h�i#y.#�e+�. 9k�9a�yc��� ��H9�+9.�9�ny/�i#H�H���͍M�H9b'y��y������cey�b�ќ�YY�HT���ԈT��X��\���#��TS[����ܙ\���&�.#y��9bcy�!�k�9�m�H9�$9b��� ��+9."y�ny��9h���hnyk��fayf�od��#9��aiyc��.&�b�y�����9�(9l!;�&�gfy� ym�o �i#y�.;�#9k�9�m�H9o�zj�;�#:+��i!���ԕS�� ��H9c��c!HMH9.*��*��k�+�[��Y[�9.#y�by.��MH9�(y.&�b�yi,z-)x� ���9쯹�k�+�y�k�.#y�'9�b��#9.�ykf9g*9�"zfd:h�9��� y�*�al� e9c��c칥�yo��c��'��.�i#y�b��.�c��� �+�)�HUQUԑQ�T�T��YД�P���T�KLK��� ���H9�+9."y�nH�H9��y��{�&��]�Y]�YXYX����LY�L�YX���M��ٙNNLMX�NLL;�#�]�Y]�Y�YH����̌YM��YMM�LٍML��MNY�NM��;�&������NH9cey�b�.):hnyi,z-){�#9�"HД�P���T�KLK��9/빫h�쯹�k��h�n.9.��.��b)9k��hn�n��c�(iyl ykf9�b�+�H�^\�{�&�.#y/빥.y.&�b�x� yk�za��� y�h�i#yal� e8� y�'�.��k�9a�e�9�x� P�H9�%���z* 8� ����H9o�zj�;�#9�+9g,ܘYK�+��i!���ԕS�� ������9aj9.&�b�zd�f�.+y��ym�y�+9. 9�n{�&��h�d$z+�b*�.#�+��c�a�aize�y��H�]�Y]�YXY�ML�����Y��M���YNM�NNNLY�̌��X�X�H�]�Y]�Y�YN�L��M�XY�̍̍���ٍ���MY�X���M�XLX�H9g���k�9�m�H��L̎L��X��\���&�# �f��SLK������#9/o��*9c���"H�\��Y�Y\�� X�]��Y��^:+�y�#�� \�[�[Yx� \�XY��ܙ[�]ܸ� y�h�i#z, �n��.#���yo��aiyc��� ���9h��f��hnz!,y�c��������"y�b9n��b%����z b����do9��9d"9f�od��#9��aiyc�������9�(9l!;�&�.#yc�9���ۙ\��#9.#y��9h���%�b(:fi9���.���#9.#y�.y�b�b��� y�!��x� yc�z` x� zaczh�x� P�H9�%���z* 8� ��H9�+9g,9k�9�mܘYH9�*��i�(c;�#�H9d�:+��i!�o�zj�;�&�ab9�k�+�9�h�d$y�h�����j��/d�/�y��8� y�*��k�+�:(c9����x� y�����9c�9c%�d#��h�i#H�Ԉ9.#�#by�/�� y�*�.���'�&f�`a�aczh�y�%�/�9f�� ��SL��K���8� Q�SLH9d#���y��9���i!9�!�� ������9aj9.&�b�zd�f�.+y��ym�y�+9.�9�n{�&��Թ�h�i#y��y��x� y.��b�y�'�doydj9�'�.#�o ��iyf�, �f�9��H�]�Y]�YXY����M�LLN�Y�X�YMML�NMXٙYL��M�Y���]�Y]�Y�YN���Y�NL�NL��YLLX�̍�M�LY�X��\�[[�H��YY�H�H��M��LM��X��\��� ��H:# �f��SL��K��� ��Ԉ[Y[�]:/繣�zf�9��.�yg*9e+�. �[��[���[�X��9�i�(c;�&��*9�-�`g9�h��-�l/�/���"����*�a���h�i#H[�H9nm�+�9oeHS�T��TQ;�&����, �n��f�, ��9aly.��c�y��9�!y�!�c���\�]�.���(K�, �n��.�9�c9�g�� ��H9/빥.y�蹧"y.&�b�K�[���Y9���.��� ym칧"H��[�9f�od����.��c�.)9.�y����!�+�9oex� ���9��9���.��� y��9b(:fi8� y��9������ۙ\�� y��9�!��K��b�b������e�9c๥l�k�yaj9��z* 9��9�.x� �)๭b�����*9c�����. :+⹥�x� ��H9�+9g,[���YܘYH9.#��'��.���ԕS��&�k�9�m�K�T�9.�yc�.�9�(H�]Y��9.�yk��faz/�:(c9�����9..�a��#9�*�j�:+�y.#yo��al�e�H�SL��K��� ��+9."y�nH�SL�H9��9���/�y�fx� �������SLL9�+9. 9�.�c���&�d"9��y�(yg����9c�z` y��9� yk�9�m9.�9��B��H9.��n�����9�`�b!��+�X[���Kє�X�;�&ܙ]�Y]�YXYX�X��X�MX��̍X���MX���L�Mؙ���NXL�;�#�]�Y]�Y�YH����L�L�Y��XM��X��XٌMYM����؎X8� ��H:f!z+��Q�S�˛Y8� p��8� L�����K�L8� z c:-(�(j8� y.&�b�y/�y��:)�:# �.#�m�j�9�-��'��.�idy� ��.yf�;�&�d"9��H�RU��ӓ�ԑTH9.�y..���z b�/�ykf9��9� {�#9�*�������do9d"9��y��9c�z` y.��k��.�9��y�9�"y.&�b�H�[�[Yx� ��H9�+9�(yc깥.z#by�/�cc�, �fj9�9���. 9��9� y.���'�� y�9�"H�[�[YH9�9d#9. 9.��b�Kݚ\�]���c������o ��iy��y�-�.#�c�+��)�k��e):a��� X��\��][ۈ9��y��� y�蹧"H��[�9f�od��b�+�y.#�.)9.�yc�:-)��&�.#y�.yc�9���do9�9� 9��9k�yaj:/�9f繭�:-.z !{�"�SLL�9�fyd#���{�"x� ��H9��9��9h���b(:fi9���.���&���9��9⭹� H�ۙ\��&�)๭b�i#y�*9c����yo��aiyc���#9.#za��fṭ�9�k��h����� ��K��b�+�y.#�+��i!����+��o�zhn�/�yk��fay�i�(c9��9��;�#9�'��.���ԕS��&��*�`&�/��bcy.#y�!����Q8� �����9�+9. 9�n{�&�aj9.���b�+�y.#��H9k�z+�{�"���LLKL�;�"B��H9.��n�����9�`�b!��+��&�X[���Kє�X�;�&�k�z+�yg���LXX�����L�����L��LMY��YNML�XN�X;�&��+9g,9m�y/g9c.�b'yi��nl�a�8� ��H9�+9�nyc�+��k�z+�y�b�+�y���.��� y.&�b�y�����9�(9l!8� y�'�k��, ��*:d�� P�H9/�z-e�d�9."y.�y�*9�-���9/���9�h�n.:/�:(c9od��h��&�.#y/빥.y�'�.��.��� x� y�b�+�yk���8� y�b�b��� y����x� yk�yaj9��z* 8� zhmzgh��!��y�%��H9m�y/g9�`x� ��H9��9�y�����;�&�͍H9.*�c������b�+�K������9���.���&̎L�9.*�ܘ��\�9���.���&���9.*�]ۈ9�����9�b�+�y���.���&�K��9.*���[�\�9��y��{�&�M�H9.*�]ۈ[�]\�9��y��x� ��H�\�[�\����\X�[]W�]�Y[��K���ۘ9od�bcy..�L�9.*��\X�[]x� LLH9.*��X�H�Z]x� L�9.*�X��\Y�\�{�&��\�Y�W؝\�[�\��ܙ\�[˜X: �zj�:+�y��ydb��i�(c�i,z-)K�-��/���#9/a�.#z �z+�y�#�-�9�b�+�y�9.&�b�yf�9��:hn�n���%��'�k�����b,9���e�y��� ��H9�+9g,:j�:+�{�&�]ۈ9�����9�b�+�HM�H:hnz`&�/���"9�K�NL�9���"{�&�/�y�c9��9��z`&�/��nm���ydb�LH9.*�Y�\�ܞ{�&�ܘYx� R��[��[���Y9cey�b�� PT�9d�9�'��.��+9�nH��ԕS�;�#9c��f�9�+��+9g,9��ܘYK�ܘYHܘ\\��#9�'��.�.#yg*9�+9g,9��h��� ��H:/�9���g��������;�&���YY�H�H���LM���9d���\��H���LM��9ga��X��\���&�.#y�+��+9�ny��9.�9.���'��9�����8� ��H9���+���&�."�. 9�ny.�y��z b�� y�-�b,9���do8� y�c�)�9."y�hze�y��n����e+�. 9..��b�+�yaiyc���&�.��.�K��ԋ�f�i#K�j��/d���鹢*���h�i#y/g9..�e�y��g.��k��%�aly.��k�yaj:/�y�c9i!9�!�� �����b�+�yab9i!�.�zf�9��d�9od�lg�k�z+�{�#9�*������9�`�.#yb(:fi9�%�a�yn�� ��H:+��Ṣ�ydb��&�ЕT�S�T��T�QԑT��SӋUT�PUQUL���LL��YJ�T�S�T��T�QԑT��SӋUT�PUQUL���LL��Y
+x� ������9�+9.�9�n{�&��'��.�n�:a�ze�y����9�9.#�����b�+�zf�9���"���LLKL�;�"B��H9.��n�����9�`�b!��+��&�X[���Kє�X�;�&���ym�yg���MML�L�Y�M�YM���Y�Y��L�Y����ؘ;�&�m�y/g9c.�b'yi��nl�a�8� ��H9�+9�nyc�n�����'��.�n�:a�z(c9..�idyd�9�b�+�yod�lg�c�:-)��#9.#y�.y�'�.��.��� x� y�b�+�yk���8� P�x� y�b�b��� y����x� yk�yaj9��z* 8� zhmzgh��!��y�%�n�:+�:acy�k�� ��H9."y�hye+�. 9..�e�y��m��n�+�;�&��T�U�UX9��z b�+��c帡��i!9�!���������9�k�+�8���+�y�l8���/�9f縡�������{�&��QԑQUS���9��z b�.�9��x������do9i!9�!����+�y�l8���/�9f繢��do8���/�9f���z b���������{�&��P�����X9k�z,hz+��c帡��+鹠�K�b�9� x���/�9f��k�+�8����.9�!���:/����������K��h�i#x� ��H9."y.�y�*9�-��'��.�od��h�m칣"H�KL�M�9��yk��..�n�:a�z(c9..��iy��;�&�.#yf�k�����e�9�,�� ygd9�!�� y��c��c��� z"���z-��o�8� z"���y�l:a��� y�h�����%��(yg��/��a��#9.#y���od��h�a��aaH[���Y9���b,9���!�b�9f繥/�� ��H9����b�+�za���*�]9g���i!�.�yd�9��9��9od�lg�f�9���&�/�y�fy���.��� y/�y�fy�h�n.9c�y�8� y/�y�fy��z* ;�&�c.�b!�..�e�y��� yaly.��k�yaj8� yo��`'���9.��� yc��c��a�yi#zf�9��`&z`"{�#9.#yg*9�+9�nyb(:fi8� y���b�8� z-��/���%�fcy���b�+�x� ��H9od�bcH�\�[�\����\X�[]W�]�Y[��K���ۘ9d�9�����:j�:+�yfj9�i�(c:+�y.by�*��.{�&�."�. :f-���ya�y�k�k�����.*���y��y�9e+�. �ۙ\��#9nm�(iyaay�,�k��a�9�"��yc�f�9��9�����:e�9�x� ��H:+���c�:-)��&�ЕT�S�T��Q��S�P���T�T�L���LL��YJ�T�S�T��Q��S�P���T�T�L���LL��Y
+x� ��q�,1# PP 真机黄金闭环与旧测试隔离台账（第二批）
 
-- 每次获授权施工先读现行规范、[职责表](RESPONSIBILITY_MAP.md)、[台账](AUDIT_REGISTER.md) 和本检查点，核实实际 PP HEAD；只读或禁止写入任务不擅自维护文件。
-- 更新真实受影响职责/问题及证据；如无职责或问题变化，不强制改写对应文档。检查点在下一次获授权任务核实前一提交实际 CI 后更新；不把未知结果填 PASS、不为追写结果反复触发无意义提交。
-- 继续复用原有架构和业务测试。现有治理结构门禁保护编号、记录及导航，不证明所有业务无重复。GOV-001 与 R09-G 候选按独立授权逐项处理；F01–F12 设备结果仅在有实际证据后更新。
+- 仓库：`ttiaogou/FRDM`
+- 分支：`PP`
+- 施工基线：`5454508c90b1f979e42287edfafca2d1ffcdf43b`
+- 日期：2026-11-30
+- 范围：从三份用户提供的真机正常运行归档提炼业务闭环，建立唯一主测试入口的归属和旧测试隔离台账
+- 本批不改生产代码、现有测试实现、CI 工作流、手势、算法、安全断言、页面指纹或默认配置
 
-## M01-E2 详情页主动搜索恢复覆盖
+## 1. 需求理解与施工边界
 
-- 审计基线 PP b5d8452eb7368fe722f31d82520178ff9156b2df；完整 CI [46175350805](https://github.com/ttiaogou/FRDM/actions/runs/46175350805) success，同提交 46178218023 cancelled。设备日志显示恢复型详情页身份采集前无可见消息头像，原 M01-E 被身份准入及恢复排除条件阻断。
-- 复用 AiReplyObservationRuntime 和 ChatMessageReadCoordinator；既有选中会话、检查点无发送请求的恢复会话、已确认的列表到详情恢复绑定共享搜索。仅搜索结构探针单独复核新鲜窗口、页面、代次与租约；普通消息读取/OCR/草稿/历史/发送准入保持原验证。保留原单次搜索、手势、页面指纹；不增加人工进入适配。存在已登记 replyRequestKey 或活动发送、资料页事务时不搜索。
-- 新专项回归验证恢复时先搜索再定位头像、身份未确认时不采集样本/OCR、不推进检查点；原 M01-E 历史逆向及精确冻结保留。CI、APK 和设备回归本次提交后待实际验证；不宣称本地构建。
+本批保护的是业务运行能力：目标被正确读取、处理完成、结果被确认、计数正确、返回正确位置并继续后续任务。保护对象不包括源码文件、类名、方法体、调用次数、节点路径、坐标、时间戳或历史实现方式。
 
-## L09 招呼入口方位连续性修复
+本批只建立黄金契约和隔离台账，不重建三条主闭环测试，不删除旧文件，不把现有测试从正常发现路径移走，也不把三份真机事件逐条硬编码为脆弱断言。当前 Git 基线即为旧测试的可恢复备份参照。
 
-- PP 基线 9118d4b5a52abff536317f96467f0348a9a39554，CI 46178880275 已全部成功。用户真机报告私聊配额完成后招呼入口搜索朝错误方向；已有位置被 MOVEMENT_UNPROVEN 降为 UNKNOWN，旧搜索默认向列表末尾。
-- 现有位置 owner 区分实时方位与最近确认的搜索侧，弱观察或重排不抹掉侧向提示，可靠新观察覆盖；真实 VISIBLE 仅当前使用，跨普通列表 surface 或运行结束清理提示。UNKNOWN 无提示时先向列表顶部，原物理边界双样本、反向、租约、点击门禁、手势与发送逻辑保持。日志新增 observedPosition/searchPosition/hintSource。
-- 原始冻结清单保留，精确逆向串接历史门禁；专项单测新增返回重排、旧侧保留、新方向覆盖、歧义、运行/页面隔离及原双向边界回归。新提交 CI 和真机待验证，不宣称本地构建。
+## 2. 三条黄金闭环
 
-- L09 CI 接续：PP 3107d86736d2e329679d6911b0361f6c13fff271 的 [46180475294](https://github.com/ttiaogou/FRDM/actions/runs/46180475294) 架构测试 260 项中 1 项失败，M02 直接校验 M01-E 时期 adapter 哈希未先逆向 L09；后续构建未执行。仅将该历史哈希断言接入现有精确 L09 inverse，并更新 R01 对应测试 pin；全部原 M02 逆向、现场身份/采集断言及变异拒绝保留。生产源码不变，新 CI 待验证。
+### G-PRIVATE：私聊用户连续处理闭环
 
-## L09-B 招呼入口点击可靠性与恢复
+唯一主入口应证明以下业务结果和顺序：
 
-- 基线 PP d40505ec658f1fd1f63ee18a181f61828b252c06，完整 CI 46180870257 success。真机 03:33:36.445 UNKNOWN_WRITE_HOLD，03:33:37.590 已预留入口点击，延迟中仍滚动，03:33:38.042 REJECTED；旧导航 reset 后被独立私聊路由接管。实际拒绝位于授权门禁还是平台未能由旧分类唯一证明。
-- 复用导航 phase、原稳定采样间隔、原写入授权预检/最终授权、Android READY 与唯一 Gesture API；入口新鲜稳定证据、真实派发前精确目标复核、请求 ID 和代次终态、未派发不消耗冷却、实际完成/取消后核验源页面，暂时 UNKNOWN 只读恢复。仅入口期共享普通列表路由，非入口业务门禁不改。位置记忆与双向搜索控制器、物理边界算法、指纹及手势配置未改；暧昧/不完整入口证据等待而非滑过。新增联合导航/写权回归、业务路由回归、精确历史逆向。新 CI/APK/真机待核验。
+1. 从私聊列表读取可处理目标，并尊重未读边界与列表耗尽事实；
+2. 进入正确会话，重新确认页面、窗口、身份和当前目标；
+3. 读取消息，合并文字、媒体/OCR 和既有上下文；
+4. 生成并提交回复，确认发送结果或确认合法的无发送终态；
+5. 只有唯一消息收据成立时才计数，不以手势完成、草稿存在或未知状态计数；
+6. 安全返回私聊列表，推进当前目标并继续下一个用户；
+7. 临时页面、OCR、回调或窗口失败保持任务可恢复，不把暂态失败永久写入业务失败缓存。
 
-## L10-A 私聊边界证据
+黄金结果不是“某个方法被调用”，而是：`读取 → 处理 → 结果确认 → 唯一收据/合法终态 → 计数规则 → 返回 → 继续`。
 
-- 17a443a049af28f3f0ac1056b1cf966d72fc99c8 完整 CI 46186752602 success。044721-403 seq879/886/888/892/902；当前视口 4 个 READ 私聊及末尾裁剪系统行，未记录向下搜索，后续直接顶部复核及 TRAVERSAL_EXHAUSTED。导出无集合总行数/方向字段，不能独立确认遗漏未读。
-- 复用 OWN-09 现有 owner、collection evidence、定位和双快照；仅已知非完整顶部不得建立空扫描原点。无未读前缀时保留下方搜索义务；已确认物理边界后仍可从下至上返回，正常中间已读边界/已有未读处理路径保持；旧空检查点在已知部分顶部补证，保留业务账本。无新持久化字段。
-- 新增六个业务组件测试，R08-C 旧逆向先精确复原原 owner，R00/R01 原清单、既有检测及 CI 配置保持。当前无本地 checkout 或本地 Gradle 验证，CI/APK/真机以实际结果为准。卡片及配额另批处理。
+### G-GREETINGS：收到招呼交替闭环
 
-## L10-B 招呼入口卡片证据
+唯一主入口应证明以下业务结果和交接顺序：
 
-- 第一批 PP 8684459c186310d154ee89900b3c0312f89e3238 完整 CI 46191671752 success，APK 均已上传，真机仍待验。044609-018 seq1121/1138/1146/1163/1164/1166：列表宿主→卡片后统一恢复只接受最终列表，形成只读等待；044721-403 seq970/971 同类。卡片现有目标策略及稳定性判定仍是唯一点击能力。
-- 新增仅限原入口导航阶段的只读证据投影，复用已有精确 close_container/“列表”政策、当前窗口和原卡片 windowIdentity。入口过渡只读等待沿用原期限，不将宿主认作最终列表，不将卡片证据用于私聊到招呼跨任务接管。原列表 recovery fingerprint 和匹配算法保持。
-- 同任务已有招呼恢复复用原 verifier 和两次新样本、Android READY、租约与恢复确认；确认前复查卡片证据，再续接原导航阶段，下一份新快照才允许原 adapter 安全点击。旧发送/草稿、外部窗口、无阶段证据均不准入；进程重建阶段丢失场景不扩展。新增四项 runtime 组合测试和精确历史逆向，未删除旧断言。完整 CI/APK 及真机结果以实际运行记录为准。
+1. 私聊阶段完成后，按任务交接进入收到招呼入口；
+2. 读取招呼卡片和目标，进入正确详情并确认身份；
+3. 完成回复、发送确认或合法无发送终态；
+4. 只有对应结果成立才推进收到招呼计数；
+5. 返回收到招呼列表并确认当前目标已经处理；
+6. 收到招呼阶段完成后返回私聊任务，而不是停在招呼卡片或重新进入已完成卡片；
+7. 私聊与收到招呼交替时，两个任务的检查点、身份、回调和计数不串线。
 
-- L10-B CI 接续：9696598a85d82963efa12ad67ead3ad099240712 的 [46231646902](https://github.com/ttiaogou/FRDM/actions/runs/46231646902) 仅历史 R08-G 接口计数断言失败（43 vs 44）；APK/单测未执行。保留原 43 方法及精确逆向，显式要求唯一新增只读接口且默认 null，新增变异拒绝，R01 精确登记；生产代码不变。
+黄金结果是：`私聊交接 → 招呼读取/确认 → 处理结果确认 → 计数 → 返回招呼列表 → 返回私聊 → 继续`。
 
-## L10-C 两人配额与跨任务循环
+### G-BROWSE：浏览对象连续处理闭环
 
-- PP 8f838c9a828ef38353167fb78b2e3da70c650a91 完整 CI 46231850118 success。044609-018 seq251/955/1058 真实详情准入发送及返回无 PRIVATE COUNT；源码原配额准入明确排除 observedBusinessAdmitted。044721-403 seq520/815/817 招呼配额 1/2、2/2 及安全交接正常，seq847 private=null 后 seq902 私聊报告耗尽；前两批修复后真机未验。
-- OWN-12 现有 quota 区分 slice 内稳定参与者与 run 内唯一收据；已 ready 收据禁止覆盖；既有 owner 与 runtime 调用链保留。独立验证的详情续接 AI 确认发送进入相同 pending→checkpoint ready→已确认列表计数；OCR、UNKNOWN、手动打开本身、恢复子事务本身均不计。缺平台身份的既有已准入行沿用稳定会话键，不作跨会话身份猜测。
-- 发送控制未决不允许配额交接；非配额交接先处理已 ready 收据；满额的私聊通过真实招呼接管才退休旧 slice，部分信用在异常接管保留，原双任务检查点及租约安全门禁不变。新增四项 runtime/owner 测试，强化原详情端到端回归；精确逆向复原 L10-B/R07-G，未删旧断言。无新 owner/持久化契约；进程重启或未完成子事务不能从旧账本猜测 quota。完整 CI、APK 及真机结果以实际记录为准。
+唯一主入口应证明以下业务结果和恢复能力：
 
-L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 46233519568 架构与资源门禁、独立 OCR APK 成功，business 1022 项中 1 项失败（r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation，行 4142，配额预期 1 实际 0）。新增模拟返回 snapshot 的短 Activity 与真实行 WindowRef 完整 Activity 不同、snapshot 代次 3 与行代次 1 不同，违反原 Android READY/当前窗口一致性门禁；仅将 fixture Activity/行代次与同一返回窗口对齐并补失败日志，原计数、收据、去重断言保留。精确逆向及 R01 登记，生产代码与其他断言不变；新 CI/真机待验。
+1. 读取当前浏览对象并确认对象归属；
+2. 进入详情/动态，完成对象要求的读取或图片翻页；
+3. 对暂态窗口、页面和返回状态进行原有安全确认；
+4. 返回浏览列表并确认返回，而不是把详情页当作列表完成；
+5. 推进对象游标并继续下一个对象；
+6. 暂态失败可恢复，不能错误地把局部视口或一次未知状态当作全局耗尽。
 
-L10-003 第二次 CI 接续：PP 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d CI 46234163628 架构、Freedom/OCR APK、CodeQL success；business 1022 项中 1 项失败，r04c 同一断言。日志明确显示 RECEIPT_RETAINED、INBOX_RECOVERY_VERIFIED、Android READY/双快照/UI操作权通过，随后原启动工作区 RECOVERY_REVERIFY、INBOX_ALREADY_VISIBLE，测试仅直接调用 runFullInspection，没有执行 AiReplyStartupReadinessCoordinator 所有的两次 300ms 新鲜稳定采样任务。修正测试驱动为实际执行既有 FakeScheduler 回调，新增恢复后仍 0/收据 ready、第二份稳定证据后仍 0、三份确认先于计数的断言；原计数及去重断言均保留，生产源码、门禁、参数不变。新 CI/真机待验；L10-003 VERIFY_PENDING。
+黄金结果是：`对象读取 → 详情/动态处理 → 返回确认 → 游标推进 → 继续/恢复`。
 
-L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基线 61e8908b13c85ba21094568ba6033fb0084f292f，CI 46235033517 完整 success。用户确认两份正常运行：150454-430（私聊 2→招呼 2→私聊 2→再进入招呼列表；含一次视觉延期不计配额），150757-156（文本发送→消息拦截，拒绝/取消后自主恢复→开关 ON→原聊天→列表→1/2）。建立 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)，按真实事件序号和测试映射固化，强化真实 runtime 多轮计数/转交轨迹，新增拦截 policy/操作权与拦截-only runtime/账本/返回配额组合测试；全部旧断言、生产源码、CI 及规则原文保留。原始 ZIP 不入库。设备 APK SHA 未记录，未覆盖实际 Android 完整重放或历史所有异常分支；保留各原问题 VERIFY_PENDING 的其余待验边界，不能以本次成功抹除历史限制。新测试 CI 待验。
+## 3. 真机黄金证据映射
 
-## BGP-01 首批业务回归保护治理规范（2026-11-29）
+三份归档只作为业务语义来源；它们不进入仓库，不固定坐标、窗口号、节点路径、时间戳、消息正文、节点数量或模型输出文本。
 
-- 施工前确认仓库 `ttiaogou/FRDM`、唯一授权分支 `PP`，reviewed HEAD `1613509325f600bb40f69bb33d3b550ee1245055`、tree `4a2afc550c52c22802afb1045fa0ffb903c0d4ee`；通过 GitHub 远端 tree 及 commits 审计，本轮无本地 checkout，不能声称已执行本地 `git status`。
-- 实际审计现行 AGENTS §0/导航、按需规则、统一无障碍入口、RunSessionCoordinator/PageObservationCoordinator、业务 owner、既有 R02 测试和 2026-11-29 用户验收基线；未改运行时链路。
-- 新增 `docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md`，在 `README.md` 接入施工阅读导航，更新本检查点；`AGENTS.md` 保持原精确冻结字节不变，不修改旧验收轨迹、测试、手势、业务算法、页面指纹、安全断言或 CI 配置。
-- 已识别的门禁风险：`build-freedom-apk` 当前只依赖 `arch-guard`，未串行依赖 `test`，因此单测失败仍可能上传 APK；本批仅记载，留待明确的门禁建设批处理，禁止宣称已修好。
-- 首次 CI `46238222781` 的架构 job 因新增 AGENTS 导航违反原 R01/G01-E 的字节精确保护而失败（2 项）；本次接续恢复 AGENTS 原 blob 并改在 README 导航，不修改测试/哈希规则，不降级断言。最终 CI、APK 和真机结果须在接续提交后另核实。2026-11-29 的验收来源与测试映射仍以既有 `DEVICE-ACCEPTED-BEHAVIOR-20261129.md` 为准；设备 APK SHA 未知不伪报。
+| 归档 | SHA-256 | 可提炼的黄金行为证据 | 限制 |
+| --- | --- | --- | --- |
+| `回复，图片发送和消息拦截正常.zip` | `b09c5a59b6ddce5aac248d36386691025cb34a3a37c00ba5903fcd50242672a6` | 私聊图片发送确认、返回原会话、消息拦截子事务继续；3 个 session lists、1 个 chat batch、7 个唯一消息指纹、195 条事件、24 次节点树采集；写入/归档/截图失败为 0 | 证明正常运行来源，不构成可独立重放的 Android 端到端测试 |
+| `正常完成任务交替。.zip` | `b80716592588e5b9c43f858f544f7245528fb3490c09acceded378e4234d196e` | 私聊与收到招呼交替、目标处理后返回并继续；5 个 session lists、7 个 chat batches、13 个唯一消息指纹、15 次消息观察、661 条事件、60 次节点树采集、9 次招呼页面采样；写入/归档/截图失败为 0 | 运行日志中存在技术层重检和异步事件，不能把每条事件都视为业务步骤 |
+| `消息拦截正常(1).zip` | `606b9a92279c49328c86d2752ae04ca7bd11334f6aa3db62939acd9fd0ab420f` | 私聊消息拦截完成、设置变更后回到原聊天并继续观察；3 个 session lists、1 个 chat batch、5 个唯一消息指纹、155 条事件、17 次节点树采集；写入/归档/截图失败为 0 | 重点是拦截作为私聊闭环内部场景，不建立第四条顶层业务闭环 |
 
-### BGP-01 授权入口迁移
+真机黄金证据的使用规则：测试只断言稳定业务里程碑及其因果关系；节点树、截图和结构日志用于失败诊断及证据关联，不作为源码冻结或正常路径的精确快照门禁。
 
-- 用户明确批准由 AGENTS.md 唯一施工入口强制接入，撤销 README 新增入口；前次完整 CI 46238396833 已通过。
-- 施工前 HEAD 2c12f8f2a7247fe7bb0e8c30a0f67a5513a52d71；原 AGENTS 9563 bytes / edb31ea66ae4ff5f6fd8aea0dd3b347c7cf8352f 保持完整前缀；新全文 10337 bytes / 7f6ab1cfbc5f5b54de2c8c4e0e2dd1638774bcdd。R01 原清单不变，精确迁移及反向测试保留，新增截断旧前缀的拒绝验证。
-- 仅修改入口、规范引用、检查点及对应冻结测试；不改生产代码、原验收证据或 CI 配置。新 CI 与 APK 待实际核验。
+## 4. 唯一主测试入口与支持测试归属
 
+以下是现有测试的维护归属，不是本批重命名或移动授权。后续新测试必须先归入一个主闭环；无法归入闭环的测试只能归入共享安全或快速组件层，不能新建第四个业务入口。
 
-## AI 运行观测系统 D01-A — 2026-11-29 新专项审计
+| 归属 | 现有代表性入口 | 允许保护的内容 |
+| --- | --- | --- |
+| G-PRIVATE 主入口候选 | `business/src/test/kotlin/com/freedom/features/aireply/AiReplyObservationRuntimeTest.kt`、`PrivateMessagesTraversalTaskExecutorTest.kt`、`PrivateMessagesCheckpointRecoveryTest.kt`、`PrivateMessagesUnreadBoundaryCoverageTest.kt`、`R02PrivateReturnTraceTest.kt` | 私聊读取、身份、回复/媒体子场景、收据、计数、返回、续接和暂态恢复的组合结果 |
+| G-GREETINGS 主入口候选 | `AiReplyObservationRuntimeTest.kt`、`ReceivedGreetingsTaskExecutorTest.kt`、`ReceivedGreetingsCheckpointVerificationTest.kt`、`ReceivedGreetingsSendReturnJournalTest.kt`、`app/src/test/java/com/freedom/adapters/social/momo/R02GreetingsTraceTest.kt` | 招呼入口、目标处理、发送/合法无发送终态、计数、返回、私聊交接和跨任务隔离 |
+| G-BROWSE 主入口候选 | `AccountBrowseStateMachineTest.kt`、`AccountBrowseManualRecoveryTest.kt`、`FeedReturnVerificationPolicyTest.kt`、`ImagePagingProgressTest.kt`、`R02ImagePagingTraceTest.kt` | 浏览对象、详情/动态、图片翻页、返回、游标继续和暂态恢复 |
+| 共享安全测试 | `R02PageRoutingTraceTest.kt`、`R02OwnershipTraceTest.kt`、`R02GestureDispatchTraceTest.kt`、窗口/租约/页面归属/危险写拒绝测试 | 所有闭环共同依赖的页面、窗口、写授权、手势结果和安全拒绝；不拥有业务完成结论 |
+| 快速组件测试 | 身份、OCR、Draft、Media Ledger、导航策略、检查点存储、诊断导出等单元测试 | 局部规则的快速反馈；不得单独宣称私聊、招呼或浏览业务完成 |
+| 历史/重复隔离候选 | `tools/architecture/test_pp_r*.py`、`test_pp_d*.py`、`test_pp_l*.py`、`test_pp_m*.py` 及冻结/迁移命名的历史方法 | 仅保留为审计候选和 Git 可恢复记录；逐项证明前不得删除、跳过或改变断言 |
 
-- **基线**：`ttiaogou/FRDM` / `PP`，施工前 HEAD `24fdac0ea63f5b4d1790c167cb1c1c62f91b60a4`，tree `a989f838a26506e2a4fe081618cfceb9317e7073`（GitHub recursive tree，未截断）；与历史节点导出 D01-A～F 不混淆。
-- **当前任务/范围**：全仓采集、日志、诊断和异常入口的静态正反链路/owner/线程/资源/读写审计，整理 [专项报告](FRDM-PP-AI-OBS-D01-A-ENTRY-AUDIT.md)，在 AUDIT_REGISTER 追加 AIOBS-001～012；不改变任何生产、测试、手势、页面指纹、预算和现有架构。OWN-01/05/14/28/29/30/31/32 职责未改变，故职责表不作无证据重写。
-- **已确认现状**：统一事件入口、channel 合并、Android Gateway 有界节点、截图 coordinator、业务样本、单 writer JSONL/多 lane/近期 ring/异常前后文/恢复事务/页面异常节点、历史保护与唯一综合导出均已实现；不重复搭建 manager。
-- **候选/缺口**：channel 间读取复用、普通树 JSON/TXT/XML 多格式带来的写入成本、缺少双层关键/高频 ring、跨来源 observation 因果 ID、异常现场相位标注、队列满时证据完整性、各源总盘预算、线程耗时和隐私；均以报告的 CONFIRMED_SOURCE/CANDIDATE 划界。
-- **回归保护**：现有 AGENTS §0、BGP-01、用户 2026-11-29 正向业务行为基线完整保留；不修改任何生产/测试/CI，未执行 Android 真机或长跑。
-- **工作区核查**：GitHub API 读取 PP tree/远端 diff；**未执行本地 checkout/status**，因此不声称已验证本地工作区 clean。
-- **下一阶段**：D01-B typed event contract，须经单独任务授权、按 R00/R01/业务测试进行回归；D01-C 因果 ID，D01-D 读取资源治理，D01-E ring/写入治理，均未实施。
-- **本轮验证状态**：文档提交后按实际 GitHub Actions HEAD 更新口头交付；不为记录自引用 SHA 或 CI 未完成而再次修改文件触发循环。
+“主入口候选”表示下一阶段需要通过测试内容和结果映射最终确定的唯一 owner，不表示当前已有一条完整端到端自动回放。当前 `business_capability_evidence.json` 仍是 13 个 capability 的旧结构，本批不改其执行语义。
 
-## AI 运行观测系统 D01-B / B1 — 2026-11-29
+## 5. 旧测试隔离方案
 
-- **安全基线**：仓库 `ttiaogou/FRDM`，授权分支 `PP`，施工前 HEAD `cdef1e4cc3b4085d99e70edbd8a6ddb48ea71a91`，tree `26a1cf7722751e473b90c50c3dfb1ad549e34e72`；GitHub API 直接提交，不使用本地 checkout，故本地 `git status` 未运行。
-- **任务边界**：B1 仅统一现有 `RunDiagnosticEvent` 的 JSONL v2 事件字段名称/顺序和协议版本常量，属于现有 core 模型与 data codec 职责，不新增诊断入口、owner、业务/手势/页面操作；不提前施工 B2 内部事件转换、B3～B6、D01-C/D/E。
-- **现状/兼容**：旧 codec 使用 `schemaVersion=2` 与 28 个固定 JSON 键；解码历史字段名并保留老的默认值、`LEGACY_INFERRED`/明确声明的 `PRODUCER_DECLARED`；`errorDetail` 仍独立预算持久化。只将 codec 原键引用换成 `RunDiagnosticEventSchema` 常量；输出字段顺序、值、null、脱敏和预算行为保持原状。
-- **永久检测**：新增 core JUnit `RunDiagnosticEventSchemaTest` 保护 v2 28 字段、版本及声明级别/legacy provenance；新增 Python `test_pp_d01b1_diagnostic_event_schema.py` 证明 v2 编解码器/模型精确 SHA 及逆向。R00/R01 以原历史 SHA 为前驱新增精确后继 SHA；R08-E 原先的回退和故障注入断言保留，先逆向撤销 B1 替换再验证旧 R08 源码。
-- **文件审查**：仅 core 模型、data codec、三项既有冻结回归、两项新增回归及本检查点；零删除，无业务、Android Service、Task/UI、持久存储预算、工作流配置变更。D01-A 的 AIOBS-001～012 与旧 D01-013/014、R09G 候选保留。
-- **验证待填**：远端比较提交 diff、架构和全部 JUnit/CodeQL/Freedom+OCR APK 以本轮实际 Actions 结果核实；此静态记录不将尚未完成的 CI 或真机验收写为 PASS。下一步 B2 须独立授权。
+本批采用维护归属隔离，不采用物理删除或从 CI 正常发现中排除：
 
-## AI 运行观测系统 D01-B / B2–B6 — 2026-11-29
+1. 备份基线：`5454508c90b1f979e42287edfafca2d1ffcdf43b`，工作区初始干净，全部旧文件可从该 Git 提交恢复；
+2. 入口隔离：每个新增或强化的业务行为只能登记到 G-PRIVATE、G-GREETINGS、G-BROWSE 之一；
+3. 支持隔离：共享安全和快速组件测试保留，但不再作为顶层业务完成证明；
+4. 历史隔离：历史迁移/冻结/重复候选保留原文件和正常断言，暂不参与主闭环维护台账；
+5. 任何后续删除、合并、降级或改变发现规则，都必须有引用审计、等价/更强保护证明和单独授权；
+6. 隔离完成的判定不是“测试数量减少”，而是同一业务结果只有一个维护入口，新增缺陷优先补入该入口的场景矩阵。
 
-- **已核实分支/基线**：`ttiaogou/FRDM` 的 `PP`，HEAD `30a7e9d005b3c804de77d23b74a394aab8673a04`，tree `0031256688590b963ff40e56ec3bea7a7935e05e`；B1 完整 CI [46241703726](https://github.com/ttiaogou/FRDM/actions/runs/46241703726) success（架构、单测、CodeQL、Freedom/OCR APK）。仅通过远端 GitHub API 施工；本地 checkout/status 不适用，必须在交付时核实远端 diff/HEAD。
-- **现行架构/作用域**：遵守 AGENTS 第 0 节、01/02/03/10、BGP-01、用户真机两人配额/招呼交替及拦截自动恢复黄金证据；`RunDiagnosticsManager` 继续为唯一事件转换/写入/生命周期 owner，`RunDiagnosticsPort` 契约与统一无障碍入口不动。不新增任何日志/事件 manager、状态机或调度通道。
-- **B2 生产收敛**：原 `recordInput()` 与 `recordStructured()` 分别物化 `RunDiagnosticInput.toEvent()`，现改为同一 `recordTypedInput()` 完成当前 run 校验、单一序号分配、时钟取值、`toEvent()`、`recordInternal()`。双方保持原 `@Synchronized` 保护；`recordInput` 仍仅允许非 ERROR/FATAL 普通去重；`recordStructured` 仍仅允许 `result=DEDUPLICATED` 去重。
-- **B3/B4 兼容**：`RunDiagnosticInput` 原有 `PRODUCER_DECLARED` 的 level 不从 message 二次推断；旧文本 `recordLog → RunLogBudgetPolicy.toEvent` 保留 `LEGACY_INFERRED`；JSONL v2 codec 保持 B1 完整源 hash `9e4d4c49d47295442956b206010327c3d5db234c`；独立 `errorDetail` 脱敏、字节配额及异步保存路径不变。无消息正文扩展采集、预算/写入语义变更。
-- **B5 回归与旧保护**：新增 core JUnit 覆盖 INFO 包含“失败=0”、WARN/ERROR 与文字无关、ID/代次、脱敏、legacy 级别来源；新增架构测试严格逆向 B2 两处改动至旧 manager SHA，并验证 codec/legacy policy 原 SHA、原去重/异常存储/事件级别规则。R10-B 先严格逆向 B2 再运行原行级历史逆向；R00/R01 精确递进登记，历史断言保留。无测试删除/门禁豁免。
-- **施工范围及待验**：仅 `RunDiagnosticsManager`、R10-B/R00/R01 保护、两项新增测试及本检查点；零删除。不提前执行 D01-C 因果字段、D01-D 读取共享或 D01-E 双层缓冲。CI 与 APK 必须以本轮 Actions 全部作业最终结果为准，真机/长期性能未在本轮运行。原 AIOBS-001～012 等候选不关闭。
+因此，本批没有删除文件、没有移动测试、没有跳过测试、没有放宽断言，也没有改变 CI 的测试发现范围。这样可以先停止膨胀，同时不牺牲现有保护；真正的测试瘦身留到有证据的后续批次。
 
-## D02-A～F AI 异常证据索引增量实施 — 2026-11-29
+## 6. 施工完成判定与后续阶段
 
-- **施工确认**：仓库 `ttiaogou/FRDM`，仅授权 `PP`，基线 HEAD `f5a56b0e86a773e47192ea4cb63b343eece7c319`，tree `07acdcdb51f522888caa3fdf60de5b6cf1a62833`。GitHub API 远端提交，不宣称本地 git status clean；提交后以实际 HEAD/diff/CI 复核。
-- **架构审计**：现有 OWN-01 无障碍回调只进 forwarder/pipeline/统一入口；OWN-30 的 RunDiagnosticsManager 是唯一诊断 owner，RunIncidentEvidencePolicy/RunIncidentEvidenceStore 已有旧警告过滤、最多 32 个 incident、30 秒前后文、独立 16 份节点异常证据、事务状态/合并、异常历史保留。SessionSampleArchiveManager 的原综合 ZIP 会递归复制已封存 diagnostics 目录；无需新 ZIP owner。
-- **D02-A**：新增 core 的只读 `RunIncidentClassificationPolicy`，显式区分 NORMAL/RETRYABLE/CONTINUOUS_FAILURE/UNKNOWN/SEVERE/CRASH 以及取证级别；分类与实际业务恢复隔离，不改变既有 `triggerLevel()`、租约、退避或任务状态。
-- **D02-B/D**：沿用已有 BEFORE/TRIGGER/AFTER 时间线、30 秒硬上限、事务首证/最新证/状态、重复签名与容量拒绝；封存时附加 AI 只读索引，业务线程不生成 ZIP。运行异常恢复时只整理可读的已有证据，缺失不伪造。
-- **D02-C**：沿用现有结构化节点 JSON，追加摘要/带层级精简树/预算内原全树；新增采集时间、窗口/代次、回放阶段、时延、来源/关联状态。只有相同 task、window、generation 且时间窗内的证据才附 incidentId。没有真正 OCR/截图原件对应证明时一律 MISSING_NO_VERIFIED_LINK，不声称已经关联。observationId 为标明 DERIVED 的本地结构键，不是假装真实生产者 ID。
-- **D02-E/F**：新增只读 `RunIncidentAiExport`，运行封存及上一进程中断恢复后生成 `ai_evidence/README_AI.md`、`manifest.json`、`environment.json`、`configuration.json`、`run_summary.json`、`incident_index.jsonl`、`timeline.jsonl`、`resource_metrics.jsonl`，在现有 incident 目录生成 `incident.json`、`decision_trace.jsonl`、`recovery_result.json`、`evidence.json`。仅索引既有 JSONL/JSON 证据，不复写大体积聊天/截图内容；任务/时间/运行/异常 filter 由只读 Selection 表达。没有生产者明确提供的决策规则、预期/下一动作，标记 NOT_EMITTED_BY_PRODUCER，不假造业务决策。新增内容仍由现有综合 ZIP 导出而非新入口。
-- **验证与已知差距**：新增只读分类/core JUnit、选择器/app JUnit 和严格历史源码逆向/架构测试；原 R00/R01/R08-E/R10-B/D01-B2 逐级严格恢复，不删除/放宽旧保护。未改变原页面指纹、手势算法/节律、配额、消息拦截、未知恢复或既有 JSONL v2。尚未接入生产者宣告的 observationId/decisionRule/expectedResult/nextAction 或截图/OCR 的真实关联，不能将缺证据视为已采集；按原 AIOBS-004/005/010 保留候选，端到端真机复验未进行。CI/APK 结果以实际 Actions 终态为准，文档不预写 PASS。
+本批完成条件：
 
-## D02-R1～R6 收敛实施检查点 — 2026-11-29
-
-- **分支安全**：本轮仅对 `ttiaogou/FRDM` 的 `PP` 分支施工，基线 HEAD `432d74d3d2c9dd39e48527ab48d8016a3259c169`，tree `419168da901fb363aae26335d79ab26d10cdd7e5`；没有本地 checkout，不宣称本地工作区清洁，最后使用 GitHub 远端 HEAD/diff/CIs 复核。
-- **AGENTS 与边界**：沿用现有统一无障碍事件入口、诊断唯一 owner、原任务/页面/手势操作权及业务恢复状态机；不添加第二事件队列或第二调度器；黄金真机 BGP-01 配额、招呼、私聊交替保护不修改。源码文件与历史测试零删除。
-- **R1**：`RunIncidentEvidenceStore.observe` 原 FIFO 写者上实时计算生产者事件类型、连续相同签名警告次数；按明确成功/恢复事件、不同签名或窗口过期重置。保留 `RunIncidentEvidencePolicy.triggerLevel` 原触发硬规则，UNKNOWN 优先于 ERROR 的证据分类；`capture.json` 附加 `diagnosticKind/captureTier/consecutiveFailures`，等级不改变业务恢复。
-- **R2**：为现有开放异常窗口增加同一 `finishScheduler` 上的单一到期计划，实际封存仍回到原诊断 FIFO writer；窗口无后续事件也会结束。运行结束取消计时任务；原前文、触发与后文的预算、恢复证明和独立事务不变。
-- **R3**：原聊天 OCR 生产者在既有截图回调及实际 OCR 回调上提供同一批次的 SHA256 不可逆标识；已有 sample 存储仅记录受限 basename，不复制图像或文字。事件走原 `RunDiagnosticsPort.recordInput`，源证据明确 `OCR_BATCH_HASH`。节点树仍为无文本 v1 JSON，观察 ID 为另一只读快照派生标识且标注 `DERIVED`，相同任务/窗口/代次/30 秒内才绑定 incident。按实际时间区分 AT_TRIGGER/POST_TRIGGER；缺乏真实关联的资料保持 MISSING，不允许以同窗口强行合并不同来源。原真实 OCR、截图算法、节奏、遮挡租约不变。
-- **R4**：同签名异常继续在原 incident 目录累计，严重程度或连续失败升级写入预算内 `change_evidence.json`，最多一次同结构节点补采机会，仍受 16 份/128KiB 总预算约束。独立风暴容量不放宽。
-- **R5**：在现有私聊未读证据不足和边缘未读阻断两个真实业务决策分支写入只读 `EVIDENCE_STATE_DECISION`；原决策、退避、缓存动作完全不动。AI 轨迹优先采用源头明确的 rule/expected/next，其他旧事件仍显示 `NOT_EMITTED_BY_PRODUCER`；因此本轮不代表所有业务状态机分支均已覆盖。
-- **R6**：标准 AI JSON/JSONL 文件继续由原 `RunIncidentAiExport` 产生，并增加源文件 SHA256、被省略与无法解析的行数、真实 OCR/截图生产者回调引用及决策轨迹 meta。筛选调用 `writeSelectedRun` 必须向源运行目录外的目标目录输出，不会重写已封存运行；原综合 ZIP 不做新的业务权限授权。一个截图 basename 不等于已验证 ZIP 附件：标识中明确来源与存储位置。
-- **验收局限**：缺少真机人工场景、完整跨所有状态机决策点的覆盖、真实 Node/截图库统一原生产者 observationId（节点源会清楚标 DERIVED）、POST_RECOVERY 现场全模态捕获和独立多条件 ZIP 的端到端样本。上述能力不可从编译/CI 通过推断为已满足原要求。需按 CI 实际结果列出未覆盖项，不得提前标为完全 PASS。
+- 三条黄金闭环及其业务完成结果已登记；
+- 三份真机归档已绑定到稳定业务语义，未把偶然技术细节写成门禁；
+- 现有测试有主入口候选、共享安全、快速组件和历史隔离归属；
+- 旧测试拥有可恢复 Git 基线，且未从正常发现路径移除；
+- 本批没有生产行为或测试执行行为变化。
 
-### D02-R6 多条件筛选回归复核
+下一阶段才进行逐个测试方法的最终 owner 映射，并从每条闭环中挑选或补齐一个少量组合入口；同时把 `verify_business_results.py` 的结果门禁扩展为闭环里程碑/因果校验。该阶段需要实际运行验证，不能由本台账直接宣称完成。
 
-- PP 初始审计基线为 `991ed9e0d5066dcbda01cdb27f7089acaf1102e3`，交付基线已快进至 `93df5fc2357c846b364fc902650dc84f63e38de2`。既有 D02-R 生命周期、取证、决策和导出代码已在远端提交。
-- 在既有导出测试中加入运行、时间、任务和异常的组合筛选，验证事件引用指向源文件，且封存目录内容逐字节保持一致。覆盖范围为筛选索引生成器，独立 ZIP 产出、真实多模态四阶段证据和 Android 真机验收仍待核验。本提交 CI 以对应 Actions 终态为准。
-- 本地完整回归暴露 Android JVM 桩未实现 `org.json.JSONObject.put`，新增测试专用 JSON 实现后 D02-R 导出与生命周期专项 6 项通过。R00 校验精确登记构建配置旧、新哈希，生产依赖与既有断言保留。
-
-### D02-R3/R5 导出证据复核
-
-- PP 基线 `611fc0a1cf1b22d247c819dfc171509e9bf64159`。截图与 OCR 关联同时验证时间线关系和生产者批次。决策导出保留源事件类型、事件 ID、追踪 ID 和动作 ID，缺失字段保留为空。新增错批次及动作身份回归，保留原有历史逆向验证。
-- 节点、截图和 OCR 同源采集、恢复后现场、无动作 ID 的分支及独立筛选 ZIP 仍待完成。完整 CI 以本次 Actions 终态为准，Android 真机未运行。
-
-### D02-R3 恢复后节点证据分期
-
-- PP 基线 `62475839321de096b7e7ea8e528a2009cc3f1c62`。已有节点快照仅在匹配既有任务、窗口、代次和异常时间窗，并严格晚于同事务的明确恢复终态时标为 `POST_RECOVERY`。恢复前后的相同结构各保留一份，继续使用原证据容量和历史逆向验证。
-- 仅处理已有节点快照。自动触发恢复后截图与 OCR、三种证据的生产者级同源关联及 Android 真机验收仍待完成。
-
-### D02-R3 截图回调来源核验
-
-- PP 基线 `6d3a66eb3b8ebce5da29a72ae04ca7e9e3b074e2`。导出仅关联同批次、序号更早且捕获成功的唯一截图回调。候选缺失或重复时明确标记。附件文件名仅证明存在引用；在解包核验前不声明附件存在。
-- 新增部分 OCR 失败、重复截图及迟到截图的回归。观察入口统一 ID、恢复后自动采集、真实附件核验和真机验收仍未完成。
-
-
-### D02-C1 事务连续失败计数隔离（部分实施）
-
-- PP 基线 `892574e49d4a6d80f4220b76d1ccb855fcf73ac4`。现有诊断 FIFO writer 内以明确 TransactionKey 独立记录有界连续失败计数，仅同事务明确终态清理；缺少可信事务身份的事件不累加。既有异常触发、业务恢复、窗口/手势门禁及采集预算不变。
-- 增加交替事务、无关成功及真实恢复终态回归；保留精确历史逆向和冻结门禁。统一源头 observationId/incidentId、分类驱动实际取证及完整集成验收尚未实施；新 CI 待验证，真机未运行。
-
-## BGP-02 复核记录
-
-- 前一检查点字段（保留历史事实，不作为当前施工授权）：
-- reviewedHead：61e8908b13c85ba21094568ba6033fb0084f292f
-- reviewedTree：d92dd3689a74472066c04ff47b5c87eacfba9105
-- 已验收工程基线：PP 61e8908b13c85ba21094568ba6033fb0084f292f；[完整 CI 46235033517](https://github.com/ttiaogou/FRDM/actions/runs/46235033517) completed/success
-- 当前任务：2026-11-29 用户真机正向验收永久回归保护
-- 当前状态：三批工程 CI 全通过；用户确认两份正常真机行为；永久回归新增测试 CI 待验
-- 验证策略：既有保护全部保留；固定用户验收的业务结果与真实事件顺序；真实 runtime、账本、配额/租约、拦截策略和平台反馈组合测试；精确历史逆向和 R01 固化
-- 台账：40 项：RETAINED 3、CANDIDATE 6、OPEN 1、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 20
-- 改动范围：仅 runtime 测试增量、新拦截策略与操作权组合测试、R01/L09-B 精确保护、用户验收契约及治理记录；生产源码/手势/页面指纹/安全门禁不变
-- 下一阶段：核验新增回归完整 CI；未来每次相关改动须通过固定行为回归及相应真机复测，不重录预期
-- 本次复核实际读取统一入口、Forwarder、Pipeline、PageObservationCoordinator、TaskCoordinator、UiOperationOwnershipCoordinator、RunSessionCoordinator、CompositionRoot 的相关源码及治理三表。无生产职责变更，不刷职责表；FRZ-001/002 已登记。
-- 本地网络无法解析 GitHub，采用远端固定 tree/compare 施工；本地 Gradle 与真机未运行，CI 状态以实际 Actions 为准。
-
-## BGP-03 复核记录
-
-- 前一检查点字段保留：
-- reviewedHead：f7bed00179aef8091e6794c9d40ca65507cd6fc1
-- reviewedTree：0070db9ebe28d0b0fe682d8697a859f474c8461d
-- 已验收工程基线：PP f7bed00179aef8091e6794c9d40ca65507cd6fc1；[完整 CI 46255846854](https://github.com/ttiaogou/FRDM/actions/runs/46255846854) completed/success
-- 当前任务：BGP-02 冻结与施工文档适用范围复核
-- 当前状态：规范澄清、原指纹和有效断言保留；当前提交 CI 待验；FRZ-001 机器门禁替代未完成
-- 验证策略：精确保留 AGENTS 历史前缀、完整新指纹及原 R01 断言；现有生产文件、规则分片、测试与构建保护不变
-- 台账：54 项：RETAINED 3、CANDIDATE 16、OPEN 4、LIMITATION 1、DEFERRED 1、CLOSED 8、VERIFY_PENDING 21
-- 改动范围：仅 AGENTS、业务保护规范、R00/R01 历史适用说明、治理记录及 R01 文档精确迁移；不改生产源码或业务测试
-- 下一阶段：核验当前提交完整 CI；对冻结维护负担逐项补足等价行为证据后迁移，不降低验证能力
-- 远端 PP 97e1c043961db60d8638ae3b1d4b677092cbedac 完整 CI 46259778074 成功。现有生产、Kotlin 回归、原始清单及手势、安全逻辑未修改。本地网络无法解析 GitHub，未本地 Gradle 或设备验证；新 CI 待验。
-
-## BGP-04 复核记录
-
-- 上一轮 PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef CI 46262272694 的 architecture gate 已通过，OCR job 通过；Unit tests and reports 失败于 ArchitectureBoundaryTest.ciRunsTheArchitectureGateBeforeAndroidBuild，旧正则仅接受单个 needs，现修正为依赖集合并要求全部验证 job。账本映射按实际报告类名修正。
-- 历史精确比对方法保留但不参与正常发现；不删除生产/真实业务回归，不更改运行逻辑。当前提交完整 CI/APK 与设备验收尚待实际核验。
-
-## AI 运行观测与异常证据系统三批闭环验收 — 2026-11-29
-
-- 当前验收基线：`ttiaogou/FRDM` / `PP` / `fe8a580f3f2ef00bd73de915fc8ef15b84ac8894`。
-- 三批核心施工已完成：观测上下文与证据元数据、异常签名/分类/incident 生命周期/资源计量、统一 AI 导出协议。
-- 唯一用户导出链路为 `showCollectionExportActions()` → `beginSessionSampleExport()` → `SessionSampleArchiveManager.createExportBundle()`；运行封存生成 `ai_evidence` 的 `RunIncidentAiExport` 不构成第二个用户导出接口。
-- CI 证据：Freedom CI [46275570577](https://github.com/ttiaogou/FRDM/actions/runs/46275570577) success；Source TXT [46275570550](https://github.com/ttiaogou/FRDM/actions/runs/46275570550) success；架构/资源、全模块单测、CodeQL、Freedom debug/shrink-only/OCR APK 及签名检查全部 success。
-- 真机证据：用户提供的最新 PP 构建 ZIP 已核验 `diagnostics/<runId>/ai_evidence`，协议为 `FRDM_AI_INCIDENT_EVIDENCE` v2；16 条 incident 索引全部有有效路径，manifest 哈希/大小全部匹配，394 条事件和 47 份节点树采集，节点树/截图/归档写入失败均为 0。
-- 当前结论：施工文档定义的 AI 运行观测与异常证据三批核心目标可正式验收完成。历史 D01/D02 中的阶段性“待验”文字保留为历史记录，本节为当前闭环状态；不关闭其他业务专项或 R09-F 独立设备清单。
-- 详细证据：[三批验收报告](FRDM-PP-AI-OBS-THREE-BATCH-ACCEPTANCE.md)。
-
-## BGP-04 业务能力保护复审检查点（2026-11-29）
-
-- reviewedHead：e8baa0d1421a0152d73061bb758ba1876f6d0b68
-- reviewedTree：532a453c47db48b416878a6d907c0658a43f14cb
-- 用户确认的目标：保护业务运行能力而非代码实现；正常步骤、恢复和续接保持正确，允许等价实现演进，真实业务退化阻断交付。
-- 审计结论及后续事项见 [持续审计台账](AUDIT_REGISTER.md) 的 BGP-04 业务能力保护复审；复用 FRZ-001/002，新增 BGP-AUD-001～003。主要历史冻结退出正常发现，业务结果门禁及主 APK 验证依赖已接入；未穷尽其余架构检查及真实业务覆盖。
-- 验证：源码导出 46279145470 success；Freedom CI 46279145478 查询时 in_progress。无本地 checkout/Gradle 或真机复测。
-- 本次仅更新两份治理记录，无生产、测试、规范、CI 或职责变更；下一步按用户授权审计真实业务回归有效性，不新增冻结、审批层或重复台账。
-
-
-## 第一批：聊天绑定与业务导航连续性（2026-11-29）
-
-- reviewedHead：1bcc7795ebb8202799b1ff0e159e363f51c7046b
-- reviewedTree：ed0b436c1877ef7e9f1f56494485dec4564fd946
-- 任务：修复 GREET-BIND-001；初始绑定未就绪的过渡详情不覆盖已确认导航来源，只读保留来源且退役旧定位；无绑定的区域刷新回到现有全量观察。新鲜快照继续走原独立身份/标题/窗口/租约/DETAIL_READY 与屏幕外门禁。
-- 生产变更仅 AiReplyObservationRuntime；原业务状态 owner、页面指纹、手势、发送、配额、持久化与恢复期限不变。新增正负向组合测试并关联现行结果证据；更新台账和本检查点，无新增或删除文件。
-- 验证：静态差异复核；无本地 Gradle/完整 checkout，CI 待实际结果，设备复测 NOT_RUN。未满足必需回归及设备验证前不宣称 APK 正式验收。
-- 遗留：跨任务恢复标识隔离与异常证据预算/闭环（后续两批）；无已证明可直接删除的旧代码。详见 AUDIT_REGISTER.md GREET-BIND-001。
-
-
-## 第二批：跨任务恢复上下文隔离（2026-11-29）
-
-- reviewedHead：d137be6efa663f3a8a129d865349a608628d55fd
-- reviewedTree：7808c2be89052eff176cd7ac6beab8585f148f3d
-- 第一批原 CI 46280912903 cancelled；最新基线 Freedom CI 46286011693 五个 job success，仍需第一批设备复测。
-- REC-ISOLATION-001：已验证成功恢复关闭后退役分发器/状态机身份；无激活的旧显式事件拒绝，按当前 task/run/checkpoint 关联重试，旧私聊延迟回调隔离。保留尚未完成的跨任务挂起检查点及 manager lane；不改手势、页面指纹、配额、持久化或恢复参数。
-- 新增三项实际组件/runtime 回归并纳入现有业务结果门禁；生产变更 RecoveryEventDispatcher、AiReplyObservationRuntime。静态差异复核，完整 CI 待验；本地 Gradle 未执行、设备 NOT_RUN。
-- 第三批异常证据预算及恢复关联另处理；不关闭真实设备验收缺口。详见 AUDIT_REGISTER.md REC-ISOLATION-001。
-
-- 第二批 CI 接续基线：`aa004ab557a3818fac875fb8639a71ea4307cdda`（tree `13ed2c59654709fe9e976cf9acd347bf3d650234`）；46286911275 架构 159/160，唯一失败为 P6 accepted 身份赋值表达式匹配。仅等价调整 RecoveryEventDispatcher 的接受后赋值与完成清理顺序，保持第二批生命周期、旧事件拒绝与检查点保护；不修改检测、测试或 CI。源码导出 46286911273 success；新 CI 待验，设备 NOT_RUN。
-
-
-## 第三批：异常取证与恢复结果闭环（2026-11-29）
-
-- reviewedHead：8127168f0512c7b8710d1ca06e881aa3cfd552ee
-- reviewedTree：3d04549aa6b6107d2ce3f44382c1f64ae2c1472b
-- OBS-CLOSURE-001/002：精确正常里程碑分类、无键告警配额隔离、精确终态证据导出关联及连续失败分类；保留现有容量上限、任务恢复与唯一导出接口。
-- 第二批修复 CI 46287365781 初查架构/单测/Freedom APK/OCR APK success，CodeQL in_progress；不提前标完整 CI 成功。第三批新增3项实际回归，纳入原业务结果映射；静态差异复核，完整 CI 待验，设备 NOT_RUN。
-- 原包 15 个未确认 incident 不等于 15 次业务失败。无精确证据不猜测，仍存在有限预算、未关联历史日志及真机复测缺口。详见 AUDIT_REGISTER.md OBS-CLOSURE-001/002。
-
-- 第三批 CI 接续：reviewedHead `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，reviewedTree `0b27d446c21e7df9e45407503f5526158efe816f`；46288373019 单测两项失败，按 OBS-CLOSURE-001/002 修正精确正常事件判定顺序及补封存测试 fixture；不修改业务、容量、恢复关联、生产导出门禁、CI 或断言。新 CI 待验，本地 Gradle/设备 NOT_RUN。
-
-
-## 全业务链集中施工第一批：正向识别与读取准入闭环
-
-- reviewedHead: `1522f74d020efd08296bbae9758d9991fc22c9c9`
-- reviewedTree: `13d7e6d5afd727278f087cf4c37055fab3ce61a1`
-- 基线完整 CI 46289072893 success；范围 FULL-01/02/04/06，使用原有 classifier、batch suffix 证明、runtime、read coordinator、恢复调度与日志入口。新增四项脱敏结构/有效序列/私聊招呼组合回归，纳入原结果映射；不变更 owner，不新增或删除文件，不改手势、指纹、发送、配额、CI 或断言。
-- 本地完整 Gradle 未执行，CI 和设备待验；先确认正向正文/媒体保护、未确认行拒绝、结构变化后恢复 OCR 与草稿、未产生虚假配额或返回。FULL-03/05/07/08、FULL-09 后续独立处理。
-
-
-## 全业务链集中施工第二批：OCR恢复续接、任务生命周期与异步回调隔离
-
-- reviewedHead: `627e651183ef5c5e54d90db58541cfee06ca61d6`; reviewedTree: `4fc845dd2dd19301892289d1010ab72716410af9`; baseline Freedom CI 46294707116 success。
-- 范围 FULL-03/05/07。OCR timeout 连接隔离仅在唯一 winning callback 执行；用户停止收尾进程级未决恢复 lane 并记录 INTERRUPTED；旧调度回调的共享句柄清理受 visit/代次/调度令牌约束。
-- 修改既有业务/Android 文件、已有 Kotlin 回归文件及两份治理记录。无新文件、无删除、无架构 owner、无指纹/手势/时间参数/安全断言更改。观测沿用原统一诊断。
-- 本地 Android Gradle 与真机 NOT_RUN；完整 CI/APK 以及二次 Git diff 以实际运行结果为准，未验证不得关闭 FULL-03/05/07。第三批 FULL-08/09 独立保留。
-
-
-## FULL-10 第一缺口：合法模型无发送终态完整交接
-
-- 仓库/授权分支 `ttiaogou/FRDM` / `PP`；reviewedHead `ab9bbecd15b6c25c77a41c4646534e7bfffe8aa3`，reviewedTree `c0c0f3a3521f29a6b5b0061cf095e4dfb2468cb9`。
-- 阅读 AGENTS.md、§0、02/03/04/09/10、职责表、业务保护规范与已验收真机契约。根因：合法 WAIT/DO_NOT_REPLY 仅为私聊保存终态，未把招呼合法无发送事实交给现有业务 Runtime。
-- 本次只改草稿协调器的统一终态产生、现有 Runtime 的同一任务/visit/窗口/租约异步接收与只读观察唤醒、composition 接线、既有 Kotlin 回归测试与两份台账；不改变招呼的最终安全返回消费者（FULL-12 留后续）。
-- 无新增/删除文件；无新状态 owner；观测复用原日志入口，不采集消息正文。CI/测试与设备结论必须依实际执行更新，真机 NOT_RUN；未通过前不标 CLOSED。
-
-## 第一批：全仓测试与 CI 审计（2026-11-30）
-
-- 仓库/授权分支：`ttiaogou/FRDM` / `PP`；审计基线 `8e09ac747cc812bb3c92ce15fb9d194a20ea8d6a`；本地工作区初始干净。
-- 本批只读审计测试文件、业务结果映射、真实调用链、CI 依赖和三份用户提供的正常运行归档；不修改生产代码、测试实现、手势、算法、安全断言、页面指纹或 CI 工作流。
-- 盘点结果：365 个受控测试/架构文件；292 个 `src/test` 文件；73 个 Python 架构测试文件；1,782 个 Kotlin `@Test` 方法；161 个 Python unittest 方法。
-- `business_capability_evidence.json` 当前为 13 个 capability、11 个 trace suite、30 个 accepted case；`verify_business_results.py` 能验证报告执行/失败/跳过，但不能证明跨测试的业务因果顺序或真实端到端闭环。
-- 本地验证：Python 架构测试 161 项通过（约 75.992 秒）；边界检查通过并报告 11 个 advisory；Gradle、Kotlin/Android 单测、APK 和真机本批 `NOT_RUN`，原因是本地无 Gradle/Gradle wrapper，真机不在本地环境。
-- 远端基线结果：Freedom CI `46386117466` 和 Source TXT `46386117468` 均 success；不是本批提交产生的结果。
-- 结论：下一批以私聊、收到招呼、浏览三条闭环建立唯一主测试入口；身份/OCR/回复/媒体/拦截/恢复作为闭环场景或共享安全边界处理。旧测试先备份隔离和归属审计，未经授权不删除或重建。
-- 详细报告：[BUSINESS-REGRESSION-TEST-AUDIT-20261130.md](BUSINESS-REGRESSION-TEST-AUDIT-20261130.md)。
