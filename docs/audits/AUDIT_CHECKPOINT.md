@@ -437,3 +437,14 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - 阅读 AGENTS.md、§0、02/03/04/09/10、职责表、业务保护规范与已验收真机契约。根因：合法 WAIT/DO_NOT_REPLY 仅为私聊保存终态，未把招呼合法无发送事实交给现有业务 Runtime。
 - 本次只改草稿协调器的统一终态产生、现有 Runtime 的同一任务/visit/窗口/租约异步接收与只读观察唤醒、composition 接线、既有 Kotlin 回归测试与两份台账；不改变招呼的最终安全返回消费者（FULL-12 留后续）。
 - 无新增/删除文件；无新状态 owner；观测复用原日志入口，不采集消息正文。CI/测试与设备结论必须依实际执行更新，真机 NOT_RUN；未通过前不标 CLOSED。
+
+## 第一批：全仓测试与 CI 审计（2026-11-30）
+
+- 仓库/授权分支：`ttiaogou/FRDM` / `PP`；审计基线 `8e09ac747cc812bb3c92ce15fb9d194a20ea8d6a`；本地工作区初始干净。
+- 本批只读审计测试文件、业务结果映射、真实调用链、CI 依赖和三份用户提供的正常运行归档；不修改生产代码、测试实现、手势、算法、安全断言、页面指纹或 CI 工作流。
+- 盘点结果：365 个受控测试/架构文件；292 个 `src/test` 文件；73 个 Python 架构测试文件；1,782 个 Kotlin `@Test` 方法；161 个 Python unittest 方法。
+- `business_capability_evidence.json` 当前为 13 个 capability、11 个 trace suite、30 个 accepted case；`verify_business_results.py` 能验证报告执行/失败/跳过，但不能证明跨测试的业务因果顺序或真实端到端闭环。
+- 本地验证：Python 架构测试 161 项通过（约 75.992 秒）；边界检查通过并报告 11 个 advisory；Gradle、Kotlin/Android 单测、APK 和真机本批 `NOT_RUN`，原因是本地无 Gradle/Gradle wrapper，真机不在本地环境。
+- 远端基线结果：Freedom CI `46386117466` 和 Source TXT `46386117468` 均 success；不是本批提交产生的结果。
+- 结论：下一批以私聊、收到招呼、浏览三条闭环建立唯一主测试入口；身份/OCR/回复/媒体/拦截/恢复作为闭环场景或共享安全边界处理。旧测试先备份隔离和归属审计，未经授权不删除或重建。
+- 详细报告：[BUSINESS-REGRESSION-TEST-AUDIT-20261130.md](BUSINESS-REGRESSION-TEST-AUDIT-20261130.md)。
