@@ -5257,6 +5257,7 @@ class AiReplyObservationRuntime(
         val checkpoint = contactMessageLedger.followUpCheckpoint(contactKey) ?: return
         val port = privateChatFollowUpPort
         val target = privateFollowUpTarget(snapshot)
+        val coordinator = taskCoordinator
         val admissionReason = when {
             port == null -> "PORT_UNAVAILABLE"
             target == null -> "TARGET_UNAVAILABLE"
@@ -5267,9 +5268,9 @@ class AiReplyObservationRuntime(
                 "IMAGE_RECONCILIATION_REQUIRED"
             checkpoint.step.action == ContactPendingRecoveryAction.SEND_IMAGE && privateImageResourceCount() != 1 ->
                 "IMAGE_RESOURCE_COUNT_INVALID"
-            taskCoordinator != null && taskCoordinator.currentLease()?.let {
+            coordinator != null && coordinator.currentLease()?.let {
                 it.taskId == PRIVATE_MESSAGES_TASK_ID && it.runGeneration == currentRunGeneration() &&
-                    taskCoordinator.isCurrent(it)
+                    coordinator.isCurrent(it)
             } != true -> "LEASE_REJECTED"
             else -> null
         }
