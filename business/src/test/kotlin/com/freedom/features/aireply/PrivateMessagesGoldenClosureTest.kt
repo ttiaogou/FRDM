@@ -136,7 +136,7 @@ class PrivateMessagesGoldenClosureTest {
         thresholdLedger = ContactMessageLedger(thresholdRepository)
         assertTrue(thresholdLedger.confirmImageSent("threshold-contact", thresholdCheckpoint))
         thresholdLedger = ContactMessageLedger(thresholdRepository)
-        val resumedThresholdCheckpoint = requireNotNull(thresholdLedger.followUpCheckpoint("threshold-contact"))
+        val resumedThresholdCheckpoint = thresholdLedger.followUpCheckpoint("threshold-contact")
         assertTrue(thresholdLedger.confirmInterceptionEnabled("threshold-contact", resumedThresholdCheckpoint))
         assertFalse(thresholdLedger.confirmImageSent("wrong-contact", resumedThresholdCheckpoint))
         closure += "MEDIA:${mediaRepository.loadAll().single().imageStatus}"
