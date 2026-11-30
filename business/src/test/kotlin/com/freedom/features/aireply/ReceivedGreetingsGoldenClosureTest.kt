@@ -31,6 +31,7 @@ class ReceivedGreetingsGoldenClosureTest {
         trace += "DETAIL:${flow.evaluatePageSnapshot(ChatPageKind.CHAT_DETAIL_CANDIDATE).kind}"
         assertTrue(flow.completeNoSendDetailInspection())
         trace += "RETURN:${port.noSendReturns}"
+        port.status = ReceivedGreetingsTraversalStatus.COMPLETE
 
         val quota = ownership.greetingSliceQuota
         assertTrue(quota.record("greeting-receipt-1", "greeting-row-1"))
