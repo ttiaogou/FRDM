@@ -20,6 +20,7 @@ class BrowseGoldenClosureTest {
         )
         assertEquals(ImagePagingProgress.Decision.READY, paging.observe(ImageSequencePosition(5, 9), 1))
         val awaitingFirst = paging.copy(awaitingVerification = true)
+        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(null, 2))
         assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(ImageSequencePosition(5, 9), 2))
         assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(ImageSequencePosition(7, 9), 2))
         val first = awaitingFirst.markVerified(200)
@@ -30,6 +31,9 @@ class BrowseGoldenClosureTest {
         val second = awaitingSecond.markVerified(300)
         assertEquals(2, second.confirmedSwipes)
         assertTrue(second.finished)
+        assertEquals(ImagePagingProgress.Decision.FINISH,
+            second.observe(ImageSequencePosition(7, 9), 4))
+        assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(null, 100))
         trace += "IMAGES:2-confirmed"
 
         // Back is considered complete only after the original feed position is visible again.

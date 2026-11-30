@@ -110,6 +110,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
             contactLedger.pendingRecoveryAction("contact-completed"))
         val mediaCheckpoint = requireNotNull(contactLedger.followUpCheckpoint("contact-completed"))
+        assertFalse(contactLedger.confirmInterceptionEnabled("contact-completed", mediaCheckpoint))
         assertFalse(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint.copy(revision = 1)))
         assertEquals(ContactImageSendStatus.PENDING_SEND,
             mediaRepository.loadAll().single().imageStatus)
@@ -118,6 +119,30 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint))
         assertEquals(ContactImageSendStatus.SENT_CONFIRMED,
             mediaRepository.loadAll().single().imageStatus)
+        val restartedLedger = ContactMessageLedger(mediaRepository)
+        val restartedCheckpoint = requireNotNull(restartedLedger.followUpCheckpoint("contact-completed"))
+        assertTrue(restartedLedger.confirmInterceptionEnabled("contact-completed", restartedCheckpoint))
+        assertEquals(1, restartedLedger.successfulSendCount("contact-completed"))
+        assertFalse(restartedLedger.confirmImageSent("other-contact", restartedCheckpoint))
+
+        // The shared ledger boundary also remains protected at the two-send threshold:
+        // duplicate receipts do not advance it, and restart does not lose the follow-up.
+        val thresholdRepository = InMemoryContactMessageLedgerRepository()
+        var thresholdLedger = ContactMessageLedger(thresholdRepository)
+        assertEquals(ContactSendRecordStatus.RECORDED,
+            thresholdLedger.recordSuccessfulSend("threshold-contact", "one", imageThreshold = 2).status)
+        assertEquals(ContactSendRecordStatus.DUPLICATE,
+            thresholdLedger.recordSuccessfulSend("threshold-contact", "one", imageThreshold = 2).status)
+        assertEquals(ContactSendRecordStatus.RECORDED,
+            thresholdLedger.recordSuccessfulSend("threshold-contact", "two", imageThreshold = 2).status)
+        val thresholdCheckpoint = requireNotNull(thresholdLedger.followUpCheckpoint("threshold-contact"))
+        assertFalse(thresholdLedger.confirmInterceptionEnabled("threshold-contact", thresholdCheckpoint))
+        thresholdLedger = ContactMessageLedger(thresholdRepository)
+        assertTrue(thresholdLedger.confirmImageSent("threshold-contact", thresholdCheckpoint))
+        thresholdLedger = ContactMessageLedger(thresholdRepository)
+        val resumedThresholdCheckpoint = requireNotNull(thresholdLedger.followUpCheckpoint("threshold-contact"))
+        assertTrue(thresholdLedger.confirmInterceptionEnabled("threshold-contact", resumedThresholdCheckpoint))
+        assertFalse(thresholdLedger.confirmImageSent("wrong-contact", resumedThresholdCheckpoint))
         closure += "MEDIA:${mediaRepository.loadAll().single().imageStatus}"
         closure += "RETURN:${restored.completeCurrentUnfinishedSession()}"
 
