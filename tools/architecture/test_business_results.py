@@ -12,6 +12,11 @@ class BusinessResultsTest(unittest.TestCase):
             "capabilities": {key: ["Trace"] for key in CONTRACT_IDS},
             "trace_suites": ["Trace"],
             "accepted_cases": {"Trace": ["normal", "recovery"]},
+            "golden_closures": {
+                "private": {"suite": "Trace", "case": "normal"},
+                "greetings": {"suite": "Trace", "case": "normal"},
+                "browse": {"suite": "Trace", "case": "normal"},
+            },
         }
 
     def check(self, xml):

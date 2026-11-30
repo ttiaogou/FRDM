@@ -119,6 +119,20 @@
     "R02PageRoutingTraceTest",
     "R02GestureDispatchTraceTest"
   ],
+  "golden_closures": {
+    "private": {
+      "suite": "PrivateMessagesGoldenClosureTest",
+      "case": "readsConfirmsCountsReturnsAndContinuesToNextPrivateUser"
+    },
+    "greetings": {
+      "suite": "ReceivedGreetingsGoldenClosureTest",
+      "case": "handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting"
+    },
+    "browse": {
+      "suite": "BrowseGoldenClosureTest",
+      "case": "readsObjectPagesImagesConfirmsReturnAndContinuesNextObject"
+    }
+  },
   "accepted_cases": {
     "MomoChatRowClassificationTest": [
       "capturedEmbeddedPresentationUsesRendererEvidenceNotCardSubtype"

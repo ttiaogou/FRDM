@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).with_name("business_capability_evidence.json")
 CONTRACT_IDS = frozenset(("entry", "gesture", "ownership", "private", "greetings",
                          "browse", "identity", "ocr", "reply", "media", "recovery", "storage", "diagnostics"))
+GOLDEN_CLOSURE_IDS = frozenset(("private", "greetings", "browse"))
 REPORT_ROOTS = ("core", "business", "gesture/gesture-core", "gesture/gesture-runtime", "app")
 
 
@@ -23,6 +24,14 @@ def violations(manifest, reports):
     if not accepted:
         issues.append("No device-accepted scenarios mapped")
     required.update(accepted)
+    golden = manifest.get("golden_closures", {})
+    if set(golden) != GOLDEN_CLOSURE_IDS:
+        issues.append("Golden closure mapping must contain exactly private, greetings and browse")
+    for closure, mapping in golden.items():
+        if not isinstance(mapping, dict) or not mapping.get("suite") or not mapping.get("case"):
+            issues.append("Invalid golden closure mapping: " + closure)
+            continue
+        required.add(mapping["suite"])
     for capability, suites in capabilities.items():
         if not suites or len(set(suites)) != len(suites):
             issues.append("Empty or duplicate capability mapping: " + capability)
@@ -60,6 +69,13 @@ def violations(manifest, reports):
         for method in methods:
             if method not in executed.get(name, set()):
                 issues.append(f"Required accepted scenario not passed: {name}.{method}")
+    for closure, mapping in golden.items():
+        if not isinstance(mapping, dict):
+            continue
+        suite = mapping.get("suite")
+        case = mapping.get("case")
+        if suite and case and case not in executed.get(suite, set()):
+            issues.append(f"Required golden closure not passed: {closure}={suite}.{case}")
     return issues
 
 

@@ -108,3 +108,13 @@
 
 下一阶段才进行逐个测试方法的最终 owner 映射，并从每条闭环中挑选或补齐一个少量组合入口；同时把 `verify_business_results.py` 的结果门禁扩展为闭环里程碑/因果校验。该阶段需要实际运行验证，不能由本台账直接宣称完成。
 
+## 7. 第三批重建结果
+
+本批已将三条闭环各自落为一个唯一黄金测试入口：
+
+- `PrivateMessagesGoldenClosureTest`：读取列表、保留已确认收据、仅对唯一收据计数、返回并继续下一个私聊用户；
+- `ReceivedGreetingsGoldenClosureTest`：私聊交接、招呼列表读取、详情确认、合法无发送安全返回、计数后回到私聊；
+- `BrowseGoldenClosureTest`：对象阶段、详情阶段、两次图片翻页确认、列表返回确认并继续下一个对象。
+
+`business_capability_evidence.json` 新增 `golden_closures`，`verify_business_results.py` 现在要求三条黄金用例在当前 Gradle XML 报告中实际执行且通过。旧组件、R02 trace、安全边界和历史测试仍保留，未删除、未跳过、未放宽断言。
+
