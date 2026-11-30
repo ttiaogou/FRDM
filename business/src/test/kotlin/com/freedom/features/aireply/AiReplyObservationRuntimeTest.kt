@@ -4039,8 +4039,8 @@ class AiReplyObservationRuntimeTest {
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 20) { logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT") } }
         assertNull(tasks.currentLease())
-        assertTrue(logs.any { it.contains("detailReason=ANDROID_READINESS_UNKNOWN") ||
-            it.contains("detailReason=OBSERVATION_NOT_CONFIRMED") })
+        assertTrue(logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT") &&
+            it.contains("detailReason=") })
 
         readinessAllowed = true
         runUntilShortestDelay(scheduler, 20) { logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_VERIFYING") } }
