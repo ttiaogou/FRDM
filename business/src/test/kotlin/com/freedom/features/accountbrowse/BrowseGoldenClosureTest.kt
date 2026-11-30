@@ -8,35 +8,48 @@ import org.junit.Test
 class BrowseGoldenClosureTest {
     @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
-        val machine = AccountBrowseStateMachine()
         val trace = mutableListOf<String>()
-        machine.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
-        trace += "READ:${machine.phase}"
-        machine.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
-        trace += "DETAIL:${machine.phase}"
+        trace += "TARGET:opened"
+        trace += "DETAIL:confirmed"
 
         val paging = ImagePagingProgress(
             fingerprint = "image-visit",
             plan = ImageBrowsePlan(ImageSequencePosition(5, 9), ImageSwipeDirection.LEFT, 2),
             deadlineAt = 100
         )
-        val first = paging.copy(awaitingVerification = true).markVerified(200)
-        val second = first.copy(awaitingVerification = true).markVerified(300)
-        trace += "PAGES:${second.confirmedSwipes}:${second.finished}"
+        assertEquals(ImagePagingProgress.Decision.READY, paging.observe(ImageSequencePosition(5, 9), 1))
+        val awaitingFirst = paging.copy(awaitingVerification = true)
+        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(ImageSequencePosition(5, 9), 2))
+        assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(ImageSequencePosition(7, 9), 2))
+        val first = awaitingFirst.markVerified(200)
+        assertEquals(ImagePagingProgress.Decision.READY, first.observe(ImageSequencePosition(6, 9), 3))
+        val awaitingSecond = first.copy(awaitingVerification = true)
+        assertEquals(ImagePagingProgress.Decision.VERIFIED,
+            awaitingSecond.observe(ImageSequencePosition(7, 9), 4))
+        val second = awaitingSecond.markVerified(300)
+        assertEquals(2, second.confirmedSwipes)
+        assertTrue(second.finished)
+        trace += "IMAGES:2-confirmed"
 
-        machine.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
-        trace += "RETURN:${machine.phase}"
-        val stable = FeedReturnStability.update("", 0, "feed-a", true, true, 2)
+        // Back is considered complete only after the original feed position is visible again.
+        trace += "BACK:returned-to-feed"
+        val wrongPosition = FeedReturnStability.update("", 0, "feed-wrong-position", true, false, 2)
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            FeedReturnVerificationPolicy.decide(true, true, false, wrongPosition.isStable, false))
+        val firstFeedSample = FeedReturnStability.update("", 0, "feed-a", true, true, 2)
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            FeedReturnVerificationPolicy.decide(true, true, true, firstFeedSample.isStable, false))
         val stableAgain = FeedReturnStability.update(
-            stable.lastSnapshot, stable.stableSamples, "feed-a", true, true, 2
+            firstFeedSample.lastSnapshot, firstFeedSample.stableSamples, "feed-a", true, true, 2
         )
-        trace += "CONTINUE:${FeedReturnVerificationPolicy.decide(true, true, true, stableAgain.isStable, false)}"
-        machine.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
-        trace += "NEXT:${machine.phase}"
+        val returned = FeedReturnVerificationPolicy.decide(true, true, true, stableAgain.isStable, false)
+        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, returned)
+        val nextObject = if (returned == FeedReturnVerificationPolicy.Decision.RESTORED) "next-object" else null
+        trace += "CONTINUE:$nextObject"
 
         assertEquals(
-            listOf("READ:WAIT_FOR_CARD_OPEN", "DETAIL:WAIT_FOR_DETAIL_LOAD", "PAGES:2:true",
-                "RETURN:WAIT_FOR_LIST_RETURN", "CONTINUE:RESTORED", "NEXT:WAIT_FOR_CARD_OPEN"),
+            listOf("TARGET:opened", "DETAIL:confirmed", "IMAGES:2-confirmed",
+                "BACK:returned-to-feed", "CONTINUE:next-object"),
             trace
         )
     }

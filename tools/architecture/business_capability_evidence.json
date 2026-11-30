@@ -152,6 +152,7 @@
       "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
       "greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn",
       "greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded",
+      "m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion",
       "l10bHostThenVerifiedEntryCardKeepsOriginalNavigationAndEntersListOnce",
       "l10bPendingRecoveryRequiresTwoSameCardSamplesThenResumesCardNotList",
       "l08cGreetingStableVisualTailDefersWithoutDraftOrSendReceipt",

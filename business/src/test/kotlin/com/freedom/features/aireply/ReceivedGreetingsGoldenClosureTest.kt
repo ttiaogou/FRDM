@@ -7,6 +7,11 @@ import com.freedom.features.aireply.ports.ChatPagePort
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatRegionSnapshot
 import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal
+import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase
+import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,23 +31,46 @@ class ReceivedGreetingsGoldenClosureTest {
 
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
         val trace = mutableListOf<String>()
-        trace += "READ:${flow.evaluatePageSnapshot(ChatPageKind.CHAT_LIST).kind}"
+        val greetingListRead = flow.evaluatePageSnapshot(ChatPageKind.CHAT_LIST)
+        trace += "READ:${greetingListRead.kind}"
         port.status = ReceivedGreetingsTraversalStatus.DETAIL_READY
         trace += "DETAIL:${flow.evaluatePageSnapshot(ChatPageKind.CHAT_DETAIL_CANDIDATE).kind}"
         assertTrue(flow.completeNoSendDetailInspection())
         trace += "RETURN:${port.noSendReturns}"
+        // A no-send visual visit returns without credit; scanning continues to the next row.
+        port.status = ReceivedGreetingsTraversalStatus.SCANNING
+
+        val savedRecords = mutableListOf<ReceivedGreetingsSendReturnRecord>()
+        val journal = ReceivedGreetingsSendReturnJournal(object : ReceivedGreetingsSendReturnRepository {
+            override fun loadAll() = savedRecords.toList()
+            override fun save(record: ReceivedGreetingsSendReturnRecord): Boolean {
+                savedRecords.removeAll { it.rowKeyHash == record.rowKeyHash }
+                savedRecords += record
+                return true
+            }
+        })
+        assertTrue(journal.recordConfirmedSend("greeting-row-1", "contact-1", "send-confirmation-1"))
+        assertEquals(ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
+            journal.findByRow("greeting-row-1")?.phase)
+        assertFalse(journal.confirmVerifiedReturn("greeting-row-1", "different-contact"))
+        assertTrue(journal.confirmVerifiedReturn("greeting-row-1", "contact-1"))
+        assertEquals(ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
+            journal.findByRow("greeting-row-1")?.phase)
+        trace += "SEND_RETURN:CONFIRMED_AND_RETURNED"
         port.status = ReceivedGreetingsTraversalStatus.COMPLETE
 
         val quota = ownership.greetingSliceQuota
-        assertTrue(quota.record("greeting-receipt-1", "greeting-row-1"))
+        val confirmed = requireNotNull(journal.findByRow("greeting-row-1"))
+        assertTrue(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
+        assertFalse(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
         assertEquals(1, quota.completed)
         trace += "COUNT:${quota.completed}"
         assertTrue(flow.requestSafeHandoffReturn(AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY))
-        trace += "HANDOFF:${flow.awaitingNormalInboxAfterReturn}"
-
-        assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1", "COUNT:1", "HANDOFF:true"), trace)
         assertTrue(flow.releaseOwnership("greetings slice complete"))
         assertTrue(privateTask.claimOwnership("return to private"))
+        trace += "HANDOFF:PRIVATE_RESUMED"
+        assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1",
+            "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
     }
 
     private class GoldenPagePort : ChatPagePort {

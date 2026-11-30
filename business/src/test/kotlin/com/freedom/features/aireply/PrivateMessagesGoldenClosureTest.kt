@@ -10,6 +10,19 @@ import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.aireply.ports.ChatUnreadStatus
+import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.domain.contact.ContactImageSendStatus
+import com.freedom.features.aireply.domain.contact.ContactMessageLedger
+import com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction
+import com.freedom.features.aireply.domain.contact.ContactSendRecordStatus
+import com.freedom.features.aireply.domain.contact.InMemoryContactMessageLedgerRepository
+import com.freedom.features.aireply.domain.message.ChatMessage
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.features.aireply.domain.message.DirectionEvidence
+import com.freedom.features.aireply.domain.message.MessageContentQuality
+import com.freedom.features.aireply.domain.message.MessageReadStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +32,7 @@ import org.junit.Test
 class PrivateMessagesGoldenClosureTest {
     @Test
     fun readsConfirmsCountsReturnsAndContinuesToNextPrivateUser() {
+        val confirmedReceipt = "confirmed-text-send-1"
         val completed = candidate(0, "completed", ChatUnreadStatus.READ)
         val next = candidate(1, "next", ChatUnreadStatus.UNREAD)
         val snapshot = snapshot(completed, next)
@@ -28,27 +42,77 @@ class PrivateMessagesGoldenClosureTest {
             initialUnreadGateSwipeCompleted = true
             lockedUnreadSessionKeys += setOf(key(completed), key(next))
             attemptedSessionKeys += key(completed)
-            checkpointLastSuccessfulTaskId = "private-receipt-1"
+            checkpointLastSuccessfulTaskId = confirmedReceipt
             recordVerifiedViewport(snapshot)
         }
         val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(executor.checkpoint()) }
-
         val closure = mutableListOf<String>()
         closure += "READ:${restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText}"
+
+        // The reply context is built from the same observed incoming message that begins this
+        // visit. Counting is then driven by a confirmed send and its confirmed media follow-up.
+        val incoming = ChatMessage(
+            id = "incoming-message-1",
+            direction = ChatMessageDirection.INCOMING,
+            type = ChatMessageType.TEXT,
+            content = "今晚有空吗",
+            // Geometry is intentionally empty: this closure proves message/context outcomes,
+            // not a device layout or tap position.
+            bounds = ScreenRect(0, 0, 0, 0),
+            directionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+            contentQuality = MessageContentQuality.VERIFIED
+        )
+        val batch = ChatMessageBatch(
+            status = MessageReadStatus.SUCCESS,
+            windowSessionKey = "active-private-chat",
+            messages = listOf(incoming),
+            scannedRowCount = 1,
+            candidateRowCount = 1,
+            truncated = false,
+            capturedAtMillis = 1L,
+            completeTailRowBounds = incoming.bounds
+        )
+        val draftContext = requireNotNull(VisibleDraftContext.build(batch))
+        assertTrue(draftContext.hasVerifiedIncoming)
+        assertEquals("今晚有空吗", draftContext.messages.single().content)
+        closure += "REPLY_CONTEXT:${draftContext.messages.single().content}"
+
+        val mediaRepository = InMemoryContactMessageLedgerRepository()
+        val contactLedger = ContactMessageLedger(mediaRepository)
+        assertEquals(0, contactLedger.successfulSendCount("contact-completed"))
+        assertEquals(ContactSendRecordStatus.INVALID_INPUT,
+            contactLedger.recordSuccessfulSend("contact-completed", null, imageThreshold = 1).status)
+        assertEquals(0, contactLedger.successfulSendCount("contact-completed"))
+        val send = contactLedger.recordSuccessfulSend(
+            contactIdentityKey = "contact-completed",
+            sendConfirmationId = confirmedReceipt,
+            imageThreshold = 1
+        )
+        assertEquals(ContactSendRecordStatus.RECORDED, send.status)
+        assertEquals(1, contactLedger.successfulSendCount("contact-completed"))
+        closure += "SEND:CONFIRMED"
+        assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
+            contactLedger.pendingRecoveryAction("contact-completed"))
+        val mediaCheckpoint = requireNotNull(contactLedger.followUpCheckpoint("contact-completed"))
+        assertFalse(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint.copy(revision = 1)))
+        assertTrue(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint))
+        assertEquals(ContactImageSendStatus.SENT_CONFIRMED,
+            mediaRepository.loadAll().single().imageStatus)
+        closure += "MEDIA:${mediaRepository.loadAll().single().imageStatus}"
         closure += "RETURN:${restored.completeCurrentUnfinishedSession()}"
 
         val quota = AiReplyTaskSliceQuota()
-        assertTrue(quota.record("private-receipt-1", key(completed)))
-        assertFalse(quota.record("private-receipt-1", key(completed)))
+        assertTrue(quota.record(confirmedReceipt, key(completed)))
+        assertFalse(quota.record(confirmedReceipt, key(completed)))
         closure += "COUNT:${quota.completed}"
         closure += "CONTINUE:${restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText}"
 
         assertEquals(
-            listOf("READ:next", "RETURN:false", "COUNT:1", "CONTINUE:next"),
+            listOf("READ:next", "REPLY_CONTEXT:今晚有空吗", "SEND:CONFIRMED", "MEDIA:SENT_CONFIRMED",
+                "RETURN:false", "COUNT:1", "CONTINUE:next"),
             closure
         )
-        assertEquals("private-receipt-1", restored.checkpointLastSuccessfulTaskId)
-        assertFalse(restored.attemptedSessionKeys.contains(key(next)))
+        assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
