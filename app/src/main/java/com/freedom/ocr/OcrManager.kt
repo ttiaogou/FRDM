@@ -20,6 +20,7 @@ import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
@@ -614,12 +615,27 @@ class OcrManager(context: android.content.Context) : Closeable {
         private const val MAX_REQUEST_ATTEMPTS = 2
         private val sharedLock = Any()
         @Volatile private var sharedInstance: OcrManager? = null
+        private val startupPreflightStarted = AtomicBoolean(false)
 
         /** Process-wide manager shared by startup preflight and the Momo OCR processor. */
         fun shared(context: android.content.Context): OcrManager {
             sharedInstance?.let { return it }
             return synchronized(sharedLock) {
                 sharedInstance ?: OcrManager(context.applicationContext).also { sharedInstance = it }
+            }
+        }
+
+        /** Starts one non-blocking process-start warm-up; task execution never depends on it. */
+        fun startBackgroundPreflight(context: android.content.Context) {
+            if (!startupPreflightStarted.compareAndSet(false, true)) return
+            val manager = shared(context.applicationContext)
+            Thread({
+                // Startup warm-up is opportunistic; the task-level precheck owns recovery and
+                // will emit diagnostics through the normal active-run listener.
+                runCatching { manager.preflight() }
+            }, "Freedom-OCR-Background-Preflight").apply {
+                isDaemon = true
+                start()
             }
         }
     }

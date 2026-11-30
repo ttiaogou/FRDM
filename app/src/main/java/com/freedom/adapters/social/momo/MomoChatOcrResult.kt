@@ -31,6 +31,8 @@ internal data class MomoChatOcrResult(
     /** P2 evidence-backed text; kept separate from full OCR text and P0 content quality. */
     val textProjectionsByRowIndex: Map<Int, OcrTextProjection> = emptyMap(),
     val admissionDeferred: Boolean = false,
+    /** The OCR transport/plugin failed transiently; the owning chat task must reacquire a fresh batch. */
+    val retryableFailure: Boolean = false,
     val invalidated: Boolean = false
 ) {
     override fun toString(): String =

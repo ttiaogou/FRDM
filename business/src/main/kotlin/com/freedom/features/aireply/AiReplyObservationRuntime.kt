@@ -6128,6 +6128,11 @@ class AiReplyObservationRuntime(
                         onLog("AI OCR 结果已丢弃：窗口任务已变化")
                         return@ocrDelivery
                     }
+                    if (ocrBatch.ocrRetryableFailure) {
+                        onLog("AI OCR[PLUGIN_RETRYABLE]：当前截图已退休；保留当前会话并重新读取最新聊天快照")
+                        scheduleOcrReadRecheck("OCR_PLUGIN_RETRYABLE")
+                        return@ocrDelivery
+                    }
                     if (revalidate || observedDetail) {
                         val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
                         if (fresh == null || !isMessageReadResultCurrent(ocrSnapshot, ocrBatch, fresh) ||
@@ -6146,6 +6151,11 @@ class AiReplyObservationRuntime(
                     // Retain the original independent greeting identity/window/lease proof.
                     if (ocrVisit != messageReadCoordinator.draftVisitToken || !isAiReplyActive() || ocrRun != currentRunGeneration()) {
                         onLog("GREETING_CHAT_OCR_REJECTED reason=READ_GENERATION_CHANGED")
+                        return@ocrDelivery
+                    }
+                    if (ocrBatch.ocrRetryableFailure) {
+                        onLog("AI OCR[GREETING_PLUGIN_RETRYABLE]：当前截图已退休；保留收到的招呼会话并重新读取最新聊天快照")
+                        scheduleOcrReadRecheck("GREETING_OCR_PLUGIN_RETRYABLE")
                         return@ocrDelivery
                     }
                     val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()

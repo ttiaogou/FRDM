@@ -26,6 +26,7 @@ import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrPluginException
+import com.freedom.ocr.isRetryable
 import com.freedom.ocr.requiresFreshOcrObservation
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -194,6 +195,9 @@ internal class MomoChatMessageOcrProcessor(
             onLog("OCR_NEXT_SEGMENT_BASELINE_REUSE eligible=$allowOutgoingReuse;cachedRows=${reuseCandidates.size}")
         }
         val targets = batch.ocrTargets.take(MAX_TARGETS_PER_BATCH)
+        fun retryableResult(reason: String): MomoChatOcrResult = MomoChatOcrResult(
+            emptyMap(), 0, targets.size, reason, retryableFailure = true
+        )
         if (targets.isEmpty()) {
             batchLease.close()
             onComplete(MomoChatOcrResult(emptyMap(), 0, 0, "没有符合条件的消息正文区域"))
@@ -322,6 +326,19 @@ internal class MomoChatMessageOcrProcessor(
                                     deliver(invalidatedResult("WORKER_START"))
                                 }
                                 return@execute
+                            }
+                            // The startup warm-up is opportunistic. Before consuming this
+                            // captured batch, verify/reacquire one live connection for the whole
+                            // batch. A transient bind failure retires this frame and returns a
+                            // retryable result; the runtime will request a fresh snapshot.
+                            runCatching { ocrManager.preflight() }.onFailure { failure ->
+                                if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
+                                    onLog("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
+                                    runCatching { bitmap.recycle() }
+                                    deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}"))
+                                    return@execute
+                                }
+                                throw failure
                             }
                             val reviewBatchId = ocrReviewStore.beginBatch(bitmap.toPngBytes(), captureDescription).also { id ->
                                 if (id == null) onLog("OCR_REVIEW_CAPTURE_SAVE_FAILED：原始截图无法写入人工核验存储")
@@ -510,7 +527,14 @@ internal class MomoChatMessageOcrProcessor(
                     runCatching { crop.recycle() }
                     onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=${failure.failureKind};nextRequest=false")
                     onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
-                        failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", invalidated = true))
+                        failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", retryableFailure = true))
+                    return
+                }
+                if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
+                    runCatching { crop.recycle() }
+                    onLog("OCR_BATCH_ENGINE_RETRYABLE row=${target.rowIndex};reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
+                    onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                        failureReason = "OCR 引擎暂态失败：${failure.failureKind}", retryableFailure = true))
                     return
                 }
                 val detail = failure.message?.takeIf { it.isNotBlank() } ?: "无异常消息"

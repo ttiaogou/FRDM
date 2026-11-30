@@ -332,6 +332,7 @@ internal class MomoChatMessageReader(
             ocrLineCountByRowIndex = result.lineCountByRowIndex,
             ocrTokensByRowIndex = result.tokensByRowIndex,
             ocrTextProjectionsByRowIndex = result.textProjectionsByRowIndex,
+            ocrRetryableFailure = result.retryableFailure,
             rowClassifications = if (result.invalidated || result.admissionDeferred) batch.rowClassifications
                 else MomoChatRowCandidatePolicy.mergeOcrClassifications(batch.rowClassifications,
                     ocrMessages, batch.ocrTargets, result.qualityByRowIndex)

@@ -1,6 +1,7 @@
 package com.freedom.app
 
 import android.app.Application
+import com.freedom.ocr.OcrManager
 
 /** Creates the process-wide dependency composition root before any Activity, Service or Receiver. */
 class FreedomApplication : Application() {
@@ -10,6 +11,7 @@ class FreedomApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         compositionRoot = AppCompositionRoot(this)
+        OcrManager.startBackgroundPreflight(this)
     }
 
     private fun requireCompositionRoot(): AppCompositionRoot {

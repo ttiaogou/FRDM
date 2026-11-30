@@ -254,6 +254,8 @@ data class ChatMessageBatch(
     val ocrTextProjectionsByRowIndex: Map<Int, OcrTextProjection> = emptyMap(),
     /** Process OCR worker still occupied; no OCR was attempted and no result may be consumed. */
     val ocrAdmissionDeferred: Boolean = false,
+    /** OCR transport/plugin was temporarily unavailable; do not consume the batch as terminal. */
+    val ocrRetryableFailure: Boolean = false,
     /** Raw-index classifications, including confirmed non-messages and unconfirmed slots. */
     val rowClassifications: List<ChatMessageRowClassification> = emptyList(),
     /** Complete last positively identified chat row. Observation coverage is checked separately.
