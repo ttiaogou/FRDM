@@ -1,0 +1,140 @@
+FRDM PP 分支
+阶段 0：主业务闭环测试收敛冻结审计基线
+审计日期：2026-11-30
+
+一、基线身份
+
+仓库：ttiaogou/FRDM
+远端：https://github.com/ttiaogou/FRDM.git
+当前分支：PP
+本地 HEAD：9128fc7e5326b05355c86a32bcb0ffaf2ffbfd75
+PP 远端 HEAD：9128fc7e5326b05355c86a32bcb0ffaf2ffbfd75
+分支状态：本地 PP 与 origin/PP 一致
+
+工作区状态：存在一个任务开始前已存在的未跟踪文件：
+docs/audits/TEST-CONSOLIDATION-PLAN-20261130.txt
+
+该文件不属于本阶段审计产生的修改，不得覆盖、删除、还原或混入本阶段提交。阶段 0 的审计文件与该既有文件分开维护。
+
+二、审计边界
+
+本阶段只冻结事实基线，不修改生产实现、测试实现、CI 执行范围、默认配置、手势、算法、安全断言、页面指纹或测试断言。
+
+已阅读：
+
+- AGENTS.md；
+- 现行架构强制约束第 0 节及其测试、OCR、媒体、回复、手势、恢复相关导航；
+- docs/audits/RESPONSIBILITY_MAP.md；
+- docs/audits/AUDIT_REGISTER.md；
+- docs/audits/AUDIT_CHECKPOINT.md；
+- docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md；
+- docs/audits/BUSINESS-GOLDEN-CLOSURES-20261130.md；
+- docs/audits/TEST-CONSOLIDATION-PLAN-20261130.txt；
+- tools/architecture/business_capability_evidence.json；
+- .github/workflows/android-build.yml；
+- 三个 Golden Closure 测试入口及其直接业务实现。
+
+三、当前测试规模
+
+- Kotlin 测试文件：298 个；其中名称匹配 *Test.kt 的文件 297 个；
+- Python 架构测试文件：73 个；
+- Python 架构测试方法：163 个；
+- capability 分类：13 类；
+- trace suite：11 个；
+- Golden Closure：3 个；
+- Golden Closure 当前分别为 private、greetings、browse。
+
+现有 13 类 capability：
+
+entry、gesture、ownership、private、greetings、browse、identity、ocr、reply、media、recovery、storage、diagnostics。
+
+现有 11 个 trace suite：
+
+R02GreetingsTraceTest、R02ImagePagingTraceTest、R02MessageReadTraceTest、R02PrivateReturnTraceTest、R02DraftInputTraceTest、R02MediaLedgerTraceTest、R02IdentityTraceTest、R02RecoveryTraceTest、R02OwnershipTraceTest、R02PageRoutingTraceTest、R02GestureDispatchTraceTest。
+
+四、当前主业务调用链
+
+1. 系统无障碍回调
+   FreedomAccessibilityService -> AndroidAccessibilityEventForwarder -> AndroidAccessibilityEventPipeline -> UnifiedAccessibilityEntry。
+
+2. 页面观察与安全入口
+   PageObservationCoordinator -> PageFingerprintRouter -> 当前页面确认 -> 既有任务路由、代次和 UI 操作权门禁。
+
+3. 私聊闭环
+   私聊列表读取 -> 未读边界/游标判断 -> ChatMessageReadCoordinator -> MomoChatMessageReader -> MomoChatMessageOcrProcessor -> 上下文/历史 -> AiReplyObservationRuntime -> AiReplyDraftCoordinator -> MomoDraftInputController -> 发送确认 -> ContactMessageLedger/配额 -> 返回列表 -> 继续下一个私聊用户。
+
+4. 收到的招呼闭环
+   私聊与招呼任务交接 -> ReceivedGreetingsTaskController/ReceivedGreetingsTaskFlowController -> 招呼列表和详情确认 -> ChatMessageReadCoordinator/OCR -> 回复或合法无发送终态 -> 发送确认/账本 -> 安全返回私聊 -> 继续交替任务。
+
+5. 浏览闭环
+   AccountBrowseRuntime/AccountBrowseStateMachine -> AndroidAccountBrowseWorkflow -> 详情/动态和图片阶段 -> GestureApi/既有手势执行链 -> 返回验证 -> 游标和 session 状态 -> 继续下一个对象。
+
+6. 共同保护链
+   UiOperationOwnershipCoordinator -> UiWriteAuthorization -> TaskCoordinator/TaskExecutionController -> 统一恢复事务、检查点、页面/窗口/代次和回调新鲜度验证。
+
+结论：OCR、媒体发送、回复、状态、计数和恢复都位于上述主闭环内部。它们不应被当成与主闭环并列的业务能力入口。
+
+五、当前保护现状
+
+已具备：
+
+- 三个黄金闭环测试入口；
+- business_capability_evidence.json 中的 golden_closures 映射；
+- verify_business_results.py 对三个黄金入口的实际执行、通过、缺失、跳过、失败和别名进行门禁；
+- Python fault injection 能逐条证明任一黄金闭环失败都会阻断交付；
+- CI 的 test、APK 构建、CodeQL 和最终发布之间已有最终发布等待门禁；
+- 现有 Gradle 回归、Python 架构/安全检查和 CodeQL 仍然保留。
+
+尚未完成：
+
+- 298 个 Kotlin 测试尚未逐文件绑定到三个主业务闭环的具体行为节点；
+- 13 个 capability 仍以分类集合存在，identity、ocr、reply、media、storage、recovery 尚未完成主闭环归属收敛；
+- 11 个 trace suite 尚未逐项证明其是否直接服务某条主闭环；
+- 当前 golden closure 仍主要是生产组件/测试端口组合验证，不是完整 Android 真机端到端重放；
+- 新增测试必须归属主闭环的规则目前主要存在于文档，尚未形成完整的自动归属台账和 CI 阻断校验；
+- 旧测试仍全部保留，没有完成 KEEP、MERGE、DOWNGRADE、ARCHIVE、DELETE-CANDIDATE 的逐项处置；
+- 当前不能宣称测试体系已经收敛到 30 至 50 个文件，也不能宣称所有测试都已经形成主闭环完整覆盖。
+
+六、当前测试执行基线
+
+Python 架构测试：
+
+命令：python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
+结果：163 tests，全部通过，耗时约 76.350 秒。
+
+该结果证明现有架构边界、交付门禁和 fault injection 检查通过，不证明 298 个 Kotlin 测试已经完成主闭环归属，也不证明 Android 真机业务闭环通过。
+
+Gradle/Kotlin 测试：
+
+未在本地执行。仓库当前没有 gradlew，环境中也没有可用的 gradle 命令，因此无法在本地启动 Gradle 测试。
+
+CI/构建/设备：
+
+本阶段未重新触发 CI、未重新构建 APK、未执行真机验证，状态均为 NOT_RUN/PENDING。既有远端 CI 记录只作为历史事实，不替代本阶段重新验证。
+
+七、风险和发现
+
+1. 测试数量本身不是保护强度。现有 Python 架构测试对职责、依赖、写权限、恢复和交付门禁保护较强，但不能证明无障碍端到端行为。
+2. Kotlin 测试规模大且 capability 分类与黄金闭环之间仍是并列关系，存在重复维护和行为覆盖分散风险。
+3. capability evidence 当前同时包含主闭环、组件支撑和诊断分类；它适合记录现状，但还不能作为全量测试归属台账。
+4. trace suite 可以提供失败诊断和行为证据，但不能单独拥有私聊、招呼或浏览业务完成结论。
+5. 三个黄金测试目前覆盖闭环骨架和关键状态关系，但部分测试使用 GoldenPagePort、状态机和内存对象，不能等同于 Android UI、OCR、发送组件和平台回调的完整真机证明。
+6. 未发现可以在本阶段直接安全删除的测试文件。当前只能提出候选，不能以重复命名、文件较大或单引用作为删除证明。
+7. 工作区既有未跟踪施工计划必须与本阶段基线隔离，不能在提交时混入。
+
+八、阶段 0 冻结结论
+
+阶段 0 审计基线已完成，且没有修改任何生产实现、测试实现、CI、配置或断言。
+
+当前结论：测试体系已经建立三个主业务入口和基本交付阻断，但尚未完成“所有测试服务主闭环”的归属收敛；不能开始批量删除，也不能宣称当前测试已经完整保护全部无障碍业务能力。
+
+九、下一阶段施工输入
+
+下一阶段只做全量归属台账，不删除文件、不移动文件、不改变默认 CI：
+
+1. 为 13 个 capability 和 11 个 trace suite 建立主闭环行为映射；
+2. 逐文件扫描 298 个 Kotlin 测试，记录闭环、行为节点、证据级别、重复关系和处置建议；
+3. 把 OCR、媒体、回复、状态、计数、恢复测试分别挂到具体闭环行为；
+4. 对无法关联主闭环的测试标记为 DELETE-CANDIDATE，但暂不删除；
+5. 先确定替代证据，再进行故障注入和三次运行验证；
+6. 归属台账完成后，才进入测试入口合并和分批清理阶段。
