@@ -2485,8 +2485,7 @@ class AiReplyObservationRuntime(
             if (sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
                 targetRoute == receivedGreetingsRecoveryRoute.routeId &&
                 inspection.pageKind == ChatPageKind.NON_CHAT &&
-                isConversationDraftPending() &&
-                !isSendConfirmationPending() &&
+                (isConversationDraftPending() || isSendConfirmationPending()) &&
                 !isSendControlRecoveryPending()
             ) {
                 // Only a plain, non-send draft may be retired after the original chat

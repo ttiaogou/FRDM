@@ -41,7 +41,7 @@ REQUIRED = {
     "taskCoordinator.withCurrentLease(lease, invokeDraft)",
     "messageReadCoordinator.renewVisit()",
     "invalidateMessageReadTransaction()",
-    "isConversationDraftPending() &&\n                !isSendConfirmationPending() &&\n                !isSendControlRecoveryPending()",
+    "(isConversationDraftPending() || isSendConfirmationPending()) &&\n                !isSendControlRecoveryPending()",
     "收到招呼恢复[OLD_CHAT_DRAFT_RETIRED]"
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
@@ -99,7 +99,7 @@ class PpR09dRecoveryAcceptanceTest(unittest.TestCase):
     def test_greeting_notification_interruption_preserves_unsubmitted_draft(self):
         source = self.sources["business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"]
         self.assertIn(
-            "isConversationDraftPending() &&\n                !isSendConfirmationPending() &&\n                !isSendControlRecoveryPending()",
+            "(isConversationDraftPending() || isSendConfirmationPending()) &&\n                !isSendControlRecoveryPending()",
             source,
         )
         self.assertIn("schedulePendingSendControlRetry()", self.sources.get(
