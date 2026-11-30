@@ -4568,6 +4568,9 @@ class AiReplyObservationRuntimeTest {
                 ledgerRepo.loadAll().single().pendingRecoveryAction)
         } else {
             assertEquals(listOf(false, true), actions)
+            assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP BEGIN;action=SEND_IMAGE") })
+            assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP CONFIRMED;action=SEND_IMAGE") })
+            assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP BEGIN;action=ENABLE_INTERCEPTION") })
             assertEquals(1, requireNotNull(saved).unfinishedSessions.size)
             assertEquals(0, port.navigateBackCalls)
             assertEquals(com.freedom.features.aireply.domain.contact.ContactImageSendStatus.SENT_CONFIRMED,
@@ -4616,6 +4619,7 @@ class AiReplyObservationRuntimeTest {
                 assertTrue(logs.any { it.contains("PRIVATE_COMPLETION CHECKPOINT_RETRY") })
             }
             runUntilShortestDelay(scheduler, 30) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP CONFIRMED;action=ENABLE_INTERCEPTION") })
             assertEquals(com.freedom.features.aireply.domain.contact.ContactInterceptionStatus.ENABLED,
                 ledgerRepo.loadAll().single().interceptionStatus)
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.NONE,

@@ -5258,15 +5258,28 @@ class AiReplyObservationRuntime(
         val interception = checkpoint.step.action == ContactPendingRecoveryAction.ENABLE_INTERCEPTION
         val port = privateChatFollowUpPort
         val target = privateFollowUpTarget(snapshot)
-        if ((!interception && (checkpoint.reconciliationRequired || checkpoint.revision != 0L || sendId == null)) ||
-            port == null || target == null || !followUpEnabled(checkpoint.step.action) ||
-            verifiedPrivateLedgerContactKey() != contactKey ||
-            (checkpoint.step.action == ContactPendingRecoveryAction.SEND_IMAGE && privateImageResourceCount() != 1)
-        ) {
-            onLog("PRIVATE_FOLLOW_UP ADMISSION_HELD;checkpointRetained=true;noReplay=true")
-            if (interception || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed) {
-                scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
-            }
+        val admissionReason = when {
+            port == null -> "PORT_UNAVAILABLE"
+            target == null -> "TARGET_UNAVAILABLE"
+            !followUpEnabled(checkpoint.step.action) -> "FOLLOW_UP_DISABLED"
+            verifiedPrivateLedgerContactKey() != contactKey -> "CONTACT_KEY_MISMATCH"
+            checkpoint.step.action == ContactPendingRecoveryAction.SEND_IMAGE &&
+                (checkpoint.reconciliationRequired || checkpoint.revision != 0L || sendId == null) ->
+                "IMAGE_RECONCILIATION_REQUIRED"
+            checkpoint.step.action == ContactPendingRecoveryAction.SEND_IMAGE && privateImageResourceCount() != 1 ->
+                "IMAGE_RESOURCE_COUNT_INVALID"
+            taskCoordinator?.currentLease()?.let {
+                it.taskId == PRIVATE_MESSAGES_TASK_ID && it.runGeneration == currentRunGeneration() &&
+                    taskCoordinator?.isCurrent(it) == true
+            } != true -> "LEASE_REJECTED"
+            else -> null
+        }
+        if (admissionReason != null) {
+            val retryDelay = RecoveryScheduler.readOnlyRetryDelayMs(1)
+            onLog("PRIVATE_FOLLOW_UP ADMISSION_HELD;reason=$admissionReason;" +
+                "action=${checkpoint.step.action};checkpointRetained=true;noReplay=true;" +
+                "retryDelayMs=$retryDelay")
+            scheduleFullInspectionAfter(retryDelay)
             return
         }
         val child = privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(contactKey, sendId, target, checkpoint)
@@ -5290,10 +5303,10 @@ class AiReplyObservationRuntime(
         )
         if (!started) {
             privateMessagesTraversalTaskExecutor.clearPrivateFollowUpBinding()
-            onLog("PRIVATE_FOLLOW_UP BEGIN_NOT_ADMITTED;checkpointRetained=true")
-            if (interception || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed) {
-                scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
-            }
+            val retryDelay = RecoveryScheduler.readOnlyRetryDelayMs(1)
+            onLog("PRIVATE_FOLLOW_UP BEGIN_NOT_ADMITTED;reason=LEASE_REJECTED;" +
+                "action=${checkpoint.step.action};checkpointRetained=true;retryDelayMs=$retryDelay")
+            scheduleFullInspectionAfter(retryDelay)
             return
         }
         onLog("PRIVATE_FOLLOW_UP BEGIN;action=${checkpoint.step.action};parentLeaseInherited=true")
