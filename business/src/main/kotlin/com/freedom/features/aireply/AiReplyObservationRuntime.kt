@@ -5282,13 +5282,17 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(retryDelay)
             return
         }
-        val child = privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(contactKey, sendId, target, checkpoint)
+        val admittedPort = requireNotNull(port)
+        val admittedTarget = requireNotNull(target)
+        val child = privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(
+            contactKey, sendId, admittedTarget, checkpoint
+        )
         cancelSessionTransition()
         sessionTransitionTask = null
         invalidatePendingMessageRead()
-        port.reset("PRIVATE_FOLLOW_UP_BEGIN")
-        val started = port.beginPrivateFollowUp(
-            target, checkpoint.transactionId, checkpoint.step.action == ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
+        admittedPort.reset("PRIVATE_FOLLOW_UP_BEGIN")
+        val started = admittedPort.beginPrivateFollowUp(
+            admittedTarget, checkpoint.transactionId, checkpoint.step.action == ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
             beforeStep = { step ->
                 val expected = child.checkpoint
                 if (!ownsPrivateFollowUp(child) || !canPerformPrivateMessagesUiAction() ||
