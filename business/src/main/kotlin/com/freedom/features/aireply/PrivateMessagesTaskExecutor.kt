@@ -32,6 +32,11 @@ internal class PrivateMessagesTaskExecutor(
     private val ownsTask: () -> Boolean,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) {
+    enum class SessionSelectionMode {
+        NORMAL_UNREAD,
+        INTERRUPTED_TASK_RECOVERY
+    }
+
     enum class RejectionReason {
         OWNERSHIP_LOST,
         PAGE_CHANGED,
@@ -56,6 +61,7 @@ internal class PrivateMessagesTaskExecutor(
             val selectedKey: String,
             val snapshot: ChatPageSnapshot,
             val candidate: ChatListCandidateSnapshot,
+            val selectionMode: SessionSelectionMode,
             val requestId: String,
             val submission: GestureSubmission
         ) : Attempt
@@ -136,9 +142,9 @@ internal class PrivateMessagesTaskExecutor(
 
         // Reapply the complete admission rule to the fresh snapshot immediately before resolving
         // a tap. The row may have changed from UNREAD to READ/UNKNOWN while the tree was relaid out.
-        if ((currentCandidate.unreadStatus != ChatUnreadStatus.UNREAD &&
-                !(currentCandidate.unreadStatus == ChatUnreadStatus.READ &&
-                    isInterruptedReadRecovery(refreshed, currentCandidate))) ||
+        val interruptedTaskRecovery = currentCandidate.unreadStatus == ChatUnreadStatus.READ &&
+            isInterruptedReadRecovery(refreshed, currentCandidate)
+        if ((currentCandidate.unreadStatus != ChatUnreadStatus.UNREAD && !interruptedTaskRecovery) ||
             !ChatSessionManagementPolicy.isEligible(currentCandidate) ||
             currentCandidate.rowClippedAtViewportEdge
         ) {
@@ -215,6 +221,11 @@ internal class PrivateMessagesTaskExecutor(
             selectedKey = selectedKey,
             snapshot = refreshed,
             candidate = currentCandidate,
+            selectionMode = if (interruptedTaskRecovery) {
+                SessionSelectionMode.INTERRUPTED_TASK_RECOVERY
+            } else {
+                SessionSelectionMode.NORMAL_UNREAD
+            },
             requestId = request.id,
             submission = submission
         )
