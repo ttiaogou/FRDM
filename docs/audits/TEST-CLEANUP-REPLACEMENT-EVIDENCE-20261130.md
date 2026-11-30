@@ -107,3 +107,35 @@ tools/architecture/test_pp_r08_draft_diagnostics_migration.py
 tools/architecture/test_pp_r08_momo_read_fallback_convergence.py
 tools/architecture/test_pp_r08_private_viewport_policy_migration.py
 ```
+
+
+## 当前 PP 状态核对（阶段六，基线 `c2332beb`）
+
+本节更新上文所依据的旧快照；上文 D-01 至 D-10 的原始判断保留为重建前审计记录，不能再当作当前 PP 文件状态。
+
+### 已发生的测试重建与当前测试规模
+
+- 重建基线提交：`19ab9864023fe459537868f44668da3e59ae2f8e`。
+- 原测试恢复分支：`pp-tests-legacy-20261130`，当前可查询到。
+- 重建提交：`339114e882a0a933f269d118496fe6fefc3b947c`，GitHub 记录 298 个文件删除、1 个基线文档新增、1 个能力映射文件修改。此前已完成的私聊游标、浏览翻页和媒体账本整合另有提交记录。
+- 当前 `PP`（`c2332beb`）有 38 个含可发现 `test_*` 方法的 Python 架构测试文件（共 166 个方法）、3 个 Kotlin 黄金闭环测试文件；可执行测试文件合计 41 个。
+- 另有 16 个以 `test_*.py` 命名但不含可发现 `test_*` 方法的 Python 模块（共 81 个 `historical_*` 方法）。逐项检查导入关系后，16 个模块全部可从当前活跃架构检查到达，属于共享辅助依赖；不得将其误报为 16 个独立测试入口，也不能在未迁移其被使用的辅助定义前删除。
+- 测试重建提交后新增 13 个 Python 文件：12 个零发现用例的共享/历史辅助模块，以及 1 个含活跃检查的 incident 截图覆盖文件。它们使按文件名统计的集合从 45 增至 58，但可发现业务/架构测试入口为 41。当前文件数仍须按“可执行测试入口”与“共享辅助模块”分别报告，不能把辅助模块数当成活跃测试套件数。
+
+### 已经有替代证据并已完成的合并
+
+| 旧保护 | 当前接替 | 状态 |
+| --- | --- | --- |
+| 私聊返回游标：恢复视口兼容/连续性、保留已处理项和收据、防重放、继续下一用户（D-01） | `PrivateMessagesGoldenClosureTest`；合并记录与退化边界见 `TEST-CONVERGENCE-BATCH2-20261130.md`，提交 `74a57ba3813a95dc86249a4d33b1817e615223bd` | 已合并；原独立入口不在当前 PP 树中 |
+| 浏览图片翻页的不确定证据、确认后续行（D-07 子项） | `BrowseGoldenClosureTest`；见 `TEST-CONVERGENCE-BATCH3-20261130.md`，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
+| 私聊媒体账本的阈值、唯一收据、checkpoint、联系人隔离与持久恢复（D-03 子项） | `PrivateMessagesGoldenClosureTest`；见 `TEST-CONVERGENCE-BATCH3-20261130.md`，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
+
+### 当前提交验证
+
+阶段二修复提交 `c2332bebc9bb0aa74e93e5ce95417204b3e5353e` 的 GitHub Actions 运行 `46481298013` 已完成。Architecture/resource gate、Unit tests and required business regressions、Freedom debug APK、OCR plugin debug APK、CodeQL 均为 `success`。这证明当前提交的现行测试和构建通过，不证明重建前所有 298 个删除文件的断言都已被逐条等价替代，也不替代真机复核。
+
+### 尚未证明替代的边界与本批处置
+
+D-02、D-03 中草稿/输入次序与 follow-up、D-04 招呼交替运行时、D-05/D-06 平台节点命中和导航准入、D-08 退役媒体入口、D-10 诊断证据生命周期等，不能仅凭三个黄金入口通过 CI 宣称全部接替。重建前的独立文件已在 PP 清理；旧源码可从恢复分支审计。对这些具体失败边界完成“旧断言 → 当前主入口/支撑断言 → 同一故障注入红测”映射前，本轮不再删除或合并任何当前文件，也不把未证明的边界标为已替代。
+
+因此，本轮没有新增测试删除/合并。后续目标是从恢复分支选取仍与真实闭环相关、且主入口尚未保护的失败边界，逐批决定补入现有入口或恢复最小支撑测试。目标数量不作为删测依据；当前 41 个可执行入口已在 30–50 范围内，16 个共享辅助模块单独列账。
