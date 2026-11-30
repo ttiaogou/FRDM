@@ -869,10 +869,12 @@ class ArchitectureBoundaryTest {
 
         for (jobId in listOf("test", "build-freedom-apk", "build-ocr-plugin-apk")) {
             val body = jobBody(jobId)
-            assertTrue(
-                "$jobId must wait for the full architecture and resource gate",
-                jobDependencies(body).contains("arch-guard")
-            )
+            if (jobId != "test") {
+                assertTrue(
+                    "$jobId must wait for the full architecture and resource gate",
+                    jobDependencies(body).contains("arch-guard")
+                )
+            }
             assertTrue("$jobId must execute its own Gradle task", body.contains("gradle --no-daemon"))
         }
 
@@ -888,8 +890,8 @@ class ArchitectureBoundaryTest {
             testJob.contains("python3 tools/architecture/verify_business_results.py"))
         val freedomJob = jobBody("build-freedom-apk")
         val ocrJob = jobBody("build-ocr-plugin-apk")
-        assertEquals("Freedom APK build must wait for unit tests", setOf("arch-guard", "test"), jobDependencies(freedomJob))
-        assertEquals("OCR APK build must wait for unit tests", setOf("arch-guard", "test"), jobDependencies(ocrJob))
+        assertEquals("Freedom APK candidate build must wait for architecture gate", setOf("arch-guard"), jobDependencies(freedomJob))
+        assertEquals("OCR APK candidate build must wait for architecture gate", setOf("arch-guard"), jobDependencies(ocrJob))
         assertTrue("CI must build the Freedom debug APK", freedomJob.contains(":app:assembleDebug"))
         assertTrue("CI must build the OCR plugin debug APK", ocrJob.contains(":ocr-plugin:assembleDebug"))
         assertTrue("CI must run OCR plugin tests in the converged test job", testJob.contains(":ocr-plugin:testDebugUnitTest"))
@@ -900,8 +902,8 @@ class ArchitectureBoundaryTest {
         assertFalse("Routine CI must not build the comparison APK", workflow.contains("freedomShrinkDebug"))
         assertFalse("Routine CI must not upload the comparison APK", workflow.contains("Freedom-slim-debug-apk"))
         for ((body, upload, artifact) in listOf(
-            Triple(freedomJob, "Upload Freedom debug APK", "Freedom-debug-apk"),
-            Triple(ocrJob, "Upload OCR plugin debug APK", "Freedom-OCR-plugin-debug-apk")
+            Triple(freedomJob, "Upload Freedom candidate APK", "Freedom-debug-apk-candidate"),
+            Triple(ocrJob, "Upload OCR plugin candidate APK", "Freedom-OCR-plugin-debug-apk-candidate")
         )) {
             val keyStep = body.indexOf("- name: Restore optional development signing key")
             val signatureGate = body.indexOf("- name: Verify APK signature (fixed certificate when configured)")
@@ -914,15 +916,20 @@ class ArchitectureBoundaryTest {
             assertTrue("$artifact must be uploaded by its own runner", body.contains(artifact))
         }
         assertFalse("OCR tests must not run after APK upload", ocrJob.contains("- name: Run OCR plugin unit tests"))
-        assertFalse("No additional APK publication job or candidate transfer",
-            workflow.contains("publish-apks:") || workflow.contains("actions/download-artifact"))
+        val publishJob = jobBody("publish-apks")
+        assertEquals("Final APK publication must wait for every required gate",
+            setOf("test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"), jobDependencies(publishJob))
+        assertTrue("Final APK publication must download both candidates",
+            Regex("actions/download-artifact@v4").findAll(publishJob).count() == 2)
+        assertTrue("Final APK publication must use a distinct verified artifact",
+            publishJob.contains("Freedom-verified-apks"))
         assertFalse("Failed checks must fail CI",
             Regex("(?m)^\\s*continue-on-error:").containsMatchIn(workflow))
 
         val codeqlJob = jobBody("codeql")
         assertTrue(
-            "CodeQL must wait for architecture and unit-test gates without depending on APK builds",
-            Regex("(?m)^    needs: \\[arch-guard, test\\]\\s*$").containsMatchIn(codeqlJob)
+            "CodeQL must wait for the architecture gate without depending on APK builds",
+            Regex("(?m)^    needs: arch-guard\\s*$").containsMatchIn(codeqlJob)
         )
         assertTrue("CodeQL must retain manual Java/Kotlin scanning", codeqlJob.contains("languages: java-kotlin") && codeqlJob.contains("build-mode: manual"))
         assertTrue("CodeQL must retain extended security and quality queries", codeqlJob.contains("security-extended,security-and-quality"))

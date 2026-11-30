@@ -60,7 +60,6 @@ jobs:
 
   test:
     name: Unit tests and reports
-    needs: arch-guard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -133,7 +132,7 @@ jobs:
 
   build-freedom-apk:
     name: Build Freedom debug APK
-    needs: [arch-guard, test]
+    needs: arch-guard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -174,11 +173,11 @@ jobs:
         shell: bash
         run: bash tools/ci/development-signing.sh verify app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Upload Freedom debug APK
+      - name: Upload Freedom candidate APK
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Freedom-debug-apk
+          name: Freedom-debug-apk-candidate
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -190,7 +189,7 @@ jobs:
 
   build-ocr-plugin-apk:
     name: Build OCR plugin debug APK
-    needs: [arch-guard, test]
+    needs: arch-guard
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -242,11 +241,11 @@ jobs:
         shell: bash
         run: bash tools/ci/development-signing.sh verify ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
 
-      - name: Upload OCR plugin debug APK
+      - name: Upload OCR plugin candidate APK
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Freedom-OCR-plugin-debug-apk
+          name: Freedom-OCR-plugin-debug-apk-candidate
           path: ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -259,7 +258,7 @@ jobs:
 
   codeql:
     name: Java and Kotlin CodeQL analysis
-    needs: [arch-guard, test]
+    needs: arch-guard
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -323,4 +322,30 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:java-kotlin"
+
+  publish-apks:
+    name: Publish verified APKs
+    needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Freedom candidate APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Freedom-debug-apk-candidate
+          path: release
+
+      - name: Download OCR plugin candidate APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Freedom-OCR-plugin-debug-apk-candidate
+          path: release
+
+      - name: Publish verified APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freedom-verified-apks
+          path: release/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
