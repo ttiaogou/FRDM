@@ -114,6 +114,7 @@ class ReceivedGreetingsGoldenClosureTest {
         assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1",
             "READ:VERIFIED_GREETING_CONTEXT",
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
+        GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
     }
 
     private class GoldenPagePort : ChatPagePort {

@@ -30,6 +30,64 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.freedom.core.accessibility.api.GestureFeedbackIntent
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.events.AccessibilityContentChange
+import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.accessibility.events.AccessibilityEventType
+import com.freedom.core.accessibility.events.AccessibilitySourceSnapshot
+import com.freedom.core.accessibility.events.AccessibilityUiSignal
+import com.freedom.core.accessibility.events.InputOrigin
+import com.freedom.core.accessibility.events.InputOriginDecision
+import com.freedom.core.accessibility.events.InputOriginEvidence
+import com.freedom.core.accessibility.events.SelfNavigationTransition
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureExecutionContext
+import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureKind
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.core.runtime.PageObservationCoordinator
+import com.freedom.core.runtime.PageRuntimeLifecycle
+import com.freedom.core.runtime.PageRuntimeSessionState
+import com.freedom.core.runtime.RunMode
+import com.freedom.core.runtime.ScheduledTask
+import com.freedom.core.runtime.TargetAppReadinessSnapshot
+import com.freedom.core.runtime.TargetAppReadinessStatus
+import com.freedom.core.runtime.TaskCoordinator
+import com.freedom.core.runtime.TaskScheduler
+import com.freedom.core.runtime.UiOperationOwnershipCoordinator
+import com.freedom.core.runtime.UiWriteAuthorization
+import com.freedom.core.runtime.UiWriteScope
+import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
+import com.freedom.features.aireply.ports.ChatHeaderNodeDiagnostic
+import com.freedom.features.aireply.ports.ChatListUnreadDiagnostics
+import com.freedom.features.aireply.ports.ChatMessagePort
+import com.freedom.features.aireply.ports.ChatPageNodeEvidence
+import com.freedom.features.aireply.ports.ChatPagePort
+import com.freedom.features.aireply.ports.ChatRegionSnapshot
+import com.freedom.features.aireply.ports.ChatSessionManagementPort
+import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
+import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
+import com.freedom.features.aireply.ports.MessageWorkAreaNavigationOutcome
+import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
+import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
+import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
+import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
+import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
+import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
+import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
+import com.freedom.features.aireply.ports.SessionListNavigationTarget
+import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.recovery.RecoveryScheduleRepository
+import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
+import com.freedom.gesture.api.GestureApi
+import org.junit.Assert.assertNull
 
 /** The single primary business entry for the private-message closure. */
 class PrivateMessagesGoldenClosureTest {
@@ -185,6 +243,8 @@ class PrivateMessagesGoldenClosureTest {
             closure
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+        GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
+        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
@@ -247,4 +307,983 @@ class PrivateMessagesGoldenClosureTest {
             selectionClass = "PRIVATE_CHAT",
             rowClippedAtViewportEdge = false
         )
+}
+
+internal object GoldenRuntimeFailureInjections {
+    private interface TestGestureApi : GestureApi {
+        override fun cancelActive(commandId: String, reason: String): Boolean = false
+
+        override fun captureContext(
+            expectedWindow: WindowRef?,
+            expectedCoordinates: GestureCoordinateContext?
+        ): GestureExecutionContext =
+            GestureExecutionContext(
+                runGeneration = 0L,
+                targetWindow = expectedWindow ?: WindowRef("com.immomo.momo", "MainActivity", 0L, 1),
+                coordinateContext = expectedCoordinates ?: GestureCoordinateContext(
+                    displayId = 0,
+                    widthPixels = 1080,
+                    heightPixels = 1920,
+                    density = 3f,
+                    rotationDegrees = 0
+                )
+            )
+    }
+
+    private fun testAndroidRecoveryReadiness(page: ChatPageSnapshot): TargetAppReadinessSnapshot {
+        val window = page.inputFieldTarget?.window ?: page.messageListTarget?.window
+            ?: page.sessionListNavigationTarget?.nodeTarget?.window
+            ?: page.chatListCandidates.firstOrNull()?.rowTarget?.window
+        return TargetAppReadinessSnapshot(
+            status = TargetAppReadinessStatus.READY,
+            targetPackage = "com.immomo.momo",
+            foregroundPackage = "com.immomo.momo",
+            activityClass = page.activityClass.ifBlank { window?.activityClass.orEmpty() },
+            runMode = RunMode.AI_REPLY,
+            windowId = window?.windowId ?: 116,
+            pageGeneration = window?.generation ?: page.windowGeneration
+        )
+    }
+
+        private fun sessionCandidate(
+            rowIndex: Int = 0,
+            nameText: String = "Sample Contact",
+            unreadStatus: com.freedom.features.aireply.ports.ChatUnreadStatus =
+                com.freedom.features.aireply.ports.ChatUnreadStatus.UNREAD,
+            completeBoundaryEvidence: Boolean = false,
+            windowGeneration: Long = 1L,
+            previewBoundsValid: Boolean = true
+        ) = ChatListCandidateSnapshot(
+            rowIndex = rowIndex,
+            rowTarget = NodeTarget(
+                WindowRef("com.immomo.momo", "com.immomo.momo.maintab.MaintabActivity", windowGeneration, 1),
+                NodePath(listOf(0, rowIndex)),
+                expectedClassName = "android.widget.RelativeLayout"
+            ),
+            rowBounds = ScreenRect(0, 200 + rowIndex * 150, 720, 350 + rowIndex * 150),
+            rowVisibleToUser = completeBoundaryEvidence,
+            intersectsViewport = true,
+            fullyInsideViewport = true,
+            rowBoundsValid = true,
+            avatarBounds = ScreenRect(20, 220 + rowIndex * 150, 110, 310 + rowIndex * 150),
+            avatarPath = NodePath(listOf(0, rowIndex, 0)),
+            nameText = nameText,
+            nameSource = com.freedom.features.aireply.ports.ChatNodeTextSource.NODE_TEXT,
+            nameNodePath = NodePath(listOf(0, rowIndex, 1, 0)),
+            nameBounds = ScreenRect(150, 215 + rowIndex * 150, 380, 250 + rowIndex * 150),
+            nameNodeVisibleToUser = completeBoundaryEvidence,
+            nameBoundsIntersectViewport = true,
+            nameBoundsFullyInsideViewport = true,
+            nameBoundsValid = true,
+            previewText = "Preview",
+            previewSource = com.freedom.features.aireply.ports.ChatNodeTextSource.NODE_TEXT,
+            previewNodePath = null,
+            previewBounds = ScreenRect(150, 255 + rowIndex * 150, 620, 290 + rowIndex * 150),
+            previewNodeVisibleToUser = completeBoundaryEvidence,
+            previewBoundsIntersectViewport = true,
+            previewBoundsFullyInsideViewport = true,
+            previewBoundsValid = previewBoundsValid,
+            unreadStatus = unreadStatus,
+            timestampText = "10:20",
+            timestampSource = com.freedom.features.aireply.ports.ChatNodeTextSource.NODE_TEXT,
+            timestampNodePath = null,
+            timestampBounds = null,
+            timestampNodeVisibleToUser = false
+        )
+
+        private fun chatDetailSnapshot(windowGeneration: Long = 1L) = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = "ChatActivity",
+            pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE,
+            scannedNodeCount = 40,
+            editableInputCount = 1,
+            messageListCount = 1,
+            sendActionCount = 1,
+            messageRelatedViewIdCount = 1,
+            hasChatTab = false,
+            messageListTarget = NodeTarget(WindowRef("com.immomo.momo", "ChatActivity", windowGeneration, 1), NodePath(listOf(1, 2))),
+            inputFieldTarget = NodeTarget(WindowRef("com.immomo.momo", "ChatActivity", windowGeneration, 1), NodePath(listOf(1, 3))),
+            // Production accepts message reads only when the chat partner identity is verified.
+            chatTitleText = "与Sample Contact对话"
+        )
+
+        private fun runUntil(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+            var steps = 0
+            while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
+                scheduler.runNext()
+                steps++
+            }
+            assertTrue("Condition not reached after $steps scheduler steps", condition())
+        }
+
+        private fun greetingDraftTestPort(): FakeChatPort {
+            val identity = ContactRowIdentity(
+                snapshotId = "greeting-profile-proof", temporaryUserId = "greeting-row",
+                contactId = "verified-platform-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+            )
+            return FakeChatPort().apply {
+                sessionRunEnabled = true
+                receivedGreetingsWorkflowEnabled = true
+                receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.DETAIL_READY
+                receivedGreetingsContactIdentity = identity
+                receivedGreetingsRowKeyHash = "hashed-original-row"
+                receivedGreetingsDisplayName = "Sample Contact"
+                simulateStructureThenOcr = true
+                ocrDebugTextByRowIndex = mapOf(1 to "hello greeting")
+                page = chatDetailSnapshot()
+            }
+        }
+
+        private fun greetingRuntimeFixture(
+            scheduler: FakeScheduler,
+            port: FakeChatPort,
+            logs: MutableList<String>,
+            greetingDraft: (ChatMessageBatch) -> Boolean,
+            sendConfirmation: () -> com.freedom.features.aireply.ai.SendConfirmationResult = {
+                com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            },
+            consumeSendId: () -> String? = { null },
+            sendConfirmationPending: () -> Boolean = { false },
+            preSendModelFailureVerifier: (
+                com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
+            ) -> Boolean = { _, _ -> false },
+            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {}
+        ): AiReplyObservationRuntime = AiReplyObservationRuntime(
+            scheduler = scheduler,
+            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+            chatPagePort = port,
+            chatMessagePort = port,
+            chatSessionManagementPort = port,
+            gesturePolicy = NoOpGestureApi,
+            targetPackage = { "com.immomo.momo" },
+            isAiReplyActive = { true },
+            onLog = logs::add,
+            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+            fullInspectionDebounceMs = 300L,
+            regionRefreshDebounceMs = 500L,
+            onGreetingDraftConversationObserved = { batch, _, _, _ -> greetingDraft(batch) },
+            onSendTransaction = { _, _ ->
+                val result = sendConfirmation()
+                com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
+                    status = result,
+                    finalSendConfirmationId = if (result == com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED) {
+                        consumeSendId()
+                    } else null
+                )
+            },
+            isSendConfirmationPending = sendConfirmationPending,
+            verifyGreetingPreSendModelFailure = preSendModelFailureVerifier,
+            onGreetingModelFailureDeferred = modelFailureDeferred
+        )
+
+        private fun activateGreetingTestFlow(runtime: AiReplyObservationRuntime): ReceivedGreetingsTaskFlowController {
+            AiReplyObservationRuntime::class.java.getDeclaredField("sessionRunStarted").apply {
+                isAccessible = true
+            }.setBoolean(runtime, true)
+            val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow").apply {
+                isAccessible = true
+            }.get(runtime) as ReceivedGreetingsTaskFlowController
+            assertTrue(flow.claimOwnership("greeting test active"))
+            flow.markStarted()
+            return flow
+        }
+
+        private fun readGreetingTestMessages(runtime: AiReplyObservationRuntime, snapshot: ChatPageSnapshot) {
+            AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "readVisibleMessages", ChatPageSnapshot::class.java
+            ).apply { isAccessible = true }.invoke(runtime, snapshot)
+        }
+
+        private fun handleGreetingTestBatch(
+            runtime: AiReplyObservationRuntime, batch: ChatMessageBatch, snapshot: ChatPageSnapshot
+        ) {
+            AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
+            ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        fun verifyPrivateOcrFailureDoesNotReturnOrCount() {
+            val scheduler = FakeScheduler()
+            val candidate = sessionCandidate(completeBoundaryEvidence = true)
+            val inbox = ChatPageSnapshot(
+                packageName = "com.immomo.momo",
+                activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                pageKind = ChatPageKind.CHAT_LIST,
+                scannedNodeCount = 80,
+                editableInputCount = 0,
+                messageListCount = 0,
+                sendActionCount = 0,
+                messageRelatedViewIdCount = 0,
+                hasChatTab = true,
+                messageListTarget = null,
+                inputFieldTarget = null,
+                chatListViewport = ScreenRect(0, 120, 720, 1480),
+                chatListCandidates = listOf(candidate),
+                windowGeneration = 1L
+            )
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                resolvedTapBounds = candidate.rowBounds
+                messageReadStatuses = List(12) { MessageReadStatus.OCR_FAILED }
+                page = inbox
+            }
+            val logs = ArrayList<String>()
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler,
+                sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port,
+                chatMessagePort = port,
+                chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
+                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()
+                        listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                targetPackage = { "com.immomo.momo" },
+                isAiReplyActive = { true },
+                onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L,
+                regionRefreshDebounceMs = 500L
+            )
+            runtime.scheduleInitialObservation()
+            runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(0, port.persistedChatSamples)
+            assertTrue(logs.any { it.contains("OCR_READ_NOT_CONFIRMED") })
+            assertTrue(scheduler.hasPendingDelay(500L))
+            val earlierReads = port.messageReads
+            runUntil(scheduler, 160) { port.messageReads > earlierReads }
+            assertTrue(port.messageReads > earlierReads)
+            assertEquals(0, port.navigateBackCalls)
+            assertTrue(logs.none { it.contains("AI 发送成功记录") })
+        }
+
+        fun verifyGreetingPersistenceFailureBlocksReturn() {
+            val scheduler = FakeScheduler()
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort().apply { greetingSendJournalAccepted = false }
+            var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            var consumed = 0
+            val runtime = greetingRuntimeFixture(
+                scheduler, port, logs, greetingDraft = { true },
+                sendConfirmation = { outcome },
+                consumeSendId = { consumed++; "confirmed-send-id" }
+            )
+            activateGreetingTestFlow(runtime)
+            readGreetingTestMessages(runtime, port.page)
+            runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
+            outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+            val batch = requireNotNull(port.lastPersistedBatch)
+            handleGreetingTestBatch(runtime, batch, port.page)
+            assertEquals(0, port.greetingDetailCompletionCalls)
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(1, port.persistedChatSamples)
+            assertTrue(logs.any { it.contains("SEND_FACT_NOT_PERSISTED") })
+            port.greetingSendJournalAccepted = true
+            handleGreetingTestBatch(runtime, batch, port.page)
+            assertEquals(1, port.greetingDetailCompletionCalls)
+            assertEquals(2, port.persistedChatSamples)
+            assertEquals(1, consumed)
+            assertEquals(2, port.greetingSendJournalWrites)
+        }
+
+
+    private object NoOpGestureApi : TestGestureApi {
+        override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission =
+            GestureSubmission.ACCEPTED
+    }
+
+        private class FakeChatPort : ChatPagePort, ChatMessagePort, ChatSessionManagementPort {
+            var page = ChatPageSnapshot(
+                packageName = "com.immomo.momo",
+                activityClass = "MainActivity",
+                pageKind = ChatPageKind.NON_CHAT,
+                scannedNodeCount = 10,
+                editableInputCount = 0,
+                messageListCount = 0,
+                sendActionCount = 0,
+                messageRelatedViewIdCount = 0,
+                hasChatTab = false,
+                messageListTarget = null,
+                inputFieldTarget = null
+            )
+            var regionResult = ChatRegionSnapshot(true, 3, 1, 1, 1, true)
+            var fullInspections = 0
+            var regionRefreshes = 0
+            var lastRefreshInput: ChatPageSnapshot? = null
+            var messageReads = 0
+            var identityCaptureOutcomeOverride: ContactIdentityCaptureOutcome? = null
+            var identityCaptureRequests = 0
+            var detailSearchViewport: ScreenRect? = null
+            var detailSearchBatchOverride: ((ChatPageSnapshot) -> ChatMessageBatch?)? = null
+            var observedDetailIdentityEnabled = false
+            var observedDetailTarget: ObservedPrivateChatIdentityTarget? = null
+            var observedDetailReturnPending = false
+            var observedDetailOutcome: ContactIdentityCaptureOutcome =
+                ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER)
+            var pendingIdentityReturnReinspection = false
+            var simulateStructureThenOcr = false
+            var ocrAsyncReadRequests = 0
+            var deferNextOcrRead = false
+            var deferNextOcrAdmission = false
+            var invalidateNextOcrRead = false
+            private var deferredOcrRead: Pair<ChatPageSnapshot, (ChatMessageBatch) -> Unit>? = null
+            fun completeDeferredOcrRead() {
+                val pending = requireNotNull(deferredOcrRead)
+                deferredOcrRead = null
+                pending.second(readRecentMessages(pending.first, 10))
+            }
+            var deferNextStructureRead = false
+            private var deferredStructureRead: Pair<ChatPageSnapshot, (ChatMessageBatch) -> Unit>? = null
+            fun hasDeferredStructureRead() = deferredStructureRead != null
+            fun completeDeferredStructureRead() {
+                val pending = requireNotNull(deferredStructureRead)
+                deferredStructureRead = null
+                pending.second(readRecentMessages(pending.first, 20))
+            }
+            var lastMessageLimit = 0
+            var lastMessagePage: ChatPageSnapshot? = null
+            var visualOnlyMessages = false
+            var classifiedTailKind: ChatMessageRowKind? = null
+            var greetingVisualDeferralCalls = 0
+            var messageContentQuality = MessageContentQuality.VERIFIED
+            var messageDirection = ChatMessageDirection.INCOMING
+            var persistedChatSamples = 0
+            var persistChatSampleResult = 1
+            var lastPersistedChatSessionName: String? = "UNSET"
+            var lastPersistedBatch: ChatMessageBatch? = null
+            var throwOnMessageRead = false
+            var messageReadStatuses: List<MessageReadStatus> = emptyList()
+            var ocrDebugTextByRowIndex: Map<Int, String>? = null
+            var simulateOcrWithoutDebugPayload: Boolean = false
+            var inspectionPages: List<ChatPageSnapshot>? = null
+            var failNextInspection = false
+            var omitMessageTabPositionEvidence = false
+            var provideMessageTabPositionEvidence = false
+            var sessionRunEnabled = false
+            var verifiedMessageWorkAreaNavigationSupported = false
+            var messageWorkAreaEntryResult = true
+            var messageWorkAreaEntryAttempts = 0
+            var captureMessageWorkAreaGestureOutcome = false
+            val messageWorkAreaOutcomeCallbacks = ArrayList<(MessageWorkAreaNavigationOutcome) -> Unit>()
+            var pageAfterMessageWorkAreaEntry: ChatPageSnapshot? = null
+            var resolvedTapBounds: ScreenRect? = null
+            var resolvedTapBoundsSequence: List<ScreenRect?>? = null
+            var resolveTapBoundsFromCandidate: Boolean = false
+            var sessionSwipeViewportResults: List<ScreenRect?>? = null
+            var sessionSwipeViewportResolutions = 0
+            var sessionTapResolutions = 0
+            var sessionListSamples = 0
+            var verifiedListMetadataSamples = 0
+            var supportVerifiedListMetadata = false
+            var deferSessionListSample = false
+            var pendingSessionListSample: ((String?) -> Unit)? = null
+            var headerValidationDiagnostics = 0
+            var lastHeaderValidationDiagnostic: ChatHeaderNodeDiagnostic? = null
+            var lastExpectedSessionCandidate: ChatListCandidateSnapshot? = null
+            var pageAfterBack: ChatPageSnapshot? = null
+            var navigateBackCalls: Int = 0
+            var rejectBackAttempts = 0
+            var backNoOpAttempts = 0
+            var receivedGreetingsWorkflowEnabled: Boolean = false
+            var receivedGreetingsIdleSteps: Int = 0
+            var receivedGreetingsIdleStepAccepted = true
+            var receivedGreetingsNavigationTaskStarts: Int = 0
+            var receivedGreetingsCurrentListStartAttempts: Int = 0
+            var beginCurrentListResult: Boolean = true
+            var manualGreetingsArrivalStatus: ReceivedGreetingsPageArrivalStatus =
+                ReceivedGreetingsPageArrivalStatus.NOT_TARGET
+            var manualGreetingsArrivalObservations: Int = 0
+            var manualGreetingsArrivalStatuses: List<ReceivedGreetingsPageArrivalStatus>? = null
+            private var manualGreetingsArrivalIndex: Int = 0
+            var receivedGreetingsPageObservations: Int = 0
+            var receivedGreetingsPageObservationResult: Boolean = true
+            var receivedGreetingsPriorityReturns: Int = 0
+            var receivedGreetingsBackAttempts: Int = 0
+            var receivedGreetingsConfirmedReturns: Int = 0
+            var receivedGreetingsBackDeferred: Boolean = false
+            var greetingDetailCompletionCalls = 0
+            var greetingDetailSuccessfulCompletions = 0
+            var greetingDetailReturnAccepted = true
+            var greetingModelFailureDeferralCalls = 0
+            var greetingModelFailureDeferralAccepted = true
+            var greetingSendJournalAccepted = true
+            var greetingSendJournalWrites = 0
+            var receivedGreetingsTraversalStatusValue: ReceivedGreetingsTraversalStatus =
+                ReceivedGreetingsTraversalStatus.UNKNOWN
+            var greetingAwaitingSafeTargetEvidenceOnly = false
+            var receivedGreetingsContactIdentity: ContactRowIdentity? = null
+            var receivedGreetingsRowKeyHash: String? = null
+            var receivedGreetingsDisplayName: String? = null
+            var receivedGreetingsIdentityProfileProof = false
+            var receivedGreetingsNavigationEvidencePending = false
+            var greetingDetailReturnProof = false
+            var receivedGreetingsCheckpointFingerprint: String? = null
+            var receivedGreetingsRecoverySyncAccepted: Boolean = false
+            var pageAfterReceivedGreetingsReturn: ChatPageSnapshot? = null
+            val resolvedTapCandidateNames = ArrayList<String?>()
+
+            override fun beginSessionManagement(): String? = if (sessionRunEnabled) "test-run" else null
+            override fun hasPendingIdentityReturnReinspectionRequest(): Boolean = pendingIdentityReturnReinspection
+            override fun consumeIdentityReturnReinspectionRequest(): Boolean =
+                pendingIdentityReturnReinspection.also { pendingIdentityReturnReinspection = false }
+            override fun observeContactIdentityCapture(candidate: ChatListCandidateSnapshot): ContactIdentityCaptureOutcome {
+                identityCaptureRequests++
+                return identityCaptureOutcomeOverride
+                    ?: super<ChatSessionManagementPort>.observeContactIdentityCapture(candidate)
+            }
+            override fun resolveChatDetailSearchSwipeViewport(snapshot: ChatPageSnapshot, observedListBounds: ScreenRect): ScreenRect? =
+                detailSearchViewport
+            override fun supportsObservedPrivateChatIdentityCapture(): Boolean = observedDetailIdentityEnabled
+            override fun observeContactIdentityCapture(target: ObservedPrivateChatIdentityTarget): ContactIdentityCaptureOutcome {
+                observedDetailTarget = target
+                return observedDetailOutcome
+            }
+            override fun hasObservedPrivateChatIdentityReturn(target: ObservedPrivateChatIdentityTarget): Boolean =
+                observedDetailTarget == target && observedDetailReturnPending
+            override fun consumeObservedPrivateChatIdentityReturn(target: ObservedPrivateChatIdentityTarget): Boolean =
+                hasObservedPrivateChatIdentityReturn(target).also { if (it) observedDetailReturnPending = false }
+            override fun cancelObservedPrivateChatIdentityCapture(target: ObservedPrivateChatIdentityTarget) {
+                if (observedDetailTarget == target) {
+                    observedDetailTarget = null
+                    observedDetailReturnPending = false
+                }
+            }
+            override fun finishSessionManagement(): String? = "test-run.zip"
+            override fun persistVerifiedSessionListMetadata(snapshot: ChatPageSnapshot): Boolean {
+                if (!supportVerifiedListMetadata) return false
+                verifiedListMetadataSamples++
+                sessionListSamples++
+                return true
+            }
+            override fun captureSessionListSample(snapshot: ChatPageSnapshot, onComplete: (String?) -> Unit) {
+                sessionListSamples++
+                if (deferSessionListSample) pendingSessionListSample = onComplete else onComplete(null)
+            }
+            override fun resolveSessionTapBounds(snapshot: ChatPageSnapshot, candidate: ChatListCandidateSnapshot): ScreenRect? {
+                sessionTapResolutions++
+                resolvedTapCandidateNames += candidate.nameText
+                val sequence = resolvedTapBoundsSequence
+                return if (sequence != null) sequence.getOrNull(sessionTapResolutions - 1)
+                    else if (resolveTapBoundsFromCandidate) candidate.rowBounds else resolvedTapBounds
+            }
+            override fun resolveSessionListSwipeViewport(snapshot: ChatPageSnapshot): ScreenRect? {
+                val sequence = sessionSwipeViewportResults
+                val index = sessionSwipeViewportResolutions++
+                return if (sequence == null) {
+                    snapshot.chatListViewport
+                } else {
+                    sequence.getOrNull(index) ?: if (index >= sequence.size) sequence.lastOrNull() else null
+                }
+            }
+            override fun persistChatSample(snapshot: ChatPageSnapshot, batch: ChatMessageBatch, sessionName: String?): Int {
+                persistedChatSamples++
+                lastPersistedChatSessionName = sessionName
+                lastPersistedBatch = batch
+                return persistChatSampleResult
+            }
+            override fun persistChatHeaderValidationDiagnostic(
+                snapshot: ChatPageSnapshot,
+                expectedSessionName: String?,
+                matched: Boolean,
+                expectedCandidate: ChatListCandidateSnapshot?
+            ) {
+                headerValidationDiagnostics++
+                lastHeaderValidationDiagnostic = snapshot.chatHeaderDiagnostic
+                lastExpectedSessionCandidate = expectedCandidate
+            }
+            override fun navigateBackToSessionList(): Boolean {
+                navigateBackCalls++
+                if (navigateBackCalls <= rejectBackAttempts) return false
+                if (navigateBackCalls > backNoOpAttempts) pageAfterBack?.let { page = it }
+                return true
+            }
+
+            override fun supportsTargetPackage(packageName: String): Boolean = packageName == "com.immomo.momo"
+            override fun supportsVerifiedMessageWorkAreaNavigation(): Boolean =
+                verifiedMessageWorkAreaNavigationSupported
+            override fun ensureMessageWorkArea(): Boolean {
+                messageWorkAreaEntryAttempts++
+                if (messageWorkAreaEntryResult) pageAfterMessageWorkAreaEntry?.let { page = it }
+                return messageWorkAreaEntryResult
+            }
+            override fun ensureMessageWorkArea(
+                onGestureOutcome: (MessageWorkAreaNavigationOutcome) -> Unit
+            ): Boolean {
+                val accepted = ensureMessageWorkArea()
+                if (accepted && captureMessageWorkAreaGestureOutcome) {
+                    messageWorkAreaOutcomeCallbacks += onGestureOutcome
+                }
+                return accepted
+            }
+            override fun supportsReceivedGreetingsIdleWorkflow(): Boolean = receivedGreetingsWorkflowEnabled
+            override fun beginReceivedGreetingsNavigationTask() {
+                receivedGreetingsNavigationTaskStarts++
+            }
+            override fun performReceivedGreetingsIdleStep(): Boolean {
+                receivedGreetingsIdleSteps++
+                return receivedGreetingsIdleStepAccepted
+            }
+            override fun observeManuallyOpenedReceivedGreetingsPage(): ReceivedGreetingsPageArrivalStatus {
+                manualGreetingsArrivalObservations++
+                val sequence = manualGreetingsArrivalStatuses
+                return sequence?.getOrNull(manualGreetingsArrivalIndex++) ?: manualGreetingsArrivalStatus
+            }
+            override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean {
+                receivedGreetingsCurrentListStartAttempts++
+                return beginCurrentListResult
+            }
+            override fun observeReceivedGreetingsPage(): Boolean {
+                receivedGreetingsPageObservations++
+                return receivedGreetingsPageObservationResult
+            }
+            var entryNavigationPending = false
+            var entryCardNavigationEvidence: String? = null
+            var entryCardNavigationEvidenceProvider: (() -> String?)? = null
+            override fun receivedGreetingsEntryCardNavigationEvidence(snapshot: ChatPageSnapshot): String? =
+                if (snapshot.activityClass.endsWith(".NewSayHiCardActivity") && snapshot.pageKind == ChatPageKind.NON_CHAT &&
+                    snapshot.packageName == "com.immomo.momo") {
+                    val provider = entryCardNavigationEvidenceProvider
+                    if (provider == null) entryCardNavigationEvidence else provider()
+                } else null
+            override fun isReceivedGreetingsEntryNavigationPending(): Boolean = entryNavigationPending
+            override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus =
+                receivedGreetingsTraversalStatusValue
+            override fun isReceivedGreetingsWaitingForSafeTargetEvidence(): Boolean =
+                greetingAwaitingSafeTargetEvidenceOnly
+            override fun receivedGreetingsCurrentContactIdentity(): ContactRowIdentity? =
+                receivedGreetingsContactIdentity
+            override fun receivedGreetingsCurrentRowKeyHash(): String? = receivedGreetingsRowKeyHash
+            override fun receivedGreetingsCurrentDisplayName(): String? = receivedGreetingsDisplayName
+            override fun persistReceivedGreetingConfirmedSend(confirmationId: String): Boolean {
+                greetingSendJournalWrites++
+                return greetingSendJournalAccepted && confirmationId.isNotBlank()
+            }
+            override fun deferReceivedGreetingAfterUnreadableContent(): Boolean {
+                greetingVisualDeferralCalls++
+                return greetingDetailReturnAccepted
+            }
+            override fun deferReceivedGreetingAfterModelFailure(): Boolean {
+                greetingModelFailureDeferralCalls++
+                return greetingModelFailureDeferralAccepted && greetingDetailReturnAccepted
+            }
+            override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean {
+                greetingDetailCompletionCalls++
+                if (!greetingDetailReturnAccepted) return false
+                if (success) greetingDetailSuccessfulCompletions++
+                return true
+            }
+            override fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean =
+                receivedGreetingsNavigationEvidencePending &&
+                    snapshot.packageName == "com.immomo.momo" &&
+                    (snapshot.pageKind == ChatPageKind.NON_CHAT || snapshot.pageKind == ChatPageKind.UNKNOWN ||
+                        snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE)
+            override fun isReceivedGreetingsIdentityProfileNavigationActive(snapshot: ChatPageSnapshot): Boolean =
+                receivedGreetingsIdentityProfileProof &&
+                    snapshot.packageName == "com.immomo.momo" &&
+                    snapshot.activityClass == "com.immomo.momo.personalprofile.presentation.activity.PersonalProfileActivityK" &&
+                    snapshot.pageKind == ChatPageKind.NON_CHAT
+            override fun isReceivedGreetingsDetailReturnNavigationActive(source: ChatPageSnapshot): Boolean =
+                greetingDetailReturnProof && greetingDetailCompletionCalls > 0 &&
+                    source.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE
+            override fun receivedGreetingsRecoveryFingerprint(): String? =
+                receivedGreetingsCheckpointFingerprint
+            override fun receivedGreetingsCompletionReturnSourceFingerprint(): String? =
+                receivedGreetingsCheckpointFingerprint ?: page.takeIf {
+                    it.pageKind == ChatPageKind.NON_CHAT &&
+                        it.activityClass.contains("NewSayHi")
+                }?.let { "test-greeting-source:${it.windowGeneration}" }
+            override fun synchronizeReceivedGreetingsRecoveryConfirmation(): Boolean =
+                receivedGreetingsRecoverySyncAccepted
+            override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
+                receivedGreetingsBackAttempts++
+                if (receivedGreetingsBackDeferred) return ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT
+                if (receivedGreetingsPriorityReturns > receivedGreetingsConfirmedReturns) {
+                    return ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
+                }
+                receivedGreetingsPriorityReturns++
+                pageAfterReceivedGreetingsReturn?.let { page = it }
+                return ReceivedGreetingsBackResult.BACK_SUBMITTED
+            }
+            var greetingVerifiedReturnReceipts: List<String> = emptyList()
+            override fun consumeReceivedGreetingsVerifiedReturnReceipts(): List<String> =
+                greetingVerifiedReturnReceipts.also { greetingVerifiedReturnReceipts = emptyList() }
+            var lastGreetingsReturnPreservedTraversal = false
+            var greetingReturnConfirmationAccepted = true
+            var greetingReturnConfirmationAttempts = 0
+            override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean {
+                greetingReturnConfirmationAttempts++
+                if (!greetingReturnConfirmationAccepted) return false
+                lastGreetingsReturnPreservedTraversal = preserveTraversal
+                receivedGreetingsConfirmedReturns++
+                return true
+            }
+
+            override fun inspectChatPage(): ChatPageSnapshot {
+                fullInspections++
+                if (failNextInspection) {
+                    failNextInspection = false
+                    error("test transient page inspection failure")
+                }
+                val snapshot = inspectionPages?.getOrNull(fullInspections - 1) ?: page
+                if (!provideMessageTabPositionEvidence || omitMessageTabPositionEvidence ||
+                    !snapshot.hasChatTab ||
+                    snapshot.sessionListNavigationTarget != null
+                ) return snapshot
+                // The synthetic Message-tab anchor must belong to the exact same Android window
+                // as the freshly extracted inbox row. Never invent a second window identity here.
+                val navigationWindow = snapshot.chatListCandidates.firstOrNull()?.rowTarget?.window
+                    ?: snapshot.messageListTarget?.window
+                    ?: snapshot.inputFieldTarget?.window
+                    ?: return snapshot
+                return snapshot.copy(
+                    screenBounds = snapshot.screenBounds ?: ScreenRect(0, 0, 720, 1600),
+                    sessionListNavigationTarget = SessionListNavigationTarget(
+                        nodeTarget = NodeTarget(
+                            window = navigationWindow,
+                            path = NodePath(listOf(0, 2, 1)),
+                            expectedViewId = "com.immomo.momo:id/maintab_layout_chat",
+                            expectedClassName = "android.widget.FrameLayout"
+                        ),
+                        bounds = ScreenRect(288, 1486, 432, 1600)
+                    )
+                )
+            }
+
+            override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot {
+                regionRefreshes++
+                lastRefreshInput = previous
+                return regionResult
+            }
+
+            override fun readRecentMessagesStructureAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                if (deferNextStructureRead) {
+                    deferNextStructureRead = false
+                    deferredStructureRead = page to onResult
+                } else if (simulateStructureThenOcr) {
+                    // Emulate Momo's pre-identity structure phase: OCR targets exist,
+                    // but the screenshot/recognizer must not be invoked yet.
+                    onResult(readRecentMessages(page, limit).copy(
+                        ocrAttempted = false,
+                        ocrRecognizedTargetCount = 0,
+                        ocrFailedTargetCount = 0,
+                        ocrDebugTextByRowIndex = null
+                    ))
+                } else {
+                    super<ChatMessagePort>.readRecentMessagesStructureAsync(page, limit, onResult)
+                }
+            }
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                ocrAsyncReadRequests++
+                if (invalidateNextOcrRead) {
+                    invalidateNextOcrRead = false
+                    onResult(readRecentMessages(page, limit).copy(
+                        status = MessageReadStatus.WINDOW_STALE,
+                        windowSessionKey = null, messages = emptyList(),
+                        ocrAttempted = false, ocrTargets = emptyList(),
+                        messageListUnavailableReason = "OCR_READ_INVALIDATED",
+                        ocrDebugTextByRowIndex = null
+                    ))
+                } else if (deferNextOcrAdmission) {
+                    deferNextOcrAdmission = false
+                    onResult(readRecentMessages(page, limit).copy(
+                        ocrAdmissionDeferred = true, ocrAttempted = false,
+                        ocrAttemptedTargetCount = 0, ocrRecognizedTargetCount = 0, ocrFailedTargetCount = 0,
+                        messages = emptyList(), ocrDebugTextByRowIndex = null
+                    ))
+                } else if (deferNextOcrRead) {
+                    deferNextOcrRead = false
+                    deferredOcrRead = page to onResult
+                } else {
+                    onResult(readRecentMessages(page, limit))
+                }
+            }
+
+            override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch {
+                messageReads++
+                lastMessagePage = page
+                lastMessageLimit = limit
+                check(!throwOnMessageRead) { "test adapter failure" }
+                detailSearchBatchOverride?.invoke(page)?.let { return it }
+                val message = ChatMessage(
+                    id = "fake-message-id",
+                    direction = messageDirection,
+                    type = if (visualOnlyMessages) ChatMessageType.UNKNOWN else ChatMessageType.TEXT,
+                    content = if (visualOnlyMessages) null else "PRIVATE_CHAT_BODY_SENTINEL",
+                    bounds = ScreenRect(10, 20, 300, 80),
+                    directionEvidence = DirectionEvidence.BUBBLE_GEOMETRY,
+                    contentQuality = if (visualOnlyMessages) MessageContentQuality.AMBIGUOUS else messageContentQuality,
+                    observationRowIndex = if (visualOnlyMessages || classifiedTailKind != null) 1 else null
+                )
+                return ChatMessageBatch(
+                    status = messageReadStatuses.getOrNull(messageReads - 1) ?: MessageReadStatus.SUCCESS,
+                    windowSessionKey = page.messageListTarget?.window?.let { window ->
+                        page.conversationIdentityKey()?.let { conversation ->
+                            "${window.packageName}|${window.windowId}|${window.generation}|conversation=$conversation"
+                        }
+                    },
+                    messages = if (messageReadStatuses.getOrNull(messageReads - 1) ==
+                        MessageReadStatus.MESSAGE_LIST_UNAVAILABLE
+                    ) emptyList() else listOf(message),
+                    scannedRowCount = 3,
+                    candidateRowCount = 1,
+                    truncated = false,
+                    capturedAtMillis = if (visualOnlyMessages) messageReads.toLong() else 1L,
+                    completeTailRowBounds = if (visualOnlyMessages) message.bounds else null,
+                    ocrTargets = if (ocrDebugTextByRowIndex == null && !simulateOcrWithoutDebugPayload) emptyList() else listOf(
+                        ChatMessageOcrTarget(
+                            rowIndex = 1,
+                            rowBounds = ScreenRect(10, 20, 300, 80),
+                            bodyBounds = ScreenRect(20, 25, 280, 70),
+                            bubbleBounds = ScreenRect(10, 20, 300, 80),
+                            avatarBounds = ScreenRect(10, 20, 50, 60)
+                        )
+                    ),
+                    ocrAttempted = ocrDebugTextByRowIndex != null || simulateOcrWithoutDebugPayload,
+                    ocrRecognizedTargetCount = ocrDebugTextByRowIndex?.values?.count(String::isNotBlank) ?: 0,
+                    ocrFailedTargetCount = if (ocrDebugTextByRowIndex == null && !simulateOcrWithoutDebugPayload) 0 else {
+                        (1 - (ocrDebugTextByRowIndex?.values?.count(String::isNotBlank) ?: 0)).coerceAtLeast(0)
+                    },
+                    ocrDebugTextByRowIndex = ocrDebugTextByRowIndex,
+                    rowClassifications = classifiedTailKind?.let { kind ->
+                        listOf(
+                            ChatMessageRowClassification(1, message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                                ChatMessageRowReason.FORMAL_MESSAGE_BODY),
+                            ChatMessageRowClassification(2, ScreenRect(10, 90, 300, 150), kind,
+                                if (kind == ChatMessageRowKind.NON_MESSAGE) ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
+                                else ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+                        )
+                    }.orEmpty()
+                )
+            }
+        }
+
+        private class FakeScheduler : TaskScheduler {
+            private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
+            private val entries = ArrayList<Entry>()
+
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                val entry = Entry(delayMillis, task)
+                entries += entry
+                return ScheduledTask { entry.cancelled = true }
+            }
+
+            fun pendingCount(): Int = entries.count { !it.cancelled }
+            fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
+            fun hasPendingDelay(delayMillis: Long): Boolean =
+                entries.any { !it.cancelled && it.delay == delayMillis }
+
+            fun runNext() {
+                val entry = entries.firstOrNull { !it.cancelled } ?: error("No pending task")
+                entry.cancelled = true
+                entry.block()
+            }
+
+            /** New recovery tests model delay ordering; the legacy FIFO fixture remains unchanged. */
+            fun runNextShortestDelay() {
+                val entry = entries.filterNot { it.cancelled }.minByOrNull { it.delay }
+                    ?: error("No pending task")
+                entry.cancelled = true
+                entry.block()
+            }
+
+            fun runNextWithDelay(delayMillis: Long) {
+                while (entries.none { !it.cancelled && it.delay == delayMillis }) {
+                    val prerequisite = entries.firstOrNull {
+                        !it.cancelled && it.delay <= delayMillis && it.delay in setOf(0L, 180L)
+                    } ?: error("No pending task with delay=$delayMillis")
+                    prerequisite.cancelled = true
+                    prerequisite.block()
+                }
+                val entry = entries.firstOrNull { !it.cancelled && it.delay == delayMillis }
+                    ?: error("No pending task with delay=$delayMillis")
+                entry.cancelled = true
+                entry.block()
+            }
+        }
+
+        fun verifyLateOcrCannotCloseFreshRead() {
+            val scheduler = CoordinatorFakeScheduler()
+            val page = snapshot("original-detail")
+            val refreshed = snapshot("fresh-detail")
+            val port = TestMessagePort()
+            var validated = 0
+            lateinit var coordinator: ChatMessageReadCoordinator
+            coordinator = coordinator(scheduler, port, inspect = { refreshed },
+                current = { requested, _, active -> requested == refreshed && active == refreshed },
+                onResult = { _, _, _ -> validated++ })
+            assertTrue(coordinator.requestOcr(page, 10,
+                onTimeout = { coordinator.request(refreshed) },
+                onFailure = { error("unexpected read failure") }) { _, _ ->
+                error("expired OCR cannot become a business result")
+            })
+            val expiredCallback = requireNotNull(port.pendingCallback)
+            scheduler.runNext(ChatMessageReadCoordinator.DEFAULT_CALLBACK_TIMEOUT_MS)
+            assertTrue(coordinator.isInFlight)
+            // The OCR fake delegates into the structural fake and also records the initial frame.
+            assertEquals(listOf(page, refreshed), port.requestedSnapshots)
+            expiredCallback(batch())
+            assertTrue(coordinator.isInFlight)
+            val freshCallback = requireNotNull(port.pendingCallback)
+            freshCallback(batch())
+            // The callback delivery can be queued; drain only the current read's 0ms callbacks.
+            // A cancelled OCR completion must never close this fresh structural transaction.
+            while (scheduler.pendingDelays().contains(0L)) scheduler.runNext(0L)
+            assertEquals(1, validated)
+            assertFalse(coordinator.isInFlight)
+        }
+
+        private fun coordinator(
+            scheduler: CoordinatorFakeScheduler = CoordinatorFakeScheduler(),
+            port: TestMessagePort,
+            inspect: () -> ChatPageSnapshot?,
+            allowed: () -> Boolean = { true },
+            current: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = { _, _, _ -> true },
+            shouldDrain: () -> Boolean = { true },
+            onResult: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Unit = { _, _, _ -> },
+            onTimeout: (Long) -> Unit = {},
+            onFailure: () -> Unit = {},
+            onRejected: () -> Boolean = { false }
+        ) = ChatMessageReadCoordinator(
+            scheduler = scheduler,
+            messagePort = port,
+            isReadRequestAllowed = allowed,
+            inspectActivePage = inspect,
+            isResultCurrent = current,
+            shouldDrainPendingSnapshot = shouldDrain,
+            onValidatedResult = onResult,
+            onTimeout = onTimeout,
+            onAdapterFailure = onFailure,
+            onRejectedResult = onRejected
+        )
+
+        private fun snapshot(activity: String) = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = activity,
+            pageKind = ChatPageKind.UNKNOWN,
+            scannedNodeCount = 0,
+            editableInputCount = 0,
+            messageListCount = 0,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 0,
+            hasChatTab = false,
+            messageListTarget = null,
+            inputFieldTarget = null
+        )
+
+        private fun batch(capturedAt: Long = 10L) = ChatMessageBatch(
+            status = MessageReadStatus.EMPTY_CONFIRMED,
+            windowSessionKey = null,
+            messages = emptyList(),
+            scannedRowCount = 0,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = capturedAt
+        )
+
+        private class TestMessagePort : ChatMessagePort {
+            var ocrReuseInvalidations = 0
+            override fun invalidateOcrRecognitionReuse() {
+                ocrReuseInvalidations++
+            }
+
+            var sendProofReads = 0
+            var workerAdmission: (() -> Boolean)? = null
+            var confirmedBaselineObservationId: String? = null
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
+            ) {
+                this.confirmedBaselineObservationId = confirmedBaselineObservationId
+                readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
+            }
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                workerAdmission = isRequestCurrent
+                readRecentMessagesAsync(page, limit, onResult)
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                workerAdmission = isRequestCurrent
+                readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
+            ) {
+                sendProofReads++
+                readRecentMessagesAsync(page, limit, onResult)
+            }
+
+            var synchronousResult: ChatMessageBatch? = null
+            var throwOnRead = false
+            var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
+            val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
+
+            override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
+                synchronousResult ?: ChatMessageBatch(
+                    status = MessageReadStatus.EMPTY_CONFIRMED,
+                    windowSessionKey = null,
+                    messages = emptyList(),
+                    scannedRowCount = 0,
+                    candidateRowCount = 0,
+                    truncated = false,
+                    capturedAtMillis = 0L
+                )
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                requestedSnapshots += page
+                if (throwOnRead) throw IllegalStateException("test adapter failure")
+                val immediate = synchronousResult
+                if (immediate != null) onResult(immediate) else pendingCallback = onResult
+            }
+        }
+
+        private class CoordinatorFakeScheduler : TaskScheduler {
+            private data class Entry(
+                val delayMillis: Long,
+                val callback: () -> Unit,
+                var cancelled: Boolean = false
+            )
+
+            private val entries = mutableListOf<Entry>()
+
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                val entry = Entry(delayMillis, task)
+                entries += entry
+                return ScheduledTask { entry.cancelled = true }
+            }
+
+            fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
+
+            fun runNext(delayMillis: Long) {
+                val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
+                    ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
+                entry.cancelled = true
+                entry.callback()
+            }
+        }
 }
