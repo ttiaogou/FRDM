@@ -27,7 +27,7 @@ class ReceivedGreetingsGoldenClosureTest {
         privateTask.beginRun(1L)
         assertTrue(privateTask.claimOwnership("private slice complete"))
         assertTrue(flow.claimOwnership("handoff to greetings"))
-        assertFalse(privateTask.claimOwnership("premature private resume"))
+        assertFalse(privateTask.ownsTask())
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.SCANNING

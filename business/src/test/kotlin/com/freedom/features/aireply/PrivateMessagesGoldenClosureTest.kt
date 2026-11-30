@@ -103,6 +103,10 @@ class PrivateMessagesGoldenClosureTest {
             contactLedger.pendingRecoveryAction("contact-completed"))
         val mediaCheckpoint = requireNotNull(contactLedger.followUpCheckpoint("contact-completed"))
         assertFalse(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint.copy(revision = 1)))
+        assertEquals(ContactImageSendStatus.PENDING_SEND,
+            mediaRepository.loadAll().single().imageStatus)
+        assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
+            contactLedger.pendingRecoveryAction("contact-completed"))
         assertTrue(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint))
         assertEquals(ContactImageSendStatus.SENT_CONFIRMED,
             mediaRepository.loadAll().single().imageStatus)
