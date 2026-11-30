@@ -28,7 +28,8 @@ import java.nio.file.StandardCopyOption
  */
 internal class RunIncidentEvidenceStore(
     private val runDirectory: File,
-    private val encode: (RunDiagnosticEvent) -> String
+    private val encode: (RunDiagnosticEvent) -> String,
+    private val captureScreenshot: ((RunDiagnosticEvent) -> ByteArray?)? = null
 ) {
     data class Stats(
         val captured: Long = 0,
@@ -197,7 +198,10 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"truncated\":").append(dump.truncated)
                     .append(",\"stopReason\":\"").append(stopReason).append("\"}")
                     .append(",\"compactTree\":").append(compact.content)
-                    .append(",\"screenshotStatus\":\"MISSING_NO_VERIFIED_LINK\"")
+                    .append(",\"screenshotStatus\":\"")
+                    .append(if (matched?.let { File(it.directory, SCREENSHOT).isFile } == true)
+                        "INCIDENT_TRIGGER_CAPTURED" else "MISSING_NO_VERIFIED_LINK")
+                    .append("\"")
                     .append(",\"ocrStatus\":\"MISSING_NO_VERIFIED_LINK\"}")
                 // Retain original v1 tree field bytes for backward compatibility.
                 payload = payload.dropLast(1) + ",\"evidence\":" + correlation + "}"
@@ -389,6 +393,7 @@ internal class RunIncidentEvidenceStore(
             check(persistTransaction(capture, capture.transaction, null)) { "initial transaction persistence failed" }
             transactions.add(capture)
             if (key != null) byKey[key] = capture
+            writeIncidentScreenshot(directory, event)
             stats = stats.copy(captured = stats.captured + 1,
                 triggerBytes = stats.triggerBytes + triggerBytes,
                 beforeBytes = stats.beforeBytes + beforeBytes)
@@ -436,6 +441,48 @@ internal class RunIncidentEvidenceStore(
 
     private fun envelope(phase: String, relation: String, event: RunDiagnosticEvent): String =
         """{"phase":"$phase","relation":"$relation","event":${encode(event)}}""" + "\n"
+
+    /** Every admitted incident gets one screenshot attempt at its trigger boundary. */
+    private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent) {
+        val png = runCatching { captureScreenshot?.invoke(event) }.getOrNull()
+        val screenshot = File(directory, SCREENSHOT)
+        if (png != null && png.isNotEmpty()) {
+            runCatching { writeAtomicBytes(screenshot, png) }.onFailure {
+                writeScreenshotStatus(directory, "WRITE_FAILED", it.javaClass.simpleName)
+            }
+            if (screenshot.isFile) {
+                writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER")
+                return
+            }
+        }
+        writeScreenshotStatus(
+            directory,
+            if (captureScreenshot == null) "CAPTURE_NOT_REGISTERED" else "CAPTURE_FAILED",
+            if (captureScreenshot == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
+        )
+    }
+
+    private fun writeScreenshotStatus(directory: File, status: String, reason: String) {
+        runCatching {
+            writeAtomic(
+                File(directory, SCREENSHOT_STATUS),
+                "{\"schemaVersion\":1,\"status\":\"$status\",\"reason\":\"$reason\"}"
+            )
+        }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
+    }
+
+    private fun writeAtomicBytes(target: File, bytes: ByteArray) {
+        val temporary = File(target.parentFile, target.name + ".tmp")
+        try {
+            temporary.writeBytes(bytes)
+            Files.move(
+                temporary.toPath(), target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+            )
+        } finally {
+            temporary.delete()
+        }
+    }
 
     private fun close(capture: OpenCapture, status: String) {
         open.remove(capture)
@@ -530,6 +577,8 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_UNCORRELATED_WARNINGS = MAX_WARNING_CAPTURES - 4
         private const val MAX_OPEN_UNCORRELATED_WARNINGS = MAX_OPEN_WARNINGS - 1
         private const val MAX_NON_FATAL_CAPTURES = 28
+        private const val SCREENSHOT = "screenshot.png"
+        private const val SCREENSHOT_STATUS = "screenshot_status.json"
 
         private fun bytes(value: String): Long = value.toByteArray(Charsets.UTF_8).size.toLong()
 
@@ -545,7 +594,7 @@ internal class RunIncidentEvidenceStore(
 
         fun files(runDirectory: File): List<File> =
             directories(runDirectory).flatMap { dir ->
-                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, "error_detail.txt",
+                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS, "error_detail.txt",
                     "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json",
                     "change_evidence.json", "decision_trace_meta.json")
                     .map { File(dir, it) }.filter(File::isFile)

@@ -52,6 +52,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     fun get(context: Context): RunDiagnosticsManager = synchronized(this) {
         instance ?: RunDiagnosticsManager(context.applicationContext).also { instance = it }
     }
+
+    }
+
+    /** Registered by the Android composition root; data storage remains platform-agnostic. */
+    @Volatile private var incidentScreenshotCapture: ((RunDiagnosticEvent) -> ByteArray?)? = null
+
+    fun registerIncidentScreenshotCapture(capture: ((RunDiagnosticEvent) -> ByteArray?)?) {
+        incidentScreenshotCapture = capture
     }
 
     private data class ActiveRun(
@@ -62,7 +70,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val directory: File,
         var nextSequence: Long = 1L,
         val rollingStore: RunEventRollingStore = RunEventRollingStore(directory),
-        val incidentStore: RunIncidentEvidenceStore = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode),
+        val incidentStore: RunIncidentEvidenceStore,
         var incidentQueueRejected: Long = 0,
         var pendingPageAnomaly: RunDiagnosticEvent? = null,
         var lastPageAnomalyAttemptMs: Long = -1_000L,
@@ -202,7 +210,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 processSessionId = processSessionId,
                 mode = mode.ifBlank { "UNKNOWN" },
                 startedAt = System.currentTimeMillis(),
-                directory = directory
+                directory = directory,
+                incidentStore = RunIncidentEvidenceStore(
+                    directory,
+                    RunDiagnosticEventJsonCodec::encode
+                ) { event -> incidentScreenshotCapture?.invoke(event) }
             )
             activeRun = state
             writeMarker(

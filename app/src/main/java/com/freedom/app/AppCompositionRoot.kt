@@ -1,6 +1,7 @@
 package com.freedom.app
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunDiagnosticEvent
 import android.app.Activity
 import android.content.Context
 import android.os.Handler
@@ -111,6 +112,9 @@ import com.freedom.application.monitor.GlobalNodeLayoutVisualizationUseCase
 import com.freedom.accessibility.gesture.GestureCalibrationController
 import com.freedom.stability.MonitorKeepAliveService
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Register the three top-level page routes in the existing observation-only router.
  * Recovery adapters keep their own task-scoped registry and checkpoint semantics. */
@@ -526,6 +530,46 @@ internal class AccessibilityServiceDependencies internal constructor(
                 activityRecoveryCoordinator.ensureStarted()
             }
         )
+    }
+
+    init {
+        RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture capture@{ event: RunDiagnosticEvent ->
+            val targetPackage = monitorRepository.targetPackage()
+            val currentWindow = runCatching { accessibilityGateway.currentGestureWindow() }.getOrNull()
+            val expectedPackage = event.packageName?.takeIf { it == targetPackage }
+                ?: currentWindow?.packageName?.takeIf { it == targetPackage }
+                ?: targetPackage
+            val expectedActivity = event.activityClass?.takeIf { it.isNotBlank() }
+                ?: currentWindow?.activityClass?.takeIf { it.isNotBlank() }
+                ?: accessibilityGateway.currentTargetActivityClass()
+            if (expectedPackage.isBlank() || expectedActivity.isBlank()) return@capture null
+
+            val latch = CountDownLatch(1)
+            var png: ByteArray? = null
+            runCatching {
+                accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) {
+                    frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? ->
+                    try {
+                        if (frame != null && frame.monitorOverlayHidden) {
+                            ByteArrayOutputStream().use { output ->
+                                if (frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)) {
+                                    png = output.toByteArray()
+                                }
+                            }
+                        }
+                    } finally {
+                        runCatching { frame?.bitmap?.recycle() }
+                        frame?.close()
+                        latch.countDown()
+                    }
+                }
+                // The platform capture adapter may wait through its bounded throttle retry
+                // window before invoking the callback. Keep this wait on the diagnostics
+                // writer thread so a fault incident cannot be finalized without its page.
+                latch.await(25_000L, TimeUnit.MILLISECONDS)
+            }
+            png
+        }
     }
     val gestureVisualizerDelegate = lazy(LazyThreadSafetyMode.NONE) { AndroidGestureVisualizer(service) }
     val gestureVisualizer by gestureVisualizerDelegate

@@ -123,6 +123,21 @@ internal object RunIncidentAiExport {
                 timestamp, event?.traceId)
             val screenshotRefs = multimodal.first
             val ocrRefs = multimodal.second
+            val incidentScreenshot = File(incident, "screenshot.png")
+            val incidentScreenshotStatus = jsonFile(File(incident, "screenshot_status.json"))
+            if (incidentScreenshot.isFile && incidentScreenshot.length() > 0L) {
+                screenshotRefs.put(JSONObject()
+                    .put("kind", "INCIDENT_TRIGGER")
+                    .put("phase", "AT_TRIGGER")
+                    .put("path", "screenshot.png")
+                    .put("artifactStorage", "INCIDENT_DIRECTORY")
+                    .put("attachmentStatus", "CAPTURED"))
+            }
+            val screenshotStatus = when {
+                incidentScreenshot.isFile && incidentScreenshot.length() > 0L -> "CAPTURED"
+                incidentScreenshotStatus != null -> incidentScreenshotStatus.optString("status", "MISSING")
+                else -> "MISSING"
+            }
             val firstNodeId = linkedPages.firstOrNull()?.optString("observationId")?.takeIf { it.isNotBlank() }
             val observedId = firstNodeId ?:
                 event?.takeIf { it.inputOrigin == "OCR_BATCH_HASH" }?.traceId
@@ -131,9 +146,10 @@ internal object RunIncidentAiExport {
                 .put("screenshotReferences", screenshotRefs)
                 .put("ocrReferences", ocrRefs)
                 .put("screenshot", JSONObject().put("status",
-                    if (screenshotRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
-                    .put("reason", if (screenshotRefs.length() > 0) "SOURCE_EVENT_LINKED"
-                        else "NO_VERIFIED_INCIDENT_LINK"))
+                    screenshotStatus)
+                    .put("reason", if (screenshotStatus == "CAPTURED") "INCIDENT_TRIGGER_CAPTURE"
+                        else incidentScreenshotStatus?.optString("reason", "NO_VERIFIED_INCIDENT_LINK")
+                            ?: "NO_SCREENSHOT_STATUS"))
                 .put("ocr", JSONObject().put("status",
                     if (ocrRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
                     .put("reason", if (ocrRefs.length() > 0) "SOURCE_EVENT_LINKED"
