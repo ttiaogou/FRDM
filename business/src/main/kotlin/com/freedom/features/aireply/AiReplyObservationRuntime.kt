@@ -2833,6 +2833,7 @@ class AiReplyObservationRuntime(
                             scheduleReceivedGreetingsRecoveryRetry("普通消息列表已确认，但招呼返回事务尚未完成清理")
                             return
                         }
+                        clearReceivedGreetingsOwnershipRecheckForVerifiedInboxReturn()
                         if (!ownsTask(PRIVATE_MESSAGES_TASK_ID) &&
                             !claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID, "收到的招呼流程返回普通消息列表后恢复私人消息任务", verifiedHandoff = true)
                         ) {
@@ -4034,6 +4035,21 @@ class AiReplyObservationRuntime(
             }
         }
         return claimed
+    }
+
+    /**
+     * The verified greetings-return path already has independent inbox snapshots and a
+     * completed adapter return fact. Retire only the transition veto that would otherwise
+     * reject the private lease claim itself; page admission and the unique task lease still
+     * decide whether private ownership is granted.
+     */
+    private fun clearReceivedGreetingsOwnershipRecheckForVerifiedInboxReturn() {
+        if (!receivedGreetingsOwnershipRecheckPending) return
+        receivedGreetingsOwnershipRecheckPending = false
+        onLog(
+            "页面操作权仲裁[VERIFIED_GREETINGS_RETURN]：招呼返回事务及普通消息列表双快照已确认；" +
+                "解除过渡复核门闩，继续执行私信租约准入"
+        )
     }
 
     private fun recoveryRouteIdForTask(taskId: String?): String? =

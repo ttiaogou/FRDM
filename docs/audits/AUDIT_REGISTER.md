@@ -265,3 +265,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | AIOBS-SCREENSHOT-COVERAGE | 观测缺口修复 | 原故障 ZIP 的 incident 目录仅有事件/节点树，manifest 明确 `screenshots: not_captured`；PP 当前施工加入 incident 统一截图触发、`screenshot.png`/状态文件、AI 导出引用及 3 项新增架构回归；166 项本地架构回归通过 | VERIFY_PENDING | Android 编译、CI 和真机故障包仍需确认截图实际落盘；不改变业务运行逻辑、手势、页面指纹、安全断言或导出入口 |
 
 本次未修改手势算法、页面指纹、发送安全断言、模型决策、配额计数规则或原有失败延期路径；无新增文件、无删除文件。未发现与 FULL-12 直接相关且已有证据证明可删除的冗余或旧代码。
+
+## R12-001：收到的招呼返回后私聊租约恢复被过渡门闩阻断（2026-11-30）
+
+| ID | 分类/等级 | 证据与根因 | 修复与状态 | 边界/待验 |
+| --- | --- | --- | --- | --- |
+| R12-001 | 双任务交接/高 | 用户上传运行包的 canonical `events.jsonl`（seq 1094–1098）：招呼任务保留租约时，普通消息列表双快照验证成功（`INBOX_CONFIRMED`），随后私聊租约恢复记录 `OWNERSHIP_REJECTED` 并循环重试，直至用户主动停止。生产链 `AiReplyObservationRuntime` 已验证返回事务后调用 `claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID)`，但 `receivedGreetingsOwnershipRecheckPending` 仍作为私聊 claim 前置否决；该特定已验证返回路径未解除过渡门闩。 | 仅在招呼返回事实和普通消息列表双快照均确认后，先解除该过渡门闩，再通过原私聊任务租约转交与 `RunSessionCoordinator` 页面准入；增加无敏感用户信息的仲裁日志。将门闩阻断→已验证交接可申请并取得唯一租约的断言并入现有私聊黄金闭环支撑阶段。状态：VERIFY_PENDING。 | 保留 Android READY、独立双快照、适配器返回事实、唯一 UI 租约、页面准入、原私聊遍历游标及配额；不放宽未验证页面、手势、写授权或安全断言。已加入本地测试，完整 Gradle/CI 与真机交替运行待核验。 |
+
+诊断补正：该故障包包含 canonical 诊断事件日志及 incident 证据；`runtimeLogCount=0` 是样本级镜像计数，不能据此判定全局运行日志缺失。本次修复针对运行链路中的交接活性缺口，不改日志导出协议或 incident 截图机制。施工基线 PP `97197b2cf6f6a009841e5e2aca926796b56b8a80`。

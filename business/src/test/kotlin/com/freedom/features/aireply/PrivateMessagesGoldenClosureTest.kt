@@ -245,6 +245,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
+        GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
@@ -588,6 +589,45 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(2, port.persistedChatSamples)
             assertEquals(1, consumed)
             assertEquals(2, port.greetingSendJournalWrites)
+        }
+
+        fun verifyVerifiedGreetingInboxReturnCanTransferPrivateLease() {
+            val scheduler = FakeScheduler()
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort()
+            val runtime = greetingRuntimeFixture(scheduler, port, logs, greetingDraft = { true })
+            val flow = activateGreetingTestFlow(runtime)
+            AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsOwnershipRecheckPending").apply {
+                isAccessible = true
+            }.setBoolean(runtime, true)
+
+            val claim = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType!!
+            ).apply { isAccessible = true }
+            assertFalse(
+                claim.invoke(
+                    runtime,
+                    PrivateMessagesTaskController.TASK_ID,
+                    "unverified private claim remains blocked",
+                    true
+                ) as Boolean
+            )
+            assertTrue(flow.ownsTask())
+
+            AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "clearReceivedGreetingsOwnershipRecheckForVerifiedInboxReturn"
+            ).apply { isAccessible = true }.invoke(runtime)
+
+            assertTrue(
+                claim.invoke(
+                    runtime,
+                    PrivateMessagesTaskController.TASK_ID,
+                    "verified greetings inbox return",
+                    true
+                ) as Boolean
+            )
+            assertFalse(flow.ownsTask())
+            assertTrue(logs.any { it.contains("VERIFIED_GREETINGS_RETURN") })
         }
 
 
