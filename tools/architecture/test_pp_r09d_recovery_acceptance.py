@@ -40,12 +40,16 @@ REQUIRED = {
     "greetingBindingRejectReason(fresh, ocrGreetingBinding)",
     "taskCoordinator.withCurrentLease(lease, invokeDraft)",
     "messageReadCoordinator.renewVisit()",
-    "invalidateMessageReadTransaction()"
+    "invalidateMessageReadTransaction()",
+    "isConversationDraftPending() &&\n                !isSendConfirmationPending() &&\n                !isSendControlRecoveryPending()",
+    "收到招呼恢复[OLD_CHAT_DRAFT_RETIRED]"
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
     "!isCurrentGeneration(requestGeneration) || !isAiReplyActive()",
     "taskLease = captureTaskLease()",
     "AI_REPLY_STATE_CHANGED_BEFORE_INPUT",
+    "schedulePendingSendControlRetry()",
+    "SEND_CONTROL_NOT_READY",
     "SEND_PRECHECKPOINT_NOT_DURABLE",
     "ReplyTaskStatus.SENT_UNCONFIRMED"
   ],
@@ -91,3 +95,13 @@ class PpR09dRecoveryAcceptanceTest(unittest.TestCase):
                 changed[path] = changed[path].replace(token, "R09D_REMOVED_GATE")
                 with self.subTest(path=path, token=token):
                     self.assertIn(path + ": " + token, violations(changed))
+
+    def test_greeting_notification_interruption_preserves_unsubmitted_draft(self):
+        source = self.sources["business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"]
+        self.assertIn(
+            "isConversationDraftPending() &&\n                !isSendConfirmationPending() &&\n                !isSendControlRecoveryPending()",
+            source,
+        )
+        self.assertIn("schedulePendingSendControlRetry()", self.sources.get(
+            "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt", ""
+        ))

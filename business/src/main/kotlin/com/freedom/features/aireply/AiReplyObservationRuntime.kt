@@ -2485,12 +2485,16 @@ class AiReplyObservationRuntime(
             if (sourceTaskId == RECEIVED_GREETINGS_TASK_ID &&
                 targetRoute == receivedGreetingsRecoveryRoute.routeId &&
                 inspection.pageKind == ChatPageKind.NON_CHAT &&
-                (isConversationDraftPending() || isSendConfirmationPending() || isSendControlRecoveryPending())
+                isConversationDraftPending() &&
+                !isSendConfirmationPending() &&
+                !isSendControlRecoveryPending()
             ) {
-                // The original chat has genuinely been left and the list has passed
-                // the existing resume gate. Retire its asynchronous draft callbacks
-                // using the existing reset contract; durable uncertain sends remain
-                // non-replayable and are eligible for read-only proof on a later visit.
+                // Only a plain, non-send draft may be retired after the original chat
+                // has genuinely been left. An unsubmitted send-control transaction
+                // owns a real composer draft and must survive a transient system
+                // notification/window interruption so the existing fresh-observation
+                // and bounded control-retry path can rebind it without replaying a
+                // stale node or gesture.
                 onDraftRuntimeReset()
                 onLog("收到招呼恢复[OLD_CHAT_DRAFT_RETIRED]：列表恢复已验证；旧回调失效，保留持久化发送证据")
             }
