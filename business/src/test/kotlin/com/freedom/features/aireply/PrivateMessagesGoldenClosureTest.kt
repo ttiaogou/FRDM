@@ -90,6 +90,14 @@ class PrivateMessagesGoldenClosureTest {
         )
         assertEquals(ContactSendRecordStatus.RECORDED, send.status)
         assertEquals(1, contactLedger.successfulSendCount("contact-completed"))
+        val replayedSend = contactLedger.recordSuccessfulSend(
+            contactIdentityKey = "contact-completed",
+            sendConfirmationId = confirmedReceipt,
+            imageThreshold = 1
+        )
+        assertEquals(ContactSendRecordStatus.DUPLICATE, replayedSend.status)
+        assertEquals(1, replayedSend.count)
+        assertEquals(1, contactLedger.successfulSendCount("contact-completed"))
         closure += "SEND:CONFIRMED"
         assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
             contactLedger.pendingRecoveryAction("contact-completed"))

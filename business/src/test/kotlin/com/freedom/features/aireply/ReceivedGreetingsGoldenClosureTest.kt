@@ -27,6 +27,7 @@ class ReceivedGreetingsGoldenClosureTest {
         privateTask.beginRun(1L)
         assertTrue(privateTask.claimOwnership("private slice complete"))
         assertTrue(flow.claimOwnership("handoff to greetings"))
+        assertFalse(privateTask.claimOwnership("premature private resume"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
@@ -50,9 +51,14 @@ class ReceivedGreetingsGoldenClosureTest {
             }
         })
         assertTrue(journal.recordConfirmedSend("greeting-row-1", "contact-1", "send-confirmation-1"))
+        assertTrue(journal.recordConfirmedSend("greeting-row-1", "contact-1", "send-confirmation-1"))
+        assertFalse(journal.recordConfirmedSend("greeting-row-1", "contact-1", "different-confirmation"))
         assertEquals(ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
             journal.findByRow("greeting-row-1")?.phase)
         assertFalse(journal.confirmVerifiedReturn("greeting-row-1", "different-contact"))
+        assertEquals(ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
+            journal.findByRow("greeting-row-1")?.phase)
+        assertEquals(0, ownership.greetingSliceQuota.completed)
         assertTrue(journal.confirmVerifiedReturn("greeting-row-1", "contact-1"))
         assertEquals(ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
             journal.findByRow("greeting-row-1")?.phase)

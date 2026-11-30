@@ -35,11 +35,20 @@ class BrowseGoldenClosureTest {
         // Back is considered complete only after the original feed position is visible again.
         trace += "BACK:returned-to-feed"
         val wrongPosition = FeedReturnStability.update("", 0, "feed-wrong-position", true, false, 2)
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            FeedReturnVerificationPolicy.decide(true, true, false, wrongPosition.isStable, false))
+        val wrongPositionDecision = FeedReturnVerificationPolicy.decide(
+            true, true, false, wrongPosition.isStable, false
+        )
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, wrongPositionDecision)
+        val nextObjectBeforeReturn = if (wrongPositionDecision == FeedReturnVerificationPolicy.Decision.RESTORED)
+            "next-object" else null
+        assertEquals(null, nextObjectBeforeReturn)
         val firstFeedSample = FeedReturnStability.update("", 0, "feed-a", true, true, 2)
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            FeedReturnVerificationPolicy.decide(true, true, true, firstFeedSample.isStable, false))
+        val unstableReturnDecision = FeedReturnVerificationPolicy.decide(
+            true, true, true, firstFeedSample.isStable, false
+        )
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, unstableReturnDecision)
+        assertEquals(null, if (unstableReturnDecision == FeedReturnVerificationPolicy.Decision.RESTORED)
+            "next-object" else null)
         val stableAgain = FeedReturnStability.update(
             firstFeedSample.lastSnapshot, firstFeedSample.stableSamples, "feed-a", true, true, 2
         )
