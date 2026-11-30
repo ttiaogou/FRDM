@@ -5255,12 +5255,12 @@ class AiReplyObservationRuntime(
         contactKey: String, sendId: String?, snapshot: ChatPageSnapshot, deferFirstObservation: Boolean = false
     ) {
         val checkpoint = contactMessageLedger.followUpCheckpoint(contactKey) ?: return
-        val port = privateChatFollowUpPort
-        val target = privateFollowUpTarget(snapshot)
+        val candidatePort = privateChatFollowUpPort
+        val candidateTarget = privateFollowUpTarget(snapshot)
         val coordinator = taskCoordinator
         val admissionReason = when {
-            port == null -> "PORT_UNAVAILABLE"
-            target == null -> "TARGET_UNAVAILABLE"
+            candidatePort == null -> "PORT_UNAVAILABLE"
+            candidateTarget == null -> "TARGET_UNAVAILABLE"
             !followUpEnabled(checkpoint.step.action) -> "FOLLOW_UP_DISABLED"
             verifiedPrivateLedgerContactKey() != contactKey -> "CONTACT_KEY_MISMATCH"
             checkpoint.step.action == ContactPendingRecoveryAction.SEND_IMAGE &&
@@ -5282,17 +5282,17 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(retryDelay)
             return
         }
-        val admittedPort = requireNotNull(port)
-        val admittedTarget = requireNotNull(target)
+        val port = requireNotNull(candidatePort)
+        val target = requireNotNull(candidateTarget)
         val child = privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(
-            contactKey, sendId, admittedTarget, checkpoint
+            contactKey, sendId, target, checkpoint
         )
         cancelSessionTransition()
         sessionTransitionTask = null
         invalidatePendingMessageRead()
-        admittedPort.reset("PRIVATE_FOLLOW_UP_BEGIN")
-        val started = admittedPort.beginPrivateFollowUp(
-            admittedTarget, checkpoint.transactionId, checkpoint.step.action == ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
+        port.reset("PRIVATE_FOLLOW_UP_BEGIN")
+        val started = port.beginPrivateFollowUp(
+            target, checkpoint.transactionId, checkpoint.step.action == ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
             beforeStep = { step ->
                 val expected = child.checkpoint
                 if (!ownsPrivateFollowUp(child) || !canPerformPrivateMessagesUiAction() ||
