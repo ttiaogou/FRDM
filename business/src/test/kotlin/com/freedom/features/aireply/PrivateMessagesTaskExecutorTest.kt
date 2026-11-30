@@ -86,6 +86,10 @@ class PrivateMessagesTaskExecutorTest {
         assertEquals(0, dispatches)
         permit = true
         val submitted = attempt() as PrivateMessagesTaskExecutor.Attempt.Submitted
+        assertEquals(
+            PrivateMessagesTaskExecutor.SessionSelectionMode.INTERRUPTED_TASK_RECOVERY,
+            submitted.selectionMode
+        )
         val guard = requireNotNull(listener)
         assertTrue(guard.isDispatchTargetCurrent(submitted.requestId))
         permit = false
@@ -113,6 +117,10 @@ class PrivateMessagesTaskExecutorTest {
         assertTrue(result is PrivateMessagesTaskExecutor.Attempt.Submitted)
         val submitted = result as PrivateMessagesTaskExecutor.Attempt.Submitted
         assertEquals(freshCandidate, submitted.candidate)
+        assertEquals(
+            PrivateMessagesTaskExecutor.SessionSelectionMode.NORMAL_UNREAD,
+            submitted.selectionMode
+        )
         assertEquals(GestureSubmission.ACCEPTED, submitted.submission)
         assertEquals(submitted.requestId, dispatched?.id)
         assertEquals(submitted.requestId, callbackId)
