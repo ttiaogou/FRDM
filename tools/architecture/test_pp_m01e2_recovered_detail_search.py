@@ -57,7 +57,14 @@ class M01E2RecoveredDetailSearchTest(unittest.TestCase):
         self.assertLess(observed.index("trySearchUnreadPrivateDetail(null, snapshot)"),
                         observed.index("observeContactIdentityCapture(target)"))
         self.assertIn("if (isPrivateDetailSearchInFlight()) return true", observed)
-        self.assertIn("if (privateDetail && trySearchUnreadPrivateDetail(batch, snapshot)) return", runtime)
+        message_handler = runtime[runtime.index("    private fun handleMessageReadBatch("):
+                                  runtime.index("    private fun logTemporaryOcrResults(")]
+        self.assertIn("isSelectedUnreadSearchVisit(snapshot) && trySearchUnreadPrivateDetail(batch, snapshot)",
+                      message_handler)
+        self.assertLess(message_handler.index("isSelectedUnreadSearchVisit(snapshot)"),
+                        message_handler.index("val privateDetail ="))
+        self.assertIn("candidate.unreadStatus == ChatUnreadStatus.UNREAD", runtime)
+        self.assertIn("expected.sourceWindowKey == sourceKey", runtime)
         search = runtime[runtime.index("    private fun trySearchUnreadPrivateDetail("):
                          runtime.index("    private fun handleMessageReadBatch(")]
         for token in ("privateListRecoveryReasonAfterObservedDetail == null",

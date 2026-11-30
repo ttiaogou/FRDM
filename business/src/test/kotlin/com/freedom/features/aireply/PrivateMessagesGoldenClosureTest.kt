@@ -20,6 +20,9 @@ import com.freedom.features.aireply.domain.message.ChatMessage
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
 import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.domain.message.MessageReadStatus
@@ -84,6 +87,32 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(draftContext.hasVerifiedIncoming)
         assertEquals("今晚有空吗", draftContext.messages.single().content)
         closure += "REPLY_CONTEXT:${draftContext.messages.single().content}"
+
+        // A message-shaped but unresolved visible row may trigger only the one bounded
+        // older-message search. It cannot become model input or authorize a draft/send.
+        val unresolvedVisibleRow = ChatMessageBatch(
+            status = MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED,
+            windowSessionKey = "active-private-chat",
+            messages = emptyList(),
+            scannedRowCount = 1,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = 2L,
+            coordinateListBounds = ScreenRect(0, 200, 720, 1400),
+            rowClassifications = listOf(ChatMessageRowClassification(
+                rowIndex = 0,
+                rowBounds = ScreenRect(0, 400, 720, 600),
+                kind = ChatMessageRowKind.UNKNOWN,
+                reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE
+            ))
+        )
+        assertTrue(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(unresolvedVisibleRow))
+        assertFalse(VisibleDraftContext.build(unresolvedVisibleRow) != null)
+        assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(unresolvedVisibleRow.copy(
+            rowClassifications = listOf(unresolvedVisibleRow.rowClassifications.single().copy(
+                reason = ChatMessageRowReason.INCOMPLETE_STRUCTURE
+            ))
+        )))
 
         val mediaRepository = InMemoryContactMessageLedgerRepository()
         val contactLedger = ContactMessageLedger(mediaRepository)

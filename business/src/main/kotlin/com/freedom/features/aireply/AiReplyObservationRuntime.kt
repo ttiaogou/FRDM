@@ -5739,9 +5739,9 @@ class AiReplyObservationRuntime(
      */
     private fun privateDetailSearchEligible(snapshot: ChatPageSnapshot): Boolean {
         val traversal = privateMessagesTraversalTaskExecutor
-        val binding = traversal.currentSessionBinding ?: return false
         val entry = traversal.currentUnfinishedSession()
         if (entry?.replyRequestKey != null) return false
+        val binding = traversal.currentSessionBinding ?: return isSelectedUnreadSearchVisit(snapshot)
         if (binding.observedDetailTarget != null) {
             if (privateListRecoveryReasonAfterObservedDetail == null) return false
             val conversation = snapshot.conversationIdentityKey() ?: return false
@@ -5763,7 +5763,8 @@ class AiReplyObservationRuntime(
             !AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(),
                 runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed
         ) return false
-        val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return false
+        val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
+            ?: return isSelectedUnreadSearchVisit(snapshot)
         val target = binding.observedDetailTarget
         if (target != null && !binding.observedBusinessAdmitted) {
             // The original recovery already earned two samples and the task lease.
@@ -5779,6 +5780,25 @@ class AiReplyObservationRuntime(
         return sessionManagerState == SessionManagerState.READING_SESSION &&
             currentSessionWindowKey != null && currentSessionWindowKey == windowSessionKey(snapshot) &&
             isVerifiedRecoveredPrivateDetail(snapshot)
+    }
+
+    /** Search-only admission for the selected unread row before identity/session binding. */
+    private fun isSelectedUnreadSearchVisit(snapshot: ChatPageSnapshot): Boolean {
+        val candidate = currentSessionCandidate ?: return false
+        val selectedKey = ChatSessionManagementPolicy.stableSessionKey(candidate)
+        val expected = privateMessagesTraversalTaskExecutor.expectedPrivateSessionDetailNavigation
+            ?: return false
+        val sourceWindow = candidate.rowTarget.window
+        val sourceKey = listOf(sourceWindow.packageName, sourceWindow.windowId, sourceWindow.generation)
+            .joinToString("|")
+        return sessionManagerState == SessionManagerState.READING_SESSION &&
+            ownsTask(PRIVATE_MESSAGES_TASK_ID) && candidate.unreadStatus == ChatUnreadStatus.UNREAD &&
+            currentSessionKey == selectedKey && expected.sessionKey == selectedKey &&
+            expected.sourceWindowKey == sourceKey &&
+            !chatSessionManagementPort.isSessionIdentityBlocked(selectedKey) &&
+            snapshot.packageName == targetPackage() &&
+            snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+            snapshot.messageListTarget?.window != null && windowSessionKey(snapshot) != null
     }
 
     /** Search-only validation; ordinary message/OCR/send result validation remains unchanged. */
@@ -5839,6 +5859,13 @@ class AiReplyObservationRuntime(
             continueConfirmedPrivateCompletion(snapshot)
             return
         }
+        // A successful unread-row tap is enough to perform one read-only search before
+        // header, identity and session binding have been captured. The search path repeats
+        // all current-task, live-window, Android-readiness and safe-viewport checks itself.
+        if (sessionRunStarted && !receivedGreetingsTaskActive &&
+            snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+            isSelectedUnreadSearchVisit(snapshot) && trySearchUnreadPrivateDetail(batch, snapshot)
+        ) return
         if (observedDetail && isConversationDraftPending() && !isSendConfirmationPending() &&
             !isSendControlRecoveryPending()) return
         if (receivedGreetingsTaskActive && receivedGreetingsTaskFlow.confirmedGreetingSend != null) {

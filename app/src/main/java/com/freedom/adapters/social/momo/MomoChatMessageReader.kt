@@ -870,19 +870,56 @@ internal class MomoChatMessageReader(
         rowBounds: ScreenRect,
         listBounds: ScreenRect,
         resourceNames: Set<String>
-    ): Boolean = resourceNames.any { entry ->
-        val viewId = "$targetPackage:id/$entry"
-        val nodes = row.findAccessibilityNodeInfosByViewId(viewId).orEmpty()
+    ): Boolean {
+        val exactIds = resourceNames.mapTo(HashSet()) { "$targetPackage:id/$it" }
+        val indexedMatch = exactIds.any { viewId ->
+            val nodes = runCatching { row.findAccessibilityNodeInfosByViewId(viewId) }.getOrNull().orEmpty()
+            try {
+                nodes.any { node ->
+                    val bounds = boundsOf(node)
+                    safeString { node.viewIdResourceName.orEmpty() } == viewId &&
+                        safeBoolean { node.isVisibleToUser } && !bounds.isEmpty &&
+                        intersects(bounds, rowBounds) && intersects(bounds, listBounds)
+                }
+            } finally {
+                nodes.forEach(::recycle)
+            }
+        }
+        if (indexedMatch) return true
+
+        // Some accessibility providers expose the visible tree but fail the indexed
+        // find-by-view-id query. Recheck only this row, with the same exact resource IDs,
+        // visibility and geometry requirements, and the reader's existing node bound.
+        val pending = ArrayDeque<AccessibilityNodeInfo>()
+        safeNode { AccessibilityNodeInfo.obtain(row) }?.let(pending::addLast) ?: return false
+        var visited = 0
+        var match = false
         try {
-            nodes.any { node ->
-                val bounds = boundsOf(node)
-                safeString { node.viewIdResourceName.orEmpty() } == viewId &&
-                    safeBoolean { node.isVisibleToUser } && !bounds.isEmpty &&
-                    intersects(bounds, rowBounds) && intersects(bounds, listBounds)
+            while (pending.isNotEmpty() && visited < maxNodesPerRow && !match) {
+                val node = pending.removeFirst()
+                visited++
+                try {
+                    val viewId = safeString { node.viewIdResourceName.orEmpty() }
+                    val bounds = boundsOf(node)
+                    if (viewId in exactIds && safeBoolean { node.isVisibleToUser } && !bounds.isEmpty &&
+                        intersects(bounds, rowBounds) && intersects(bounds, listBounds)
+                    ) {
+                        match = true
+                    } else {
+                        val count = safeInt { node.childCount }
+                        for (index in 0 until count) {
+                            if (visited + pending.size >= maxNodesPerRow) break
+                            safeNode { node.getChild(index) }?.let(pending::addLast)
+                        }
+                    }
+                } finally {
+                    recycle(node)
+                }
             }
         } finally {
-            nodes.forEach(::recycle)
+            while (pending.isNotEmpty()) recycle(pending.removeFirst())
         }
+        return match
     }
 
     private fun isMomoMessageBodyView(viewId: String): Boolean =

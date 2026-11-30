@@ -10,6 +10,15 @@ import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
 import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnJournal
 import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnPhase
 import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRecord
+import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.domain.message.ChatMessage
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.features.aireply.domain.message.DirectionEvidence
+import com.freedom.features.aireply.domain.message.MessageContentQuality
+import com.freedom.features.aireply.domain.message.MessageReadStatus
+import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.ports.ReceivedGreetingsSendReturnRepository
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
@@ -40,6 +49,33 @@ class ReceivedGreetingsGoldenClosureTest {
         trace += "RETURN:${port.noSendReturns}"
         // A no-send visual visit returns without credit; scanning continues to the next row.
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
+
+        // A greeting can only enter the reply closure after a verified incoming message
+        // has become readable context. An unrecognized/empty batch cannot start a draft.
+        val unreadableGreeting = ChatMessageBatch(
+            status = MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED,
+            windowSessionKey = "greeting-chat",
+            messages = emptyList(), scannedRowCount = 1, candidateRowCount = 0,
+            truncated = false, capturedAtMillis = 1L
+        )
+        assertEquals(null, VisibleDraftContext.build(unreadableGreeting))
+        val greetingMessage = ChatMessage(
+            id = "greeting-message-1", direction = ChatMessageDirection.INCOMING,
+            type = ChatMessageType.TEXT, content = "你好",
+            bounds = ScreenRect(0, 0, 0, 0),
+            directionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+            contentQuality = MessageContentQuality.VERIFIED
+        )
+        val greetingBatch = ChatMessageBatch(
+            status = MessageReadStatus.SUCCESS,
+            windowSessionKey = "greeting-chat", messages = listOf(greetingMessage),
+            scannedRowCount = 1, candidateRowCount = 1, truncated = false,
+            capturedAtMillis = 2L
+        )
+        val greetingContext = requireNotNull(VisibleDraftContext.build(greetingBatch))
+        assertTrue(greetingContext.hasVerifiedIncoming)
+        assertEquals("你好", greetingContext.messages.single().content)
+        trace += "READ:VERIFIED_GREETING_CONTEXT"
 
         val savedRecords = mutableListOf<ReceivedGreetingsSendReturnRecord>()
         val journal = ReceivedGreetingsSendReturnJournal(object : ReceivedGreetingsSendReturnRepository {
@@ -76,6 +112,7 @@ class ReceivedGreetingsGoldenClosureTest {
         assertTrue(privateTask.claimOwnership("return to private"))
         trace += "HANDOFF:PRIVATE_RESUMED"
         assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1",
+            "READ:VERIFIED_GREETING_CONTEXT",
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
     }
 

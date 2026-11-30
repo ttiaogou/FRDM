@@ -2,6 +2,8 @@ package com.freedom.features.aireply
 
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 
 /** Read-only trigger: no visible real message is not the same as an unreadable message. */
@@ -20,7 +22,12 @@ internal object PrivateDetailMessageSearchPolicy {
             MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED ->
                 batch.scannedRowCount > 0 && batch.rowClassifications.size == batch.scannedRowCount &&
                     batch.rowClassifications.sortedBy { it.rowIndex }.withIndex().all { (index, row) ->
-                        row.rowIndex == index && row.isConfirmedNonMessage
+                        row.rowIndex == index && (row.isConfirmedNonMessage ||
+                            // An unresolved message-shaped row is not model input, but it also
+                            // must not block the one bounded older-message search. Fresh reads
+                            // after that search still decide whether OCR/message admission is safe.
+                            row.kind == ChatMessageRowKind.UNKNOWN &&
+                                row.reason == ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
                     }
             else -> false
         }
