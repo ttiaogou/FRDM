@@ -836,8 +836,8 @@ class ArchitectureBoundaryTest {
             .map { it.groupValues[1] }
             .toList()
         assertEquals(
-            "CI must keep architecture, tests, independent APK builds and CodeQL",
-            listOf("arch-guard", "test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"),
+            "CI must keep architecture, tests, parallel APK builds, CodeQL and final publication",
+            listOf("arch-guard", "test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql", "publish-apks"),
             jobIds
         )
 
