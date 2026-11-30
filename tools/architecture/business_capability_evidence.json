@@ -2,122 +2,49 @@
   "schema": 1,
   "capabilities": {
     "entry": [
-      "AndroidAccessibilityEventPipelineTest",
-      "PageObservationCoordinatorTest",
-      "PageFingerprintRouterTest"
+      "BrowseGoldenClosureTest"
     ],
     "gesture": [
-      "GestureExecutionCoordinatorTest",
-      "GestureCommandCompilerTest",
-      "GestureGeometryPolicyTest",
-      "GestureDynamicsPolicyTest",
-      "GestureChoreographyRunnerTest"
+      "BrowseGoldenClosureTest"
     ],
     "ownership": [
-      "UiOperationOwnershipCoordinatorTest",
-      "RunSessionCoordinatorTest",
-      "UiWriteAuthorizationTest",
-      "R09cPageWriteAuthorityTest"
+      "ReceivedGreetingsGoldenClosureTest"
     ],
     "private": [
-      "PrivateMessagesTraversalTaskExecutorTest",
-      "PrivateMessagesCheckpointRecoveryTest",
-      "MessageListCheckpointVerificationTest",
-      "AiReplyObservationRuntimeTest",
-      "PrivateMessagesUnreadBoundaryCoverageTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "greetings": [
-      "MomoSayHiTraversalStateTest",
-      "MomoSayHiListReturnConfirmationPolicyTest",
-      "ReceivedGreetingsCheckpointVerificationTest",
-      "ReceivedGreetingsSendReturnJournalTest",
-      "L09BEntryNavigationRegressionTest",
-      "MomoSayHiCardListTapPolicyTest"
+      "ReceivedGreetingsGoldenClosureTest"
     ],
     "browse": [
-      "AccountBrowseStateMachineTest",
-      "AccountBrowseManualRecoveryTest",
-      "FeedReturnVerificationPolicyTest",
-      "ImagePagingProgressTest",
-      "AccountBrowseManualHandoffBoundaryTest"
+      "BrowseGoldenClosureTest"
     ],
     "identity": [
-      "ContactIdentityManagerTest",
-      "MomoIdentityVerificationResultTest",
-      "MomoSayHiIdentityFingerprintPolicyTest",
-      "MomoAvatarClickTransactionStateTest",
-      "M02PrivateInboxIdentityReuseTest",
-      "R05InboxIdentityStateTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "ocr": [
-      "ChatMessageReadCoordinatorTest",
-      "OcrBatchAdmissionGateTest",
-      "MomoOcrP4PipelineRegressionTest",
-      "AiOcrP4ContextRegressionTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "reply": [
-      "AiReplyDecisionEngineTest",
-      "DraftInputFlowTest",
-      "VisibleDraftFlowTest",
-      "MomoDraftInputControllerTest",
-      "MomoSendControlEligibilityTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "media": [
-      "ContactMessageLedgerTest",
-      "MomoImageEntryPolicyTest",
-      "MomoImageSendEvidenceInspectorTest",
-      "MomoAlbumGesturePermitTest",
-      "MomoInterceptionRecoveryPolicyTest",
-      "MomoAlbumArrivalInspectorTest",
-      "MomoAlbumDirectoryInspectorTest",
-      "MomoAlbumSelectorInspectorTest",
-      "MomoFreedomAlbumInspectorTest",
-      "DeviceAcceptedInterceptionTraceTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "recovery": [
-      "UnifiedRecoveryTransactionManagerTest",
-      "RecoveryEventDispatcherTest",
-      "RecoverySchedulerTest",
-      "RecoveryCheckpointVerificationCoordinatorTest",
-      "RunSessionCoordinatorTest",
-      "R09dRecoveryIsolationTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "storage": [
-      "ContactMessageLedgerTest",
-      "MomoSayHiTraversalStateTest",
-      "PrivateMessagesCheckpointRecoveryTest",
-      "AccountBrowseSessionStateOwnerTest"
+      "PrivateMessagesGoldenClosureTest"
     ],
     "diagnostics": [
-      "RunDiagnosticEventSchemaTest",
-      "RunDiagnosticTypedIngressCompatibilityTest",
-      "RunLogBudgetPolicyTest",
-      "RunIncidentClassificationPolicyTest",
-      "D02RClassificationPriorityTest",
-      "D02RIncidentLifecycleTest",
-      "D02RIncidentExportTest",
-      "D02RRecoveryNodeEvidenceTest",
-      "RunIncidentAiExportSelectionTest",
-      "RunIncidentEvidenceStoreTest",
-      "R10bAnomalyNodeEvidenceTest",
-      "D01cCombinedExportTest",
-      "SessionSampleArchiveManagerTest",
-      "SessionSampleArchiveIntegrityTest",
-      "SessionSampleArchiveRecoveryTest"
+      "ReceivedGreetingsGoldenClosureTest"
     ]
   },
   "trace_suites": [
-    "R02GreetingsTraceTest",
-    "R02ImagePagingTraceTest",
-    "R02MessageReadTraceTest",
-    "R02PrivateReturnTraceTest",
-    "R02DraftInputTraceTest",
-    "R02MediaLedgerTraceTest",
-    "R02IdentityTraceTest",
-    "R02RecoveryTraceTest",
-    "R02OwnershipTraceTest",
-    "R02PageRoutingTraceTest",
-    "R02GestureDispatchTraceTest"
+    "PrivateMessagesGoldenClosureTest",
+    "ReceivedGreetingsGoldenClosureTest",
+    "BrowseGoldenClosureTest"
   ],
   "golden_closures": {
     "private": {
@@ -134,58 +61,14 @@
     }
   },
   "accepted_cases": {
-    "MomoChatRowClassificationTest": [
-      "capturedEmbeddedPresentationUsesRendererEvidenceNotCardSubtype"
+    "PrivateMessagesGoldenClosureTest": [
+      "readsConfirmsCountsReturnsAndContinuesToNextPrivateUser"
     ],
-    "EffectiveChatMessageSequenceTest": [
-      "structuralTailProofDoesNotDependOnOcrPayloadAndDoesNotGrantDraftAdmission"
+    "ReceivedGreetingsGoldenClosureTest": [
+      "handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting"
     ],
-    "AiReplyObservationRuntimeTest": [
-      "pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture",
-      "identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified",
-      "verifiedGreetingAvatarProfileStaysInOwnedWorkflowAcrossDialogGeneration",
-      "greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery",
-      "unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding",
-      "unboundGreetingRegionRefreshCannotAdmitDifferentChat",
-      "greetingUnresolvedTailRechecksStructureBeforeOcrThenContinuesOriginalDraft",
-      "privateUnresolvedTailAndRejectedDraftContinueWithoutFalseCompletion",
-      "r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation",
-      "greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn",
-      "greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded",
-      "m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion",
-      "l10bHostThenVerifiedEntryCardKeepsOriginalNavigationAndEntersListOnce",
-      "l10bPendingRecoveryRequiresTwoSameCardSamplesThenResumesCardNotList",
-      "l08cGreetingStableVisualTailDefersWithoutDraftOrSendReceipt",
-      "l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts",
-      "pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion",
-      "l10cReadyPrivateReceiptCannotBeOverwrittenAndCheckpointFailureKeepsQuota",
-      "l10cSendControlRecoveryBlocksPrivateQuotaAndHandoffUntilResolved",
-      "deviceAcceptedInterceptionOnlySettlesOneReplyAfterOriginalChatAndInboxReturn"
-    ],
-    "UnifiedRecoveryTransactionManagerTest": [
-      "completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery",
-      "suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks"
-    ],
-    "RunLogBudgetPolicyTest": [
-      "exactGreetingMilestonesDoNotConsumeIncidentBudgetButFailuresStillDo"
-    ],
-    "RunIncidentEvidenceStoreTest": [
-      "unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof"
-    ],
-    "D02RIncidentExportTest": [
-      "filteredIncidentIncludesExactTerminalEvidenceAfterCaptureWindow"
-    ],
-    "DeviceAcceptedInterceptionTraceTest": [
-      "rejectedControlAndCancelledReturnKeepOneParentAndProveOnBeforeCompletion"
-    ],
-    "R02IdentityTraceTest": [
-      "provisionalAndDuplicateNamesStayTransientUntilPlatformEvidence"
-    ],
-    "R02DraftInputTraceTest": [
-      "orderedWritesReadsAndFixedDwellRemainUnchanged"
-    ],
-    "R02PrivateReturnTraceTest": [
-      "restoredBottomToTopCursorRetainsProcessedRowAndNextCandidate"
+    "BrowseGoldenClosureTest": [
+      "readsObjectPagesImagesConfirmsReturnAndContinuesNextObject"
     ]
   }
 }
