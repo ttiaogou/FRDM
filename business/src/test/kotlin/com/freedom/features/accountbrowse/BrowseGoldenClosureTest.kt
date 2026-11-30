@@ -2,6 +2,7 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The single primary business entry for the browse/detail/return closure. */
