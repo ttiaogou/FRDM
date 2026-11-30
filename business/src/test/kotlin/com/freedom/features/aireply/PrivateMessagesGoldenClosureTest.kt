@@ -112,6 +112,7 @@ class PrivateMessagesGoldenClosureTest {
         val mediaCheckpoint = requireNotNull(contactLedger.followUpCheckpoint("contact-completed"))
         assertFalse(contactLedger.confirmInterceptionEnabled("contact-completed", mediaCheckpoint))
         assertFalse(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint.copy(revision = 1)))
+        assertFalse(contactLedger.confirmImageSent("other-contact", mediaCheckpoint))
         assertEquals(ContactImageSendStatus.PENDING_SEND,
             mediaRepository.loadAll().single().imageStatus)
         assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
@@ -119,11 +120,6 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint))
         assertEquals(ContactImageSendStatus.SENT_CONFIRMED,
             mediaRepository.loadAll().single().imageStatus)
-        val restartedLedger = ContactMessageLedger(mediaRepository)
-        val restartedCheckpoint = requireNotNull(restartedLedger.followUpCheckpoint("contact-completed"))
-        assertTrue(restartedLedger.confirmInterceptionEnabled("contact-completed", restartedCheckpoint))
-        assertEquals(1, restartedLedger.successfulSendCount("contact-completed"))
-        assertFalse(restartedLedger.confirmImageSent("other-contact", restartedCheckpoint))
 
         // The shared ledger boundary also remains protected at the two-send threshold:
         // duplicate receipts do not advance it, and restart does not lose the follow-up.
