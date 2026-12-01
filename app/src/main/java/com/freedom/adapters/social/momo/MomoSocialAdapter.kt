@@ -590,7 +590,7 @@ internal class MomoSocialAdapter(
                 missing("NODE_CAPTURE_CONTEXT_CHANGED")
                 return
             }
-            diagnostics.recordPageAnomaly(runId, taskId, runGeneration, reason, snapshot)
+            diagnostics.recordPageAnomaly(runId, taskId, runGeneration, reason, snapshot, triggerSequence)
         }.onFailure {
             if (attemptAdmitted || explicitReason != null) missing("NODE_CAPTURE_EXCEPTION")
         }
@@ -2912,53 +2912,35 @@ internal class MomoSocialAdapter(
             executionContext = executionContext
         )
         val callbackGeneration = sayHiRunGenerationGuard.capture()
-        val submission = runCatching {
-            gesturePolicy.execute(request, GestureExecutionListener { result ->
-                if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
-                sayHiNonSearchGestureInFlight = false
-                if (result.status == GestureExecutionStatus.COMPLETED) {
+        executeIdentityGesture(request, isCurrent = {
+            sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
+                sayHiSelectedGreeting === selected &&
+                sayHiReadOnlyStage == SayHiReadOnlyStage.AVATAR_TAP_PENDING
+        }) { outcome, reason, dispatched, deferred ->
+            recordIdentityAvatarResult("AI_REPLY_RECEIVED_GREETINGS", request, outcome, reason, dispatched)
+            sayHiNonSearchGestureInFlight = false
+            when (outcome) {
+                ProfileScrollOutcome.COMPLETED, ProfileScrollOutcome.UNKNOWN -> {
                     sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
                     sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-                    onLog("收到招呼头像导航：精确头像手势完成；等待用户资料页与明确身份字段，不点击消息行")
-                } else if (result.status == GestureExecutionStatus.DEFERRED) {
-                    clearSayHiSelectedGreeting()
-                    sayHiStableCandidateKey = selected.rowKey
-                    onLog("收到招呼头像导航[DEFERRED]：平台未派发头像点击；不标记跳过，等待新列表快照重新识别")
-                    scheduleSayHiListSnapshotInspection(
-                        delayMs = 500L,
-                        reason = "AVATAR_TAP_CALLBACK_DEFERRED",
-                        retry = false
-                    )
-                } else {
-                    deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
-                    clearSayHiSelectedGreeting()
-                    onLog("收到招呼头像导航未完成：status=${result.status}；reason=${result.reason}；不改用整行点击")
+                    onLog("收到招呼头像导航：手势结果=${outcome.name}；保留原行，等待独立页面证明，不点击消息行")
                 }
-            })
-        }.getOrElse {
-            sayHiNonSearchGestureInFlight = false
-            deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
-            clearSayHiSelectedGreeting()
-            onLog("收到招呼头像导航失败：手势执行器异常；不执行坐标兜底")
-            return true
-        }
-        if (submission == GestureSubmission.DEFERRED_NOT_READY) {
-            sayHiNonSearchGestureInFlight = false
-            clearSayHiSelectedGreeting()
-            sayHiStableCandidateKey = selected.rowKey
-            onLog("收到招呼头像导航[DEFERRED_NOT_READY]：弹窗/页面准入暂未放行；未点击、未标记跳过；下一轮使用新列表快照重新识别原用户行")
-            scheduleSayHiListSnapshotInspection(
-                delayMs = 500L,
-                reason = "AVATAR_TAP_SUBMISSION_DEFERRED",
-                retry = false
-            )
-        } else if (submission != GestureSubmission.ACCEPTED) {
-            sayHiNonSearchGestureInFlight = false
-            deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
-            clearSayHiSelectedGreeting()
-            onLog("收到招呼头像导航未提交：统一手势协调器拒绝；submission=$submission")
-        } else {
-            onLog("收到招呼身份采集：已提交 userlist_item_iv_face 独立头像点击；后续进入已验证聊天事务")
+                ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED -> {
+                    if (deferred) {
+                        clearSayHiSelectedGreeting()
+                        sayHiStableCandidateKey = selected.rowKey
+                        scheduleSayHiListSnapshotInspection(
+                            delayMs = 500L,
+                            reason = "AVATAR_TAP_CALLBACK_DEFERRED",
+                            retry = false
+                        )
+                    } else {
+                        deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
+                        clearSayHiSelectedGreeting()
+                    }
+                    onLog("收到招呼头像导航未执行：reason=$reason；重新定位，不改用整行点击")
+                }
+            }
         }
         return true
     }
@@ -6682,39 +6664,21 @@ internal class MomoSocialAdapter(
             description = "陌陌聊天详情：点击对方消息左侧头像采集平台身份（只读）",
             executionContext = executionContext
         )
-        val submission = runCatching {
-            gesturePolicy.execute(request, GestureExecutionListener { result ->
-                sessionComponents.inboxIdentity.applyAvatarGestureResult(pending, result.status, onLog)
-                if (result.status == GestureExecutionStatus.COMPLETED) {
-                    onLog("AI 联系人身份采集：头像手势回调完成；仅进入资料页复核状态，尚未确认资料页，不读取 ID、不点击整行")
-                } else {
-                    onLog("AI 联系人身份采集：头像手势未完成，状态=${result.status}；本轮不改点消息行或使用坐标兜底")
-                }
-            })
-        }.getOrElse {
-            sessionComponents.inboxIdentity.releaseIfCurrent(pending)
-            onLog("AI 联系人身份采集：头像手势执行器异常；" +
-                "reason=${MomoAvatarClickFailureReason.AVATAR_GESTURE_REJECTED.name}；重新定位，不执行坐标或整行兜底")
-            return ContactIdentityCaptureRequestResult.RETRY_LATER
-        }
-
-        if (submission != GestureSubmission.ACCEPTED) {
-            sessionComponents.inboxIdentity.transitionAvatarClickState(
-                pending,
-                MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING,
-                "头像手势未被接受；等待下一次当前页面重新定位",
-                onLog
-            )
-            sessionComponents.inboxIdentity.releaseIfCurrent(pending)
-            val reason = if (submission == GestureSubmission.DEFERRED_NOT_READY) {
-                MomoAvatarClickFailureReason.AVATAR_GESTURE_DEFERRED
-            } else {
-                MomoAvatarClickFailureReason.AVATAR_GESTURE_REJECTED
+        executeIdentityGesture(request, isCurrent = {
+            sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
+                pending.stage == InboxIdentityCaptureStage.AVATAR_TAP_PENDING
+        }) { outcome, reason, dispatched, deferred ->
+            recordIdentityAvatarResult("AI_REPLY_PRIVATE_MESSAGES", request, outcome, reason, dispatched)
+            val status = when (outcome) {
+                ProfileScrollOutcome.COMPLETED -> GestureExecutionStatus.COMPLETED
+                ProfileScrollOutcome.UNKNOWN -> GestureExecutionStatus.FAILED
+                ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED ->
+                    if (deferred) GestureExecutionStatus.DEFERRED else GestureExecutionStatus.REJECTED
             }
-            onLog("AI 联系人身份采集失败：${reason.name}；submission=$submission；下一次观察重新定位头像")
-            return ContactIdentityCaptureRequestResult.RETRY_LATER
+            sessionComponents.inboxIdentity.applyAvatarGestureResult(pending, status, onLog)
         }
-        return ContactIdentityCaptureRequestResult.STARTED
+        return if (sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending)
+            ContactIdentityCaptureRequestResult.STARTED else ContactIdentityCaptureRequestResult.RETRY_LATER
     }
 
     override fun observeContactIdentityCapture(
@@ -7159,16 +7123,29 @@ internal class MomoSocialAdapter(
         isCurrent: () -> Boolean,
         onOutcome: (ProfileScrollOutcome) -> Unit
     ) {
+        executeIdentityGesture(request, isCurrent) { outcome, reason, dispatched, _ ->
+            val context = request.executionContext
+            val window = context.targetWindow
+            val settled = gate.settle(outcome, request.id, window, SystemClock.uptimeMillis())
+            onOutcome(settled)
+            recordIdentityProfileScrollResult(taskId, request.id, settled, reason,
+                context.runGeneration, window.windowId, window, dispatched)
+        }
+    }
+
+    /** One terminal settlement for identity navigation; unknown execution is never replay permission. */
+    private fun executeIdentityGesture(
+        request: GestureIntentRequest,
+        isCurrent: () -> Boolean,
+        onOutcome: (ProfileScrollOutcome, String, Boolean, Boolean) -> Unit
+    ) {
         val terminal = java.util.concurrent.atomic.AtomicBoolean(false)
         val dispatchObserved = java.util.concurrent.atomic.AtomicBoolean(false)
         val context = request.executionContext
         val window = context.targetWindow
-        fun finish(outcome: ProfileScrollOutcome, reason: String) {
+        fun finish(outcome: ProfileScrollOutcome, reason: String, deferred: Boolean = false) {
             if (!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()) return
-            val settled = gate.settle(outcome, request.id, window, SystemClock.uptimeMillis())
-            onOutcome(settled)
-            recordIdentityProfileScrollResult(taskId, request.id, settled, reason,
-                context.runGeneration, window.windowId, window, dispatchObserved.get())
+            onOutcome(outcome, reason, dispatchObserved.get(), deferred)
         }
         val submission = runCatching {
             gesturePolicy.execute(request, object : GestureExecutionListener {
@@ -7184,7 +7161,7 @@ internal class MomoSocialAdapter(
                 override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
                     if (result.commandId != request.id) return
                     finish(MomoSayHiProfileDeferredRetryGate.classifyResult(result.status),
-                        result.reason.ifBlank { result.status.name })
+                        result.reason.ifBlank { result.status.name }, result.status == GestureExecutionStatus.DEFERRED)
                 }
             })
         }.getOrElse {
@@ -7192,7 +7169,34 @@ internal class MomoSocialAdapter(
             return
         }
         MomoSayHiProfileDeferredRetryGate.classifySubmission(submission, dispatchObserved.get())?.let {
-            finish(it, "SUBMISSION_${submission.name}")
+            finish(it, "SUBMISSION_${submission.name}", submission == GestureSubmission.DEFERRED_NOT_READY)
+        }
+    }
+
+    private fun recordIdentityAvatarResult(
+        taskId: String,
+        request: GestureIntentRequest,
+        outcome: ProfileScrollOutcome,
+        reason: String,
+        dispatched: Boolean
+    ) {
+        val context = request.executionContext
+        val window = context.targetWindow
+        runCatching {
+            diagnostics.recordInput(RunDiagnosticInput(
+                eventType = "IDENTITY_AVATAR_RESULT",
+                category = RunLogCategory.TASK,
+                level = if (outcome == ProfileScrollOutcome.COMPLETED) RunLogLevel.INFO else RunLogLevel.WARN,
+                component = "MomoSocialAdapter",
+                taskId = taskId, actionId = request.id,
+                requestGeneration = context.runGeneration, windowId = window.windowId,
+                pageGeneration = window.generation, packageName = window.packageName,
+                activityClass = window.activityClass, previousState = "AVATAR_TAP_PENDING",
+                currentState = if (outcome == ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED)
+                    "AVATAR_RETRY_WAITING" else "WAITING_PROFILE",
+                reason = reason.take(160), result = outcome.name,
+                message = "reacquire=true;dispatchObserved=$dispatched"
+            ))
         }
     }
 

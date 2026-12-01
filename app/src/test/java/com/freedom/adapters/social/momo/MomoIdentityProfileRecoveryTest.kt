@@ -146,6 +146,60 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun rejectedAvatarThenUncertainAvatarAndRejectedProfileSwipeRetainOriginalIdentity() {
+        val repository = object : ConversationRepository {
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> = emptyList()
+            override fun upsertContact(profile: ContactProfile) = Unit
+            override fun persistMessages(contactId: String, conversationId: String, identityConfidence: String,
+                capturedAtMillis: Long, messages: List<ConversationMessageInput>): MessageStoreResult =
+                error("identity test must not persist messages")
+        }
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "test-contact" })
+        val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
+        val key = anchor.opaqueKey()
+        fun begin() = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 0L, 5000L).apply {
+            assertNull(state.registerCapture(key, this) {})
+            listOf(MomoAvatarClickTransactionState.AVATAR_PAGE_READING,
+                MomoAvatarClickTransactionState.AVATAR_LOCATING,
+                MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
+                MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
+                state.transitionAvatarClickState(this, it, "fixture", {})
+            }
+        }
+        val rejected = begin()
+        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.REJECTED, {})
+        assertNull(state.pendingInboxIdentityCapture)
+        assertFalse(state.hasIdentityConflict(key))
+        assertFalse(state.hasReturnReinspection(key))
+        val retry = begin()
+        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.COMPLETED, {})
+        assertEquals(InboxIdentityCaptureStage.AVATAR_TAP_PENDING, retry.stage)
+        state.applyAvatarGestureResult(retry, GestureExecutionStatus.FAILED, {})
+        assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, retry.stage)
+        state.applyAvatarGestureResult(retry, GestureExecutionStatus.REJECTED, {})
+        assertTrue(state.pendingInboxIdentityCapture === retry)
+        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
+            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.REJECTED), "first", window, 1000L))
+        assertFalse(gate.mayAttempt(window, 1499L))
+        assertTrue(gate.mayAttempt(window, 1500L))
+        assertEquals(ProfileScrollOutcome.COMPLETED,
+            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.COMPLETED), "second", window, 1500L))
+        assertNull(state.cachedPlatformId(key))
+        assertFalse(state.hasReturnReinspection(key))
+        // Independent source verification and ID read are supplied by the fixture.
+        retry.stage = InboxIdentityCaptureStage.WAITING_LIST_RETURN
+        retry.platformUserId = "sample-id"
+        retry.profileEntryVerified = true
+        retry.profileReadCompleted = true
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_VERIFIED,
+            state.completePendingInboxIdentityBinding(retry, true, {}, returnedToOriginalChat = true))
+        assertEquals("sample-id", state.cachedPlatformId(key))
+        assertTrue(state.consumeIdentityReturnReinspectionRequest(key))
+        assertFalse(state.consumeIdentityReturnReinspectionRequest(key))
+    }
+
+    @Test
     fun exhaustedProfileRoundRearmsOnlyWithOriginalFreshSource() {
         val gate = MomoCompletionBackRetryGate(5000L)
         fun admit(key: String?, time: Long, attempts: Int, same: Boolean, forward: Boolean = false) =

@@ -537,14 +537,14 @@ internal class MomoInboxIdentityCaptureState(
 
     fun applyAvatarGestureResult(pending: PendingInboxIdentityCapture, status: GestureExecutionStatus, onLog: (String) -> Unit) {
         synchronized(inboxIdentityCaptureLock) {
-            if (pendingInboxIdentityCapture !== pending) return@synchronized
-            if (status == GestureExecutionStatus.COMPLETED) {
+            if (pendingInboxIdentityCapture !== pending || pending.stage != InboxIdentityCaptureStage.AVATAR_TAP_PENDING) return@synchronized
+            if (MomoSayHiProfileDeferredRetryGate.classifyResult(status) != ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED) {
                 pending.stage = InboxIdentityCaptureStage.WAITING_PROFILE
                 pending.lastTransitionAtMs = System.currentTimeMillis()
                 transitionAvatarClickState(
                     pending,
                     MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING,
-                    "头像手势完成，等待资料页页面确认",
+                    "头像手势已完成或结果未知，等待独立资料页页面确认",
                     onLog
                 )
             } else {

@@ -1184,6 +1184,14 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, port.greetingSendJournalWrites)
             assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
 
+            // A returned list without independently verified original detail is not send permission.
+            port.receivedGreetingsIdentityProfileProof = false
+            port.page = profile.copy(activityClass = "NewSayHiSessionListActivity", windowGeneration = 7L)
+            observeRecovery(runtime)
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.greetingSendJournalWrites)
+
             port.greetingIdentityNavigationPending = false
             port.receivedGreetingsNavigationEvidencePending = false
             port.receivedGreetingsIdentityProfileProof = false

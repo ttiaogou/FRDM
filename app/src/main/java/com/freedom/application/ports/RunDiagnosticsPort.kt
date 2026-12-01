@@ -26,7 +26,7 @@ interface RunDiagnosticsPort {
     fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                      triggerSequence: Long?, reason: String) {}
     fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,
-                          snapshot: AccessibilityTreeSnapshot) {}
+                          snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null) {}
 
     /** Run-scoped, pre-sanitized wire evidence. Never routed through ordinary runtime logs. */
     fun recordAiContextDiagnostic(runId: String, jsonLine: String) {}

@@ -130,7 +130,7 @@ internal class RunIncidentEvidenceStore(
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
      * A partial bounded snapshot is useful evidence but never a business-success proof. */
     fun recordPageEvidence(taskId: String, runGeneration: Long, reason: String,
-                           snapshot: AccessibilityTreeSnapshot): Boolean {
+                           snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null): Boolean {
         drainScreenshot()
         if (!hasPageEvidenceCapacity || snapshot.textCapture != NodeTextCapture.NONE ||
             snapshot.nodes.isEmpty() || snapshot.windowId < 0 || snapshot.window.windowId != snapshot.windowId ||
@@ -145,7 +145,8 @@ internal class RunIncidentEvidenceStore(
             val structure = full.content.replaceFirst(
                 "\"capturedAtEpochMs\": ${snapshot.capturedAtEpochMs}", "\"capturedAtEpochMs\": 0")
             val matched = transactions.asReversed().firstOrNull { previous ->
-                previous.trigger.taskId == taskId &&
+                triggerSequence != null && previous.trigger.sequence == triggerSequence &&
+                    previous.trigger.taskId == taskId &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     !previous.trigger.activityClass.isNullOrBlank() &&
                     previous.trigger.activityClass == snapshot.window.activityClass &&
@@ -157,7 +158,8 @@ internal class RunIncidentEvidenceStore(
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
                 stopReason, snapshot.truncated.toString(), structure).joinToString("|") +
-                if (recoveryConfirmedAt != null) "|POST_RECOVERY|${matched?.trigger?.sequence}" else ""
+                (matched?.let { "|TRIGGER|${it.trigger.sequence}" } ?: "") +
+                (if (recoveryConfirmedAt != null) "|POST_RECOVERY|${matched?.trigger?.sequence}" else "")
             val signature = MessageDigest.getInstance("SHA-256")
                 .digest(signatureMaterial.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
@@ -204,6 +206,7 @@ internal class RunIncidentEvidenceStore(
                 val observationId = matched?.trigger?.observationId
                 val captureId = matched?.trigger?.captureId
                 val missingReason = when {
+                    matched == null && triggerSequence != null -> "TRIGGER_SEQUENCE_NOT_RETAINED_OR_CONTEXT_MISMATCH"
                     matched == null -> "NO_MATCHING_TRIGGER"
                     observationId.isNullOrBlank() -> "TRIGGER_OBSERVATION_ID_MISSING"
                     else -> null
@@ -220,6 +223,8 @@ internal class RunIncidentEvidenceStore(
                     .append(if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
                     .append("\"")
                     .append(",\"incidentId\":").append(incidentJson)
+                    .append(",\"requestedTriggerSequence\":").append(triggerSequence?.toString() ?: "null")
+                    .append(",\"triggerSequence\":").append(matched?.trigger?.sequence?.toString() ?: "null")
                     .append(",\"incidentLinkStatus\":\"")
                     .append(if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")

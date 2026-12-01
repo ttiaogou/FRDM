@@ -420,10 +420,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     /** FIFO writer, same run seal barrier and incident retention as other anomaly evidence. */
     @Synchronized
     override fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,
-                                   snapshot: AccessibilityTreeSnapshot) {
+                                   snapshot: AccessibilityTreeSnapshot, triggerSequence: Long?) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
-        val triggerSequence = matchingPageTrigger(state, taskId, snapshot.window)
-            ?.takeIf { snapshot.capturedAtEpochMs >= it.timestampEpochMs }?.sequence
+        // Preserve the trigger selected before the tree read; never relink to a newer warning.
         if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.isEmpty() ||
             snapshot.nodes.size > 480 || snapshot.windowId < 0 ||
             snapshot.windowId != snapshot.window.windowId || state.pageAnomalyWritePending ||
@@ -438,7 +437,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             state.pageAnomalyWritePending = true
             writer.execute {
                 try {
-                    if (!state.incidentStore.recordPageEvidence(taskId, runGeneration, reason, snapshot)) {
+                    if (!state.incidentStore.recordPageEvidence(taskId, runGeneration, reason, snapshot, triggerSequence)) {
                         synchronized(this) {
                             triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITE_REJECTED_OR_DUPLICATE") }
                         }

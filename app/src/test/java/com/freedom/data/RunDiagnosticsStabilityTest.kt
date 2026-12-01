@@ -127,6 +127,44 @@ class RunDiagnosticsStabilityTest {
         store.finish()
     }
 
+    @Test fun sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot() {
+        val directory = temporary.newFolder("correlation")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        store.observe(fault(1L), emptyList())
+        tasks.single().run()
+        store.drainScreenshot()
+        store.observe(fault(2L), emptyList())
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 103L)
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot, 1L))
+        val first = JSONObject(RunIncidentEvidenceStore.pageEvidenceFiles(directory).single().readText()).getJSONObject("evidence")
+        assertEquals("incident-1", first.getString("incidentId"))
+        assertEquals(1L, first.getLong("triggerSequence"))
+        assertEquals("INCIDENT_TRIGGER_CAPTURED", first.getString("screenshotStatus"))
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot, 2L))
+        assertTrue(store.recordPageEvidence("task", 1L, "UNMATCHED", snapshot, 99L))
+        val evidence = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map {
+            JSONObject(it.readText()).getJSONObject("evidence")
+        }
+        assertTrue(evidence.any { it.optString("incidentId") == "incident-2" && it.getLong("triggerSequence") == 2L })
+        val missing = evidence.single { it.getLong("requestedTriggerSequence") == 99L }
+        assertTrue(missing.isNull("incidentId"))
+        assertEquals("LAST_KNOWN", missing.getString("phase"))
+        assertEquals("TRIGGER_SEQUENCE_NOT_RETAINED_OR_CONTEXT_MISMATCH", missing.getString("missingReason"))
+        store.finish()
+    }
+
     @Test fun screenshotWorkerRejectsQueueingBehindAStalledCapture() {
         val worker = createIncidentScreenshotWorker()
         val entered = CountDownLatch(1)
