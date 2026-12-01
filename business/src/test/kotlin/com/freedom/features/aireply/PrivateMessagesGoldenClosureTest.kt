@@ -243,6 +243,7 @@ class PrivateMessagesGoldenClosureTest {
             closure
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+        GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
@@ -502,6 +503,44 @@ internal object GoldenRuntimeFailureInjections {
             AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
             ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        /** Shared observation boundary: an obscured detail is never a verified departure or a write permit. */
+        fun verifySameWindowPartialDetailIsNotConfirmed() {
+            val semantics = AiReplyPageObservationSemantics()
+            val confirmed = chatDetailSnapshot(windowGeneration = 6L).copy(
+                windowGeneration = 6L,
+                chatHeaderDiagnostic = ChatHeaderNodeDiagnostic(found = true, isVisibleToUser = true, boundsValid = true)
+            )
+            val obscured = confirmed.copy(
+                pageKind = ChatPageKind.NON_CHAT,
+                chatHeaderDiagnostic = ChatHeaderNodeDiagnostic(found = true, isVisibleToUser = false, boundsValid = true)
+            )
+            fun observe(page: ChatPageSnapshot, previous: ChatPageSnapshot? = confirmed) =
+                semantics.classify(page, previous, confirmed.packageName)
+            val unavailable = observe(obscured)
+            assertEquals(ObservationStatus.TEMPORARILY_UNAVAILABLE, unavailable.status)
+            assertEquals("SAME_WINDOW_CHAT_DETAIL_EVIDENCE_UNAVAILABLE", unavailable.reason)
+            assertEquals(ChatPageKind.NON_CHAT, unavailable.snapshot?.pageKind)
+            assertEquals(ObservationStatus.TEMPORARILY_UNAVAILABLE, observe(obscured.copy(chatTitleText = null)).status)
+            // A fresh verified detail, not the old snapshot, is needed to exit the hold.
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(confirmed.copy()).status)
+            // Preserve existing confirmed other-route behavior; don't manufacture continuity.
+            val otherWindow = WindowRef("com.immomo.momo", "ChatActivity", 6L, 2)
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(obscured.copy(
+                messageListTarget = NodeTarget(otherWindow, NodePath(listOf(1, 2))),
+                inputFieldTarget = NodeTarget(otherWindow, NodePath(listOf(1, 3)))
+            )).status)
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(obscured.copy(
+                chatTitleText = "与Different Contact对话"
+            )).status)
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(obscured.copy(
+                chatHeaderDiagnostic = null, messageListTarget = null, inputFieldTarget = null
+            )).status)
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(obscured.copy(
+                pageKind = ChatPageKind.CHAT_LIST
+            )).status)
+            assertEquals(ObservationStatus.CONFIRMED_PAGE, observe(obscured, null).status)
         }
 
         /** G-PRIVATE: reproduce the manual detail admission boundary without raw device data. */

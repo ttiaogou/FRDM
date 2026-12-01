@@ -36,6 +36,17 @@ internal class AiReplyPageObservationSemantics {
         if (snapshot == null) {
             return decision(ObservationStatus.TEMPORARILY_UNAVAILABLE, "NO_FRESH_SNAPSHOT", snapshot)
         }
+        // NON_CHAT is the adapter's negative chat-fingerprint result, not proof
+        // that an already observed chat was left. Retain uncertainty only when
+        // fresh, window-local evidence still connects it to that chat surface.
+        // This never upgrades an incomplete fingerprint into a confirmed page.
+        if (isSameWindowPartialChatDetail(snapshot, previous, targetPackage)) {
+            return decision(
+                ObservationStatus.TEMPORARILY_UNAVAILABLE,
+                "SAME_WINDOW_CHAT_DETAIL_EVIDENCE_UNAVAILABLE",
+                snapshot
+            )
+        }
         if (snapshot.pageKind != ChatPageKind.UNKNOWN) {
             return decision(
                 ObservationStatus.CONFIRMED_PAGE,
@@ -61,6 +72,32 @@ internal class AiReplyPageObservationSemantics {
             )
         }
         return decision(ObservationStatus.CONFIRMED_UNKNOWN, "UNKNOWN_PAGE_IDENTITY", snapshot)
+    }
+
+    private fun isSameWindowPartialChatDetail(
+        snapshot: ChatPageSnapshot,
+        previous: ChatPageSnapshot?,
+        targetPackage: String
+    ): Boolean {
+        if (snapshot.pageKind != ChatPageKind.NON_CHAT ||
+            previous?.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            targetPackage.isBlank() || previous.packageName != targetPackage ||
+            snapshot.packageName != targetPackage ||
+            previous.activityClass != snapshot.activityClass ||
+            previous.windowGeneration <= 0L ||
+            previous.windowGeneration != snapshot.windowGeneration ||
+            !previous.hasSameWindowIdentity(snapshot)
+        ) return false
+
+        // A real header node (including a temporarily invisible one) plus a
+        // current chat-region locator is evidence of an incomplete observation,
+        // not authorization to reuse the previous header or node paths.
+        if (snapshot.chatHeaderDiagnostic?.found != true ||
+            (snapshot.inputFieldTarget == null && snapshot.messageListTarget == null)
+        ) return false
+        val currentTitle = snapshot.chatTitleText?.trim()?.takeIf(String::isNotBlank)
+        val previousTitle = previous.chatTitleText?.trim()?.takeIf(String::isNotBlank)
+        return currentTitle == null || (previousTitle != null && currentTitle == previousTitle)
     }
 
     private fun isEmptyUnknown(snapshot: ChatPageSnapshot): Boolean =

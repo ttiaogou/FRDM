@@ -1240,6 +1240,12 @@ class AiReplyObservationRuntime(
         )
         diagnosePendingIdentityReturn(observationDecision, inspection)
         if (observationDecision.status == ObservationStatus.TEMPORARILY_UNAVAILABLE) {
+            if (observationDecision.reason == "SAME_WINDOW_CHAT_DETAIL_EVIDENCE_UNAVAILABLE") {
+                onLog("AI 页面观察[TRANSIENT_DETAIL_EVIDENCE]：reason=${observationDecision.reason}；" +
+                    "pageKind=${inspection?.pageKind}；windowGeneration=${inspection?.windowGeneration}；" +
+                    "headerVisible=${inspection?.chatHeaderDiagnostic?.isVisibleToUser}；" +
+                    "保留未确认语义，不以旧指纹授权操作")
+            }
             privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget?.let { target ->
                 if (sessionRunStarted && ownsTask(PRIVATE_MESSAGES_TASK_ID) && !recoveryContext.pending &&
                     chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target)

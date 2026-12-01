@@ -134,3 +134,11 @@
 - 修复：传递独立遍历/证据截断标志，保留旧合并字段供原消费者使用；实际遍历截断及仅有旧截断证据仍拒绝准入；双快照、窗口、租约、身份和发送门禁不变。
 - 回归映射：`PrivateMessagesGoldenClosureTest.readsConfirmsCountsReturnsAndContinuesToNextPrivateUser` 内的 `verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail` 经过生产准入、任务租约及身份来源校验，验证证据容量溢出可续接，真实遍历截断重置确认且不得读消息。
 - 自动化：PENDING（须以本次 CI 实际执行结果确认）；真机复核：NOT_RUN，不能据此晋级 DEVICE_ACCEPTED 或宣称完整设备闭环通过。
+
+## 10. 全局恢复专项第一阶段：G-PRIVATE-20261201-TRANSIENT-DETAIL
+
+- 审计/施工基线：`431af0c9341cca9ff87a09c6a558506099c82371`，基线 Freedom CI 46685720888 success。
+- 事故：系统充电完成通知遮挡聊天标题，诊断 page_004/page_005/page_006 显示同窗口、同代次、标题可见性暂态变化；OCR 回调被安全拒绝后误入列表恢复，人工返回后重新进入才成功。原始归档不入库，安装 APK SHA 未核验。
+- 本阶段仅修正共享 AI 观察语义：已确认详情后同窗口 NON_CHAT 且新鲜标题节点与聊天区域仍在、没有明确标题冲突时，输出 TEMPORARILY_UNAVAILABLE，不改变原 pageKind、页面指纹、租约及操作门禁。沿用原暂态只读恢复入口，日志明确记录观察原因。真实列表及没有连续性证据的 NON_CHAT 保留原路由语义。
+- 回归映射：`PrivateMessagesGoldenClosureTest.readsConfirmsCountsReturnsAndContinuesToNextPrivateUser` 内 `verifySameWindowPartialDetailIsNotConfirmed` 直接验证生产观察语义及其他窗口、其他标题、无锚点和列表反例；组件级证据，不冒充完整运行时恢复。
+- 后续第二阶段修复路由选择、招呼详情绑定和跨路由重新仲裁；消息列表/其他子页面遮挡需各自独立证据，不在本阶段凭同 Activity 推断。自动化 PENDING；设备 NOT_RUN。
