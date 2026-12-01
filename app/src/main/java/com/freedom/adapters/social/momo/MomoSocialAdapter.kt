@@ -448,26 +448,47 @@ internal class MomoSocialAdapter(
         } else null
     }
 
+    /** Ephemeral surface evidence only; no route, ownership or business state. */
+    private data class TopLevelSurfaceEvidence(
+        val greetings: Boolean,
+        val dynamicSignature: String?,
+        val chat: MomoChatPageInspection?
+    ) {
+        val privateList: Boolean get() = chat?.pageType == MomoChatPageType.CHAT_LIST
+        val matches: Int get() = listOf(greetings, dynamicSignature != null, privateList).count { it }
+    }
+
+    /** Shared read-only scan of one live window; never enters the global task router. */
+    private fun inspectTopLevelSurfaceEvidence(
+        root: AccessibilityNodeInfo,
+        window: WindowRef
+    ): TopLevelSurfaceEvidence? {
+        if (window.packageName != targetPackage || window.windowId < 0 ||
+            !accessibilityGateway.isWindowCurrent(window)
+        ) return null
+        val greetings = sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)
+        val dynamicSignature = browseComponents.pageInspector.inspectMomoFeedReadiness(root).fingerprint?.signature
+        // Preserve the dedicated greetings-list inspection boundary.
+        val chat = if (greetings) null else chatComponents.pageInspector.inspectRoot(
+            root = AccessibilityNodeInfo.obtain(root),
+            targetPackage = targetPackage,
+            activityClass = window.activityClass
+        )
+        if (!accessibilityGateway.isWindowCurrent(window)) return null
+        return TopLevelSurfaceEvidence(greetings, dynamicSignature, chat)
+    }
+
     /**
      * Entry observation reuses the existing inspectors on one live target root. No identity
      * transaction, navigation, business checkpoint, gesture or task lease is touched here.
      */
     internal fun inspectUnifiedEntryPage(currentTaskId: String?): Pair<PageFingerprint, Boolean>? =
         rootAccess.withActiveTargetRoot { root, window ->
-            if (window.packageName != targetPackage || window.windowId < 0 ||
-                !accessibilityGateway.isWindowCurrent(window)
-            ) return@withActiveTargetRoot null
-            val greetings = sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage)
-            val dynamic = browseComponents.pageInspector.inspectMomoFeedReadiness(root).fingerprint
-            // Preserve the dedicated greetings-list inspection boundary.
-            val chat = if (greetings) null else chatComponents.pageInspector.inspectRoot(
-                root = AccessibilityNodeInfo.obtain(root),
-                targetPackage = targetPackage,
-                activityClass = window.activityClass
-            )
-            if (!accessibilityGateway.isWindowCurrent(window)) return@withActiveTargetRoot null
-            val privateList = chat?.pageType == MomoChatPageType.CHAT_LIST
-            val matches = listOf(greetings, dynamic != null, privateList).count { it }
+            val evidence = inspectTopLevelSurfaceEvidence(root, window) ?: return@withActiveTargetRoot null
+            val greetings = evidence.greetings
+            val dynamic = evidence.dynamicSignature
+            val chat = evidence.chat
+            val matches = evidence.matches
             val fingerprint = when {
                 matches != 1 -> PageFingerprint(targetPackage, window.activityClass, "UNKNOWN", null)
                 greetings -> PageFingerprint(
@@ -476,7 +497,7 @@ internal class MomoSocialAdapter(
                 )
                 dynamic != null -> PageFingerprint(
                     targetPackage, window.activityClass, BrowsePageKind.DYNAMIC_FEED.name,
-                    MomoWindowPageFingerprint.create(window, targetPackage, BrowsePageKind.DYNAMIC_FEED.name, dynamic.signature)
+                    MomoWindowPageFingerprint.create(window, targetPackage, BrowsePageKind.DYNAMIC_FEED.name, dynamic)
                 )
                 else -> PageFingerprint(targetPackage, window.activityClass, ChatPageKind.CHAT_LIST.name, null)
             }
@@ -6818,8 +6839,12 @@ internal class MomoSocialAdapter(
                 // and decide whether the original task can resume.
                 val confirmedTopLevel = if (currentActivity == MomoAppDescriptor.MAIN_ACTIVITY_CLASS ||
                     ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS
-                ) inspectUnifiedEntryPage(null)?.first?.semanticPage else null
-                if (confirmedTopLevel == ChatPageKind.CHAT_LIST.name) {
+                ) rootAccess.withActiveTargetRoot { root, window ->
+                    // Local identity retirement consumes raw positive surface evidence,
+                    // never the global entry route or its nested-page ownership decision.
+                    inspectTopLevelSurfaceEvidence(root, window)?.takeIf { it.matches == 1 }
+                } else null
+                if (confirmedTopLevel?.privateList == true) {
                     sessionComponents.inboxIdentity.failPendingInboxIdentityCapture(
                         pending,
                         "MANUAL_RETURN_TO_MESSAGE_LIST",
@@ -6879,7 +6904,7 @@ internal class MomoSocialAdapter(
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
                     currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY &&
-                    confirmedTopLevel != BrowsePageKind.DYNAMIC_FEED.name &&
+                    confirmedTopLevel?.dynamicSignature == null &&
                     !isReceivedGreetingsListConfirmed() && restoredChat == null
                 ) {
                     // A submitted BACK is not proof of departure. Keep the original
@@ -6892,7 +6917,7 @@ internal class MomoSocialAdapter(
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
                     (restoredChat != null || isReceivedGreetingsListConfirmed() ||
-                        confirmedTopLevel == BrowsePageKind.DYNAMIC_FEED.name)
+                        confirmedTopLevel?.dynamicSignature != null)
                 ) {
                     sessionComponents.inboxIdentity.failPendingInboxIdentityCapture(
                         pending,
