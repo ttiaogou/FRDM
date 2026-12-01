@@ -243,6 +243,7 @@ class PrivateMessagesGoldenClosureTest {
             closure
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+        GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
@@ -501,6 +502,81 @@ internal object GoldenRuntimeFailureInjections {
             AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
             ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        /** G-PRIVATE: reproduce the manual detail admission boundary without raw device data. */
+        fun verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail() {
+            val scheduler = FakeScheduler()
+            val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val logs = ArrayList<String>()
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                verifiedMessageWorkAreaNavigationSupported = true
+                observedDetailIdentityEnabled = true
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler,
+                sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port,
+                chatMessagePort = port,
+                chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi,
+                taskCoordinator = coordinator,
+                targetPackage = { "com.immomo.momo" },
+                isAiReplyActive = { true },
+                onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness
+            )
+            assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            val gate = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "handlePrivateStartupDetailOwnership",
+                ObservationResult::class.java, ChatPageSnapshot::class.java, String::class.java
+            ).apply { isAccessible = true }
+            val route = ChatDetailRecoveryRouteAdapter {}.routeId
+            val semantics = AiReplyPageObservationSemantics()
+            val overflow = chatDetailSnapshot(windowGeneration = 4L).copy(
+                windowGeneration = 4L,
+                nodeTreeProbeVisitedNodeCount = 188,
+                nodeTreeProbeTruncated = true,
+                nodeTreeProbeWalkTruncated = false,
+                nodeTreeProbeEvidenceTruncated = true
+            )
+            val incomplete = overflow.copy(
+                nodeTreeProbeWalkTruncated = true, nodeTreeProbeWalkStopReason = "TIME_BUDGET"
+            )
+            val legacyIncomplete = overflow.copy(
+                nodeTreeProbeWalkTruncated = null, nodeTreeProbeEvidenceTruncated = null
+            )
+            fun observe(page: ChatPageSnapshot) {
+                port.page = page
+                val fresh = port.inspectChatPage()
+                assertTrue(gate.invoke(runtime, semantics.classify(fresh, null, fresh.packageName), fresh, route) as Boolean)
+            }
+            fun assertNotAdmitted() {
+                assertNull(coordinator.currentLease())
+                assertTrue(logs.none { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
+                assertEquals(0, port.messageReads)
+                assertEquals(0, port.navigateBackCalls)
+            }
+            assertNull(ObservedPrivateChatIdentityTarget(incomplete, 0L, "visit").sourceWindow())
+            assertNull(ObservedPrivateChatIdentityTarget(legacyIncomplete, 0L, "visit").sourceWindow())
+            observe(legacyIncomplete)
+            assertNotAdmitted()
+            observe(overflow)
+            assertNotAdmitted()
+            // A genuinely incomplete tree must reset the two-snapshot proof.
+            observe(incomplete)
+            assertNotAdmitted()
+            assertTrue(logs.any { it.contains("detailReason=NODE_TREE_TRUNCATED") && it.contains("walkStopReason=TIME_BUDGET") })
+            observe(overflow)
+            assertNotAdmitted()
+            observe(overflow)
+            assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
+            assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
+            assertTrue(ObservedPrivateChatIdentityTarget(overflow, 0L, "visit").sourceWindow() != null)
+            // Admission establishes only the observed target, not permission to reply or count.
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.navigateBackCalls)
         }
 
         fun verifyPrivateOcrFailureDoesNotReturnOrCount() {

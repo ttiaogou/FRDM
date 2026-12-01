@@ -3680,7 +3680,7 @@ class AiReplyObservationRuntime(
             snapshot.packageName == targetPackage() && snapshot.windowIdentityKey() != null &&
             windowKey != null && surfaceKey != null && snapshot.scannedNodeCount > 0 &&
             snapshot.messageListCount > 0 && snapshot.editableInputCount > 0 &&
-            !snapshot.nodeTreeProbeTruncated && !userInteractionActive
+            !snapshot.nodeTreeProbeWalkIncomplete && !userInteractionActive
         val readiness = if (verified) runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()
             else null
         val admission = AndroidRecoveryExecutionGate.assess(snapshot, targetPackage(), readiness)
@@ -3697,11 +3697,13 @@ class AiReplyObservationRuntime(
                 snapshot.scannedNodeCount <= 0 -> "NODE_SCAN_EMPTY"
                 snapshot.messageListCount <= 0 -> "MESSAGE_REGION_MISSING"
                 snapshot.editableInputCount <= 0 -> "EDITABLE_INPUT_MISSING"
-                snapshot.nodeTreeProbeTruncated -> "NODE_TREE_TRUNCATED"
+                snapshot.nodeTreeProbeWalkIncomplete -> "NODE_TREE_TRUNCATED"
                 userInteractionActive -> "USER_INTERACTION_ACTIVE"
                 else -> "ANDROID_READINESS_${admission.reasonCode}"
             }
-            onLog("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT reason=${if (!verified) "PAGE_EVIDENCE" else admission.reasonCode};detailReason=$detailReason")
+            onLog("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT reason=${if (!verified) "PAGE_EVIDENCE" else admission.reasonCode};detailReason=$detailReason;" +
+                "walkTruncated=${snapshot.nodeTreeProbeWalkTruncated};evidenceTruncated=${snapshot.nodeTreeProbeEvidenceTruncated};" +
+                "walkStopReason=${snapshot.nodeTreeProbeWalkStopReason};visitedNodeCount=${snapshot.nodeTreeProbeVisitedNodeCount}")
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
         }

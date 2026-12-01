@@ -52,6 +52,8 @@ private fun formatNodeTreeProbeSummary(snapshot: ChatPageSnapshot): String {
     return "；节点树探针=只读（不参与消息读取）" +
         "；节点树探针扫描=${snapshot.nodeTreeProbeVisitedNodeCount}" +
         "；节点树探针截断=${snapshot.nodeTreeProbeTruncated}" +
+        "；walkTruncated=${snapshot.nodeTreeProbeWalkTruncated};evidenceTruncated=${snapshot.nodeTreeProbeEvidenceTruncated}" +
+        "；walkStopReason=${snapshot.nodeTreeProbeWalkStopReason}" +
         "；替代列表探针=${snapshot.structureEvidence.count { it.isAlternateListProbe }}" +
         "；招呼消息行候选=${snapshot.structureEvidence.count { it.isMessageRowCandidate }}"
 }

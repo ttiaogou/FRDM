@@ -302,8 +302,17 @@ data class ChatPageSnapshot(
     val chatListCollectionRowCount: Int? = null,
     val chatListVisibleCollectionRows: List<Int> = emptyList(),
     val chatListCanScrollForward: Boolean? = null,
-    val chatListCanScrollBackward: Boolean? = null
+    val chatListCanScrollBackward: Boolean? = null,
+    /** Actual tree traversal completeness; null means the adapter only provided the legacy summary. */
+    val nodeTreeProbeWalkTruncated: Boolean? = null,
+    /** Auxiliary diagnostic evidence retention limit, not a traversal failure. */
+    val nodeTreeProbeEvidenceTruncated: Boolean? = null,
+    val nodeTreeProbeWalkStopReason: String? = null
 ) {
+    /** Older producers with only the combined flag remain conservatively gated. */
+    val nodeTreeProbeWalkIncomplete: Boolean
+        get() = nodeTreeProbeWalkTruncated ?: nodeTreeProbeTruncated
+
     /** Stable physical anchor for the bottom message tab, even while another main tab is active. */
     private fun identityWindowRef() = inputFieldTarget?.window
         ?: messageListTarget?.window

@@ -127,3 +127,10 @@
 
 本批只收敛交付顺序和结果门禁，不冻结测试文件、类名或生产实现；真机完整复跑仍需单独验收，不能由 CI 通过替代。
 
+## 9. G-PRIVATE 回归事故：2026-12-01 首次启动进入详情后无进展
+
+- 事故编号：G-PRIVATE-20261201-DETAIL-PROBE；证据：真机诊断包中的连续详情页节点树及反复 `PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT / NODE_TREE_TRUNCATED`，原始敏感归档不入库。
+- 根因：辅助诊断证据达到容量上限时，合并截断标志被启动详情归属及观察式身份目标误认为实际遍历不完整。
+- 修复：传递独立遍历/证据截断标志，保留旧合并字段供原消费者使用；实际遍历截断及仅有旧截断证据仍拒绝准入；双快照、窗口、租约、身份和发送门禁不变。
+- 回归映射：`PrivateMessagesGoldenClosureTest.readsConfirmsCountsReturnsAndContinuesToNextPrivateUser` 内的 `verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail` 经过生产准入、任务租约及身份来源校验，验证证据容量溢出可续接，真实遍历截断重置确认且不得读消息。
+- 自动化：PENDING（须以本次 CI 实际执行结果确认）；真机复核：NOT_RUN，不能据此晋级 DEVICE_ACCEPTED 或宣称完整设备闭环通过。

@@ -79,7 +79,7 @@ data class ObservedPrivateChatIdentityTarget(
                 snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
                 snapshot.packageName.isNotBlank() && snapshot.packageName == message.packageName &&
                 message == input && snapshot.windowIdentityKey() != null &&
-                snapshot.conversationIdentityKey() != null && !snapshot.nodeTreeProbeTruncated
+                snapshot.conversationIdentityKey() != null && !snapshot.nodeTreeProbeWalkIncomplete
         }
     }
 
