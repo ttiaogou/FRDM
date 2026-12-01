@@ -534,13 +534,19 @@ internal class AccessibilityServiceDependencies internal constructor(
         )
     }
 
-    init {
+    @Volatile private var incidentCaptureReleased = false
+    private val incidentScreenshotSubscription =
         RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture capture@{ event: RunDiagnosticEvent ->
             val diagnostics = RunDiagnosticsManager.get(root.appContext)
             fun unavailable(reason: String): Nothing =
                 throw com.freedom.data.RunIncidentEvidenceStore.ScreenshotUnavailable(reason)
 
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                unavailable("CAPTURE_ON_MAIN_THREAD")
+            if (incidentCaptureReleased) unavailable("SERVICE_CAPTURE_RELEASED")
             if (diagnostics.activeRunId() != event.runId) unavailable("RUN_NOT_CURRENT")
+            if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L)
+                unavailable("TRIGGER_CAPTURE_REQUEST_EXPIRED")
             val targetPackage = monitorRepository.targetPackage()
             val currentWindow = runCatching { accessibilityGateway.currentGestureWindow() }.getOrNull()
                 ?: unavailable("NO_ACTIVE_WINDOW")
@@ -558,38 +564,71 @@ internal class AccessibilityServiceDependencies internal constructor(
             ) unavailable("TRIGGER_WINDOW_CHANGED")
 
             val latch = CountDownLatch(1)
-            var png: ByteArray? = null
-            var failureReason: String? = null
-            accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) {
-                frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? ->
-                try {
-                    when {
-                        frame == null -> failureReason = "PLATFORM_CAPTURE_UNAVAILABLE"
-                        !frame.monitorOverlayHidden -> failureReason = "OVERLAY_NOT_HIDDEN"
-                        diagnostics.activeRunId() != event.runId ||
-                            root.runGenerationClock.current() != runGeneration ||
-                            accessibilityGateway.currentGestureWindow() != currentWindow ->
-                            failureReason = "CAPTURE_CONTEXT_CHANGED"
-                        else -> ByteArrayOutputStream().use { output ->
-                            if (frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)) {
-                                png = output.toByteArray()
-                            } else failureReason = "PNG_ENCODING_FAILED"
+            val frameLock = Any()
+            var acceptedFrame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? = null
+            var abandoned = false
+            var delivered = false
+            fun releaseFrame(frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame?) {
+                runCatching { frame?.bitmap?.recycle() }
+                runCatching { frame?.close() }
+            }
+            try {
+                accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) { frame ->
+                    val accepted = synchronized(frameLock) {
+                        if (abandoned || delivered) false else {
+                            delivered = true
+                            acceptedFrame = frame
+                            true
                         }
                     }
-                } catch (failure: Exception) {
-                    failureReason = "CAPTURE_CALLBACK_EXCEPTION"
-                } finally {
-                    runCatching { frame?.bitmap?.recycle() }
-                    runCatching { frame?.close() }
+                    if (!accepted) releaseFrame(frame)
                     latch.countDown()
                 }
+                // This bounded wait is on the dedicated screenshot worker, never
+                // the diagnostic writer or main thread. The callback transfers ownership.
+                if (!latch.await(25_000L, TimeUnit.MILLISECONDS)) unavailable("CAPTURE_TIMEOUT")
+                val frame = synchronized(frameLock) { acceptedFrame }
+                    ?: unavailable("PLATFORM_CAPTURE_UNAVAILABLE")
+                if (!frame.monitorOverlayHidden) unavailable("OVERLAY_NOT_HIDDEN")
+                fun contextStillCurrent(): Boolean =
+                    !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
+                        root.runGenerationClock.current() == runGeneration &&
+                        accessibilityGateway.currentGestureWindow() == currentWindow
+                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                if (frame.bitmap.allocationByteCount > 128 * 1024 * 1024)
+                    unavailable("SCREENSHOT_BITMAP_BUDGET")
+                val encoded = ByteArrayOutputStream()
+                val bounded = object : java.io.OutputStream() {
+                    override fun write(value: Int) {
+                        if (encoded.size() >= com.freedom.data.RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES)
+                            unavailable("SCREENSHOT_BYTE_BUDGET")
+                        encoded.write(value)
+                    }
+                    override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        if (length < 0 || length > com.freedom.data.RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES - encoded.size())
+                            unavailable("SCREENSHOT_BYTE_BUDGET")
+                        encoded.write(bytes, offset, length)
+                    }
+                }
+                if (!frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bounded))
+                    unavailable("PNG_ENCODING_FAILED")
+                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                encoded.toByteArray().takeIf { it.isNotEmpty() } ?: unavailable("CAPTURE_CALLBACK_EMPTY")
+            } catch (failure: InterruptedException) {
+                Thread.currentThread().interrupt()
+                unavailable("CAPTURE_INTERRUPTED")
+            } finally {
+                val frame = synchronized(frameLock) {
+                    abandoned = true
+                    acceptedFrame.also { acceptedFrame = null }
+                }
+                releaseFrame(frame)
             }
-            // Preserve the existing bounded writer wait; the next step must remove
-            // this wait without changing the single incident owner or seal ordering.
-            if (!latch.await(25_000L, TimeUnit.MILLISECONDS)) unavailable("CAPTURE_TIMEOUT")
-            failureReason?.let { unavailable(it) }
-            png ?: unavailable("CAPTURE_CALLBACK_EMPTY")
         }
+
+    fun releaseIncidentScreenshotCapture() {
+        incidentCaptureReleased = true
+        incidentScreenshotSubscription.close()
     }
     val gestureVisualizerDelegate = lazy(LazyThreadSafetyMode.NONE) { AndroidGestureVisualizer(service) }
     val gestureVisualizer by gestureVisualizerDelegate

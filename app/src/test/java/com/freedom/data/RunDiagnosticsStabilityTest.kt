@@ -5,6 +5,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
+import com.freedom.core.logging.RunDiagnosticEvent
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.RunLogSeveritySource
+import org.json.JSONObject
+import java.io.File
 
 /** Independent resource boundaries; this does not represent an Android ANR or heap measurement. */
 class RunDiagnosticsStabilityTest {
@@ -51,5 +59,93 @@ class RunDiagnosticsStabilityTest {
         assertFalse(lines.any { it.startsWith("3:") })
         assertEquals(lines.map { it.substringBefore(':').toLong() }.sorted(),
             lines.map { it.substringBefore(':').toLong() })
+    }
+
+    private fun fault(sequence: Long) = RunDiagnosticEvent(
+        sequence = sequence, eventId = "event-$sequence", runId = "run", taskId = "task",
+        traceId = "trace-$sequence", timestampEpochMs = 100L + sequence, elapsedRealtimeMs = sequence,
+        level = RunLogLevel.FATAL, category = RunLogCategory.TASK,
+        component = "Test", eventType = "FAULT", message = "synthetic failure",
+        windowId = 1, packageName = "example", activityClass = "ExampleActivity", pageGeneration = 2L,
+        severitySource = RunLogSeveritySource.PRODUCER_DECLARED
+    )
+
+    private fun captureStatus(directory: File, sequence: Long): JSONObject =
+        JSONObject(File(directory, "incidents/incident-$sequence/screenshot_status.json").readText())
+
+    @Test fun pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal() {
+        val directory = temporary.newFolder("pending")
+        val tasks = mutableListOf<Runnable>()
+        var callbacks = 0
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true },
+            onScreenshotReady = { callbacks++ })
+        store.observe(fault(1L), emptyList())
+        assertEquals("CAPTURE_PENDING", captureStatus(directory, 1L).getString("status"))
+        store.observe(fault(2L), emptyList())
+        assertEquals(2L, store.stats.captured)
+        assertEquals(1, tasks.size)
+        assertEquals("CAPTURE_WORKER_BUSY", captureStatus(directory, 2L).getString("reason"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(mapOf(1L to "NODE_SNAPSHOT_UNAVAILABLE"))
+        val statusFile = File(directory, "incidents/incident-1/screenshot_status.json")
+        val sealedStatus = statusFile.readBytes()
+        assertEquals("CAPTURE_PENDING_AT_SEAL", captureStatus(directory, 1L).getString("reason"))
+        tasks.single().run()
+        store.drainScreenshot()
+        assertEquals(0, callbacks)
+        assertFalse(File(directory, "incidents/incident-1/screenshot.png").exists())
+        assertArrayEquals(sealedStatus, statusFile.readBytes())
+        val node = JSONObject(File(directory, "incidents/incident-1/node_tree_status.json").readText())
+        assertEquals("MISSING", node.getString("status"))
+        assertEquals("NODE_SNAPSHOT_UNAVAILABLE", node.getString("reason"))
+    }
+
+    @Test fun successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit() {
+        val directory = temporary.newFolder("completed")
+        val tasks = mutableListOf<Runnable>()
+        var accept = true
+        val png = byteArrayOf(1, 2, 3)
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { png }, submitScreenshot = { task ->
+                if (accept) tasks.add(task) else false
+            })
+        store.observe(fault(1L), emptyList())
+        tasks.single().run()
+        val screenshot = File(directory, "incidents/incident-1/screenshot.png")
+        assertFalse(screenshot.exists())
+        assertEquals("CAPTURE_PENDING", captureStatus(directory, 1L).getString("status"))
+        store.drainScreenshot()
+        assertArrayEquals(png, screenshot.readBytes())
+        val status = captureStatus(directory, 1L)
+        assertEquals("CAPTURED", status.getString("status"))
+        assertEquals("POST_TRIGGER", status.getString("phase"))
+        accept = false
+        store.observe(fault(2L), emptyList())
+        assertEquals("CAPTURE_WORKER_REJECTED", captureStatus(directory, 2L).getString("reason"))
+        store.finish()
+    }
+
+    @Test fun screenshotWorkerRejectsQueueingBehindAStalledCapture() {
+        val worker = createIncidentScreenshotWorker()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            worker.execute {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            try {
+                worker.execute { error("must not queue another capture") }
+                fail("stalled screenshot must reject new admission")
+            } catch (_: RejectedExecutionException) {
+                assertEquals(0, worker.queue.size)
+            }
+        } finally {
+            release.countDown()
+            worker.shutdownNow()
+        }
     }
 }

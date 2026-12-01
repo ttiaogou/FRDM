@@ -125,7 +125,11 @@ internal object RunIncidentAiExport {
             val ocrRefs = multimodal.second
             val incidentScreenshot = File(incident, "screenshot.png")
             val incidentScreenshotStatus = jsonFile(File(incident, "screenshot_status.json"))
-            if (incidentScreenshot.isFile && incidentScreenshot.length() > 0L) {
+            val screenshotFilePresent = incidentScreenshot.isFile && incidentScreenshot.length() > 0L
+            val screenshotVerified = screenshotFilePresent &&
+                incidentScreenshotStatus?.optString("status") == "CAPTURED" &&
+                incidentScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED"
+            if (screenshotFilePresent) {
                 screenshotRefs.put(JSONObject()
                     .put("kind", "INCIDENT_TRIGGER")
                     .put("phase", incidentScreenshotStatus?.optString("phase", "UNVERIFIED") ?: "UNVERIFIED")
@@ -133,32 +137,50 @@ internal object RunIncidentAiExport {
                     .put("recordedAtEpochMs", incidentScreenshotStatus?.optLong("recordedAtEpochMs", 0L)?.takeIf { it > 0L } ?: JSONObject.NULL)
                     .put("path", "screenshot.png")
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
-                    .put("attachmentStatus", "CAPTURED"))
+                    .put("attachmentStatus", if (screenshotVerified) "CAPTURED" else "CAPTURED_UNVERIFIED"))
             }
             val screenshotStatus = when {
-                incidentScreenshot.isFile && incidentScreenshot.length() > 0L -> "CAPTURED"
+                screenshotVerified -> "CAPTURED"
+                screenshotFilePresent -> "CAPTURED_UNVERIFIED"
+                incidentScreenshotStatus?.optString("status") == "CAPTURED" -> "MISSING"
                 incidentScreenshotStatus != null -> incidentScreenshotStatus.optString("status", "MISSING")
                 else -> "MISSING"
             }
             val firstNodeId = linkedPages.firstOrNull()?.optString("observationId")?.takeIf { it.isNotBlank() }
             val observedId = firstNodeId ?:
                 event?.takeIf { it.inputOrigin == "OCR_BATCH_HASH" }?.traceId
+            val nodeStatus = jsonFile(File(incident, "node_tree_status.json"))
             val evidence = JSONObject()
                 .put("nodeTrees", org.json.JSONArray(linkedPages))
+                .put("nodeTree", JSONObject()
+                    .put("status", if (linkedPages.isNotEmpty()) "CAPTURED" else "MISSING")
+                    .put("reason", when {
+                        linkedPages.isNotEmpty() -> "EXACT_INCIDENT_NODE_LINK"
+                        nodeStatus?.optString("status") == "CAPTURED" -> "NODE_ATTACHMENT_MISSING_OR_UNLINKED"
+                        nodeStatus != null -> nodeStatus.optString("reason", "NO_VERIFIED_MATCHING_NODE_TREE")
+                        else -> "NO_VERIFIED_NODE_LINK_OR_STATUS"
+                    }))
                 .put("screenshotReferences", screenshotRefs)
                 .put("ocrReferences", ocrRefs)
                 .put("screenshot", JSONObject().put("status",
                     screenshotStatus)
-                    .put("reason", if (screenshotStatus == "CAPTURED") "INCIDENT_TRIGGER_CAPTURE"
-                        else incidentScreenshotStatus?.optString("reason", "NO_VERIFIED_INCIDENT_LINK")
-                            ?: "NO_SCREENSHOT_STATUS"))
+                    .put("reason", when {
+                        screenshotVerified -> "INCIDENT_TRIGGER_CAPTURE"
+                        screenshotFilePresent && incidentScreenshotStatus?.optString("status") == "CAPTURED" ->
+                            incidentScreenshotStatus.optString("contextStatus", "TRIGGER_CONTEXT_UNVERIFIED")
+                        screenshotFilePresent -> "SCREENSHOT_METADATA_MISSING_OR_INCONSISTENT"
+                        incidentScreenshotStatus?.optString("status") == "CAPTURED" -> "SCREENSHOT_FILE_MISSING"
+                        else -> incidentScreenshotStatus?.optString("reason", "NO_VERIFIED_INCIDENT_LINK")
+                            ?: "NO_SCREENSHOT_STATUS"
+                    }))
                 .put("ocr", JSONObject().put("status",
                     if (ocrRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
                     .put("reason", if (ocrRefs.length() > 0) "SOURCE_EVENT_LINKED"
                         else "NO_VERIFIED_INCIDENT_LINK"))
                 .put("unlinkedEvidenceMayExist", pages.isNotEmpty())
-                .put("unverifiedAttachmentCount", (if (screenshotRefs.length() == 0) 1 else 0) +
-                    (if (ocrRefs.length() == 0) 1 else 0))
+                .put("unverifiedAttachmentCount", (if (!screenshotVerified) 1 else 0) +
+                    (if (ocrRefs.length() == 0) 1 else 0) +
+                    (if (linkedPages.isEmpty()) 1 else 0))
                 .put("timestampStatus", if (timestamp > 0) "EVENT_TIMESTAMP" else "MISSING_TRIGGER")
             val incidentSignature = transaction?.optString("incidentSignature")
                 ?.takeIf { it.isNotBlank() }

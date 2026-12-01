@@ -22,6 +22,9 @@ interface RunDiagnosticsPort {
     /** Read-only, run-scoped anomaly evidence; no task or UI authority. */
     fun pendingPageAnomaly(window: WindowRef, taskId: String): String? = null
     fun claimPageAnomaly(runId: String): Boolean = false
+    fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?): Long? = null
+    fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
+                                     triggerSequence: Long?, reason: String) {}
     fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,
                           snapshot: AccessibilityTreeSnapshot) {}
 

@@ -37,6 +37,12 @@ class PpR11IncidentScreenshotCoverageTest(unittest.TestCase):
         self.assertIn("Bitmap.CompressFormat.PNG", composition)
         self.assertIn("CountDownLatch(1)", composition)
         self.assertIn("latch.await(25_000L, TimeUnit.MILLISECONDS)", composition)
+        # Preserve the bounded platform wait but require isolation from the writer.
+        self.assertIn("submitScreenshot(Runnable {", STORE.read_text(encoding="utf-8"))
+        self.assertIn("screenshotWorker.execute(task)", manager)
+        self.assertIn("SynchronousQueue<Runnable>()", manager)
+        self.assertIn("drainScreenshot(sealing = true)", STORE.read_text(encoding="utf-8"))
+        self.assertIn("scheduleScreenshotCommit(runId)", manager)
 
     def test_ai_export_references_canonical_incident_screenshot(self):
         source = EXPORT.read_text(encoding="utf-8")

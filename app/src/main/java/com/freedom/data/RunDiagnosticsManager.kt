@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import android.os.Looper
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.SynchronousQueue
 
 /**
  * Run-scoped observability store. It keeps the existing monitor UI log separate from structured,
@@ -59,8 +60,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     /** Registered by the Android composition root; data storage remains platform-agnostic. */
     @Volatile private var incidentScreenshotCapture: ((RunDiagnosticEvent) -> ByteArray?)? = null
 
-    fun registerIncidentScreenshotCapture(capture: ((RunDiagnosticEvent) -> ByteArray?)?) {
+    @Synchronized
+    fun registerIncidentScreenshotCapture(capture: ((RunDiagnosticEvent) -> ByteArray?)?): java.io.Closeable {
         incidentScreenshotCapture = capture
+        return java.io.Closeable {
+            synchronized(this) {
+                if (incidentScreenshotCapture === capture) incidentScreenshotCapture = null
+            }
+        }
     }
 
     private data class ActiveRun(
@@ -74,6 +81,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val incidentStore: RunIncidentEvidenceStore,
         var incidentQueueRejected: Long = 0,
         var pendingPageAnomaly: RunDiagnosticEvent? = null,
+        val nodeMissingReasons: LinkedHashMap<Long, String> = LinkedHashMap(),
         var lastPageAnomalyAttemptMs: Long = -1_000L,
         var pageAnomalyWritePending: Boolean = false,
         var incidentUnexpectedFailures: Long = 0,
@@ -124,6 +132,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val markerFile = File(rootDirectory, MARKER_FILE)
     private val historyLock = Any()
     private val finishScheduler = createRunDiagnosticsFinishScheduler()
+    // One in-flight platform capture, no backlog of stale screenshots. The
+    // existing diagnostic writer remains the only evidence-file owner.
+    private val screenshotWorker = createIncidentScreenshotWorker()
     private val writer = ThreadPoolExecutor(
         1,
         1,
@@ -231,13 +242,23 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 directory = directory,
                 incidentStore = RunIncidentEvidenceStore(
                     directory,
-                    RunDiagnosticEventJsonCodec::encode
-                ) { event ->
-                    incidentScreenshotCapture?.invoke(event)
-                        ?: throw RunIncidentEvidenceStore.ScreenshotUnavailable(
-                            if (incidentScreenshotCapture == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
-                        )
-                }
+                    RunDiagnosticEventJsonCodec::encode,
+                    captureScreenshot = { event ->
+                        incidentScreenshotCapture?.invoke(event)
+                            ?: throw RunIncidentEvidenceStore.ScreenshotUnavailable(
+                                if (incidentScreenshotCapture == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
+                            )
+                    },
+                    submitScreenshot = { task ->
+                        try {
+                            screenshotWorker.execute(task)
+                            true
+                        } catch (_: RejectedExecutionException) {
+                            false
+                        }
+                    },
+                    onScreenshotReady = { scheduleScreenshotCommit(runId) }
+                )
             )
             activeRun = state
             writeMarker(
@@ -320,6 +341,53 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         recordInternal(current, event, allowDedup = allowDedup)
     }
 
+    /** Capture completion only queues a bounded writer operation. If rejected,
+     * the completed ticket remains available to the next FIFO event or seal. */
+    @Synchronized
+    private fun scheduleScreenshotCommit(runId: String) {
+        val state = activeRun?.takeIf { it.runId == runId } ?: return
+        if (!hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+        try {
+            writer.execute { state.incidentStore.drainScreenshot() }
+        } catch (_: RejectedExecutionException) {
+            // No synchronous fallback and no late sealed-directory write.
+        }
+    }
+
+    private fun matchingPageTrigger(state: ActiveRun, taskId: String, window: WindowRef?): RunDiagnosticEvent? {
+        val event = state.pendingPageAnomaly ?: return null
+        if (event.taskId != taskId ||
+            SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L) return null
+        if (window != null && (event.packageName != window.packageName ||
+            event.windowId != window.windowId || event.pageGeneration != window.generation ||
+            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return null
+        return event
+    }
+
+    private fun rememberNodeMissing(state: ActiveRun, sequence: Long, reason: String) {
+        if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(reason)) return
+        if (state.nodeMissingReasons.size >= 64 && sequence !in state.nodeMissingReasons) {
+            state.nodeMissingReasons.remove(state.nodeMissingReasons.keys.first())
+        }
+        state.nodeMissingReasons[sequence] = reason
+    }
+
+    @Synchronized
+    override fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?): Long? {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return null
+        return matchingPageTrigger(state, taskId, window)?.sequence
+    }
+
+    @Synchronized
+    override fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
+                                              triggerSequence: Long?, reason: String) {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
+        val trigger = matchingPageTrigger(state, taskId, window) ?: return
+        // Do not attribute a late missing result to a newer warning in the same window.
+        if (triggerSequence == null || trigger.sequence != triggerSequence) return
+        rememberNodeMissing(state, trigger.sequence, reason)
+    }
+
     /** A page-related warning is useful only with explicit matching live window evidence. */
     @Synchronized
     override fun pendingPageAnomaly(window: WindowRef, taskId: String): String? {
@@ -354,10 +422,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,
                                    snapshot: AccessibilityTreeSnapshot) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
+        val triggerSequence = matchingPageTrigger(state, taskId, snapshot.window)
+            ?.takeIf { snapshot.capturedAtEpochMs >= it.timestampEpochMs }?.sequence
         if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.isEmpty() ||
             snapshot.nodes.size > 480 || snapshot.windowId < 0 ||
             snapshot.windowId != snapshot.window.windowId || state.pageAnomalyWritePending ||
-            !state.incidentStore.hasPageEvidenceCapacity) return
+            !state.incidentStore.hasPageEvidenceCapacity) {
+            triggerSequence?.let { rememberNodeMissing(state, it, "NODE_SNAPSHOT_INVALID_OR_CAPACITY_REJECTED") }
+            return
+        }
         if (!Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return
         try {
@@ -365,9 +438,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             state.pageAnomalyWritePending = true
             writer.execute {
                 try {
-                    state.incidentStore.recordPageEvidence(taskId, runGeneration, reason, snapshot)
+                    if (!state.incidentStore.recordPageEvidence(taskId, runGeneration, reason, snapshot)) {
+                        synchronized(this) {
+                            triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITE_REJECTED_OR_DUPLICATE") }
+                        }
+                    }
                 } catch (_: Exception) {
-                    synchronized(this) { state.incidentUnexpectedFailures++ }
+                    synchronized(this) {
+                        state.incidentUnexpectedFailures++
+                        triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITE_EXCEPTION") }
+                    }
                 } finally {
                     synchronized(this) { state.pageAnomalyWritePending = false }
                 }
@@ -375,6 +455,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         } catch (_: RejectedExecutionException) {
             state.pageAnomalyWritePending = false
             state.incidentQueueRejected++
+            triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITER_QUEUE_REJECTED") }
         }
     }
 
@@ -654,6 +735,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     /** Idempotent recovery: an active marker from a previous process becomes an interrupted run. */
     @Synchronized
     fun recoverPreviousRunIfNeeded(): Boolean {
+        // A live in-process owner is never a previous-process interruption.
+        if (activeRun != null || finalizingRun != null) return false
         if (!markerFile.isFile) return false
         val marker = runCatching { JSONObject(markerFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return false
         if (!marker.optBoolean("active", false)) return false
@@ -1001,6 +1084,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun finishIncidentEvidence(state: ActiveRun) {
         runCatching {
             state.incidentStore.finish()
+            state.incidentStore.writeNodeEvidenceStatuses(synchronized(this) { state.nodeMissingReasons.toMap() })
             writeIncidentIndex(state.directory)
         }.onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
     }
@@ -1357,3 +1441,11 @@ internal fun createRunDiagnosticsFinishScheduler(): ScheduledThreadPoolExecutor 
         // Cancelled delayed callbacks must not accumulate during long-running sessions.
         removeOnCancelPolicy = true
     }
+
+
+/** A bounded execution lane of RunDiagnosticsManager, not an additional evidence owner. */
+internal fun createIncidentScreenshotWorker(): ThreadPoolExecutor = ThreadPoolExecutor(
+    0, 1, 30L, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
+    { runnable -> Thread(runnable, "Freedom-IncidentScreenshot").apply { isDaemon = true } },
+    ThreadPoolExecutor.AbortPolicy()
+)

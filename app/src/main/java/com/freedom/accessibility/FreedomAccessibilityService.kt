@@ -385,6 +385,7 @@ class FreedomAccessibilityService : AccessibilityService() {
         )
         // Seal the route and release its lease before shutting down adapters and callbacks.
         runSessionCoordinator.onServiceDestroyed()
+        dependencies.releaseIncidentScreenshotCapture()
         MonitorOverlay.releaseAllObservationVisibility("AccessibilityService.onDestroy")
         overlayPort.clearNodeBoundsHighlight()
         NodeHierarchyOverlay.clear()

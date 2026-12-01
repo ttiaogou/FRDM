@@ -551,19 +551,49 @@ internal class MomoSocialAdapter(
     /** One read-only capture path for the unified observer and explicit child failures.
      * No ordinary event sampling, no raw node retention, and no additional scheduler. */
     internal fun captureAnomalyPage(taskId: String, runGeneration: Long, explicitReason: String? = null) {
+        val runId = diagnostics.activeRunId() ?: return
+        var attemptedWindow: com.freedom.core.accessibility.api.WindowRef? = null
+        var triggerSequence: Long? = null
+        var attemptAdmitted = false
+        fun missing(reason: String) =
+            diagnostics.recordPageAnomalyUnavailable(runId, taskId, attemptedWindow, triggerSequence, reason)
         runCatching {
-            val runId = diagnostics.activeRunId() ?: return
-            val window = accessibilityGateway.currentGestureWindow() ?: return
-            if (window.packageName != targetPackage || window.windowId < 0) return
+            val window = accessibilityGateway.currentGestureWindow()
+            if (window == null) {
+                if (explicitReason != null) {
+                    triggerSequence = diagnostics.matchingPageAnomalySequence(runId, taskId, null)
+                    missing("NODE_NO_ACTIVE_WINDOW")
+                }
+                return
+            }
+            attemptedWindow = window
+            triggerSequence = diagnostics.matchingPageAnomalySequence(runId, taskId, window)
+            if (window.packageName != targetPackage || window.windowId < 0) {
+                if (explicitReason != null) missing("NODE_TARGET_WINDOW_UNCONFIRMED")
+                return
+            }
             val reason = explicitReason ?: diagnostics.pendingPageAnomaly(window, taskId) ?: return
-            if (!diagnostics.claimPageAnomaly(runId)) return
+            if (!diagnostics.claimPageAnomaly(runId)) {
+                missing("NODE_CAPTURE_ADMISSION_REJECTED")
+                return
+            }
+            attemptAdmitted = true
             val snapshot = accessibilityGateway.inspectActiveWindow(
                 TreeInspectionRequest(maxNodes = 480, maxDepth = 48, maxDurationMs = 300L,
                     textCapture = NodeTextCapture.NONE)
-            ) ?: return
+            )
+            if (snapshot == null) {
+                missing("NODE_SNAPSHOT_UNAVAILABLE")
+                return
+            }
             if (snapshot.window != window || snapshot.windowId != window.windowId ||
-                !accessibilityGateway.isWindowCurrent(window) || diagnostics.activeRunId() != runId) return
+                !accessibilityGateway.isWindowCurrent(window) || diagnostics.activeRunId() != runId) {
+                missing("NODE_CAPTURE_CONTEXT_CHANGED")
+                return
+            }
             diagnostics.recordPageAnomaly(runId, taskId, runGeneration, reason, snapshot)
+        }.onFailure {
+            if (attemptAdmitted || explicitReason != null) missing("NODE_CAPTURE_EXCEPTION")
         }
     }
 
