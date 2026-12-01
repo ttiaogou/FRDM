@@ -26,16 +26,13 @@ AGENTS.md — Freedom 工程架构与执行规范
 开始任务前，确认仓库为 `ttiaogou/FRDM`、操作分支为 PP 分支并记录提交 SHA；需要本地工作区时，同时检查未提交修改。无法确认时停止，不得操作其他分支。发现同类问题、冗余、旧代码或疑似可删除文件时，只在交付报告中说明，未经授权不顺手处理。
 
 ### 规范阅读
-
-所有代码任务按任务涉及的功能，阅读本文件「按需执行主索引」中对应的规则分片。涉及跨模块调用时，合并阅读所有相关分片。
+所有代码任务按任务涉及的功能，阅读本文件「按需执行主索引」中对应的规则分片。跨主题任务按涉及范围读取规则并集。
 
 所有施工任务还须遵守：
-- [持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
-- [已验证业务行为回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md)
 
-### 业务回归测试入口
+- [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md)
 
-业务回归测试的主入口、归属、合并/删除与能力证据映射，以 [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md) 为唯一权威；单元、架构和安全检测按各自适用规范执行。
+
 
 ### 按需执行主索引
 
@@ -52,8 +49,9 @@ AGENTS.md — Freedom 工程架构与执行规范
 | 文本输入、分段、发送前检查 | [09 输入节奏与发送检查](docs/agent/parts/09-输入节奏与发送检查.md) |
 | AI 职责隔离、回复安全、消息方向、去重、Repository 及可测试性 | [10 AI 回复去重与工程验证](docs/agent/parts/10-AI回复去重与工程验证.md) |
 
-跨主题任务按涉及范围读取规则并集。
 
-### 治理资料
 
+### 独立治理任务
+[独立治理任务]不强制阅读，仅作为独立任务
+[持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
 [职责归属表](docs/audits/RESPONSIBILITY_MAP.md)、[审计台账](docs/audits/AUDIT_REGISTER.md)和[检查点](docs/audits/AUDIT_CHECKPOINT.md)用于记录职责、问题及状态，不另行制定规则或授权修改。按持续架构治理规则在相关任务中查阅和维护。
