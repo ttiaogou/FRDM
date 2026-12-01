@@ -54,6 +54,6 @@
 
 ## 独立治理任务
 
-[持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
+- [持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
 
-[职责归属表](docs/audits/RESPONSIBILITY_MAP.md)、[审计台账](docs/audits/AUDIT_REGISTER.md)和[检查点](docs/audits/AUDIT_CHECKPOINT.md)用于记录职责、问题及状态，不另行制定规则或授权修改。按持续架构治理规则在相关任务中查阅和维护。
+- [职责归属表](docs/audits/RESPONSIBILITY_MAP.md)、[审计台账](docs/audits/AUDIT_REGISTER.md)和[检查点](docs/audits/AUDIT_CHECKPOINT.md)用于记录职责、问题及状态，不另行制定规则或授权修改。按持续架构治理规则在相关任务中查阅和维护。
