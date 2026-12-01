@@ -852,7 +852,7 @@ internal object GoldenRuntimeFailureInjections {
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
             assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
-            val original = port.page
+            var original = port.page
             observeRecovery(runtime)
             observeRecovery(runtime)
             assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
@@ -871,7 +871,22 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(identityReads, port.messageReads)
             assertTrue(logs.any { it.contains("IDENTITY_NAVIGATION_OBSERVATION_HELD") })
             port.observedIdentityNavigationPending = false
+            val originalVisit = requireNotNull(port.observedDetailTarget).visitToken
+            // Returning from a retryable ID read is navigation evidence only. A recreated
+            // window must be rebound to the same visit before another capture can start.
+            original = chatDetailSnapshot(windowGeneration = 7L).copy(windowGeneration = 7L)
             port.page = original
+            port.observedDetailOutcome = ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER)
+            port.observedDetailReturnPending = true
+            observeRecovery(runtime)
+            assertFalse(port.observedDetailReturnPending)
+            assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_IDENTITY_RETRY") })
+            assertFalse(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+            assertEquals(identityReads, port.messageReads)
+            assertEquals(identityLease, coordinator.currentLease())
+            observeRecovery(runtime)
+            assertEquals(originalVisit, port.observedDetailTarget?.visitToken)
+            assertEquals(7L, port.observedDetailTarget?.sourceWindow()?.generation)
             port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
                 snapshotId = "verified-profile", temporaryUserId = "row",
                 contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED

@@ -216,6 +216,7 @@ internal class PendingInboxIdentityCapture(
     @Volatile var lastTransitionAtMs: Long = lastTransitionAtMs
     @Volatile var platformUserId: String? = null
     @Volatile var profileReadCompleted: Boolean = false
+    @Volatile var profileIdentityConflict: Boolean = false
     /** Set only after the unique platform ID has been read in the current transaction. */
     @Volatile var profileEntryVerified: Boolean = false
     @Volatile var profileScrollAttempted: Boolean = false
@@ -243,7 +244,8 @@ internal class MomoInboxIdentityCaptureState(
 ) {
     val inboxIdentityCaptureLock = Any()
     @Volatile var pendingInboxIdentityCapture: PendingInboxIdentityCapture? = null
-    @Volatile var identityReturnReinspectionPending: Boolean = false
+    /** Original row's one-shot navigation receipt, independent of the identity result. */
+    private var identityReturnReinspectionKey: String? = null
     var observedDetailIdentityReturnKey: String? = null
     @Volatile var lastConfirmedChatDetailSnapshot: ChatPageSnapshot? = null
     val failedInboxIdentityCaptureKeys = LinkedHashSet<String>()
@@ -255,7 +257,7 @@ internal class MomoInboxIdentityCaptureState(
     fun resetForRun() {
         synchronized(inboxIdentityCaptureLock) {
             pendingInboxIdentityCapture = null
-            identityReturnReinspectionPending = false
+            identityReturnReinspectionKey = null
             observedDetailIdentityReturnKey = null
             lastConfirmedChatDetailSnapshot = null
             failedInboxIdentityCaptureKeys.clear()
@@ -265,11 +267,12 @@ internal class MomoInboxIdentityCaptureState(
         }
     }
 
-    fun consumeIdentityReturnReinspectionRequest(): Boolean =
+    fun consumeIdentityReturnReinspectionRequest(anchorKey: String? = null): Boolean =
         synchronized(inboxIdentityCaptureLock) {
-            if (!identityReturnReinspectionPending) false
+            val receipt = identityReturnReinspectionKey
+            if (receipt == null || (anchorKey != null && receipt != anchorKey)) false
             else {
-                identityReturnReinspectionPending = false
+                identityReturnReinspectionKey = null
                 true
             }
         }
@@ -288,67 +291,67 @@ internal class MomoInboxIdentityCaptureState(
     fun completePendingInboxIdentityBinding(
         pending: PendingInboxIdentityCapture,
         identityVerified: Boolean,
-        onLog: (String) -> Unit
-    ) {
-        synchronized(inboxIdentityCaptureLock) {
-            if (pendingInboxIdentityCapture !== pending) return
-            val anchorKey = pending.anchor.opaqueKey()
-            if (identityVerified && !pending.platformUserId.isNullOrBlank()) {
-                failedInboxIdentityCaptureKeys.remove(anchorKey)
-                // An observed detail has no list row to populate in the row cache.
-                if (pending.anchor is InboxIdentityRowAnchor) {
-                    verifiedInboxIdentityByAnchor[anchorKey] = pending.platformUserId!!
-                }
-                val identity = contactIdentityManager.resolveSnapshot(
+        onLog: (String) -> Unit,
+        returnedToOriginalChat: Boolean = false
+    ): MomoIdentityVerificationResult? = synchronized(inboxIdentityCaptureLock) {
+        if (pendingInboxIdentityCapture !== pending) return@synchronized null
+        val anchorKey = pending.anchor.opaqueKey()
+        val identity = if (identityVerified && !pending.platformUserId.isNullOrBlank()) {
+            runCatching {
+                contactIdentityManager.resolveSnapshot(
                     snapshotId = "inbox-identity-${System.nanoTime()}",
-                    observations = listOf(
-                        ContactIdentityObservation(
-                            displayName = pending.anchor.displayName,
-                            isPrivateChat = true,
-                            platformUserId = pending.platformUserId
-                        )
-                    ),
+                    observations = listOf(ContactIdentityObservation(
+                        displayName = pending.anchor.displayName,
+                        isPrivateChat = true,
+                        platformUserId = pending.platformUserId
+                    )),
                     observedAtMillis = System.currentTimeMillis()
                 ).singleOrNull()
-                val verificationResult = classifyMomoIdentityVerification(
-                    confidence = identity?.confidence,
-                    contactId = identity?.contactId
-                )
-                completedInboxIdentityOutcomes[anchorKey] = if (
-                    verificationResult == MomoIdentityVerificationResult.IDENTITY_VERIFIED
-                ) {
-                    ContactIdentityCaptureOutcome.completed(requireNotNull(identity))
-                } else if (verificationResult.isTerminalFailure()) {
-                    failedInboxIdentityCaptureKeys += anchorKey
-                    onIdentityVerificationLog(onLog, verificationResult, "EXPLICIT_IDENTITY_CONFLICT", true, "SKIP_CURRENT_TARGET", anchorKey)
-                    ContactIdentityCaptureOutcome.failed(
-                        ContactIdentityCaptureRequestResult.REJECTED,
-                        verificationResult.name
-                    )
-                } else {
-                    clearRetryableInboxIdentityState(anchorKey)
-                    onIdentityVerificationLog(onLog, verificationResult, "PROFILE_ID_NOT_CONFIRMED", false, "RETRY_ON_NEXT_OBSERVATION", anchorKey)
-                    ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER)
+            }.onFailure {
+                onLog("IDENTITY_RESOLUTION_RETRYABLE exception=${it.javaClass.simpleName};anchorHash=${anchorKey.take(12)}")
+            }.getOrNull()
+        } else null
+        val result = classifyMomoIdentityVerification(
+            confidence = identity?.confidence,
+            contactId = identity?.contactId,
+            explicitIdentityConflict = returnedToOriginalChat && pending.profileIdentityConflict
+        )
+        when (result) {
+            MomoIdentityVerificationResult.IDENTITY_VERIFIED -> {
+                failedInboxIdentityCaptureKeys.remove(anchorKey)
+                if (pending.anchor is InboxIdentityRowAnchor) {
+                    verifiedInboxIdentityByAnchor[anchorKey] = requireNotNull(pending.platformUserId)
                 }
+                completedInboxIdentityOutcomes[anchorKey] =
+                    ContactIdentityCaptureOutcome.completed(requireNotNull(identity))
                 while (verifiedInboxIdentityByAnchor.size > MAX_INBOX_VERIFIED_IDENTITY_CACHE_ENTRIES) {
                     val oldest = verifiedInboxIdentityByAnchor.entries.firstOrNull()?.key ?: break
                     verifiedInboxIdentityByAnchor.remove(oldest)
                 }
-            } else {
-                // Missing profile ID is retryable observation failure, not an identity
-                // conflict. Do not populate either terminal cache: the next observation must
-                // be allowed to reacquire the chat page, relocate the avatar and retry.
+                onIdentityVerificationLog(onLog, result, "PLATFORM_ID_VERIFIED", true, "VERIFY_BUSINESS_HANDOFF", anchorKey)
+            }
+            MomoIdentityVerificationResult.IDENTITY_CONFLICT,
+            MomoIdentityVerificationResult.IDENTITY_USER_STOPPED -> {
+                verifiedInboxIdentityByAnchor.remove(anchorKey)
+                failedInboxIdentityCaptureKeys += anchorKey
+                completedInboxIdentityOutcomes[anchorKey] = ContactIdentityCaptureOutcome.failed(
+                    ContactIdentityCaptureRequestResult.REJECTED, result.name
+                )
+                onIdentityVerificationLog(onLog, result, "EXPLICIT_IDENTITY_CONFLICT", true, "SKIP_CURRENT_TARGET", anchorKey)
+            }
+            MomoIdentityVerificationResult.IDENTITY_RETRYABLE -> {
                 clearRetryableInboxIdentityState(anchorKey)
+                onIdentityVerificationLog(onLog, result, "PROFILE_ID_NOT_CONFIRMED", false, "RETRY_ON_NEXT_OBSERVATION", anchorKey)
             }
-            pendingInboxIdentityCapture = null
         }
-        onLog(
-            if (identityVerified) {
-                "AI 联系人身份采集完成：资料页 ID 已完成终态回传；等待 AI Reply 绑定当前私人会话"
-            } else {
-                "AI 联系人身份采集未完成：返回列表后无法将资料页 ID 唯一绑定到原消息行；不关联任何历史记录"
-            }
-        )
+        // Atomically retire the pending transaction and publish the independently
+        // verified navigation fact. A return receipt alone never proves a contact identity.
+        if (returnedToOriginalChat) {
+            if (pending.anchor is ObservedDetailIdentityAnchor) observedDetailIdentityReturnKey = anchorKey
+            else identityReturnReinspectionKey = anchorKey
+        }
+        pendingInboxIdentityCapture = null
+        result
     }
 
     private companion object {
@@ -454,6 +457,10 @@ internal class MomoInboxIdentityCaptureState(
         val key = anchor.opaqueKey()
         synchronized(inboxIdentityCaptureLock) {
             completedInboxIdentityOutcomes[key]?.let { return it }
+            // First consume the original return proof, then reacquire the live source.
+            if (observedDetailIdentityReturnKey == key || identityReturnReinspectionKey == key) {
+                return ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER)
+            }
             pendingInboxIdentityCapture?.let { pending ->
                 if (pending.anchor.opaqueKey() == key) {
                     // IN_PROGRESS is a non-terminal state. Keep the reason in the
@@ -489,8 +496,13 @@ internal class MomoInboxIdentityCaptureState(
     fun cachedPlatformId(key: String): String? =
         synchronized(inboxIdentityCaptureLock) { verifiedInboxIdentityByAnchor[key] }
 
-    fun hasReturnReinspection(): Boolean =
-        synchronized(inboxIdentityCaptureLock) { identityReturnReinspectionPending }
+    fun hasReturnReinspection(anchorKey: String? = null): Boolean =
+        synchronized(inboxIdentityCaptureLock) {
+            identityReturnReinspectionKey?.let { anchorKey == null || it == anchorKey } == true
+        }
+
+    fun hasIdentityConflict(anchorKey: String): Boolean =
+        synchronized(inboxIdentityCaptureLock) { anchorKey in failedInboxIdentityCaptureKeys }
 
     fun hasObservedCapture(key: String): Boolean =
         synchronized(inboxIdentityCaptureLock) {
@@ -523,19 +535,6 @@ internal class MomoInboxIdentityCaptureState(
         }
     }
 
-    fun publishVerifiedReturn(pending: PendingInboxIdentityCapture) {
-        synchronized(inboxIdentityCaptureLock) {
-            if (pending.anchor is ObservedDetailIdentityAnchor) {
-                val key = pending.anchor.opaqueKey()
-                if (completedInboxIdentityOutcomes[key]?.verifiedIdentity != null) {
-                    observedDetailIdentityReturnKey = key
-                }
-            } else {
-                identityReturnReinspectionPending = true
-            }
-        }
-    }
-
     fun applyAvatarGestureResult(pending: PendingInboxIdentityCapture, status: GestureExecutionStatus, onLog: (String) -> Unit) {
         synchronized(inboxIdentityCaptureLock) {
             if (pendingInboxIdentityCapture !== pending) return@synchronized
@@ -563,6 +562,7 @@ internal class MomoInboxIdentityCaptureState(
     fun invalidateCachedIdentity(key: String, verificationResult: MomoIdentityVerificationResult, onLog: (String) -> Unit) {
         synchronized(inboxIdentityCaptureLock) {
             verifiedInboxIdentityByAnchor.remove(key)
+            completedInboxIdentityOutcomes.remove(key)
             if (verificationResult.isTerminalFailure()) {
                 failedInboxIdentityCaptureKeys += key
                 onIdentityVerificationLog(onLog, verificationResult, "EXPLICIT_IDENTITY_CONFLICT", true, "SKIP_CURRENT_TARGET", key)
@@ -595,6 +595,7 @@ internal class MomoInboxIdentityCaptureState(
             if (pendingInboxIdentityCapture != null) {
                 return ContactIdentityCaptureRequestResult.IN_PROGRESS
             }
+            identityReturnReinspectionKey = null
             pendingInboxIdentityCapture = pending
         }
         return null

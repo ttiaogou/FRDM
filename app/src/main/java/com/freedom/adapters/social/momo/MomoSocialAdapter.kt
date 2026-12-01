@@ -330,6 +330,8 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiSelectedGreeting: SayHiSelectedGreeting? = null
     @Volatile private var sayHiSelectedContactIdentity: ContactRowIdentity? = null
     @Volatile private var sayHiSelectedIdentityStatus: MomoSayHiPlatformIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
+    // Same local read-complete boundary as private identity capture; retained across BACK denial.
+    @Volatile private var sayHiProfileReadCompleted = false
     @Volatile private var sayHiReadOnlyStageStartedAtMs: Long = 0L
     @Volatile private var sayHiDetailBackRecoveryWindowStartedAtUptimeMs: Long = 0L
     @Volatile private var sayHiDetailBackRecoveryAttempted: Boolean = false
@@ -1380,7 +1382,13 @@ internal class MomoSocialAdapter(
                             if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY &&
                                 activePage.activityClass == MomoSayHiPageContract.PROFILE_ACTIVITY
                             ) {
-                                onLog("收到招呼资料页返回：已确认 dialog.h 消失且资料页重新活动；重新执行独立安全检查后再返回列表")
+                                if (!sayHiProfileReadCompleted) {
+                                    sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_PROFILE
+                                    sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+                                    onLog("收到招呼资料页返回：弹层已消失；原身份读取尚未完成，恢复资料页读取")
+                                    return true
+                                }
+                                onLog("收到招呼资料页返回：已确认 dialog.h 消失且资料页重新活动；保留原身份结果并重新执行独立安全返回检查")
                                 return requestSayHiProfileBack()
                             }
                             if (isReceivedGreetingsListStructureVisible()) {
@@ -1398,8 +1406,8 @@ internal class MomoSocialAdapter(
                     )
                 }
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_BACK_TIMEOUT_MS) {
-                    if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY &&
-                        !sayHiProfileBackDialogPending
+                    if (!sayHiProfileBackDialogPending &&
+                        (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY || isSayHiProfileSurfacePresent())
                     ) {
                         onLog("收到招呼资料页返回超时：当前资料页仍通过 Activity 识别且无待关闭弹层；重新执行一次独立窗口/弹层安全检查")
                         return requestSayHiProfileBack()
@@ -2504,8 +2512,15 @@ internal class MomoSocialAdapter(
                 ?.contactId
                 ?.takeIf(String::isNotBlank)
             if (resolvedContactId == null) {
-                deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
-                onLog("收到招呼身份复核暂停：原始行已找到，但资料页 ID 未达到平台身份验证标准；不点击行容器或进入会话")
+                val result = classifyMomoIdentityVerification(
+                    confidence = sayHiSelectedContactIdentity?.confidence,
+                    contactId = sayHiSelectedContactIdentity?.contactId,
+                    explicitIdentityConflict = sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.AMBIGUOUS
+                )
+                deferSayHiRow(selected.rowKey, result.name)
+                recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window, result,
+                    "ORIGINAL_GREETING_ROW_VERIFIED", "DEFER_CURRENT_ROW")
+                onLog("收到招呼身份复核：原始行已找到，但资料页 ID 未达到平台身份验证标准；不点击行容器或进入会话")
                 clearSayHiSelectedGreeting()
                 return false
             }
@@ -2574,6 +2589,8 @@ internal class MomoSocialAdapter(
                 sourceStructureFingerprint = MomoSayHiIdentityFingerprintPolicy.treeStructureFingerprint(tree)
             )
             sayHiSelectedGreeting = reboundSelection
+            recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window,
+                MomoIdentityVerificationResult.IDENTITY_VERIFIED, "ORIGINAL_GREETING_ROW_VERIFIED", "REVALIDATE_ROW_TAP")
             onLog("收到招呼身份复核：返回列表页面、原始行、平台身份和新建安全目标均已确认；绑定当前窗口代次后执行二次校验")
             return dispatchSayHiReadOnlyRowTap(tree, row, target)
         }
@@ -2864,6 +2881,7 @@ internal class MomoSocialAdapter(
         sayHiSelectedGreeting = selected
         sayHiSelectedContactIdentity = null
         sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
+        sayHiProfileReadCompleted = false
         sayHiProfileRowRecoveryAttempts = 0
         clearSayHiRowTapEvidence()
         sayHiProfileReadAttempts = 0
@@ -3413,6 +3431,10 @@ internal class MomoSocialAdapter(
             }
         }
 
+        if (sayHiProfileReadCompleted) {
+            // A denied BACK is a return failure, not a reason to resolve or archive ID again.
+            return returnFromSayHiIdentityProfile(true)
+        }
         if (sayHiProfileScrollSettledAtMs > 0L &&
             System.currentTimeMillis() - sayHiProfileScrollSettledAtMs < SAYHI_PROFILE_SCROLL_SETTLE_MS
         ) return true
@@ -3480,7 +3502,7 @@ internal class MomoSocialAdapter(
             }
         }
         if (readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED) {
-            val resolved = sessionComponents.contactIdentityManager.resolveSnapshot(
+            val resolved = runCatching { sessionComponents.contactIdentityManager.resolveSnapshot(
                 snapshotId = "sayhi-${System.currentTimeMillis()}-${selected.rowKey.take(12)}",
                 observations = listOf(
                     ContactIdentityObservation(
@@ -3490,20 +3512,20 @@ internal class MomoSocialAdapter(
                     )
                 ),
                 observedAtMillis = System.currentTimeMillis()
-            ).singleOrNull()
-            sayHiSelectedContactIdentity = resolved
-            val hasVerifiedPlatformId = resolved?.let {
-                it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
-                    !it.contactId.isNullOrBlank()
-            } == true
-            sayHiSelectedIdentityStatus = if (hasVerifiedPlatformId) {
+            ).singleOrNull() }.onFailure {
+                onLog("IDENTITY_RESOLUTION_RETRYABLE task=AI_REPLY_RECEIVED_GREETINGS;exception=${it.javaClass.simpleName};anchorHash=${selected.rowKey.take(12)}")
+            }.getOrNull()
+            val verification = classifyMomoProfileIdentity(readout, resolved)
+            sayHiSelectedContactIdentity = resolved.takeIf { verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED }
+            sayHiSelectedIdentityStatus = if (verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED) {
                 MomoSayHiPlatformIdentityStatus.CONFIRMED
             } else {
-                MomoSayHiPlatformIdentityStatus.AMBIGUOUS
+                MomoSayHiPlatformIdentityStatus.MISSING
             }
+            onLog("IDENTITY_VERIFICATION result=${verification.name};task=AI_REPLY_RECEIVED_GREETINGS;anchorHash=${selected.rowKey.take(12)};nextAction=VERIFY_ORIGINAL_RETURN")
             val identityArchived = sessionComponents.sampleStore.persistSayHiIdentityResult(
                 selected.rowKey, selected.displayName, sayHiSelectedIdentityStatus,
-                readout.candidateCount, readout.source, resolved
+                readout.candidateCount, readout.source, sayHiSelectedContactIdentity
             )
             onLog(
                 "收到招呼头像身份采集：已从资料页无障碍节点取得唯一 ID 证据；" +
@@ -3526,9 +3548,14 @@ internal class MomoSocialAdapter(
             return dispatchSayHiProfileIdentityScroll(tree)
         }
 
-        sayHiSelectedIdentityStatus = readout.status
+        if (!isIdentityProfileActionWindow(tree)) return true
+        val verification = classifyMomoProfileIdentity(readout, null)
+        sayHiSelectedContactIdentity = null
+        sayHiSelectedIdentityStatus = if (verification == MomoIdentityVerificationResult.IDENTITY_CONFLICT)
+            MomoSayHiPlatformIdentityStatus.AMBIGUOUS else MomoSayHiPlatformIdentityStatus.MISSING
+        onLog("IDENTITY_VERIFICATION result=${verification.name};task=AI_REPLY_RECEIVED_GREETINGS;anchorHash=${selected.rowKey.take(12)};nextAction=VERIFY_ORIGINAL_RETURN")
         sessionComponents.sampleStore.persistSayHiIdentityResult(
-            selected.rowKey, selected.displayName, readout.status,
+            selected.rowKey, selected.displayName, sayHiSelectedIdentityStatus,
             readout.candidateCount,
             if (sayHiProfileScrollOutcomeUnknown) "PROFILE_SCROLL_OUTCOME_UNKNOWN_FRESH_SCAN" else readout.source,
             null
@@ -3677,11 +3704,18 @@ internal class MomoSocialAdapter(
                 allowAutonomousScroll = true, minimumIntervalMs = 0L, forceFresh = true
             )
         }
+        sayHiProfileReadCompleted = true
+        // The returned-page observer owns completion even when the first BACK was denied.
+        // Never re-run ID resolution or archive it because the return is pending.
+        if (sayHiReadOnlyStage != SayHiReadOnlyStage.PROFILE_BACK_PENDING) {
+            sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_BACK_PENDING
+            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+        }
         val accepted = requestSayHiProfileBack()
         if (!accepted) {
-            onLog("收到招呼身份页面：资料页专用 BACK 未通过新鲜窗口/弹层安全检查；保留现场并暂停后续行点击")
+            onLog("收到招呼身份页面[PROFILE_RETURN_PENDING]：BACK 未获准；保留身份结果与原行，等待新鲜安全返回检查")
         }
-        return accepted
+        return true
     }
 
     /**
@@ -4130,6 +4164,7 @@ internal class MomoSocialAdapter(
         sayHiSelectedGreeting = null
         sayHiSelectedContactIdentity = null
         sayHiSelectedIdentityStatus = MomoSayHiPlatformIdentityStatus.MISSING
+        sayHiProfileReadCompleted = false
         sayHiProfileReadAttempts = 0
         sayHiProfileScrollAttempted = false
         sayHiProfileDeferredRetryGate.reset()
@@ -6494,6 +6529,15 @@ internal class MomoSocialAdapter(
     override fun hasPendingIdentityReturnReinspectionRequest(): Boolean =
         sessionComponents.inboxIdentity.hasReturnReinspection()
 
+    override fun hasPendingIdentityReturnReinspectionRequest(candidate: ChatListCandidateSnapshot): Boolean =
+        createInboxIdentityAnchor(candidate)?.opaqueKey()?.let(sessionComponents.inboxIdentity::hasReturnReinspection) == true
+
+    override fun consumeIdentityReturnReinspectionRequest(candidate: ChatListCandidateSnapshot): Boolean =
+        createInboxIdentityAnchor(candidate)?.opaqueKey()?.let(sessionComponents.inboxIdentity::consumeIdentityReturnReinspectionRequest) == true
+
+    override fun hasPrivateChatIdentityConflict(candidate: ChatListCandidateSnapshot): Boolean =
+        createInboxIdentityAnchor(candidate)?.opaqueKey()?.let(sessionComponents.inboxIdentity::hasIdentityConflict) == true
+
     override fun consumeIdentityReturnReinspectionRequest(): Boolean {
         val consumed = sessionComponents.inboxIdentity.consumeIdentityReturnReinspectionRequest()
         onLog(
@@ -6879,6 +6923,8 @@ internal class MomoSocialAdapter(
                         pending.profileReadCompleted = true
                         onLog("AI 联系人身份采集：资料页已读取唯一平台 ID；原始 ID 不写入运行日志")
                     } else if (pending.profileScrollOutcomeUnknown) {
+                        pending.profileIdentityConflict =
+                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
                         pending.profileReadCompleted = true
                         onLog("AI 联系人身份采集：手势结果未知，已复核新鲜资料页但未取得唯一 ID；不重放，不声称上滑成功，沿原安全返回流程")
                     } else if (!pending.profileScrollAttempted) {
@@ -6886,10 +6932,15 @@ internal class MomoSocialAdapter(
                         if (!pending.profileDeferredRetryGate.mayAttempt(tree.window, SystemClock.uptimeMillis())) return true
                         if (dispatchInboxProfileIdentityScroll(pending, tree)) return true
                         if (ageMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) return true
+                        pending.profileIdentityConflict =
+                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
                         pending.profileReadCompleted = true
                     } else {
+                        if (!isIdentityProfileActionWindow(tree)) return true
+                        pending.profileIdentityConflict =
+                            classifyMomoProfileIdentity(readout, null) == MomoIdentityVerificationResult.IDENTITY_CONFLICT
                         pending.profileReadCompleted = true
-                        onLog("AI 联系人身份采集：单次上滑后仍未取得唯一 ID；保留可重试状态，不关联历史")
+                        onLog("AI 联系人身份采集：单次上滑后仍未取得唯一 ID；按明确冲突或暂态缺失分类，不关联历史")
                     }
                 }
 
@@ -6943,8 +6994,8 @@ internal class MomoSocialAdapter(
                     restoredTitle.isNotBlank() && anchorTitle.isNotBlank() &&
                     restoredTitle == anchorTitle
                 if (restored) {
-                    if (!pending.profileEntryVerified) {
-                        onLog("AI 身份回接[REQUEST_NOT_PRODUCED]：result=NOT_PRODUCED；reason=PROFILE_ENTRY_NOT_VERIFIED")
+                    if (!pending.profileReadCompleted) {
+                        onLog("AI 身份回接[REQUEST_NOT_PRODUCED]：result=NOT_PRODUCED；reason=PROFILE_READ_NOT_COMPLETED")
                         sessionComponents.inboxIdentity.releaseAvatarCaptureAfterProfileMiss(
                             pending,
                             MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED,
@@ -6952,24 +7003,33 @@ internal class MomoSocialAdapter(
                         )
                         return false
                     }
-                    sessionComponents.inboxIdentity.completePendingInboxIdentityBinding(
+                    val verification = sessionComponents.inboxIdentity.completePendingInboxIdentityBinding(
                         pending,
-                        pending.platformUserId != null,
-                        onLog
-                    )
+                        pending.profileEntryVerified && pending.platformUserId != null,
+                        onLog,
+                        returnedToOriginalChat = true
+                    ) ?: return false
                     sessionComponents.inboxIdentity.transitionAvatarClickState(
                         pending,
-                        MomoAvatarClickTransactionState.AVATAR_COMPLETED,
-                        "资料页身份读取完成并返回原聊天详情",
+                        if (verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED)
+                            MomoAvatarClickTransactionState.AVATAR_COMPLETED
+                        else MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING,
+                        "资料页读取结束且独立确认返回原聊天详情；identity=${verification.name}",
                         onLog
                     )
-                    sessionComponents.inboxIdentity.publishVerifiedReturn(pending)
+                    recordIdentityProfileReturn("AI_REPLY_PRIVATE_MESSAGES", pending.anchor.opaqueKey(),
+                        requireNotNull(restoredEvidence).first, verification, "ORIGINAL_CHAT_VERIFIED",
+                        when (verification) {
+                            MomoIdentityVerificationResult.IDENTITY_VERIFIED -> "VERIFY_BUSINESS_HANDOFF"
+                            MomoIdentityVerificationResult.IDENTITY_RETRYABLE -> "REACQUIRE_IDENTITY"
+                            else -> "SKIP_CURRENT_TARGET"
+                        })
                     onLog(
                         "AI 身份回接[REQUEST_PRODUCED]：result=PRODUCED；" +
                             "reason=ORIGINAL_CHAT_FINGERPRINT_AND_TITLE_VERIFIED；" +
                             "profileIdRead=${!pending.platformUserId.isNullOrBlank()}；不记录原始用户ID"
                     )
-                    onLog("AI 联系人身份采集：已返回并确认原私人聊天详情页；三节点指纹和聊天标题匹配；继续当前窗口回复流程")
+                    onLog("AI 联系人身份采集：已返回并确认原私人聊天详情页；identity=${verification.name}；导航收据不等于已验证身份或回复完成")
                     return false
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
@@ -7165,6 +7225,31 @@ internal class MomoSocialAdapter(
                 activityClass = window?.activityClass, previousState = "PROFILE_SCROLL_PENDING",
                 currentState = "WAITING_PROFILE", reason = reason.take(160),
                 result = outcome.name, message = "next=$next;reacquire=true;dispatchObserved=${dispatchObserved ?: "UNKNOWN"}"
+            ))
+        }
+    }
+
+    /** Navigation return is a separate observation from profile ID and business completion. */
+    private fun recordIdentityProfileReturn(
+        taskId: String, anchorKey: String, window: WindowRef,
+        verification: MomoIdentityVerificationResult, reason: String, next: String
+    ) {
+        runCatching {
+            diagnostics.recordInput(RunDiagnosticInput(
+                eventType = "IDENTITY_PROFILE_RETURN_VERIFIED",
+                category = RunLogCategory.TASK,
+                level = RunLogLevel.INFO,
+                component = "MomoSocialAdapter",
+                taskId = taskId,
+                windowId = window.windowId,
+                packageName = window.packageName,
+                activityClass = window.activityClass,
+                pageGeneration = window.generation,
+                previousState = "PROFILE_RETURN_PENDING",
+                currentState = "ORIGINAL_SOURCE_VERIFIED",
+                reason = reason,
+                result = verification.name,
+                message = "anchorHash=${anchorKey.take(12)};navigationVerified=true;next=$next;businessCompletion=false"
             ))
         }
     }

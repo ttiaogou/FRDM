@@ -3,6 +3,15 @@ package com.freedom.adapters.social.momo
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.contact.ContactIdentityManager
+import com.freedom.features.conversation.domain.contact.ContactProfile
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.conversation.domain.message.ConversationMessageInput
+import com.freedom.features.conversation.domain.message.MessageStoreResult
+import com.freedom.features.conversation.ports.ConversationRepository
+import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
@@ -63,6 +72,77 @@ class MomoIdentityProfileRecoveryTest {
             policy.classifySubmission(GestureSubmission.REJECTED, false))
         assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, true))
+    }
+
+    @Test
+    fun profileReadAndResolverResultsDistinguishMissingFromExplicitConflict() {
+        val verified = ContactRowIdentity("snapshot", "row", "contact", ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
+        val missing = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "missing")
+        val conflict = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.AMBIGUOUS, 2, "conflict")
+        val unique = MomoSayHiPlatformIdentityReadout("sample-id", MomoSayHiPlatformIdentityStatus.CONFIRMED, 1, "unique")
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(missing, null))
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(unique, null))
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE, classifyMomoProfileIdentity(missing, verified))
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT, classifyMomoProfileIdentity(conflict, verified))
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_VERIFIED, classifyMomoProfileIdentity(unique, verified))
+    }
+
+    @Test
+    fun originalRowReturnReceiptIsIndependentOfIdentityResultAndCannotBeConsumedByAnotherRow() {
+        var failResolve = true
+        val repository = object : ConversationRepository {
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> {
+                if (failResolve) error("test resolver unavailable")
+                return emptyList()
+            }
+            override fun upsertContact(profile: ContactProfile) = Unit
+            override fun persistMessages(contactId: String, conversationId: String, identityConfidence: String,
+                capturedAtMillis: Long, messages: List<ConversationMessageInput>): MessageStoreResult =
+                error("identity test must not persist messages")
+        }
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "test-contact" })
+        val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
+        val other = anchor.copy(rowIndex = 2)
+        fun begin(id: String?, conflict: Boolean = false): PendingInboxIdentityCapture =
+            PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 0L, 5000L).apply {
+                platformUserId = id
+                profileReadCompleted = true
+                profileEntryVerified = id != null
+                profileIdentityConflict = conflict
+                assertNull(state.registerCapture(anchor.opaqueKey(), this) {})
+            }
+        val retry = begin("sample-id")
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_RETRYABLE,
+            state.completePendingInboxIdentityBinding(retry, true, {}, returnedToOriginalChat = true))
+        assertNull(state.cachedPlatformId(anchor.opaqueKey()))
+        assertFalse(state.hasIdentityConflict(anchor.opaqueKey()))
+        assertFalse(state.hasReturnReinspection(other.opaqueKey()))
+        assertFalse(state.consumeIdentityReturnReinspectionRequest(other.opaqueKey()))
+        assertTrue(state.hasReturnReinspection(anchor.opaqueKey()))
+        assertTrue(state.consumeIdentityReturnReinspectionRequest(anchor.opaqueKey()))
+        assertFalse(state.consumeIdentityReturnReinspectionRequest(anchor.opaqueKey()))
+        assertNull(state.checkCaptureAdmission(anchor.opaqueKey()) {})
+
+        failResolve = false
+        val success = begin("sample-id")
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_VERIFIED,
+            state.completePendingInboxIdentityBinding(success, true, {}, returnedToOriginalChat = true))
+        assertEquals("sample-id", state.cachedPlatformId(anchor.opaqueKey()))
+        assertTrue(state.consumeIdentityReturnReinspectionRequest(anchor.opaqueKey()))
+        assertNull(state.completePendingInboxIdentityBinding(retry, true, {}, returnedToOriginalChat = true))
+
+        state.resetForRun()
+        val conflict = begin(null, true)
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT,
+            state.completePendingInboxIdentityBinding(conflict, false, {}, returnedToOriginalChat = true))
+        assertNull(state.cachedPlatformId(anchor.opaqueKey()))
+        assertTrue(state.hasIdentityConflict(anchor.opaqueKey()))
+        assertFalse(state.hasIdentityConflict(other.opaqueKey()))
+        assertEquals(ContactIdentityCaptureRequestResult.REJECTED, state.checkCaptureAdmission(anchor.opaqueKey()) {})
+        assertTrue(state.consumeIdentityReturnReinspectionRequest(anchor.opaqueKey()))
+        assertFalse(state.consumeIdentityReturnReinspectionRequest(anchor.opaqueKey()))
+        state.resetForRun()
+        assertFalse(state.hasIdentityConflict(anchor.opaqueKey()))
     }
 
     @Test

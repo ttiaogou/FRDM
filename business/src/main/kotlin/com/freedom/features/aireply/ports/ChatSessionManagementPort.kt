@@ -100,6 +100,16 @@ interface ChatSessionManagementPort {
     /** Consumes the one-shot signal raised when profile identity returned to the original chat. */
     fun consumeIdentityReturnReinspectionRequest(): Boolean = false
 
+    /** Existing receipt narrowed to the exact original selection; legacy adapters retain their contract. */
+    fun hasPendingIdentityReturnReinspectionRequest(candidate: ChatListCandidateSnapshot): Boolean =
+        hasPendingIdentityReturnReinspectionRequest()
+
+    fun consumeIdentityReturnReinspectionRequest(candidate: ChatListCandidateSnapshot): Boolean =
+        consumeIdentityReturnReinspectionRequest()
+
+    /** Explicit conflict only, never inferred from missing ID or resolver unavailability. */
+    fun hasPrivateChatIdentityConflict(candidate: ChatListCandidateSnapshot): Boolean = false
+
     /**
      * Acquires a platform identity for a private-chat row that has no verified ID yet.
      * Implementations must use their validated profile-navigation and identity-parser path;

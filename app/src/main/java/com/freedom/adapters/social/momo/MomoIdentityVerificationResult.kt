@@ -1,6 +1,7 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 
 /** Adapter-level outcome; deliberately does not change the shared confidence model. */
 internal enum class MomoIdentityVerificationResult {
@@ -26,3 +27,16 @@ internal fun classifyMomoIdentityVerification(
         MomoIdentityVerificationResult.IDENTITY_VERIFIED
     else -> MomoIdentityVerificationResult.IDENTITY_RETRYABLE
 }
+
+/** Classify a complete final profile read separately from navigation proof. */
+internal fun classifyMomoProfileIdentity(
+    readout: MomoSayHiPlatformIdentityReadout,
+    resolved: ContactRowIdentity?
+): MomoIdentityVerificationResult = classifyMomoIdentityVerification(
+    confidence = resolved?.confidence?.takeIf {
+        readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()
+    },
+    contactId = resolved?.contactId,
+    explicitIdentityConflict = readout.status == MomoSayHiPlatformIdentityStatus.AMBIGUOUS &&
+        readout.candidateCount > 1
+)

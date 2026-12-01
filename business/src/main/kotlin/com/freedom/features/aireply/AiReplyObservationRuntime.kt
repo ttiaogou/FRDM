@@ -1158,7 +1158,8 @@ class AiReplyObservationRuntime(
         ).joinToString("|")
         if (expected.sessionKey != selectedKey || currentSessionKey != selectedKey ||
             expected.sourceWindowKey != sourceKey ||
-            chatSessionManagementPort.isSessionIdentityBlocked(selectedKey)
+            chatSessionManagementPort.isSessionIdentityBlocked(selectedKey) ||
+            chatSessionManagementPort.hasPrivateChatIdentityConflict(candidate)
         ) return false
         if (snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
             snapshot.packageName != targetPackage() ||
@@ -1172,7 +1173,8 @@ class AiReplyObservationRuntime(
             isExpectedPrivateSessionDetail(fresh) &&
             currentSessionHeaderMatchMode(fresh) != null &&
             currentSessionWindowKey == windowSessionKey(fresh) &&
-            hasSameWindowSession(snapshot, fresh)
+            hasSameWindowSession(snapshot, fresh) &&
+            !chatSessionManagementPort.hasPrivateChatIdentityConflict(candidate)
     }
 
 
@@ -1553,6 +1555,15 @@ class AiReplyObservationRuntime(
         return false
     }
 
+    private fun hasCurrentPrivateIdentityReturn(): Boolean =
+        currentSessionCandidate?.let { chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest(it) } == true
+
+    private fun consumeCurrentPrivateIdentityReturn(): Boolean =
+        currentSessionCandidate?.let { chatSessionManagementPort.consumeIdentityReturnReinspectionRequest(it) } == true
+
+    private fun hasCurrentPrivateIdentityConflict(): Boolean =
+        currentSessionCandidate?.let { chatSessionManagementPort.hasPrivateChatIdentityConflict(it) } == true
+
     /**
      * Diagnose a pending adapter receipt before any routing early-return. This check cannot
      * consume the receipt, change the lease or start OCR, even for UNKNOWN or stale pages.
@@ -1579,6 +1590,7 @@ class AiReplyObservationRuntime(
             snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE -> "CHAT_DETAIL_NOT_CONFIRMED"
             sessionManagerState != SessionManagerState.READING_SESSION -> "SESSION_NOT_READING"
             !hasBoundPrivateDetailRecoverySession() -> "SOURCE_SESSION_BINDING_MISSING"
+            !hasCurrentPrivateIdentityReturn() -> "RETURN_RECEIPT_SOURCE_MISMATCH"
             currentSessionHeaderMatchMode(snapshot) == null -> "CHAT_TITLE_MISMATCH"
             windowSessionKey(snapshot) == null -> "WINDOW_SESSION_KEY_MISSING"
             !isVerifiedRecoveredPrivateDetail(snapshot) -> "TARGET_SESSION_NOT_VERIFIED"
@@ -2213,7 +2225,7 @@ class AiReplyObservationRuntime(
             !receivedGreetingsTaskActive && !recoveryContext.pending &&
             sessionManagerState == SessionManagerState.READING_SESSION &&
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
-            chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest() &&
+            hasCurrentPrivateIdentityReturn() &&
             isVerifiedRecoveredPrivateDetail(inspection)
         val shouldCreateRouteRecovery = sessionRunStarted && activeTaskId != null &&
             !verifiedEntrySource && !recoveryContext.pending && selfInitiatedTransition == null &&
@@ -2627,7 +2639,7 @@ class AiReplyObservationRuntime(
                 if (freshWindowKey == null ||
                     (freshWindowKey != currentSessionWindowKey &&
                         !runCatching {
-                            chatSessionManagementPort.consumeIdentityReturnReinspectionRequest()
+                            consumeCurrentPrivateIdentityReturn()
                         }.getOrDefault(false))
                 ) {
                     recoveryContext.invalidateFingerprint()
@@ -2743,7 +2755,7 @@ class AiReplyObservationRuntime(
                     } else {
                         // Consume a same-window return signal too, so the ordinary observer
                         // cannot process the already-verified identity return a second time.
-                        chatSessionManagementPort.consumeIdentityReturnReinspectionRequest()
+                        consumeCurrentPrivateIdentityReturn()
                         lastIdentityReturnNotConsumedReason = null
                         onLog("AI 身份回接[RECOVERY_HANDOFF]：result=RESUMED；reason=FRESH_DETAIL_AND_LEASE_VERIFIED")
                         onLog("AI 聊天详情恢复[RECOVERY_VERIFIED]：原目标聊天与新窗口已复核；继续只读消息采集")
@@ -2924,7 +2936,7 @@ class AiReplyObservationRuntime(
             sessionManagerState == SessionManagerState.READING_SESSION &&
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
             isVerifiedRecoveredPrivateDetail(inspection) &&
-            chatSessionManagementPort.consumeIdentityReturnReinspectionRequest()
+            consumeCurrentPrivateIdentityReturn()
         ) {
             // Invalidate any pre-profile asynchronous OCR result before binding the
             // newly verified window; the next read must use this fresh observation.
@@ -2935,6 +2947,11 @@ class AiReplyObservationRuntime(
                 return
             }
             lastIdentityReturnNotConsumedReason = null
+            if (hasCurrentPrivateIdentityConflict()) {
+                onLog("IDENTITY_CONFLICT task=$PRIVATE_MESSAGES_TASK_ID;nextAction=SKIP_CURRENT_TARGET;returnVerified=true;reply=false")
+                scheduleRejectedSessionReturn(inspection)
+                return
+            }
             onLog("AI 身份回接[BUSINESS_HANDOFF]：result=CONSUMED；reason=FRESH_TARGET_CHAT_VERIFIED")
             onLog(
                 "AI 身份业务续接[IDENTITY_RETURN_CONFIRMED]：目标会话、任务租约和当前窗口已复核；" +
@@ -4150,6 +4167,8 @@ class AiReplyObservationRuntime(
         val target = binding.observedDetailTarget ?: return false
         // The unified recovery transaction has precedence over this ordinary observer.
         if (recoveryContext.pending) return false
+        // The existing rejected-session return verifier owns the next observation.
+        if (!binding.observedBusinessAdmitted && sessionManagerState == SessionManagerState.RETURNING_TO_SESSION_LIST) return true
         if (binding.observedBusinessAdmitted) {
             val sameDetail = observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 matchedRouteId == chatDetailRecoveryRoute.routeId && observedPrivateBindingMatches(snapshot)
@@ -4242,6 +4261,29 @@ class AiReplyObservationRuntime(
             onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_VERIFIED source=PROFILE_RETURN;listCursorPreserved=true")
             if (admitObservedPrivateBusiness(snapshot)) readVisibleMessages(snapshot)
             else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+        } else if (returned && outcome.failureReason == "IDENTITY_CONFLICT") {
+            // No synthetic source row or name-only reply. Reuse the rejected-session
+            // return path, bound to this observed detail's original visit and lease.
+            onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_CONFLICT returnVerified=true;nextAction=SKIP_CURRENT_TARGET;reply=false")
+            scheduleRejectedSessionReturn(snapshot, target)
+        } else if (returned && outcome.awaiting &&
+            chatSessionManagementPort.consumeObservedPrivateChatIdentityReturn(target)
+        ) {
+            // The navigation proof is valid even when ID resolution is retryable.
+            // Rebind the same visit to its fresh source, never admit name-only business.
+            val freshTarget = target.copy(snapshot = snapshot)
+            if (freshTarget.sourceWindow() == null) {
+                retireObservedPrivateDetail("IDENTITY_RETURN_SOURCE_UNVERIFIED")
+            } else {
+                if (freshTarget != target) chatSessionManagementPort.cancelObservedPrivateChatIdentityCapture(target)
+                privateMessagesTraversalTaskExecutor.currentSessionBinding = binding.copy(
+                    sourceWindowKey = requireNotNull(snapshot.windowIdentityKey()),
+                    chatWindowKey = windowKey, chatSurfaceKey = surfaceKey,
+                    observedDetailTarget = freshTarget
+                )
+                onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_RETRY returnVerified=true;businessAdmitted=false;visitRetained=true")
+            }
+            scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
         } else {
             // No name-only fallback or cached list ID for a detail-origin visit.
             onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_WAIT request=${outcome.request.name};verified=false")
@@ -6262,6 +6304,11 @@ class AiReplyObservationRuntime(
         }
         // Selected and recovered private visits use the same preparation before identity/OCR.
         // Pending send, draft, journal and profile-return guards remain independent.
+        if (privateDetail && !observedDetail && hasCurrentPrivateIdentityConflict()) {
+            onLog("IDENTITY_CONFLICT task=$PRIVATE_MESSAGES_TASK_ID;nextAction=SKIP_CURRENT_TARGET;reply=false")
+            scheduleRejectedSessionReturn(snapshot)
+            return
+        }
         if (privateDetail && trySearchUnreadPrivateDetail(batch, snapshot)) return
         var identityJustVerified = false
         if (privateDetail && !observedDetail) {
@@ -6298,6 +6345,10 @@ class AiReplyObservationRuntime(
                         } == true
                     ) return@schedule
                     val fresh = readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
+                    if (fresh != null && hasCurrentPrivateIdentityConflict() && isVerifiedRecoveredPrivateDetail(fresh)) {
+                        scheduleRejectedSessionReturn(fresh)
+                        return@schedule
+                    }
                     if (fresh == null || !isFreshCurrentTargetForIdentityFallback(fresh)) {
                         onLog("AI 身份降级计时：当前页面不属于已复核目标聊天；不处理历史或草稿，等待安全恢复")
                         return@schedule
@@ -6448,6 +6499,10 @@ class AiReplyObservationRuntime(
                         ) {
                             onLog("AI 联系人身份采集拒绝[IDENTITY_CAPTURE_REJECTED]：可能存在身份冲突；" +
                                 "保留原安全门禁，不允许仅凭昵称生成草稿")
+                            if (hasCurrentPrivateIdentityConflict() || identityOutcome.failureReason == "IDENTITY_CONFLICT" ||
+                                identityOutcome.failureReason == "EXPLICIT_IDENTITY_CONFLICT"
+                            ) scheduleRejectedSessionReturn(snapshot)
+                            else schedulePrivatePreSendReadRetry("IDENTITY_CAPTURE_REJECTED")
                             return
                         }
                         privateMessagesTraversalTaskExecutor.identityCaptureTerminalSessionKey = identitySessionKey
@@ -8868,7 +8923,25 @@ class AiReplyObservationRuntime(
      * Return only while the exact same target ChatActivity window is still active. Once the
      * session list is re-observed, the attempted key keeps this candidate from being tapped again.
      */
-    private fun scheduleRejectedSessionReturn(snapshot: ChatPageSnapshot) {
+    private fun scheduleRejectedSessionReturn(
+        snapshot: ChatPageSnapshot,
+        observedConflictTarget: ObservedPrivateChatIdentityTarget? = null
+    ) {
+        fun observedConflictSourceCurrent(page: ChatPageSnapshot): Boolean {
+            val target = observedConflictTarget ?: return false
+            val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return false
+            val original = target.sourceWindow() ?: return false
+            val live = page.messageListTarget?.window ?: return false
+            return !binding.observedBusinessAdmitted && binding.observedDetailTarget == target &&
+                observedTaskLeaseCurrent(binding) && target.runGeneration == currentRunGeneration() &&
+                original.packageName == live.packageName && original.windowId == live.windowId &&
+                page.conversationIdentityKey() == target.snapshot.conversationIdentityKey() &&
+                chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target) &&
+                !userInteractionActive && !isConversationDraftPending() &&
+                !isSendConfirmationPending() && !isSendControlRecoveryPending() &&
+                AndroidRecoveryExecutionGate.assess(page, targetPackage(),
+                    runCatching { inspectAndroidRecoveryReadiness(page) }.getOrNull()).allowed
+        }
         if (!canPerformPrivateMessagesUiAction()) {
             onLog("AI 会话安全返回被阻止：私人消息任务未持有 UI 操作权")
             recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_LEASE_LOST")
@@ -8876,7 +8949,8 @@ class AiReplyObservationRuntime(
         }
         val rejectedWindowKey = windowSessionKey(snapshot)
         if (snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-            snapshot.packageName != targetPackage() || rejectedWindowKey == null || currentSessionKey == null
+            snapshot.packageName != targetPackage() || rejectedWindowKey == null ||
+            (if (observedConflictTarget != null) !observedConflictSourceCurrent(snapshot) else currentSessionKey == null)
         ) {
             onLog("AI 会话管理已暂停：身份不匹配后无法确认当前聊天窗口；不执行返回或继续点击")
             recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_WINDOW_UNVERIFIED")
@@ -8899,7 +8973,8 @@ class AiReplyObservationRuntime(
 
             val current = runCatching { readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY) }.getOrNull()
             if (current == null || current.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-                current.packageName != targetPackage() || windowSessionKey(current) != rejectedWindowKey
+                current.packageName != targetPackage() || windowSessionKey(current) != rejectedWindowKey ||
+                (observedConflictTarget != null && !observedConflictSourceCurrent(current))
             ) {
                 onLog("AI 会话管理已暂停：身份不匹配后的返回前复核失败；不执行全局返回")
                 recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_PRECHECK_UNVERIFIED")
@@ -8923,8 +8998,17 @@ class AiReplyObservationRuntime(
                 ) return@verifyRejectedReturn
                 val returned = inspectFreshPageSnapshot()
                 if (returned?.pageKind == ChatPageKind.CHAT_LIST && returned.packageName == targetPackage()) {
-                    pageObservationCoordinator.lastPageInspection = returned
-                    handleSessionListPage(returned)
+                    if (observedConflictTarget != null) {
+                        // Do not admit or count the conflicted detail. The ordinary list
+                        // observer retains all existing startup/recovery checkpoints.
+                        retireObservedPrivateDetail("IDENTITY_CONFLICT_RETURN_VERIFIED")
+                        privateMessagesTraversalTaskExecutor.clearCurrentSession()
+                        sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+                        scheduleFullInspectionAfter(0L)
+                    } else {
+                        pageObservationCoordinator.lastPageInspection = returned
+                        handleSessionListPage(returned)
+                    }
                 } else {
                     onLog("AI 会话管理已暂停：身份不匹配后的返回未能确认会话列表；不继续点击")
                     recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_LIST_UNVERIFIED")
