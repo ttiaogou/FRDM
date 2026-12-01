@@ -2,6 +2,12 @@
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
+## 第五阶段第三批 CI 编译修复检查点（2026-12-01）
+
+- 基线 PP `caedf902c88fc66ecca1082b2ff7f78aefdd8fa4`；Freedom CI 46732139063：架构检查与 OCR APK 构建通过；主程序编译、测试作业及 CodeQL 均因 OcrReviewStore.kt:30 构造委托参数中未限定的 runCatching 隐式使用尚未初始化的 this 而失败。
+- 仅将该调用限定为顶层 kotlin.runCatching，保留原诊断回调、容量策略、存储所有权和其他第三批保护；原检测及测试不变。
+- 本地最小 Kotlin 构造函数复现：原表达式编译失败，限定顶层调用后编译成功。该复现不是完整 Android 构建，实际新 CI 与真机仍待验证。
+
 ## 第五阶段第三批 OCR 输入、插件与资源保护检查点（2026-12-01）
 
 - 基线 PP `5f4d56479f5c19e57296edbaa11490fd3ceb2b6a`，Freedom CI 46727831935 success。范围 BP-004/005/008/009，不处理其他候选。

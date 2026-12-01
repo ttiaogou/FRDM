@@ -301,5 +301,5 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | BP-005 | 现有 Host 在发现、显式绑定、连接回调、唤醒及缓存复用验证与 Freedom 的系统签名关系；Installer 先核验下载 APK 哈希、版本、当前签名集合再原子发布；签名轮换策略、Android 设备正负向安装和绑定待验 | VERIFY_PENDING |
 | BP-006/012 / AIOBS-004/005 | 现有 Incident 回调核对触发窗口/代次、拒绝失效上下文；导出区分延后证据与触发现场；截图写入失败保留具体状态；实际设备现场关联待验 | VERIFY_PENDING |
 | BP-007/010/011 / AIOBS-002/006 | UI 主线程 I/O、诊断串行等待、长期稳定性尚未整改或验证 | CANDIDATE |
-| BP-008 / AIOBS-007/010 | 现有 OcrReviewStore 新写入 256 MiB/8192 文件及目录节点预算（含临时文件预留）；超限或盘点失败拒绝新证据并进入现有日志，不自动删除既有用户证据；沿用手动清理，独立 JVM 测试与真机吞吐待验；其他样本/导出隐私不在本批 | VERIFY_PENDING |
+| BP-008 / AIOBS-007/010 | 现有 OcrReviewStore 新写入 256 MiB/8192 文件及目录节点预算（含临时文件预留）；超限或盘点失败拒绝新证据并进入现有日志，不自动删除既有用户证据；沿用手动清理，CI 46732139063 暴露构造委托隐式 this 编译失败，已限定顶层 kotlin.runCatching；独立 JVM 测试、完整 CI 与真机吞吐待验；其他样本/导出隐私不在本批 | VERIFY_PENDING |
 | BP-013 / R10-003 | 节点树缺失原因仍待统一核验 | CANDIDATE |

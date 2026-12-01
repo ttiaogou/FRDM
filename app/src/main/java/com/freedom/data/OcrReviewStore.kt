@@ -27,7 +27,7 @@ class OcrReviewStore internal constructor(
         File(context.applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
             ?: context.applicationContext.filesDir, "FreedomOcrReview"),
         onDiagnostic = { message ->
-            runCatching { RunDiagnosticsManager.get(context.applicationContext).recordLog(message) }
+            kotlin.runCatching { RunDiagnosticsManager.get(context.applicationContext).recordLog(message) }
         }
     )
 
