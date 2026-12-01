@@ -1,4 +1,4 @@
-AGENTS.md — Freedom 工程架构与执行规范
+## AGENTS.md — Freedom 工程架构与执行规范
 
 技术修正不取消原目标：与 Android 能力/API/现状冲突时，须标记“冲突/需决策”或“技术表达需修正”，说明冲突位置、平台限制、影响范围与可选实现，优先保留原目标；不得以“技术上不方便/当前没有实现/更简单”删减原目标；
 
@@ -53,4 +53,5 @@ AGENTS.md — Freedom 工程架构与执行规范
 ### 独立治理任务
 
 [持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
+
 [职责归属表](docs/audits/RESPONSIBILITY_MAP.md)、[审计台账](docs/audits/AUDIT_REGISTER.md)和[检查点](docs/audits/AUDIT_CHECKPOINT.md)用于记录职责、问题及状态，不另行制定规则或授权修改。按持续架构治理规则在相关任务中查阅和维护。
