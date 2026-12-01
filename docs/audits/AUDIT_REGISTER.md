@@ -295,11 +295,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 
 | 关联事项 | 本批实现与剩余缺口 | 状态 |
 |---|---|---|
-| BP-001/002 | OWN-24：原严格解析与原子替换保留，第二批补充严格 UTF-8、缺失/损坏/认证/写入失败区别、全量验证后迁移与发送只读 UNKNOWN 保护；独立 JVM 组件测试已增加，CI/设备验证待验 | VERIFY_PENDING |
-| BP-003 / AIOBS-010 | 整任务与分段账本复用 Keystore AES-GCM，独立密钥域，原文件名及业务字段不变、旧格式验证后原子迁移；历史残留临时文件、降级、设备密钥及其他 OCR/导出隐私边界待专项核验 | VERIFY_PENDING |
-| BP-004/009 / R09G-G06 | 保留既有 L10 顺序、代次及批次准入；本批共享原尺寸/字节限额，FD 读取截止时间、单一解码所有权及服务输入锁串行解码（不占用引擎生命周期锁）；先在原 OCR worker 编码，再由现有传输线程有界非阻塞写入字节，避免图片跨越 worker 寿命；标注异常释放；Android FD/性能/真机待验 | VERIFY_PENDING |
-| BP-005 | 现有 Host 在发现、显式绑定、连接回调、唤醒及缓存复用验证与 Freedom 的系统签名关系；Installer 先核验下载 APK 哈希、版本、当前签名集合再原子发布；签名轮换策略、Android 设备正负向安装和绑定待验 | VERIFY_PENDING |
-| BP-006/012 / AIOBS-004/005 | 截图请求限定触发后5秒内开始，既有窗口/代次双重校验；单次工作执行、PNG 编码移出主线程，明确 busy、超时、封存未完成、容量、回调、写入及文件/元数据不一致。后续证据不冒充触发瞬间；Android 实际场景待验 | VERIFY_PENDING |
-| BP-007/010/011 / AIOBS-002/006 | 第四批 CI 46737481985 success。BP-011：现有 writer 不再等待截图，单个无排队 worker；完成票据只由 FIFO writer 写入，封存时未完成拒绝迟到结果。BP-007：截图 PNG 编码移出主线程；冷启动诊断恢复、授权与业务账本/样本同步 I/O 仍保留原契约，需专项生命周期迁移或设备证据，不能宣称完全消除。BP-010 长时设备验证待验 | VERIFY_PENDING |
-| BP-008 / AIOBS-007/010 | 现有 OcrReviewStore 新写入 256 MiB/8192 文件及目录节点预算（含临时文件预留）；超限或盘点失败拒绝新证据并进入现有日志，不自动删除既有用户证据；沿用手动清理，CI 46732139063 暴露构造委托隐式 this 编译失败，已限定顶层 kotlin.runCatching；独立 JVM 测试、完整 CI 与真机吞吐待验；其他样本/导出隐私不在本批 | VERIFY_PENDING |
-| BP-013 / R10-003 | 节点采集缺失原因由原路径记录到精确任务/窗口/触发序列，封存附 node_tree_status.json；AI 导出区分已链接/无有效关联/附件缺失；无匹配上下文不猜测原因。原节点预算和业务授权不改，真机待验 | VERIFY_PENDING |
+| BP-001/002 | OWN-24；严格解析、全量迁移、原子替换和 UNKNOWN 保护已实现；基线 `32e726f` 的 CI 46740518728 与 ReplyLedgerPersistenceTest 7/7 实际通过。Android Keystore、设备文件系统及断电验证未执行；不得关闭 | VERIFY_PENDING |
+| BP-003 / AIOBS-010 | 整任务和分段账本独立密钥域及 AES-GCM 加密，原字段/文件名、发送去重语义保留；同基线 ReplyLedgerPersistenceTest 7/7 通过（JVM 加密实现/迁移/故障保护）。Android 实际密钥、升级/降级、残留临时文件及其他 OCR/导出隐私未验 | VERIFY_PENDING |
+| BP-004/009 / R09G-G06 | 主机/插件共享尺寸字节限额、FD 有界读写、串行解码、标注及图像传输所有权保护；CI 46740518728 架构门禁、主程序/插件构建及 OcrProtectionTest 5/5 通过。Android FD/解码、原生资源释放及实际性能未验；5项 JVM 测试不冒充平台输入行为证明 | VERIFY_PENDING |
+| BP-005 | Host 发现/绑定/回调/唤醒/复用及 Installer 发布前签名校验已实现；CI 46740518728 的两 APK 签名检查和 OcrProtectionTest 5/5 通过（含签名集合反例）。开发签名跨构建批次持久化、安装/绑定正负向及签名轮换真机未验 | VERIFY_PENDING |
+| BP-006/012 / AIOBS-004/005 | 5秒触发准入、窗口代次复核、截图缺失/写入失败/封存迟到原因已实现；CI 46740518728 R11 与 RunDiagnosticsStabilityTest 5/5 通过，截图忙碌、完成、封存后迟到及拒绝已具组件证据。故障现场实际匹配及平台回调时效未验 | VERIFY_PENDING |
+| BP-007/010/011 / AIOBS-002/006 | BP-007 部分整改：启动封存等待、归档扫描、AI 配置及 PNG 编码移出主线程；MonitorStore.setRunning 同步 commit、RunDiagnosticsManager 初始化/恢复/marker 写入、LocalReplyTaskRepository/LocalReplySegmentTaskRepository 同步事务及 MomoChatSessionSampleStore 同步归档/节点写入仍有源码缺口，禁止冒充完全消除。BP-010：取消任务/滚动容量测试；BP-011：单截图 worker、FIFO 写入及封存后拒绝迟到，CI 46740518728 RunDiagnosticsStabilityTest 5/5 通过。BP-007 源码未结，BP-010/011 Android 实测未执行 | VERIFY_PENDING |
+| BP-008 / AIOBS-007/010 | OcrReviewStore 256 MiB/8192节点准入、原子更新、超限拒绝且旧证据保留；CI 46740518728 OcrProtectionTest 5/5 通过（签名与4项存储组件场景）。设备外部存储原子移动、历史超限和吞吐/保留周期仍待验，不自动删除旧样本 | VERIFY_PENDING |
+| BP-013 / R10-003 | 节点采集缺失原因与精确触发序列关联，封存 node_tree_status.json，AI 导出区分有效关联与缺失；CI 46740518728 RunDiagnosticsStabilityTest 5/5（含缺失状态）与架构门禁通过。真实窗口/节点权限及各种故障路径完整性未验 | VERIFY_PENDING |

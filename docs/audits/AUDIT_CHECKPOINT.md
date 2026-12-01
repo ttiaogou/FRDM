@@ -2,6 +2,38 @@
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
+## 底层保护第六阶段：最终验收与工程收口（2026-12-01）
+
+- reviewedHead: `32e726fbc99566b9f9b8feb0dc5c9001cf669fc1`；reviewedTree: `e023288290eb03696515e7127e25d8a9e7268846`；仓库 ttiaogou/FRDM，分支 PP。实际完整 Freedom CI [46740518728](https://github.com/ttiaogou/FRDM/actions/runs/46740518728) success，源码导出 46740518712 success。六个 job（架构、动作/业务、两个 APK、CodeQL、发布）均 success；两 APK 签名检查与 verified APK artifact 上传通过，不代表不同批次 debug 签名一致或正式设备验收。
+- 实际读取本轮 Gradle-test-reports artifact 15538970709 ZIP，SHA-256 `98f18735668dcc5cda704e9c901584ab4a8d02331a59bdcc94a9de0e9d381b25`。11 份 JUnit XML 共32项，失败0、错误0、跳过0；三条黄金闭环各1，身份/私聊子事务恢复各3，手势6，ReplyLedgerPersistenceTest 7，OcrProtectionTest 5，RunDiagnosticsStabilityTest 5。日志实际执行 :app:testDebugUnitTest、:business:test、:gesture-core:test（非 FROM-CACHE），OCR plugin:testDebugUnitTest NO-SOURCE。现有结果门禁输出 GESTURE_BEHAVIOR_PASSED（6项）及 BUSINESS_CAPABILITY_EVIDENCE_PASSED（11份报告、13能力组）。架构组 171 项通过；未将 JVM 夹具等同于设备端到端。
+- 自规范正式接入 `7ccccc0e5030e842c2043cdaea8718050a9563eb` 起至 reviewedHead：7个提交，30个路径变化，3个新增独立组件测试文件，无删除。实际比较28个受保护路径（含14分片、现行/原始归档、AGENTS、完整性清单、三黄金入口、原主要架构/业务检测、workflow），blob 全部相同。现行源码434份；12份 Kotlin 测试及辅助源（11测试类+1辅助）、55份 Python 架构测试文件。统计不等于逐方法穷尽审计。R11 仅增断言，原有门禁未取消。
+
+### 14份规范复核矩阵
+
+| 分片 | 原职责/实现 | 本次验收结论 |
+| --- | --- | --- |
+| 01 | 服务、订阅、运行授权、生命周期日志 | 已有保护及架构门禁；Android 重连/冷启动与授权持久化待验 |
+| 02 | PageObservationCoordinator / RunSessionCoordinator / TaskCoordinator / UiWriteAuthorization | 唯一观察/租约/写入权、代次和恢复；三黄金自动回归通过，真机待验 |
+| 03 | AndroidAccessibilityEventPipeline / AndroidNodeSnapshotReader | 有界检索、事件过滤和刷新；架构/业务门禁通过，设备覆盖未穷尽 |
+| 04 | GestureExecutionCoordinator / AndroidGestureDispatcher | 唯一动作与结果闭环；架构及动作回归通过，Android 平台回调待验 |
+| 05 | 手势安全区域 | 现有几何行为门禁通过，不改算法 |
+| 06 | 手势轨迹/滑动 | 现有动态及滑动行为门禁通过，不改算法 |
+| 07 | 时间策略 | 原参数与行为保留；未单独完成所有时序分布真机测量 |
+| 08 | 现有手势可视化 | 现有安全边界保留，设备权限/旋转/覆盖层异常待验 |
+| 09 | 输入和发送安全 | 原分段、最终写入及确认保护保留；黄金/恢复测试通过，设备待验 |
+| 10 | AI 回复及仓储去重 | 三黄金及独立持久化组件回归通过；实际模型/发送/返回仍需设备 |
+| 11 | 并发与资源 | OCR、诊断、容量、调度及部分 UI I/O 已整改；BP-007 同步 I/O 仍有源码缺口 |
+| 12 | 数据与通信 | 三仓储保护、OCR 身份、容量和原有隐私门禁；设备密钥/签名/留存及其他敏感证据未全面核验 |
+| 13 | 异常稳定性 | 失败分类、部分线程/资源保护和压力夹具通过；BP-007、BP-010 未结 |
+| 14 | 统一观测 | 有界异步截图/节点缺失/统一导出；实际故障现场及封存设备复核待验 |
+
+### 结项与未结边界
+
+- 自动化工程验收 PASS（以 reviewedHead 的实际 CI/XML 为准）；BP-001～013 均已实施相应整改，但不将部分整改、组件证据及 Android 未测项标成 CLOSED。第六阶段文档验收已记录，正式设备验收 BLOCKED。
+- BP-007 仍有明确源码缺口：MonitorStoreRepository.init 与 RunDiagnosticsManager.init/recoverPreviousRunIfNeeded 在构造链执行目录、封存及读取；MonitorStore.setRunning 在同步锁内 commit（返回值未判定）与 beginRun/finishRun；RunDiagnosticsManager.writeMarker 仍存在同步 I/O 及失败处理限制；LocalReplyTaskRepository/LocalReplySegmentTaskRepository 同步锁及加密文件事务；MomoChatSessionSampleStore.beginRun/recordNodeTree/finishRun 同步 I/O（MomoSocialAdapter 的结构读取调用）。必须沿原调用者确定实际线程、事务提交和停止/重启因果，再迁移；不允许直接 apply() 或取消确认/安全门。此阶段未改生产源码，不能核销 BP-007。
+- 设备验收最小矩阵：同一已核验 APK/插件签名的升级与冷启动，重复启停/授权撤销及进程中断；私聊2人→招呼2人→私聊续接并含头像/资料页暂态失败；浏览图片切换及 Back 后继续；故障截图/节点树及缺失原因、旧回调/封存后证据隔离；OCR 失败/重连、账本迁移/去重、长期运行 ANR/OOM/资源曲线与导出完整性。实际设备证据 NOT_RUN，具体时长/阈值不擅自设为通过标准。旧真机证据不自动迁移为本 HEAD 的新验收。
+- 本轮仅更新现有审计台账、检查点与黄金闭环证据记录，未新增文件、规范、测试体系或生产变更。结项记录提交 SHA 与其文档 CI 以实际 Git/Actions 为准，不重复提交自引用状态。以后按现有治理执行已登记缺口，不另建治理阶段；不以本记录授权架构重建。
+
 ## 第五阶段集中收尾检查点（2026-12-01）
 
 - 基线 PP `10cc23fa32cb9243984dd93f7b2fef2fe8578a80`，Freedom CI 46737481985 success。范围 BP-006/007/011/012/013；既有业务、手势、页面指纹、授权及导出 owner 不变。

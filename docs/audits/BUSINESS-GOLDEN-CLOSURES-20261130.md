@@ -181,3 +181,16 @@
 - 自动化 PENDING；设备 NOT_RUN；本次未新增测试文件、导出入口、恢复所有者、手势或页面指纹。未覆盖所有恢复子事务的最终闭环关联，须继续核验，不能声明专项正式验收完成。
 
 - CI 46715045753：架构组通过；业务组仅招呼黄金闭环失败（`PrivateMessagesGoldenClosureTest.kt:1000`）。旧结构异步结果交付后仍留在模拟调度器 0ms 队列，单次执行无法保证新结构回调已运行。修复夹具按 FIFO 有界排空即时回调，在恢复期间实际执行旧回调并验证无结算、无发送事实重复写入、原检查点保留；恢复后实际执行新回调，保留同 trace 成功断言并增加唯一结果、最终样本保存和原返回提交断言。未修改生产恢复、安全或调度逻辑，未执行延迟计时器。修复 CI PENDING；设备 NOT_RUN。
+
+## 底层保护第六阶段：最终自动化证据（2026-12-01）
+
+- 核验 PP `32e726fbc99566b9f9b8feb0dc5c9001cf669fc1`，Freedom CI [46740518728](https://github.com/ttiaogou/FRDM/actions/runs/46740518728) success；实际下载 Gradle-test-reports artifact 15538970709，SHA-256 `98f18735668dcc5cda704e9c901584ab4a8d02331a59bdcc94a9de0e9d381b25`。11份 JUnit XML 共32项，失败/错误/跳过均0；业务结果验证器确认11份本轮报告、13能力组。原三条黄金入口及原断言自规范正式接入以来未改。
+
+| 黄金入口 | 实际执行用例 | 自动化 | 当前版本真机 |
+| --- | --- | --- | --- |
+| G-PRIVATE | PrivateMessagesGoldenClosureTest.readsConfirmsCountsReturnsAndContinuesToNextPrivateUser | PASS（1/1） | NOT_RUN |
+| G-GREETINGS | ReceivedGreetingsGoldenClosureTest.handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting | PASS（1/1） | NOT_RUN |
+| G-BROWSE | BrowseGoldenClosureTest.readsObjectPagesImagesConfirmsReturnAndContinuesNextObject | PASS（1/1） | NOT_RUN |
+
+- 独立支撑：MomoIdentityProfileRecoveryTest 3/3、MomoPrivateFollowUpRecoveryTest 3/3、手势6/6、ReplyLedgerPersistenceTest 7/7、OcrProtectionTest 5/5、RunDiagnosticsStabilityTest 5/5。均非新的业务黄金入口；不能把组件保护替换为实际业务闭环。
+- 正式验收仍需最新 APK 真机闭环、故障现场及 BP-007 的剩余源码缺口核销。旧真机归档保持原状态；不擅自晋级 DEVICE_ACCEPTED/PROTECTED，也不删除历史 PENDING 记录。
