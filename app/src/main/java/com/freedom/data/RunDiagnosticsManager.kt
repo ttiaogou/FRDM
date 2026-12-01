@@ -28,7 +28,8 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import android.os.Looper
 import java.util.concurrent.ScheduledFuture
 
 /**
@@ -108,6 +109,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var finishResult: String = "STOPPED",
         var finishReason: String? = null,
         var fallbackFinishFuture: ScheduledFuture<*>? = null,
+        var immediateFinalizationScheduled: Boolean = false,
         var incidentExpiryFuture: ScheduledFuture<*>? = null,
         val finishLatch: CountDownLatch = CountDownLatch(1),
         val recentEvents: ArrayDeque<RunDiagnosticEvent> = ArrayDeque()
@@ -121,9 +123,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
     private val markerFile = File(rootDirectory, MARKER_FILE)
     private val historyLock = Any()
-    private val finishScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "Freedom-RunDiagnosticsFinish").apply { isDaemon = true }
-    }
+    private val finishScheduler = createRunDiagnosticsFinishScheduler()
     private val writer = ThreadPoolExecutor(
         1,
         1,
@@ -164,7 +164,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // A sample archive is only exportable after its task stopped. If the diagnostic manager
         // has already received that stop request but its fallback timer has not fired yet, ask it
         // to run the idempotent finalizer now so the paired report is available in this export.
-        if (shouldRequestFinalization) finishRun()
+        if (shouldRequestFinalization) synchronized(this) {
+            // The original run may have been detached while the export worker
+            // was waking up. Never issue a stop against a replacement run.
+            if (activeRun === state && state.finishRequested) finishRun()
+        }
         val completed = runCatching { state.finishLatch.await(timeoutMillis, TimeUnit.MILLISECONDS) }
             .getOrDefault(false)
         if (!completed) return false
@@ -182,18 +186,32 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun isSafeRunId(value: String): Boolean =
         value.matches(Regex("[A-Za-z0-9._-]{1,120}")) && value != "." && value != ".."
 
+    @Synchronized
+    override fun isReadyForRunStart(): Boolean =
+        activeRun?.finishRequested != true && !finalizationPending
+
+    override fun awaitReadyForRunStart(timeoutMillis: Long): Boolean {
+        require(timeoutMillis >= 0L)
+        check(Looper.myLooper() != Looper.getMainLooper()) { "诊断封存等待必须在工作线程执行" }
+        val state = synchronized(this) {
+            activeRun?.takeIf { it.finishRequested } ?: finalizingRun
+        }
+        if (state != null) {
+            val completed = try {
+                state.finishLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!completed) return false
+        }
+        return isReadyForRunStart()
+    }
+
     fun beginRun(mode: String, resumedAfterProcessRecovery: Boolean = false): String {
-        // Give the service's runtime cleanup a short window to append its final evidence after
-        // the persisted run-intent flag is cleared. Do not hold this manager lock while waiting.
-        val closingRun = synchronized(this) { activeRun?.takeIf { it.finishRequested } }
-        if (closingRun != null) {
-            runCatching { closingRun.finishLatch.await(4, TimeUnit.SECONDS) }
-        }
-        val shouldAwaitFinalizer = synchronized(this) { finalizationPending }
-        if (shouldAwaitFinalizer) {
-            // Wait without holding the manager lock: queued writer tasks update counters under it.
-            runCatching { writer.submit {}.get(10, TimeUnit.SECONDS) }
-        }
+        // Do not wait for a previous writer/finalizer from the UI or while the
+        // caller holds MonitorStore's lock. The start UI performs readiness
+        // waiting before publishing run intent. Other callers must be ready.
         return synchronized(this) {
             activeRun?.let {
                 check(!it.finishRequested) { "上一次诊断报告仍在收尾，无法复用已关闭的运行会话" }
@@ -474,9 +492,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             if (!reason.isNullOrBlank()) state.finishReason = reason
             // The owning service calls this after runtime cleanup; cancel the fallback timer so
             // the report cannot seal before the runtime/archive cleanup has appended its evidence.
-            state.fallbackFinishFuture?.cancel(false)
-            state.fallbackFinishFuture = null
-            finishScheduler.execute { finalizeRequestedRun(state) }
+            if (!state.immediateFinalizationScheduled) {
+                state.immediateFinalizationScheduled = true
+                state.fallbackFinishFuture?.cancel(false)
+                state.fallbackFinishFuture = null
+                finishScheduler.execute { finalizeRequestedRun(state) }
+            }
             return
         }
         state.finishRequested = true
@@ -1326,3 +1347,13 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         while (state.recentEvents.size > MAX_RECENT_EVENTS) state.recentEvents.removeFirst()
     }
 }
+
+
+/** Construction of the existing single diagnostic finalization scheduler. */
+internal fun createRunDiagnosticsFinishScheduler(): ScheduledThreadPoolExecutor =
+    ScheduledThreadPoolExecutor(1) { runnable ->
+        Thread(runnable, "Freedom-RunDiagnosticsFinish").apply { isDaemon = true }
+    }.apply {
+        // Cancelled delayed callbacks must not accumulate during long-running sessions.
+        removeOnCancelPolicy = true
+    }

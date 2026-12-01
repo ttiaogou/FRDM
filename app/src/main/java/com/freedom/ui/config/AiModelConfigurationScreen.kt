@@ -44,6 +44,12 @@ internal class AiModelConfigurationScreen(
     private var modelNameValue: TextView? = null
     private var customEndpointInput: EditText? = null
     private var customModelInput: EditText? = null
+    private var savePending = false
+
+    companion object {
+        private val saveInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun isSaveInProgress(): Boolean = saveInProgress.get()
+    }
 
     fun create(): View {
         val root = LinearLayout(activity).apply {
@@ -362,14 +368,15 @@ internal class AiModelConfigurationScreen(
             current = configuration.apiBaseUrl,
             hint = "例如 https://api.example.com/v1",
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        ) { value ->
+        ) { value, input, dialog ->
             val next = configuration.copy(apiBaseUrl = value).normalized()
             next.validationError()?.let { throw IllegalArgumentException(it) }
-            configuration = next
-            apiAddressValue?.text = next.apiBaseUrl.ifBlank { "未设置" }
-            customEndpointInput?.setText(next.apiBaseUrl)
-            if (next.apiKey.isNotBlank()) loadRemoteModels(next.apiBaseUrl, next.apiKey)
-            onSave(next).getOrThrow()
+            saveConfiguration(next, input, dialog) {
+                configuration = next
+                apiAddressValue?.text = next.apiBaseUrl.ifBlank { "未设置" }
+                customEndpointInput?.setText(next.apiBaseUrl)
+                if (next.apiKey.isNotBlank()) loadRemoteModels(next.apiBaseUrl, next.apiKey)
+            }
         }
     }
 
@@ -417,12 +424,12 @@ internal class AiModelConfigurationScreen(
                 return@showEditorDialog
             }
             val next = configuration.copy(modelName = value).normalized()
-            configuration = next
-            selectedModelName = value
-            modelNameValue?.text = value
-            customModelInput?.setText(value)
-            onSave(next).getOrThrow()
-            dialog.dismiss()
+            saveConfiguration(next, input, dialog) {
+                configuration = next
+                selectedModelName = value
+                modelNameValue?.text = value
+                customModelInput?.setText(value)
+            }
         }
     }
 
@@ -431,15 +438,14 @@ internal class AiModelConfigurationScreen(
         current: String,
         hint: String,
         inputType: Int,
-        onSaveValue: (String) -> Unit
+        onSaveValue: (String, EditText, android.app.AlertDialog) -> Unit
     ) {
         val input = FreedomUi.editorInput(activity, dp, current, inputType, hint)
         val content = FreedomUi.editorContent(activity, dp)
         FreedomUi.addEditorInput(content, input, dp)
         val dialog = FreedomUi.createEditorDialog(activity, title, content)
         FreedomUi.showEditorDialog(dialog, activity, dp, input) {
-            runCatching { onSaveValue(input.text.toString().trim()) }
-                .onSuccess { dialog.dismiss() }
+            runCatching { onSaveValue(input.text.toString().trim(), input, dialog) }
                 .onFailure { input.error = it.message ?: "输入内容无效" }
         }
     }
@@ -529,24 +535,63 @@ internal class AiModelConfigurationScreen(
                 input.error = "模型配置不完整，请检查服务商和模型选择"
                 return@showEditorDialog
             }
-            onSave(next).fold(
-                onSuccess = {
-                    configuration = next
-                    savedConfiguration = next
-                    runCatching { onCloudConsentChanged(next.apiKey.isNotBlank()) }
-                        .onFailure { failure ->
-                            showStatus(failure.message ?: "保存云端授权状态失败。", error = true)
-                        }
-                    apiKeyValue?.text = if (next.apiKey.isBlank()) "未设置" else "已保存 · 点击编辑"
-                    apiKeyStatus?.text = apiKeyStatusText()
-                    if (next.apiKey.isNotBlank()) loadRemoteModels(next.apiBaseUrl, next.apiKey)
-                    showStatus("模型配置已保存。", error = false)
+            saveConfiguration(next, input, dialog, updateConsent = true) { consentFailure ->
+                configuration = next
+                savedConfiguration = next
+                apiKeyValue?.text = if (next.apiKey.isBlank()) "未设置" else "已保存 · 点击编辑"
+                apiKeyStatus?.text = apiKeyStatusText()
+                if (next.apiKey.isNotBlank()) loadRemoteModels(next.apiBaseUrl, next.apiKey)
+                if (consentFailure == null) showStatus("模型配置已保存。", error = false)
+                else showStatus(consentFailure.message ?: "保存云端授权状态失败。", error = true)
+            }
+        }
+    }
+
+    /** Persist only explicit user edits; no UI update is published before durable save. */
+    private fun saveConfiguration(
+        next: AiModelConfiguration,
+        input: EditText,
+        dialog: android.app.AlertDialog,
+        updateConsent: Boolean = false,
+        onSaved: (Throwable?) -> Unit
+    ) {
+        if (savePending) return
+        if (!saveInProgress.compareAndSet(false, true)) {
+            input.error = "另一项配置正在保存，请稍后重试"
+            return
+        }
+        savePending = true
+        fun setSaving(saving: Boolean) {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = !saving
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.isEnabled = !saving
+            dialog.setCancelable(!saving)
+        }
+        setSaving(true)
+        val worker = Thread({
+            val saved = runCatching { onSave(next).getOrThrow() }
+            val consentFailure = if (saved.isSuccess && updateConsent) {
+                runCatching { onCloudConsentChanged(next.apiKey.isNotBlank()) }.exceptionOrNull()
+            } else null
+            saveInProgress.set(false)
+            activity.runOnUiThread {
+                savePending = false
+                if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@runOnUiThread
+                setSaving(false)
+                saved.onSuccess {
+                    onSaved(consentFailure)
                     dialog.dismiss()
-                },
-                onFailure = { failure ->
+                }.onFailure { failure ->
                     input.error = failure.message ?: "保存失败，请检查安全存储状态"
                 }
-            )
+            }
+        }, "Freedom-AI-Configuration-Save").apply { isDaemon = true }
+        try {
+            worker.start()
+        } catch (failure: Exception) {
+            saveInProgress.set(false)
+            savePending = false
+            setSaving(false)
+            input.error = "无法启动安全保存：${failure.javaClass.simpleName}"
         }
     }
 

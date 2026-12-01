@@ -81,6 +81,14 @@ object MonitorStore {
     fun setRunning(context: Context, running: Boolean) {
         val store = prefs(context)
         val wasRunning = store.getBoolean(KEY_RUNNING, false)
+        // The user command prepares prior diagnostic finalization before entering
+        // this synchronized state owner. Do not publish a start that would block
+        // while the prior writer is trying to acquire the display-log lock.
+        if (running && !wasRunning) {
+            check(RunDiagnosticsManager.get(context).isReadyForRunStart()) {
+                "上一次运行诊断仍在封存"
+            }
+        }
         // Persist only user authorization; a page route is never restored from preferences.
         store.edit().putBoolean(KEY_RUNNING, running).remove(LEGACY_ACTIVE_RUN_MODE).commit()
         if (running && !wasRunning) {

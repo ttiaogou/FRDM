@@ -9,6 +9,9 @@ import com.freedom.core.logging.RunLogLevel
 /** Application-facing diagnostics capability; concrete file and retention details stay in Data. */
 interface RunDiagnosticsPort {
     fun activeRunId(): String?
+    /** Readiness only; this never grants run authorization or starts another run. */
+    fun isReadyForRunStart(): Boolean
+    fun awaitReadyForRunStart(timeoutMillis: Long = 14_000L): Boolean
     fun awaitFinalizedRun(runId: String, timeoutMillis: Long = 8_000L): Boolean
     fun latestReportText(): String
     /** Export only sealed history; the data owner prevents concurrent retention eviction. */

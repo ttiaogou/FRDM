@@ -92,6 +92,10 @@ class MainActivity : Activity() {
     private var pendingFloatingAction: String? = null
     private val archiveSealHandler = Handler(Looper.getMainLooper())
     private var archiveSealWaitRunnable: Runnable? = null
+    // Activity-scoped I/O admission, not a second archive or run-state owner.
+    private var archiveReadWorker: Thread? = null
+    private var runStartWaitWorker: Thread? = null
+    private var modelConfigurationReadWorker: Thread? = null
     private var activityResumed = false
     private var imagePoolOperationRunning = false
     private enum class Screen { CONFIGURATION, PERSONALIZATION, AI_MODEL_CONFIGURATION }
@@ -306,11 +310,17 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         archiveSealWaitRunnable?.let { archiveSealHandler.removeCallbacks(it) }
         archiveSealWaitRunnable = null
+        archiveReadWorker?.interrupt()
+        archiveReadWorker = null
+        modelConfigurationReadWorker?.interrupt()
+        modelConfigurationReadWorker = null
+        cancelPendingRunStart()
         super.onDestroy()
     }
 
     override fun onPause() {
         activityResumed = false
+        cancelPendingRunStart()
         gestureCalibrationUi.onPause()
         if (receiverRegistered) {
             runCatching { unregisterReceiver(refreshReceiver) }
@@ -1378,27 +1388,52 @@ class MainActivity : Activity() {
 
     /** Opens the locally encrypted model configuration and its cloud-processing consent. */
     private fun showAiModelConfigurationPage() {
-        val loaded = runCatching { aiModelConfigurationRepository.load() }
-        val configuration = loaded.getOrElse { failure ->
-            val dialog = AlertDialog.Builder(this)
-                .setTitle("无法读取 AI 模型配置")
-                .setMessage(failure.message ?: "本机加密配置无法读取。原有密文未被删除。")
-                .setPositiveButton("返回") { _, _ -> showConfigurationPage() }
-                .create()
-            dialog.show()
+        if (modelConfigurationReadWorker != null) return
+        if (AiModelConfigurationScreen.isSaveInProgress()) {
+            Toast.makeText(this, "AI 模型配置正在保存，请稍后打开", Toast.LENGTH_SHORT).show()
             return
         }
-        currentScreen = Screen.AI_MODEL_CONFIGURATION
-        setContentView(
-            AiModelConfigurationScreen(
-                activity = this,
-                dp = ::dp,
-                initialConfiguration = configuration,
-                onBack = ::showConfigurationPage,
-                onSave = { value -> runCatching { aiModelConfigurationRepository.save(value) } },
-                onCloudConsentChanged = aiModelCloudConsent::setGranted
-            ).create()
-        )
+        val repository = aiModelConfigurationRepository
+        val sourceScreen = currentScreen
+        val sourceHome = configurationHome
+        val worker = Thread({
+            val currentWorker = Thread.currentThread()
+            val loaded = runCatching { repository.load() }
+            runOnUiThread {
+                if (modelConfigurationReadWorker !== currentWorker) return@runOnUiThread
+                modelConfigurationReadWorker = null
+                if (isFinishing || isDestroyed || !activityResumed ||
+                    currentScreen != sourceScreen || configurationHome !== sourceHome ||
+                    AiModelConfigurationScreen.isSaveInProgress()
+                ) return@runOnUiThread
+                val configuration = loaded.getOrElse { failure ->
+                    AlertDialog.Builder(this)
+                        .setTitle("无法读取 AI 模型配置")
+                        .setMessage(failure.message ?: "本机加密配置无法读取。原有密文未被删除。")
+                        .setPositiveButton("返回") { _, _ -> showConfigurationPage() }
+                        .show()
+                    return@runOnUiThread
+                }
+                currentScreen = Screen.AI_MODEL_CONFIGURATION
+                setContentView(
+                    AiModelConfigurationScreen(
+                        activity = this,
+                        dp = ::dp,
+                        initialConfiguration = configuration,
+                        onBack = ::showConfigurationPage,
+                        onSave = { value -> runCatching { repository.save(value) } },
+                        onCloudConsentChanged = aiModelCloudConsent::setGranted
+                    ).create()
+                )
+            }
+        }, "Freedom-AI-Configuration-Read").apply { isDaemon = true }
+        modelConfigurationReadWorker = worker
+        try {
+            worker.start()
+        } catch (failure: Exception) {
+            modelConfigurationReadWorker = null
+            Toast.makeText(this, "无法读取 AI 模型配置", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showTargetPicker() {
@@ -1438,6 +1473,11 @@ class MainActivity : Activity() {
     }
 
     private fun toggleMonitoring() {
+        if (runStartWaitWorker != null) {
+            cancelPendingRunStart()
+            refreshScreen()
+            return
+        }
         if (monitorRepository.isRunRequested()) {
             runSessionCommands.requestStop()
             monitorRepository.addLog(timestamp() + "  监听已停止")
@@ -1642,6 +1682,48 @@ class MainActivity : Activity() {
         return launchIntent
     }
 
+    private fun cancelPendingRunStart() {
+        runStartWaitWorker?.interrupt()
+        runStartWaitWorker = null
+    }
+
+    /** Wait only for diagnostics, without changing user intent or holding MonitorStore. */
+    private fun prepareRunStart(): Boolean {
+        val port = diagnostics
+        if (port.isReadyForRunStart()) return true
+        if (runStartWaitWorker != null) return false
+        val expectedTarget = monitorRepository.targetPackage()
+        val worker = Thread({
+            val currentWorker = Thread.currentThread()
+            val ready = runCatching { port.awaitReadyForRunStart() }.getOrDefault(false)
+            runOnUiThread {
+                if (runStartWaitWorker !== currentWorker) return@runOnUiThread
+                runStartWaitWorker = null
+                if (isFinishing || isDestroyed || !activityResumed ||
+                    currentScreen != Screen.CONFIGURATION || monitorRepository.isRunRequested() ||
+                    monitorRepository.targetPackage() != expectedTarget
+                ) return@runOnUiThread
+                if (ready && port.isReadyForRunStart()) {
+                    // Recheck target and required permission in the original UI command.
+                    startMonitoringAfterPermissionChecks()
+                } else {
+                    monitorRepository.addLog(timestamp() + "  运行启动等待：上一轮诊断尚未封存；未改变运行授权")
+                    Toast.makeText(this, "上一次运行仍在封存，请稍后重新启动", Toast.LENGTH_LONG).show()
+                    refreshScreen()
+                }
+            }
+        }, "Freedom-RunStart-Readiness").apply { isDaemon = true }
+        runStartWaitWorker = worker
+        try {
+            worker.start()
+        } catch (failure: Exception) {
+            runStartWaitWorker = null
+            monitorRepository.addLog(timestamp() + "  运行启动等待线程不可用：${failure.javaClass.simpleName}；未改变运行授权")
+            Toast.makeText(this, "无法准备运行启动", Toast.LENGTH_LONG).show()
+        }
+        return false
+    }
+
     private fun startMonitoringAfterPermissionChecks() {
         // Recheck the required accessibility authorization immediately before committing the
         // run intent. Floating-window permission is deliberately not part of this gate.
@@ -1658,9 +1740,16 @@ class MainActivity : Activity() {
                 .show()
             return
         }
+        if (!prepareRunStart()) return
         val targetIntent = resolveTargetLaunchIntent(showError = true) ?: return
         // A run authorizes observation; only a fresh page can select a business runtime.
-        if (!runSessionCommands.requestStart()) return
+        val started = runCatching { runSessionCommands.requestStart() }.getOrElse { failure ->
+            monitorRepository.addLog(timestamp() + "  启动请求未完成：${failure.javaClass.simpleName}")
+            Toast.makeText(this, "运行启动未完成，请检查运行记录", Toast.LENGTH_LONG).show()
+            refreshScreen()
+            return
+        }
+        if (!started) return
         val sessionLabel = "统一页面观察"
         monitorRepository.addLog(
             timestamp() + "  ${sessionLabel}已启动；通知发布权限由用户在配置页自主决定"
@@ -1750,6 +1839,27 @@ class MainActivity : Activity() {
         return File(documents, "FreedomSamples/runs")
     }
 
+    private fun <T> readArchiveOnWorker(read: () -> T, deliver: (Result<T>) -> Unit): Boolean {
+        if (archiveReadWorker != null || isFinishing || isDestroyed) return false
+        val worker = Thread({
+            val currentWorker = Thread.currentThread()
+            val result = runCatching(read)
+            runOnUiThread {
+                if (archiveReadWorker !== currentWorker) return@runOnUiThread
+                archiveReadWorker = null
+                if (!isFinishing && !isDestroyed) deliver(result)
+            }
+        }, "Freedom-Archive-Read").apply { isDaemon = true }
+        archiveReadWorker = worker
+        try {
+            worker.start()
+        } catch (failure: Exception) {
+            archiveReadWorker = null
+            deliver(Result.failure(failure))
+        }
+        return true
+    }
+
     private fun listSessionSampleArchives(): List<SessionSampleArchive> {
         val runsDirectory = sessionSampleRunsDirectory()
         // Startup recovery can still be running when this action is opened; this pass is idempotent.
@@ -1780,36 +1890,58 @@ class MainActivity : Activity() {
     }
 
     private fun showCombinedExportActions() {
-        val archives = listSessionSampleArchives()
-        val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(sessionSampleRunsDirectory())
-        if (activeRunIds.isEmpty()) {
-            confirmCombinedExport(archives)
-            return
-        }
-        val actions = listOf(
-            CollectionExportDialog.Action(
-                label = "导出当前全部已封存数据",
-                description = "不停止当前运行；活动或尚未封存的数据不参与导出",
-                primary = true
-            ) { confirmCombinedExport(archives) },
-            CollectionExportDialog.Action(
-                label = if (monitorRepository.isRunRequested()) "停止当前采集、封存后综合导出" else "等待当前采集封存后综合导出"
-            ) {
-                confirmStopCurrentRunAndExport(activeRunIds) {
-                    confirmCombinedExport(listSessionSampleArchives())
+        if (archiveSealWaitRunnable != null || sessionSampleExportRunning) return
+        readArchiveOnWorker({
+            val archives = listSessionSampleArchives()
+            val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(sessionSampleRunsDirectory())
+            archives to activeRunIds
+        }) { result ->
+            result.onSuccess { (archives, activeRunIds) ->
+                if (activeRunIds.isEmpty()) {
+                    confirmCombinedExport(archives)
+                    return@onSuccess
                 }
-            }
-        )
-        CollectionExportDialog.show(
-            activity = this,
-            dp = ::dp,
-            title = "综合导出 ZIP",
-            actions = actions,
-            message = "已有 ${archives.size} 条已封存采集归档；另有 ${activeRunIds.size} 条采集尚未封存。"
-        )
+                val actions = listOf(
+                    CollectionExportDialog.Action(
+                        label = "导出当前全部已封存数据",
+                        description = "不停止当前运行；活动或尚未封存的数据不参与导出",
+                        primary = true
+                    ) { confirmCombinedExport(archives) },
+                    CollectionExportDialog.Action(
+                        label = if (monitorRepository.isRunRequested()) "停止当前采集、封存后综合导出" else "等待当前采集封存后综合导出"
+                    ) {
+                        confirmStopCurrentRunAndExport(activeRunIds) {
+                            readArchiveOnWorker({
+                                confirmCombinedExport(listSessionSampleArchives())
+                            }) { refreshed ->
+                                refreshed.onFailure { showArchiveReadFailure(it) }
+                            }
+                        }
+                    }
+                )
+                CollectionExportDialog.show(
+                    activity = this,
+                    dp = ::dp,
+                    title = "综合导出 ZIP",
+                    actions = actions,
+                    message = "已有 ${archives.size} 条已封存采集归档；另有 ${activeRunIds.size} 条采集尚未封存。"
+                )
+            }.onFailure { showArchiveReadFailure(it) }
+        }
+    }
+
+    private fun showArchiveReadFailure(failure: Throwable) {
+        monitorRepository.addLog(timestamp() + "  采集归档读取失败：${failure.javaClass.simpleName}；源数据保留")
+        Toast.makeText(this, "无法读取采集归档，原始数据已保留", Toast.LENGTH_LONG).show()
     }
 
     private fun confirmCombinedExport(archives: List<SessionSampleArchive>) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) confirmCombinedExport(archives)
+            }
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("综合导出 ZIP")
             .setMessage(
@@ -1831,6 +1963,7 @@ class MainActivity : Activity() {
         onSealed: (Set<String>) -> Unit
     ) {
         val runRequested = monitorRepository.isRunRequested()
+        val expectedDiagnosticRun = diagnostics.activeRunId()
         val message = buildString {
             if (runRequested) {
                 append("这会停止当前运行，并让无障碍服务完成本轮采集清理与 ZIP 封存。\n\n")
@@ -1849,108 +1982,116 @@ class MainActivity : Activity() {
             .setMessage(message)
             .setNegativeButton("取消", null)
             .setPositiveButton(if (runRequested) "停止并等待封存" else "等待封存") { _, _ ->
-                val runsDirectory = sessionSampleRunsDirectory()
-                val baselineZipNames = runsDirectory.listFiles()
-                    ?.filter { it.isFile && it.extension.equals("zip", ignoreCase = true) }
-                    ?.map { it.name }
-                    ?.toSet()
-                    .orEmpty()
-                val requestedAtMillis = System.currentTimeMillis()
-                if (runRequested) {
-                    runSessionCommands.requestStop()
-                    MonitorKeepAliveService.stop(this)
-                    sendRefresh()
-                    monitorRepository.addLog(timestamp() + "  采集导出：用户确认停止当前运行；等待本轮样本 ZIP 完成封存")
-                    refreshScreen()
+                readArchiveOnWorker({
+                    sessionSampleRunsDirectory().listFiles()
+                        ?.filter { it.isFile && it.extension.equals("zip", ignoreCase = true) }
+                        ?.map { it.name }?.toSet().orEmpty()
+                }) { baseline ->
+                    baseline.onSuccess { baselineZipNames ->
+                        val requestedAtMillis = System.currentTimeMillis()
+                        if (runRequested && monitorRepository.isRunRequested()) {
+                            if (diagnostics.activeRunId() != expectedDiagnosticRun) {
+                                monitorRepository.addLog(timestamp() + "  采集导出停止请求已失效：运行会话已切换")
+                                Toast.makeText(this, "运行会话已切换，请重新确认导出", Toast.LENGTH_LONG).show()
+                                return@onSuccess
+                            }
+                            runSessionCommands.requestStop()
+                            MonitorKeepAliveService.stop(this)
+                            sendRefresh()
+                            monitorRepository.addLog(timestamp() + "  采集导出：用户确认停止当前运行；等待本轮样本 ZIP 完成封存")
+                            refreshScreen()
+                        }
+                        beginWaitingForSessionArchiveSeal(
+                            targetRunIds = activeRunIds,
+                            baselineZipNames = baselineZipNames,
+                            requestedAtMillis = requestedAtMillis,
+                            onSealed = onSealed
+                        )
+                    }.onFailure { showArchiveReadFailure(it) }
                 }
-                beginWaitingForSessionArchiveSeal(
-                    targetRunIds = activeRunIds,
-                    baselineZipNames = baselineZipNames,
-                    requestedAtMillis = requestedAtMillis,
-                    onSealed = onSealed
-                )
             }
             .show()
     }
 
     private fun beginWaitingForSessionArchiveSeal(
         targetRunIds: Set<String>,
-        baselineZipNames: Set<String> = sessionSampleRunsDirectory().listFiles()
-            ?.filter { it.isFile && it.extension.equals("zip", ignoreCase = true) }
-            ?.map { it.name }
-            ?.toSet()
-            .orEmpty(),
+        baselineZipNames: Set<String>,
         requestedAtMillis: Long = System.currentTimeMillis(),
         onSealed: (Set<String>) -> Unit
     ) {
         archiveSealWaitRunnable?.let { archiveSealHandler.removeCallbacks(it) }
-        val startedAtMillis = System.currentTimeMillis()
+        val startedAtMillis = android.os.SystemClock.elapsedRealtime()
         Toast.makeText(this, "正在等待采集 ZIP 完成封存……", Toast.LENGTH_SHORT).show()
 
         lateinit var poll: Runnable
         poll = Runnable {
-            if (isFinishing || isDestroyed) {
-                archiveSealWaitRunnable = null
-                return@Runnable
-            }
-            val runsDirectory = sessionSampleRunsDirectory()
-            val candidateFiles = if (targetRunIds.isNotEmpty()) {
-                targetRunIds.map { runId -> File(runsDirectory, "$runId.zip") }
-                    .filter(File::isFile)
-            } else {
-                runsDirectory.listFiles()
-                    ?.filter { file ->
-                        file.isFile && file.extension.equals("zip", ignoreCase = true) &&
-                            file.name !in baselineZipNames && file.lastModified() >= requestedAtMillis - 2_000L
-                    }
-                    .orEmpty()
-            }
-            // A ZIP may be visible on disk before finishRun() verifies it and removes
-            // the source directory/owner marker. Only treat it as sealed after ownership ends.
-            val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(runsDirectory)
-            val inspected = candidateFiles
-                .mapNotNull { archiveFile -> SessionSampleArchiveManager.inspect(archiveFile) }
-                .filter { archive -> archive.runId !in activeRunIds }
-            val expectedComplete = if (targetRunIds.isNotEmpty()) {
-                targetRunIds.all { runId -> inspected.any { it.runId == runId } }
-            } else inspected.isNotEmpty()
-
-            if (expectedComplete) {
-                archiveSealWaitRunnable = null
-                val sealedIds = inspected.map { it.runId }.toSet()
-                monitorRepository.addLog(
-                    timestamp() + "  采集导出：本轮 ZIP 已完成封存；runIds=${sealedIds.joinToString(",")}"
-                )
-                Toast.makeText(this, "采集 ZIP 已封存，请确认综合导出", Toast.LENGTH_LONG).show()
-                onSealed(sealedIds)
-                return@Runnable
-            }
-
-            val elapsed = System.currentTimeMillis() - startedAtMillis
-            if (elapsed >= ARCHIVE_SEAL_WAIT_TIMEOUT_MS) {
-                archiveSealWaitRunnable = null
-                val newlySealed = SessionSampleArchiveManager.listSealedArchives(runsDirectory)
-                    .filter { archive ->
+            if (isFinishing || isDestroyed || archiveSealWaitRunnable !== poll) return@Runnable
+            val admitted = readArchiveOnWorker({
+                val runsDirectory = sessionSampleRunsDirectory()
+                val candidateFiles = if (targetRunIds.isNotEmpty()) {
+                    targetRunIds.map { runId -> File(runsDirectory, "$runId.zip") }
+                        .filter(File::isFile)
+                } else {
+                    runsDirectory.listFiles()
+                        ?.filter { file ->
+                            file.isFile && file.extension.equals("zip", ignoreCase = true) &&
+                                file.name !in baselineZipNames && file.lastModified() >= requestedAtMillis - 2_000L
+                        }.orEmpty()
+                }
+                // Visible ZIP is not enough; preserve existing owner-marker and inspection gates.
+                val activeRunIds = SessionSampleArchiveManager.listActiveRunIds(runsDirectory)
+                val inspected = candidateFiles
+                    .mapNotNull { archiveFile -> SessionSampleArchiveManager.inspect(archiveFile) }
+                    .filter { archive -> archive.runId !in activeRunIds }
+                val expectedComplete = if (targetRunIds.isNotEmpty()) {
+                    targetRunIds.all { runId -> inspected.any { it.runId == runId } }
+                } else inspected.isNotEmpty()
+                val timedOut = android.os.SystemClock.elapsedRealtime() - startedAtMillis >= ARCHIVE_SEAL_WAIT_TIMEOUT_MS
+                val observed = if (expectedComplete || !timedOut) inspected else
+                    SessionSampleArchiveManager.listSealedArchives(runsDirectory).filter { archive ->
                         archive.file.name !in baselineZipNames &&
                             (targetRunIds.isEmpty() || archive.runId in targetRunIds)
                     }
-                if (newlySealed.isNotEmpty()) {
-                    Toast.makeText(this, "已发现封存归档，请确认综合导出", Toast.LENGTH_LONG).show()
-                    onSealed(newlySealed.map { it.runId }.toSet())
-                } else {
-                    monitorRepository.addLog(
-                        timestamp() + "  采集导出：等待 ZIP 封存超时；targetRunIds=${targetRunIds.joinToString(",")}"
-                    )
-                    Toast.makeText(
-                        this,
-                        "尚未发现本轮已封存 ZIP。请检查运行记录中的“样本包已封存”或封存失败信息；不会访问 Android/data 私有目录。",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    onSealed(emptySet())
+                Triple(expectedComplete, timedOut, observed)
+            }) { result ->
+                if (archiveSealWaitRunnable !== poll) return@readArchiveOnWorker
+                result.onSuccess { (expectedComplete, timedOut, inspected) ->
+                    if (expectedComplete) {
+                        archiveSealWaitRunnable = null
+                        val sealedIds = inspected.map { it.runId }.toSet()
+                        monitorRepository.addLog(
+                            timestamp() + "  采集导出：本轮 ZIP 已完成封存；runIds=${sealedIds.joinToString(",")}"
+                        )
+                        Toast.makeText(this, "采集 ZIP 已封存，请确认综合导出", Toast.LENGTH_LONG).show()
+                        onSealed(sealedIds)
+                    } else if (timedOut) {
+                        archiveSealWaitRunnable = null
+                        if (inspected.isNotEmpty()) {
+                            Toast.makeText(this, "已发现封存归档，请确认综合导出", Toast.LENGTH_LONG).show()
+                            onSealed(inspected.map { it.runId }.toSet())
+                        } else {
+                            monitorRepository.addLog(
+                                timestamp() + "  采集导出：等待 ZIP 封存超时；targetRunIds=${targetRunIds.joinToString(",")}"
+                            )
+                            Toast.makeText(
+                                this,
+                                "尚未发现本轮已封存 ZIP。请检查运行记录中的“样本包已封存”或封存失败信息；不会访问 Android/data 私有目录。",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            onSealed(emptySet())
+                        }
+                    } else {
+                        // Only the completed read schedules another scan, never overlap scans.
+                        archiveSealHandler.postDelayed(poll, ARCHIVE_SEAL_POLL_INTERVAL_MS)
+                    }
+                }.onFailure {
+                    archiveSealWaitRunnable = null
+                    showArchiveReadFailure(it)
                 }
-                return@Runnable
             }
-            archiveSealHandler.postDelayed(poll, ARCHIVE_SEAL_POLL_INTERVAL_MS)
+            if (!admitted && archiveSealWaitRunnable === poll) {
+                archiveSealHandler.postDelayed(poll, ARCHIVE_SEAL_POLL_INTERVAL_MS)
+            }
         }
         archiveSealWaitRunnable = poll
         archiveSealHandler.post(poll)
