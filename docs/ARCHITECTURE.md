@@ -18,7 +18,7 @@
 | ocr-plugin-api | ocr-plugin-api/src/main/java | 无 | 共享轻量 IPC 契约（AIDL 另有源码目录） |
 | ocr-plugin | ocr-plugin/src/main/java | ocr-plugin-api | 独立 OCR 应用、引擎及模型 |
 
-共 16 条直接项目依赖；core/business/gesture 模块使用自己的源码根，不再以 app 的共享源码 include/exclude 模拟模块化。Android / Social Adapter 仍由 app 编译，受源码检测和 API 边界约束，并非独立 Adapter Gradle 模块。主 APK 与可选 OCR 插件是独立应用，Gesture 四模块不是独立 APK。core 中历史 GesturePolicyPort.kt 无声明且被排除，六个 main 和两个 test 旧排除路径无对应本地文件；按 R09-G 保留冻结保护，不视为活动重复实现。
+共 16 条直接项目依赖；core/business/gesture 模块使用自己的源码根，不再以 app 的共享源码 include/exclude 模拟模块化。Android / Social Adapter 仍由 app 编译，受源码检测和 API 边界约束，并非独立 Adapter Gradle 模块。主 APK 与可选 OCR 插件是独立应用，Gesture 四模块不是独立 APK。core 中历史 GesturePolicyPort.kt 无声明且被排除，六个 main 和两个 test 旧排除路径无对应本地文件；依 R09-G 留存历史保护证据，不视为活动重复实现；现行有效检测仍须保留。
 
 基线 436 个物理 main Kotlin 文件（含一个明确排除的历史占位；生成源码不计入），实际编译仍以 Gradle 为准。不能由模块数量推断每个职责均已完全收敛。
 

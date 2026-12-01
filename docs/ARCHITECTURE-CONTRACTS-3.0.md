@@ -15,7 +15,7 @@
 | AI、消息及持久化 | 现行 10 分片及实际 Feature/Repository；R01/R02 行为证据 |
 | OCR IPC | [OCR 插件架构](ocr/OCR-PLUGIN-ARCHITECTURE.md) |
 
-实际冻结证据为 [R01](audits/FRDM-PP-R01-CONTRACT-FREEZE.md)、[R02](audits/FRDM-PP-R02-BEHAVIOR-REGRESSION.md)、`tools/architecture/pp_r01_contracts.json` 和相应测试/精确迁移证据，不能用本文替代。
+历史冻结及行为证据详见 [R01](audits/FRDM-PP-R01-CONTRACT-FREEZE.md)、[R02](audits/FRDM-PP-R02-BEHAVIOR-REGRESSION.md)、`tools/architecture/pp_r01_contracts.json` 和相应测试/精确迁移证据，不能用本文替代；已废止的历史冻结不构成现行门禁，有效保护仍按现行检测执行。
 
 ## 与旧 3.0 目标的区分
 
