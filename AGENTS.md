@@ -34,7 +34,7 @@ AGENTS.md — Freedom 工程架构与执行规范
 
 ### 业务回归测试入口
 
-业务回归测试归属以下三个主入口：私聊、收到的招呼、浏览。测试新增、归属、合并和删除规则，以及能力证据映射，统一遵守 [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md)。
+业务回归测试的主入口、归属、合并/删除与能力证据映射，以 [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md) 为唯一权威；单元、架构和安全检测按各自适用规范执行。
 
 ### 按需执行主索引
 
