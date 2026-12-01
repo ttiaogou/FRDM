@@ -7514,6 +7514,19 @@ internal class MomoSocialAdapter(
         onResult: (ChatMessageBatch) -> Unit
     ) {
         val expectedWindow = page.messageListTarget?.window
+        diagnostics.recordStructured(
+            eventType = "CHAT_MESSAGE_READ_REQUEST",
+            category = RunLogCategory.DATA_QUALITY,
+            component = "MomoSocialAdapter",
+            message = "聊天消息读取请求进入适配器",
+            windowId = expectedWindow?.windowId,
+            packageName = page.packageName,
+            activityClass = page.activityClass,
+            pageGeneration = expectedWindow?.generation,
+            currentState = "READ_REQUESTED",
+            result = "REQUEST_RECEIVED",
+            inputOrigin = "CHAT_PAGE_OBSERVATION"
+        )
         // Read-only live root identity, not a new page recognizer or a full tree traversal.
         // Once an observation is lost, the old screenshot may never become current again.
         val isCurrent = retainOcrReadValidity {
@@ -7576,6 +7589,27 @@ internal class MomoSocialAdapter(
             }
 
             val formalBodyRows = messageComponents.reader.formalBodyRowCount(structuralBatch)
+            val structuralReason = when {
+                structuralBatch.status == MessageReadStatus.WINDOW_STALE -> "WINDOW_STALE"
+                structuralBatch.status != MessageReadStatus.SUCCESS &&
+                    structuralBatch.status != MessageReadStatus.DIRECTION_UNKNOWN -> structuralBatch.status.name
+                structuralBatch.ocrTargets.isEmpty() -> "NO_FORMAL_OCR_TARGET"
+                else -> "STRUCTURAL_READ_READY"
+            }
+            diagnostics.recordStructured(
+                eventType = "CHAT_MESSAGE_STRUCTURE_READ",
+                category = RunLogCategory.DATA_QUALITY,
+                component = "MomoChatMessageReader",
+                message = "聊天消息结构读取完成；不含消息正文",
+                windowId = expectedWindow?.windowId,
+                packageName = page.packageName,
+                activityClass = page.activityClass,
+                pageGeneration = expectedWindow?.generation,
+                currentState = structuralBatch.status.name,
+                result = structuralReason,
+                reason = structuralBatch.messageListUnavailableReason,
+                inputOriginEvidence = "r=${structuralBatch.scannedRowCount};c=${structuralBatch.candidateRowCount};b=$formalBodyRows;o=${structuralBatch.ocrTargets.size};t=${structuralBatch.textEvidenceNodeCount};u=${structuralBatch.unexposedMessageTextViewCount}"
+            )
             onLog("AI 正文容器读取：扫描行=${structuralBatch.scannedRowCount}；正式正文行=$formalBodyRows；正文OCR=${structuralBatch.ocrTargets.size}；仅采集正式文本容器，不分类卡片")
             if (structuralBatch.ocrTargets.isEmpty()) {
                 invalidateOcrRecognitionReuse()
@@ -7583,6 +7617,20 @@ internal class MomoSocialAdapter(
                 return@acquireObservationVisibility
             }
 
+            val ocrStartedAt = SystemClock.elapsedRealtime()
+            diagnostics.recordStructured(
+                eventType = "CHAT_MESSAGE_OCR_REQUEST",
+                category = RunLogCategory.DATA_QUALITY,
+                component = "MomoChatMessageOcrProcessor",
+                message = "OCR 请求已提交；不含消息正文",
+                windowId = expectedWindow?.windowId,
+                packageName = page.packageName,
+                activityClass = page.activityClass,
+                pageGeneration = expectedWindow?.generation,
+                currentState = "OCR_REQUESTED",
+                result = "TARGETS_AVAILABLE",
+                inputOriginEvidence = "targets=${structuralBatch.ocrTargets.size}"
+            )
             try {
                 messageComponents.ocrProcessor.recognize(
                     batch = structuralBatch,
@@ -7593,6 +7641,20 @@ internal class MomoSocialAdapter(
                     isRequestCurrent = isCurrent
                 ) { ocrResult ->
                     if (ocrResult.invalidated || !isCurrent()) {
+                        diagnostics.recordStructured(
+                            eventType = "CHAT_MESSAGE_OCR_RESULT",
+                            category = RunLogCategory.DATA_QUALITY,
+                            component = "MomoChatMessageOcrProcessor",
+                            message = "OCR 回调因页面证据失效被拒绝",
+                            windowId = expectedWindow?.windowId,
+                            packageName = page.packageName,
+                            activityClass = page.activityClass,
+                            pageGeneration = expectedWindow?.generation,
+                            currentState = "INVALIDATED",
+                            result = "STALE_RESULT_REJECTED",
+                            reason = "WINDOW_OR_TASK_LEASE_CHANGED",
+                            inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};r=${ocrResult.textByRowIndex.size};invalid=${ocrResult.invalidated}"
+                        )
                         deliver(staleBatch())
                         return@recognize
                     }
@@ -7627,6 +7689,25 @@ internal class MomoSocialAdapter(
                             ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
                         )
                     }
+                    diagnostics.recordStructured(
+                        eventType = "CHAT_MESSAGE_OCR_RESULT",
+                        category = RunLogCategory.DATA_QUALITY,
+                        component = "MomoChatMessageOcrProcessor",
+                        message = "OCR 回调处理完成；不含识别文本",
+                        windowId = expectedWindow?.windowId,
+                        packageName = page.packageName,
+                        activityClass = page.activityClass,
+                        pageGeneration = expectedWindow?.generation,
+                        currentState = resultBatch.status.name,
+                        result = when {
+                            ocrResult.admissionDeferred -> "OCR_ADMISSION_DEFERRED"
+                            ocrResult.failedTargetCount > 0 -> "OCR_PARTIAL_OR_FAILED"
+                            ocrResult.textByRowIndex.values.any(String::isNotBlank) -> "OCR_TEXT_RECOGNIZED"
+                            else -> "OCR_NO_TEXT"
+                        },
+                        reason = ocrResult.failureReason,
+                        inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};a=${ocrResult.attemptedTargetCount};r=${ocrResult.textByRowIndex.values.count(String::isNotBlank)};f=${ocrResult.failedTargetCount};ms=${SystemClock.elapsedRealtime() - ocrStartedAt}"
+                    )
                     deliver(resultBatch)
                 }
             } catch (_: Exception) {

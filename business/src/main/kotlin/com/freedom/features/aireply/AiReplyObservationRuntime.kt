@@ -5833,6 +5833,35 @@ class AiReplyObservationRuntime(
     }
 
     private fun handleMessageReadBatch(batch: ChatMessageBatch, snapshot: ChatPageSnapshot) {
+        val batchReason = when {
+            batch.status == MessageReadStatus.WINDOW_STALE -> "WINDOW_STALE"
+            batch.ocrAdmissionDeferred -> "OCR_ADMISSION_DEFERRED"
+            batch.status != MessageReadStatus.SUCCESS &&
+                batch.status != MessageReadStatus.DIRECTION_UNKNOWN -> batch.messageListUnavailableReason ?: batch.status.name
+            batch.messages.isEmpty() && batch.ocrTargets.isEmpty() -> "NO_MODEL_ELIGIBLE_MESSAGES_OR_OCR_TARGETS"
+            batch.messages.isEmpty() && batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted -> "OCR_REQUIRED_BEFORE_MODEL_ADMISSION"
+            batch.messages.isEmpty() && batch.ocrTargets.isNotEmpty() -> "OCR_COMPLETED_NO_ELIGIBLE_MESSAGES"
+            else -> "MESSAGE_BATCH_AVAILABLE"
+        }
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "AI_MESSAGE_BATCH_RESULT",
+                level = if (batch.messages.isEmpty() && batch.ocrTargets.isEmpty()) RunLogLevel.WARN else RunLogLevel.INFO,
+                category = RunLogCategory.DATA_QUALITY,
+                component = "AiReplyObservationRuntime",
+                message = "聊天消息批次处理结果；不含消息正文",
+                taskId = if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID,
+                windowId = snapshot.messageListTarget?.window?.windowId,
+                packageName = snapshot.packageName,
+                activityClass = snapshot.activityClass,
+                pageGeneration = snapshot.messageListTarget?.window?.generation,
+                currentState = batch.status.name,
+                reason = batchReason,
+                result = if (batch.messages.isEmpty()) "NO_MODEL_INPUT" else "MODEL_INPUT_AVAILABLE",
+                inputOrigin = "MESSAGE_READ_BATCH",
+                inputOriginEvidence = "r=${batch.scannedRowCount};c=${batch.candidateRowCount};m=${batch.messages.size};o=${batch.ocrTargets.size};ocr=${batch.ocrAttempted};ok=${batch.ocrRecognizedTargetCount};p=${snapshot.pageKind.name}"
+            ))
+        }
         if (isPrivateFollowUpActive() || isPrivateDetailSearchInFlight()) return
         if (batch.status == MessageReadStatus.WINDOW_STALE) {
             if (isSendConfirmationPending()) scheduleDeferredSendProofRecheck("OCR_READ_INVALIDATED")

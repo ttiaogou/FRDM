@@ -25,13 +25,27 @@ internal class AndroidScreenshotCaptureCoordinator(
         expectedPackage: String,
         expectedActivity: String,
         callback: (AndroidScreenshotFrame?) -> Unit
-    ) = captureActiveDisplayAttempt(expectedPackage, expectedActivity, callback, retryAttempt = 0)
+    ) {
+        val callbackDelivered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val deliverOnce: (AndroidScreenshotFrame?) -> Unit = { frame ->
+            if (callbackDelivered.compareAndSet(false, true)) {
+                callback(frame)
+            } else {
+                runCatching { frame?.bitmap?.recycle() }
+                runCatching { frame?.close() }
+            }
+        }
+        captureActiveDisplayAttempt(
+            expectedPackage, expectedActivity, deliverOnce, retryAttempt = 0, failureRetryAttempt = 0
+        )
+    }
 
     private fun captureActiveDisplayAttempt(
         expectedPackage: String,
         expectedActivity: String,
         callback: (AndroidScreenshotFrame?) -> Unit,
-        retryAttempt: Int
+        retryAttempt: Int,
+        failureRetryAttempt: Int
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             callback(null)
@@ -46,17 +60,30 @@ internal class AndroidScreenshotCaptureCoordinator(
                 callback(null)
                 return
             }
-            mainHandler.postDelayed(
+            val posted = mainHandler.postDelayed(
                 {
                     captureActiveDisplayAttempt(
                         expectedPackage,
                         expectedActivity,
                         callback,
-                        retryAttempt + 1
+                        retryAttempt + 1,
+                        failureRetryAttempt
                     )
                 },
                 screenshotThrottle.retryDelayMillis()
             )
+            if (!posted) {
+                if (failureRetryAttempt < MAX_SCREENSHOT_FAILURE_RETRIES &&
+                    targetPackage() == expectedPackage && activityClass() == expectedActivity
+                ) {
+                    captureActiveDisplayAttempt(
+                        expectedPackage, expectedActivity, callback,
+                        retryAttempt = 0, failureRetryAttempt = failureRetryAttempt + 1
+                    )
+                } else {
+                    callback(null)
+                }
+            }
             return
         }
 
@@ -73,7 +100,8 @@ internal class AndroidScreenshotCaptureCoordinator(
                 expectedPackage = expectedPackage,
                 expectedActivity = expectedActivity,
                 visibilityLease = visibilityLease,
-                callback = callback
+                callback = callback,
+                failureRetryAttempt = failureRetryAttempt
             )
         }
     }
@@ -82,16 +110,32 @@ internal class AndroidScreenshotCaptureCoordinator(
         expectedPackage: String,
         expectedActivity: String,
         visibilityLease: ObservationVisibilityLease,
-        callback: (AndroidScreenshotFrame?) -> Unit
+        callback: (AndroidScreenshotFrame?) -> Unit,
+        failureRetryAttempt: Int
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post {
+            val posted = mainHandler.post {
                 captureScreenshotWithLease(
                     expectedPackage = expectedPackage,
                     expectedActivity = expectedActivity,
                     visibilityLease = visibilityLease,
-                    callback = callback
+                    callback = callback,
+                    failureRetryAttempt = failureRetryAttempt
                 )
+            }
+            if (!posted) {
+                screenshotThrottle.complete()
+                visibilityLease.close()
+                if (failureRetryAttempt < MAX_SCREENSHOT_FAILURE_RETRIES &&
+                    targetPackage() == expectedPackage && activityClass() == expectedActivity
+                ) {
+                    captureActiveDisplayAttempt(
+                        expectedPackage, expectedActivity, callback,
+                        retryAttempt = 0, failureRetryAttempt = failureRetryAttempt + 1
+                    )
+                } else {
+                    callback(null)
+                }
             }
             return
         }
@@ -119,20 +163,37 @@ internal class AndroidScreenshotCaptureCoordinator(
                         visibilityLease = visibilityLease
                     )
                 }
-                if (frame == null) visibilityLease.close()
-                try {
-                    callback(frame)
-                } catch (_: Exception) {
-                    runCatching { result?.recycle() }
-                    frame?.close()
+                if (frame == null && failureRetryAttempt < MAX_SCREENSHOT_FAILURE_RETRIES &&
+                    targetPackage() == expectedPackage && activityClass() == expectedActivity
+                ) {
+                    // A failed platform callback is retried once against the same package/activity.
+                    // OCR and incident consumers still perform their own window/task freshness checks.
+                    visibilityLease.close()
+                    captureActiveDisplayAttempt(
+                        expectedPackage, expectedActivity, callback,
+                        retryAttempt = 0, failureRetryAttempt = failureRetryAttempt + 1
+                    )
+                } else {
+                    if (frame == null) visibilityLease.close()
+                    try {
+                        callback(frame)
+                    } catch (_: Exception) {
+                        runCatching { result?.recycle() }
+                        frame?.close()
+                    }
                 }
             } else {
                 runCatching { result?.recycle() }
             }
         }
         timeoutRunnable = Runnable { complete(null) }
-        mainHandler.postDelayed(timeoutRunnable, SCREENSHOT_CALLBACK_TIMEOUT_MS)
-        val callbackExecutor = Executor { command -> mainHandler.post(command) }
+        if (!mainHandler.postDelayed(timeoutRunnable, SCREENSHOT_CALLBACK_TIMEOUT_MS)) {
+            complete(null)
+            return
+        }
+        val callbackExecutor = Executor { command ->
+            if (!mainHandler.post(command)) complete(null)
+        }
         val screenshotCallback = object : AccessibilityService.TakeScreenshotCallback {
             override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                 val hardwareBuffer = screenshot.hardwareBuffer
@@ -195,6 +256,7 @@ internal class AndroidScreenshotCaptureCoordinator(
         const val ANDROID_SCREENSHOT_MIN_INTERVAL_MS = 1_100L
         const val SCREENSHOT_CALLBACK_TIMEOUT_MS = 8_000L
         const val MAX_SCREENSHOT_THROTTLE_RETRIES = 12
+        const val MAX_SCREENSHOT_FAILURE_RETRIES = 1
     }
 }
 

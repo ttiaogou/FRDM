@@ -481,8 +481,10 @@ internal class MomoChatMessageReader(
                 rowIndex, rowBounds, ChatMessageRowKind.UNKNOWN, ChatMessageRowReason.ROW_NOT_VISIBLE))
         }
 
-        // 仅对正式文本容器或已有明确媒体正文资源名执行同一有界行读取。
-        // 媒体不建立 OCR 目标；无关卡片、头像和状态图标仍不准入。
+        // Formal text/media containers retain their existing bounded read path. For a possible
+        // missing body resource ID, payload evidence is read only beneath the exact message_root
+        // and message-content hierarchy, then admitted to OCR only after the row proof below.
+        // Unrelated cards, avatars and status controls never become OCR targets.
         val (hasFormalContainer, hasMediaContainer) = try {
             val formal = hasVisibleBodyContainer(row, rowBounds, listBounds,
                 MomoChatRowCandidatePolicy.formalTextContainerIds())
@@ -492,8 +494,9 @@ internal class MomoChatMessageReader(
             recycle(row)
             throw failure
         }
-        // Collect bounded structure for every visible row, including non-message UI.
-        // Only the existing formal/media paths may collect payload evidence or OCR targets.
+        // Collect bounded structure for every visible row. Payload text is read for existing
+        // formal/media paths or beneath an anchored message-content hierarchy; it remains local
+        // and is never promoted to message content by this fallback.
         val queue = ArrayDeque<PendingNode>()
         queue.add(PendingNode(row, 0, emptyList(), emptyList(), emptyList()))
         val textEvidence = ArrayList<MomoChatTextEvidence>()
@@ -520,13 +523,22 @@ internal class MomoChatMessageReader(
                     val className = safeString { node.className?.toString().orEmpty() }
                     val normalizedClass = className.substringAfterLast('.').lowercase()
                     val viewId = safeString { node.viewIdResourceName.orEmpty() }.lowercase()
-                    val contentDescription = if (hasFormalContainer || hasMediaContainer)
-                        safeString { node.contentDescription?.toString().orEmpty() }.trim() else ""
-                    val text = if (hasFormalContainer || hasMediaContainer)
-                        safeString { node.text?.toString().orEmpty() }.trim() else ""
                     val bounds = boundsOf(node)
                     val childCount = safeInt { node.childCount }
                     val idTrail = pending.ancestorViewIds + viewId
+                    val underMessageContent = idTrail.any { id ->
+                        id.substringAfterLast('/').substringAfterLast(':') == "message_root"
+                    } && idTrail.any { id ->
+                        id.substringAfterLast('/').substringAfterLast(':') in setOf(
+                            "message_content_layout", "message_layout_leftcontainer",
+                            "message_layout_rightcontainer", "message_bubble"
+                        )
+                    }
+                    val mayReadPayloadEvidence = hasFormalContainer || hasMediaContainer || underMessageContent
+                    val contentDescription = if (mayReadPayloadEvidence)
+                        safeString { node.contentDescription?.toString().orEmpty() }.trim() else ""
+                    val text = if (mayReadPayloadEvidence)
+                        safeString { node.text?.toString().orEmpty() }.trim() else ""
                     signatures += "$viewId $normalizedClass $contentDescription".lowercase()
                     val layoutNode = MomoChatMessageLayoutNodeEvidence(
                         viewId = viewId,
@@ -641,15 +653,13 @@ internal class MomoChatMessageReader(
             while (queue.isNotEmpty()) recycle(queue.removeFirst().node)
         }
 
+        val supplementalOcrBodies = ArrayList<MomoChatMessageLayoutNodeEvidence>()
         fun classify(candidate: ChatMessageCandidate? = null, target: ChatMessageOcrTarget? = null) =
             MomoChatRowCandidatePolicy.classifyCollectedRow(rowIndex, rowBounds, layoutNodeEvidence,
                 visibleFormalBodies, !truncated && !classificationIncomplete && coordinateSpaceReliable, candidate, target,
                 rowFullyVisible = rowBounds.left >= listBounds.left && rowBounds.right <= listBounds.right &&
-                    rowBounds.top >= listBounds.top && rowBounds.bottom <= listBounds.bottom)
-        if (!hasFormalContainer && !hasMediaContainer) {
-            // Preserve the existing message read/counter behavior for non-candidates.
-            return RowRead(null, false, 0, 0, classification = classify())
-        }
+                    rowBounds.top >= listBounds.top && rowBounds.bottom <= listBounds.bottom,
+                ocrFallbackBodies = supplementalOcrBodies)
 
         val rowViewIds = signatures.map { signature ->
             signature.substringBefore(' ').trim()
@@ -665,6 +675,12 @@ internal class MomoChatMessageReader(
         }
         val hasMessageRowAnchor = hasRelativeMessageRoot &&
             MomoChatRowCandidatePolicy.hasMessageRowAnchor(rowViewIds)
+        if (!hasFormalContainer && !hasMediaContainer && !hasMessageRowAnchor) {
+            // Without the exact chat-row root and its established anchor, observed text remains
+            // diagnostic-only and cannot create an OCR target.
+            return RowRead(null, truncated, textEvidenceCount, descriptionEvidenceCount,
+                unexposedMessageTextViews.size, classification = classify())
+        }
         val body = if (hasMessageRowAnchor) {
             MomoChatTextContainerPolicy.selectBody(textEvidence, listBounds)
         } else null
@@ -683,11 +699,42 @@ internal class MomoChatMessageReader(
                 }
             "root=${root.viewId};nodes=$nodes"
         }
-        val structuralBody = unexposedMessageTextViews
+        val formalStructuralBody = unexposedMessageTextViews
             .filter { MomoChatTextContainerPolicy.isBodyText(it.viewId, it.viewIdTrail) }
             .maxByOrNull {
                 it.bounds.width.toLong() * it.bounds.height.toLong()
             }
+        // Some app versions expose a real TextView but change the body resource ID. Supplement
+        // only inside a unique, anchored message_root: choose one visible leaf TextView under that
+        // root, require reliable list coordinates and complete row traversal, then OCR its pixels.
+        // The node text is used only to exclude timestamps/UI labels and is never promoted to content.
+        val supplementalBody = if (formalStructuralBody == null && body == null &&
+            hasMessageRowAnchor && coordinateSpaceReliable && !truncated && !classificationIncomplete
+        ) {
+            val rootPath = messageRoot?.path
+            val possible = if (rootPath == null) emptyList() else textEvidence.filter { evidence ->
+                evidence.path.size > rootPath.size &&
+                    evidence.path.take(rootPath.size) == rootPath &&
+                    evidence.className.substringAfterLast('.').endsWith("textview", ignoreCase = true) &&
+                    !evidence.bounds.isEmpty &&
+                    evidence.bounds.left >= rowBounds.left && evidence.bounds.right <= rowBounds.right &&
+                    evidence.bounds.top >= rowBounds.top && evidence.bounds.bottom <= rowBounds.bottom &&
+                    evidence.bounds.left >= listBounds.left && evidence.bounds.right <= listBounds.right &&
+                    evidence.bounds.top >= listBounds.top && evidence.bounds.bottom <= listBounds.bottom &&
+                    !MomoChatMessageTextEvidencePolicy.isTimeLabel(evidence.value) &&
+                    !MomoChatMessageTextEvidencePolicy.isSystemMessage(evidence.value) &&
+                    !MomoChatUiTextFilter.isNonMessageUiText(evidence.value) &&
+                    !MomoChatMessageTextEvidencePolicy.isNonMessageUiText(evidence.value)
+            }
+            val leaves = possible.filter { candidateEvidence ->
+                possible.none { other ->
+                    other.path.size > candidateEvidence.path.size &&
+                        other.path.take(candidateEvidence.path.size) == candidateEvidence.path
+                }
+            }.distinctBy { it.path }
+            leaves.singleOrNull()
+        } else null
+        val structuralBody = formalStructuralBody ?: supplementalBody
         val structuralBubbleBounds = if (coordinateSpaceReliable && structuralBody != null) {
             MomoChatMessageTextEvidencePolicy.resolveBubbleBounds(structuralBody, listBounds)
         } else null
@@ -715,6 +762,11 @@ internal class MomoChatMessageReader(
             )
         val bodyDirection = directionFor(body)
         val structuralBodyDirection = directionFor(structuralBody)
+        if (supplementalBody != null && structuralBodyDirection.direction != null &&
+            structuralBodyDirection.evidence != DirectionEvidence.AMBIGUOUS
+        ) {
+            layoutNodeEvidence.singleOrNull { it.path == supplementalBody.path }?.let(supplementalOcrBodies::add)
+        }
         val identityDirection = structuralBodyDirection.direction ?: bodyDirection.direction
         val structureEvidence = structuralBody?.let {
             ChatMessageStructureEvidence(
@@ -727,7 +779,12 @@ internal class MomoChatMessageReader(
             )
         }
         val ocrTarget = structuralBody?.takeIf {
-            hasMessageRowAnchor && coordinateSpaceReliable
+            hasMessageRowAnchor && coordinateSpaceReliable &&
+                (supplementalBody == null || (
+                    structuralBodyDirection.direction != null &&
+                        structuralBodyDirection.evidence != DirectionEvidence.AMBIGUOUS &&
+                        supplementalOcrBodies.size == 1
+                    ))
         }?.let {
             ChatMessageOcrTarget(
                 rowIndex = rowIndex,

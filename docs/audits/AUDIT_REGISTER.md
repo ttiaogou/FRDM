@@ -281,3 +281,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | PP `f397c76b42d4fed2c2df67e063d7ae87260cd873` | 主工作流 `android-build.yml` 显示四组责任；所有 Gradle module tests 合并为一次 `--continue` 调用；Gesture Core 三个既有 Gradle include 的测试文件补入六个算法行为用例；新报告门禁要求六个指定用例实际执行、通过且未跳过；R09-F workflow 检查覆盖分组、测试入口和最终发布依赖 | Python 架构套件 168 项、边界扫描、XML/YAML 解析与 diff 检查通过。推送前 CI：PENDING；真机：NOT_RUN。最终 CI 状态应在交付记录中按实际 run 读取，不由此处预写 PASS。 | 未改手势生产实现、算法参数、写授权、无障碍入口、安全断言或页面指纹。候选 APK 仍可并行构建；最终 verified APK 仍等待完整 Gradle tests、两 APK builds 与 CodeQL。缺失/空白/跳过/失败的 Gesture Core 必需行为报告均阻断发布。 |
 
 备注：治理检查点 `AUDIT_CHECKPOINT.md` 当前含 NUL 字节且不是有效 UTF-8，本步骤不覆盖该未知二进制内容；本次阶段记录放在可读审计台账及交付简报中。CI 成功也不能替代真机验收。
+
+
+## AIOBS-013：私聊首会话消息读取与 OCR 证据链（2026-12-01）
+
+| ID | 根因证据 | 修复 | 状态与边界 |
+| --- | --- | --- | --- |
+| AIOBS-013 | 故障运行中未形成消息批次/模型输入事件；同一页面的节点树含标准消息列表及消息行结构，但缺少“结构读取是否调用、正式正文候选数、OCR 是否触发、回调是否过期、运行时为何无模型输入”的持久化诊断事件，无法确认零消息发生在哪一阶段。旧 incident 截图回调失败也未保留调度提交失败的具体原因。 | 沿现有 MomoSocialAdapter、AiReplyObservationRuntime 与 RunDiagnosticsPort 记录结构读取、OCR 回调及消息批次结果；仅保存状态、计数、窗口/代次和原因，不记录正文；继续执行原窗口/任务租约复核和过期结果拒绝。Android 截图协调器在主线程 post、超时 runnable 或回调 executor 无法提交时完成失败回调并释放截图可见性租约，避免等待方永久悬挂。 | VERIFY_PENDING：本提交后的 Android 编译、CI 与真机故障复验待运行。此改动补齐归因证据与截图回调失败闭环，只在唯一 message_root/正式行锚点、完整可见层级、可靠列表坐标、唯一叶级 TextView 和明确方向同时成立时补充 OCR 目标；OCR 结果仍须通过原批次与页面/任务租约复核后才能进入模型，不将节点文本单独提升为正文，也不放宽安全门禁。 |

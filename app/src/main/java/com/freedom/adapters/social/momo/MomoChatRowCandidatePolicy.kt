@@ -82,7 +82,8 @@ internal object MomoChatRowCandidatePolicy {
         structureComplete: Boolean,
         candidate: ChatMessageCandidate? = null,
         ocrTarget: ChatMessageOcrTarget? = null,
-        rowFullyVisible: Boolean = false
+        rowFullyVisible: Boolean = false,
+        ocrFallbackBodies: List<MomoChatMessageLayoutNodeEvidence> = emptyList()
     ): ChatMessageRowClassification {
         fun result(kind: ChatMessageRowKind, reason: ChatMessageRowReason) =
             ChatMessageRowClassification(rowIndex, rowBounds, kind, reason)
@@ -105,14 +106,19 @@ internal object MomoChatRowCandidatePolicy {
                 body in rowNodes && belongsToRoot(body) &&
                     MomoChatTextContainerPolicy.isBodyText(body.viewId, body.viewIdTrail)
             }
+            val supplementalBodies = ocrFallbackBodies.filter { body ->
+                body in rowNodes && belongsToRoot(body) &&
+                    body.className.substringAfterLast('.').endsWith("textview", ignoreCase = true)
+            }
             val media = rowCandidate?.takeIf { parsed ->
                 parsed.typeHint in setOf(ChatMessageType.IMAGE, ChatMessageType.VOICE, ChatMessageType.VIDEO) &&
                     rowNodes.count { node -> belongsToRoot(node) &&
                         MomoChatMessageTextEvidencePolicy.classifiedMediaBodyType(node.viewId, node.viewIdTrail) ==
                             parsed.typeHint } == 1
             }
-            if (bodies.isNotEmpty() || media != null) {
-                val resolved = bodies.singleOrNull()?.let { body ->
+            if (bodies.isNotEmpty() || supplementalBodies.isNotEmpty() || media != null) {
+                val bodyForDirection = bodies.singleOrNull() ?: supplementalBodies.singleOrNull()
+                val resolved = bodyForDirection?.let { body ->
                     MomoChatMessageDirectionPolicy.resolveForBody(body.path, body.viewIdTrail, rowNodes)
                 }
                 val directionSources = listOfNotNull(
@@ -132,8 +138,11 @@ internal object MomoChatRowCandidatePolicy {
                 val type = rowCandidate?.typeHint?.takeUnless { it == ChatMessageType.SYSTEM }
                     ?: ChatMessageType.UNKNOWN
                 return ChatMessageRowClassification(rowIndex, rowBounds, ChatMessageRowKind.CHAT_MESSAGE,
-                    if (bodies.isNotEmpty()) ChatMessageRowReason.FORMAL_MESSAGE_BODY
-                    else ChatMessageRowReason.CLASSIFIED_MEDIA_BODY,
+                    when {
+                        bodies.isNotEmpty() -> ChatMessageRowReason.FORMAL_MESSAGE_BODY
+                        supplementalBodies.isNotEmpty() -> ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY
+                        else -> ChatMessageRowReason.CLASSIFIED_MEDIA_BODY
+                    },
                     type, direction, directionEvidence, MessageContentQuality.UNVERIFIED)
             }
         }
@@ -141,14 +150,14 @@ internal object MomoChatRowCandidatePolicy {
         // chat payload. Require its independently observed renderer contract, not a
         // card subtype, label, avatar, or the mere absence of recognized text.
         if (candidate == null && ocrTarget == null && visibleFormalBodies.isEmpty() &&
-            rowFullyVisible && root != null && hasCompleteRowHierarchy(rowNodes) &&
+            ocrFallbackBodies.isEmpty() && rowFullyVisible && root != null && hasCompleteRowHierarchy(rowNodes) &&
             hasExclusiveEmbeddedPresentation(root, rowNodes)
         ) return result(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
 
         // A possible real message with missing body or conflicting ownership is not auxiliary.
         // An already generated candidate/target without matching ownership also fails closed.
         if (candidate != null || ocrTarget != null || visibleFormalBodies.isNotEmpty() ||
-            rowNodes.any { node ->
+            ocrFallbackBodies.isNotEmpty() || rowNodes.any { node ->
                 val id = normalizedId(node.viewId)
                 id in messageRowAnchorIds || id in messageContentContainerIds ||
                     id in setOf("message_iv_avatar_container", "message_layout_avatarcontainer") ||
