@@ -70,8 +70,32 @@ def violations(source):
         if conditions != expected:
             issues.append("unexpected condition could skip checks or bypass signing: " + job)
     test_job = jobs.get("test", "")
-    if source.count(":ocr-plugin:testDebugUnitTest") != 1 or test_job.count(":ocr-plugin:testDebugUnitTest") != 1:
-        issues.append("OCR tests must run exactly once in the converged unit-test job")
+    required_tests = (
+        ":business:test", ":core:test", ":gesture-core:test", ":gesture-runtime:test",
+        ":app:testDebugUnitTest", ":ocr-plugin:testDebugUnitTest",
+    )
+    for task in required_tests:
+        exact_task = re.escape(task) + r"(?![A-Za-z])"
+        if len(re.findall(exact_task, test_job)) != 1 or len(re.findall(exact_task, source)) != 1:
+            issues.append("required module test must run exactly once in the shared Gradle invocation: " + task)
+    if test_job.count("gradle --no-daemon --build-cache --stacktrace --info --continue") != 1:
+        issues.append("all module tests must share one failure-reporting Gradle invocation")
+    if test_job.count("verify_gesture_behavior_results.py") != 1:
+        issues.append("Group 2 must block when Gesture Core behavior tests are absent or skipped")
+    if test_job.count("verify_business_results.py") != 1:
+        issues.append("Group 3 must require all three executed business closures")
+
+    group_labels = (
+        "Group 1 — Architecture boundaries",
+        "Groups 1–2 — Enforce architecture and action-safety boundaries",
+        "Groups 2–3 — Action safety and business closures",
+        "Group 2 — Require executed Gesture Core behavior tests",
+        "Group 3 — Require executed business capability regressions",
+        "Group 4 — Publish verified APKs",
+    )
+    for label in group_labels:
+        if label not in source:
+            issues.append("CI entry is missing its four-group responsibility label: " + label)
     publish = jobs.get("publish-apks", "")
     if re.findall(r"^    needs: (.+)$", publish, re.M) != ["[test, build-freedom-apk, build-ocr-plugin-apk, codeql]"]:
         issues.append("final APK publication must wait for tests, both builds and CodeQL")
@@ -108,9 +132,10 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
     def test_rejects_serial_build_or_upload_and_failure_masking(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         for old, new in (
-            ("  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: arch-guard",
-             "  build-freedom-apk:\n    name: Build Freedom debug APK\n    needs: [arch-guard, test]"),
-            ("    name: Unit tests and reports", "    name: Unit tests and reports\n    continue-on-error: true"),
+            ("  build-freedom-apk:\n    name: \"Group 4 — Build Freedom debug APK\"\n    needs: arch-guard",
+             "  build-freedom-apk:\n    name: \"Group 4 — Build Freedom debug APK\"\n    needs: [arch-guard, test]"),
+            ("    name: \"Groups 2–3 — Action safety and business closures\"",
+             "    name: \"Groups 2–3 — Action safety and business closures\"\n    continue-on-error: true"),
             ("path: app/build/outputs/apk/debug/app-debug.apk", "path: arbitrary.apk"),
             ("${{ always() }}", "success()"),
             ("    needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]",

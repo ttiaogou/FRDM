@@ -273,3 +273,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | R12-001 | 双任务交接/高 | 用户上传运行包的 canonical `events.jsonl`（seq 1094–1098）：招呼任务保留租约时，普通消息列表双快照验证成功（`INBOX_CONFIRMED`），随后私聊租约恢复记录 `OWNERSHIP_REJECTED` 并循环重试，直至用户主动停止。生产链 `AiReplyObservationRuntime` 已验证返回事务后调用 `claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID)`，但 `receivedGreetingsOwnershipRecheckPending` 仍作为私聊 claim 前置否决；该特定已验证返回路径未解除过渡门闩。 | 仅在招呼返回事实和普通消息列表双快照均确认后，先解除该过渡门闩，再通过原私聊任务租约转交与 `RunSessionCoordinator` 页面准入；增加无敏感用户信息的仲裁日志。将门闩阻断→已验证交接可申请并取得唯一租约的断言并入现有私聊黄金闭环支撑阶段。状态：VERIFY_PENDING。 | 保留 Android READY、独立双快照、适配器返回事实、唯一 UI 租约、页面准入、原私聊遍历游标及配额；不放宽未验证页面、手势、写授权或安全断言。已加入本地测试，完整 Gradle/CI 与真机交替运行待核验。 |
 
 诊断补正：该故障包包含 canonical 诊断事件日志及 incident 证据；`runtimeLogCount=0` 是样本级镜像计数，不能据此判定全局运行日志缺失。本次修复针对运行链路中的交接活性缺口，不改日志导出协议或 incident 截图机制。施工基线 PP `97197b2cf6f6a009841e5e2aca926796b56b8a80`。
+
+## 第五步：CI 入口按四组整理与验收
+
+| 基线 | 施工范围 | 推送前验证/状态 | 保护边界 |
+| --- | --- | --- | --- |
+| PP `f397c76b42d4fed2c2df67e063d7ae87260cd873` | 主工作流 `android-build.yml` 显示四组责任；所有 Gradle module tests 合并为一次 `--continue` 调用；Gesture Core 三个既有 Gradle include 的测试文件补入六个算法行为用例；新报告门禁要求六个指定用例实际执行、通过且未跳过；R09-F workflow 检查覆盖分组、测试入口和最终发布依赖 | Python 架构套件 168 项、边界扫描、XML/YAML 解析与 diff 检查通过。推送前 CI：PENDING；真机：NOT_RUN。最终 CI 状态应在交付记录中按实际 run 读取，不由此处预写 PASS。 | 未改手势生产实现、算法参数、写授权、无障碍入口、安全断言或页面指纹。候选 APK 仍可并行构建；最终 verified APK 仍等待完整 Gradle tests、两 APK builds 与 CodeQL。缺失/空白/跳过/失败的 Gesture Core 必需行为报告均阻断发布。 |
+
+备注：治理检查点 `AUDIT_CHECKPOINT.md` 当前含 NUL 字节且不是有效 UTF-8，本步骤不覆盖该未知二进制内容；本次阶段记录放在可读审计台账及交付简报中。CI 成功也不能替代真机验收。

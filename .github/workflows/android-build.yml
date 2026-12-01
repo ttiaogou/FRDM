@@ -27,7 +27,7 @@ concurrency:
 jobs:
 
   arch-guard:
-    name: Architecture and resource gate
+    name: "Group 1 — Architecture boundaries"
     # A same-repository P1 pull request is already checked by the P1 push run.
     # Keep pull_request validation for other branches and fork contributions.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.head.ref != 'P1' }}
@@ -41,13 +41,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Test architecture verifier
+      - name: "Group 1 — Test architecture boundary checks"
         run: python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v
 
-      - name: Enforce architecture boundaries
+      - name: "Groups 1–2 — Enforce architecture and action-safety boundaries"
         run: python3 tools/architecture/verify_boundaries.py --root . --show-advisories
 
-      - name: Validate Android resources
+      - name: "Group 4 — Validate Android resources"
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
@@ -59,7 +59,7 @@ jobs:
           PY
 
   test:
-    name: Unit tests and reports
+    name: "Groups 2–3 — Action safety and business closures"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -84,18 +84,20 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Run all module unit tests
+      - name: "Groups 2–3 — Run all module tests in one Gradle invocation"
         run: |
-          gradle --no-daemon --build-cache --stacktrace --info \
-            :business:test
           gradle --no-daemon --build-cache --stacktrace --info --continue \
+            :business:test \
             :core:test \
             :gesture-core:test \
             :gesture-runtime:test \
             :app:testDebugUnitTest \
             :ocr-plugin:testDebugUnitTest
 
-      - name: Require executed business capability regressions
+      - name: "Group 2 — Require executed Gesture Core behavior tests"
+        run: python3 tools/architecture/verify_gesture_behavior_results.py
+
+      - name: "Group 3 — Require executed business capability regressions"
         run: python3 tools/architecture/verify_business_results.py
 
       - name: Summarize test reports on failure
@@ -131,7 +133,7 @@ jobs:
           retention-days: 14
 
   build-freedom-apk:
-    name: Build Freedom debug APK
+    name: "Group 4 — Build Freedom debug APK"
     needs: arch-guard
     runs-on: ubuntu-latest
     steps:
@@ -188,7 +190,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/freedom-dev.keystore"
 
   build-ocr-plugin-apk:
-    name: Build OCR plugin debug APK
+    name: "Group 4 — Build OCR plugin debug APK"
     needs: arch-guard
     runs-on: ubuntu-latest
     steps:
@@ -257,7 +259,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/freedom-dev.keystore"
 
   codeql:
-    name: Java and Kotlin CodeQL analysis
+    name: "Group 4 — Java and Kotlin CodeQL analysis"
     needs: arch-guard
     runs-on: ubuntu-latest
     permissions:
@@ -324,7 +326,7 @@ jobs:
           category: "/language:java-kotlin"
 
   publish-apks:
-    name: Publish verified APKs
+    name: "Group 4 — Publish verified APKs"
     needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]
     if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
     runs-on: ubuntu-latest
