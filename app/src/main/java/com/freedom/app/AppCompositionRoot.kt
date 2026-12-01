@@ -536,41 +536,59 @@ internal class AccessibilityServiceDependencies internal constructor(
 
     init {
         RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture capture@{ event: RunDiagnosticEvent ->
+            val diagnostics = RunDiagnosticsManager.get(root.appContext)
+            fun unavailable(reason: String): Nothing =
+                throw com.freedom.data.RunIncidentEvidenceStore.ScreenshotUnavailable(reason)
+
+            if (diagnostics.activeRunId() != event.runId) unavailable("RUN_NOT_CURRENT")
             val targetPackage = monitorRepository.targetPackage()
             val currentWindow = runCatching { accessibilityGateway.currentGestureWindow() }.getOrNull()
-            val expectedPackage = event.packageName?.takeIf { it == targetPackage }
-                ?: currentWindow?.packageName?.takeIf { it == targetPackage }
-                ?: targetPackage
-            val expectedActivity = event.activityClass?.takeIf { it.isNotBlank() }
-                ?: currentWindow?.activityClass?.takeIf { it.isNotBlank() }
-                ?: accessibilityGateway.currentTargetActivityClass()
-            if (expectedPackage.isBlank() || expectedActivity.isBlank()) return@capture null
+                ?: unavailable("NO_ACTIVE_WINDOW")
+            if (currentWindow.packageName != targetPackage || currentWindow.windowId < 0)
+                unavailable("TARGET_WINDOW_NOT_CONFIRMED")
+            val expectedPackage = currentWindow.packageName
+            val expectedActivity = currentWindow.activityClass
+            if (expectedPackage.isBlank() || expectedActivity.isBlank()) unavailable("ACTIVITY_NOT_CONFIRMED")
+            val runGeneration = root.runGenerationClock.current()
+            if (event.packageName?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedPackage } == true ||
+                event.activityClass?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedActivity } == true ||
+                event.windowId?.takeIf { it >= 0 }?.let { it != currentWindow.windowId } == true ||
+                event.pageGeneration?.let { it != currentWindow.generation } == true ||
+                event.windowGeneration?.let { it != currentWindow.generation } == true
+            ) unavailable("TRIGGER_WINDOW_CHANGED")
 
             val latch = CountDownLatch(1)
             var png: ByteArray? = null
-            runCatching {
-                accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) {
-                    frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? ->
-                    try {
-                        if (frame != null && frame.monitorOverlayHidden) {
-                            ByteArrayOutputStream().use { output ->
-                                if (frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)) {
-                                    png = output.toByteArray()
-                                }
-                            }
+            var failureReason: String? = null
+            accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) {
+                frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? ->
+                try {
+                    when {
+                        frame == null -> failureReason = "PLATFORM_CAPTURE_UNAVAILABLE"
+                        !frame.monitorOverlayHidden -> failureReason = "OVERLAY_NOT_HIDDEN"
+                        diagnostics.activeRunId() != event.runId ||
+                            root.runGenerationClock.current() != runGeneration ||
+                            accessibilityGateway.currentGestureWindow() != currentWindow ->
+                            failureReason = "CAPTURE_CONTEXT_CHANGED"
+                        else -> ByteArrayOutputStream().use { output ->
+                            if (frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)) {
+                                png = output.toByteArray()
+                            } else failureReason = "PNG_ENCODING_FAILED"
                         }
-                    } finally {
-                        runCatching { frame?.bitmap?.recycle() }
-                        frame?.close()
-                        latch.countDown()
                     }
+                } catch (failure: Exception) {
+                    failureReason = "CAPTURE_CALLBACK_EXCEPTION"
+                } finally {
+                    runCatching { frame?.bitmap?.recycle() }
+                    runCatching { frame?.close() }
+                    latch.countDown()
                 }
-                // The platform capture adapter may wait through its bounded throttle retry
-                // window before invoking the callback. Keep this wait on the diagnostics
-                // writer thread so a fault incident cannot be finalized without its page.
-                latch.await(25_000L, TimeUnit.MILLISECONDS)
             }
-            png
+            // Preserve the existing bounded writer wait; the next step must remove
+            // this wait without changing the single incident owner or seal ordering.
+            if (!latch.await(25_000L, TimeUnit.MILLISECONDS)) unavailable("CAPTURE_TIMEOUT")
+            failureReason?.let { unavailable(it) }
+            png ?: unavailable("CAPTURE_CALLBACK_EMPTY")
         }
     }
     val gestureVisualizerDelegate = lazy(LazyThreadSafetyMode.NONE) { AndroidGestureVisualizer(service) }

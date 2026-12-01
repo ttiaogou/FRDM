@@ -11,7 +11,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -203,8 +202,10 @@ internal class LocalConversationRepository(
         val stored = readStore(contactsFile) ?: return result
         stored.records.forEach { line ->
             val fields = line.split('\t')
-            if (fields.size != CONTACT_FIELD_COUNT || fields[0] != RECORD_CONTACT) return@forEach
-            runCatching {
+            check(fields.size == CONTACT_FIELD_COUNT && fields[0] == RECORD_CONTACT) {
+                "CONTACT_STORE_RECORD_INVALID"
+            }
+            try {
                 val profile = ContactProfile(
                     contactId = decode(fields[1]),
                     identityKeyHash = decode(fields[2]),
@@ -214,7 +215,9 @@ internal class LocalConversationRepository(
                     firstSeenAtMillis = fields[6].toLong(),
                     lastSeenAtMillis = fields[7].toLong()
                 )
-                result[profile.contactId] = profile
+                check(result.put(profile.contactId, profile) == null) { "CONTACT_STORE_DUPLICATE_RECORD" }
+            } catch (failure: Exception) {
+                throw IllegalStateException("CONTACT_STORE_RECORD_INVALID:" + failure.javaClass.simpleName)
             }
         }
         if (stored.legacyBase64Only) writeContacts(result.values)
@@ -226,10 +229,9 @@ internal class LocalConversationRepository(
         val stored = readStore(messagesFile) ?: return result
         stored.records.forEach { line ->
             val fields = line.split('\t')
-            if ((fields.size != LEGACY_MESSAGE_FIELD_COUNT && fields.size != MESSAGE_FIELD_COUNT) ||
-                fields[0] != RECORD_MESSAGE
-            ) return@forEach
-            runCatching {
+            check((fields.size == LEGACY_MESSAGE_FIELD_COUNT || fields.size == MESSAGE_FIELD_COUNT) &&
+                fields[0] == RECORD_MESSAGE) { "MESSAGE_STORE_RECORD_INVALID" }
+            try {
                 val message = StoredConversationMessage(
                     recordId = decode(fields[1]),
                     contactId = decode(fields[2]),
@@ -249,9 +251,11 @@ internal class LocalConversationRepository(
                     observationCount = fields[17].toInt(),
                     contentRevision = fields.getOrNull(18)?.let { decode(it) }.orEmpty(),
                     observationBatchId = fields.getOrNull(19)?.let { decode(it) }.orEmpty(),
-                    observationRowIndex = fields.getOrNull(20)?.takeIf(String::isNotBlank)?.toIntOrNull()
+                    observationRowIndex = fields.getOrNull(20)?.takeIf(String::isNotBlank)?.toInt()
                 )
-                result[message.recordId] = message
+                check(result.put(message.recordId, message) == null) { "MESSAGE_STORE_DUPLICATE_RECORD" }
+            } catch (failure: Exception) {
+                throw IllegalStateException("MESSAGE_STORE_RECORD_INVALID:" + failure.javaClass.simpleName)
             }
         }
         if (stored.legacyBase64Only) writeMessages(result.values)
@@ -260,7 +264,8 @@ internal class LocalConversationRepository(
 
     /** Reads v2 encrypted snapshots and reports v1 files so they can be migrated after parsing. */
     private fun readStore(file: File): StoredFile? {
-        if (!file.isFile) return null
+        if (!file.exists()) return null
+        check(file.isFile) { "CONVERSATION_STORE_NOT_REGULAR_FILE" }
         val fileText = file.readText(StandardCharsets.UTF_8)
         val header = fileText.substringBefore('\n').removeSuffix("\r")
         val body = fileText.substringAfter('\n', "")
@@ -353,24 +358,23 @@ internal class LocalConversationRepository(
     private fun writeAtomically(file: File, records: List<String>) {
         check(directory.exists() || directory.mkdirs()) { "无法创建会话数据目录" }
         val temporary = File(directory, "${file.name}.tmp")
-        FileOutputStream(temporary).use { stream ->
-            val writer = BufferedWriter(OutputStreamWriter(stream, StandardCharsets.UTF_8))
-            records.forEach { record ->
-                writer.write(record)
-                writer.newLine()
-            }
-            writer.flush()
-            stream.fd.sync()
-            writer.close()
-        }
         try {
+            FileOutputStream(temporary).use { stream ->
+                val writer = BufferedWriter(OutputStreamWriter(stream, StandardCharsets.UTF_8))
+                records.forEach { record ->
+                    writer.write(record)
+                    writer.newLine()
+                }
+                writer.flush()
+                stream.fd.sync()
+            }
             Files.move(
                 temporary.toPath(), file.toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE
             )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
         }
     }
 

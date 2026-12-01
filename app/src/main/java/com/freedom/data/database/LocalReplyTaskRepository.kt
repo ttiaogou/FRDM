@@ -91,25 +91,32 @@ internal class LocalReplyTaskRepository(
 
     private fun readRecords(): LinkedHashMap<String, ReplyTaskRecord> {
         val result = LinkedHashMap<String, ReplyTaskRecord>()
-        if (!file.isFile) return result
-        file.forEachLine { line -> runCatching {
-            val fields = line.split('\t')
-            if (fields.size != LEGACY_FIELD_COUNT && fields.size != FIELD_COUNT) return@runCatching
-            result[fields[0]] = ReplyTaskRecord(
-                requestKey = unpack(fields[1]),
-                conversationKey = unpack(fields[2]),
-                logicalMessageId = unpack(fields[3]),
-                contentRevision = unpack(fields[4]),
-                status = ReplyTaskStatus.valueOf(fields[5]),
-                requestId = unpack(fields[6]),
-                updatedAtMillis = fields[7].toLong(),
-                userId = if (fields.size == FIELD_COUNT) unpack(fields[8]) else "",
-                contentHash = if (fields.size == FIELD_COUNT) unpack(fields[9]) else "",
-                createdAtMillis = if (fields.size == FIELD_COUNT) fields[10].toLong() else fields[7].toLong(),
-                cooldownUntilMillis = if (fields.size == FIELD_COUNT) fields[11].toLong() else 0L,
-                resultCode = if (fields.size == FIELD_COUNT) unpack(fields[12]) else ""
-            )
-        } }
+        if (!file.exists()) return result
+        check(file.isFile) { "REPLY_TASK_STORE_NOT_REGULAR_FILE" }
+        file.forEachLine { line ->
+            try {
+                val fields = line.split('\t')
+                check(fields.size == LEGACY_FIELD_COUNT || fields.size == FIELD_COUNT) { "REPLY_TASK_STORE_RECORD_INVALID" }
+                val record = ReplyTaskRecord(
+                    requestKey = unpack(fields[1]),
+                    conversationKey = unpack(fields[2]),
+                    logicalMessageId = unpack(fields[3]),
+                    contentRevision = unpack(fields[4]),
+                    status = ReplyTaskStatus.valueOf(fields[5]),
+                    requestId = unpack(fields[6]),
+                    updatedAtMillis = fields[7].toLong(),
+                    userId = if (fields.size == FIELD_COUNT) unpack(fields[8]) else "",
+                    contentHash = if (fields.size == FIELD_COUNT) unpack(fields[9]) else "",
+                    createdAtMillis = if (fields.size == FIELD_COUNT) fields[10].toLong() else fields[7].toLong(),
+                    cooldownUntilMillis = if (fields.size == FIELD_COUNT) fields[11].toLong() else 0L,
+                    resultCode = if (fields.size == FIELD_COUNT) unpack(fields[12]) else ""
+                )
+                check(fields[0] == hash(record.requestKey)) { "REPLY_TASK_STORE_KEY_INVALID" }
+                check(result.put(fields[0], record) == null) { "REPLY_TASK_STORE_DUPLICATE_RECORD" }
+            } catch (failure: Exception) {
+                throw IllegalStateException("REPLY_TASK_STORE_RECORD_INVALID:" + failure.javaClass.simpleName)
+            }
+        }
         return result
     }
 
@@ -124,12 +131,12 @@ internal class LocalReplyTaskRepository(
                 value.createdAtMillis.toString(), value.cooldownUntilMillis.toString(), pack(value.resultCode)
             ).joinToString("\t")
         }.joinToString("\n")
-        temporary.writeText(content, StandardCharsets.UTF_8)
-        FileChannel.open(temporary.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
-        runCatching {
+        try {
+            temporary.writeText(content, StandardCharsets.UTF_8)
+            FileChannel.open(temporary.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
             Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }.getOrElse {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
         }
     }
 

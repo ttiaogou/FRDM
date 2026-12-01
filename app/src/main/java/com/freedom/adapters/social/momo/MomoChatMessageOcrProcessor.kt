@@ -329,7 +329,6 @@ internal class MomoChatMessageOcrProcessor(
                     executor.execute {
                         try {
                             if (completionDelivered.get() || !isCurrent()) {
-                                runCatching { bitmap.recycle() }
                                 if (!completionDelivered.get()) {
                                     deliver(invalidatedResult("WORKER_START"))
                                 }
@@ -342,7 +341,6 @@ internal class MomoChatMessageOcrProcessor(
                             runCatching { ocrManager.preflight() }.onFailure { failure ->
                                 if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
                                     onLog("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
-                                    runCatching { bitmap.recycle() }
                                     deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}"))
                                     return@execute
                                 }
@@ -377,7 +375,6 @@ internal class MomoChatMessageOcrProcessor(
                                 onComplete = deliver
                             )
                         } catch (_: Exception) {
-                            runCatching { bitmap.recycle() }
                             deliver(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "本地 OCR 处理异常；已恢复监控悬浮窗"))
                         } finally {
                             // The worker owns the bitmap until it exits. Caller timeout does not
@@ -435,7 +432,6 @@ internal class MomoChatMessageOcrProcessor(
         onComplete: (MomoChatOcrResult) -> Unit
     ) {
         if (isCompleted()) {
-            runCatching { bitmap.recycle() }
             return
         }
         if (!isRequestCurrent()) {
@@ -444,7 +440,6 @@ internal class MomoChatMessageOcrProcessor(
             return
         }
         if (index >= targets.size) {
-            runCatching { bitmap.recycle() }
             onComplete(
                 MomoChatOcrResult(
                     textByRowIndex = recognized.toMap(),
@@ -496,104 +491,107 @@ internal class MomoChatMessageOcrProcessor(
             return
         }
 
-        sampleStore?.saveCropBitmap(target.rowIndex, crop)?.let { cropPaths[target.rowIndex] = it }
-        val cropPng = runCatching { crop.toPngBytes() }.getOrNull()
-        val reuseKey = cropPng?.let {
-            incomingCropReuseKey(batch, target, it) ?: outgoingBaselineCropReuseKey(batch, target, it)
-        }
-        val reused = reuseKey?.let(reuseCandidates::get)
-        if (reused != null) {
-            if (reuseKey?.outgoingTarget != null) {
-                onLog("OCR_OUTGOING_BASELINE_CROP_REUSED row=${target.rowIndex};purpose=NEXT_SEGMENT_BASELINE;newBinderRequest=false")
-            } else {
-                onLog("OCR_INCOMING_CROP_REUSED：当前截图正文像素、会话窗口和行结构一致；row=${target.rowIndex}；己方发送核验仍须独立识别")
-                if (MomoOcrQualityPolicy.classify(reused.finalText) == MessageContentQuality.AMBIGUOUS) {
-                    onLog("OCR_INCOMING_ISOLATED_EVIDENCE_REUSED row=${target.rowIndex};originalQualityUnchanged=true;newBinderRequest=false")
+        val finalText = try {
+            sampleStore?.saveCropBitmap(target.rowIndex, crop)?.let { cropPaths[target.rowIndex] = it }
+            val cropPng = runCatching { crop.toPngBytes() }.getOrNull()
+            val reuseKey = cropPng?.let {
+                incomingCropReuseKey(batch, target, it) ?: outgoingBaselineCropReuseKey(batch, target, it)
+            }
+            val reused = reuseKey?.let(reuseCandidates::get)
+            if (reused != null) {
+                if (reuseKey?.outgoingTarget != null) {
+                    onLog("OCR_OUTGOING_BASELINE_CROP_REUSED row=${target.rowIndex};purpose=NEXT_SEGMENT_BASELINE;newBinderRequest=false")
+                } else {
+                    onLog("OCR_INCOMING_CROP_REUSED：当前截图正文像素、会话窗口和行结构一致；row=${target.rowIndex}；己方发送核验仍须独立识别")
+                    if (MomoOcrQualityPolicy.classify(reused.finalText) == MessageContentQuality.AMBIGUOUS) {
+                        onLog("OCR_INCOMING_ISOLATED_EVIDENCE_REUSED row=${target.rowIndex};originalQualityUnchanged=true;newBinderRequest=false")
+                    }
                 }
             }
-        }
-        if (isCompleted() || !isRequestCurrent()) {
-            runCatching { crop.recycle() }
-            if (!isCompleted()) {
-                onLog("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
-                onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
-            }
-            return
-        }
-        val recognition = reused ?: runCatching {
-            // Never add a projection read to outgoing send-confirmation evidence.
-            val incoming = target.explicitDirectionHint == ChatMessageDirection.INCOMING &&
-                target.identityDirectionHint != ChatMessageDirection.OUTGOING ||
-                target.identityDirectionHint == ChatMessageDirection.INCOMING &&
-                target.explicitDirectionHint != ChatMessageDirection.OUTGOING
-            recognizeCrop(crop, incoming) { !isCompleted() && isRequestCurrent() }
-        }
-            .getOrElse { failure ->
-                if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) {
-                    // A channel fault invalidates this frame for further OCR, not the owning task.
-                    // Keep the existing lease until the worker exits, and do not replay old crops.
-                    runCatching { crop.recycle() }
-                    onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=${failure.failureKind};nextRequest=false")
-                    onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
-                        failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", retryableFailure = true))
-                    return
+            if (isCompleted() || !isRequestCurrent()) {
+                if (!isCompleted()) {
+                    onLog("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
+                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
                 }
-                if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
-                    runCatching { crop.recycle() }
-                    onLog("OCR_BATCH_ENGINE_RETRYABLE row=${target.rowIndex};reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
-                    onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
-                        failureReason = "OCR 引擎暂态失败：${failure.failureKind}", retryableFailure = true))
-                    return
+                return
+            }
+            val recognition = reused ?: runCatching {
+                // Never add a projection read to outgoing send-confirmation evidence.
+                val incoming = target.explicitDirectionHint == ChatMessageDirection.INCOMING &&
+                    target.identityDirectionHint != ChatMessageDirection.OUTGOING ||
+                    target.identityDirectionHint == ChatMessageDirection.INCOMING &&
+                    target.explicitDirectionHint != ChatMessageDirection.OUTGOING
+                recognizeCrop(crop, incoming) { !isCompleted() && isRequestCurrent() }
+            }
+                .getOrElse { failure ->
+                    if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) {
+                        // A channel fault invalidates this frame for further OCR, not the owning task.
+                        // Keep the existing lease until the worker exits, and do not replay old crops.
+                        onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=${failure.failureKind};nextRequest=false")
+                        onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                            failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", retryableFailure = true))
+                        return
+                    }
+                    if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
+                        onLog("OCR_BATCH_ENGINE_RETRYABLE row=${target.rowIndex};reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
+                        onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                            failureReason = "OCR 引擎暂态失败：${failure.failureKind}", retryableFailure = true))
+                        return
+                    }
+                    val detail = failure.message?.takeIf { it.isNotBlank() } ?: "无异常消息"
+                    lastEngineFailureReason = "${failure.javaClass.simpleName}: $detail"
+                    CropRecognition("", "", "", null, 0)
                 }
-                val detail = failure.message?.takeIf { it.isNotBlank() } ?: "无异常消息"
-                lastEngineFailureReason = "${failure.javaClass.simpleName}: $detail"
-                CropRecognition("", "", "", null, 0)
+            // An in-flight Binder call cannot be forcibly interrupted. Discard its result before
+            // publishing evidence or admitting another row if the owning read has been invalidated.
+            if (isCompleted() || !isRequestCurrent()) {
+                if (!isCompleted()) {
+                    onLog("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
+                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
+                }
+                return
             }
-        // An in-flight Binder call cannot be forcibly interrupted. Discard its result before
-        // publishing evidence or admitting another row if the owning read has been invalidated.
-        if (isCompleted() || !isRequestCurrent()) {
-            runCatching { crop.recycle() }
-            if (!isCompleted()) {
-                onLog("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
-                onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
+            val annotatedCrop = createAnnotatedCrop(crop, recognition.detectionBoxes)
+            try {
+                reviewBatchId?.let { id ->
+                    val saved = ocrReviewStore.saveEntry(
+                        batchId = id,
+                        rowIndex = target.rowIndex,
+                        originalCropPng = cropPng ?: crop.toPngBytes(),
+                        annotatedCropPng = annotatedCrop?.toPngBytes(),
+                        recognizedText = recognition.finalText,
+                        confidence = recognition.meanConfidence,
+                        lineCount = recognition.lineCount,
+                        failureReason = if (recognition.finalText.isBlank()) lastEngineFailureReason ?: "未识别到有效文字" else null
+                    )
+                    if (!saved) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
+                }
+            } finally {
+                annotatedCrop?.let { runCatching { it.recycle() } }
             }
-            return
+            val finalText = normalizeRecognizedText(recognition.finalText)
+            val modelText = normalizeRecognizedText(recognition.chineseText)
+            if (reuseKey != null && canCacheCropRecognition(
+                    reuseKey, finalText, recognition.lineCount, recognition.tokens, recognition.textProjection
+                ) && !isCompleted() && !closed
+            ) {
+                currentRecognition[reuseKey] = recognition
+            }
+            if (finalText.isNotBlank()) {
+                recognized[target.rowIndex] = finalText
+                qualityByRowIndex[target.rowIndex] = MomoOcrQualityPolicy.classify(finalText)
+                if (recognition.tokens.isNotEmpty()) tokensByRowIndex[target.rowIndex] = recognition.tokens
+                recognition.textProjection?.let { textProjectionsByRowIndex[target.rowIndex] = it }
+            }
+            recognition.meanConfidence?.let { confidenceByRowIndex[target.rowIndex] = it }
+            if (recognition.lineCount > 0) lineCountByRowIndex[target.rowIndex] = recognition.lineCount
+            // Keep the legacy archive fields stable: the multilingual recognizer writes its complete
+            // output to the existing primary sample field; the legacy latin-only field stays empty.
+            if (modelText.isNotBlank()) chineseRecognized[target.rowIndex] = modelText
+            finalText
+        } finally {
+            if (crop !== bitmap) runCatching { crop.recycle() }
         }
-        val annotatedCrop = createAnnotatedCrop(crop, recognition.detectionBoxes)
-        reviewBatchId?.let { id ->
-            val saved = ocrReviewStore.saveEntry(
-                batchId = id,
-                rowIndex = target.rowIndex,
-                originalCropPng = cropPng ?: crop.toPngBytes(),
-                annotatedCropPng = annotatedCrop?.toPngBytes(),
-                recognizedText = recognition.finalText,
-                confidence = recognition.meanConfidence,
-                lineCount = recognition.lineCount,
-                failureReason = if (recognition.finalText.isBlank()) lastEngineFailureReason ?: "未识别到有效文字" else null
-            )
-            if (!saved) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
-        }
-        annotatedCrop?.let { runCatching { it.recycle() } }
-        val finalText = normalizeRecognizedText(recognition.finalText)
-        val modelText = normalizeRecognizedText(recognition.chineseText)
-        if (reuseKey != null && canCacheCropRecognition(
-                reuseKey, finalText, recognition.lineCount, recognition.tokens, recognition.textProjection
-            ) && !isCompleted() && !closed
-        ) {
-            currentRecognition[reuseKey] = recognition
-        }
-        if (finalText.isNotBlank()) {
-            recognized[target.rowIndex] = finalText
-            qualityByRowIndex[target.rowIndex] = MomoOcrQualityPolicy.classify(finalText)
-            if (recognition.tokens.isNotEmpty()) tokensByRowIndex[target.rowIndex] = recognition.tokens
-            recognition.textProjection?.let { textProjectionsByRowIndex[target.rowIndex] = it }
-        }
-        recognition.meanConfidence?.let { confidenceByRowIndex[target.rowIndex] = it }
-        if (recognition.lineCount > 0) lineCountByRowIndex[target.rowIndex] = recognition.lineCount
-        // Keep the legacy archive fields stable: the multilingual recognizer writes its complete
-        // output to the existing primary sample field; the legacy latin-only field stays empty.
-        if (modelText.isNotBlank()) chineseRecognized[target.rowIndex] = modelText
-        runCatching { crop.recycle() }
         recognizeNext(
             bitmap = bitmap,
             rootBounds = rootBounds,

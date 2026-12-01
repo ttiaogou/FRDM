@@ -288,3 +288,18 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | ID | 根因证据 | 修复 | 状态与边界 |
 | --- | --- | --- | --- |
 | AIOBS-013 | 故障运行中未形成消息批次/模型输入事件；同一页面的节点树含标准消息列表及消息行结构，但缺少“结构读取是否调用、正式正文候选数、OCR 是否触发、回调是否过期、运行时为何无模型输入”的持久化诊断事件，无法确认零消息发生在哪一阶段。旧 incident 截图回调失败也未保留调度提交失败的具体原因。 | 沿现有 MomoSocialAdapter、AiReplyObservationRuntime 与 RunDiagnosticsPort 记录结构读取、OCR 回调及消息批次结果；仅保存状态、计数、窗口/代次和原因，不记录正文；继续执行原窗口/任务租约复核和过期结果拒绝。Android 截图协调器在主线程 post、超时 runnable 或回调 executor 无法提交时完成失败回调并释放截图可见性租约，避免等待方永久悬挂。 | VERIFY_PENDING：本提交后的 Android 编译、CI 与真机故障复验待运行。此改动补齐归因证据与截图回调失败闭环，只在唯一 message_root/正式行锚点、完整可见层级、可靠列表坐标、唯一叶级 TextView 和明确方向同时成立时补充 OCR 目标；OCR 结果仍须通过原批次与页面/任务租约复核后才能进入模型，不将节点文本单独提升为正文，也不放宽安全门禁。 |
+
+## 底层保护规范符合性整改（第五阶段第一批，2026-12-01）
+
+基线 `7ccccc0e5030e842c2043cdaea8718050a9563eb`，原 CI 46720596407 success。以下是上一轮 BP 编号与已有事项的对应记录，未完成或未验证不得关闭。
+
+| 关联事项 | 本批实现与剩余缺口 | 状态 |
+|---|---|---|
+| BP-001/002 | LocalConversationRepository、LocalReplyTaskRepository、LocalReplySegmentTaskRepository：拒绝损坏记录后重写，保留既有格式，临时文件同步及原子替换失败不降级；需验证损坏文件、迁移、异常隔离与发送保护 | VERIFY_PENDING |
+| BP-003 / AIOBS-010 | 回复账本敏感数据分类、加密与迁移未施工 | CANDIDATE |
+| BP-004/009 / R09G-G06 | OcrImageFdDecoder 编码输入限制及单一 FD 所有者；MomoChatMessageOcrProcessor 根图及裁剪图释放边界，原代次/批次准入不变；真机与压力待验 | VERIFY_PENDING |
+| BP-005 | OCR 插件信任链兼容性仍需审计 | CANDIDATE |
+| BP-006/012 / AIOBS-004/005 | 现有 Incident 回调核对触发窗口/代次、拒绝失效上下文；导出区分延后证据与触发现场；截图写入失败保留具体状态；实际设备现场关联待验 | VERIFY_PENDING |
+| BP-007/010/011 / AIOBS-002/006 | UI 主线程 I/O、诊断串行等待、长期稳定性尚未整改或验证 | CANDIDATE |
+| BP-008 / AIOBS-007/010 | OCR 核验存储容量与保留策略待落实，未自动删除既有用户证据 | CANDIDATE |
+| BP-013 / R10-003 | 节点树缺失原因仍待统一核验 | CANDIDATE |

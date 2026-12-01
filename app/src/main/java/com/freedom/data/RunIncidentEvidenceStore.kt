@@ -31,6 +31,8 @@ internal class RunIncidentEvidenceStore(
     private val encode: (RunDiagnosticEvent) -> String,
     private val captureScreenshot: ((RunDiagnosticEvent) -> ByteArray?)? = null
 ) {
+    internal class ScreenshotUnavailable(val reasonCode: String) : IllegalStateException(reasonCode)
+
     data class Stats(
         val captured: Long = 0,
         val rejected: Long = 0,
@@ -444,30 +446,59 @@ internal class RunIncidentEvidenceStore(
 
     /** Every admitted incident gets one screenshot attempt at its trigger boundary. */
     private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent) {
-        val png = runCatching { captureScreenshot?.invoke(event) }.getOrNull()
+        val result = runCatching { captureScreenshot?.invoke(event) }
+        val png = result.getOrNull()
         val screenshot = File(directory, SCREENSHOT)
         if (png != null && png.isNotEmpty()) {
-            runCatching { writeAtomicBytes(screenshot, png) }.onFailure {
-                writeScreenshotStatus(directory, "WRITE_FAILED", it.javaClass.simpleName)
-            }
-            if (screenshot.isFile) {
-                writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER")
+            val written = runCatching { writeAtomicBytes(screenshot, png) }
+            if (written.isFailure) {
+                writeScreenshotStatus(directory, "WRITE_FAILED",
+                    safeCode(written.exceptionOrNull()?.javaClass?.simpleName ?: "UNKNOWN"))
                 return
             }
+            if (screenshot.isFile) {
+                val completeContext = (event.windowId ?: -1) >= 0 &&
+                    (event.pageGeneration != null || event.windowGeneration != null) &&
+                    !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
+                    !event.activityClass.isNullOrBlank() && event.activityClass != "UNKNOWN"
+                // Capture is asynchronous relative to the event. Never describe it as
+                // the exact trigger instant merely because the window still matches.
+                writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER",
+                    phase = "POST_TRIGGER",
+                    contextStatus = if (completeContext) "TRIGGER_WINDOW_MATCHED" else "TRIGGER_CONTEXT_INCOMPLETE",
+                    recordedAtEpochMs = System.currentTimeMillis())
+                return
+            }
+            writeScreenshotStatus(directory, "WRITE_FAILED", "SCREENSHOT_FILE_MISSING")
+            return
         }
-        writeScreenshotStatus(
-            directory,
-            if (captureScreenshot == null) "CAPTURE_NOT_REGISTERED" else "CAPTURE_FAILED",
-            if (captureScreenshot == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
-        )
+        val failure = result.exceptionOrNull()
+        val reason = when {
+            captureScreenshot == null -> "NO_ANDROID_CAPTURE_PROVIDER"
+            failure is ScreenshotUnavailable -> safeCode(failure.reasonCode)
+            failure != null -> safeCode("CAPTURE_EXCEPTION:" + failure.javaClass.simpleName)
+            else -> "CAPTURE_CALLBACK_EMPTY"
+        }
+        writeScreenshotStatus(directory,
+            if (reason == "NO_ANDROID_CAPTURE_PROVIDER") "CAPTURE_NOT_REGISTERED" else "CAPTURE_FAILED",
+            reason)
     }
 
-    private fun writeScreenshotStatus(directory: File, status: String, reason: String) {
+    private fun writeScreenshotStatus(
+        directory: File,
+        status: String,
+        reason: String,
+        phase: String? = null,
+        contextStatus: String? = null,
+        recordedAtEpochMs: Long? = null
+    ) {
         runCatching {
-            writeAtomic(
-                File(directory, SCREENSHOT_STATUS),
-                "{\"schemaVersion\":1,\"status\":\"$status\",\"reason\":\"$reason\"}"
-            )
+            val metadata = org.json.JSONObject()
+                .put("schemaVersion", 1).put("status", status).put("reason", safeCode(reason))
+            phase?.let { metadata.put("phase", it) }
+            contextStatus?.let { metadata.put("contextStatus", it) }
+            recordedAtEpochMs?.let { metadata.put("recordedAtEpochMs", it) }
+            writeAtomic(File(directory, SCREENSHOT_STATUS), metadata.toString())
         }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
     }
 

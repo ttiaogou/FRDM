@@ -128,7 +128,9 @@ internal object RunIncidentAiExport {
             if (incidentScreenshot.isFile && incidentScreenshot.length() > 0L) {
                 screenshotRefs.put(JSONObject()
                     .put("kind", "INCIDENT_TRIGGER")
-                    .put("phase", "AT_TRIGGER")
+                    .put("phase", incidentScreenshotStatus?.optString("phase", "UNVERIFIED") ?: "UNVERIFIED")
+                    .put("contextStatus", incidentScreenshotStatus?.optString("contextStatus", "UNKNOWN") ?: "UNKNOWN")
+                    .put("recordedAtEpochMs", incidentScreenshotStatus?.optLong("recordedAtEpochMs", 0L)?.takeIf { it > 0L } ?: JSONObject.NULL)
                     .put("path", "screenshot.png")
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
                     .put("attachmentStatus", "CAPTURED"))

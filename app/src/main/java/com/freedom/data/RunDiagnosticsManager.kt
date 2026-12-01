@@ -214,7 +214,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 incidentStore = RunIncidentEvidenceStore(
                     directory,
                     RunDiagnosticEventJsonCodec::encode
-                ) { event -> incidentScreenshotCapture?.invoke(event) }
+                ) { event ->
+                    incidentScreenshotCapture?.invoke(event)
+                        ?: throw RunIncidentEvidenceStore.ScreenshotUnavailable(
+                            if (incidentScreenshotCapture == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
+                        )
+                }
             )
             activeRun = state
             writeMarker(
