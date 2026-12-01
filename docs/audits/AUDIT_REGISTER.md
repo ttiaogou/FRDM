@@ -295,8 +295,8 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 
 | 关联事项 | 本批实现与剩余缺口 | 状态 |
 |---|---|---|
-| BP-001/002 | LocalConversationRepository、LocalReplyTaskRepository、LocalReplySegmentTaskRepository：拒绝损坏记录后重写，保留既有格式，临时文件同步及原子替换失败不降级；需验证损坏文件、迁移、异常隔离与发送保护 | VERIFY_PENDING |
-| BP-003 / AIOBS-010 | 回复账本敏感数据分类、加密与迁移未施工 | CANDIDATE |
+| BP-001/002 | OWN-24：原严格解析与原子替换保留，第二批补充严格 UTF-8、缺失/损坏/认证/写入失败区别、全量验证后迁移与发送只读 UNKNOWN 保护；独立 JVM 组件测试已增加，CI/设备验证待验 | VERIFY_PENDING |
+| BP-003 / AIOBS-010 | 整任务与分段账本复用 Keystore AES-GCM，独立密钥域，原文件名及业务字段不变、旧格式验证后原子迁移；历史残留临时文件、降级、设备密钥及其他 OCR/导出隐私边界待专项核验 | VERIFY_PENDING |
 | BP-004/009 / R09G-G06 | OcrImageFdDecoder 编码输入限制及单一 FD 所有者；MomoChatMessageOcrProcessor 根图及裁剪图释放边界，原代次/批次准入不变；CI 46724059462 的 L10 提前回调前释放顺序失败；本次恢复顺序并保留别名/重复释放保护，完整 CI、真机与压力待验 | VERIFY_PENDING |
 | BP-005 | OCR 插件信任链兼容性仍需审计 | CANDIDATE |
 | BP-006/012 / AIOBS-004/005 | 现有 Incident 回调核对触发窗口/代次、拒绝失效上下文；导出区分延后证据与触发现场；截图写入失败保留具体状态；实际设备现场关联待验 | VERIFY_PENDING |

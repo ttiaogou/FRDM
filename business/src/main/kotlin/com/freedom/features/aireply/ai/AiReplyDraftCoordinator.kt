@@ -2445,7 +2445,12 @@ class AiReplyDraftCoordinator(
      */
     fun confirmSendTransaction(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                                recoveredPrivateOpenedAtMillis: Long? = null): ReplySendTransactionOutcome {
-        val result = confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis)
+        val result = try {
+            confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis)
+        } catch (failure: ReplyLedgerStorageException) {
+            onLog("AI 发送只读核验[REPLY_LEDGER_UNAVAILABLE]：reason=${failure.reasonCode}；保留原事务；不确认、不重发")
+            SendConfirmationResult.UNKNOWN
+        }
         return ReplySendTransactionOutcome(
             status = result,
             finalSendConfirmationId = if (result == SendConfirmationResult.CONFIRMED) {
@@ -2478,7 +2483,12 @@ class AiReplyDraftCoordinator(
             reasonCode == "MODEL_EMPTY_RETRY_CONTEXT_CHANGED"
         val durableFailureRecorded = if (reclaimableFailure) {
             // An uncertain send is never reclaimed by a model-only failure.
-            updateTaskStatus(ReplyTaskStatus.FAILED_RETRYABLE, requestGeneration)
+            try {
+                updateTaskStatus(ReplyTaskStatus.FAILED_RETRYABLE, requestGeneration)
+            } catch (failure: ReplyLedgerStorageException) {
+                onLog("AI 回复任务持久化失败[REPLY_LEDGER_UNAVAILABLE]：reason=${failure.reasonCode}；禁止无持久化凭据的恢复交接")
+                false
+            }
         } else false
         val event = synchronized(lock) {
             if (!isCurrentGeneration(requestGeneration)) return

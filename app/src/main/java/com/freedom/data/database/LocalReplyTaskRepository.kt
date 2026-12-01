@@ -8,7 +8,6 @@ import java.io.File
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.Base64
@@ -16,6 +15,9 @@ import java.util.Base64
 /** Durable request ledger with cross-process locking and atomic replacement writes. */
 internal class LocalReplyTaskRepository(
     private val file: File,
+    private val cipher: ConversationStoreCipher = AndroidKeystoreConversationStoreCipher(
+        "freedom_reply_task_store_aes_gcm_v1", STORE_HEADER
+    ),
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : ReplyTaskRepository {
     private val processLock = Any()
@@ -83,17 +85,21 @@ internal class LocalReplyTaskRepository(
     }
 
     private fun <T> withFileLock(block: () -> T): T = synchronized(processLock) {
-        file.parentFile?.mkdirs()
-        FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
-            channel.lock().use { block() }
+        val channel = ledgerOperation("LOCK") {
+            Files.createDirectories(file.absoluteFile.toPath().parent)
+            FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        }
+        channel.use {
+            ledgerOperation("LOCK") { channel.lock() }.use { block() }
         }
     }
 
-    private fun readRecords(): LinkedHashMap<String, ReplyTaskRecord> {
+    private fun readRecords(): LinkedHashMap<String, ReplyTaskRecord> =
+        readReplyLedgerSnapshot(file, STORE_HEADER, cipher, ::parseRecords)
+
+    private fun parseRecords(lines: List<String>): LinkedHashMap<String, ReplyTaskRecord> {
         val result = LinkedHashMap<String, ReplyTaskRecord>()
-        if (!file.exists()) return result
-        check(file.isFile) { "REPLY_TASK_STORE_NOT_REGULAR_FILE" }
-        file.forEachLine { line ->
+        lines.forEach { line ->
             try {
                 val fields = line.split('\t')
                 check(fields.size == LEGACY_FIELD_COUNT || fields.size == FIELD_COUNT) { "REPLY_TASK_STORE_RECORD_INVALID" }
@@ -121,8 +127,6 @@ internal class LocalReplyTaskRepository(
     }
 
     private fun writeRecords(records: Map<String, ReplyTaskRecord>) {
-        file.parentFile?.mkdirs()
-        val temporary = File(file.parentFile, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
         val content = records.map { (key, value) ->
             listOf(
                 key, pack(value.requestKey), pack(value.conversationKey), pack(value.logicalMessageId),
@@ -131,27 +135,21 @@ internal class LocalReplyTaskRepository(
                 value.createdAtMillis.toString(), value.cooldownUntilMillis.toString(), pack(value.resultCode)
             ).joinToString("\t")
         }.joinToString("\n")
-        try {
-            temporary.writeText(content, StandardCharsets.UTF_8)
-            FileChannel.open(temporary.toPath(), StandardOpenOption.WRITE).use { it.force(true) }
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            temporary.delete()
-        }
+        writeReplyLedgerSnapshot(file, STORE_HEADER, cipher, content.toByteArray(StandardCharsets.UTF_8))
     }
 
     private fun pack(value: String): String = Base64.getUrlEncoder()
         .encodeToString(value.toByteArray(StandardCharsets.UTF_8))
 
-    private fun unpack(value: String): String = String(
-        Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8
-    )
+    private fun unpack(value: String): String =
+        Base64.getUrlDecoder().decode(value).decodeToString(throwOnInvalidSequence = true)
 
     private fun hash(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(StandardCharsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
     private companion object {
+        const val STORE_HEADER = "#FREEDOM_REPLY_TASK_STORE\t1\tAES/GCM/NoPadding"
         const val LEGACY_FIELD_COUNT = 8
         const val FIELD_COUNT = 13
         const val REQUEST_TIMEOUT_MILLIS = 120_000L

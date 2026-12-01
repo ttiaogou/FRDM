@@ -264,9 +264,10 @@ internal class LocalConversationRepository(
 
     /** Reads v2 encrypted snapshots and reports v1 files so they can be migrated after parsing. */
     private fun readStore(file: File): StoredFile? {
-        if (!file.exists()) return null
-        check(file.isFile) { "CONVERSATION_STORE_NOT_REGULAR_FILE" }
-        val fileText = file.readText(StandardCharsets.UTF_8)
+        val path = file.toPath()
+        if (Files.notExists(path)) return null
+        check(Files.isRegularFile(path)) { "CONVERSATION_STORE_NOT_REGULAR_FILE" }
+        val fileText = Files.readAllBytes(path).decodeToString(throwOnInvalidSequence = true)
         val header = fileText.substringBefore('\n').removeSuffix("\r")
         val body = fileText.substringAfter('\n', "")
         return when (header) {
@@ -276,7 +277,7 @@ internal class LocalConversationRepository(
                 require(payloadLines.size == 1) { "会话存储文件加密载荷格式无效" }
                 val encrypted = Base64.getUrlDecoder().decode(payloadLines.single())
                 val plaintext = cipher.decrypt(encrypted)
-                StoredFile(String(plaintext, StandardCharsets.UTF_8).splitLines(), legacyBase64Only = false)
+                StoredFile(plaintext.decodeToString(throwOnInvalidSequence = true).splitLines(), legacyBase64Only = false)
             }
             else -> throw IllegalStateException("无法识别会话存储文件格式：${file.name}")
         }
@@ -382,7 +383,7 @@ internal class LocalConversationRepository(
         Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(StandardCharsets.UTF_8))
 
     private fun decode(value: String): String = if (value == EMPTY_VALUE) "" else
-        String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8)
+        Base64.getUrlDecoder().decode(value).decodeToString(throwOnInvalidSequence = true)
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(StandardCharsets.UTF_8))

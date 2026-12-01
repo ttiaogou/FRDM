@@ -34,6 +34,9 @@ data class ReplyTaskRecord(
     val resultCode: String = ""
 )
 
+/** A failed durable journal operation is not an absent task or successful send. */
+class ReplyLedgerStorageException(val reasonCode: String) : IllegalStateException(reasonCode)
+
 interface ReplyTaskRepository {
     fun find(requestKey: String): ReplyTaskRecord?
     fun save(record: ReplyTaskRecord)
