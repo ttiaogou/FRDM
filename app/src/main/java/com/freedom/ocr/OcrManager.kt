@@ -9,6 +9,10 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import com.freedom.data.RunDiagnosticsManager
 import org.autojs.plugin.paddle.ocr.api.OcrOptions
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
@@ -16,6 +20,7 @@ import org.autojs.plugin.paddle.ocr.api.OcrPerformanceDiagnostics
 import org.autojs.plugin.paddle.ocr.api.OcrSlowCallObservation
 import org.autojs.plugin.paddle.ocr.api.OcrResult
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrOptionExtraKeys
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CancellationException
@@ -441,11 +446,12 @@ class OcrManager(context: android.content.Context) : Closeable {
             idleUnbindRunnable = null
             activePlugin?.let { current ->
                 val binder = current.service.asBinder()
-                if (binder.isBinderAlive && runCatching { binder.pingBinder() }.getOrDefault(false)) {
+                if (host.isTrustedPackage(current.descriptor.packageName) &&
+                    binder.isBinderAlive && runCatching { binder.pingBinder() }.getOrDefault(false)) {
                     emitDiagnostic("OCR Binder 复用：package=${current.descriptor.packageName};alive=true;ping=true")
                     return current
                 }
-                emitDiagnostic("OCR Binder 已死亡或 ping 失败：package=${current.descriptor.packageName};丢弃旧连接")
+                emitDiagnostic("OCR Binder 身份失效、死亡或 ping 失败：package=${current.descriptor.packageName};丢弃旧连接")
                 runCatching { current.close() }
                 activePlugin = null
             }
@@ -574,22 +580,78 @@ class OcrManager(context: android.content.Context) : Closeable {
     }
 
     private fun createImagePipe(bitmap: Bitmap): EncodedImagePipe {
+        require(!bitmap.isRecycled &&
+            bitmap.width in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
+            bitmap.height in 1..OcrPluginContract.MAX_IMAGE_DIMENSION &&
+            bitmap.width.toLong() * bitmap.height.toLong() * 4L <= OcrPluginContract.MAX_IMAGE_BYTES &&
+            bitmap.allocationByteCount <= OcrPluginContract.MAX_IMAGE_BYTES
+        ) { "OCR 图片超出输入预算" }
+        // Encode while the calling batch still owns the bitmap. A timed-out pipe
+        // writer can never access an image recycled by that batch.
+        val encoded = BoundedImageBuffer()
+        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, encoded)) { "Bitmap.compress 返回失败" }
         val descriptors = ParcelFileDescriptor.createPipe()
         val failure = AtomicReference<Throwable?>(null)
-        val writer = thread(start = true, isDaemon = true, name = "Freedom-OCR-ImagePipe") {
-            try {
-                ParcelFileDescriptor.AutoCloseOutputStream(descriptors[1]).use { output ->
-                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                        "Bitmap.compress 返回失败"
+        try {
+            val writer = thread(start = true, isDaemon = true, name = "Freedom-OCR-ImagePipe") {
+                try {
+                    descriptors[1].use { destination ->
+                        encoded.writeToPipe(destination)
                     }
-                    output.flush()
+                } catch (error: Throwable) {
+                    failure.set(error)
                 }
-            } catch (error: Throwable) {
-                failure.set(error)
-                runCatching { descriptors[1].close() }
+            }
+            return EncodedImagePipe(descriptors[0], writer, failure)
+        } catch (error: Throwable) {
+            runCatching { descriptors[0].close() }
+            runCatching { descriptors[1].close() }
+            throw error
+        }
+    }
+
+    private class BoundedImageBuffer : ByteArrayOutputStream() {
+        override fun write(value: Int) {
+            require(size() < OcrPluginContract.MAX_IMAGE_BYTES) { "OCR 编码图片超过大小限制" }
+            super.write(value)
+        }
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            require(length >= 0 && length <= OcrPluginContract.MAX_IMAGE_BYTES - size()) {
+                "OCR 编码图片超过大小限制"
+            }
+            super.write(bytes, offset, length)
+        }
+
+        // A stalled consumer must not keep a blocking pipe writer alive.
+        fun writeToPipe(destination: ParcelFileDescriptor) {
+            val fd = destination.fileDescriptor
+            Os.fcntlInt(fd, OsConstants.F_SETFL,
+                Os.fcntlInt(fd, OsConstants.F_GETFL, 0) or OsConstants.O_NONBLOCK)
+            val deadline = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_IMAGE_READ_MS
+            var offset = 0
+            while (offset < count) {
+                check(!Thread.currentThread().isInterrupted) { "OCR 图片传输已取消" }
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                check(remaining > 0L) { "OCR 图片传输超时" }
+                val poll = StructPollfd().apply {
+                    this.fd = fd
+                    events = OsConstants.POLLOUT.toShort()
+                }
+                if (Os.poll(arrayOf(poll), minOf(remaining, 100L).toInt()) == 0) continue
+                check((poll.revents.toInt() and
+                    (OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL)) == 0) {
+                    "OCR 图片读取端已关闭"
+                }
+                try {
+                    val written = Os.write(fd, buf, offset, minOf(count - offset, 64 * 1024))
+                    check(written > 0) { "OCR 图片传输无进展" }
+                    offset += written
+                } catch (error: ErrnoException) {
+                    if (error.errno != OsConstants.EAGAIN && error.errno != OsConstants.EINTR) throw error
+                }
             }
         }
-        return EncodedImagePipe(descriptors[0], writer, failure)
     }
 
     private class EncodedImagePipe(

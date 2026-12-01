@@ -83,6 +83,9 @@ class OcrPluginHost(context: Context) {
     private val appContext = context.applicationContext
     private val settings = com.freedom.data.OcrPluginSettingsStore(appContext)
 
+    internal fun isTrustedPackage(packageName: String): Boolean =
+        hasTrustedOcrSignature(appContext, packageName)
+
     fun discoverInstalled(): List<InstalledOcrPlugin> = discoverInstalledWithDiagnostics().plugins
 
     fun discoverInstalledWithDiagnostics(
@@ -470,6 +473,9 @@ class OcrPluginHost(context: Context) {
         if (serviceInfo.permission != OcrPluginContract.HOST_PERMISSION) {
             return OcrServiceIssue(OcrPluginFailureKind.PERMISSION_DENIED, "服务签名权限不匹配：${serviceInfo.permission}")
         }
+        if (!isTrustedPackage(serviceInfo.packageName)) {
+            return OcrServiceIssue(OcrPluginFailureKind.PERMISSION_DENIED, "OCR 插件发布者签名与 Freedom 不匹配")
+        }
         val granted = runCatching {
             appContext.packageManager.checkPermission(
                 OcrPluginContract.HOST_PERMISSION,
@@ -483,6 +489,7 @@ class OcrPluginHost(context: Context) {
     }
 
     private fun wakePlugin(packageName: String): String {
+        if (!isTrustedPackage(packageName)) return "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
         val componentClass = "$packageName.OcrPluginWakeActivity"
         val intent = Intent(OcrPluginContract.ACTION_WAKE)
             .addCategory(Intent.CATEGORY_DEFAULT)
@@ -514,6 +521,12 @@ class OcrPluginHost(context: Context) {
     }
 }
 
+
+/** The installed host's signer is the existing companion-plugin trust anchor. */
+internal fun hasTrustedOcrSignature(context: Context, packageName: String): Boolean =
+    runCatching {
+        context.packageManager.checkSignatures(context.packageName, packageName) == PackageManager.SIGNATURE_MATCH
+    }.getOrDefault(false)
 
 private fun Exception.toOcrPluginFailureKind(): OcrPluginFailureKind = when (this) {
     is OcrPluginException -> failureKind
@@ -581,8 +594,16 @@ internal class OcrPluginBinding(
             "OCR Service 必须从工作线程绑定；不能在主线程等待 ServiceConnection"
         }
         val component = ComponentName(serviceInfo.packageName, serviceInfo.name)
+        if (!hasTrustedOcrSignature(appContext, component.packageName)) {
+            throw OcrPluginUnavailableException("OCR 插件发布者签名未验证", OcrPluginFailureKind.PERMISSION_DENIED)
+        }
         connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                if (name != component || !hasTrustedOcrSignature(appContext, component.packageName)) {
+                    onDiagnostic("OCR_BIND_CALLBACK_REJECTED reason=UNTRUSTED_COMPONENT_OR_SIGNATURE")
+                    fail(OcrPluginUnavailableException("OCR 服务连接身份已变化", OcrPluginFailureKind.PERMISSION_DENIED))
+                    return
+                }
                 if (binder == null) {
                     onDiagnostic("OCR_BIND_CALLBACK_NULL component=${component.flattenToShortString()}")
                     fail(OcrPluginException("OCR 插件返回空 Binder：$component", failureKind = OcrPluginFailureKind.BINDER_DIED))

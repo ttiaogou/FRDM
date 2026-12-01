@@ -4,10 +4,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
+import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrOptionExtraKeys
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.FilterInputStream
+import java.io.FileDescriptor
 import java.nio.ByteBuffer
 
 /**
@@ -16,35 +23,71 @@ import java.nio.ByteBuffer
  */
 internal object OcrImageFdDecoder {
     fun decode(imageFd: ParcelFileDescriptor, extras: Bundle?): Bitmap {
+        var decoded: Bitmap? = null
         try {
-            return ParcelFileDescriptor.AutoCloseInputStream(imageFd).use { input ->
-                if (extras?.getBoolean(PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true) {
+            ParcelFileDescriptor.AutoCloseInputStream(imageFd).use { source ->
+                val input = DeadlineInput(source, imageFd.fileDescriptor)
+                decoded = if (extras?.getBoolean(PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true) {
                     decodeRaw(input, extras)
                 } else {
                     decodeEncoded(input)
                 }
             }
-        } catch (error: IOException) {
-            throw IllegalStateException("读取 OCR 图片失败", error)
+            return checkNotNull(decoded)
+        } catch (failure: Throwable) {
+            decoded?.takeIf { !it.isRecycled }?.recycle()
+            if (failure is IOException) throw IllegalStateException("读取 OCR 图片失败", failure)
+            throw failure
         }
     }
 
-    private fun decodeEncoded(input: InputStream): Bitmap {
-        val encoded = ByteArrayOutputStream().use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var total = 0L
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                require(count > 0) { "OCR 图片输入无进展" }
-                total += count
-                require(total <= MAX_RAW_BYTES.toLong()) { "OCR 编码图片超过大小限制" }
-                output.write(buffer, 0, count)
+    private class DeadlineInput(source: InputStream, private val descriptor: FileDescriptor) : FilterInputStream(source) {
+        private val deadline = SystemClock.elapsedRealtime() + OcrPluginContract.MAX_IMAGE_READ_MS
+
+        private fun awaitReadable() {
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            check(remaining > 0L) { "OCR 图片输入超时" }
+            val poll = StructPollfd().apply {
+                fd = descriptor
+                events = (OsConstants.POLLIN or OsConstants.POLLHUP).toShort()
             }
-            output.toByteArray()
+            check(Os.poll(arrayOf(poll), remaining.toInt()) > 0) { "OCR 图片输入超时" }
+            check((poll.revents.toInt() and (OsConstants.POLLERR or OsConstants.POLLNVAL)) == 0) {
+                "OCR 图片文件描述符无效"
+            }
+        }
+
+        override fun read(): Int {
+            awaitReadable()
+            return super.read()
+        }
+
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            awaitReadable()
+            return super.read(bytes, offset, length)
+        }
+    }
+
+    private class EncodedBuffer : ByteArrayOutputStream() {
+        fun decode(options: BitmapFactory.Options): Bitmap? =
+            BitmapFactory.decodeByteArray(buf, 0, count, options)
+    }
+
+    private fun decodeEncoded(input: InputStream): Bitmap {
+        val encoded = EncodedBuffer()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(count > 0) { "OCR 图片输入无进展" }
+            total += count
+            require(total <= MAX_RAW_BYTES.toLong()) { "OCR 编码图片超过大小限制" }
+            encoded.write(buffer, 0, count)
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
+        encoded.decode(bounds)
         require(bounds.outWidth in 1..MAX_DIMENSION && bounds.outHeight in 1..MAX_DIMENSION) {
             "OCR 编码图片尺寸无效"
         }
@@ -55,7 +98,7 @@ internal object OcrImageFdDecoder {
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inScaled = false
         }
-        val bitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.size, options)
+        val bitmap = encoded.decode(options)
             ?: throw IllegalArgumentException("OCR 插件无法解码传入的图片")
         if (bitmap.allocationByteCount > MAX_RAW_BYTES) {
             bitmap.recycle()
@@ -105,7 +148,7 @@ internal object OcrImageFdDecoder {
         }
     }
 
-    private const val MAX_DIMENSION = 12_000
+    private const val MAX_DIMENSION = OcrPluginContract.MAX_IMAGE_DIMENSION
     private const val MAX_ROW_BYTES = 64 * 1024
-    private const val MAX_RAW_BYTES = 128 * 1024 * 1024
+    private const val MAX_RAW_BYTES = OcrPluginContract.MAX_IMAGE_BYTES
 }

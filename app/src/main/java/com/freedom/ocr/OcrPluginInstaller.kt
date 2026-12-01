@@ -3,6 +3,7 @@ package com.freedom.ocr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -15,6 +16,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 sealed interface OcrPluginInstallAction {
@@ -104,19 +107,30 @@ class OcrPluginInstaller(context: Context) {
         val directory = File(appContext.filesDir, "ocr-plugin-apks").apply { mkdirs() }
         check(directory.isDirectory) { "无法创建插件 APK 缓存目录" }
         val apkFile = File(directory, "${safeFileName(packageName)}-${release.versionName}.apk")
-        downloadFile(apkUrl, apkFile, MAX_PLUGIN_APK_BYTES)
-        require(sha256(apkFile).equals(expectedSha256, ignoreCase = true)) {
-            "OCR 插件 APK SHA-256 校验失败，已拒绝安装"
+        val candidate = File.createTempFile("ocr-plugin-", ".apk", directory)
+        try {
+            downloadFile(apkUrl, candidate, MAX_PLUGIN_APK_BYTES)
+            require(sha256(candidate).equals(expectedSha256, ignoreCase = true)) {
+                "OCR 插件 APK SHA-256 校验失败，已拒绝安装"
+            }
+            val archiveInfo = packageInfoFromArchive(candidate)
+            require(archiveInfo.packageName == packageName) { "下载的 APK 包名与插件目录不匹配" }
+            require(archiveInfo.versionName == release.versionName) { "下载的 APK versionName 与插件目录不匹配" }
+            val archiveVersionCode = if (Build.VERSION.SDK_INT >= 28) archiveInfo.longVersionCode else {
+                @Suppress("DEPRECATION")
+                archiveInfo.versionCode.toLong()
+            }
+            require(archiveVersionCode == release.versionCode) { "下载的 APK versionCode 与插件目录不匹配" }
+            require(sameOcrSignerSet(currentSignerDigests(hostSigningInfo()), currentSignerDigests(archiveInfo))) {
+                "下载的 OCR 插件 APK 发布者签名与 Freedom 不匹配"
+            }
+            // Do not replace a previously verified cached APK with an unverified download.
+            Files.move(candidate.toPath(), apkFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            return DownloadedOcrPluginApk(apkFile, packageName, release.versionName, release.versionCode)
+        } finally {
+            candidate.delete()
         }
-        val archiveInfo = packageInfoFromArchive(apkFile)
-        require(archiveInfo.packageName == packageName) { "下载的 APK 包名与插件目录不匹配" }
-        require(archiveInfo.versionName == release.versionName) { "下载的 APK versionName 与插件目录不匹配" }
-        val archiveVersionCode = if (Build.VERSION.SDK_INT >= 28) archiveInfo.longVersionCode else {
-            @Suppress("DEPRECATION")
-            archiveInfo.versionCode.toLong()
-        }
-        require(archiveVersionCode == release.versionCode) { "下载的 APK versionCode 与插件目录不匹配" }
-        return DownloadedOcrPluginApk(apkFile, packageName, release.versionName, release.versionCode)
     }
 
     /** Backward-compatible convenience for the first Freedom PP-OCR plugin. */
@@ -202,15 +216,37 @@ class OcrPluginInstaller(context: Context) {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun signingFlags(): Int = if (Build.VERSION.SDK_INT >= 28) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else PackageManager.GET_SIGNATURES
+
+    private fun hostSigningInfo(): PackageInfo = if (Build.VERSION.SDK_INT >= 33) {
+        appContext.packageManager.getPackageInfo(appContext.packageName,
+            PackageManager.PackageInfoFlags.of(signingFlags().toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        appContext.packageManager.getPackageInfo(appContext.packageName, signingFlags())
+    }
+
     private fun packageInfoFromArchive(apkFile: File) = if (Build.VERSION.SDK_INT >= 33) {
         appContext.packageManager.getPackageArchiveInfo(
             apkFile.absolutePath,
-            PackageManager.PackageInfoFlags.of(0L),
+            PackageManager.PackageInfoFlags.of(signingFlags().toLong()),
         ) ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
     } else {
         @Suppress("DEPRECATION")
-        appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        appContext.packageManager.getPackageArchiveInfo(apkFile.absolutePath, signingFlags())
             ?: throw OcrPluginException("无法读取已下载的 OCR 插件 APK")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentSignerDigests(info: PackageInfo): Set<String> {
+        val signers = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
+        return signers.orEmpty().map { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     private fun downloadText(rawUrl: String, maxBytes: Int): String {
@@ -320,3 +356,8 @@ class OcrPluginInstaller(context: Context) {
         private const val MAX_PLUGIN_APK_BYTES = 180L * 1024L * 1024L
     }
 }
+
+
+/** Empty or partially matching signer sets do not establish a companion identity. */
+internal fun sameOcrSignerSet(host: Set<String>, candidate: Set<String>): Boolean =
+    host.isNotEmpty() && host == candidate

@@ -571,7 +571,8 @@ internal class MomoChatMessageOcrProcessor(
                     if (!saved) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
                 }
             } finally {
-                annotatedCrop?.let { runCatching { it.recycle() } }
+                annotatedCrop?.takeIf { it !== crop && it !== bitmap && !it.isRecycled }
+                    ?.let { runCatching { it.recycle() } }
             }
             val finalText = normalizeRecognizedText(recognition.finalText)
             val modelText = normalizeRecognizedText(recognition.chineseText)
@@ -772,25 +773,30 @@ internal class MomoChatMessageOcrProcessor(
 
     private fun createAnnotatedCrop(source: Bitmap, boxes: List<OcrDetectionBox>): Bitmap? {
         val annotated = source.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-        val canvas = Canvas(annotated)
-        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(38, 166, 91)
-            style = Paint.Style.STROKE
-            strokeWidth = (source.width * 0.006f).coerceIn(2f, 6f)
+        try {
+            val canvas = Canvas(annotated)
+            val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(38, 166, 91)
+                style = Paint.Style.STROKE
+                strokeWidth = (source.width * 0.006f).coerceIn(2f, 6f)
+            }
+            val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(38, 166, 91)
+                style = Paint.Style.FILL
+                textSize = (source.width * 0.035f).coerceIn(14f, 28f)
+                setShadowLayer(2f, 1f, 1f, Color.WHITE)
+            }
+            boxes.forEachIndexed { index, box ->
+                canvas.drawRect(RectF(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat()), outline)
+                val labelText = "${index + 1}. ${box.text.take(64)}"
+                val textY = (box.top - 4f).coerceAtLeast(label.textSize)
+                canvas.drawText(labelText, box.left.toFloat(), textY, label)
+            }
+            return annotated
+        } catch (failure: Throwable) {
+            if (annotated !== source && !annotated.isRecycled) annotated.recycle()
+            throw failure
         }
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(38, 166, 91)
-            style = Paint.Style.FILL
-            textSize = (source.width * 0.035f).coerceIn(14f, 28f)
-            setShadowLayer(2f, 1f, 1f, Color.WHITE)
-        }
-        boxes.forEachIndexed { index, box ->
-            canvas.drawRect(RectF(box.left.toFloat(), box.top.toFloat(), box.right.toFloat(), box.bottom.toFloat()), outline)
-            val labelText = "${index + 1}. ${box.text.take(64)}"
-            val textY = (box.top - 4f).coerceAtLeast(label.textSize)
-            canvas.drawText(labelText, box.left.toFloat(), textY, label)
-        }
-        return annotated
     }
 
     private fun normalizeRecognizedText(value: String): String = value

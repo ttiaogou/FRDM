@@ -6,6 +6,10 @@ object OcrPluginContract {
     const val CATEGORY_OCR = "paddle-ocr"
     const val ACTION_WAKE = "com.freedom.ocr.plugin.action.WAKE"
     const val HOST_PERMISSION = "com.freedom.permission.BIND_OCR_PLUGIN"
+    // Existing decoder size limits shared with the producer; independent of model parameters.
+    const val MAX_IMAGE_DIMENSION = 12_000
+    const val MAX_IMAGE_BYTES = 128 * 1024 * 1024
+    const val MAX_IMAGE_READ_MS = 30_000L
     const val ENGINE_PADDLE = "paddle-ocr"
     const val EXTRA_QUAD = "quad"
     const val EXTRA_TOTAL_TIME_MS = "totalTimeMs"

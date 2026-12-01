@@ -1,0 +1,65 @@
+package com.freedom.ocr
+
+import com.freedom.data.OcrReviewStore
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class OcrProtectionTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun rejectsEmptyPartialOrUnrelatedSignerSets() {
+        assertTrue(sameOcrSignerSet(setOf("a", "b"), setOf("b", "a")))
+        assertFalse(sameOcrSignerSet(emptySet(), emptySet()))
+        assertFalse(sameOcrSignerSet(setOf("a", "b"), setOf("a")))
+        assertFalse(sameOcrSignerSet(setOf("a"), setOf("c")))
+    }
+
+    @Test fun byteBudgetRejectsNewEvidenceWithoutEvictingExistingReview() {
+        val root = temporary.newFolder("review")
+        val diagnostics = mutableListOf<String>()
+        val store = OcrReviewStore(root, maxStoreBytes = 4_096L, onDiagnostic = { diagnostics += it })
+        val batch = requireNotNull(store.beginBatch(ByteArray(256), "capture"))
+        assertTrue(store.saveEntry(batch, 0, ByteArray(128), ByteArray(128), "row", 0.9f, 1))
+        val before = store.listEntries().single()
+        assertFalse(store.saveEntry(batch, 1, ByteArray(4_096), null, "overflow", null, 0))
+        assertNull(store.beginBatch(ByteArray(4_096), "overflow"))
+        assertEquals(before, store.listEntries().single())
+        assertTrue(File(before.sourceImagePath).isFile)
+        assertTrue(diagnostics.any { it.contains("OCR_REVIEW_CAPACITY_REJECTED") })
+        assertTrue(store.deleteAll())
+        assertNotNull(store.beginBatch(ByteArray(256), "after explicit delete"))
+    }
+
+    @Test fun nodeBudgetAndLegacyOverLimitRejectGrowthWithoutDeletion() {
+        val root = temporary.newFolder("legacy")
+        repeat(10) { File(root, "old-$it").writeText("preserve") }
+        val store = OcrReviewStore(root, maxStoreNodes = 8)
+        assertNull(store.beginBatch(ByteArray(1), "new"))
+        assertEquals(10, root.listFiles()?.size)
+        assertTrue(root.listFiles().orEmpty().all { it.readText() == "preserve" })
+    }
+
+    @Test fun metadataFailureAndReviewQuotaKeepOriginalRecord() {
+        val root = temporary.newFolder("review-update")
+        val store = OcrReviewStore(root, maxStoreBytes = 4_096L)
+        val batch = requireNotNull(store.beginBatch(ByteArray(256), "capture"))
+        assertFalse(store.saveEntry(batch, 1, null, null, "invalid", Float.NaN, 1))
+        assertTrue(store.saveEntry(batch, 0, ByteArray(128), null, "first", null, 0))
+        val before = store.listEntries().single()
+        assertFalse(store.markReviewed(batch, before.entryId, "CORRECT", "x".repeat(4_000)))
+        assertEquals(before, store.listEntries().single())
+        assertTrue(store.markReviewed(batch, before.entryId, "CORRECT", "ok"))
+        assertEquals("ok", store.listEntries().single().correctedText)
+    }
+
+    @Test fun duplicateRowCannotReplaceExistingEvidence() {
+        val store = OcrReviewStore(temporary.newFolder("duplicate"))
+        val batch = requireNotNull(store.beginBatch(ByteArray(16), "capture"))
+        assertTrue(store.saveEntry(batch, 0, ByteArray(16), null, "first", null, 0))
+        assertFalse(store.saveEntry(batch, 0, ByteArray(16), null, "second", null, 0))
+        assertEquals("first", store.listEntries().single().recognizedText)
+    }
+}

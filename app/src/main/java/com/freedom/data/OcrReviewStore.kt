@@ -7,36 +7,55 @@ import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.OcrReviewEntry
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /**
  * Local, app-private evidence store for manual OCR review. Each OCR batch keeps one source
  * screenshot and one original/annotated crop plus its recognized text for every attempted row.
  */
-class OcrReviewStore(context: Context) : OcrReviewRepository {
-    private val appContext = context.applicationContext
-    private val rootDirectory = File(
-        appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: appContext.filesDir,
-        "FreedomOcrReview"
+class OcrReviewStore internal constructor(
+    private val rootDirectory: File,
+    private val maxStoreBytes: Long = MAX_STORE_BYTES,
+    private val maxStoreNodes: Int = MAX_STORE_NODES,
+    private val onDiagnostic: (String) -> Unit = {}
+) : OcrReviewRepository {
+    constructor(context: Context) : this(
+        File(context.applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+            ?: context.applicationContext.filesDir, "FreedomOcrReview"),
+        onDiagnostic = { message ->
+            runCatching { RunDiagnosticsManager.get(context.applicationContext).recordLog(message) }
+        }
     )
 
-
+    init {
+        require(maxStoreBytes > 0 && maxStoreNodes > 0)
+    }
 
     @Synchronized
     override fun beginBatch(sourceScreenshotPng: ByteArray, captureDescription: String): String? {
         val batchId = "ocr_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
         val directory = File(rootDirectory, batchId)
-        return runCatching {
-            check(directory.mkdirs() || directory.isDirectory) { "无法创建 OCR 核验批次目录" }
-            check(savePng(File(directory, SOURCE_IMAGE_FILE), sourceScreenshotPng)) { "无法保存 OCR 原始截图" }
-            val metadata = JSONObject()
-                .put("batchId", batchId)
+        val metadata = runCatching {
+            JSONObject().put("batchId", batchId)
                 .put("capturedAtEpochMs", System.currentTimeMillis())
                 .put("captureDescription", captureDescription)
-            File(directory, BATCH_METADATA_FILE).writeText(metadata.toString(), Charsets.UTF_8)
+                .toString().toByteArray(Charsets.UTF_8)
+        }.getOrNull() ?: return null
+        if (!admitWrite("BATCH", sourceScreenshotPng.size.toLong() + metadata.size, 5)) return null
+        var created = false
+        return runCatching {
+            Files.createDirectories(rootDirectory.toPath())
+            Files.createDirectory(directory.toPath())
+            created = true
+            check(savePng(File(directory, SOURCE_IMAGE_FILE), sourceScreenshotPng)) { "无法保存 OCR 原始截图" }
+            check(savePng(File(directory, BATCH_METADATA_FILE), metadata)) { "无法保存 OCR 批次记录" }
             batchId
         }.getOrElse {
-            runCatching { directory.deleteRecursively() }
+            if (created) runCatching { directory.deleteRecursively() }
             null
         }
     }
@@ -57,15 +76,11 @@ class OcrReviewStore(context: Context) : OcrReviewRepository {
         if (!batchDirectory.isDirectory || !File(batchDirectory, SOURCE_IMAGE_FILE).isFile) return false
         val entryId = "row_%03d".format(rowIndex)
         val entryDirectory = File(File(batchDirectory, ENTRIES_DIRECTORY), entryId)
-        return runCatching {
-            check(entryDirectory.mkdirs() || entryDirectory.isDirectory) { "无法创建 OCR 样本目录" }
-            val originalFile = originalCropPng?.let { bytes ->
-                File(entryDirectory, ORIGINAL_CROP_FILE).takeIf { savePng(it, bytes) }
-            }
-            val annotatedFile = annotatedCropPng?.let { bytes ->
-                File(entryDirectory, ANNOTATED_IMAGE_FILE).takeIf { savePng(it, bytes) }
-            }
-            val record = JSONObject()
+        // One row belongs to one batch. Do not delete or overwrite an existing
+        // reviewed row on an unsuccessful duplicate capture.
+        if (entryDirectory.exists()) return false
+        val record = runCatching {
+            JSONObject()
                 .put("batchId", batchId)
                 .put("entryId", entryId)
                 .put("capturedAtEpochMs", System.currentTimeMillis())
@@ -76,12 +91,30 @@ class OcrReviewStore(context: Context) : OcrReviewRepository {
                 .put("failureReason", failureReason ?: JSONObject.NULL)
                 .put("reviewStatus", OcrReviewRepository.REVIEW_PENDING)
                 .put("correctedText", "")
-                .put("originalCropSaved", originalFile != null)
+                .put("originalCropSaved", false)
+                .put("annotatedImageSaved", false)
+        }.getOrNull() ?: return false
+        val proposedBytes = (originalCropPng?.size ?: 0).toLong() +
+            (annotatedCropPng?.size ?: 0).toLong() + record.toString().toByteArray(Charsets.UTF_8).size
+        if (!admitWrite("ENTRY", proposedBytes, 6)) return false
+        var created = false
+        return runCatching {
+            Files.createDirectories(entryDirectory.parentFile!!.toPath())
+            Files.createDirectory(entryDirectory.toPath())
+            created = true
+            val originalFile = originalCropPng?.let { bytes ->
+                File(entryDirectory, ORIGINAL_CROP_FILE).takeIf { savePng(it, bytes) }
+            }
+            val annotatedFile = annotatedCropPng?.let { bytes ->
+                File(entryDirectory, ANNOTATED_IMAGE_FILE).takeIf { savePng(it, bytes) }
+            }
+            record.put("originalCropSaved", originalFile != null)
                 .put("annotatedImageSaved", annotatedFile != null)
-            File(entryDirectory, ENTRY_METADATA_FILE).writeText(record.toString(), Charsets.UTF_8)
+            check(savePng(File(entryDirectory, ENTRY_METADATA_FILE),
+                record.toString().toByteArray(Charsets.UTF_8))) { "无法保存 OCR 样本记录" }
             true
         }.getOrElse {
-            runCatching { entryDirectory.deleteRecursively() }
+            if (created) runCatching { entryDirectory.deleteRecursively() }
             false
         }
     }
@@ -134,8 +167,9 @@ class OcrReviewStore(context: Context) : OcrReviewRepository {
             json.put("reviewStatus", status)
                 .put("correctedText", correctedText.take(MAX_CORRECTED_TEXT_LENGTH))
                 .put("reviewedAtEpochMs", System.currentTimeMillis())
-            metadata.writeText(json.toString(), Charsets.UTF_8)
-            true
+            val bytes = json.toString().toByteArray(Charsets.UTF_8)
+            // Account for the temporary replacement as well as the existing file.
+            admitWrite("REVIEW_UPDATE", bytes.size.toLong(), 1) && savePng(metadata, bytes)
         }.getOrDefault(false)
     }
 
@@ -166,18 +200,51 @@ class OcrReviewStore(context: Context) : OcrReviewRepository {
     }
 
     private fun savePng(file: File, bytes: ByteArray): Boolean = runCatching {
-        val temporary = File(file.parentFile, "${file.name}.tmp")
-        FileOutputStream(temporary).use { output ->
-            output.write(bytes)
-            output.flush()
-            output.fd.sync()
+        val temporary = Files.createTempFile(file.parentFile!!.toPath(), file.name + ".", ".tmp")
+        try {
+            FileOutputStream(temporary.toFile()).use { output ->
+                output.write(bytes)
+                output.flush()
+                output.fd.sync()
+            }
+            Files.move(temporary, file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        } finally {
+            Files.deleteIfExists(temporary)
         }
-        if (file.exists()) check(file.delete()) { "无法替换图片文件" }
-        check(temporary.renameTo(file)) { "无法发布图片文件" }
-        true
-    }.getOrElse {
-        runCatching { File(file.parentFile, "${file.name}.tmp").delete() }
-        false
+    }.getOrDefault(false)
+
+    /**
+     * Bounded streaming inventory; never follow symlinks or treat an unreadable
+     * directory as empty. Keep existing evidence even when an old installation is
+     * already over budget; explicit deletion via the existing UI frees capacity.
+     */
+    private fun admitWrite(stage: String, additionalBytes: Long, additionalNodes: Int): Boolean {
+        val allowed = runCatching {
+            if (additionalBytes < 0 || additionalBytes > maxStoreBytes ||
+                additionalNodes > maxStoreNodes) return@runCatching false
+            val root = rootDirectory.toPath()
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return@runCatching true
+            var bytes = additionalBytes
+            var nodes = additionalNodes
+            Files.walk(root).use { paths ->
+                val iterator = paths.iterator()
+                while (iterator.hasNext()) {
+                    if (++nodes > maxStoreNodes) return@runCatching false
+                    val attributes = Files.readAttributes(iterator.next(), BasicFileAttributes::class.java,
+                        LinkOption.NOFOLLOW_LINKS)
+                    if (!attributes.isDirectory && !attributes.isRegularFile) return@runCatching false
+                    if (attributes.isRegularFile) {
+                        if (attributes.size() > maxStoreBytes - bytes) return@runCatching false
+                        bytes += attributes.size()
+                    }
+                }
+            }
+            true
+        }.getOrDefault(false)
+        if (!allowed) runCatching { onDiagnostic("OCR_REVIEW_CAPACITY_REJECTED stage=$stage;reason=QUOTA_OR_INVENTORY_UNAVAILABLE;existingEvidencePreserved=true") }
+        return allowed
     }
 
     private fun isSafeId(value: String): Boolean =
@@ -194,6 +261,9 @@ class OcrReviewStore(context: Context) : OcrReviewRepository {
         private const val ANNOTATED_IMAGE_FILE = "ocr_annotated.png"
         private const val ENTRY_METADATA_FILE = "entry.json"
         private const val BATCH_METADATA_FILE = "batch.json"
+        // Independent manual-review evidence budget, not the incident archive budget.
+        private const val MAX_STORE_BYTES = 256L * 1024 * 1024
+        private const val MAX_STORE_NODES = 8_192
         private const val MAX_CORRECTED_TEXT_LENGTH = 4_000
     }
 }

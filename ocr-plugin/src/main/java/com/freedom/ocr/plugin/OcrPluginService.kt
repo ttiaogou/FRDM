@@ -41,6 +41,8 @@ class OcrPluginService : Service() {
     private val modelManager by lazy { OcrModelManager(this) }
     private val engineHolder by lazy { OcrEngineHolder(this) }
     private val engineLock = Any()
+    // Limit live decoded images without holding the engine lifecycle lock during FD reads.
+    private val imageRequestLock = Any()
     private val requestSequence = AtomicLong(0L)
     private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
 
@@ -55,12 +57,12 @@ class OcrPluginService : Service() {
         override fun detect(
             imageFd: ParcelFileDescriptor,
             options: OcrOptions,
-        ): MutableList<OcrResult> {
+        ): MutableList<OcrResult> = synchronized(imageRequestLock) {
             val requestId = options.extras
                 ?.getString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID)
                 ?.takeIf { it.isNotBlank() }
                 ?: nextRequestId("aidl")
-            return Log.withRequest(requestId, options.extras) {
+            Log.withRequest(requestId, options.extras) {
                 val requestStartedAt = SystemClock.elapsedRealtime()
                 logStage(requestId, "REQUEST_RECEIVED", "cpuThreads=${options.cpuThreadNum};detLongSize=${options.detLongSize}")
                 val decodeStartedAt = SystemClock.elapsedRealtime()
@@ -69,11 +71,11 @@ class OcrPluginService : Service() {
                     "IMAGE_DECODE",
                     "raw=${options.extras?.getBoolean(org.autojs.plugin.paddle.ocr.api.PaddleOcrOptionExtraKeys.RAW_IMAGE, false) == true}",
                 ) { OcrImageFdDecoder.decode(imageFd, options.extras) }
-                val timings = mutableMapOf(
-                    OcrPluginContract.EXTRA_IMAGE_DECODE_TIME_MS to (SystemClock.elapsedRealtime() - decodeStartedAt)
-                )
-                logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
                 try {
+                    val timings = mutableMapOf(
+                        OcrPluginContract.EXTRA_IMAGE_DECODE_TIME_MS to (SystemClock.elapsedRealtime() - decodeStartedAt)
+                    )
+                    logStage(requestId, "IMAGE_DECODED", "width=${bitmap.width};height=${bitmap.height};config=${bitmap.config};byteCount=${bitmap.byteCount}")
                     val runResult = recognizeBitmap(bitmap, options, requestId, timings)
                     val performance = performanceExtras(runResult, timings)
                     val results = runResult.results.map { item ->
@@ -170,18 +172,20 @@ class OcrPluginService : Service() {
         }.getOrElse { errorPayload(it) }
 
         override fun recognize(imageFileDescriptor: ParcelFileDescriptor): String = runCatching {
-            val requestId = nextRequestId("legacy")
-            logStage(requestId, "REQUEST_RECEIVED", "contract=legacy")
-            val bitmap = traceStage(requestId, "IMAGE_DECODE") {
-                OcrImageFdDecoder.decode(imageFileDescriptor, null)
-            }
-            try {
-                val options = defaultOptions(bitmap)
-                val result = recognizeBitmap(bitmap, options, requestId)
-                result.toLegacyJson(selectedModelId() ?: DEFAULT_MODEL_ID).toString()
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
-                logStage(requestId, "BITMAP_RELEASED")
+            synchronized(imageRequestLock) {
+                val requestId = nextRequestId("legacy")
+                logStage(requestId, "REQUEST_RECEIVED", "contract=legacy")
+                val bitmap = traceStage(requestId, "IMAGE_DECODE") {
+                    OcrImageFdDecoder.decode(imageFileDescriptor, null)
+                }
+                try {
+                    val options = defaultOptions(bitmap)
+                    val result = recognizeBitmap(bitmap, options, requestId)
+                    result.toLegacyJson(selectedModelId() ?: DEFAULT_MODEL_ID).toString()
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                    logStage(requestId, "BITMAP_RELEASED")
+                }
             }
         }.getOrElse { errorPayload(it) }
 
