@@ -92,13 +92,13 @@ def agents_integrity_violations(root: Path) -> list[str]:
         issues.append("AGENTS integrity: active manual path differs from the approved source")
 
     part_names = [entry.get("path") for entry in parts]
-    expected_prefixes = [f"{number:02d}-" for number in range(1, 11)]
-    if (len(part_names) != 10 or
+    expected_prefixes = [f"{number:02d}-" for number in range(1, 15)]
+    if (len(part_names) != 14 or
             any(not isinstance(name, str) or
                 not name.startswith(f"docs/agent/parts/{prefix}") or
                 not name.endswith(".md")
                 for name, prefix in zip(part_names, expected_prefixes))):
-        issues.append("AGENTS integrity: expected exactly ten ordered parts 01-10")
+        issues.append("AGENTS integrity: expected exactly fourteen ordered parts 01-14")
 
     parts_dir = agent_dir / "parts"
     actual_names = sorted(path.relative_to(root).as_posix()
@@ -133,11 +133,18 @@ def agents_integrity_violations(root: Path) -> list[str]:
     entry_path = root / "AGENTS.md"
     if not entry_path.is_file():
         issues.append("AGENTS integrity: project AGENTS.md entry is missing")
-    elif (len(originals_data) >= 1 and originals_data[0] is not None):
-        original_index = originals_data[0]
-        if not entry_path.read_bytes().startswith(original_index):
-            issues.append("AGENTS integrity: AGENTS.md does not preserve the original index prefix")
-        if manifest.get("root_index_original_prefix_sha256") != hashlib.sha256(original_index).hexdigest():
+    else:
+        try:
+            entry_text = entry_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            issues.append(f"AGENTS integrity: unreadable project entry: {error}")
+        else:
+            indexed_parts = re.findall(r"\]\((docs/agent/parts/[^)]+\.md)\)", entry_text)
+            if indexed_parts != part_names:
+                issues.append("AGENTS integrity: task index must link each ordered part exactly once")
+    # The original index is a historical archive, not the current root prefix.
+    if originals_data and originals_data[0] is not None:
+        if manifest.get("root_index_original_prefix_sha256") != hashlib.sha256(originals_data[0]).hexdigest():
             issues.append("AGENTS integrity: index prefix SHA-256 does not match the archive")
     return issues
 
@@ -2269,7 +2276,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--show-advisories", action="store_true", help="show large-source review signals")
     args = parser.parse_args(argv)
 
-    issues = inspect_project(args.root)
+    issues = agents_integrity_violations(args.root) + inspect_project(args.root)
     if args.show_advisories:
         advisories = architecture_advisories(args.root)
         print(f"ARCHITECTURE ADVISORIES ({len(advisories)})")

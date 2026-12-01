@@ -1159,11 +1159,11 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
             self.assertNotEqual(b"".join(p.read_bytes() for p in sorted(parts.glob("*.md"))), archive.read_bytes())
 
 
-    def historical_current_agents_manifest_and_parts_pass_integrity_check(self):
+    def test_current_agents_manifest_and_parts_pass_integrity_check(self):
         root = Path(__file__).resolve().parents[2]
         self.assertEqual(guard.agents_integrity_violations(root), [])
 
-    def historical_agents_integrity_rejects_modified_or_missing_content(self):
+    def test_agents_integrity_rejects_modified_or_missing_content(self):
         import shutil
         import tempfile
 
@@ -1193,12 +1193,27 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
                                 guard.agents_integrity_violations(root)))
             archive.write_bytes(archive_content)
 
-            entry = root / "AGENTS.md"
-            entry.write_bytes(b"modified prefix\n" + entry.read_bytes())
-            self.assertTrue(any("original index prefix" in item for item in
+            new_fragment = next((root / "docs/agent/parts").glob("14-*.md"))
+            new_content = new_fragment.read_bytes()
+            new_fragment.write_bytes(new_content + b"corrupted")
+            self.assertTrue(any("SHA-256 mismatch" in item for item in
                                 guard.agents_integrity_violations(root)))
+            new_fragment.unlink()
+            self.assertTrue(any("missing part" in item for item in
+                                guard.agents_integrity_violations(root)))
+            new_fragment.write_bytes(new_content)
 
-    def historical_agents_integrity_rejects_manifest_mismatch(self):
+            entry = root / "AGENTS.md"
+            entry_text = entry.read_text(encoding="utf-8")
+            new_path = new_fragment.relative_to(root).as_posix()
+            self.assertIn(new_path, entry_text)
+            entry.write_text(entry_text.replace(new_path, "unindexed.md"), encoding="utf-8")
+            self.assertTrue(any("task index" in item for item in
+                                guard.agents_integrity_violations(root)))
+            entry.write_text(entry_text, encoding="utf-8")
+            self.assertEqual(guard.agents_integrity_violations(root), [])
+
+    def test_agents_integrity_rejects_manifest_mismatch(self):
         import json
         import shutil
         import tempfile
