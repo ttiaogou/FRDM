@@ -209,7 +209,8 @@ internal data class InboxIdentityRowAnchor(
 internal class PendingInboxIdentityCapture(
     val anchor: InboxIdentityAnchor,
     stage: InboxIdentityCaptureStage,
-    lastTransitionAtMs: Long
+    lastTransitionAtMs: Long,
+    profileBackTimeoutMs: Long
 ) {
     @Volatile var stage: InboxIdentityCaptureStage = stage
     @Volatile var lastTransitionAtMs: Long = lastTransitionAtMs
@@ -220,8 +221,12 @@ internal class PendingInboxIdentityCapture(
     @Volatile var profileScrollAttempted: Boolean = false
     @Volatile var profileScrollInFlight: Boolean = false
     @Volatile var profileScrollWindowId: Int = -1
+    @Volatile var profileScrollRequestId: String? = null
     @Volatile var profileScrollSettledAtMs: Long = 0L
     val profileDeferredRetryGate = MomoSayHiProfileDeferredRetryGate()
+    val profileBackRetryGate = MomoCompletionBackRetryGate(profileBackTimeoutMs)
+    @Volatile var profileBackDialogWindowId: Int = -1
+    @Volatile var profileBackWindowId: Int = -1
     @Volatile var backAttempts: Int = 0
     @Volatile var avatarClickState: MomoAvatarClickTransactionState =
         MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING

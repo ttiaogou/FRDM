@@ -2,13 +2,15 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.runtime.TargetAppReadinessController
+import com.freedom.features.recovery.RecoveryScheduler
 
 /**
  * Run-volatile gate for a deferred received-greetings profile ID swipe.
  *
- * A DEFERRED result is not a swipe. Wait for startup readiness to settle before at
- * most one same-window probe. After two distinct deferrals of identical window evidence,
- * keep observing without repeating the gesture until the verified window/Activity changes.
+ * A DEFERRED result is not a swipe. Keep the single real swipe opportunity available.
+ * Repeated distinct deferrals on the same window use bounded recovery backoff; the
+ * next fresh, complete and current profile observation may probe again without a
+ * window-generation change. Callers still own action admission and the actual swipe budget.
  * No durable cursor, identity cache or gesture trajectory is altered.
  */
 internal class MomoSayHiProfileDeferredRetryGate(
@@ -17,7 +19,7 @@ internal class MomoSayHiProfileDeferredRetryGate(
 ) {
     private var deferredWindowKey: String? = null
     private var deferredAtUptimeMs = 0L
-    private var sameWindowProbeExhausted = false
+    private var consecutiveDeferrals = 0
     private var lastDeferredRequestId: String? = null
 
     init { require(sameWindowProbeDelayMs >= 0L) }
@@ -28,11 +30,10 @@ internal class MomoSayHiProfileDeferredRetryGate(
         val key = windowIdentity(window)
         if (key != deferredWindowKey) {
             deferredWindowKey = key
-            deferredAtUptimeMs = nowUptimeMs
-            sameWindowProbeExhausted = false
-        } else {
-            sameWindowProbeExhausted = true
+            consecutiveDeferrals = 0
         }
+        consecutiveDeferrals = (consecutiveDeferrals + 1).coerceAtMost(RecoveryScheduler.fastRetryCount + 1)
+        deferredAtUptimeMs = nowUptimeMs
         lastDeferredRequestId = requestId
     }
 
@@ -44,16 +45,16 @@ internal class MomoSayHiProfileDeferredRetryGate(
             reset()
             return true
         }
-        return !sameWindowProbeExhausted &&
-            nowUptimeMs >= deferredAtUptimeMs &&
-            nowUptimeMs - deferredAtUptimeMs >= sameWindowProbeDelayMs
+        val delay = maxOf(sameWindowProbeDelayMs, RecoveryScheduler.readOnlyRetryDelayMs(consecutiveDeferrals))
+        return nowUptimeMs >= deferredAtUptimeMs &&
+            nowUptimeMs - deferredAtUptimeMs >= delay
     }
 
     @Synchronized
     fun reset() {
         deferredWindowKey = null
         deferredAtUptimeMs = 0L
-        sameWindowProbeExhausted = false
+        consecutiveDeferrals = 0
         lastDeferredRequestId = null
     }
 
