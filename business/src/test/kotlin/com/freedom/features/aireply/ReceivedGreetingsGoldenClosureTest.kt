@@ -115,6 +115,7 @@ class ReceivedGreetingsGoldenClosureTest {
             "READ:VERIFIED_GREETING_CONTEXT",
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
         GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
+        GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
     }

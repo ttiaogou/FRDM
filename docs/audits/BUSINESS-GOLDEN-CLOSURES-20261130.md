@@ -194,3 +194,10 @@
 
 - 独立支撑：MomoIdentityProfileRecoveryTest 3/3、MomoPrivateFollowUpRecoveryTest 3/3、手势6/6、ReplyLedgerPersistenceTest 7/7、OcrProtectionTest 5/5、RunDiagnosticsStabilityTest 5/5。均非新的业务黄金入口；不能把组件保护替换为实际业务闭环。
 - 正式验收仍需最新 APK 真机闭环、故障现场及 BP-007 的剩余源码缺口核销。旧真机归档保持原状态；不擅自晋级 DEVICE_ACCEPTED/PROTECTED，也不删除历史 PENDING 记录。
+
+## 16. 身份采集统一恢复专项 第一阶段（导航归属与暂态观察）
+
+- 基线 `1a2443657771e06c457559f4992e26d2b8818199`；CI 46743010502 全部六项通过（架构、动作安全与业务、两个 APK、CodeQL、发布）。真机事故 5433：正常列表进入私聊身份资料页期间主动隐藏聊天快照被误判 EMPTY_SNAPSHOT，全局聊天详情恢复否决资料页操作，形成返回依赖循环。招呼 PROFILE_SCROLL_PENDING 未进入原暂态导航等待，资料页证据不全时同样有风险（源码证据，未真机复现）。
+- 两条私聊来源与招呼共用 Runtime 原身份导航归属判断；依赖已有精确候选锚点/观察目标、活动任务、租约与 adapter 原状态，不建立新恢复 owner。缺失/UNKNOWN 仅保留比较源并隔离旧读取，不创建不可达的父业务恢复目标；全局入口仍对未确认页面否决写入，正面确认其他业务路由仍优先。招呼确认资料页后继续原 adapter step，未确认结构不授予操作权。私聊原返回收据与独立会话证据成立时允许进入既有重绑定消费链。已确认离开原资料事务的其他业务页面不被旧 pending 隐藏。
+- 统一诊断 `IDENTITY_NAVIGATION_OBSERVATION_HELD`，记录任务/代次/原因/原阶段与等待结果，不记录原始身份。不改变手势结果分类、滑动预算、BACK 安全门禁、页面指纹或持久化。阶段二/三的失败分类与结果恢复留待后续。
+- G-PRIVATE/G-GREETINGS 现有黄金入口新增共享生产 Runtime 故障注入：普通列表及详情启动两条私聊来源、空快照与非空 UNKNOWN 暂态保留、返回收据续接；招呼资料页暂态及未获独立资料证据保留、正面资料页原步骤续接；错误行锚点/owner 结束后的 UNKNOWN 仍触发原恢复；未确认页面运行时仍否决全部写入。夹具提供 adapter 证据，非实际 Android 手势；CI PENDING，设备 NOT_RUN。

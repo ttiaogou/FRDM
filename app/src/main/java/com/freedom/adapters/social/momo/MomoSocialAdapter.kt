@@ -513,10 +513,7 @@ internal class MomoSocialAdapter(
                         val profileTransaction = if (currentTaskId == "AI_REPLY_PRIVATE_MESSAGES") {
                             sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
                         } else {
-                            sayHiSelectedGreeting != null && sayHiReadOnlyStage in setOf(
-                                SayHiReadOnlyStage.AVATAR_TAP_PENDING, SayHiReadOnlyStage.WAITING_PROFILE,
-                                SayHiReadOnlyStage.PROFILE_SCROLL_PENDING, SayHiReadOnlyStage.PROFILE_BACK_PENDING
-                            )
+                            hasPendingReceivedGreetingsIdentityNavigation()
                         }
                         // Page structure is not conversation identity. Existing business header,
                         // identity, window and per-operation safety checks are still mandatory.
@@ -4363,16 +4360,18 @@ internal class MomoSocialAdapter(
         return accepted
     }
 
+    override fun hasPendingReceivedGreetingsIdentityNavigation(): Boolean =
+        sayHiSelectedGreeting != null && sayHiReadOnlyStage in setOf(
+            SayHiReadOnlyStage.AVATAR_TAP_PENDING,
+            SayHiReadOnlyStage.WAITING_PROFILE,
+            SayHiReadOnlyStage.PROFILE_SCROLL_PENDING,
+            SayHiReadOnlyStage.PROFILE_BACK_PENDING
+        )
+
     override fun isReceivedGreetingsIdentityProfileNavigationActive(snapshot: ChatPageSnapshot): Boolean {
         if (snapshot.packageName != targetPackage ||
             snapshot.pageKind != ChatPageKind.NON_CHAT ||
-            sayHiSelectedGreeting == null ||
-            sayHiReadOnlyStage !in setOf(
-                SayHiReadOnlyStage.AVATAR_TAP_PENDING,
-                SayHiReadOnlyStage.WAITING_PROFILE,
-                SayHiReadOnlyStage.PROFILE_SCROLL_PENDING,
-                SayHiReadOnlyStage.PROFILE_BACK_PENDING
-            )
+            !hasPendingReceivedGreetingsIdentityNavigation()
         ) return false
         // Fresh target-window evidence; optional profile presentation nodes are not required.
         return isSayHiProfileSurfacePresent()
@@ -4431,6 +4430,14 @@ internal class MomoSocialAdapter(
             }
             else -> return false
         }
+        // A known profile Activity with incomplete current structural evidence remains a
+        // read-only identity observation, even after the local step's deadline. This
+        // does not extend that deadline: the existing step handles it on the next
+        // independently verified profile. Recognized other routes still take precedence.
+        if (hasPendingReceivedGreetingsIdentityNavigation() &&
+            snapshot.activityClass == MomoSayHiPageContract.PROFILE_ACTIVITY &&
+            snapshot.pageKind in setOf(ChatPageKind.NON_CHAT, ChatPageKind.UNKNOWN)
+        ) return true
         // Read the adapter's original transaction state and deadline; never extend either.
         val timeoutMs = when (sayHiReadOnlyStage) {
             SayHiReadOnlyStage.AVATAR_TAP_PENDING -> SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
@@ -4439,6 +4446,10 @@ internal class MomoSocialAdapter(
                 SAYHI_GESTURE_TERMINAL_TIMEOUT_MS
             }
             SayHiReadOnlyStage.WAITING_PROFILE -> SAYHI_PROFILE_PAGE_TIMEOUT_MS
+            SayHiReadOnlyStage.PROFILE_SCROLL_PENDING -> {
+                if (!sayHiProfileScrollInFlight || sayHiProfileScrollRequestId == null) return false
+                SAYHI_PROFILE_SCROLL_TIMEOUT_MS
+            }
             SayHiReadOnlyStage.PROFILE_BACK_PENDING -> {
                 if (sayHiProfileBackWindowId < 0) return false
                 SAYHI_PROFILE_BACK_TIMEOUT_MS
@@ -6726,6 +6737,13 @@ internal class MomoSocialAdapter(
         return observeContactIdentityCapture(anchor)
     }
 
+    override fun hasPendingPrivateChatIdentityCapture(candidate: ChatListCandidateSnapshot): Boolean {
+        val key = createInboxIdentityAnchor(candidate)?.opaqueKey() ?: return false
+        // The existing owner compares the opaque anchor under its transaction lock;
+        // a different selected row or detail-origin capture cannot satisfy this query.
+        return sessionComponents.inboxIdentity.hasObservedCapture(key)
+    }
+
     override fun hasPendingObservedPrivateChatIdentityCapture(target: ObservedPrivateChatIdentityTarget): Boolean {
         val key = createObservedDetailIdentityAnchor(target)?.opaqueKey() ?: return false
         return sessionComponents.inboxIdentity.hasObservedCapture(key)
@@ -6774,6 +6792,33 @@ internal class MomoSocialAdapter(
         val pending = sessionComponents.inboxIdentity.pendingInboxIdentityCapture ?: return false
         val currentActivity = activityClass()
         val ageMs = System.currentTimeMillis() - pending.lastTransitionAtMs
+
+        // Pending identity may withhold a chat snapshot, but must never hide a positively
+        // established different business surface. Reuse the same raw root evidence as
+        // the unified entry; do not invoke the global router or guess from Activity alone.
+        // Leave the existing post-BACK proof path unchanged.
+        if (pending.stage != InboxIdentityCaptureStage.WAITING_LIST_RETURN &&
+            ageMs > INBOX_IDENTITY_TAP_TIMEOUT_MS &&
+            (currentActivity != MomoSayHiPageContract.PROFILE_ACTIVITY ||
+                ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS)
+        ) {
+            val departed = rootAccess.withActiveTargetRoot { root, window ->
+                val evidence = inspectTopLevelSurfaceEvidence(root, window) ?: return@withActiveTargetRoot false
+                val chat = evidence.chat
+                val peer = extractChatPeerName(chat?.chatTitleText)
+                val differentChat = evidence.matches == 0 &&
+                    chat?.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+                    chat.hasStableChatDetailFingerprint && peer.isNotBlank() &&
+                    peer != normalizeIdentityDisplayName(pending.anchor.displayName)
+                (evidence.matches == 1 || differentChat) && accessibilityGateway.isWindowCurrent(window)
+            } == true
+            if (departed) {
+                sessionComponents.inboxIdentity.failPendingInboxIdentityCapture(
+                    pending, "IDENTITY_NAVIGATION_SOURCE_DEPARTED", onLog
+                )
+                return false
+            }
+        }
 
         when (pending.stage) {
             InboxIdentityCaptureStage.AVATAR_TAP_PENDING -> {

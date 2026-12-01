@@ -252,6 +252,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
@@ -782,8 +783,8 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         private fun recoveryWriteGate(runtime: AiReplyObservationRuntime, tasks: TaskCoordinator,
-            taskId: String): UiWriteAuthorization {
-            val route = PageRuntimeSessionState(0L, taskId, RunMode.AI_REPLY, PageRuntimeLifecycle.READY)
+            taskId: String, lifecycle: PageRuntimeLifecycle = PageRuntimeLifecycle.READY): UiWriteAuthorization {
+            val route = PageRuntimeSessionState(0L, taskId, RunMode.AI_REPLY, lifecycle)
             return UiWriteAuthorization(tasks, { 0L }, { RunMode.AI_REPLY }) {
                 route.takeUnless {
                     if (taskId == PrivateMessagesTaskController.TASK_ID)
@@ -857,6 +858,20 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
             observeRecovery(runtime)
             assertTrue(port.observedDetailTarget != null)
+            val identityLease = coordinator.currentLease()
+            val identityReads = port.messageReads
+            port.observedIdentityNavigationPending = true
+            port.page = original.copy(packageName = "", pageKind = ChatPageKind.UNKNOWN,
+                scannedNodeCount = 0, messageListCount = 0, editableInputCount = 0,
+                sendActionCount = 0, messageRelatedViewIdCount = 0, chatTitleText = null,
+                messageListTarget = null, inputFieldTarget = null)
+            observeRecovery(runtime)
+            assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+            assertEquals(identityLease, coordinator.currentLease())
+            assertEquals(identityReads, port.messageReads)
+            assertTrue(logs.any { it.contains("IDENTITY_NAVIGATION_OBSERVATION_HELD") })
+            port.observedIdentityNavigationPending = false
+            port.page = original
             port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
                 snapshotId = "verified-profile", temporaryUserId = "row",
                 contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
@@ -1014,6 +1029,155 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, port.greetingSendJournalWrites)
         }
 
+        /** Ordinary list-origin identity capture (not the observed-detail startup path). */
+        fun verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val candidate = sessionCandidate(completeBoundaryEvidence = true)
+            val inbox = chatDetailSnapshot().copy(
+                activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
+                editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
+                messageRelatedViewIdCount = 0, hasChatTab = true, chatTitleText = null,
+                messageListTarget = null, inputFieldTarget = null,
+                chatListViewport = ScreenRect(0, 120, 720, 1480),
+                chatListCandidates = listOf(candidate), windowGeneration = 1L
+            )
+            val detail = chatDetailSnapshot()
+            val unknown = detail.copy(packageName = "", activityClass = "ProfileActivity",
+                pageKind = ChatPageKind.UNKNOWN, scannedNodeCount = 0,
+                messageListCount = 0, editableInputCount = 0, sendActionCount = 0,
+                messageRelatedViewIdCount = 0, chatTitleText = null,
+                messageListTarget = null, inputFieldTarget = null)
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                resolvedTapBounds = candidate.rowBounds
+                identityCaptureOutcomeOverride = ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.IN_PROGRESS)
+                privateIdentityNavigationPageOnRequest = unknown
+                page = inbox
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
+                        if (command.kind == GestureKind.TAP) port.page = detail
+                        listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                taskCoordinator = tasks, recoveryTransactionManager = manager,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            runtime.scheduleInitialObservation()
+            runUntil(scheduler, 180) { port.identityCaptureRequests > 0 }
+            val task = PrivateMessagesTaskController.TASK_ID
+            val lease = requireNotNull(tasks.currentLease())
+            assertEquals(task, lease.taskId)
+            val reads = port.messageReads
+            observeRecovery(runtime)
+            port.page = unknown.copy(packageName = "com.immomo.momo", scannedNodeCount = 8, windowGeneration = 3L)
+            observeRecovery(runtime)
+            assertNull(manager.snapshot(task))
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(reads, port.messageReads)
+            assertEquals(0, port.navigateBackCalls)
+            assertEquals(0, port.persistedChatSamples)
+            assertTrue(logs.any { it.contains("IDENTITY_NAVIGATION_OBSERVATION_HELD task=$task") })
+            assertFalse(runtime.isObservedPrivateRecoveryPending())
+            assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task, PageRuntimeLifecycle.UNCLASSIFIED),
+                tasks, UiWriteScope.AI_COMPOSER)
+
+            // A new-generation verified return must reach the original receipt consumer.
+            port.privateIdentityNavigationPageOnRequest = null
+            port.pendingPrivateIdentityCandidate = null
+            port.pendingIdentityReturnReinspection = true
+            port.identityCaptureOutcomeOverride = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
+                snapshotId = "identity-profile-return", temporaryUserId = "row",
+                contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+            ))
+            port.page = chatDetailSnapshot(windowGeneration = 2L).copy(windowGeneration = 2L)
+            observeRecovery(runtime)
+            assertNull(manager.snapshot(task))
+            assertFalse(port.pendingIdentityReturnReinspection)
+            assertTrue(port.messageReads > reads)
+            assertTrue(logs.any { it.contains("IDENTITY_RETURN_CONFIRMED") })
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+            // A stale pending transaction from a different row cannot protect this visit.
+            port.pendingPrivateIdentityCandidate = sessionCandidate(rowIndex = 99, nameText = "Other")
+            port.page = unknown
+            observeRecovery(runtime)
+            assertTrue(manager.snapshot(task) != null)
+            assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task), tasks, UiWriteScope.AI_COMPOSER)
+        }
+
+        /** Greeting profile-scroll uncertainty must not replace its original navigation. */
+        fun verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort().apply {
+                receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
+                greetingIdentityNavigationPending = true
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            val flow = activateGreetingTestFlow(runtime)
+            val task = ReceivedGreetingsTaskController.TASK_ID
+            val lease = requireNotNull(tasks.currentLease())
+            val profile = port.page.copy(
+                activityClass = "com.immomo.momo.personalprofile.presentation.activity.PersonalProfileActivityK",
+                pageKind = ChatPageKind.NON_CHAT, chatTitleText = null,
+                messageListTarget = null, inputFieldTarget = null, windowGeneration = 5L
+            )
+            val unknown = profile.copy(packageName = "", pageKind = ChatPageKind.UNKNOWN,
+                scannedNodeCount = 0, messageListCount = 0, editableInputCount = 0,
+                sendActionCount = 0, messageRelatedViewIdCount = 0)
+            port.page = unknown
+            observeRecovery(runtime)
+            port.page = unknown.copy(packageName = "com.immomo.momo", scannedNodeCount = 8, windowGeneration = 6L)
+            observeRecovery(runtime)
+            port.receivedGreetingsNavigationEvidencePending = true
+            port.page = profile
+            observeRecovery(runtime) // no independent profile proof yet
+            assertNull(manager.snapshot(task))
+            assertTrue(flow.isActive)
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.receivedGreetingsIdleSteps)
+            assertTrue(logs.any { it.contains("IDENTITY_NAVIGATION_OBSERVATION_HELD task=$task") })
+            assertFalse(runtime.isReceivedGreetingsRecoveryPending())
+            assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task, PageRuntimeLifecycle.UNCLASSIFIED),
+                tasks, UiWriteScope.VERIFIED_GREETING_COMPOSER)
+            port.receivedGreetingsIdentityProfileProof = true
+            port.page = profile
+            observeRecovery(runtime)
+            assertNull(manager.snapshot(task))
+            assertTrue(port.receivedGreetingsIdleSteps > 0)
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertTrue(recoveryWriteGate(runtime, tasks, task).permits(UiWriteScope.VERIFIED_AI_BACK))
+
+            port.greetingIdentityNavigationPending = false
+            port.receivedGreetingsNavigationEvidencePending = false
+            port.receivedGreetingsIdentityProfileProof = false
+            port.page = unknown
+            observeRecovery(runtime)
+            assertTrue(manager.snapshot(task) != null)
+            assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task), tasks, UiWriteScope.VERIFIED_GREETING_COMPOSER)
+        }
+
         fun verifyPrivateOcrFailureDoesNotReturnOrCount() {
             val scheduler = FakeScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
@@ -1168,9 +1332,13 @@ internal object GoldenRuntimeFailureInjections {
             var messageReads = 0
             var identityCaptureOutcomeOverride: ContactIdentityCaptureOutcome? = null
             var identityCaptureRequests = 0
+            var privateIdentityNavigationPageOnRequest: ChatPageSnapshot? = null
+            var pendingPrivateIdentityCandidate: ChatListCandidateSnapshot? = null
+            var greetingIdentityNavigationPending = false
             var detailSearchViewport: ScreenRect? = null
             var detailSearchBatchOverride: ((ChatPageSnapshot) -> ChatMessageBatch?)? = null
             var observedDetailIdentityEnabled = false
+            var observedIdentityNavigationPending = false
             var observedDetailTarget: ObservedPrivateChatIdentityTarget? = null
             var observedDetailReturnPending = false
             var observedDetailOutcome: ContactIdentityCaptureOutcome =
@@ -1281,8 +1449,16 @@ internal object GoldenRuntimeFailureInjections {
             override fun hasPendingIdentityReturnReinspectionRequest(): Boolean = pendingIdentityReturnReinspection
             override fun consumeIdentityReturnReinspectionRequest(): Boolean =
                 pendingIdentityReturnReinspection.also { pendingIdentityReturnReinspection = false }
+            override fun hasPendingPrivateChatIdentityCapture(candidate: ChatListCandidateSnapshot): Boolean =
+                pendingPrivateIdentityCandidate === candidate
+            override fun hasPendingReceivedGreetingsIdentityNavigation(): Boolean = greetingIdentityNavigationPending
+
             override fun observeContactIdentityCapture(candidate: ChatListCandidateSnapshot): ContactIdentityCaptureOutcome {
                 identityCaptureRequests++
+                privateIdentityNavigationPageOnRequest?.let {
+                    pendingPrivateIdentityCandidate = candidate
+                    page = it
+                }
                 return identityCaptureOutcomeOverride
                     ?: super<ChatSessionManagementPort>.observeContactIdentityCapture(candidate)
             }
@@ -1293,6 +1469,8 @@ internal object GoldenRuntimeFailureInjections {
                 observedDetailTarget = target
                 return observedDetailOutcome
             }
+            override fun hasPendingObservedPrivateChatIdentityCapture(target: ObservedPrivateChatIdentityTarget): Boolean =
+                observedIdentityNavigationPending && observedDetailTarget == target
             override fun hasObservedPrivateChatIdentityReturn(target: ObservedPrivateChatIdentityTarget): Boolean =
                 observedDetailTarget == target && observedDetailReturnPending
             override fun consumeObservedPrivateChatIdentityReturn(target: ObservedPrivateChatIdentityTarget): Boolean =

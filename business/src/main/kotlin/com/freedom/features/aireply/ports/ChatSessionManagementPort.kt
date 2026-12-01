@@ -139,6 +139,11 @@ interface ChatSessionManagementPort {
             ContactIdentityCaptureRequestResult.NOT_SUPPORTED, "OBSERVED_DETAIL_IDENTITY_NOT_SUPPORTED"
         )
 
+    /** Read-only ownership of the exact selected row's existing profile transaction.
+     * This is not a fresh page fingerprint, an ID result or permission to write.
+     */
+    fun hasPendingPrivateChatIdentityCapture(candidate: ChatListCandidateSnapshot): Boolean = false
+
     fun hasPendingObservedPrivateChatIdentityCapture(target: ObservedPrivateChatIdentityTarget): Boolean = false
 
     /** Unlike the legacy row receipt, the observed detail receipt is visit-scoped. */

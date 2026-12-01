@@ -401,7 +401,7 @@ class AiReplyObservationRuntime(
             messageLimit = MAX_VISIBLE_MESSAGES,
             isReadRequestAllowed = {
                 isAiReplyActive() && !recoveryContext.pending && !isPrivateDetailSearchInFlight() &&
-                    chatPagePort.supportsTargetPackage(targetPackage())
+                    chatPagePort.supportsTargetPackage(targetPackage()) && ownedIdentityNavigationTask() == null
             },
             inspectActivePage = { readPageSnapshot(AiReplyPageReadPurpose.FULL_INSPECTION) },
             isResultCurrent = ::isMessageReadResultCurrent,
@@ -1261,6 +1261,7 @@ class AiReplyObservationRuntime(
             failure = pageRead.failure
         )
         diagnosePendingIdentityReturn(observationDecision, inspection)
+        if (waitForOwnedIdentityNavigationEvidence(observationDecision)) return
         if (observationDecision.status == ObservationStatus.TEMPORARILY_UNAVAILABLE) {
             if (observationDecision.reason == "SAME_WINDOW_CHAT_DETAIL_EVIDENCE_UNAVAILABLE") {
                 onLog("AI 页面观察[TRANSIENT_DETAIL_EVIDENCE]：reason=${observationDecision.reason}；" +
@@ -1268,14 +1269,7 @@ class AiReplyObservationRuntime(
                     "headerVisible=${inspection?.chatHeaderDiagnostic?.isVisibleToUser}；" +
                     "保留未确认语义，不以旧指纹授权操作")
             }
-            privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget?.let { target ->
-                if (sessionRunStarted && ownsTask(PRIVATE_MESSAGES_TASK_ID) && !recoveryContext.pending &&
-                    chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target)
-                ) {
-                    // The existing avatar/profile transaction intentionally hides the old chat snapshot.
-                    scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
-                    return
-                }
+            privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget?.let {
                 // Once business is admitted, the existing durable recovery owns its
                 // checkpoint. Never discard an in-flight send or its verified identity here.
                 if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted != true) {
@@ -1411,6 +1405,77 @@ class AiReplyObservationRuntime(
             sessionListNavigationTarget = null,
             chatListCandidates = emptyList()
         )
+    }
+
+    /**
+     * Project existing adapter transaction ownership; no new state, lease, page
+     * classification or recovery route is created. Both private entry paths and
+     * greeting avatar navigation use this same parent-business admission rule.
+     */
+    private fun ownedIdentityNavigationTask(): String? {
+        if (!sessionRunStarted || !isAiReplyActive() || recoveryContext.pending || userInteractionActive ||
+            awaitingNormalInboxAfterGreetingsReturn || isSendConfirmationPending() ||
+            isConversationDraftPending() || isSendControlRecoveryPending()
+        ) return null
+        if (receivedGreetingsTaskActive) {
+            return RECEIVED_GREETINGS_TASK_ID.takeIf {
+                ownsTask(it) && receivedGreetingsTaskFlow.greetingChatBinding == null &&
+                    runCatching { chatPagePort.hasPendingReceivedGreetingsIdentityNavigation() }.getOrDefault(false)
+            }
+        }
+        if (!ownsTask(PRIVATE_MESSAGES_TASK_ID) || receivedGreetingsOwnershipRecheckPending) return null
+        val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding ?: return null
+        val observed = binding.observedDetailTarget
+        val pending = if (observed != null) {
+            !binding.observedBusinessAdmitted && observed.runGeneration == currentRunGeneration() &&
+                observedTaskLeaseCurrent(binding) &&
+                runCatching { chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(observed) }
+                    .getOrDefault(false)
+        } else {
+            val candidate = currentSessionCandidate ?: return null
+            sessionManagerState == SessionManagerState.READING_SESSION && hasBoundPrivateDetailRecoverySession() &&
+                runCatching { chatSessionManagementPort.hasPendingPrivateChatIdentityCapture(candidate) }
+                    .getOrDefault(false)
+        }
+        return PRIVATE_MESSAGES_TASK_ID.takeIf { pending }
+    }
+
+    private fun waitForOwnedIdentityNavigationEvidence(observation: ObservationResult): Boolean {
+        if (observation.status != ObservationStatus.TEMPORARILY_UNAVAILABLE &&
+            observation.status != ObservationStatus.CONFIRMED_UNKNOWN
+        ) return false
+        val task = ownedIdentityNavigationTask() ?: return false
+        // Missing/UNKNOWN is not departure proof. Global entry still revokes writes for
+        // an unclassified foreground; recognized other business routes still win.
+        return holdOwnedIdentityNavigationObservation(task, observation.reason, observation.snapshot)
+    }
+
+    private fun holdOwnedIdentityNavigationObservation(taskId: String, reason: String, snapshot: ChatPageSnapshot?): Boolean {
+        // Keep only the comparison source; never refresh old chat locators or use a
+        // queued message batch while the avatar/profile/return transaction owns navigation.
+        pageObservationCoordinator.lastPageInspection?.let(::retainReadOnlyGreetingNavigationSource)
+        pageObservationCoordinator.cancelRegionRefresh()
+        pageObservationCoordinator.lastRegionFingerprint = ""
+        invalidateMessageReadTransaction()
+        cancelMessageReadRetry()
+        val delayMs = transientEmptySnapshotRecovery.nextDelayMs()
+        onLog("IDENTITY_NAVIGATION_OBSERVATION_HELD task=$taskId;reason=$reason;localTransactionRetained=true;" +
+            "globalRecoveryCreated=false;writeAuthorityUnchanged=true;delayMs=$delayMs")
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "IDENTITY_NAVIGATION_OBSERVATION_HELD",
+                level = RunLogLevel.INFO, category = RunLogCategory.TASK,
+                component = "AiReplyObservationRuntime",
+                message = "Existing identity navigation owns uncertain observation; no page or write authorization",
+                taskId = taskId, requestGeneration = currentRunGeneration(),
+                pageGeneration = snapshot?.windowGeneration?.takeIf { it > 0L },
+                previousState = sessionManagerState.name, currentState = "IDENTITY_NAVIGATION",
+                reason = reason, result = "WAIT_FOR_FRESH_PAGE",
+                inputOriginEvidence = "localTransactionRetained=true;globalRecoveryCreated=false;writeAuthorityUnchanged=true"
+            ))
+        }
+        scheduleFullInspectionAfter(delayMs)
+        return true
     }
 
     /** Keep an unconfirmed business transition read-only without creating a recovery transaction. */
@@ -2013,15 +2078,26 @@ class AiReplyObservationRuntime(
             onLog("收到招呼业务导航[ENTRY_CARD_VERIFIED]：原入口事务与卡片列表控件已复核；保留原导航，不创建列表恢复")
         }
         val receivedGreetingsIdentityProfileTransition = activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
-            receivedGreetingsTaskActive &&
+            sessionRunStarted && receivedGreetingsTaskActive && !recoveryContext.pending &&
             ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
-            previous != null && previous.packageName == targetPackage() &&
+            !awaitingNormalInboxAfterGreetingsReturn &&
             inspection.packageName == targetPackage() &&
             inspection.pageKind == ChatPageKind.NON_CHAT &&
             receivedGreetingsTaskFlow.traversalStatus() == ReceivedGreetingsTraversalStatus.NAVIGATING &&
             runCatching {
                 chatPagePort.isReceivedGreetingsIdentityProfileNavigationActive(inspection)
             }.getOrDefault(false)
+        // An incomplete profile must not become a list checkpoint that requires BACK
+        // before it can restore write admission. A confirmed list/detail/other route
+        // remains outside this wait. The original verified profile proceeds below.
+        if (!receivedGreetingsIdentityProfileTransition && matchedRouteId == null &&
+            inspection.pageKind == ChatPageKind.NON_CHAT &&
+            ownedIdentityNavigationTask() == RECEIVED_GREETINGS_TASK_ID &&
+            runCatching { chatPagePort.isReceivedGreetingsNavigationAwaitingPageEvidence(inspection) }.getOrDefault(false)
+        ) {
+            holdOwnedIdentityNavigationObservation(RECEIVED_GREETINGS_TASK_ID, "IDENTITY_PROFILE_EVIDENCE_PENDING", inspection)
+            return
+        }
         // A verified greeting-row tap opens its chat directly from the greetings workflow.
         // Admit that destination only after the existing ID, header, window, and task-lease proof
         // succeeds; this preserves the greeting task instead of routing the chat through recovery.
@@ -2130,9 +2206,18 @@ class AiReplyObservationRuntime(
         val verifiedEntrySource = awaitingEntrySource &&
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
             inspection.pageKind == ChatPageKind.CHAT_LIST && matchedRouteId == messageListRecoveryRoute.routeId
+        // A verified adapter identity return may have a new window generation.
+        // Do not require the old chat window key to survive the intentional navigation;
+        // the existing receipt consumer still rebinds only the independently verified visit.
+        val privateIdentityReturnTransition = sessionRunStarted && activeTaskId == PRIVATE_MESSAGES_TASK_ID &&
+            !receivedGreetingsTaskActive && !recoveryContext.pending &&
+            sessionManagerState == SessionManagerState.READING_SESSION &&
+            observation.status == ObservationStatus.CONFIRMED_PAGE &&
+            chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest() &&
+            isVerifiedRecoveredPrivateDetail(inspection)
         val shouldCreateRouteRecovery = sessionRunStarted && activeTaskId != null &&
             !verifiedEntrySource && !recoveryContext.pending && selfInitiatedTransition == null &&
-            !openingPrivateSessionDetail && !activePrivateChatDetail && !receivedGreetingsWorkflowTransition &&
+            !openingPrivateSessionDetail && !activePrivateChatDetail && !privateIdentityReturnTransition && !receivedGreetingsWorkflowTransition &&
             !verifiedGreetingsInboxReturn && !verifiedGreetingsReturnIntermediate &&
             previous != null && matchedRouteId != activeRouteId &&
             pageIdentityChanged(previous, inspection)
@@ -3556,6 +3641,10 @@ class AiReplyObservationRuntime(
 
     private fun runRegionRefresh() {
         if (!isAiReplyActive() || !chatPagePort.supportsTargetPackage(targetPackage())) return
+        if (ownedIdentityNavigationTask() != null) {
+            scheduleFullInspection()
+            return
+        }
         val previous = pageObservationCoordinator.lastPageInspection
             ?.takeIf { it.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE }
             ?: return
@@ -5162,6 +5251,10 @@ class AiReplyObservationRuntime(
     ) {
         if (isPrivateFollowUpActive()) return
         if (!isAiReplyActive() || !chatPagePort.supportsTargetPackage(targetPackage())) return
+        if (ownedIdentityNavigationTask() != null) {
+            scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+            return
+        }
         if (sessionRunStarted && recoveryContext.pending) {
             onLog("AI 身份业务续接[READ_DEFERRED]：恢复事务未完成；禁止旧消息批次启动 OCR 或草稿")
             return

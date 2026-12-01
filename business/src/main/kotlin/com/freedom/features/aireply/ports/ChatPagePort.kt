@@ -164,6 +164,11 @@ interface ChatPagePort {
      */
     fun isReceivedGreetingsIdentityProfileNavigationActive(snapshot: ChatPageSnapshot): Boolean = false
 
+    /** Existing selected-row identity navigation has not ended. Read-only owner evidence,
+     * not confirmation of the foreground page or permission to dispatch a gesture.
+     */
+    fun hasPendingReceivedGreetingsIdentityNavigation(): Boolean = false
+
     /**
      * Read-only projection of an existing greeting navigation stage and its original deadline.
      * True means only that an unclassified target-app observation may be retried; it does not
