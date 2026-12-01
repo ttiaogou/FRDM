@@ -525,7 +525,9 @@ internal object GoldenRuntimeFailureInjections {
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
                 onLog = logs::add,
-                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L,
+                regionRefreshDebounceMs = 500L
             )
             assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
             val gate = AiReplyObservationRuntime::class.java.getDeclaredMethod(
