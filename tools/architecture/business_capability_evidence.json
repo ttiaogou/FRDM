@@ -32,13 +32,17 @@
       "PrivateMessagesGoldenClosureTest"
     ],
     "recovery": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "ReceivedGreetingsGoldenClosureTest",
+      "BrowseGoldenClosureTest"
     ],
     "storage": [
       "PrivateMessagesGoldenClosureTest"
     ],
     "diagnostics": [
-      "ReceivedGreetingsGoldenClosureTest"
+      "ReceivedGreetingsGoldenClosureTest",
+      "PrivateMessagesGoldenClosureTest",
+      "BrowseGoldenClosureTest"
     ]
   },
   "trace_suites": [

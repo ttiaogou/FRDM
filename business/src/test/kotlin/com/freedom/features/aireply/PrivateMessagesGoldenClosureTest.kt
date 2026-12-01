@@ -1,5 +1,6 @@
 package com.freedom.features.aireply
 
+import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
 import com.freedom.core.accessibility.api.ScreenRect
@@ -831,7 +832,8 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {
             val scheduler = FakeScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val diagnostics = mutableListOf<RunDiagnosticInput>()
+            val manager = UnifiedRecoveryTransactionManager({ 0L }, onDiagnosticLog = { diagnostics.add(it) })
             val logs = ArrayList<String>()
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
@@ -868,6 +870,12 @@ internal object GoldenRuntimeFailureInjections {
             assertReplyWritesBlocked(gate, coordinator, UiWriteScope.AI_COMPOSER)
             val pending = requireNotNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
             assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
+            val decision = diagnostics.single { it.result == "RECOVERY_ROUTE_SELECTED" }
+            assertEquals("READING_SESSION", decision.previousState)
+            assertEquals(pending.routeId, decision.currentState)
+            assertEquals("OBSERVED_DETAIL_DEPARTED", decision.reason)
+            assertTrue(decision.inputOriginEvidence.orEmpty().contains("checkpointSaved=true"))
+            val readsBeforeRecovery = port.messageReads
             port.page = original.copy(chatTitleText = "与Different Contact对话")
             observeRecovery(runtime)
             assertEquals(pending.checkpointId, manager.snapshot(PrivateMessagesTaskController.TASK_ID)?.checkpointId)
@@ -875,8 +883,13 @@ internal object GoldenRuntimeFailureInjections {
             port.page = original
             observeRecovery(runtime)
             assertTrue(manager.snapshot(PrivateMessagesTaskController.TASK_ID) != null)
+            assertEquals(readsBeforeRecovery, port.messageReads)
+            assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" })
             observeRecovery(runtime)
             assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(port.messageReads > readsBeforeRecovery)
+            assertTrue(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" && it.traceId == decision.traceId })
+            assertTrue(diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" && it.traceId == decision.traceId })
             assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
             assertTrue(logs.any { it.contains("AI 聊天详情恢复[RECOVERY_VERIFIED]") })
             assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
@@ -886,7 +899,8 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyGreetingDetailRecoveryRetainsVisit() {
             val scheduler = FakeScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val diagnostics = mutableListOf<RunDiagnosticInput>()
+            val manager = UnifiedRecoveryTransactionManager({ 0L }, onDiagnosticLog = { diagnostics.add(it) })
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply {
                 page = chatDetailSnapshot(windowGeneration = 6L).copy(windowGeneration = 6L)
@@ -921,6 +935,10 @@ internal object GoldenRuntimeFailureInjections {
             val pending = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
             assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
             assertEquals(binding, flow.greetingChatBinding)
+            val decision = diagnostics.single { it.result == "RECOVERY_ROUTE_SELECTED" }
+            assertEquals(pending.routeId, decision.currentState)
+            assertEquals("PAGE_ROUTE_CHANGED", decision.reason)
+            assertTrue(decision.inputOriginEvidence.orEmpty().contains("checkpointSaved=true"))
             assertFalse(flow.isActive)
             assertEquals("verified-receipt", flow.confirmedGreetingSend?.confirmationId)
             // Delivery of the retired read cannot finish a receipt or navigate.
@@ -956,6 +974,7 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(flow.isActive)
             assertTrue(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID) != null)
             // Keep delivery deferred so the assertions observe rebind, not a later send-return callback.
+            assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" })
             port.deferNextStructureRead = true
             observeRecovery(runtime)
             assertTrue(flow.isActive)
@@ -970,7 +989,16 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals("verified-receipt", flow.confirmedGreetingSend?.confirmationId)
             assertTrue(flow.confirmedGreetingSend?.sendJournalSaved == true)
             assertTrue(logs.any { it.contains("GREETING_DETAIL_RECOVERY_VERIFIED") })
+            assertTrue(port.hasDeferredStructureRead())
+            assertTrue(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" && it.traceId == decision.traceId })
+            assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" })
             assertEquals(0, port.greetingDetailCompletionCalls)
+            // Deliver the newly requested read; the existing receipt is already durable.
+            // A validated callback may resume the existing return but must not persist a second send.
+            port.completeDeferredStructureRead()
+            scheduler.runNextWithDelay(0L)
+            assertTrue(diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" && it.traceId == decision.traceId })
+            assertEquals(0, port.greetingSendJournalWrites)
         }
 
         fun verifyPrivateOcrFailureDoesNotReturnOrCount() {

@@ -1,5 +1,6 @@
 package com.freedom.features.accountbrowse
 
+import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
@@ -92,7 +93,8 @@ class BrowseGoldenClosureTest {
         val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
         val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
         val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
-        val manager = UnifiedRecoveryTransactionManager({ 1L })
+        val diagnostics = mutableListOf<RunDiagnosticInput>()
+        val manager = UnifiedRecoveryTransactionManager({ 1L }, onDiagnosticLog = { diagnostics.add(it) })
         var touch = false
         var actions = 0
         val noAction: () -> Unit = { error("Unexpected browse phase action") }
@@ -138,6 +140,10 @@ class BrowseGoldenClosureTest {
         assertTrue(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
         val unknown = original.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0, reason = "OBSCURED")
         assertEquals(RecoveryTransactionState.RECOVERING, runtime.observeRecoveryPage(unknown))
+        val decision = diagnostics.single { it.result == "RECOVERY_ROUTE_SELECTED" }
+        assertEquals("DETAIL_DWELL", decision.previousState)
+        assertEquals("OBSCURED", decision.reason)
+        assertTrue(decision.inputOriginEvidence.orEmpty().contains("imagePending=true"))
         blocked() // lease and READY route still exist, but final mutation must not execute
         assertFalse(runtime.observeDetailFingerprintReadOnly(original, true, 100L, 1000L))
         blocked()
@@ -145,7 +151,9 @@ class BrowseGoldenClosureTest {
         assertFalse(runtime.observeDetailFingerprintReadOnly(original, true, 100L, 1000L))
         blocked()
         assertEquals(pending, runtime.session.imagePagingProgress)
+        assertFalse(diagnostics.any { it.result == "IMAGE_VERIFICATION_REARMED" })
         assertTrue(runtime.observeDetailFingerprintReadOnly(original, true, 100L, 1000L))
+        assertTrue(diagnostics.any { it.result == "IMAGE_VERIFICATION_REARMED" && it.traceId == decision.traceId })
         assertEquals(RecoveryTransactionState.ACTIVE, runtime.recoveryState())
         val recovered = requireNotNull(runtime.session.imagePagingProgress)
         assertTrue(recovered.awaitingVerification)
@@ -154,11 +162,12 @@ class BrowseGoldenClosureTest {
         assertEquals(ImagePagingProgress.Decision.WAIT, recovered.observe(null, 1001L))
         assertEquals(ImagePagingProgress.Decision.WAIT, recovered.observe(ImageSequencePosition(5, 9), 1001L))
         assertEquals(ImagePagingProgress.Decision.VERIFIED, recovered.observe(ImageSequencePosition(6, 9), 1002L))
-        val first = recovered.markVerified(1200L)
+        val first = runtime.markImagePagingVerified(recovered, 1200L)
+        assertTrue(diagnostics.any { it.result == "IMAGE_SWIPE_CONFIRMED" && it.traceId == decision.traceId })
         assertEquals(1, first.confirmedSwipes)
         assertEquals(ImagePagingProgress.Decision.READY, first.observe(ImageSequencePosition(6, 9), 1003L))
         assertEquals(ImagePagingProgress.Decision.FINISH, recovered.observe(ImageSequencePosition(7, 9), 1002L))
-        runtime.session.imagePagingProgress = first
+        assertEquals(first, runtime.session.imagePagingProgress)
         for (scope in scopes) {
             assertTrue(gate.permits(scope))
             assertEquals(true, gate.withBoundAuthorizedWrite(scope, lease) { true })
@@ -185,5 +194,16 @@ class BrowseGoldenClosureTest {
         assertTrue(runtime.observeDynamicFeedFingerprintReadOnly("stable-feed", feed, true))
         assertTrue(runtime.canResumeFeedReturn(feed, true))
         assertFalse(runtime.canResumeFeedReturn(feed, false))
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        runtime.session.deadlineAt = Long.MAX_VALUE
+        assertFalse(diagnostics.any { it.result == "FEED_POSITION_VERIFIED" })
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            runtime.observeFeedReturn("wrong-position", true, false, 2))
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            runtime.observeFeedReturn("original-position", true, true, 2))
+        assertFalse(diagnostics.any { it.result == "FEED_POSITION_VERIFIED" })
+        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
+            runtime.observeFeedReturn("original-position", true, true, 2))
+        assertTrue(diagnostics.any { it.result == "FEED_POSITION_VERIFIED" && it.traceId == decision.traceId })
     }
 }

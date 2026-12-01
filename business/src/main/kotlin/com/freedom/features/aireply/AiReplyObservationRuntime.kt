@@ -2590,6 +2590,7 @@ class AiReplyObservationRuntime(
             }
             recoveryContext.markUiOwnershipTransferred()
             val completedRecoveryIdentity = recoveryTransaction.currentIdentity()
+            val completedRecoveryEvidence = recoveryContext.snapshot()
             val sourceTaskId = recoveryContext.sourceTaskId
             val fingerprintVerified = recoveryContext.fingerprintVerified
             val uiOwnershipTransferred = recoveryContext.uiOwnershipTransferred
@@ -2667,7 +2668,16 @@ class AiReplyObservationRuntime(
                 } else {
                     onLog("AI 发送恢复[RECOVERY_VERIFIED]：聊天详情页已连续双快照确认；重新读取消息，仅核验既有发送，不重发")
                 }
-                readVisibleMessages(inspection)
+                readVisibleMessages(inspection) { result ->
+                    completedRecoveryIdentity?.let { identity ->
+                        recoveryTransactionManager?.recordBusinessRecovery(
+                            identity.taskId, identity.checkpointId, identity.runGeneration,
+                            "READING_SESSION", targetRoute, completedRecoveryEvidence.reason ?: "RECOVERY_VERIFIED",
+                            "checkpointSaved=${completedRecoveryEvidence.checkpointSaved};leaseVerified=$uiOwnershipTransferred",
+                            result
+                        )
+                    }
+                }
                 if (greetingDetailRecovery && isConversationDraftPending()) {
                     scheduleReceivedGreetingsRecoveryRetry("原招呼草稿或发送事务仍待核验")
                 }
@@ -4431,6 +4441,7 @@ class AiReplyObservationRuntime(
 
     /** Single pause/checkpoint entry used by page-route changes and UNKNOWN observations. */
     private fun requestUnifiedPauseAndCheckpoint(taskId: String, reason: String): Boolean {
+        val interruptedPhase = sessionManagerState.name
         if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted != true) {
             retireObservedPrivateDetail("UNIFIED_RECOVERY")
         }
@@ -4512,6 +4523,20 @@ class AiReplyObservationRuntime(
         recoveryContext.markCheckpointSaved()
         recoveryTransaction.dispatch(RecoveryTransactionEvent.UnknownPage(recoveryReason))
         recoveryTransaction.dispatch(RecoveryTransactionEvent.VerificationStarted(1))
+        recoveryTransaction.currentIdentity()?.let { identity ->
+            recoveryTransactionManager?.recordBusinessRecovery(
+                identity.taskId, identity.checkpointId, identity.runGeneration,
+                interruptedPhase, identity.routeId, recoveryReason,
+                "checkpointSaved=${recoveryContext.checkpointSaved};durableRecordPresent=${savedAtEpochMs != null}",
+                "RECOVERY_ROUTE_SELECTED",
+                decisionRule = when {
+                    pendingPrivateSend -> "PENDING_SEND_CONFIRMATION"
+                    recoverCurrentChatDetail -> "BOUND_PRIVATE_DETAIL"
+                    recoverGreetingDetail -> "BOUND_GREETING_DETAIL"
+                    else -> "TASK_DEFAULT_ROUTE"
+                }
+            )
+        }
         // A new recovery transaction also invalidates pending structure/OCR callbacks.
         // Their old batch cannot resume identity processing or start a draft before route proof.
         invalidatePendingMessageRead(retainGreetingVisit = recoverGreetingDetail)
@@ -5129,7 +5154,12 @@ class AiReplyObservationRuntime(
      * Reads only the currently visible bounded message set. Screenshot/OCR-capable adapters may
      * complete asynchronously; message bodies remain ephemeral and are never logged here.
      */
-    private fun readVisibleMessages(snapshot: ChatPageSnapshot) {
+    private fun readVisibleMessages(snapshot: ChatPageSnapshot) = readVisibleMessages(snapshot, null)
+
+    private fun readVisibleMessages(
+        snapshot: ChatPageSnapshot,
+        onRecoveryReadEvidence: ((String) -> Unit)?
+    ) {
         if (isPrivateFollowUpActive()) return
         if (!isAiReplyActive() || !chatPagePort.supportsTargetPackage(targetPackage())) return
         if (sessionRunStarted && recoveryContext.pending) {
@@ -5150,7 +5180,7 @@ class AiReplyObservationRuntime(
                     sessionManagerState == SessionManagerState.READING_SESSION &&
                     !privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed && messageReadCoordinator.ocrAdmissionRetryTask == null &&
                     (!isConversationDraftPending() || isSendConfirmationPending() || isSendControlRecoveryPending())
-                ) messageReadCoordinator.request(snapshot)
+                ) messageReadCoordinator.request(snapshot, onRecoveryReadEvidence)
                 return
             }
             if (pageSelectedPrivateStartupVerificationPending && !receivedGreetingsTaskActive &&
@@ -5187,7 +5217,7 @@ class AiReplyObservationRuntime(
             }
         }
         if (messageReadCoordinator.ocrAdmissionRetryTask != null) return
-        messageReadCoordinator.request(snapshot)
+        messageReadCoordinator.request(snapshot, onRecoveryReadEvidence)
     }
 
     /**

@@ -170,9 +170,15 @@ internal class ChatMessageReadCoordinator(
      * Coalesces structural reads while structure is in flight. During OCR, page events remain
      * observations, but no queued snapshot is replayed into a second OCR transaction.
      */
-    fun request(snapshot: ChatPageSnapshot) {
-        if (!isReadRequestAllowed()) return
+    fun request(snapshot: ChatPageSnapshot) = request(snapshot, null)
+
+    fun request(snapshot: ChatPageSnapshot, onRecoveryEvidence: ((String) -> Unit)?) {
+        if (!isReadRequestAllowed()) {
+            runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_DEFERRED_NOT_ALLOWED") }
+            return
+        }
         if (requestInFlight) {
+            runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_DEFERRED_IN_FLIGHT") }
             // The OCR stage owns the whole read until its result is delivered.
             // Never replay a queued structural snapshot after OCR; it can contain
             // transient overlay/layout changes and stale message geometry.
@@ -180,13 +186,14 @@ internal class ChatMessageReadCoordinator(
             return
         }
         pendingSnapshot = null
+        runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_STARTED") }
         startRead(
             read = { _, callback -> messagePort.readRecentMessagesStructureAsync(snapshot, messageLimit, callback) },
             forceScheduledDelivery = false,
             timedOut = onTimeout,
             failed = onAdapterFailure
         ) { batch, revalidate, generation ->
-            completeRequest(snapshot, batch, generation, revalidate)
+            completeRequest(snapshot, batch, generation, revalidate, onRecoveryEvidence)
         }
     }
 
@@ -356,7 +363,8 @@ internal class ChatMessageReadCoordinator(
         requestedSnapshot: ChatPageSnapshot,
         batch: ChatMessageBatch,
         expectedGeneration: Long,
-        revalidateActivePage: Boolean
+        revalidateActivePage: Boolean,
+        onRecoveryEvidence: ((String) -> Unit)?
     ) {
         if (expectedGeneration != requestGeneration || !requestInFlight) return
 
@@ -371,6 +379,9 @@ internal class ChatMessageReadCoordinator(
             }
             if (activeSnapshot != null && isResultCurrent(requestedSnapshot, batch, activeSnapshot)) {
                 onValidatedResult(requestedSnapshot, batch, activeSnapshot)
+                // The current structural callback passed the real window/task gate.
+                // This is not OCR success, a send receipt or a completed business visit.
+                runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_VALIDATED_${batch.status.name}") }
             } else if (onRejectedResult()) {
                 // The owner requested an independent fresh observation. Never replay a
                 // queued snapshot into that recovery transaction.

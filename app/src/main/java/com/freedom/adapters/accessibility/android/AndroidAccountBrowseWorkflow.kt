@@ -2443,8 +2443,7 @@ internal class AndroidAccountBrowseWorkflow(
                 return false
             }
             ImagePagingProgress.Decision.VERIFIED -> {
-                progress = progress.markVerified(now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
-                accountBrowseSession.imagePagingProgress = progress
+                progress = accountBrowseRuntime.markImagePagingVerified(progress, now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
                 addLog("图片翻阅[VERIFIED]：index=${evidence?.position?.current}；verified=${progress.confirmedSwipes}/${progress.plan?.swipeCount}")
                 // Even the last verified swipe returns via a new ordinary detail step.
                 scheduleAccountBrowseStep(SCROLL_SETTLE_MS)

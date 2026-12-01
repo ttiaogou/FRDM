@@ -192,16 +192,48 @@ class UnifiedRecoveryTransactionManager(
         return keys.isNotEmpty()
     }
 
+    /**
+     * Business owners report facts at their existing decision and continuation boundaries.
+     * This is evidence only: no slot, lease, recovery state or completion is changed here.
+     * The trace is the same primary-lane identity used by the transaction lifecycle.
+     */
+    fun recordBusinessRecovery(
+        taskId: String, checkpointId: String, generation: Long,
+        phase: String, target: String, reason: String, checkpointEvidence: String, result: String,
+        decisionRule: String = "EXISTING_BUSINESS_GATE"
+    ) {
+        if (generation != currentRunGeneration()) return
+        runCatching {
+            val safeReason = reason.takeIf { it.matches(Regex("[A-Z0-9_]{1,100}")) }
+                ?: "NON_CODE_RECOVERY_REASON"
+            val trace = recoveryTrace(taskId, generation, checkpointId, PRIMARY_LANE)
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "RECOVERY_BUSINESS_EVIDENCE",
+                level = RunLogLevel.INFO, category = RunLogCategory.TASK,
+                component = "UnifiedRecovery",
+                message = "Business recovery evidence;phase=$phase;target=$target;decision=$decisionRule;checkpoint=$checkpointEvidence;result=$result",
+                taskId = taskId, traceId = trace, requestGeneration = generation,
+                previousState = phase, currentState = target, reason = safeReason,
+                result = result, inputOrigin = "BUSINESS_RECOVERY",
+                inputOriginEvidence = checkpointEvidence
+            ))
+        }
+    }
+
+    private fun recoveryTrace(taskId: String, generation: Long, checkpointId: String, laneId: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val fields = listOf(taskId, generation.toString(), checkpointId, laneId)
+        return digest.digest(fields.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
     /** The route may change; the same checkpoint/lane/run identity must not. */
     private fun diagnostic(
         identity: RecoveryEventIdentity, laneId: String, kind: String,
         state: RecoveryTransactionState, reason: String, level: RunLogLevel
     ) {
         runCatching {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val fields = listOf(identity.taskId, identity.runGeneration.toString(), identity.checkpointId, laneId)
-            val trace = digest.digest(fields.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val trace = recoveryTrace(identity.taskId, identity.runGeneration, identity.checkpointId, laneId)
             onDiagnosticLog(RunDiagnosticInput(
                 eventType = "RECOVERY_TRANSACTION_$kind", level = level,
                 category = RunLogCategory.TASK, component = "UnifiedRecovery",

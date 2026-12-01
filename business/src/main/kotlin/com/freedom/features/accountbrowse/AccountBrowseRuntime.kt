@@ -31,7 +31,7 @@ class AccountBrowseRuntime(
     private val onReadOnlyRecoveryObservation: () -> Unit = {},
     private val onLog: (String) -> Unit = {},
     recoveryScheduleRepository: RecoveryScheduleRepository? = null,
-    recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
+    private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     /** Production selects this business before activating any persisted recovery. */
     pageSelectedStartup: Boolean = false
 ) {
@@ -70,6 +70,8 @@ class AccountBrowseRuntime(
         navigationActionVerifyTimeoutMs: Long,
         addLog: (String) -> Unit
     ) {
+        // A newly initialized visit cannot inherit the preceding recovery trace.
+        recoveryOutcomeEvidence = null
         session.imagePagingProgress = null
         if (page.pageKind != BrowsePageKind.IMAGE_VIEWER) return
         val evidence = readImagePosition(page) as? ImageIndexReadResult.Confirmed
@@ -80,6 +82,15 @@ class AccountBrowseRuntime(
             finished = evidence?.position?.total == 1
         )
         addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；保留原详情停留")
+    }
+
+    /** Commit only the already verified swipe from the existing image decision branch. */
+    fun markImagePagingVerified(progress: ImagePagingProgress, nextDeadlineAt: Long): ImagePagingProgress {
+        val verified = progress.markVerified(nextDeadlineAt)
+        session.imagePagingProgress = verified
+        recordBrowseRecovery(recoveryOutcomeEvidence, phase.name, "IMAGE_VIEWER",
+            "FRESH_IMAGE_INDEX_VERIFIED", "IMAGE_SWIPE_CONFIRMED")
+        return verified
     }
 
     /** The Feature owner updates return samples before applying the unchanged verification policy. */
@@ -105,7 +116,13 @@ class AccountBrowseRuntime(
             positionMatches = positionMatches,
             positionStable = stability.isStable,
             deadlineReached = System.currentTimeMillis() >= session.deadlineAt
-        )
+        ).also { decision ->
+            if (decision == FeedReturnVerificationPolicy.Decision.RESTORED) {
+                recordBrowseRecovery(recoveryOutcomeEvidence, phase.name, "DYNAMIC_FEED",
+                    "ORIGINAL_POSITION_VERIFIED", "FEED_POSITION_VERIFIED")
+                recoveryOutcomeEvidence = null
+            }
+        }
     }
 
     /** Project the existing session facts for the interaction classifiers. */
@@ -149,6 +166,8 @@ class AccountBrowseRuntime(
     private var restoredBusinessCheckpoint: AccountBrowseCheckpoint? = null
     private var verifiedFeedAwaitingPhaseResume: String? = null
     private var preparedRecoveryGeneration: Long? = null
+    // Diagnostic correlation only. Never consulted by an admission, retry or phase decision.
+    private var recoveryOutcomeEvidence: UnifiedRecoveryTransactionManager.TransactionSnapshot? = null
     private val checkpointAdapter = AccountBrowseRecoveryCheckpointAdapter()
 
     private val stateMachine = AccountBrowseStateMachine()
@@ -184,6 +203,7 @@ class AccountBrowseRuntime(
     fun restoreAfterServiceReconnect(): Boolean {
         val checkpoint = checkpointRepository?.load() ?: return false
         restoredBusinessCheckpoint = checkpoint
+        recoveryOutcomeEvidence = null
         preparedRecoveryGeneration = null
         // Restore durable progress only. A new feed read will supply all current locators,
         // verification samples, window identities and action deadlines.
@@ -204,6 +224,7 @@ class AccountBrowseRuntime(
     fun suspendSession() {
         cancelScheduledStep()
         dynamicPageRecovery.suspendAndResetVolatileState()
+        recoveryOutcomeEvidence = null
         preparedRecoveryGeneration = null
         stateMachine.reset()
         restoredCheckpointPhase = null
@@ -229,10 +250,30 @@ class AccountBrowseRuntime(
 
     /** Normalizes page-observation uncertainty before any AccountBrowse action is authorized. */
     fun observeRecoveryPage(page: BrowsePageEvidence): RecoveryTransactionState {
-        if (dynamicPageRecovery.state() == RecoveryTransactionState.ACTIVE) preparedRecoveryGeneration = null
+        val previous = dynamicPageRecovery.state()
+        if (previous == RecoveryTransactionState.ACTIVE) preparedRecoveryGeneration = null
         val state = dynamicPageRecovery.observePage(page)
         if (state != RecoveryTransactionState.ACTIVE) verifiedFeedAwaitingPhaseResume = null
+        if (previous == RecoveryTransactionState.ACTIVE && state == RecoveryTransactionState.RECOVERING) {
+            recoveryOutcomeEvidence = null
+            recordBrowseRecovery(recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE"),
+                phase.name, "FRESH_PAGE_OBSERVATION", page.reason, "RECOVERY_ROUTE_SELECTED")
+        }
         return state
+    }
+
+    private fun recordBrowseRecovery(
+        transaction: UnifiedRecoveryTransactionManager.TransactionSnapshot?,
+        originalPhase: String, target: String, reason: String, result: String
+    ) {
+        if (transaction == null) return
+        val progress = session.imagePagingProgress
+        recoveryTransactionManager?.recordBusinessRecovery(
+            transaction.taskId, transaction.checkpointId, transaction.runGeneration,
+            originalPhase, target, reason,
+            "sourceRetained=${session.sourceFingerprint.isNotBlank()};imagePending=${progress?.awaitingVerification == true};confirmed=${progress?.confirmedSwipes ?: 0}",
+            result
+        )
     }
 
     fun recoveryState(): RecoveryTransactionState = dynamicPageRecovery.state()
@@ -351,9 +392,15 @@ class AccountBrowseRuntime(
             page.packageName == targetPackage() && page.confidence >= 80 &&
             page.windowAvailable && page.fingerprint.isNotBlank()
         val freshFingerprint = if (confirmed) fingerprint else ""
+        val transaction = recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE")
         val recovered = observeDynamicFeedFingerprint(freshFingerprint, page, confirmed)
         if (recovered && phase == AccountBrowsePhase.WAIT_FOR_FEED_STABLE) {
             verifiedFeedAwaitingPhaseResume = freshFingerprint
+        }
+        if (recovered) {
+            recoveryOutcomeEvidence = transaction
+            recordBrowseRecovery(transaction, phase.name, "DYNAMIC_FEED",
+                "FRESH_FEED_VERIFIED", "FEED_EVIDENCE_READY_POSITION_NOT_YET_VERIFIED")
         }
         return recovered
     }
@@ -382,14 +429,17 @@ class AccountBrowseRuntime(
             session.sourceFingerprint.isNotBlank() && page.fingerprint != session.sourceFingerprint
         // Detail and feed observations must never count as two samples of one page.
         val fingerprint = if (confirmed) "detail:${page.fingerprint}" else ""
+        val transaction = recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE")
         return dynamicPageRecovery.observeFingerprint(fingerprint).also { recovered ->
             if (recovered) {
+                recoveryOutcomeEvidence = transaction
                 preparedRecoveryGeneration = null
                 // A temporary obstruction is not an image verification opportunity.
                 // Once the original window earns both fresh samples, reacquire the
                 // index within the existing timeout. Do not count or replay a swipe.
                 if (page.pageKind == BrowsePageKind.IMAGE_VIEWER) {
                     val progress = session.imagePagingProgress
+                    if (progress?.fingerprint != page.fingerprint) recoveryOutcomeEvidence = null
                     val renewed = progress?.resumeVerificationAfterRecovery(
                         page.fingerprint, nowMillis + navigationActionVerifyTimeoutMs
                     )
@@ -397,6 +447,8 @@ class AccountBrowseRuntime(
                         session.imagePagingProgress = renewed
                         onLog("BROWSE_IMAGE_RECOVERY_VERIFICATION_REARMED awaitingResult=${renewed.awaitingVerification};" +
                             "confirmedSwipes=${renewed.confirmedSwipes};replay=false")
+                        recordBrowseRecovery(transaction, phase.name, "IMAGE_VIEWER",
+                            "ORIGINAL_IMAGE_WINDOW_VERIFIED", "IMAGE_VERIFICATION_REARMED")
                     }
                 }
             }
@@ -504,6 +556,7 @@ class AccountBrowseRuntime(
         restoredBusinessCheckpoint = null
         verifiedFeedAwaitingPhaseResume = null
         dynamicPageRecovery.reset()
+        recoveryOutcomeEvidence = null
         preparedRecoveryGeneration = null
         session.reset()
         afterReset()
@@ -522,6 +575,7 @@ class AccountBrowseRuntime(
     ) {
         val generation = currentRunGeneration()
         val state = dynamicPageRecovery.state()
+        val interruptedPhase = phase.name
         val alreadyPrepared = preparedRecoveryGeneration == generation &&
             state in setOf(RecoveryTransactionState.RECOVERING, RecoveryTransactionState.VERIFYING)
         // Only uncorrelated scroll notifications may preserve an in-progress sample.
@@ -550,7 +604,7 @@ class AccountBrowseRuntime(
             onPauseReasonChanged(reason)
         }
         persistCheckpoint()
-        dynamicPageRecovery.observePage(
+        val recoveredState = dynamicPageRecovery.observePage(
             BrowsePageEvidence(
                 packageName = "",
                 activityClass = "",
@@ -560,6 +614,11 @@ class AccountBrowseRuntime(
                 reason = reason
             )
         )
+        if (state == RecoveryTransactionState.ACTIVE && recoveredState == RecoveryTransactionState.RECOVERING) {
+            recoveryOutcomeEvidence = null
+            recordBrowseRecovery(recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE"),
+                interruptedPhase, "FRESH_PAGE_OBSERVATION", reason, "RECOVERY_ROUTE_SELECTED")
+        }
     }
 
     /** Move only recovery-state preparation; Android overlay and Handler operations stay outside. */
