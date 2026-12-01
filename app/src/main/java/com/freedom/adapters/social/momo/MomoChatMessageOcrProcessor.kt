@@ -509,6 +509,7 @@ internal class MomoChatMessageOcrProcessor(
                 }
             }
             if (isCompleted() || !isRequestCurrent()) {
+                if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
                     onLog("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
                     onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
@@ -527,12 +528,14 @@ internal class MomoChatMessageOcrProcessor(
                     if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) {
                         // A channel fault invalidates this frame for further OCR, not the owning task.
                         // Keep the existing lease until the worker exits, and do not replay old crops.
+                        if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                         onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=${failure.failureKind};nextRequest=false")
                         onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
                             failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", retryableFailure = true))
                         return
                     }
                     if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
+                        if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                         onLog("OCR_BATCH_ENGINE_RETRYABLE row=${target.rowIndex};reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
                         onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
                             failureReason = "OCR 引擎暂态失败：${failure.failureKind}", retryableFailure = true))
@@ -545,6 +548,7 @@ internal class MomoChatMessageOcrProcessor(
             // An in-flight Binder call cannot be forcibly interrupted. Discard its result before
             // publishing evidence or admitting another row if the owning read has been invalidated.
             if (isCompleted() || !isRequestCurrent()) {
+                if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
                     onLog("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
                     onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
@@ -590,7 +594,9 @@ internal class MomoChatMessageOcrProcessor(
             if (modelText.isNotBlank()) chineseRecognized[target.rowIndex] = modelText
             finalText
         } finally {
-            if (crop !== bitmap) runCatching { crop.recycle() }
+            // Early failure delivery may already have released the owned crop.
+            // The full-frame bitmap remains exclusively owned by the batch worker.
+            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
         }
         recognizeNext(
             bitmap = bitmap,

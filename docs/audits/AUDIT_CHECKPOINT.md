@@ -2,6 +2,12 @@
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
+## 第五阶段第一批 CI 修复检查点（2026-12-01）
+
+- 基线 PP `5cde14e1c5809580e6ac6cca8cea5eddc37827d0`；Freedom CI 46724059462：业务及动作安全通过，Group 1 的 171 项测试仅 L10 OCR ordered gate 失败；下游构建与 CodeQL 未执行。
+- 仅修复 MomoChatMessageOcrProcessor.recognizeNext：四个提前退出分支恢复独立裁剪图先释放再通知，finally 保留兜底且检查对象归属和已回收状态。根图与批次租约仍由实际 worker 退出释放。
+- 原架构检测、负向断言、业务测试、构建配置及其他第五阶段整改不变；现有 L10 有序 token 检查前后对照与负向替换通过，完整 CI/真机待验。
+
 ## 底层保护第五阶段第一批检查点（2026-12-01）
 
 - 施工前基线 PP `7ccccc0e5030e842c2043cdaea8718050a9563eb`；Freedom CI 46720596407 success。

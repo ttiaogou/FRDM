@@ -297,7 +297,7 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 |---|---|---|
 | BP-001/002 | LocalConversationRepository、LocalReplyTaskRepository、LocalReplySegmentTaskRepository：拒绝损坏记录后重写，保留既有格式，临时文件同步及原子替换失败不降级；需验证损坏文件、迁移、异常隔离与发送保护 | VERIFY_PENDING |
 | BP-003 / AIOBS-010 | 回复账本敏感数据分类、加密与迁移未施工 | CANDIDATE |
-| BP-004/009 / R09G-G06 | OcrImageFdDecoder 编码输入限制及单一 FD 所有者；MomoChatMessageOcrProcessor 根图及裁剪图释放边界，原代次/批次准入不变；真机与压力待验 | VERIFY_PENDING |
+| BP-004/009 / R09G-G06 | OcrImageFdDecoder 编码输入限制及单一 FD 所有者；MomoChatMessageOcrProcessor 根图及裁剪图释放边界，原代次/批次准入不变；CI 46724059462 的 L10 提前回调前释放顺序失败；本次恢复顺序并保留别名/重复释放保护，完整 CI、真机与压力待验 | VERIFY_PENDING |
 | BP-005 | OCR 插件信任链兼容性仍需审计 | CANDIDATE |
 | BP-006/012 / AIOBS-004/005 | 现有 Incident 回调核对触发窗口/代次、拒绝失效上下文；导出区分延后证据与触发现场；截图写入失败保留具体状态；实际设备现场关联待验 | VERIFY_PENDING |
 | BP-007/010/011 / AIOBS-002/006 | UI 主线程 I/O、诊断串行等待、长期稳定性尚未整改或验证 | CANDIDATE |
