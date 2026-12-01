@@ -61,7 +61,9 @@ internal class MomoDraftTransactionController(
         if (!isCurrentDraftTarget(target)) {
             return ChatDraftInputResult(ChatDraftInputStatus.STALE_CHAT, "CHAT_CONTEXT_CHANGED")
         }
-        return draftInputController(target).verifyDraft(target, text)
+        val result = draftInputController(target).verifyDraft(target, text)
+        return if (isCurrentDraftTarget(target)) result
+            else ChatDraftInputResult(ChatDraftInputStatus.STALE_CHAT, "CHAT_CONTEXT_CHANGED")
     }
 
     /** Stage-one gate: the live root must still be the window captured for this chat. */

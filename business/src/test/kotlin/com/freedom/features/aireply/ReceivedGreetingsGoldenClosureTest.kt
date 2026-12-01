@@ -116,6 +116,7 @@ class ReceivedGreetingsGoldenClosureTest {
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
         GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
+        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
     }
 
     private class GoldenPagePort : ChatPagePort {

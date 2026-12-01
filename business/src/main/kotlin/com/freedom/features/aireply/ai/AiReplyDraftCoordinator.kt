@@ -198,6 +198,8 @@ class AiReplyDraftCoordinator(
         /** Hashed identities of outgoing bubbles visible before the original send. */
         val previousOutgoingKeyHashes: Set<String> = emptySet(),
         val recoveredFromLedger: Boolean = false,
+        /** The port did not establish whether a send was dispatched. Never use live diff alone. */
+        val dispatchUncertain: Boolean = false,
         /** Retained after OCR identifies a bubble so persistence retries never resend. */
         val confirmedMessageKey: String? = null,
         val confirmationId: String? = null
@@ -1230,8 +1232,10 @@ class AiReplyDraftCoordinator(
         writeMessageChunk(target, segmentIndex, DraftSegments.split(message), 0, "", requestGeneration)
     }
 
-    private fun writeMessageChunk(target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>, chunkIndex: Int, confirmed: String, requestGeneration: Long) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) { finish("AI_REPLY_STATE_CHANGED_BEFORE_INPUT", requestGeneration); return }
+    private fun writeMessageChunk(target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
+                                  chunkIndex: Int, confirmed: String, requestGeneration: Long,
+                                  recoveryAttempt: Int = 1) {
+        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
         val expected = confirmed + chunks[chunkIndex]
         val result = runCatching { inputPort.writeDraft(target, confirmed, expected) }
             .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED) }
@@ -1262,23 +1266,109 @@ class AiReplyDraftCoordinator(
                 finish("DRAFT_INPUT_CONFIRMED_EMPTY_RETRYABLE", requestGeneration)
                 return
             }
-            finish("DRAFT_INPUT_${result.reasonCode}", requestGeneration)
+            if (isRecoverableChunkEvidence(result)) {
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = true, attempt = recoveryAttempt)
+            } else finish("DRAFT_INPUT_${result.reasonCode}", requestGeneration)
             return
         }
+        scheduleChunkDwell(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration)
+    }
+
+    private fun isRecoverableChunkEvidence(result: ChatDraftInputResult): Boolean =
+        result.status in setOf(ChatDraftInputStatus.STALE_CHAT, ChatDraftInputStatus.INPUT_NOT_FOUND,
+            ChatDraftInputStatus.INPUT_NOT_EDITABLE, ChatDraftInputStatus.VERIFICATION_FAILED) ||
+            (result.status == ChatDraftInputStatus.ACTION_REJECTED && result.reasonCode != "DRAFT_TEXT_INVALID")
+
+    private fun readChunkEvidence(target: ChatDraftInputTarget, text: String): ChatDraftInputResult =
+        runCatching { inputPort.verifyDraft(target, text) }
+            .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.VERIFICATION_FAILED) }
+
+    private fun scheduleChunkDwell(
+        target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
+        chunkIndex: Int, confirmed: String, requestGeneration: Long
+    ) {
+        val requestId = synchronized(lock) { activeRequestId } ?: return
         scheduler.schedule(chooseRandomInt(MIN_VERIFY_DWELL_DELAY_MS, MAX_VERIFY_DWELL_DELAY_MS).toLong()) {
-            val checked = runCatching { inputPort.verifyDraft(target, expected) }
-                .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.VERIFICATION_FAILED) }
-            if (checked.status != ChatDraftInputStatus.VERIFIED) { finish("DRAFT_VERIFY_${checked.reasonCode}", requestGeneration); return@schedule }
-            if (chunkIndex + 1 < chunks.size) writeMessageChunk(target, segmentIndex, chunks, chunkIndex + 1, expected, requestGeneration)
-            else {
-                val message = activeMessageSegments[segmentIndex]
-                val finalCheck = runCatching { inputPort.verifyDraft(target, message) }
-                    .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.VERIFICATION_FAILED) }
-                if (finalCheck.status != ChatDraftInputStatus.VERIFIED) { finish("DRAFT_VERIFY_${finalCheck.reasonCode}", requestGeneration); return@schedule }
-                updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.DRAFT_APPLIED)
-                updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
-                sendMessageSegment(target, message, segmentIndex, requestGeneration)
+            if (synchronized(lock) { activeRequestId != requestId }) return@schedule
+            verifyMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration)
+        }
+    }
+
+    private fun verifyMessageChunk(
+        target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
+        chunkIndex: Int, confirmed: String, requestGeneration: Long
+    ) {
+        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        val expected = confirmed + chunks[chunkIndex]
+        val checked = readChunkEvidence(target, expected)
+        if (checked.status != ChatDraftInputStatus.VERIFIED) {
+            if (isRecoverableChunkEvidence(checked)) {
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = false, attempt = 1)
+            } else finish("DRAFT_VERIFY_${checked.reasonCode}", requestGeneration)
+            return
+        }
+        if (chunkIndex + 1 < chunks.size) {
+            writeMessageChunk(target, segmentIndex, chunks, chunkIndex + 1, expected, requestGeneration)
+            return
+        }
+        val message = activeMessageSegments.getOrNull(segmentIndex) ?: return
+        val finalCheck = readChunkEvidence(target, message)
+        if (finalCheck.status != ChatDraftInputStatus.VERIFIED) {
+            if (isRecoverableChunkEvidence(finalCheck)) {
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = false, attempt = 1)
+            } else finish("DRAFT_VERIFY_${finalCheck.reasonCode}", requestGeneration)
+            return
+        }
+        updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.DRAFT_APPLIED)
+        updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
+        sendMessageSegment(target, message, segmentIndex, requestGeneration)
+    }
+
+    /** The original request owns one continuation. Re-read the exact composer via the
+     * existing port, never replay an old node, skip a chunk, or overwrite conflicting input.
+     * Only an unconfirmed write may be retried, after the prior prefix is proven intact. */
+    private fun recoverMessageChunk(
+        target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
+        chunkIndex: Int, confirmed: String, requestGeneration: Long,
+        writeUnconfirmed: Boolean, attempt: Int
+    ) {
+        val requestId = synchronized(lock) { activeRequestId } ?: return
+        val delay = com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(attempt)
+        onLog("DRAFT_CHUNK_RECOVERY_WAIT segment=$segmentIndex;chunk=$chunkIndex;attempt=$attempt;delayMs=$delay;writeUnconfirmed=$writeUnconfirmed")
+        scheduler.schedule(delay) {
+            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() ||
+                synchronized(lock) { activeRequestId != requestId || pendingSendConfirmation != null ||
+                    pendingSendControl != null }) return@schedule
+            val expected = confirmed + chunks[chunkIndex]
+            val current = readChunkEvidence(target, expected)
+            if (current.status == ChatDraftInputStatus.VERIFIED) {
+                // Even an unconfirmed write that actually succeeded earns a full dwell.
+                onLog("DRAFT_CHUNK_RECOVERY_RESUMED segment=$segmentIndex;chunk=$chunkIndex;prefixVerified=true;rewrite=false")
+                scheduleChunkDwell(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration)
+                return@schedule
             }
+            if (writeUnconfirmed && current.status == ChatDraftInputStatus.TEXT_MISMATCH) {
+                val previous = readChunkEvidence(target, confirmed)
+                if (previous.status == ChatDraftInputStatus.VERIFIED) {
+                    onLog("DRAFT_CHUNK_RECOVERY_RESUMED segment=$segmentIndex;chunk=$chunkIndex;prefixVerified=true;rewrite=true")
+                    // A fresh exact-prefix read, not the old failed result, permits this write.
+                    writeMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                        (attempt + 1).coerceAtMost(com.freedom.features.recovery.RecoveryScheduler.fastRetryCount + 1))
+                    return@schedule
+                }
+                if (!isRecoverableChunkEvidence(previous)) {
+                    finish("DRAFT_VERIFY_${previous.reasonCode}", requestGeneration)
+                    return@schedule
+                }
+            } else if (!isRecoverableChunkEvidence(current)) {
+                finish("DRAFT_VERIFY_${current.reasonCode}", requestGeneration)
+                return@schedule
+            }
+            recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                writeUnconfirmed, (attempt + 1).coerceAtMost(com.freedom.features.recovery.RecoveryScheduler.fastRetryCount + 1))
         }
     }
 
@@ -1345,12 +1435,19 @@ class AiReplyDraftCoordinator(
         }
         if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.SENDING, requestGeneration)
         val sendAttemptId = UUID.randomUUID().toString()
+        val attemptStartedAt = nowMillis()
         val completion = sendCompletionObservation(sendAttemptId, requestGeneration)
         val sent = runCatching { sendPort?.sendDraft(target, message, completion) ?: ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "SEND_PORT_UNAVAILABLE") }
             .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "SEND_PORT_EXCEPTION") }
-        if (sent.status == ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND &&
-            sent.reasonCode == "SEND_CONTROL_NOT_READY"
-        ) {
+        val definitelyUnsubmitted = (sent.status == ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND &&
+            sent.reasonCode in setOf("SEND_CONTROL_NOT_READY", "SEND_CONTROL_BOUNDS_INVALID")) ||
+            (sent.status == ChatDraftInputStatus.SEND_PRECONDITION_FAILED && sent.reasonCode in setOf(
+                "TASK_OWNERSHIP_LOST", "CHAT_IDENTITY_CONFLICT", "CHAT_CONTEXT_CHANGED",
+                "INPUT_IDENTITY_CHANGED", "CHAT_WINDOW_NOT_CURRENT", "CHAT_WINDOW_GENERATION_CHANGED",
+                "ACTIVE_WINDOW_UNAVAILABLE"
+            )) || (sent.status == ChatDraftInputStatus.SEND_GESTURE_REJECTED &&
+                sent.reasonCode == "DEFERRED_NOT_READY")
+        if (definitelyUnsubmitted) {
             // 适配器已经验证输入框内容完全匹配，但未发现符合条件的发送控件，
             // 因而没有提交手势；不得因此终止任务。
             updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.PENDING_SEND)
@@ -1368,11 +1465,39 @@ class AiReplyDraftCoordinator(
             recordSendTrace(
                 "MESSAGE_SEND_DEFERRED", synchronized(lock) { activeRequestId }.orEmpty(),
                 requestGeneration, segmentIndex, activeMessageSegments.size,
-                sendStatus = "NOT_SUBMITTED", reasonCode = "SEND_CONTROL_NOT_READY"
+                sendStatus = "NOT_SUBMITTED", reasonCode = sent.reasonCode
             )
             onLog("AI 待发送事务[BUTTON_PENDING]：segmentIndex=$segmentIndex；" +
-                "草稿已验证、手势未提交；保留 PENDING_SEND 并等待新鲜节点")
+                "reason=${sent.reasonCode}；手势明确未提交；保留 PENDING_SEND 并等待新鲜节点")
             schedulePendingSendControlRetry()
+            return
+        }
+        val uncertainDispatch = sent.reasonCode in setOf("SEND_PORT_EXCEPTION", "SEND_PRECONDITION_EXCEPTION") ||
+            sent.status == ChatDraftInputStatus.SEND_GESTURE_REJECTED
+        if (uncertainDispatch) {
+            // No positive dispatch result: retain the pre-attempt baseline and the
+            // existing uncertain-send verifier; neither retry nor count is allowed.
+            synchronized(lock) {
+                pendingSendControl = null
+                pendingSendConfirmation = PendingSendConfirmation(
+                    sendAttemptId, activeRequestId.orEmpty(), target.conversationIdentityKey,
+                    segmentIndex, activeMessageSegments.size, fingerprint(message),
+                    attemptStartedAt, attemptStartedAt + SEND_CONFIRMATION_TIMEOUT_MILLIS,
+                    requestGeneration, target, message, activeExistingOutgoingKeys,
+                    previousOutgoingKeyHashes = durableOutgoingBaselineHashes(activeExistingOutgoingKeys, capturedOutgoingBaseline),
+                    dispatchUncertain = true
+                )
+                sendConfirmationChecks = 0
+                readOnlyRecoveredMatch = null
+            }
+            updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.UNKNOWN)
+            updateTaskStatus(ReplyTaskStatus.UNKNOWN, requestGeneration)
+            pending.set(false)
+            synchronized(lock) { pendingSendConfirmation }?.let {
+                recordSendTrace("MESSAGE_SEND_UNCERTAIN", it, "UNKNOWN", sent.reasonCode)
+            }
+            onLog("AI 发送结果核验[DISPATCH_UNCERTAIN]：保留原发送证据；禁止重发；仅核验新鲜消息")
+            onSendConfirmationObservationRequested()
             return
         }
         if (sent.status != ChatDraftInputStatus.SEND_SUBMITTED) {
@@ -1951,6 +2076,7 @@ class AiReplyDraftCoordinator(
             if (next != null) return resumeConfirmedNextMessageSegment(batch, snapshot, next)
             return restoreUncertainSendConfirmation(batch, snapshot, recoveredPrivateOpenedAtMillis)
         }
+        val strictReadOnlyProof = pending.recoveredFromLedger || pending.dispatchUncertain
         if (generation.get() != pending.requestGeneration) {
             recordSendTrace(
                 "MESSAGE_SEND_UNCERTAIN", pending, "UNKNOWN", "GENERATION_CHANGED"
@@ -1968,7 +2094,7 @@ class AiReplyDraftCoordinator(
         if (!observationMatches) {
             // A reconstructed send requires consecutive, independently fresh proof.
             // A wrong page/window observation invalidates the first proof candidate.
-            if (pending.recoveredFromLedger) synchronized(lock) { readOnlyRecoveredMatch = null }
+            if (strictReadOnlyProof) synchronized(lock) { readOnlyRecoveredMatch = null }
             val checks = synchronized(lock) { ++sendConfirmationChecks }
             if (checks >= SEND_CONFIRMATION_MAX_CHECKS) {
                 recordSendTrace(
@@ -1986,11 +2112,13 @@ class AiReplyDraftCoordinator(
         // detail-origin visit can submit a new send through that same entry point.
         // Select the existing live diff policy by the pending transaction's origin,
         // never by how the chat was entered. Rehydrated sends retain strict proof.
-        val liveDiffTransaction = !pending.recoveredFromLedger && synchronized(lock) {
+        val liveDiffTransaction = !strictReadOnlyProof && synchronized(lock) {
             activeTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS ||
                 activeTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES
         }
-        val eligibleMatches = batch.messages.filter { message ->
+        val eligibleMatches = if (pending.dispatchUncertain &&
+            logicalBaselineMarker() !in pending.previousOutgoingKeyHashes) emptyList()
+        else batch.messages.filter { message ->
             message.direction == ChatMessageDirection.OUTGOING &&
                 messageKey(message.stableLogicalMessageId, message.effectiveContentRevision) !in pending.existingOutgoingKeys &&
                 fingerprint(messageKey(message.stableLogicalMessageId, message.effectiveContentRevision)) !in pending.previousOutgoingKeyHashes
@@ -2002,12 +2130,12 @@ class AiReplyDraftCoordinator(
             eligibleMatches.firstOrNull {
                 messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) == confirmedKey
             }
-        } ?: if (pending.recoveredFromLedger) eligibleMatches.singleOrNull() else eligibleMatches.firstOrNull()
+        } ?: if (strictReadOnlyProof) eligibleMatches.singleOrNull() else eligibleMatches.firstOrNull()
         if (matched != null) {
             if (!liveDiffTransaction && fingerprint(matched.content.orEmpty()) != pending.segmentContentHash) {
                 onLog("AI 发送结果核验[OCR_LINE_WRAP_MATCHED]：同一完整己方消息行；原正文Hash一致；继续原发送核验门禁")
             }
-            if (pending.recoveredFromLedger) {
+            if (strictReadOnlyProof) {
                 val matchKey = messageKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
                 val prior = synchronized(lock) { readOnlyRecoveredMatch }
                 if (prior == null || prior.requestId != pending.requestId ||
@@ -2058,7 +2186,7 @@ class AiReplyDraftCoordinator(
                     pendingSendConfirmation = null
                     awaitingUserSend.set(false)
                     // A later segment with identical text must never match this earlier bubble.
-                    activeExistingOutgoingKeys = if (pending.recoveredFromLedger) {
+                    activeExistingOutgoingKeys = if (strictReadOnlyProof) {
                         batch.messages.filter { it.direction == ChatMessageDirection.OUTGOING }
                             .mapTo(LinkedHashSet()) { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
                     } else activeExistingOutgoingKeys +
@@ -2095,7 +2223,7 @@ class AiReplyDraftCoordinator(
         }
         // An OCR miss, ambiguous match or changed bubble breaks the consecutive-read
         // chain. It is not a failed send and must never reopen the send port.
-        if (pending.recoveredFromLedger) synchronized(lock) { readOnlyRecoveredMatch = null }
+        if (strictReadOnlyProof) synchronized(lock) { readOnlyRecoveredMatch = null }
         val checks = synchronized(lock) { ++sendConfirmationChecks }
         if (checks >= SEND_CONFIRMATION_MAX_CHECKS || nowMillis() >= pending.confirmationDeadline) {
             updateTaskStatus(ReplyTaskStatus.UNKNOWN, pending.requestGeneration)
@@ -2543,7 +2671,7 @@ class AiReplyDraftCoordinator(
     ): Boolean {
         if (message.contentQuality != MessageContentQuality.VERIFIED) return false
         val hasLogicalBaseline = logicalBaselineMarker() in pending.previousOutgoingKeyHashes
-        if (pending.recoveredFromLedger && hasLogicalBaseline &&
+        if ((pending.recoveredFromLedger || pending.dispatchUncertain) && hasLogicalBaseline &&
             logicalBaselineHash(message.stableLogicalMessageId) in pending.previousOutgoingKeyHashes
         ) return false
         // Preserve the original exact-content path, including legacy journal records.
@@ -2551,7 +2679,7 @@ class AiReplyDraftCoordinator(
         // Only a new, complete tail row may use the more conservative wrap proof.
         if (batch.completeTailRowBounds != message.bounds ||
             batch.messagesBottomToTop.firstOrNull() != message ||
-            (pending.recoveredFromLedger && !hasLogicalBaseline) ||
+            ((pending.recoveredFromLedger || pending.dispatchUncertain) && !hasLogicalBaseline) ||
             pending.existingOutgoingKeys.any { it.substringBeforeLast('|') == message.stableLogicalMessageId }
         ) return false
         return matchesWrappedSendText(batch, message, pending.draft, pending.segmentContentHash)

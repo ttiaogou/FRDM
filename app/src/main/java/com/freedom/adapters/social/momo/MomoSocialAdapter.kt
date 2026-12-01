@@ -5661,11 +5661,15 @@ internal class MomoSocialAdapter(
         albumWindow: WindowRef,
         transactionId: String,
         ownsTransaction: () -> Boolean,
+        requireZeroSelection: Boolean,
         onGestureResult: (GestureExecutionStatus) -> Unit
     ): GestureSubmission = submitVerifiedAlbumTap(
         target, albumWindow, transactionId, ownsTransaction, "select-image",
         resolve = { _, window ->
-            freshMediaSnapshot(window)?.let { MomoFreedomAlbumInspector.ownedSelectionTarget(it, targetPackage) }
+            freshMediaSnapshot(window)?.let {
+                if (requireZeroSelection) MomoFreedomAlbumInspector.ownedUnselectedTarget(it, targetPackage)
+                else MomoFreedomAlbumInspector.ownedSelectionTarget(it, targetPackage)
+            }
         },
         boundsOf = { it.second },
         onGestureResult = onGestureResult
@@ -5904,6 +5908,13 @@ internal class MomoSocialAdapter(
         openImageAlbum = ::openImageAlbum,
         openImageAlbumDirectory = ::openImageAlbumDirectory,
         inspectFreedomDirectory = ::inspectFreedomDirectory,
+        currentAlbumSelectorConfirmed = { expected ->
+            rootAccess.withActiveTargetRoot { root, window ->
+                window == expected && accessibilityGateway.currentGestureWindow() == window &&
+                    MomoAlbumSelectorInspector.inspect(root, targetPackage) != null &&
+                    accessibilityGateway.currentGestureWindow() == window
+            } == true
+        },
         openFreedomAlbum = ::openFreedomAlbum,
         selectFreedomImage = ::selectFreedomImage,
         sendFreedomImage = ::sendFreedomImage,

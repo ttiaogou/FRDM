@@ -49,6 +49,17 @@ internal object MomoFreedomAlbumInspector {
         return select.path to select.bounds
     }
 
+    /** A selection retry is not a toggle retry: prove zero selections on the same fresh tree. */
+    fun ownedUnselectedTarget(snapshot: AccessibilityTreeSnapshot, targetPackage: String): Pair<NodePath, ScreenRect>? {
+        val nodes = ownedNodes(snapshot, targetPackage) ?: return null
+        val finish = nodes.singleOrNull {
+            it.viewId == "$targetPackage:id/finish" && it.visible && !it.bounds.isEmpty &&
+                it.className == "android.widget.TextView"
+        } ?: return null
+        if (selectionCount(finish.text) != 0) return null
+        return ownedSelectionTarget(snapshot, targetPackage)
+    }
+
     /** Send only one selected image; the grid and the previous target need not remain visible. */
     fun ownedSendTarget(snapshot: AccessibilityTreeSnapshot, targetPackage: String): MomoAlbumFinishTarget? {
         val nodes = ownedNodes(snapshot, targetPackage) ?: return null

@@ -22,7 +22,8 @@ internal class PrivateFollowUpTransaction(
     val id: String,
     val owner: () -> Boolean,
     val interception: Boolean,
-    val beforeStep: (com.freedom.features.aireply.domain.contact.ContactFollowUpStep) -> Boolean
+    val beforeStep: (com.freedom.features.aireply.domain.contact.ContactFollowUpStep) -> Boolean,
+    startedAt: Long = SystemClock.uptimeMillis()
 ) {
     val logPrefix = if (interception) "PRIVATE_INTERCEPTION" else "PRIVATE_IMAGE_SEND"
     val image = MomoImageSendState()
@@ -30,7 +31,9 @@ internal class PrivateFollowUpTransaction(
     @Volatile var succeeded = false
     @Volatile var stage = if (interception) PrivateFollowUpStage.INTERCEPTION_OPEN_SETTINGS else PrivateFollowUpStage.OPEN_ALBUM
     @Volatile var inFlight = false
-    @Volatile var stageStartedAt = SystemClock.uptimeMillis()
+    @Volatile var stageStartedAt = startedAt
+    // Only the outstanding command may advance this child, even after a fresh recovery step.
+    @Volatile var stepTicket = 0L
     var lastWaitReason: String? = null
     var waitObservationCount = 0L
 }
@@ -42,7 +45,8 @@ internal class MomoPrivateFollowUpController(
     private val onLog: (String) -> Unit,
     private val isBoundAiReplyUiOperationOwned: (TaskLease?) -> Boolean,
     private val captureImageSendBaseline: (ChatDraftInputTarget, String, () -> Boolean) -> MomoImageSendBaseline?,
-    private val onPageAnomaly: (PrivateFollowUpTransaction, String) -> Unit = { _, _ -> }
+    private val onPageAnomaly: (PrivateFollowUpTransaction, String) -> Unit = { _, _ -> },
+    private val nowUptimeMs: () -> Long = SystemClock::uptimeMillis
 ) {
     @Volatile private var privateFollowUp: PrivateFollowUpTransaction? = null
 
@@ -71,7 +75,7 @@ internal class MomoPrivateFollowUpController(
             !isBoundAiReplyUiOperationOwned(target.taskLease) ||
             accessibilityGateway.currentGestureWindow() != target.nodeTarget.window) return false
         val id = transactionId
-        val child = PrivateFollowUpTransaction(target, id, ownsTransaction, interception, beforeStep)
+        val child = PrivateFollowUpTransaction(target, id, ownsTransaction, interception, beforeStep, nowUptimeMs())
         if (!interception) {
             // The normal send must have a baseline before leaving the original chat.
             child.image.baseline = captureImageSendBaseline(target, id, ownsTransaction) ?: return false
@@ -136,113 +140,86 @@ internal class MomoPrivateFollowUpController(
             return
         }
         val previous = child.stage
-        val previousStartedAt = child.stageStartedAt
         val imageRetry = previous == PrivateFollowUpStage.IMAGE_RETRY_OPEN ||
             previous == PrivateFollowUpStage.IMAGE_RETRY_CONFIRM
+        val imageNavigation = !child.interception && !imageRetry &&
+            previous != PrivateFollowUpStage.WAIT_SEND_RESULT
         if (imageRetry) {
             child.image.imageRetryAttempt = (child.image.imageRetryAttempt + 1).coerceAtMost(6)
-            child.image.imageRetryNotBefore = SystemClock.uptimeMillis() + maxOf(
+            child.image.imageRetryNotBefore = nowUptimeMs() + maxOf(
                 2_000L,
                 com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(child.image.imageRetryAttempt)
             )
         }
         if (child.interception) {
             child.interceptionState.interceptionRetryAttempt = (child.interceptionState.interceptionRetryAttempt + 1).coerceAtMost(6)
-            child.interceptionState.interceptionRetryNotBefore = SystemClock.uptimeMillis() + maxOf(
+            child.interceptionState.interceptionRetryNotBefore = nowUptimeMs() + maxOf(
                 2_000L,
                 com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(child.interceptionState.interceptionRetryAttempt)
             )
         }
+        if (imageNavigation) {
+            // Repeated admission failures use the shared recovery backoff. Neither
+            // this timer nor a callback grants permission to replay a selection.
+            child.image.navigationAttempt = if (child.image.lastNavigationStage == previous)
+                (child.image.navigationAttempt + 1).coerceAtMost(6) else 1
+            child.image.lastNavigationStage = previous
+            child.image.navigationNotBefore = nowUptimeMs() + maxOf(
+                2_000L,
+                com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(child.image.navigationAttempt)
+            )
+            child.image.navigationSourceProof.reset()
+        }
         if (!persistPrivateFollowUpStep(child, previous)) {
-            if (child.interception || imageRetry) followUpWait(child, "UNKNOWN_CHECKPOINT_WRITE_RETRY")
-            else followUpTerminal(child, "UNKNOWN", "CHECKPOINT_WRITE_NOT_CONFIRMED")
+            if (imageNavigation) child.image.navigationAdmissionNotBefore = child.image.navigationNotBefore
+            followUpWait(child, "UNKNOWN_CHECKPOINT_WRITE_RETRY")
             return
         }
         child.stage = next
-        child.stageStartedAt = SystemClock.uptimeMillis()
+        child.stageStartedAt = nowUptimeMs()
         child.inFlight = true
         child.lastWaitReason = null
-        val submission = runCatching {
-            action { status ->
-                if (followUpCurrent(child)) {
-                    if (child.interception) {
-                        // A result is not page evidence. Wait for the settled live state,
-                        // including CANCELLED/REJECTED; never roll back blindly to the tap.
-                        child.interceptionState.interceptionRetryNotBefore = maxOf(
-                            child.interceptionState.interceptionRetryNotBefore, SystemClock.uptimeMillis() + 2_000L
-                        )
-                        child.inFlight = false
-                        onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=$status;reconcile=true")
-                        return@action
-                    }
-                    if (imageRetry || (next == PrivateFollowUpStage.WAIT_SEND_RESULT && child.image.sendAttempt != null)) {
-                        child.image.imageRetryNotBefore = maxOf(
-                            child.image.imageRetryNotBefore, SystemClock.uptimeMillis() + 2_000L
-                        )
-                        child.inFlight = false
-                        onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=$status;reconcile=true")
-                        return@action
-                    }
-                    child.inFlight = false
-                    onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=$status")
-                    if (status == GestureExecutionStatus.DEFERRED) {
-                        // No platform dispatch: keep the original stage and reacquire the target.
-                        child.stage = previous
-                        child.stageStartedAt = previousStartedAt
-                    } else if (status == GestureExecutionStatus.REJECTED &&
-                        previous == PrivateFollowUpStage.WAIT_DIRECTORY && child.image.directoryRejectedRetries == 0
-                    ) {
-                        // Directory navigation is not a send/toggle. Reacquire once on rejection.
-                        child.image.directoryRejectedRetries++
-                        child.stage = previous
-                        child.stageStartedAt = previousStartedAt
-                        followUpWait(child, "DIRECTORY_TAP_REJECTED_REACQUIRE")
-                    } else if (status != GestureExecutionStatus.COMPLETED) {
-                        // An ambiguous send/toggle is never replayed.
-                        followUpTerminal(child, "UNKNOWN", "GESTURE_NOT_CONFIRMED")
-                    }
+        val ticket = ++child.stepTicket
+        fun settle(status: GestureExecutionStatus?) {
+            if (!followUpCurrent(child) || child.stepTicket != ticket || !child.inFlight) return
+            child.inFlight = false
+            if (child.interception) {
+                child.interceptionState.interceptionRetryNotBefore = maxOf(
+                    child.interceptionState.interceptionRetryNotBefore, nowUptimeMs() + 2_000L
+                )
+            } else if (imageRetry || (next == PrivateFollowUpStage.WAIT_SEND_RESULT && child.image.sendAttempt != null)) {
+                child.image.imageRetryNotBefore = maxOf(child.image.imageRetryNotBefore, nowUptimeMs() + 2_000L)
+            } else if (status == GestureExecutionStatus.DEFERRED && child.image.sendAttempt == null) {
+                // Explicitly unsubmitted; reacquire the source on the next observer pass.
+                child.stage = previous
+            }
+            if (imageNavigation) {
+                child.image.navigationNotBefore = maxOf(child.image.navigationNotBefore, nowUptimeMs() + 2_000L)
+                if (status == GestureExecutionStatus.DEFERRED && child.stage == previous) {
+                    child.image.navigationAdmissionNotBefore = child.image.navigationNotBefore
                 }
             }
-        }.getOrDefault(GestureSubmission.REJECTED)
+            onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=${status ?: "UNKNOWN"};reconcile=true")
+        }
+        val submission = runCatching { action { status -> settle(status) } }
+            .getOrDefault(GestureSubmission.REJECTED)
         onLog("${child.logPrefix} SUBMISSION from=$previous;to=$next;submission=$submission")
-        // A synchronous result may have completed or rolled back the stage already.
-        if (!followUpCurrent(child) || child.stage != next) return
-        if (child.interception) {
-            if (submission != GestureSubmission.ACCEPTED) {
-                child.inFlight = false
-                followUpWait(child, "UNKNOWN_GESTURE_ADMISSION_RECHECK")
-            }
-            return
-        }
-        if (imageRetry || (next == PrivateFollowUpStage.WAIT_SEND_RESULT && child.image.sendAttempt != null)) {
-            if (submission != GestureSubmission.ACCEPTED) {
-                child.inFlight = false
-                followUpWait(child, "UNKNOWN_IMAGE_GESTURE_ADMISSION_RECHECK")
-            }
-            return
-        }
+        // A synchronous result already consumed this ticket. Never let its return
+        // value overwrite that outcome, or let an old callback settle a later step.
+        if (!followUpCurrent(child) || child.stepTicket != ticket || !child.inFlight) return
         when (submission) {
             GestureSubmission.ACCEPTED -> Unit
             GestureSubmission.DEFERRED_NOT_READY -> {
-                child.inFlight = false
-                child.stage = previous
-                child.stageStartedAt = previousStartedAt
+                settle(GestureExecutionStatus.DEFERRED)
                 followUpWait(child, "FRESH_ADMISSION_REQUIRED")
             }
             GestureSubmission.REJECTED -> {
-                // Directory navigation is not a send/toggle. A rejected submission may be
-                // retried once, only after the observer reacquires the current directory.
-                if (previous == PrivateFollowUpStage.WAIT_DIRECTORY &&
-                    child.image.directoryRejectedRetries == 0 && followUpCurrent(child)
-                ) {
-                    child.image.directoryRejectedRetries++
-                    child.inFlight = false
-                    child.stage = previous
-                    child.stageStartedAt = previousStartedAt
-                    followUpWait(child, "DIRECTORY_TAP_REJECTED_REACQUIRE")
-                } else followUpTerminal(child, "UNKNOWN", "GESTURE_SUBMISSION_REJECTED")
+                // Rejection/exception is not proof that a tap had no effect.
+                // Keep the destination and reconcile positive live evidence.
+                // WAIT_SEND_RESULT remains read-only even without dispatch evidence.
+                settle(null)
+                followUpWait(child, "UNKNOWN_GESTURE_ADMISSION_RECHECK")
             }
-            else -> followUpTerminal(child, "UNKNOWN", "GESTURE_SUBMISSION_REJECTED")
         }
     }
 
@@ -279,18 +256,12 @@ internal class MomoPrivateFollowUpController(
             followUpTerminal(child, "UNKNOWN", "EXACT_TRANSACTION_OWNERSHIP_LOST")
             return
         }
-        if (SystemClock.uptimeMillis() - child.stageStartedAt > 45_000L) {
-            if (!child.interception && child.stage !in setOf(
-                    PrivateFollowUpStage.WAIT_SEND_RESULT, PrivateFollowUpStage.IMAGE_RETRY_OPEN,
-                    PrivateFollowUpStage.IMAGE_RETRY_CONFIRM
-                )) {
-                followUpTerminal(child, "UNKNOWN", "STAGE_OBSERVATION_TIMEOUT")
-                return
-            }
-            // Keep the exact transaction/lease; observation can continue indefinitely.
-            // A pending command still blocks all writes until its result is delivered.
+        if (nowUptimeMs() - child.stageStartedAt > 45_000L) {
+            // A local timeout never proves departure, completion or non-delivery.
+            // Keep the exact transaction/lease and checkpoint, including an in-flight command.
             onLog("${child.logPrefix} UNKNOWN stage=${child.stage};reason=STAGE_OBSERVATION_TIMEOUT;retainCheckpoint=true")
-            child.stageStartedAt = SystemClock.uptimeMillis()
+            child.stageStartedAt = nowUptimeMs()
+            runCatching { onPageAnomaly(child, "STAGE_OBSERVATION_TIMEOUT") }
         }
         if (child.inFlight) {
             followUpWait(child, "GESTURE_RESULT_PENDING")

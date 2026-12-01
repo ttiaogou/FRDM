@@ -10,7 +10,13 @@ import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.aireply.ports.ChatUnreadStatus
-import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.ai.*
+import com.freedom.features.aireply.ports.ChatDraftInputPort
+import com.freedom.features.aireply.ports.ChatDraftInputTarget
+import com.freedom.features.aireply.ports.ChatDraftInputResult
+import com.freedom.features.aireply.ports.ChatDraftInputStatus
+import com.freedom.features.aireply.ports.ChatDraftSendPort
+import java.util.concurrent.Executor
 import com.freedom.features.aireply.domain.contact.ContactImageSendStatus
 import com.freedom.features.aireply.domain.contact.ContactMessageLedger
 import com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction
@@ -246,6 +252,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
+        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
@@ -629,6 +636,147 @@ internal object GoldenRuntimeFailureInjections {
         private fun observeRecovery(runtime: AiReplyObservationRuntime) {
             AiReplyObservationRuntime::class.java.getDeclaredMethod("runFullInspection")
                 .apply { isAccessible = true }.invoke(runtime)
+        }
+
+
+        /** Both golden reply entries exercise the actual draft coordinator, not a second state machine. */
+        fun verifyDraftChunkRecovery(taskId: String) {
+            val answer = "你好呀今天好吗"
+            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN")) {
+                val scheduler = FakeScheduler()
+                val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+                val lease = requireNotNull(tasks.tryAcquire(taskId, 1L))
+                val window = WindowRef("pkg", "activity", 7L, 21)
+                val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
+                    10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
+                    NodeTarget(window, NodePath(listOf(2))), chatTitleText = "与测试对话", windowGeneration = 7)
+                val batch = ChatMessageBatch(MessageReadStatus.SUCCESS,
+                    "pkg|21|7|conversation=${snapshot.conversationIdentityKey()}",
+                    listOf(ChatMessage("id", ChatMessageDirection.INCOMING, ChatMessageType.TEXT, "你好",
+                        ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                        MessageContentQuality.VERIFIED)), 1, 1, false, 1L,
+                    completeTailRowBounds = ScreenRect(0, 10, 100, 30))
+                var ready = true
+                var composer = ""
+                var modelCalls = 0
+                var sendCalls = 0
+                val writes = mutableListOf<String>()
+                val segments = linkedMapOf<String, ReplySegmentTaskRecord>()
+                val journal = object : ReplySegmentTaskRepository {
+                    override fun find(taskId: String) = segments[taskId]
+                    override fun findByRequest(requestId: String) = segments.values.filter { it.requestId == requestId }
+                    override fun findByConversation(conversationKey: String) = segments.values.filter { it.conversationKey == conversationKey }
+                    override fun save(record: ReplySegmentTaskRecord) { segments[record.taskId] = record }
+                    override fun update(record: ReplySegmentTaskRecord): Boolean {
+                        val old = segments[record.taskId] ?: return false
+                        if (!ReplySegmentTaskTransitions.isAllowed(old.status, record.status)) return false
+                        segments[record.taskId] = record
+                        return true
+                    }
+                }
+                val coordinator = AiReplyDraftCoordinator(
+                    configurationRepository = object : AiModelConfigurationRepository {
+                        override fun load() = AiModelConfiguration(apiBaseUrl = "https://example.com/v1",
+                            modelName = "test", apiKey = "test", provider = AiModelServiceProvider.DEEPSEEK)
+                        override fun save(configuration: AiModelConfiguration) = Unit
+                        override fun clearApiKey() = Unit
+                    },
+                    cloudConsent = AiModelCloudConsent { true },
+                    personalizationRepository = object : AiReplyPersonalizationRepository {
+                        override fun load() = AiReplyPersonalization()
+                        override fun save(personalization: AiReplyPersonalization) = Unit
+                    },
+                    inputPort = object : ChatDraftInputPort {
+                        override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
+                            assertEquals(lease, target.taskLease)
+                            if (!ready) return ChatDraftInputResult(ChatDraftInputStatus.STALE_CHAT)
+                            if (composer != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
+                            composer = text
+                            writes += text
+                            return if (scenario == "WRITE_APPLIED_UNKNOWN" && writes.size == 1)
+                                ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED, "INPUT_SET_TEXT_REJECTED")
+                            else ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
+                        }
+                        override fun verifyDraft(target: ChatDraftInputTarget, text: String) = ChatDraftInputResult(
+                            if (!ready) ChatDraftInputStatus.STALE_CHAT
+                            else if (composer == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
+                    },
+                    scheduler = scheduler, isAiReplyActive = { true }, onLog = {},
+                    createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
+                        override fun generate(request: AiModelRequest): AiModelResult {
+                            modelCalls++
+                            return AiModelResult("""{"action":"REPLY","reason":"OK","draft":"$answer"}""",
+                                "fake", "fake", TokenUsage(10, 20), "stop")
+                        }
+                    }, AiModelCloudConsent { true }) },
+                    backgroundExecutor = Executor { it.run() }, nowMillis = { 1L }, chooseRandomInt = { min, _ -> min },
+                    sendPort = object : ChatDraftSendPort {
+                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                            assertEquals(lease, target.taskLease)
+                            assertTrue(ready)
+                            assertEquals(answer, expectedText)
+                            assertEquals(answer, composer)
+                            sendCalls++
+                            if (scenario == "SEND_UNKNOWN") error("dispatch result lost")
+                            return if (sendCalls == 1)
+                                ChatDraftInputResult(ChatDraftInputStatus.SEND_GESTURE_REJECTED, "DEFERRED_NOT_READY")
+                            else ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                        }
+                    },
+                    replySegmentTaskRepository = journal, captureTaskLease = { lease },
+                    capturePrivatePreSendOutgoingKeys = { emptySet() },
+                    captureGreetingPreSendOutgoingKeys = { emptySet() }
+                )
+                assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
+                runUntil(scheduler, 30) { writes.size == 1 }
+                if (scenario in setOf("VERIFY_HIDDEN", "USER_EDIT", "RESET")) {
+                    ready = false
+                    repeat(7) { scheduler.runNext() }
+                    assertEquals(1, writes.size)
+                    assertEquals(0, sendCalls)
+                    assertTrue(coordinator.isPending)
+                    if (scenario == "RESET") {
+                        coordinator.resetForRuntimeReset()
+                        ready = true
+                        repeat(scheduler.pendingCount()) { scheduler.runNext() }
+                        assertEquals(1, writes.size)
+                        assertEquals(0, sendCalls)
+                        continue
+                    }
+                    if (scenario == "USER_EDIT") composer = "人工编辑"
+                    ready = true
+                    if (scenario == "USER_EDIT") {
+                        runUntil(scheduler, 30) { !coordinator.isPending }
+                        assertEquals("人工编辑", composer)
+                        assertEquals(1, writes.size)
+                        assertEquals(0, sendCalls)
+                        continue
+                    }
+                }
+                if (scenario != "SEND_UNKNOWN") {
+                    runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
+                    assertEquals(1, sendCalls)
+                    assertEquals(ReplySegmentTaskStatus.PENDING_SEND, segments.values.single().status)
+                }
+                runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                assertEquals(1, modelCalls)
+                assertEquals(DraftSegments.split(answer).size, writes.size)
+                assertEquals(answer, composer)
+                assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
+                val outgoing = batch.messages.single().copy(id = "outgoing", direction = ChatMessageDirection.OUTGOING,
+                    content = answer)
+                val confirmed = batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)
+                if (scenario == "SEND_UNKNOWN") {
+                    assertEquals(ReplySegmentTaskStatus.UNKNOWN, segments.values.single().status)
+                    assertNull(coordinator.confirmSendTransaction(confirmed, snapshot).finalSendConfirmationId)
+                    assertTrue(coordinator.isSendConfirmationPending)
+                }
+                val result = coordinator.confirmSendTransaction(confirmed.copy(capturedAtMillis = 3L), snapshot)
+                assertEquals(SendConfirmationResult.CONFIRMED, result.status)
+                assertTrue(!result.finalSendConfirmationId.isNullOrBlank())
+                assertFalse(coordinator.isSendConfirmationPending)
+                assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
+            }
         }
 
         fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {

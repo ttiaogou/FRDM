@@ -1,0 +1,147 @@
+package com.freedom.adapters.social.momo
+
+import com.freedom.core.accessibility.api.*
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.runtime.TaskCoordinator
+import com.freedom.core.runtime.UiOperationOwnershipCoordinator
+import com.freedom.features.aireply.ports.ChatDraftInputTarget
+import com.freedom.features.aireply.ports.PrivateChatFollowUpProgress
+import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Action
+import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Page
+import java.lang.reflect.Proxy
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Adapter-level evidence tests shared by the private-message child flows. */
+class MomoPrivateFollowUpRecoveryTest {
+    private class Fixture {
+        val pkg = "com.immomo.momo"
+        val original = WindowRef(pkg, "ChatActivity", 6L, 2104)
+        var live: WindowRef? = original
+        var now = 1000L
+        var checkpointAccepted = false
+        var opens = 0
+        val callbacks = mutableListOf<(GestureExecutionStatus) -> Unit>()
+        val anomalies = mutableListOf<String>()
+        val task = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val lease = requireNotNull(task.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 1L))
+        val target = ChatDraftInputTarget(pkg, original.activityClass, "window", "conversation", "session",
+            NodeTarget(original, NodePath(listOf(1))), "与测试对话", lease)
+        val gateway = Proxy.newProxyInstance(AccessibilityGateway::class.java.classLoader,
+            arrayOf(AccessibilityGateway::class.java)) { _, method, _ ->
+            if (method.name == "currentGestureWindow") live else error("Unexpected gateway call: ${method.name}")
+        } as AccessibilityGateway
+        val controller = MomoPrivateFollowUpController(gateway, pkg, {},
+            { it == lease && task.isCurrent(lease) },
+            { t, id, _ -> MomoImageSendBaseline(id, t.nodeTarget.window, t.conversationIdentityKey, lease, 1) },
+            { _, reason -> anomalies += reason }, { now })
+        val image = MomoImageSendTransactionController(
+            accessibilityGateway = gateway, targetPackage = pkg, onLog = {},
+            followUpCurrent = controller::followUpCurrent,
+            originalPrivateFollowUpChat = { live == original },
+            followUpWait = controller::followUpWait, followUpTerminal = controller::followUpTerminal,
+            submitPrivateFollowUpStep = controller::submitPrivateFollowUpStep,
+            openImageAlbum = { _, _, _, callback ->
+                opens++
+                callbacks += callback
+                GestureSubmission.ACCEPTED
+            },
+            openImageAlbumDirectory = { _, _, _, _, _ -> error("unexpected directory") },
+            inspectFreedomDirectory = { null }, currentAlbumSelectorConfirmed = { false },
+            openFreedomAlbum = { _, _, _, _, _ -> error("unexpected freedom") },
+            selectFreedomImage = { _, _, _, _, _, _ -> error("unexpected selection") },
+            sendFreedomImage = { _, _, _, _, _, _, _ -> error("unexpected send") },
+            freshMediaSnapshot = { null },
+            submitImageRetryOpen = { _, _ -> error("unexpected retry") },
+            submitImageRetryConfirm = { _, _ -> error("unexpected retry") },
+            inspectImageSendResult = { _, _, _, _, _ -> error("unexpected proof") },
+            nowUptimeMs = { now }
+        )
+        init {
+            assertTrue(controller.beginPrivateFollowUp(target, "original-child", false,
+                { checkpointAccepted }, { task.isCurrent(lease) }))
+        }
+        val child get() = requireNotNull(controller.current())
+        fun observe() = controller.observe({ true }, image::observe, { error("unexpected interception") })
+    }
+
+    @Test fun checkpointFailureAndTimeoutRetainChildAndRetryOnlyAfterSourceProof() {
+        val f = Fixture()
+        f.observe()
+        assertEquals(0, f.opens)
+        f.now += 46_000L
+        f.checkpointAccepted = true
+        f.observe()
+        assertEquals(1, f.opens)
+        assertTrue(f.anomalies.contains("STAGE_OBSERVATION_TIMEOUT"))
+        f.callbacks[0](GestureExecutionStatus.CANCELLED)
+        f.live = null
+        f.now += 46_000L
+        f.observe()
+        assertEquals(PrivateChatFollowUpProgress.ACTIVE, f.controller.progress())
+        assertEquals(1, f.opens)
+        f.live = f.original
+        f.observe()
+        assertEquals(PrivateFollowUpStage.WAIT_ALBUM, f.child.stage)
+        f.now += 500L
+        f.observe()
+        assertEquals(PrivateFollowUpStage.OPEN_ALBUM, f.child.stage)
+        f.observe()
+        assertEquals(2, f.opens)
+        assertTrue(f.child.inFlight)
+        f.callbacks[0](GestureExecutionStatus.CANCELLED)
+        assertTrue(f.child.inFlight)
+        f.callbacks[1](GestureExecutionStatus.DEFERRED)
+        assertFalse(f.child.inFlight)
+        assertEquals(PrivateFollowUpStage.OPEN_ALBUM, f.child.stage)
+    }
+
+    @Test fun ambiguousSendDoesNotReopenAlbumEvenAfterTimeout() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_SELECTION
+        var sends = 0
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_SEND_RESULT) {
+            sends++
+            GestureSubmission.REJECTED
+        }
+        repeat(3) {
+            f.now += 46_000L
+            f.observe()
+            assertEquals(PrivateFollowUpStage.WAIT_SEND_RESULT, f.child.stage)
+            assertEquals(PrivateChatFollowUpProgress.ACTIVE, f.controller.progress())
+        }
+        assertEquals(1, sends)
+        assertEquals(0, f.opens)
+    }
+
+    @Test fun selectionRecoveryRequiresPositiveZeroAndInterceptionKeepsVerifiedOn() {
+        val pkg = "com.immomo.momo"
+        val window = WindowRef(pkg, "AlbumActivity", 10L, 3)
+        fun node(id: String, cls: String, index: Int, text: String? = null) = AccessibilityNodeSnapshot(
+            path = NodePath(listOf(index)), className = cls, viewId = "$pkg:id/$id",
+            text = text, contentDescription = null, bounds = ScreenRect(10, 10, 150, 100),
+            visible = true, enabled = true, checkable = false, checked = false, clickable = true,
+            longClickable = false, scrollable = false, editable = false, selected = false, focused = false,
+            childCount = 0, packageName = pkg, windowId = window.windowId)
+        val title = node("tab_title", "android.widget.TextView", 0, "Freedom")
+        val select = node("iv_item_select", "android.view.View", 1)
+        val finish = node("finish", "android.widget.TextView", 2, "发送")
+        fun snapshot(nodes: List<AccessibilityNodeSnapshot>) =
+            AccessibilityTreeSnapshot(window, nodes, nodes.size, false, textCapture = NodeTextCapture.EPHEMERAL)
+        assertNotNull(MomoFreedomAlbumInspector.ownedUnselectedTarget(snapshot(listOf(title, select, finish)), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedUnselectedTarget(snapshot(listOf(title, select)), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedUnselectedTarget(snapshot(listOf(title, select, finish.copy(text = "发送(1)"))), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedUnselectedTarget(snapshot(listOf(title, select, finish.copy(text = "发送(2)"))), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedUnselectedTarget(snapshot(listOf(title, select, finish)).copy(truncated = true), pkg))
+        with(MomoInterceptionRecoveryPolicy) {
+            assertEquals(Action.ENABLE, reconcile(Page.POPUP_OFF, false).action)
+            assertEquals(Action.WAIT, reconcile(Page.UNKNOWN, false).action)
+            val on = reconcile(Page.POPUP_ON, false)
+            assertEquals(Action.DISMISS, on.action)
+            assertTrue(reconcile(Page.POPUP_STATE_UNKNOWN, on.verifiedOn).verifiedOn)
+            assertEquals(Action.BACK, reconcile(Page.SETTINGS_ON, true).action)
+            assertEquals(Action.COMPLETE, reconcile(Page.ORIGINAL_CHAT, true).action)
+        }
+    }
+}
