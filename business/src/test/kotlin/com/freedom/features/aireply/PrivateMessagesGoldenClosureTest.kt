@@ -941,10 +941,16 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(decision.inputOriginEvidence.orEmpty().contains("checkpointSaved=true"))
             assertFalse(flow.isActive)
             assertEquals("verified-receipt", flow.confirmedGreetingSend?.confirmationId)
-            // Delivery of the retired read cannot finish a receipt or navigate.
+            // Deliver and actually execute the retired async callback while recovery owns
+            // the checkpoint. Enqueuing alone is not evidence that it was rejected.
             assertTrue(port.hasDeferredStructureRead())
             port.completeDeferredStructureRead()
+            assertTrue(scheduler.hasPendingDelay(0L))
+            scheduler.drainImmediateTasks()
             assertEquals(0, port.greetingDetailCompletionCalls)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertFalse(diagnostics.any { it.result?.startsWith("STRUCTURE_READ_VALIDATED_") == true })
+            assertEquals(pending.checkpointId, manager.snapshot(ReceivedGreetingsTaskController.TASK_ID)?.checkpointId)
             // A positively recognized list may change the destination, but a
             // later return to the exact original detail must rebind again.
             port.page = original.copy(
@@ -994,10 +1000,17 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" })
             assertEquals(0, port.greetingDetailCompletionCalls)
             // Deliver the newly requested read; the existing receipt is already durable.
-            // A validated callback may resume the existing return but must not persist a second send.
+            // Drain the immediate callback queue, not the delayed recovery/navigation timers.
+            val samplesBeforeResume = port.persistedChatSamples
             port.completeDeferredStructureRead()
-            scheduler.runNextWithDelay(0L)
-            assertTrue(diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" && it.traceId == decision.traceId })
+            assertTrue(scheduler.hasPendingDelay(0L))
+            scheduler.drainImmediateTasks()
+            assertTrue("Fresh validated read missing; events=${diagnostics.map { it.result }}; logs=${logs.takeLast(12)}",
+                diagnostics.any { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" && it.traceId == decision.traceId })
+            assertEquals(1, diagnostics.count { it.result == "STRUCTURE_READ_VALIDATED_SUCCESS" && it.traceId == decision.traceId })
+            assertEquals(samplesBeforeResume + 1, port.persistedChatSamples)
+            assertEquals(1, port.greetingDetailCompletionCalls)
+            assertEquals(1, port.greetingDetailSuccessfulCompletions)
             assertEquals(0, port.greetingSendJournalWrites)
         }
 
@@ -1635,6 +1648,15 @@ internal object GoldenRuntimeFailureInjections {
                     ?: error("No pending task")
                 entry.cancelled = true
                 entry.block()
+            }
+
+            /** Deliver ready async callbacks in FIFO order; never advance a delayed timer. */
+            fun drainImmediateTasks() {
+                var remaining = 32
+                while (hasPendingDelay(0L) && remaining-- > 0) {
+                    runNextWithDelay(0L)
+                }
+                assertFalse("Immediate callback queue did not quiesce", hasPendingDelay(0L))
             }
 
             fun runNextWithDelay(delayMillis: Long) {
