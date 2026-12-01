@@ -219,6 +219,8 @@ internal class PendingInboxIdentityCapture(
     /** Set only after the unique platform ID has been read in the current transaction. */
     @Volatile var profileEntryVerified: Boolean = false
     @Volatile var profileScrollAttempted: Boolean = false
+    /** No second swipe while the original movement may have occurred. Not a completed swipe. */
+    @Volatile var profileScrollOutcomeUnknown: Boolean = false
     @Volatile var profileScrollInFlight: Boolean = false
     @Volatile var profileScrollWindowId: Int = -1
     @Volatile var profileScrollRequestId: String? = null

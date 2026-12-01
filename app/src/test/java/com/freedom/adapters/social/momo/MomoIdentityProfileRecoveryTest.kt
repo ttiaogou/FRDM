@@ -1,6 +1,10 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +31,38 @@ class MomoIdentityProfileRecoveryTest {
         assertTrue(gate.mayAttempt(window.copy(generation = 7L), 33012L))
         gate.reset()
         assertTrue(gate.mayAttempt(window, 0L))
+    }
+
+    @Test
+    fun rejectedAndDeferredProfileScrollsShareRetryBudgetWithoutClaimingCompletion() {
+        // Both existing adapter owners call this same production classification and gate.
+        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
+        fun result(status: GestureExecutionStatus, id: String, at: Long) =
+            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(status), id, window, at)
+
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.REJECTED, "rejected", 1000L))
+        assertFalse(gate.mayAttempt(window, 1499L))
+        assertTrue(gate.mayAttempt(window, 1500L))
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "deferred", 1500L))
+        assertFalse(gate.mayAttempt(window, 2499L))
+        assertTrue(gate.mayAttempt(window, 2500L))
+        assertEquals(ProfileScrollOutcome.COMPLETED, result(GestureExecutionStatus.COMPLETED, "completed", 2500L))
+        assertTrue(gate.mayAttempt(window, 2500L)) // caller retains the one-completed-swipe budget
+    }
+
+    @Test
+    fun uncertainProfileScrollResultsNeverQualifyAsDefiniteNonExecution() {
+        val policy = MomoSayHiProfileDeferredRetryGate.Companion
+        assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.CANCELLED))
+        assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.FAILED))
+        assertNull(policy.classifySubmission(GestureSubmission.ACCEPTED, false))
+        assertNull(policy.classifySubmission(GestureSubmission.ACCEPTED, true))
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
+            policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, false))
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
+            policy.classifySubmission(GestureSubmission.REJECTED, false))
+        assertEquals(ProfileScrollOutcome.UNKNOWN,
+            policy.classifySubmission(GestureSubmission.REJECTED, true))
     }
 
     @Test

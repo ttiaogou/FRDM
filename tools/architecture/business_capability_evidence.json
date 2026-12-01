@@ -20,7 +20,9 @@
       "BrowseGoldenClosureTest"
     ],
     "identity": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "ReceivedGreetingsGoldenClosureTest",
+      "MomoIdentityProfileRecoveryTest"
     ],
     "ocr": [
       "PrivateMessagesGoldenClosureTest"
@@ -34,7 +36,8 @@
     "recovery": [
       "PrivateMessagesGoldenClosureTest",
       "ReceivedGreetingsGoldenClosureTest",
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "MomoIdentityProfileRecoveryTest"
     ],
     "storage": [
       "PrivateMessagesGoldenClosureTest"

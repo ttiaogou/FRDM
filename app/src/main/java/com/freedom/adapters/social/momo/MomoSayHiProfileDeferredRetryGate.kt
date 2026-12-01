@@ -1,13 +1,22 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.runtime.TargetAppReadinessController
 import com.freedom.features.recovery.RecoveryScheduler
 
+/** Shared interpretation, not a second transaction owner or a gesture permit. */
+internal enum class ProfileScrollOutcome {
+    COMPLETED,
+    RETRYABLE_NOT_EXECUTED,
+    UNKNOWN
+}
+
 /**
- * Run-volatile gate for a deferred received-greetings profile ID swipe.
+ * Run-volatile gate for a deferred or rejected profile ID swipe in either AI task.
  *
- * A DEFERRED result is not a swipe. Keep the single real swipe opportunity available.
+ * A definite non-execution is not a swipe. Keep the single real swipe opportunity available.
  * Repeated distinct deferrals on the same window use bounded recovery backoff; the
  * next fresh, complete and current profile observation may probe again without a
  * window-generation change. Callers still own action admission and the actual swipe budget.
@@ -35,6 +44,37 @@ internal class MomoSayHiProfileDeferredRetryGate(
         consecutiveDeferrals = (consecutiveDeferrals + 1).coerceAtMost(RecoveryScheduler.fastRetryCount + 1)
         deferredAtUptimeMs = nowUptimeMs
         lastDeferredRequestId = requestId
+    }
+
+    /** The caller owns request identity, terminal arbitration and the actual swipe budget. */
+    fun settle(
+        outcome: ProfileScrollOutcome, requestId: String, window: WindowRef, nowUptimeMs: Long
+    ): ProfileScrollOutcome {
+        when (outcome) {
+            ProfileScrollOutcome.COMPLETED -> reset()
+            ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED -> onDeferred(requestId, window, nowUptimeMs)
+            ProfileScrollOutcome.UNKNOWN -> Unit
+        }
+        return outcome
+    }
+
+    companion object {
+        fun classifyResult(status: GestureExecutionStatus): ProfileScrollOutcome = when (status) {
+            GestureExecutionStatus.COMPLETED -> ProfileScrollOutcome.COMPLETED
+            GestureExecutionStatus.DEFERRED, GestureExecutionStatus.REJECTED -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
+            GestureExecutionStatus.CANCELLED, GestureExecutionStatus.FAILED -> ProfileScrollOutcome.UNKNOWN
+        }
+
+        /** Without a terminal callback, a rejection at the dispatch boundary is ambiguous:
+         * the coordinator can also return REJECTED after a platform exception.
+         */
+        fun classifySubmission(submission: GestureSubmission, dispatchObserved: Boolean): ProfileScrollOutcome? =
+            when (submission) {
+                GestureSubmission.ACCEPTED -> null
+                GestureSubmission.DEFERRED_NOT_READY -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
+                GestureSubmission.REJECTED -> if (dispatchObserved) ProfileScrollOutcome.UNKNOWN
+                    else ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
+            }
     }
 
     /** Call only after a new complete profile snapshot and current-window verification. */
