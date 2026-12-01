@@ -252,6 +252,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
+        GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
@@ -779,6 +780,54 @@ internal object GoldenRuntimeFailureInjections {
             }
         }
 
+        private fun recoveryWriteGate(runtime: AiReplyObservationRuntime, tasks: TaskCoordinator,
+            taskId: String): UiWriteAuthorization {
+            val route = PageRuntimeSessionState(0L, taskId, RunMode.AI_REPLY, PageRuntimeLifecycle.READY)
+            return UiWriteAuthorization(tasks, { 0L }, { RunMode.AI_REPLY }) {
+                route.takeUnless {
+                    if (taskId == PrivateMessagesTaskController.TASK_ID)
+                        runtime.isObservedPrivateRecoveryPending() || runtime.isPrivateFollowUpWriteBlocked()
+                    else runtime.isReceivedGreetingsRecoveryPending()
+                }
+            }
+        }
+
+        private fun assertReplyWritesBlocked(gate: UiWriteAuthorization, tasks: TaskCoordinator,
+            composer: UiWriteScope) {
+            val lease = requireNotNull(tasks.currentLease())
+            var writes = 0
+            for (scope in listOf(composer, UiWriteScope.VERIFIED_AI_BACK,
+                UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE)) {
+                assertFalse(gate.permitsBound(scope, lease))
+                assertNull(gate.withBoundAuthorizedWrite(scope, lease) { writes++ })
+                assertNull(gate.withAuthorizedWrite(scope) { writes++ })
+            }
+            assertEquals(0, writes)
+        }
+
+        fun verifyUnboundPrivateRecoveryVetoesFinalWrites() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val port = FakeChatPort().apply { sessionRunEnabled = true }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = tasks,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = {},
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            runtime.scheduleInitialObservation()
+            val task = PrivateMessagesTaskController.TASK_ID
+            assertEquals(task, tasks.currentLease()?.taskId)
+            val gate = recoveryWriteGate(runtime, tasks, task)
+            assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
+            assertTrue(requestRecovery(runtime, task, "EMPTY_SNAPSHOT"))
+            assertReplyWritesBlocked(gate, tasks, UiWriteScope.AI_COMPOSER)
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.navigateBackCalls)
+        }
+
         fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {
             val scheduler = FakeScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -813,7 +862,10 @@ internal object GoldenRuntimeFailureInjections {
             port.observedDetailReturnPending = true
             observeRecovery(runtime)
             assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+            val gate = recoveryWriteGate(runtime, coordinator, PrivateMessagesTaskController.TASK_ID)
+            assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
             assertTrue(requestRecovery(runtime, PrivateMessagesTaskController.TASK_ID, "OBSERVED_DETAIL_DEPARTED"))
+            assertReplyWritesBlocked(gate, coordinator, UiWriteScope.AI_COMPOSER)
             val pending = requireNotNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
             assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
             port.page = original.copy(chatTitleText = "与Different Contact对话")
@@ -825,6 +877,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(manager.snapshot(PrivateMessagesTaskController.TASK_ID) != null)
             observeRecovery(runtime)
             assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
             assertTrue(logs.any { it.contains("AI 聊天详情恢复[RECOVERY_VERIFIED]") })
             assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
             assertEquals(0, port.navigateBackCalls)
@@ -861,7 +914,10 @@ internal object GoldenRuntimeFailureInjections {
             val originalLease = coordinator.currentLease()
             flow.retainConfirmedGreetingSend(binding, "verified-receipt")
             requireNotNull(flow.confirmedGreetingSend).sendJournalSaved = true
+            val gate = recoveryWriteGate(runtime, coordinator, ReceivedGreetingsTaskController.TASK_ID)
+            assertTrue(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
             assertTrue(requestRecovery(runtime, ReceivedGreetingsTaskController.TASK_ID, "PAGE_ROUTE_CHANGED"))
+            assertReplyWritesBlocked(gate, coordinator, UiWriteScope.VERIFIED_GREETING_COMPOSER)
             val pending = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
             assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
             assertEquals(binding, flow.greetingChatBinding)
@@ -904,6 +960,7 @@ internal object GoldenRuntimeFailureInjections {
             observeRecovery(runtime)
             assertTrue(flow.isActive)
             assertNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            assertTrue(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
             val rebound = requireNotNull(flow.greetingChatBinding)
             assertEquals(binding.contactId, rebound.contactId)
             assertEquals(binding.rowKeyHash, rebound.rowKeyHash)

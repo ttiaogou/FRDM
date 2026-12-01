@@ -70,6 +70,8 @@ data class RecoveryTransactionEventEnvelope(
 class UnifiedRecoveryTransactionStateMachine(
     initialState: RecoveryTransactionState = RecoveryTransactionState.ACTIVE
 ) {
+    // The existing final write gate can read this state from a delayed dispatch.
+    @Volatile
     var state: RecoveryTransactionState = initialState
         private set
     var stableVerificationSamples: Int = 0

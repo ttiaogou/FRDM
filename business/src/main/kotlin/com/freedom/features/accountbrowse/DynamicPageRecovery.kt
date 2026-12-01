@@ -61,7 +61,7 @@ class DynamicPageRecovery(
 
     // The restored-checkpoint branch uses the same dispatcher and read-only scheduler as UNKNOWN.
     // The ordinary dynamic-page recovery branch is unchanged.
-    private var checkpointVerifier: RecoveryCheckpointVerificationCoordinator? = null
+    @Volatile private var checkpointVerifier: RecoveryCheckpointVerificationCoordinator? = null
     private var verifiedCheckpointFingerprint: String? = null
     private var checkpointObservationGeneration: Long = 0L
     private var checkpointRestoreSource: RecoveryCheckpointRestoreSource =

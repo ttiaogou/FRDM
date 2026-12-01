@@ -4641,10 +4641,12 @@ class AiReplyObservationRuntime(
     fun isReceivedGreetingsRecoveryPending(): Boolean =
         recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID
 
-    /** Read-only veto for an admitted detail-origin private visit during recovery/user touch. */
+    /** Existing final-write veto: every private recovery, not only detail-origin
+     * visits. Retain the original observed-detail touch/overlap protection. */
     fun isObservedPrivateRecoveryPending(): Boolean =
-        privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true &&
-            (recoveryContext.pending || userInteractionActive)
+        recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID ||
+            (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true &&
+                (recoveryContext.pending || userInteractionActive))
 
     /** The lease is a reserved task slot; the recovery context gates actual UI actions. */
     private fun canPerformPrivateMessagesUiAction(): Boolean =

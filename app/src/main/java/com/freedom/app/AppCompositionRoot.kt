@@ -493,9 +493,11 @@ internal class AccessibilityServiceDependencies internal constructor(
             activeRunMode = { runSessionCoordinator.currentWriteRoute()?.mode },
             currentPageRuntime = {
                 runSessionCoordinator.currentWriteRoute()?.takeUnless { route ->
-                    // A reserved greeting lease and READY page route do not authorize
-                    // platform mutations while that business is recovering.
-                    (route.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
+                    // READY plus a reserved lease is not authority while the
+                    // owning business is recovering. Observation remains independent.
+                    (route.taskId == "ACCOUNT_BROWSE" &&
+                        accountBrowseWorkflow.isRecoveryWriteBlocked()) ||
+                        (route.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
                         aiReplyObservationRuntime.isReceivedGreetingsRecoveryPending()) ||
                         (route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
                             (aiReplyObservationRuntime.isObservedPrivateRecoveryPending() ||

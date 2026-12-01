@@ -237,6 +237,11 @@ class AccountBrowseRuntime(
 
     fun recoveryState(): RecoveryTransactionState = dynamicPageRecovery.state()
 
+    /** Read-only veto at the final platform authority, including queued actions.
+     * Do not query the synchronized mode coordinator from inside the lease barrier. */
+    fun isRecoveryWriteBlocked(): Boolean =
+        dynamicPageRecovery.state() != RecoveryTransactionState.ACTIVE || isTouchActive()
+
     /**
      * A reserved task slot is not authorization to dispatch a delayed UI action.
      * Recheck the existing interaction policy at the actual dispatch boundary.
@@ -360,8 +365,11 @@ class AccountBrowseRuntime(
      */
     fun observeDetailFingerprintReadOnly(
         page: BrowsePageEvidence,
-        identityConfirmed: Boolean
+        identityConfirmed: Boolean,
+        navigationActionVerifyTimeoutMs: Long,
+        nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
+        require(navigationActionVerifyTimeoutMs > 0L)
         if (!isSessionEnabled() || restoredBusinessCheckpoint != null ||
             dynamicPageRecovery.state() == RecoveryTransactionState.ACTIVE ||
             phase !in setOf(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD,
@@ -375,7 +383,23 @@ class AccountBrowseRuntime(
         // Detail and feed observations must never count as two samples of one page.
         val fingerprint = if (confirmed) "detail:${page.fingerprint}" else ""
         return dynamicPageRecovery.observeFingerprint(fingerprint).also { recovered ->
-            if (recovered) preparedRecoveryGeneration = null
+            if (recovered) {
+                preparedRecoveryGeneration = null
+                // A temporary obstruction is not an image verification opportunity.
+                // Once the original window earns both fresh samples, reacquire the
+                // index within the existing timeout. Do not count or replay a swipe.
+                if (page.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+                    val progress = session.imagePagingProgress
+                    val renewed = progress?.resumeVerificationAfterRecovery(
+                        page.fingerprint, nowMillis + navigationActionVerifyTimeoutMs
+                    )
+                    if (renewed != null && renewed != progress) {
+                        session.imagePagingProgress = renewed
+                        onLog("BROWSE_IMAGE_RECOVERY_VERIFICATION_REARMED awaitingResult=${renewed.awaitingVerification};" +
+                            "confirmedSwipes=${renewed.confirmedSwipes};replay=false")
+                    }
+                }
+            }
         }
     }
 

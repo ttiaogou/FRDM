@@ -31,6 +31,15 @@ data class ImagePagingProgress(
         return if (position.current == current && now < deadlineAt) Decision.READY else Decision.FINISH
     }
 
+    /** Recovery may renew only the original image visit's evidence deadline. It
+     * cannot verify a swipe, restart an unknown command or bind a different window. */
+    fun resumeVerificationAfterRecovery(
+        verifiedFingerprint: String,
+        nextDeadlineAt: Long
+    ): ImagePagingProgress =
+        if (finished || fingerprint != verifiedFingerprint) this
+        else copy(deadlineAt = maxOf(deadlineAt, nextDeadlineAt))
+
     fun markVerified(nextDeadlineAt: Long): ImagePagingProgress {
         val selected = requireNotNull(plan)
         check(awaitingVerification && confirmedSwipes < selected.swipeCount)

@@ -159,6 +159,9 @@ internal class AndroidAccountBrowseWorkflow(
     internal fun isGestureBusyForCalibration(): Boolean =
         accountBrowseSession.gestureInFlight || accountBrowseSession.overlayPassthroughActive
 
+    /** Final dispatch veto is derived from the existing business recovery state. */
+    internal fun isRecoveryWriteBlocked(): Boolean = accountBrowseRuntime.isRecoveryWriteBlocked()
+
     internal fun currentActivityForInteractionLog(): String =
         accountBrowseSession.currentActivityClass.ifBlank { "未知" }
 
@@ -435,7 +438,9 @@ internal class AndroidAccountBrowseWorkflow(
             ) socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint) else null
             val confirmed = identity != null && identity.identityConfirmed &&
                 !identity.isFeedPage && identity.fingerprint == page.fingerprint
-            accountBrowseRuntime.observeDetailFingerprintReadOnly(page, confirmed).also { completed ->
+            accountBrowseRuntime.observeDetailFingerprintReadOnly(
+                page, confirmed, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
+            ).also { completed ->
                 val samples = if (completed) REQUIRED_STABLE_PAGE_SAMPLES else accountBrowseRuntime.recoveryStableSamples()
                 addLog("动态详情只读复核：稳定计数=$samples/$REQUIRED_STABLE_PAGE_SAMPLES；事务状态=${accountBrowseRuntime.recoveryState().name}；不执行 BACK")
                 if (completed && accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) {
