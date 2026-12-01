@@ -245,6 +245,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
@@ -618,6 +619,153 @@ internal object GoldenRuntimeFailureInjections {
             // Admission establishes only the observed target, not permission to reply or count.
             assertEquals(0, port.messageReads)
             assertEquals(0, port.navigateBackCalls)
+        }
+
+        private fun requestRecovery(runtime: AiReplyObservationRuntime, taskId: String, reason: String) =
+            AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "requestUnifiedPauseAndCheckpoint", String::class.java, String::class.java
+            ).apply { isAccessible = true }.invoke(runtime, taskId, reason) as Boolean
+
+        private fun observeRecovery(runtime: AiReplyObservationRuntime) {
+            AiReplyObservationRuntime::class.java.getDeclaredMethod("runFullInspection")
+                .apply { isAccessible = true }.invoke(runtime)
+        }
+
+        fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {
+            val scheduler = FakeScheduler()
+            val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                verifiedMessageWorkAreaNavigationSupported = true
+                observedDetailIdentityEnabled = true
+                page = chatDetailSnapshot(windowGeneration = 6L).copy(windowGeneration = 6L)
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
+                recoveryTransactionManager = manager, targetPackage = { "com.immomo.momo" },
+                isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            val original = port.page
+            observeRecovery(runtime)
+            observeRecovery(runtime)
+            assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
+            observeRecovery(runtime)
+            assertTrue(port.observedDetailTarget != null)
+            port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
+                snapshotId = "verified-profile", temporaryUserId = "row",
+                contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+            ))
+            port.observedDetailReturnPending = true
+            observeRecovery(runtime)
+            assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+            assertTrue(requestRecovery(runtime, PrivateMessagesTaskController.TASK_ID, "OBSERVED_DETAIL_DEPARTED"))
+            val pending = requireNotNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+            assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
+            port.page = original.copy(chatTitleText = "与Different Contact对话")
+            observeRecovery(runtime)
+            assertEquals(pending.checkpointId, manager.snapshot(PrivateMessagesTaskController.TASK_ID)?.checkpointId)
+            assertEquals(0, port.navigateBackCalls)
+            port.page = original
+            observeRecovery(runtime)
+            assertTrue(manager.snapshot(PrivateMessagesTaskController.TASK_ID) != null)
+            observeRecovery(runtime)
+            assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(logs.any { it.contains("AI 聊天详情恢复[RECOVERY_VERIFIED]") })
+            assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
+            assertEquals(0, port.navigateBackCalls)
+        }
+
+        fun verifyGreetingDetailRecoveryRetainsVisit() {
+            val scheduler = FakeScheduler()
+            val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort().apply {
+                page = chatDetailSnapshot(windowGeneration = 6L).copy(windowGeneration = 6L)
+                deferNextStructureRead = true
+            }
+            val checkpoint = MomoSayHiTraversalCheckpointRecord(emptySet(), emptySet(), emptyMap(), false, false)
+            val repository = object : MomoSayHiTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long) = checkpoint
+                override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) = Unit
+                override fun clear() = Unit
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
+                receivedGreetingsCheckpointRepository = repository, recoveryTransactionManager = manager,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            val flow = activateGreetingTestFlow(runtime)
+            val original = port.page
+            readGreetingTestMessages(runtime, original)
+            val binding = requireNotNull(flow.greetingChatBinding)
+            val originalLease = coordinator.currentLease()
+            flow.retainConfirmedGreetingSend(binding, "verified-receipt")
+            requireNotNull(flow.confirmedGreetingSend).sendJournalSaved = true
+            assertTrue(requestRecovery(runtime, ReceivedGreetingsTaskController.TASK_ID, "PAGE_ROUTE_CHANGED"))
+            val pending = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, pending.routeId)
+            assertEquals(binding, flow.greetingChatBinding)
+            assertFalse(flow.isActive)
+            assertEquals("verified-receipt", flow.confirmedGreetingSend?.confirmationId)
+            // Delivery of the retired read cannot finish a receipt or navigate.
+            assertTrue(port.hasDeferredStructureRead())
+            port.completeDeferredStructureRead()
+            assertEquals(0, port.greetingDetailCompletionCalls)
+            // A positively recognized list may change the destination, but a
+            // later return to the exact original detail must rebind again.
+            port.page = original.copy(
+                pageKind = ChatPageKind.NON_CHAT, activityClass = "GreetingListActivity",
+                chatTitleText = null, inputFieldTarget = null, messageListTarget = null,
+                windowGeneration = 7L
+            )
+            port.receivedGreetingsCheckpointFingerprint = "verified-greeting-list"
+            observeRecovery(runtime)
+            val listRoute = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            assertEquals(ReceivedGreetingsRecoveryRouteAdapter {}.routeId, listRoute.routeId)
+            assertEquals(pending.checkpointId, listRoute.checkpointId)
+            port.receivedGreetingsCheckpointFingerprint = null
+            port.page = original
+            observeRecovery(runtime)
+            val reboundRoute = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            assertEquals(ChatDetailRecoveryRouteAdapter {}.routeId, reboundRoute.routeId)
+            assertEquals(pending.checkpointId, reboundRoute.checkpointId)
+            assertFalse(flow.isActive)
+            port.page = original.copy(chatTitleText = "与Different Contact对话")
+            observeRecovery(runtime)
+            assertFalse(flow.isActive)
+            assertEquals(pending.checkpointId, manager.snapshot(ReceivedGreetingsTaskController.TASK_ID)?.checkpointId)
+            assertEquals(0, port.greetingDetailCompletionCalls)
+            port.page = original
+            observeRecovery(runtime)
+            assertFalse(flow.isActive)
+            assertTrue(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID) != null)
+            // Keep delivery deferred so the assertions observe rebind, not a later send-return callback.
+            port.deferNextStructureRead = true
+            observeRecovery(runtime)
+            assertTrue(flow.isActive)
+            assertNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            val rebound = requireNotNull(flow.greetingChatBinding)
+            assertEquals(binding.contactId, rebound.contactId)
+            assertEquals(binding.rowKeyHash, rebound.rowKeyHash)
+            assertEquals(binding.windowSessionKey, rebound.windowSessionKey)
+            assertTrue(binding.visitToken != rebound.visitToken)
+            assertEquals(originalLease, coordinator.currentLease())
+            assertEquals("verified-receipt", flow.confirmedGreetingSend?.confirmationId)
+            assertTrue(flow.confirmedGreetingSend?.sendJournalSaved == true)
+            assertTrue(logs.any { it.contains("GREETING_DETAIL_RECOVERY_VERIFIED") })
+            assertEquals(0, port.greetingDetailCompletionCalls)
         }
 
         fun verifyPrivateOcrFailureDoesNotReturnOrCount() {

@@ -142,3 +142,11 @@
 - 本阶段仅修正共享 AI 观察语义：已确认详情后同窗口 NON_CHAT 且新鲜标题节点与聊天区域仍在、没有明确标题冲突时，输出 TEMPORARILY_UNAVAILABLE，不改变原 pageKind、页面指纹、租约及操作门禁。沿用原暂态只读恢复入口，日志明确记录观察原因。真实列表及没有连续性证据的 NON_CHAT 保留原路由语义。
 - 回归映射：`PrivateMessagesGoldenClosureTest.readsConfirmsCountsReturnsAndContinuesToNextPrivateUser` 内 `verifySameWindowPartialDetailIsNotConfirmed` 直接验证生产观察语义及其他窗口、其他标题、无锚点和列表反例；组件级证据，不冒充完整运行时恢复。
 - 后续第二阶段修复路由选择、招呼详情绑定和跨路由重新仲裁；消息列表/其他子页面遮挡需各自独立证据，不在本阶段凭同 Activity 推断。自动化 PENDING；设备 NOT_RUN。
+
+## 11. 全局恢复专项第二阶段：原业务详情恢复路由
+
+- 基线 `3399dc42cb0255ecbd74368215026c6200005d45`，Freedom CI 46691486775 success。
+- G-PRIVATE：已绑定且正在读取的详情以原业务阶段选择恢复目标，不依赖故障原因字符串；原会话独立恢复时允许既有检查点重新绑定到详情路由，真实列表返回继续走原列表/发送延期验证。
+- G-GREETINGS：已绑定详情中断时保存本任务检查点及原行/联系人/窗口绑定、已确认发送收据，失效旧读代次。仅当原任务、原窗口、原身份和原租约重新确认，连续两次独立新鲜采样及 Android READY 完成后，恢复原招呼详情并更新读代次，不将共享详情指纹误归私人消息。真实招呼列表仍走原检查点；未持久化的已确认收据或待发送控制不得盲目退休。
+- 回归映射：现有私聊和招呼黄金入口分别调用 `verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling`、`verifyGreetingDetailRecoveryRetainsVisit`；覆盖不同联系人拒绝、首次样本不完成、原路由及租约恢复、招呼详情/列表双向重新仲裁、旧结构回调失效、发送收据保留。自动化 PENDING，设备 NOT_RUN。
+- 范围：原精确窗口/租约仍可证明的详情恢复；窗口或租约重新创建且缺少独立原目标证据、已提交 BACK 的特殊返回阶段及分段草稿局部续接仍需后续验证/专项处理。页面指纹、动作参数和持久化契约不变。

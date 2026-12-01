@@ -87,6 +87,18 @@ internal class ReceivedGreetingsTaskFlowController(
         confirmedGreetingSend = ConfirmedGreetingSend(binding, confirmationId)
     }
 
+    /** Called only after the Runtime independently verifies the original visit and lease. */
+    fun rebindRecoveredGreetingVisit(visitToken: String): Boolean {
+        val original = greetingChatBinding ?: return false
+        if (visitToken.isBlank()) return false
+        val receipt = confirmedGreetingSend
+        if (receipt != null && receipt.binding !== original) return false
+        val rebound = original.copy(visitToken = visitToken)
+        greetingChatBinding = rebound
+        confirmedGreetingSend = receipt?.copy(binding = rebound)
+        return true
+    }
+
     fun clearGreetingVisit() {
         greetingChatBinding = null
         confirmedGreetingSend = null
