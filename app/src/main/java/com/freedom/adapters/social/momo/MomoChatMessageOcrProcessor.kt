@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.freedom.adapters.accessibility.android.AndroidScreenshotCapture
 import com.freedom.adapters.accessibility.android.AndroidScreenshotScope
 import com.freedom.core.accessibility.api.ScreenRect
@@ -157,6 +158,7 @@ internal class MomoChatMessageOcrProcessor(
         fun evidence(kind: String, status: String, sampleName: String? = null) {
             runCatching { onEvidence(evidenceId, kind, status, sampleName, System.currentTimeMillis()) }
         }
+        val batchStartedAt = SystemClock.elapsedRealtime()
         val isCurrent = retainOcrReadValidity { !closed && isRequestCurrent() }
         fun invalidatedResult(stage: String): MomoChatOcrResult {
             onLog("OCR_BATCH_INVALIDATED stage=$stage;nextRequest=false")
@@ -256,7 +258,11 @@ internal class MomoChatMessageOcrProcessor(
                         onWinner()
                         // Only the winning, complete recognition callback can publish reuse
                         // evidence. A timed-out worker must never seed a later batch.
-                        val validResult = if (isCurrent()) result else invalidatedResult("BEFORE_DELIVERY")
+                        val currentAtDelivery = isCurrent()
+                        val validResult = if (currentAtDelivery) result else invalidatedResult("BEFORE_DELIVERY")
+                        onLog("OCR_BATCH_RESULT_READY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
+                            "current=$currentAtDelivery;invalidated=${validResult.invalidated};" +
+                            "failedTargets=${validResult.failedTargetCount};reason=${validResult.failureReason ?: "NONE"}")
                         val session = batch.windowSessionKey
                         if (!validResult.invalidated && validResult.failureReason == null &&
                             validResult.failedTargetCount == 0 &&
@@ -276,6 +282,8 @@ internal class MomoChatMessageOcrProcessor(
                             else -> "SUCCEEDED"
                         })
                         try {
+                            onLog("OCR_BATCH_CALLBACK_DELIVERY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
+                                "current=${!validResult.invalidated};acceptedByFreshnessGate=${!validResult.invalidated}")
                             // Keep the monitor hidden while the consumer synchronously merges and
                             // persists any capture-derived sample data.
                             onComplete(validResult.copy(

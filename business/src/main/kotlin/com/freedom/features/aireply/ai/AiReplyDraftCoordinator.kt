@@ -197,7 +197,10 @@ class AiReplyDraftCoordinator(
         val existingOutgoingKeys: Set<String>,
         /** Hashed identities of outgoing bubbles visible before the original send. */
         val previousOutgoingKeyHashes: Set<String> = emptySet(),
-        val recoveredFromLedger: Boolean = false
+        val recoveredFromLedger: Boolean = false,
+        /** Retained after OCR identifies a bubble so persistence retries never resend. */
+        val confirmedMessageKey: String? = null,
+        val confirmationId: String? = null
     )
 
     /**
@@ -762,7 +765,8 @@ class AiReplyDraftCoordinator(
         requestId: String,
         policy: TaskPolicy,
         contextScope: ModelContextScope,
-        emptyRetryAttempt: Int = 0
+        emptyRetryAttempt: Int = 0,
+        validNoSendRetryAttempt: Boolean = false
     ) {
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
             finish("AI_REPLY_STATE_CHANGED_BEFORE_REQUEST", requestGeneration)
@@ -771,9 +775,9 @@ class AiReplyDraftCoordinator(
         val callStartedAt = nowMillis()
         // Each empty-output retry changes the protocol before the final plain-text fallback.
         val modelResponseMode = when {
+            emptyRetryAttempt == 1 -> ModelResponseMode.SIMPLE_JSON
             configuration.provider == AiModelServiceProvider.DEEPSEEK &&
                 emptyRetryAttempt >= MAX_EMPTY_MODEL_RETRIES -> ModelResponseMode.PLAIN_TEXT
-            emptyRetryAttempt == 1 -> ModelResponseMode.SIMPLE_JSON
             else -> ModelResponseMode.STRICT_JSON
         }
         val responseMode = modelResponseMode.name
@@ -861,9 +865,18 @@ class AiReplyDraftCoordinator(
                     "provider=${safeLog(configuration.provider.name)}；modelHash=${diagnosticHash(configuration.modelName)}；" +
                     "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}")
             }
-            if (evaluation.status == AiReplyExecutionStatus.MODEL_CALL_FAILED) {
+            if (evaluation.status in setOf(
+                    AiReplyExecutionStatus.MODEL_CALL_FAILED,
+                    AiReplyExecutionStatus.MODEL_EMPTY_OUTPUT,
+                    AiReplyExecutionStatus.MODEL_OUTPUT_INVALID
+                )) {
                 val diagnostics = evaluation.callDiagnostics
-                if (diagnostics?.safeCode == "EMPTY_MODEL_OUTPUT" && diagnostics.retryable == true &&
+                val retryableNoContent = evaluation.status in setOf(
+                    AiReplyExecutionStatus.MODEL_EMPTY_OUTPUT,
+                    AiReplyExecutionStatus.MODEL_OUTPUT_INVALID
+                ) || (evaluation.status == AiReplyExecutionStatus.MODEL_CALL_FAILED &&
+                    diagnostics?.safeCode == "EMPTY_MODEL_OUTPUT" && diagnostics.retryable == true)
+                if (retryableNoContent && !validNoSendRetryAttempt &&
                     emptyRetryAttempt < MAX_EMPTY_MODEL_RETRIES &&
                     isCurrentGeneration(requestGeneration) && isAiReplyActive()
                 ) {
@@ -879,7 +892,7 @@ class AiReplyDraftCoordinator(
                     }
                     onLog("AI 模型空输出有限恢复：requestId=$requestId；" +
                         "attempt=${emptyRetryAttempt + 1}/$MAX_EMPTY_MODEL_RETRIES；" +
-                        "delayMs=$retryDelayMs；responseMode=$nextMode；不写草稿、不执行发送")
+                        "reason=${diagnostics?.safeCode ?: evaluation.status.reasonCode}；delayMs=$retryDelayMs；responseMode=$nextMode；不写草稿、不执行发送")
                     val scheduled = runCatching {
                         scheduler.schedule(retryDelayMs) {
                             if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
@@ -933,7 +946,7 @@ class AiReplyDraftCoordinator(
                     if (scheduled) {
                         requestTrace.recordModelLifecycle(
                             requestId, requestGeneration, "MODEL_RETRY_SCHEDULED",
-                            emptyRetryAttempt + 1, "SCHEDULED", "EMPTY_MODEL_OUTPUT",
+                            emptyRetryAttempt + 1, "SCHEDULED", diagnostics?.safeCode ?: evaluation.status.reasonCode,
                             retryDelayMs, nextMode
                         )
                         return
@@ -953,19 +966,24 @@ class AiReplyDraftCoordinator(
                 return
             }
             val finishCode = when (evaluation.status) {
+                AiReplyExecutionStatus.MODEL_CALL_FAILED,
                 AiReplyExecutionStatus.MODEL_EMPTY_OUTPUT,
                 AiReplyExecutionStatus.MODEL_OUTPUT_INVALID ->
                     "MODEL_DECISION_${evaluation.status.reasonCode}"
                 else -> "EXECUTION_${evaluation.status.reasonCode}"
             }
-            // No valid decision or draft exists: do not persist MODEL_COMPLETED.
-            // A remote protocol/transport failure may still use the existing local
-            // conservative strategy. It remains a normal draft/send transaction.
+            // The conservative fallback is strictly the second-submission outcome.
+            // A first-attempt local gate or a retry scheduling failure must not send it.
+            if (!validNoSendRetryAttempt && emptyRetryAttempt < MAX_EMPTY_MODEL_RETRIES) {
+                onLog("AI 模型本次未获得可用决策：尚未完成第二次提交；不使用三问号兜底")
+                finish(finishCode, requestGeneration)
+                return
+            }
             startLocalConservativeReply(
                 target = target,
                 requestGeneration = requestGeneration,
                 requestId = requestId,
-                trigger = finishCode
+                trigger = "SECOND_MODEL_SUBMISSION_NO_USABLE_CONTENT"
             )
             return
         }
@@ -1005,31 +1023,50 @@ class AiReplyDraftCoordinator(
             "reasonHash=${diagnosticHash(decision.reason)}；" +
             "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
             "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
+            "rawReason=${decision.reason}；rawReasonDetail=${decision.reasonDetail.orEmpty()}；" +
             "provider=${safeLog(decision.provider)}；modelHash=${diagnosticHash(decision.model)}；" +
             "finishReason=${AiModelCallDiagnostics.safeFinishReason(decision.finishReason)}；" +
             "contextMessages=${context.messages.size}；" +
             "inputTokens=${decision.usage?.inputTokens ?: "UNKNOWN"}；" +
             "outputTokens=${decision.usage?.outputTokens ?: "UNKNOWN"}；" +
             "draftPresent=$draftPresent；draftLength=$draftLength；messageCount=$messageCount")
+        if (decision.action != AiReplyAction.REPLY || decision.draft.isNullOrBlank()) {
+            val noUsableDraft = decision.draft.isNullOrBlank()
+            val noSendReason = "MODEL_BUSINESS_${decision.action.name}"
+            onLog(
+                "AI 模型有效无发送决策：requestId=$requestId；action=${decision.action.name}；" +
+                    "reason=${decision.reason}；reasonDetail=${decision.reasonDetail.orEmpty()}；" +
+                    "draftPresent=${!decision.draft.isNullOrBlank()}；attempt=$emptyRetryAttempt"
+            )
+            if (!validNoSendRetryAttempt && emptyRetryAttempt == 0 &&
+                (decision.action in setOf(AiReplyAction.WAIT, AiReplyAction.DO_NOT_REPLY) || noUsableDraft)
+            ) {
+                if (scheduleValidNoSendRetry(
+                    configuration, context, target, requestGeneration, requestId, policy,
+                    contextScope, emptyRetryAttempt, decision.action
+                )) return
+                onLog("AI 有效决策二次提交未排定：requestId=$requestId；action=${decision.action.name}；不使用三问号兜底")
+            }
+            requestTrace.completeModelLifecycle(
+                requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
+            )
+            if (validNoSendRetryAttempt && noUsableDraft) {
+                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reason=${decision.reason}；触发既有三问号兜底")
+                startLocalConservativeReply(
+                    target = target,
+                    requestGeneration = requestGeneration,
+                    requestId = requestId,
+                    trigger = "SECOND_MODEL_SUBMISSION_NO_USABLE_CONTENT"
+                )
+                return
+            }
+            // A valid WAIT/DO_NOT_REPLY remains a no-send outcome after the one required retry.
+            finish(noSendReason, requestGeneration)
+            return
+        }
         requestTrace.completeModelLifecycle(
             requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
         )
-        if (decision.action != AiReplyAction.REPLY || decision.draft.isNullOrBlank()) {
-            onLog(
-                "AI 草稿状态：MODEL_DID_NOT_RETURN_DRAFT；模型未返回可用草稿；" +
-                    "reasonHash=${diagnosticHash(decision.reason)}；reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
-                    "action=${decision.action.name}；draftPresent=${!decision.draft.isNullOrBlank()}"
-            )
-            // A valid remote no-send decision is still eligible for the shared
-            // conservative reply strategy; it is not a completed no-send terminal.
-            startLocalConservativeReply(
-                target = target,
-                requestGeneration = requestGeneration,
-                requestId = requestId,
-                trigger = "MODEL_BUSINESS_${decision.action.name}"
-            )
-            return
-        }
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
             finish("AI_REPLY_STATE_CHANGED_AFTER_REQUEST", requestGeneration)
             return
@@ -1059,6 +1096,69 @@ class AiReplyDraftCoordinator(
             activeMessageSegments = parsedMessages.messages.map(String::trim).filter(String::isNotEmpty)
             writeMessageSegment(target, 0, requestGeneration)
         }
+    }
+
+    private fun scheduleValidNoSendRetry(
+        configuration: AiModelConfiguration,
+        context: ConversationContext,
+        target: ChatDraftInputTarget,
+        requestGeneration: Long,
+        requestId: String,
+        policy: TaskPolicy,
+        contextScope: ModelContextScope,
+        currentAttempt: Int,
+        action: AiReplyAction
+    ): Boolean {
+        val retryAttempt = currentAttempt + 1
+        val responseMode = if (retryAttempt == 1) ModelResponseMode.SIMPLE_JSON.name
+            else ModelResponseMode.STRICT_JSON.name
+        val delayMs = FIRST_EMPTY_MODEL_RETRY_DELAY_MS
+        val scheduled = runCatching {
+            scheduler.schedule(delayMs) {
+                if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) return@schedule
+                val composerReady = runCatching { inputPort.verifyDraft(target, "") }
+                    .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
+                if (!composerReady) {
+                    onLog("AI 有效无发送决策二次提交取消：原会话或空输入框未通过复核；不发送、不兜底")
+                    finish("MODEL_BUSINESS_${action.name}", requestGeneration)
+                    return@schedule
+                }
+                requestTrace.recordModelLifecycle(
+                    requestId, requestGeneration, "MODEL_RETRY_EXECUTING", retryAttempt,
+                    "EXECUTING", "VALID_NO_SEND_DECISION", responseMode = responseMode
+                )
+                val accepted = runCatching {
+                    backgroundExecutor.execute {
+                        try {
+                            generateOnBackground(
+                                configuration, context, target, requestGeneration, requestId,
+                                policy, contextScope, retryAttempt, validNoSendRetryAttempt = true
+                            )
+                        } catch (_: Throwable) {
+                            finish("DRAFT_GENERATION_FAILED", requestGeneration)
+                        }
+                    }
+                }.isSuccess
+                if (!accepted) {
+                    onLog("AI 有效无发送决策二次提交失败：后台执行器拒绝；不使用三问号兜底")
+                    finish("MODEL_BUSINESS_${action.name}", requestGeneration)
+                }
+            }
+        }.isSuccess
+        if (scheduled) {
+            requestTrace.recordModelLifecycle(
+                requestId, requestGeneration, "MODEL_RETRY_SCHEDULED", retryAttempt,
+                "SCHEDULED", "VALID_NO_SEND_DECISION", delayMs, responseMode
+            )
+            onLog("AI 有效无发送决策二次提交已排定：requestId=$requestId；action=${action.name}；" +
+                "attempt=$retryAttempt；delayMs=$delayMs；responseMode=$responseMode")
+        } else {
+            requestTrace.recordModelLifecycle(
+                requestId, requestGeneration, "MODEL_RETRY_SCHEDULE_FAILED", retryAttempt,
+                reasonCode = "SCHEDULER_UNAVAILABLE", responseMode = responseMode
+            )
+        }
+        return scheduled
     }
 
     /**
@@ -1898,7 +1998,11 @@ class AiReplyDraftCoordinator(
         }
         // A reconstructed transaction needs a single, stable bubble on two fresh reads;
         // a matching string on one OCR pass is never sufficient proof.
-        val matched = if (pending.recoveredFromLedger) eligibleMatches.singleOrNull() else eligibleMatches.firstOrNull()
+        val matched = pending.confirmedMessageKey?.let { confirmedKey ->
+            eligibleMatches.firstOrNull {
+                messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) == confirmedKey
+            }
+        } ?: if (pending.recoveredFromLedger) eligibleMatches.singleOrNull() else eligibleMatches.firstOrNull()
         if (matched != null) {
             if (!liveDiffTransaction && fingerprint(matched.content.orEmpty()) != pending.segmentContentHash) {
                 onLog("AI 发送结果核验[OCR_LINE_WRAP_MATCHED]：同一完整己方消息行；原正文Hash一致；继续原发送核验门禁")
@@ -1919,20 +2023,28 @@ class AiReplyDraftCoordinator(
                     return SendConfirmationResult.WAITING
                 }
             }
-            val confirmationId = fingerprint("${pending.requestId}|${pending.segmentIndex}|${pending.segmentContentHash}|${matched.stableLogicalMessageId}|${matched.effectiveContentRevision}")
-            if (updateSegmentStatusAndContinue(pending, confirmationId)) {
+            val confirmationId = pending.confirmationId ?: fingerprint(
+                "${pending.requestId}|${pending.segmentIndex}|${pending.segmentContentHash}|${matched.stableLogicalMessageId}|${matched.effectiveContentRevision}"
+            )
+            val matchedKey = messageKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
+            val receiptPending = pending.copy(confirmedMessageKey = matchedKey, confirmationId = confirmationId)
+            synchronized(lock) {
+                if (pendingSendConfirmation?.sendAttemptId == pending.sendAttemptId) {
+                    pendingSendConfirmation = receiptPending
+                }
+            }
+            if (updateSegmentStatusAndContinue(receiptPending, confirmationId)) {
                 val nextIndex = pending.segmentIndex + 1
                 if (nextIndex == pending.segmentCount) {
-                    val allSegmentsSent = runCatching {
-                        replySegmentTaskRepository?.findByRequest(pending.requestId)
-                            ?.let { records ->
-                                records.size == pending.segmentCount && records.all(::hasConfirmedSendReceipt)
-                            } ?: true
-                    }.getOrDefault(false)
-                    if (!allSegmentsSent ||
-                        !runCatching { updateTaskStatus(ReplyTaskStatus.SENT, pending.requestGeneration) }.getOrDefault(false)
-                    ) {
-                        onLog("AI 发送结果核验：整体任务完成门禁未通过；原收据尚未完整落盘；禁止返回列表")
+                    val allSegmentsSent = verifyAllSegmentReceipts(receiptPending)
+                    if (!allSegmentsSent) {
+                        onLog("AI 发送持久化重试[ALL_RECEIPTS_NOT_CONFIRMED]：保留confirmationId=${confirmationId.take(12)}；" +
+                            "等待下一次新鲜消息观察重试；禁止输入、发送或返回")
+                        return SendConfirmationResult.WAITING
+                    }
+                    if (!persistConfirmedTaskSent(receiptPending)) {
+                        onLog("AI 发送持久化重试[TASK_SENT_NOT_CONFIRMED]：保留confirmationId=${confirmationId.take(12)}；" +
+                            "等待下一次新鲜消息观察重试；禁止输入、发送或返回")
                         return SendConfirmationResult.WAITING
                     }
                 }
@@ -1977,11 +2089,9 @@ class AiReplyDraftCoordinator(
                 }
                 return SendConfirmationResult.CONFIRMED
             }
-            recordSendTrace(
-                "MESSAGE_SEND_UNCERTAIN", pending, "UNKNOWN", "SEGMENT_PERSIST_REJECTED"
-            )
-            onLog("AI 发送结果核验[SEGMENT_PERSIST_REJECTED]：消息段状态持久化未确认；禁止推进下一条")
-            return SendConfirmationResult.UNKNOWN
+            onLog("AI 发送持久化重试[SEGMENT_RECEIPT_NOT_CONFIRMED]：保留消息锚点与confirmationId=${pending.confirmationId?.take(12) ?: "UNKNOWN"}；" +
+                "等待下一次新鲜消息观察重试；禁止输入、发送或返回")
+            return SendConfirmationResult.WAITING
         }
         // An OCR miss, ambiguous match or changed bubble breaks the consecutive-read
         // chain. It is not a failed send and must never reopen the send port.
@@ -2087,23 +2197,117 @@ class AiReplyDraftCoordinator(
         return SendConfirmationResult.WAITING
     }
 
-    /** A repository rejection is not a confirmed send and must never advance the queue. */
+    /** Segment receipt write and readback are separately observable and idempotently retryable. */
     private fun updateSegmentStatusAndContinue(pending: PendingSendConfirmation, confirmationId: String): Boolean {
-        if (!isCurrentGeneration(pending.requestGeneration)) return false
-        val repo = replySegmentTaskRepository ?: return true
-        val record = repo.find("${pending.requestId}:segment:${pending.segmentIndex}") ?: return false
-        if (record.requestId != pending.requestId || record.segmentIndex != pending.segmentIndex ||
+        if (!isCurrentGeneration(pending.requestGeneration)) {
+            onLog("SEND_RECEIPT_SEGMENT_WRITE result=REJECTED;reason=GENERATION_CHANGED")
+            onLog("SEND_RECEIPT_SEGMENT_READBACK result=NOT_RUN;reason=GENERATION_CHANGED")
+            return false
+        }
+        val repo = replySegmentTaskRepository
+        if (repo == null) {
+            onLog("SEND_RECEIPT_SEGMENT_WRITE result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
+            onLog("SEND_RECEIPT_SEGMENT_READBACK result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
+            return true
+        }
+        val taskId = "${pending.requestId}:segment:${pending.segmentIndex}"
+        val record = runCatching { repo.find(taskId) }.getOrNull()
+        if (record == null || record.requestId != pending.requestId ||
+            record.segmentIndex != pending.segmentIndex ||
             record.segmentContentHash != pending.segmentContentHash
-        ) return false
-        if (record.status == ReplySegmentTaskStatus.SENT) return record.confirmationId == confirmationId
-        if (record.status !in setOf(
-                ReplySegmentTaskStatus.SENT_UNCONFIRMED, ReplySegmentTaskStatus.UNKNOWN,
-                ReplySegmentTaskStatus.SENDING
-            )) return false
-        if (!repo.update(record.copy(status = ReplySegmentTaskStatus.SENT,
-                sentAt = nowMillis(), confirmationId = confirmationId))) return false
-        val saved = repo.find(record.taskId)
-        return saved?.status == ReplySegmentTaskStatus.SENT && saved.confirmationId == confirmationId
+        ) {
+            onLog("SEND_RECEIPT_SEGMENT_WRITE result=NOT_RUN;reason=RECORD_MISSING_OR_IDENTITY_MISMATCH")
+            onLog("SEND_RECEIPT_SEGMENT_READBACK result=FAILED;reason=RECORD_MISSING_OR_IDENTITY_MISMATCH")
+            return false
+        }
+        if (record.status == ReplySegmentTaskStatus.SENT &&
+            record.confirmationId == confirmationId
+        ) {
+            onLog("SEND_RECEIPT_SEGMENT_WRITE result=ALREADY_APPLIED;reason=IDEMPOTENT_RETRY")
+        } else {
+            if (record.status !in setOf(
+                    ReplySegmentTaskStatus.SENT_UNCONFIRMED, ReplySegmentTaskStatus.UNKNOWN,
+                    ReplySegmentTaskStatus.SENDING
+                )) {
+                onLog("SEND_RECEIPT_SEGMENT_WRITE result=REJECTED;reason=STATUS_${record.status.name}")
+                onLog("SEND_RECEIPT_SEGMENT_READBACK result=NOT_RUN;reason=SEGMENT_STATUS_NOT_WRITABLE")
+                return false
+            }
+            val writeResult = runCatching {
+                repo.update(record.copy(status = ReplySegmentTaskStatus.SENT,
+                    sentAt = nowMillis(), confirmationId = confirmationId))
+            }.getOrDefault(false)
+            onLog("SEND_RECEIPT_SEGMENT_WRITE result=${if (writeResult) "ACCEPTED" else "REJECTED"};" +
+                "requestId=${pending.requestId.take(12)};segmentIndex=${pending.segmentIndex};" +
+                "confirmationId=${confirmationId.take(12)}")
+        }
+        val saved = runCatching { repo.find(taskId) }.getOrNull()
+        val readbackMatches = saved?.requestId == pending.requestId &&
+            saved.segmentIndex == pending.segmentIndex &&
+            saved.status == ReplySegmentTaskStatus.SENT &&
+            saved.confirmationId == confirmationId
+        onLog("SEND_RECEIPT_SEGMENT_READBACK result=${if (readbackMatches) "VERIFIED" else "FAILED"};" +
+            "status=${saved?.status?.name ?: "MISSING"};confirmationIdMatches=${saved?.confirmationId == confirmationId};" +
+            "requestId=${pending.requestId.take(12)};segmentIndex=${pending.segmentIndex}")
+        return readbackMatches
+    }
+
+    private fun verifyAllSegmentReceipts(pending: PendingSendConfirmation): Boolean {
+        val repo = replySegmentTaskRepository ?: run {
+            onLog("SEND_RECEIPTS_ALL_VERIFY result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
+            return true
+        }
+        val records = runCatching { repo.findByRequest(pending.requestId) }.getOrNull()
+        val verified = records != null && records.size == pending.segmentCount &&
+            records.all(::hasConfirmedSendReceipt)
+        val reason = when {
+            records == null -> "READ_FAILED"
+            records.size != pending.segmentCount -> "COUNT_MISMATCH"
+            records.any { !hasConfirmedSendReceipt(it) } -> "UNCONFIRMED_SEGMENT_RECEIPT"
+            else -> "NONE"
+        }
+        onLog("SEND_RECEIPTS_ALL_VERIFY result=${if (verified) "VERIFIED" else "FAILED"};" +
+            "expected=${pending.segmentCount};actual=${records?.size ?: -1};reason=$reason;" +
+            "requestId=${pending.requestId.take(12)}")
+        return verified
+    }
+
+    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean {
+        val repo = replyTaskRepository ?: run {
+            onLog("SEND_TASK_SENT_WRITE result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
+            onLog("SEND_TASK_SENT_READBACK result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
+            return true
+        }
+        val owner = synchronized(lock) {
+            if (activeRequestId == pending.requestId) activeMessageKey else null
+        }
+        if (owner.isNullOrBlank()) {
+            onLog("SEND_TASK_SENT_WRITE result=FAILED;reason=ACTIVE_OWNER_MISSING")
+            onLog("SEND_TASK_SENT_READBACK result=NOT_RUN;reason=ACTIVE_OWNER_MISSING")
+            return false
+        }
+        val before = runCatching { repo.find(owner) }.getOrNull()
+        if (before?.requestId != pending.requestId || before.conversationKey != pending.conversationKey) {
+            onLog("SEND_TASK_SENT_WRITE result=NOT_RUN;reason=TASK_OWNER_MISMATCH")
+            onLog("SEND_TASK_SENT_READBACK result=FAILED;reason=TASK_OWNER_MISMATCH")
+            return false
+        }
+        val writeResult = if (before.status == ReplyTaskStatus.SENT) true else runCatching {
+            repo.updateStatus(owner, pending.requestId, ReplyTaskStatus.SENT, nowMillis())
+        }.getOrDefault(false)
+        val writeState = when {
+            before.status == ReplyTaskStatus.SENT -> "ALREADY_APPLIED"
+            writeResult -> "ACCEPTED"
+            else -> "REJECTED"
+        }
+        onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${pending.requestId.take(12)}")
+        val readback = runCatching { repo.find(owner) }.getOrNull()
+        val verified = readback?.requestId == pending.requestId &&
+            readback.conversationKey == pending.conversationKey &&
+            readback.status == ReplyTaskStatus.SENT
+        onLog("SEND_TASK_SENT_READBACK result=${if (verified) "VERIFIED" else "FAILED"};" +
+            "status=${readback?.status?.name ?: "MISSING"};requestIdMatches=${readback?.requestId == pending.requestId}")
+        return verified
     }
 
     /**
@@ -2425,7 +2629,7 @@ class AiReplyDraftCoordinator(
         private const val REPLY_TASK_REQUEST_TIMEOUT_MILLIS = 120_000L
         private const val SEND_CONFIRMATION_TIMEOUT_MILLIS = 8_000L
         private const val SEND_CONFIRMATION_MAX_CHECKS = 2
-        private const val MAX_EMPTY_MODEL_RETRIES = 2
+        private const val MAX_EMPTY_MODEL_RETRIES = 1
         private const val FIRST_EMPTY_MODEL_RETRY_DELAY_MS = 2_500L
         private const val SECOND_EMPTY_MODEL_RETRY_DELAY_MS = 6_000L
 
