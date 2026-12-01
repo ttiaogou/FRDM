@@ -27,10 +27,9 @@ AGENTS.md — Freedom 工程架构与执行规范
 
 ### 规范阅读
 所有代码任务按任务涉及的功能，阅读本文件「按需执行主索引」中对应的规则分片。跨主题任务按涉及范围读取规则并集。
-
 所有施工任务还须遵守：
-
 - [业务回归保护规范](docs/audits/BUSINESS-REGRESSION-PROTECTION-POLICY.md)
+- 本文件【独立治理任务】不强制阅读，仅作为独立任务使用
 
 
 
@@ -52,6 +51,6 @@ AGENTS.md — Freedom 工程架构与执行规范
 
 
 ### 独立治理任务
-[独立治理任务]不强制阅读，仅作为独立任务
+
 [持续架构治理规则](docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md)
 [职责归属表](docs/audits/RESPONSIBILITY_MAP.md)、[审计台账](docs/audits/AUDIT_REGISTER.md)和[检查点](docs/audits/AUDIT_CHECKPOINT.md)用于记录职责、问题及状态，不另行制定规则或授权修改。按持续架构治理规则在相关任务中查阅和维护。
