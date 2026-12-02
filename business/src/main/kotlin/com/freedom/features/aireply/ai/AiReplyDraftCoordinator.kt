@@ -1191,6 +1191,17 @@ class AiReplyDraftCoordinator(
             finish("LOCAL_CONSERVATIVE_REPLY_EMPTY", requestGeneration)
             return
         }
+        // The local fallback supplies a usable reply without a successful remote
+        // model result. Enter the same durable draft-ready state as the normal
+        // path, while preserving the separately recorded model failure outcome.
+        val ledgerReady = runCatching {
+            updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
+        }.getOrDefault(false)
+        if (!ledgerReady) {
+            onLog("AI 本地保守策略[LEDGER_NOT_READY]：回复任务状态未持久化；禁止写入和发送")
+            finish("LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY", requestGeneration)
+            return
+        }
         persistMessageSegmentTasks(
             requestId = requestId,
             conversationKey = target.conversationIdentityKey,
@@ -2472,6 +2483,7 @@ class AiReplyDraftCoordinator(
                     reasonCode.startsWith("DRAFT_VERIFY_") ||
                     reasonCode.startsWith("DRAFT_SEND_") ||
                     reasonCode == "LOCAL_CONSERVATIVE_REPLY_EMPTY" ||
+                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY" ||
                     reasonCode == "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
         }
         val technicalPreSendFailure = reasonCode in setOf(

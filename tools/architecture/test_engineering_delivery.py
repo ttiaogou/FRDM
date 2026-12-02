@@ -223,6 +223,8 @@ def source_inventory(production, reference_texts):
 WORKFLOW = ROOT / ".github/workflows/android-build.yml"
 SIGNING = ROOT / "tools/ci/development-signing.sh"
 TRUSTED = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}"
+CODEQL_RELEASE_SCOPE = "${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/PP' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'release' }}"
+PUBLISH_SCOPE = "${{ github.event_name == 'push' && github.ref == 'refs/heads/PP' }}"
 
 
 def apk_delivery_violations(source):
@@ -309,7 +311,17 @@ def apk_delivery_violations(source):
     for label in group_labels:
         if label not in source:
             issues.append("CI entry is missing its four-group responsibility label: " + label)
+    # Security analysis must be release-scoped without weakening publication.
+    events = source.split("jobs:\n", 1)[0]
+    if not re.search(r'(?m)^  push:\n    branches:\n      - "\*\*"\n    tags:\n      - "\*\*"$', events):
+        issues.append("release CodeQL must be reachable on tag pushes")
+    if not re.search(r"(?m)^  release:\n    types: \[published\]$", events):
+        issues.append("release CodeQL must be reachable on published releases")
+    if re.findall(r"^    if: (.+)$", jobs.get("codeql", ""), re.M) != [CODEQL_RELEASE_SCOPE]:
+        issues.append("CodeQL must run on main, PP delivery pushes, tags and published releases only")
     publish = jobs.get("publish-apks", "")
+    if re.findall(r"^    if: (.+)$", publish, re.M) != [PUBLISH_SCOPE]:
+        issues.append("verified APK publication must run only on the CodeQL-gated PP push")
     if re.findall(r"^    needs: (.+)$", publish, re.M) != ["[test, build-freedom-apk, build-ocr-plugin-apk, codeql]"]:
         issues.append("final APK publication must wait for tests, both builds and CodeQL")
     for required in ("actions/download-artifact@v4", "Freedom-debug-apk-candidate",
@@ -591,6 +603,17 @@ class ApkDeliveryTest(unittest.TestCase):
             ("${{ always() }}", "success()"),
             ("    needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]",
              "    needs: [test]"),
+        ):
+            self.assertIn(old, source)
+            with self.subTest(old=old):
+                self.assertTrue(apk_delivery_violations(source.replace(old, new, 1)))
+
+        for old, new in (
+            (CODEQL_RELEASE_SCOPE, "${{ always() }}"),
+            (CODEQL_RELEASE_SCOPE, "${{ false }}"),
+            (PUBLISH_SCOPE, "${{ always() }}"),
+            ('    tags:\n      - "**"\n', ""),
+            ("  release:\n    types: [published]\n", ""),
         ):
             self.assertIn(old, source)
             with self.subTest(old=old):

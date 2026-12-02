@@ -1520,6 +1520,8 @@ class PrivateMessagesGoldenClosureTest {
             // Current contract: one retry, then the existing verified local fallback.
             assertEquals(2, f.calls)
             assertEquals(listOf("？？？"), submissions)
+            assertEquals(ReplyTaskStatus.SENT_UNCONFIRMED, ledger.records.values.single().status)
+            assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
             assertTrue(f.coordinator.isConversationReturnBlocked)
             assertNull(f.coordinator.consumeConfirmedSendId())
             assertTrue(f.noSendTerminals.isEmpty())
@@ -1529,9 +1531,30 @@ class PrivateMessagesGoldenClosureTest {
                 MessageContentQuality.VERIFIED)
             assertEquals(SendConfirmationResult.CONFIRMED,
                 f.coordinator.confirmSendResult(f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L), f.snapshot))
+            assertEquals(ReplyTaskStatus.SENT, ledger.records.values.single().status)
+            assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
             assertNotNull(f.coordinator.consumeConfirmedSendId())
             assertNull(f.coordinator.consumeConfirmedSendId())
             assertEquals(1, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+
+            // A rejected durable preparation cannot become a draft or send.
+            val rejectedLedger = TaskLedger().apply { rejectModelCompleted = true }
+            val blocked = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    submissions += expectedText
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, SegmentLedger(), rejectedLedger)
+            blocked.emptyFailuresRemaining = 2
+            assertTrue(blocked.coordinator.generateVisibleDraft(blocked.batch, blocked.snapshot))
+            blocked.drain()
+            assertEquals(2, blocked.calls)
+            assertTrue(blocked.inputWriteTargets.isEmpty())
+            assertEquals("", blocked.text)
+            assertEquals(listOf("？？？"), submissions)
+            assertFalse(blocked.coordinator.isSendConfirmationPending)
+            assertNull(blocked.coordinator.consumeConfirmedSendId())
+            assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, rejectedLedger.records.values.single().status)
         }
 
         private class Fixture(
@@ -1654,6 +1677,7 @@ class PrivateMessagesGoldenClosureTest {
         }
 
         private class TaskLedger : ReplyTaskRepository {
+            var rejectModelCompleted = false
             val records = linkedMapOf<String, ReplyTaskRecord>()
             override fun find(requestKey: String) = records[requestKey]
             override fun save(record: ReplyTaskRecord) { records[record.requestKey] = record }
@@ -1665,6 +1689,7 @@ class PrivateMessagesGoldenClosureTest {
             }
             override fun updateStatus(requestKey: String, requestId: String, status: ReplyTaskStatus, updatedAtMillis: Long): Boolean {
                 val before = records[requestKey] ?: return false
+                if (rejectModelCompleted && status == ReplyTaskStatus.MODEL_COMPLETED) return false
                 if (before.requestId != requestId || !ReplyTaskStatusTransitions.isAllowed(before.status, status)) return false
                 records[requestKey] = before.copy(status = status, updatedAtMillis = updatedAtMillis)
                 return true
