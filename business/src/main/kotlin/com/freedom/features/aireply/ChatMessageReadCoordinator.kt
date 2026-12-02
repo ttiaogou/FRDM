@@ -251,10 +251,12 @@ internal class ChatMessageReadCoordinator(
         confirmedBaselineObservationId: String? = null,
         onResult: (ChatMessageBatch, Boolean) -> Unit
     ): Boolean {
-        if (!isReadRequestAllowed() || requestInFlight) {
-            createTrace("OCR_READ_ADMISSION", requestGeneration)("GATE_REJECTED",
-                if (requestInFlight) "READ_ALREADY_IN_FLIGHT" else "READ_NOT_ALLOWED")
-            return false
+        if (!isReadRequestAllowed() || requestInFlight) return false.also {
+            // Diagnostics must not change the admission result, even if the sink fails.
+            runCatching {
+                createTrace("OCR_READ_ADMISSION", requestGeneration)("GATE_REJECTED",
+                    if (requestInFlight) "READ_ALREADY_IN_FLIGHT" else "READ_NOT_ALLOWED")
+            }
         }
         pendingSnapshot = null
         ocrInFlight = true
