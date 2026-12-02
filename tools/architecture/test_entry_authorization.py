@@ -1,0 +1,463 @@
+"""A03: unified entry, operation authorization and write authority.
+
+Migrated active tests from the frozen PP-DEV baseline.
+Original tests remain active until the verified cutover.
+"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_boundaries as guard  # noqa: E402
+from tools.architecture.verify_boundaries import kotlin_sources, mask_kotlin_non_code
+
+ROOT = Path(__file__).resolve().parents[2]
+
+ADAPTER = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+NAV = "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt"
+RUNTIME = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+COMPONENTS = "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt"
+MANAGER = "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt"
+CONTROLLER = "app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionTransactionController.kt"
+APP = "app/src/main/java/com/freedom/"
+CORE = "core/src/main/kotlin/com/freedom/core/runtime/"
+COMPOSITION = APP + "app/AppCompositionRoot.kt"
+SERVICE = APP + "accessibility/FreedomAccessibilityService.kt"
+SESSION = APP + "application/runtime/RunSessionCoordinator.kt"
+FORWARDER = APP + "adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt"
+PIPELINE = APP + "adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt"
+TASK = CORE + "TaskCoordinator.kt"
+UI = CORE + "UiOperationOwnershipCoordinator.kt"
+WRITE = CORE + "UiWriteAuthorization.kt"
+ENTRY = "core/src/main/kotlin/com/freedom/core/accessibility/api/UnifiedAccessibilityEntry.kt"
+# Count actual symbol occurrences, not comments/literal strings. The session's own
+# declarations count once; only the composition gateway is allowed to call them.
+COUNTS = {
+    "target dispatch": (r"\bdispatchTargetApplicationEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "touch dispatch": (r"\bdispatchGlobalTouchEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "activity dispatch": (r"\bdispatchActivityTransition\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "task capability construction": (r"\bTaskLease\s*\(", {TASK: 1}),
+    "UI capability construction": (r"\bUiOperationLease\s*\(", {UI: 1}),
+    "task slot": (r"\bvar\s+activeLease\s*:\s*TaskLease\?", {TASK: 1}),
+    "UI slot": (r"\bvar\s+activeLease\s*:\s*UiOperationLease\?", {UI: 1}),
+    "page runtime slot": (r"\bvar\s+pageRuntime\s*:\s*PageRuntimeSessionState\?", {SESSION: 1}),
+    "entry SAM construction/declaration": (r"\bUnifiedAccessibilityEntry\s*\{", {ENTRY: 1, COMPOSITION: 1}),
+}
+REQUIRED = {
+    SERVICE: ("override fun onAccessibilityEvent(event: AccessibilityEvent?) {\n        accessibilityEventForwarder.accept(event)\n    }",
+              "unifiedAccessibilityEntry.accept(",
+              "UnifiedAccessibilityEvent.NavigationObservation("),
+    FORWARDER: ("pipeline.processWithoutRuntime(event)", "pipeline.process(event, runMode)"),
+    PIPELINE: ("private val unifiedAccessibilityEntry: UnifiedAccessibilityEntry",
+               "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.GlobalTouch(routedTouchEvent))",
+               "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))",
+               "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(routedTargetEvent))",
+               "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.ActivityTransition(className))"),
+    COMPOSITION: ("TaskCoordinator(uiOperationOwnershipCoordinator)",
+                  "generationClock = root.runGenerationClock",
+                  "currentRunGeneration = root.runGenerationClock::current",
+                  "activeRunMode = { runSessionCoordinator.currentWriteRoute()?.mode }",
+                  "runSessionCoordinator.currentWriteRoute()?.takeUnless",
+                  "aiReplyObservationRuntime.isReceivedGreetingsRecoveryPending()",
+                  "aiReplyObservationRuntime.isObservedPrivateRecoveryPending()",
+                  "aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()",
+                  "runSessionCoordinator.admitBusinessPageTaskOwnership(lease, verifiedHandoff)",
+                  "runSessionCoordinator.rollbackBusinessPageTaskOwnership(failedLease)",
+                  "unifiedAccessibilityEntry = unifiedAccessibilityEntry"),
+    SESSION: ("route.lifecycle != PageRuntimeLifecycle.READY",
+              "route.runGeneration != generationClock.current()",
+              "val lease = tasks.currentLease() ?: return null",
+              "lease.taskId != route.taskId || lease.runGeneration != route.runGeneration",
+              "withTaskBarrier { pageRuntime = route }",
+              "tasks.withCurrentLease(lease)",
+              "mode?.let { runtimes[it]?.onTargetApplicationEvent(event) }"),
+    WRITE: ("val lease = expectedLease ?: return null",
+            "return taskCoordinator.withCurrentLease(lease)",
+            "currentRoute() != route) null else action()",
+            "route.lifecycle == PageRuntimeLifecycle.READY",
+            "route.taskId == lease.taskId",
+            "route.runGeneration == lease.runGeneration"),
+}
+def authority_violations(sources):
+    issues = []
+    for label, (pattern, expected) in COUNTS.items():
+        found = {path: count for path, source in sources.items()
+                 if (count := len(re.findall(pattern, source)))}
+        if found != expected:
+            issues.append(f"{label}: expected {expected}, found {found}")
+    for path, tokens in REQUIRED.items():
+        for token in tokens:
+            if token not in sources.get(path, ""):
+                issues.append(f"missing live boundary: {path}: {token}")
+    for path, source in sources.items():
+        if path != COMPOSITION and re.search(
+            r"::\s*dispatch(?:TargetApplicationEvent|GlobalTouchEvent|ActivityTransition)\b", source
+        ):
+            issues.append("event dispatch callable-reference bypass: " + path)
+    if len(re.findall(r"\btaskCoordinator\s*=\s*root\.taskCoordinator\b",
+                      sources.get(COMPOSITION, ""))) != 5:
+        issues.append("five consumers must use shared root task coordinator")
+    session = sources.get(SESSION, "")
+    if len(re.findall(r"\bpageRuntime\s*=(?!=)", session)) != 2:
+        issues.append("page route publication must remain confined to barrier and READY transition")
+    return issues
+
+
+class RetiredMediaEntryTest(unittest.TestCase):
+    def test_retired_manual_media_entry_is_absent(self):
+        paths = [
+            "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt",
+            "app/src/main/java/com/freedom/application/TaskLaunchParameters.kt",
+            "app/src/main/java/com/freedom/application/ports/TaskLaunchParametersRepository.kt",
+            "app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt",
+            "app/src/main/java/com/freedom/app/AppCompositionRoot.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt",
+            "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt",
+        ]
+        for path in paths:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            for marker in ("imageSendTestRequestId", "isImageSendTestRequestAvailable",
+                           "claimImageSendTestRequest", "isImageSendTestRun",
+                           "buildImageSendTestRow", "ChatImageSendTestPort",
+                           "SEND_TAP_COMPLETED_DELIVERY_NOT_VERIFIED",
+                           "SWITCH_TAPPED_ONCE_AND_CHAT_RETURNED_STATE_NOT_READ"):
+                with self.subTest(path=path, marker=marker):
+                    self.assertNotIn(marker, source)
+        self.assertFalse((ROOT / "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatImageSendTestPort.kt").exists())
+
+class GreetingsEntryNavigationTest(unittest.TestCase):
+    def test_l10b_card_resume_keeps_original_navigation_and_write_gates(self):
+        runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
+        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        for token in (
+            "recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID",
+            "recoveryContext.runGeneration == currentRunGeneration()",
+            "currentEntryCardEvidence() != entryCardEvidence",
+            "ensureAndroidRecoveryReady(inspection, \"BEFORE_RESUME_ACK\")",
+            "receivedGreetingsCheckpointVerifier.completeResume()",
+            "ENTRY_CARD_RESUMED",
+            "ensureAndroidRecoveryReady(inspection, \"GREETING_ENTRY_CARD\")",
+        ):
+            self.assertIn(token, runtime)
+        card = adapter[adapter.index("override fun receivedGreetingsEntryCardNavigationEvidence("):
+                       adapter.index("override fun isReceivedGreetingsNavigationAwaitingPageEvidence(")]
+        self.assertIn("inspectSayHiCardListTapTarget()", card)
+        self.assertIn("card.tree.window.generation != snapshot.windowGeneration", card)
+        self.assertIn("sayHiNavigationFlowController.isWaitingForCard()", card)
+        self.assertNotIn("gesturePolicy.execute(", card)
+        self.assertIn("override fun receivedGreetingsRecoveryFingerprint(): String? =\n        receivedGreetingsListWindowIdentity()", adapter)
+
+    def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
+        runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
+        owner = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt").read_text(encoding="utf-8")
+        for token in (
+            "observedVisit && observedPrivateDetailVerified(snapshot)",
+            "verifiedPrivateLedgerContactKey() != null",
+            "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
+            "taskOwnership.privateSliceQuota.record(receipt, participant)",
+            "ensureAndroidRecoveryReady(snapshot, \"PRIVATE_QUOTA_RETURN\")",
+            "reason=VERIFIED_GREETINGS_TAKEOVER",
+            "taskOwnership.privateSliceQuota.finishSlice()",
+        ):
+            self.assertIn(token, runtime)
+        self.assertIn("!countedReceipts.add(receipt)", owner)
+        self.assertIn("!countedParticipants.add(participantKey)", owner)
+        self.assertIn("countedParticipants.clear()", owner)
+
+    def test_live_entry_write_checks_and_terminal_recovery(self):
+        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        nav = (ROOT / NAV).read_text(encoding="utf-8")
+        runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
+        entry = adapter[adapter.index("    override fun performReceivedGreetingsIdleStep()"):adapter.index("    private fun dispatchSayHiCardListTap()")]
+        tokens = ("ENTRY_WRITE_AUTHORIZATION_NOT_READY", "observeStableEntryTarget(", "reserveEntryTap(tapRequest.id)", "gesturePolicy.execute(tapRequest", "override fun isDispatchTargetCurrent(", "inspectReceivedGreetingsTapTarget(tree.window, tree.windowId)", "override fun onDispatched(", "override fun onResult(", "finishEntryTap(")
+        indices = [entry.index(token) for token in tokens]
+        self.assertEqual(indices, sorted(indices))
+        self.assertIn("isBoundAiReplyUiOperationOwned(executionContext.taskLease)", entry)
+        self.assertIn("if (!isEntryRequestCurrent(requestId)) return false", nav)
+        self.assertIn("chatPagePort.isReceivedGreetingsEntryNavigationPending()", runtime)
+        self.assertIn("!verifiedEntrySource && !recoveryContext.pending", runtime)
+
+class IdentityReuseAuthorityTest(unittest.TestCase):
+    def test_reuse_is_not_new_identity_or_capture_authority(self):
+        source = (ROOT / MANAGER).read_text(encoding="utf-8")
+        start = source.index("    fun resolvePrivateInboxSnapshot(")
+        end = source.index("    private companion object", start)
+        body = source[start:end]
+        for token in ("resolveSnapshot(snapshotId, observations, observedAtMillis)",
+                      "counts[name] != 1 || matches.size > 1", "index !in nicknameReuseBlockedIndices",
+                      "ContactIdentityConfidence.PLATFORM_ID_VERIFIED", "reusedFromNickname = true",
+                      "repository.contactsSnapshot()"):
+            self.assertIn(token, body)
+        for token in ("upsertContact", "idFactory(", "dispatchGesture", "AccessibilityNodeInfo"):
+            self.assertNotIn(token, body)
+        components = (ROOT / COMPONENTS).read_text(encoding="utf-8")
+        self.assertIn("key in failedInboxIdentityCaptureKeys ||", components)
+        self.assertIn("pendingInboxIdentityCapture?.anchor?.opaqueKey() == key", components)
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
+        self.assertIn("if (!identityVerified && privateMessagesTraversalTaskExecutor.identityCaptureTerminalSessionKey != identitySessionKey)", runtime)
+        self.assertIn("matchesRestoredChatSurface(snapshot)", runtime)
+
+class UnifiedAuthorityPathsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sources = {p.relative_to(ROOT).as_posix(): mask_kotlin_non_code(p.read_text(encoding="utf-8"))
+                       for p in kotlin_sources(ROOT)}
+
+    def test_repository_has_only_reviewed_authority_paths(self):
+        self.assertEqual([], authority_violations(self.sources))
+
+    def test_extra_dispatch_and_capability_paths_are_rejected(self):
+        for fragment in (
+            "session.dispatchTargetApplicationEvent(event)",
+            "val bypass = session::dispatchGlobalTouchEvent",
+            "TaskLease(id, generation, ui, revision)",
+            "UiOperationLease(id, generation, revision)",
+            "val gateway = UnifiedAccessibilityEntry { event -> consume(event) }",
+            "var pageRuntime: PageRuntimeSessionState? = null",
+        ):
+            changed = dict(self.sources)
+            changed["business/src/main/kotlin/UnexpectedR09c.kt"] = fragment
+            with self.subTest(fragment=fragment):
+                self.assertTrue(authority_violations(changed))
+
+    def test_removed_route_guard_and_unbarriered_publication_rejected(self):
+        for path, token in (
+            (SESSION, "withTaskBarrier { pageRuntime = route }"),
+            (WRITE, "return taskCoordinator.withCurrentLease(lease)"),
+            (COMPOSITION, "aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()"),
+            (PIPELINE, "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(routedTargetEvent))"),
+        ):
+            self.assertIn(token, self.sources[path])
+            changed = dict(self.sources)
+            changed[path] = changed[path].replace(token, "R09C_REMOVED_BOUNDARY")
+            with self.subTest(token=token):
+                self.assertTrue(authority_violations(changed))
+
+class ChildOperationAuthorityTest(unittest.TestCase):
+    def test_live_child_proof_and_unchanged_final_authority(self):
+        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        owner = (ROOT / CONTROLLER).read_text(encoding="utf-8")
+        settings = owner.split("fun interceptionSettingsPage(", 1)[1].split("private fun observeInterceptionPage(", 1)[0]
+        self.assertNotIn("tv_user_name", settings)
+        self.assertNotIn("expectedChatTitle", settings)
+        self.assertIn('interceptionNodeBounds(root, "setting_layout_harass", "android.widget.LinearLayout", clickable = true)', settings)
+        self.assertIn("interceptionSettingsPage(root, child)", settings)
+        self.assertIn("MomoInterceptionRecoveryPolicy.Page.SETTINGS_STATE_UNKNOWN -> child.interceptionState.interceptionSettingsObserved = true", owner)
+        entry = adapter.split("fun inspectUnifiedEntryPage(", 1)[1].split("fingerprint to ownedNestedPage", 1)[0]
+        self.assertIn("matches == 0 && currentTaskId != null", entry)
+        self.assertIn("inspectPrivateFollowUpOwnedPage(root, window) ||", entry)
+        self.assertIn("originalPrivateFollowUpChat(privateFollowUp)", entry)
+        route = adapter.split("private fun inspectPrivateFollowUpOwnedPage(", 1)[1].split("override fun beginPrivateFollowUp(", 1)[0]
+        for token in ("privateFollowUpController.followUpCurrent(child)", "accessibilityGateway.currentGestureWindow() == live",
+                      "interceptionTransaction.interceptionSettingsPage(root, child)",
+                      "MomoFreedomAlbumInspector.ownedSelectionTarget(it, targetPackage)",
+                      "MomoFreedomAlbumInspector.ownedSendTarget(it, targetPackage)",
+                      "live.windowId == album.windowId", "live.generation >= album.generation"):
+            self.assertIn(token, route)
+        permit = adapter.split("private fun <T : Any> submitVerifiedAlbumTap(", 1)[1].split("internal fun captureImageSendBaseline(", 1)[0]
+        for token in ("isBoundAiReplyUiOperationOwned(lease)", "executionContext.taskLease != lease",
+                      "resolve(freshRoot, freshWindow) == evidence", "permit.matchesCommand(commandId)",
+                      "permit.confirmsCurrentTarget()"):
+            self.assertIn(token, permit)
+
+class EntryAuthorizationVerifierTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Read the actual P1 production graph, not hand-written fragments that could miss
+        # renamed sources or detached verifier calls.
+        root = Path(__file__).resolve().parents[2]
+        cls.recovery_code = {
+            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
+                source.read_text(encoding="utf-8")
+            )
+            for source in guard.kotlin_sources(root)
+        }
+
+    def test_greetings_window_sync_must_precede_ui_ownership_even_if_later_fallback_remains(self):
+        ai = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        code = dict(self.recovery_code)
+        confirmation = (
+            "val synchronized = receivedGreetingsTaskFlow.synchronizeRecoveryConfirmation()"
+        )
+        self.assertIn(confirmation, code[ai])
+        # A fallback call later in the function must not satisfy the safety gate.
+        code[ai] = code[ai].replace(confirmation, "val synchronized = true", 1)
+        self.assertTrue(any(
+            "greetings adapter confirmation" in issue
+            for issue in guard.automatic_recovery_hard_boundary_violations(code)
+        ))
+        code[ai] += "\n" + confirmation + "\n"
+        self.assertTrue(any(
+            "confirmation must precede UI ownership claim" in issue
+            for issue in guard.automatic_recovery_hard_boundary_violations(code)
+        ))
+
+    def test_p1_business_entry_accepts_current_production_wiring(self):
+        self.assertEqual(guard.unified_business_event_entry_violations(self.recovery_code), [])
+
+    def test_p1_business_entry_rejects_service_window_bypass(self):
+        changed = dict(self.recovery_code)
+        service = "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt"
+        changed[service] += "\naiReplyObservationRuntime.onSelfNavigationAttached(transition)\n"
+        self.assertTrue(any("directly bypasses" in item
+                            for item in guard.unified_business_event_entry_violations(changed)))
+
+    def test_p1_business_entry_rejects_direct_pipeline_binding(self):
+        changed = dict(self.recovery_code)
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        changed[root] += "\ndispatchGlobalTouchEvent = runSessionCoordinator::dispatchGlobalTouchEvent,\n"
+        self.assertTrue(any("direct business dispatch" in item
+                            for item in guard.unified_business_event_entry_violations(changed)))
+
+    def test_p1_business_entry_rejects_missing_gateway_wiring(self):
+        changed = dict(self.recovery_code)
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        changed[root] = changed[root].replace(
+            "unifiedAccessibilityEntry = unifiedAccessibilityEntry,",
+            "missingGateway = null,"
+        )
+        self.assertTrue(any("wiring missing" in item
+                            for item in guard.unified_business_event_entry_violations(changed)))
+
+    def test_p4_authorization_accepts_current_production_outlets(self):
+        self.assertEqual(guard.unified_ui_write_authorization_violations(self.recovery_code), [])
+
+    def test_p4_rejects_broad_any_task_gateway_checks(self):
+        changed = dict(self.recovery_code)
+        gateway = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt"
+        changed[gateway] += "\nval old = isUiOperationOwned()\n"
+        self.assertTrue(any("broad any-task" in x
+                            for x in guard.unified_ui_write_authorization_violations(changed)))
+
+    def test_p4_rejects_unprotected_composer_semantic_write(self):
+        changed = dict(self.recovery_code)
+        gateway = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt"
+        changed[gateway] = changed[gateway].replace(
+            "): Boolean = uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.AI_COMPOSER) {",
+            "): Boolean = when (action) {"
+        )
+        self.assertTrue(any("P4 UI mutation authorization missing" in x or "input focus/set-text bypasses" in x
+                            for x in guard.unified_ui_write_authorization_violations(changed)))
+
+    def test_p4_rejects_ungated_global_action_and_browse_input(self):
+        changed = dict(self.recovery_code)
+        gateway = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt"
+        changed[gateway] = changed[gateway].replace(
+            "uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION, submit)",
+            "submit()"
+        )
+        changed[gateway] = changed[gateway].replace(
+            "uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION)",
+            "run"
+        )
+        self.assertTrue(any("P4 UI mutation authorization missing" in x
+                            for x in guard.unified_ui_write_authorization_violations(changed)))
+
+    def test_p4_rejects_unapproved_platform_node_action_owner(self):
+        changed = dict(self.recovery_code)
+        changed["app/src/main/java/com/freedom/adapters/social/momo/Unsafe.kt"] = (
+            "fun write(node: AccessibilityNodeInfo) = node.performAction(16)\n"
+        )
+        self.assertTrue(any("direct Android node/global mutation bypass" in x
+                            for x in guard.unified_ui_write_authorization_violations(changed)))
+
+    def test_p4_rejects_bypassed_shared_authorization_in_composition_root(self):
+        changed = dict(self.recovery_code)
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        changed[root] = changed[root].replace(
+            "uiWriteAuthorization = uiWriteAuthorization",
+            "isUiOperationOwned = { root.taskCoordinator.activeTaskId() != null }"
+        )
+        self.assertTrue(any("P4" in x for x in guard.unified_ui_write_authorization_violations(changed)))
+
+    def test_ui_platform_write_guard_accepts_current_audited_outlets(self):
+        self.assertEqual(
+            guard.android_ui_mutation_bypass_violations(self.recovery_code), []
+        )
+
+    def test_ui_platform_write_guard_rejects_renamed_and_null_safe_receivers(self):
+        path = "app/src/main/java/com/freedom/adapters/social/momo/UnsafeWrite.kt"
+        bypasses = (
+            "liveNode.performAction(16)",
+            "liveNode?.performAction(16)",
+            "liveNode!!.performAction(16)",
+            "renamedService.performGlobalAction(1)",
+            "renamedService?.performGlobalAction(1)",
+            "otherDispatcher.dispatchGesture(gesture, callback)",
+        )
+        for snippet in bypasses:
+            with self.subTest(snippet=snippet):
+                changed = dict(self.recovery_code)
+                changed[path] = guard.mask_kotlin_non_code("fun bypass() = " + snippet)
+                self.assertTrue(
+                    any("Direct Android UI mutation bypass" in item
+                        for item in guard.android_ui_mutation_bypass_violations(changed)),
+                    snippet,
+                )
+
+    def test_ui_platform_write_guard_rejects_new_calls_inside_approved_owners(self):
+        gateway = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt"
+        dispatcher = (
+            "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/"
+            "android/AndroidGestureDispatcher.kt"
+        )
+        for path, snippet in (
+            (gateway, "node.performAction(16)"),
+            (gateway, "otherNode.performAction(16)"),
+            (gateway, "service.performGlobalAction(1)"),
+            (gateway, "otherService.performGlobalAction(1)"),
+            (gateway, "gestureDispatcher.dispatchGesture(spec, listener)"),
+            (gateway, "service.dispatchGesture(spec, callback)"),
+            (dispatcher, "service.dispatchGesture(spec, callback)"),
+            (dispatcher, "renamedService.dispatchGesture(spec, callback)"),
+        ):
+            with self.subTest(path=path, snippet=snippet):
+                changed = dict(self.recovery_code)
+                changed[path] += "\nfun bypass() = " + snippet + "\n"
+                self.assertTrue(
+                    guard.android_ui_mutation_bypass_violations(changed),
+                    f"Approved file must not gain another raw outlet: {path}: {snippet}",
+                )
+
+    def test_ui_platform_write_guard_rejects_expression_and_callable_reference_bypasses(self):
+        path = "app/src/main/java/com/freedom/adapters/social/momo/UnsafeWrite.kt"
+        for snippet in (
+            "fun bypass() = (findNode()).performAction(16)",
+            "fun bypass() = (getService()).performGlobalAction(1)",
+            "fun bypass() = node::performAction",
+            "fun bypass() = service::dispatchGesture",
+        ):
+            with self.subTest(snippet=snippet):
+                changed = dict(self.recovery_code)
+                changed[path] = guard.mask_kotlin_non_code(snippet)
+                self.assertTrue(
+                    guard.android_ui_mutation_bypass_violations(changed),
+                    snippet,
+                )
+
+    def test_ui_platform_write_guard_accepts_gateway_forwarding_and_ignores_non_code(self):
+        changed = dict(self.recovery_code)
+        changed["app/src/main/java/com/freedom/adapters/social/momo/Forward.kt"] = (
+            guard.mask_kotlin_non_code(
+                'fun navigate() = accessibilityGateway.performGlobalAction(action)\n'
+                '// unsafeNode.performAction(16)\n'
+                'val example = "service.performGlobalAction(1)"\n'
+            )
+        )
+        self.assertEqual(guard.android_ui_mutation_bypass_violations(changed), [])
+
+    def test_unified_accessibility_entry_requires_single_forwarding_callback(self):
+        valid = {
+            "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt":
+                "override fun onAccessibilityEvent(event: AccessibilityEvent?) {\n"
+                "    accessibilityEventForwarder.accept(event)\n}\n"
+        }
+        self.assertEqual(guard.unified_accessibility_entry_violations(valid), [])
+
+        bypass = dict(valid)
+        bypass["app/src/main/java/com/freedom/accessibility/OtherService.kt"] = \
+            "override fun onAccessibilityEvent(event: AccessibilityEvent?) { pipeline.process(event) }\n"
+        violations = guard.unified_accessibility_entry_violations(bypass)
+        self.assertTrue(any("declared exactly once" in item for item in violations))
+
