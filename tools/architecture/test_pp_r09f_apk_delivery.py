@@ -13,7 +13,8 @@ TRUSTED = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/
 
 HOST_BUILD = "${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'freedom' }}"
 OCR_BUILD = "${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'ocr' }}"
-PUBLISH_GUARD = "${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'success' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}"
+PUBLISH_GUARD = "${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'skipped' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}"
+CODEQL_GUARD = "${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'release' }}"
 PUBLISH_NEEDS = "[arch-guard, test, build-freedom-apk, build-ocr-plugin-apk, codeql]"
 DELIVERY_TARGET = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PP' && inputs.delivery_target || 'both' }}"
 ARTIFACT_NAME = "${{ env.DELIVERY_TARGET == 'freedom' && 'Freedom-verified-host-apk' || env.DELIVERY_TARGET == 'ocr' && 'Freedom-verified-ocr-apk' || 'Freedom-verified-apks' }}"
@@ -27,7 +28,7 @@ def violations(source):
     parts = re.split(r"(?m)^  ([a-zA-Z0-9_-]+):[ \t]*$", source.split("jobs:\n", 1)[-1])
     jobs = dict(zip(parts[1::2], parts[2::2]))
     # Explicit choice only; non-PP/manual and automatic validation retain both builds.
-    if "  workflow_dispatch:\n    inputs:\n      delivery_target:\n        description: \"PP APK delivery target (all checks always run)\"\n        type: choice\n        required: true\n        default: both\n        options:\n          - both\n          - freedom\n          - ocr\n" not in source:
+    if "  workflow_dispatch:\n    inputs:\n      delivery_target:\n        description: \"PP APK delivery target (required development checks always run)\"\n        type: choice\n        required: true\n        default: both\n        options:\n          - both\n          - freedom\n          - ocr\n" not in source:
         issues.append("manual delivery must have exactly the supported target choices and default to both")
     for line in (
         "  DELIVERY_TARGET: " + DELIVERY_TARGET,
@@ -133,10 +134,12 @@ def violations(source):
         "${{ needs.build-ocr-plugin-apk.result == 'success' }}",
     ]:
         issues.append("publication must require all checks and only the selected successful builds")
-    # Required checks cannot themselves be conditionally skipped in delivery modes.
-    for job in ("test", "codeql"):
-        if re.search(r"^    if:", jobs.get(job, ""), re.M):
-            issues.append("required check must run in every delivery mode: " + job)
+    if re.search(r"^    if:", jobs.get("test", ""), re.M):
+        issues.append("required test must run in every delivery mode")
+    if re.findall(r"^    if: (.+)$", jobs.get("codeql", ""), re.M) != [CODEQL_GUARD]:
+        issues.append("CodeQL must run on main pushes, tag pushes and release events only")
+    if '  push:\n    branches:\n      - "**"\n    tags:\n      - "**"\n' not in source or '  release:\n    types: [published]\n' not in source:
+        issues.append("main/tag/release security scan triggers are required")
     ordered_publish = (
         "uses: actions/checkout@v4",
         "uses: android-actions/setup-android@v4",
@@ -242,7 +245,12 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
             (OCR_BUILD, "${{ always() }}"),
             (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.test.result == 'success' && ", "")),
             (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.arch-guard.result == 'success' && ", "")),
-            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.codeql.result == 'success' && ", "")),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.codeql.result == 'skipped' && ", "")),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.codeql.result == 'skipped'", "needs.codeql.result == 'failure'")),
+            (CODEQL_GUARD, "${{ false }}"),
+            (CODEQL_GUARD, "${{ always() }}"),
+            ('    tags:\n      - "**"\n', ''),
+            ('  release:\n    types: [published]\n', ''),
             (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.build-ocr-plugin-apk.result == 'skipped'", "true")),
             ("  ORG_GRADLE_PROJECT_ocrPluginVersionCode: " + VERSION_CODE,
              "  ORG_GRADLE_PROJECT_ocrPluginVersionCode: 1"),

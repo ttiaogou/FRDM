@@ -771,7 +771,7 @@ class AiReplyDraftCoordinator(
         validNoSendRetryAttempt: Boolean = false
     ) {
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_BEFORE_REQUEST", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
             return
         }
         val callStartedAt = nowMillis()
@@ -824,6 +824,12 @@ class AiReplyDraftCoordinator(
                     "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}"
             )
             throw error
+        }
+        if (!isCurrentGeneration(requestGeneration) ||
+            synchronized(lock) { activeRequestId != requestId }) return
+        if (!isAiReplyActive()) {
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_AFTER_REQUEST")
+            return
         }
         fun safeLog(value: String?): String = AiModelDataRedactor.redact(value.orEmpty())
             .replace(Regex("[\\r\\n\\t\\p{Cntrl}]"), " ").take(1_000)
@@ -909,6 +915,7 @@ class AiReplyDraftCoordinator(
                                 requestTrace.completeModelLifecycle(
                                     requestId, requestGeneration, "CANCELLED", "RETRY_GATE_CHANGED", retryState
                                 )
+                                finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
                                 return@schedule
                             }
                             // 等待期间用户可能切换了会话或自行输入文字。
@@ -1070,13 +1077,13 @@ class AiReplyDraftCoordinator(
             requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
         )
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_AFTER_REQUEST", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_AFTER_REQUEST")
             return
         }
         updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
         scheduler.schedule(0L) {
             if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-                finish("AI_REPLY_STATE_CHANGED_BEFORE_INPUT", requestGeneration)
+                finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_INPUT")
                 return@schedule
             }
             // 消息边界由模型决定；现有输入节奏仍负责将每条消息按
@@ -1117,7 +1124,10 @@ class AiReplyDraftCoordinator(
         val delayMs = FIRST_EMPTY_MODEL_RETRY_DELAY_MS
         val scheduled = runCatching {
             scheduler.schedule(delayMs) {
-                if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) return@schedule
+                if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
+                    finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
+                    return@schedule
+                }
                 val composerReady = runCatching { inputPort.verifyDraft(target, "") }
                     .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
                 if (!composerReady) {
@@ -1176,7 +1186,7 @@ class AiReplyDraftCoordinator(
         trigger: String
     ) {
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
             return
         }
         val conservativeDraft = "？？？"
@@ -1198,10 +1208,8 @@ class AiReplyDraftCoordinator(
         )
         activeMessageSegments = parsedMessages
         scheduler.schedule(0L) {
-            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-                finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
-                return@schedule
-            }
+            if (!isCurrentGeneration(requestGeneration) ||
+                synchronized(lock) { activeRequestId != requestId }) return@schedule
             writeMessageSegment(target, 0, requestGeneration)
         }
     }
@@ -1235,7 +1243,13 @@ class AiReplyDraftCoordinator(
     private fun writeMessageChunk(target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
                                   chunkIndex: Int, confirmed: String, requestGeneration: Long,
                                   recoveryAttempt: Int = 1) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration))
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = true, attempt = recoveryAttempt)
+            return
+        }
         val expected = confirmed + chunks[chunkIndex]
         val result = runCatching { inputPort.writeDraft(target, confirmed, expected) }
             .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED) }
@@ -1299,7 +1313,13 @@ class AiReplyDraftCoordinator(
         target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
         chunkIndex: Int, confirmed: String, requestGeneration: Long
     ) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration))
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = false, attempt = 1)
+            return
+        }
         val expected = confirmed + chunks[chunkIndex]
         val checked = readChunkEvidence(target, expected)
         if (checked.status != ChatDraftInputStatus.VERIFIED) {
@@ -1339,9 +1359,16 @@ class AiReplyDraftCoordinator(
         val delay = com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(attempt)
         onLog("DRAFT_CHUNK_RECOVERY_WAIT segment=$segmentIndex;chunk=$chunkIndex;attempt=$attempt;delayMs=$delay;writeUnconfirmed=$writeUnconfirmed")
         scheduler.schedule(delay) {
-            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() ||
+            if (!isCurrentGeneration(requestGeneration) ||
                 synchronized(lock) { activeRequestId != requestId || pendingSendConfirmation != null ||
                     pendingSendControl != null }) return@schedule
+            if (target.taskLease != null && captureTaskLease() != target.taskLease) return@schedule
+            if (!isAiReplyActive()) {
+                if (retainedDraftLease(target, requestGeneration))
+                    recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                        writeUnconfirmed, (attempt + 1).coerceAtMost(com.freedom.features.recovery.RecoveryScheduler.fastRetryCount + 1))
+                return@schedule
+            }
             val expected = confirmed + chunks[chunkIndex]
             val current = readChunkEvidence(target, expected)
             if (current.status == ChatDraftInputStatus.VERIFIED) {
@@ -1373,8 +1400,21 @@ class AiReplyDraftCoordinator(
     }
 
     private fun sendMessageSegment(target: ChatDraftInputTarget, message: String, segmentIndex: Int, requestGeneration: Long) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
         if (synchronized(lock) { pendingSendConfirmation != null }) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration)) {
+                if (synchronized(lock) { pendingSendControl != null }) schedulePendingSendControlRetry()
+                else {
+                    val chunks = DraftSegments.split(message)
+                    if (chunks.isNotEmpty())
+                        recoverMessageChunk(target, segmentIndex, chunks, chunks.lastIndex,
+                            chunks.dropLast(1).joinToString(""), requestGeneration,
+                            writeUnconfirmed = false, attempt = 1)
+                }
+            }
+            return
+        }
         var capturedOutgoingBaseline = false
         // For received greetings, refresh the outgoing baseline immediately before the
         // local gesture. The model-request observation may be stale while the remote call
@@ -1537,10 +1577,11 @@ class AiReplyDraftCoordinator(
             if (delivered.compareAndSet(false, true)) {
                 runCatching {
                     scheduler.schedule(0L) {
-                        if (!isAiReplyActive() || !isCurrentGeneration(requestGeneration)) return@schedule
+                        if (!isCurrentGeneration(requestGeneration)) return@schedule
                         val matches = synchronized(lock) {
                             pendingSendConfirmation?.let {
-                                it.sendAttemptId == sendAttemptId && it.requestGeneration == requestGeneration
+                                it.sendAttemptId == sendAttemptId && it.requestGeneration == requestGeneration &&
+                                    (it.target.taskLease == null || it.target.taskLease == captureTaskLease())
                             } == true
                         }
                         if (!matches) return@schedule
@@ -1579,11 +1620,23 @@ class AiReplyDraftCoordinator(
                         pendingSendControl
                     }
                 } ?: return@schedule
-                if (!isCurrentGeneration(pendingControl.requestGeneration) || !isAiReplyActive()) return@schedule
+                if (!isCurrentGeneration(pendingControl.requestGeneration)) return@schedule
                 if (synchronized(lock) {
                         pendingSendConfirmation != null || activeRequestId != pendingControl.requestId
                     }
                 ) return@schedule
+                if (pendingControl.target.taskLease != null && captureTaskLease() != pendingControl.target.taskLease)
+                    return@schedule
+                if (!isAiReplyActive()) {
+                    if (retainedDraftLease(pendingControl.target, pendingControl.requestGeneration)) {
+                        synchronized(lock) {
+                            if (pendingSendControl == pendingControl)
+                                pendingSendControl = pendingControl.copy(observations = pendingControl.observations + 1)
+                        }
+                        schedulePendingSendControlRetry()
+                    }
+                    return@schedule
+                }
                 val verified = runCatching { inputPort.verifyDraft(pendingControl.target, pendingControl.message) }
                     .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
                 if (!verified) {
@@ -1831,6 +1884,19 @@ class AiReplyDraftCoordinator(
 
     private fun isCurrentGeneration(requestGeneration: Long): Boolean =
         generation.get() == requestGeneration
+
+    private fun retainedDraftLease(target: ChatDraftInputTarget, requestGeneration: Long): Boolean =
+        isCurrentGeneration(requestGeneration) && target.taskLease != null &&
+            captureTaskLease() == target.taskLease && hasActiveTaskOwner()
+
+    private fun finishInterruptedModel(
+        target: ChatDraftInputTarget, requestGeneration: Long, requestId: String, reason: String
+    ) {
+        if (!isCurrentGeneration(requestGeneration) ||
+            synchronized(lock) { activeRequestId != requestId }) return
+        finish(if (retainedDraftLease(target, requestGeneration)) "MODEL_PAGE_REVALIDATION_REQUIRED"
+            else reason, requestGeneration)
+    }
 
     private fun hasActiveTaskOwner(): Boolean = synchronized(lock) {
         activeMessageKey != null && activeRequestId != null
@@ -2317,7 +2383,24 @@ class AiReplyDraftCoordinator(
         if (!reserved) return SendConfirmationResult.WAITING
         val scheduled = runCatching {
             scheduler.schedule(0L) {
-                if (!isCurrentGeneration(next.requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return@schedule
+                if (!isCurrentGeneration(next.requestGeneration) ||
+                    synchronized(lock) { activeRequestId != next.requestId } ||
+                    !hasActiveTaskOwner()) return@schedule
+                if (target.taskLease != null && captureTaskLease() != target.taskLease) return@schedule
+                if (!isAiReplyActive()) {
+                    if (retainedDraftLease(target, next.requestGeneration)) {
+                        synchronized(lock) {
+                            if (activeRequestId == next.requestId && pendingNextMessageSegment == null &&
+                                pendingSendConfirmation == null && isCurrentGeneration(next.requestGeneration)) {
+                                pendingNextMessageSegment = next
+                                pending.set(false)
+                            }
+                        }
+                        onLog("AI 消息段推进[PAGE_REVALIDATION_REQUIRED]：保留已确认收据和未开始段，等待新鲜聊天观察")
+                        onSendConfirmationObservationRequested()
+                    }
+                    return@schedule
+                }
                 writeMessageSegment(target, next.segmentIndex, next.requestGeneration)
             }
         }.isSuccess
@@ -2490,7 +2573,8 @@ class AiReplyDraftCoordinator(
             "MODEL_DECISION_MODEL_CALL_FAILED", "MODEL_DECISION_EMPTY_MODEL_OUTPUT",
             "MODEL_DECISION_MODEL_OUTPUT_SCHEMA_INVALID"
         ) || localFallbackFailure
-        val reclaimableFailure = technicalPreSendFailure ||
+        val pageRevalidationRequired = reasonCode == "MODEL_PAGE_REVALIDATION_REQUIRED"
+        val reclaimableFailure = technicalPreSendFailure || pageRevalidationRequired ||
             reasonCode == "MODEL_EMPTY_RETRY_CONTEXT_CHANGED"
         val durableFailureRecorded = if (reclaimableFailure) {
             // An uncertain send is never reclaimed by a model-only failure.
@@ -2537,15 +2621,15 @@ class AiReplyDraftCoordinator(
                 }
             }
             var attempts = 0
-            if (key != null && (technicalPreSendFailure ||
+            if (key != null && (technicalPreSendFailure || pageRevalidationRequired ||
                     reasonCode == "DRAFT_INPUT_CONFIRMED_EMPTY_RETRYABLE")) {
-                attempts = (failedRequests[key]?.first ?: 0) + 1
+                attempts = (failedRequests[key]?.first ?: 0) + if (pageRevalidationRequired) 0 else 1
                 failedRequests[key] = attempts to (nowMillis() + MODEL_FAILURE_RETRY_DELAY_MS)
                 while (failedRequests.size > MAX_PROCESSED_KEYS) failedRequests.remove(failedRequests.keys.first())
                 processedMessageKeys.remove(key)
             }
             terminalLog = requestTrace.finishLocked(requestGeneration, reasonCode)
-            if (technicalPreSendFailure && preSend && durableFailureRecorded &&
+            if ((technicalPreSendFailure || pageRevalidationRequired) && preSend && durableFailureRecorded &&
                 key != null && id != null && originalTarget != null && visitToken != null
             ) AiReplyPreSendModelFailure(
                 requestId = id,
@@ -2557,7 +2641,7 @@ class AiReplyDraftCoordinator(
                 reasonCode = reasonCode,
                 attempts = attempts,
                 retryDelayMs = MODEL_FAILURE_RETRY_DELAY_MS,
-                readyToDefer = attempts >= MODEL_FAILURE_MAX_ATTEMPTS
+                readyToDefer = !pageRevalidationRequired && attempts >= MODEL_FAILURE_MAX_ATTEMPTS
             ) else null
         }
         terminalLog?.let { runCatching { onDiagnosticLog(it) } }

@@ -428,11 +428,11 @@ class AiReplyObservationRuntime(
                 cancelMessageReadRetry()
                 if (sessionRunStarted && isSendConfirmationPending()) {
                     scheduleDeferredSendProofRecheck("STRUCTURE_REQUEST_FAILED")
-                } else schedulePrivatePreSendReadRetry("MESSAGE_READ_ADAPTER_FAILURE")
+                } else scheduleOcrReadRecheck("MESSAGE_READ_ADAPTER_FAILURE")
             },
             onRejectedResult = {
-                if (sessionRunStarted && isSendConfirmationPending()) {
-                    scheduleDeferredSendProofRecheck("STRUCTURE_RESULT_REJECTED")
+                if (sessionRunStarted && isAiReplyActive()) {
+                    scheduleOcrReadRecheck("STRUCTURE_RESULT_REJECTED")
                     true
                 } else false
             }
@@ -4877,17 +4877,28 @@ class AiReplyObservationRuntime(
                         (pageObservationCoordinator.lastPageInspection?.pageKind == ChatPageKind.CHAT_LIST &&
                             receivedGreetingsTaskFlow.traversalStatus() == ReceivedGreetingsTraversalStatus.NAVIGATING))))
 
-    fun requestPageRouteObservation() {
+    fun requestPageRouteObservation(): Boolean {
+        if (!isAiReplyActive() || !sessionRunStarted) return false
         if (isPrivateFollowUpActive()) {
-            if (isAiReplyActive() && sessionRunStarted && !pageObservationCoordinator.hasExplicitInspection())
+            if (!pageObservationCoordinator.hasExplicitInspection())
                 scheduleFullInspectionAfter(fullInspectionDebounceMs)
-            return
+            return true
         }
-        if (!isAiReplyActive() || !sessionRunStarted ||
-            hasProtectedPrivateInspection() || hasProtectedSendInspection()
-        ) return
-        if (pageObservationCoordinator.hasExplicitInspection()) return
+        if (!recoveryContext.pending) {
+            if (receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID)) {
+                val failure = messageReadCoordinator.greetingModelFailureRecovery
+                if (failure != null && messageReadCoordinator.greetingModelFailureRecoveryTask == null)
+                    scheduleGreetingModelFailureRecovery(failure.retryDelayMs)
+            } else if (ownsTask(PRIVATE_MESSAGES_TASK_ID)) {
+                val failure = messageReadCoordinator.privateModelFailureRecovery
+                if (failure != null && messageReadCoordinator.privateModelFailureRecoveryTask == null)
+                    schedulePrivateModelFailureRecovery(failure.retryDelayMs)
+            }
+        }
+        if (hasProtectedPrivateInspection() || hasProtectedSendInspection() ||
+            pageObservationCoordinator.hasExplicitInspection()) return true
         scheduleFullInspection()
+        return true
     }
 
     /** Return true only after the selected AI business runtime has really initialized. */
@@ -6216,7 +6227,7 @@ class AiReplyObservationRuntime(
         }
         if (isPrivateFollowUpActive() || isPrivateDetailSearchInFlight()) return
         if (batch.status == MessageReadStatus.WINDOW_STALE) {
-            if (isSendConfirmationPending()) scheduleDeferredSendProofRecheck("OCR_READ_INVALIDATED")
+            scheduleOcrReadRecheck("OCR_READ_INVALIDATED")
             return
         }
         // A busy adapter did not perform recognition. It is never a draft/send/sample batch.
@@ -6239,6 +6250,7 @@ class AiReplyObservationRuntime(
             val reason = greetingBindingRejectReason(snapshot)
             if (reason != null || batch.windowSessionKey != receivedGreetingsTaskFlow.greetingChatBinding?.windowSessionKey) {
                 onLog("GREETING_CHAT_BATCH_REJECTED reason=${reason ?: "MESSAGE_WINDOW_MISMATCH"}")
+                scheduleOcrReadRecheck("GREETING_CHAT_BATCH_REVALIDATION")
                 return
             }
             if (batch.ocrAttempted || batch.ocrTargets.isEmpty()) messageReadCoordinator.latestGreetingMessageBatch = batch
@@ -6292,6 +6304,9 @@ class AiReplyObservationRuntime(
             // Only the verified private recovery transaction may rearm a failed request.
             // An ordinary OCR observation cannot bypass the durable no-send/composer gate.
             onLog("AI 私聊模型恢复[MODEL_FAILURE_READ_HELD]：技术失败等待原会话与空输入框复核；不启动新草稿")
+            val failure = messageReadCoordinator.privateModelFailureRecovery
+            if (failure != null && messageReadCoordinator.privateModelFailureRecoveryTask == null)
+                schedulePrivateModelFailureRecovery(failure.retryDelayMs)
             return
         }
         if (batch.ocrAttempted) {
@@ -6355,7 +6370,8 @@ class AiReplyObservationRuntime(
                         return@schedule
                     }
                     if (fresh == null || !isFreshCurrentTargetForIdentityFallback(fresh)) {
-                        onLog("AI 身份降级计时：当前页面不属于已复核目标聊天；不处理历史或草稿，等待安全恢复")
+                        onLog("AI 身份降级计时：当前页面不属于已复核目标聊天；不处理历史或草稿，交回原任务复核")
+                        requestPageRouteObservation()
                         return@schedule
                     }
                     privateMessagesTraversalTaskExecutor.identityCaptureTerminalSessionKey = timeoutSessionKey
@@ -6450,6 +6466,7 @@ class AiReplyObservationRuntime(
                                         "restoredChatSurface=$restoredSurfaceMatches；" +
                                         "辅助标题匹配=$auxiliaryHeaderMatches；身份或目标证据不足，暂不生成草稿"
                                 )
+                                scheduleOcrReadRecheck("IDENTITY_BINDING_UNVERIFIED")
                                 return
                             }
                         } else {
@@ -6701,14 +6718,15 @@ class AiReplyObservationRuntime(
                     "nextAction=${draftAdmission.recoveryAction}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面")
                 val retryGeneration = ++messageReadCoordinator.draftRetryGeneration
                 messageReadCoordinator.draftRetryTask = scheduler.schedule(700L * messageReadCoordinator.draftReadRetries) {
-                    if (retryGeneration != messageReadCoordinator.draftRetryGeneration ||
-                        visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration ||
+                    if (retryGeneration != messageReadCoordinator.draftRetryGeneration) return@schedule
+                    messageReadCoordinator.draftRetryTask = null
+                    if (visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration ||
                         !isAiReplyActive()
                     ) return@schedule
-                    messageReadCoordinator.draftRetryTask = null
                     val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
                     if (fresh == null || !hasSameWindowSession(snapshot, fresh)) {
-                        onLog("AI 消息复读停止：窗口或会话已变化")
+                        onLog("AI 消息复读停止：窗口或会话已变化；交回原任务只读复核")
+                        scheduleOcrReadRecheck("DRAFT_RETRY_PAGE_UNVERIFIED")
                         return@schedule
                     }
                     readVisibleMessages(fresh)
@@ -9927,7 +9945,7 @@ class AiReplyObservationRuntime(
         if (messageReadCoordinator.messageReadRetryCount >= MAX_MESSAGE_LIST_RETRIES) {
             onLog("AI 模式消息列表连续不可用；已完成 $MAX_MESSAGE_LIST_RETRIES 次延迟重试，等待下一次界面事件")
             cancelMessageReadRetry()
-            schedulePrivatePreSendReadRetry("MESSAGE_LIST_UNAVAILABLE")
+            scheduleOcrReadRecheck("MESSAGE_LIST_UNAVAILABLE")
             return
         }
 
@@ -9952,6 +9970,7 @@ class AiReplyObservationRuntime(
                 pageObservationCoordinator.lastPageInspection = refreshed
                 pageObservationCoordinator.lastRegionFingerprint = ""
                 cancelMessageReadRetry()
+                scheduleOcrReadRecheck("MESSAGE_LIST_PAGE_UNVERIFIED")
                 return@schedule
             }
             pageObservationCoordinator.lastPageInspection = refreshed
@@ -10108,6 +10127,7 @@ class AiReplyObservationRuntime(
         } else {
             schedulePrivatePreSendReadRetry(reason)
         }
+        requestPageRouteObservation()
     }
 
     private fun invalidateMessageReadTransaction(): Unit = messageReadCoordinator.invalidateMessageReadTransaction()

@@ -37,8 +37,7 @@ internal class AiReplyModeRuntimeAdapter(
         if (!isCurrent()) return false
         // The AI owner selects its current private/greeting checkpoint and preserves
         // protected send/gesture verification reads. No startup/reset or lease claim.
-        runtime().requestPageRouteObservation()
-        return true
+        return runtime().requestPageRouteObservation()
     }
 
     override fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) {

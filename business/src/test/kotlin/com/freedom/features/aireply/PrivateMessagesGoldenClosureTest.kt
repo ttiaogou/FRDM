@@ -647,8 +647,9 @@ internal object GoldenRuntimeFailureInjections {
             val answer = "你好呀今天好吗"
             val secondAnswer = "明天再聊呀"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
-                    "NEXT_SEGMENT_OCR_RECOVERY")) {
-                val multiSegment = scenario == "NEXT_SEGMENT_OCR_RECOVERY"
+                    "MODEL_READY_LOST", "RUNTIME_READY_LOST", "SEND_CONTROL_READY_LOST",
+                    "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST")) {
+                val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
                 val scheduler = FakeScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -664,6 +665,8 @@ internal object GoldenRuntimeFailureInjections {
                         MessageContentQuality.VERIFIED)), 1, 1, false, 1L,
                     completeTailRowBounds = ScreenRect(0, 10, 100, 30))
                 var ready = true
+                var runtimeReady = true
+                var interruptedModel: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
@@ -708,10 +711,11 @@ internal object GoldenRuntimeFailureInjections {
                             if (!ready) ChatDraftInputStatus.STALE_CHAT
                             else if (composer == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
                     },
-                    scheduler = scheduler, isAiReplyActive = { true }, onLog = {},
+                    scheduler = scheduler, isAiReplyActive = { runtimeReady }, onLog = {},
                     createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
                         override fun generate(request: AiModelRequest): AiModelResult {
                             modelCalls++
+                            if (scenario == "MODEL_READY_LOST") runtimeReady = false
                             return AiModelResult("""{"action":"REPLY","reason":"OK","draft":"$modelDraft"}""",
                                 "fake", "fake", TokenUsage(10, 20), "stop")
                         }
@@ -732,11 +736,33 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
+                    onPreSendModelFailure = { interruptedModel = it },
                     capturePrivatePreSendOutgoingKeys = { emptySet() },
                     captureGreetingPreSendOutgoingKeys = { emptySet() }
                 )
                 assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
+                if (scenario == "MODEL_READY_LOST") {
+                    val failure = requireNotNull(interruptedModel)
+                    assertEquals("MODEL_PAGE_REVALIDATION_REQUIRED", failure.reasonCode)
+                    assertEquals(lease, failure.taskLease)
+                    assertEquals(0, failure.attempts)
+                    assertFalse(failure.readyToDefer)
+                    assertFalse(coordinator.isPending)
+                    assertTrue(segments.isEmpty())
+                    assertEquals(1, modelCalls)
+                    assertEquals(0, sendCalls)
+                    assertTrue(writes.isEmpty())
+                    continue
+                }
                 runUntil(scheduler, 30) { writes.size == 1 }
+                if (scenario == "RUNTIME_READY_LOST") {
+                    runtimeReady = false
+                    repeat(7) { scheduler.runNext() }
+                    assertEquals(1, writes.size)
+                    assertEquals(0, sendCalls)
+                    assertTrue(coordinator.isPending)
+                    runtimeReady = true
+                }
                 if (scenario in setOf("VERIFY_HIDDEN", "USER_EDIT", "RESET")) {
                     ready = false
                     repeat(7) { scheduler.runNext() }
@@ -766,6 +792,13 @@ internal object GoldenRuntimeFailureInjections {
                     assertEquals(1, sendCalls)
                     assertEquals(ReplySegmentTaskStatus.PENDING_SEND,
                         (if (multiSegment) segments.values.single { it.segmentIndex == 0 } else segments.values.single()).status)
+                }
+                if (scenario == "SEND_CONTROL_READY_LOST") {
+                    runtimeReady = false
+                    repeat(4) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    assertTrue(coordinator.isSendControlRecoveryPending)
+                    runtimeReady = true
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
                 assertEquals(1, modelCalls)
@@ -835,6 +868,19 @@ internal object GoldenRuntimeFailureInjections {
                     val resumed = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 5L), snapshot)
                     assertEquals(SendConfirmationResult.WAITING, resumed.status)
                     assertNull(resumed.finalSendConfirmationId)
+                    if (scenario == "NEXT_SEGMENT_READY_LOST") {
+                        runtimeReady = false
+                        scheduler.runNext()
+                        assertEquals(checkpoint, coordinator.nextSegmentConfirmedObservationId)
+                        assertEquals(first, segments[first.taskId])
+                        assertEquals(second, segments[second.taskId])
+                        assertEquals(previousWrites, writes)
+                        assertEquals(2, sendCalls)
+                        runtimeReady = true
+                        val again = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 6L), snapshot)
+                        assertEquals(SendConfirmationResult.WAITING, again.status)
+                        assertNull(again.finalSendConfirmationId)
+                    }
                     runUntil(scheduler, 30) { sendCalls == 3 && coordinator.isSendConfirmationPending }
                     assertEquals(secondAnswer, composer)
                     assertEquals(1, modelCalls)

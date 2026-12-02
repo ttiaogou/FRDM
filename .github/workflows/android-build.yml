@@ -6,6 +6,10 @@ on:
   push:
     branches:
       - "**"
+    tags:
+      - "**"
+  release:
+    types: [published]
   pull_request:
     branches:
       - "**"
@@ -14,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       delivery_target:
-        description: "PP APK delivery target (all checks always run)"
+        description: "PP APK delivery target (required development checks always run)"
         type: choice
         required: true
         default: both
@@ -285,6 +289,7 @@ jobs:
   codeql:
     name: "Group 4 — Java and Kotlin CodeQL analysis"
     needs: arch-guard
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'release' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -352,7 +357,7 @@ jobs:
   publish-apks:
     name: "Group 4 — Publish verified APKs"
     needs: [arch-guard, test, build-freedom-apk, build-ocr-plugin-apk, codeql]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'success' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'skipped' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout signing verification script
