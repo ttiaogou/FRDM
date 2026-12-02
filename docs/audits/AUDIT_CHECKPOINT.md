@@ -8,6 +8,40 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第三阶段第六批：A10（2026-12-01）
+
+- reviewedHead: `92035a56d8a1497ab3202455fe44c9ab713b6107`；reviewedTree: `704c7b9fd0ad4118e8824b4a3be93795547bce7f`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46784403630](https://github.com/ttiaogou/FRDM/actions/runs/46784403630) 实际发现 320 个用例、全部通过（197.149s），前 5 批 149 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 通过。
+- 本批新增 `tools/architecture/test_engineering_delivery.py`（A10，22 个活动用例）：business_results 5、normalize_agent_parts 2、G01A 文档引用 2、R09B followup cleanup 1、R09B legacy inventory 2、R09F APK 交付 6、综合 verifier 4。保留原测试方法、setUp/setUpClass、check、make_root、原 G01A 全部扫描及分类 helper、R09B 词法扫描 helper、R09F violations 与构建/签名负向注入。相同 MODULES 元组复用；冲突标识符作可逆重命名：业务结果 violations → business_result_violations，交付 violations → apk_delivery_violations，两个 inventory → document_inventory/source_inventory。保留各自原函数语义与调用；不恢复历史逆向冻结，不修改现有门禁。G01A 与 R09B 的候选报告仍为 advisory，不将候选变成删除许可。R09F 签名与权限复合检查主归 A10、关联 A08。
+- 6 批累计迁入 171/171，剩余 0 项。全量 171 条原执行 ID 与第一阶段冻结 CI 46771010905 的架构任务 143084441625 实际 PASS ID 集合精确一致；新 ID 一对一且无重叠。上一批 320 个实际 PASS ID 含全部原 171 及前 5 批新 149；最后 22 个新 ID 待本次 CI。预计过渡期 discovery 342 项（171+171），不是新增保护数量。新结构为 A01 10、A02 26、A03 26、A04 8、A05 42、A06 2、A07 16、A08 暂无独立文件、A09 19、A10 22，共 9 个实际活动测试文件。尚未切换、删除或停用旧测试。
+- 第三阶段内容迁移完毕（本次 CI 待验），下一阶段为全量覆盖对照、依赖核验及缺口补齐。须逐项核对 171 组方法及必要 fixture/helper、常量、导入、生产检测调用；核查所有非活动历史模块的传递依赖、源码/文档引用及实际独立发现范围，核验新体系无需旧模块即可执行并保持原退化拦截；区分原有契约的迁移缺口与原体系自身的新增覆盖需求（含 A08）。第五阶段获授权后才统一退役已等效替代的旧文件并保持历史备份。生产源码、行为测试、CI、硬检测引擎、现行规范、历史备份均不改动。
+
+| 原执行 ID | 新执行 ID |
+| --- | --- |
+| `test_business_results.BusinessResultsTest.test_passed_scenarios_not_file_contents_are_required` | `test_engineering_delivery.BusinessResultsTest.test_passed_scenarios_not_file_contents_are_required` |
+| `test_business_results.BusinessResultsTest.test_missing_skipped_and_failed_scenarios_block` | `test_engineering_delivery.BusinessResultsTest.test_missing_skipped_and_failed_scenarios_block` |
+| `test_business_results.BusinessResultsTest.test_missing_contract_and_reports_block` | `test_engineering_delivery.BusinessResultsTest.test_missing_contract_and_reports_block` |
+| `test_business_results.BusinessResultsTest.test_fault_injection_each_golden_closure_blocks_delivery` | `test_engineering_delivery.BusinessResultsTest.test_fault_injection_each_golden_closure_blocks_delivery` |
+| `test_business_results.BusinessResultsTest.test_fault_injection_cannot_alias_three_closures_to_one_test` | `test_engineering_delivery.BusinessResultsTest.test_fault_injection_cannot_alias_three_closures_to_one_test` |
+| `test_normalize_agent_parts.NormalizeAgentPartsTest.test_normalizes_only_after_full_archive_match` | `test_engineering_delivery.NormalizeAgentPartsTest.test_normalizes_only_after_full_archive_match` |
+| `test_normalize_agent_parts.NormalizeAgentPartsTest.test_refuses_corrupt_source_without_mutating_files` | `test_engineering_delivery.NormalizeAgentPartsTest.test_refuses_corrupt_source_without_mutating_files` |
+| `test_pp_g01a_document_inventory.DocumentReferenceInventoryTest.test_repository_document_reference_inventory` | `test_engineering_delivery.DocumentReferenceInventoryTest.test_repository_document_reference_inventory` |
+| `test_pp_g01a_document_inventory.DocumentReferenceInventoryTest.test_local_target_classification` | `test_engineering_delivery.DocumentReferenceInventoryTest.test_local_target_classification` |
+| `test_pp_r09b_followup_cleanup.PpR09bFollowupCleanupTest.test_retired_symbols_and_live_overlay_entry` | `test_engineering_delivery.RetiredComponentEntryTest.test_retired_symbols_and_live_overlay_entry` |
+| `test_pp_r09b_legacy_inventory.PpR09bLegacyInventoryTest.test_inventory_distinguishes_bodies_literals_and_references` | `test_engineering_delivery.SourceInventoryAdvisoryTest.test_inventory_distinguishes_bodies_literals_and_references` |
+| `test_pp_r09b_legacy_inventory.PpR09bLegacyInventoryTest.test_whole_module_inventory_advisory` | `test_engineering_delivery.SourceInventoryAdvisoryTest.test_whole_module_inventory_advisory` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_independent_runners_and_apk_signature_verification` | `test_engineering_delivery.ApkDeliveryTest.test_independent_runners_and_apk_signature_verification` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_rejects_removed_signer_check_or_duplicate_ocr_delivery` | `test_engineering_delivery.ApkDeliveryTest.test_rejects_removed_signer_check_or_duplicate_ocr_delivery` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_rejects_serial_build_or_upload_and_failure_masking` | `test_engineering_delivery.ApkDeliveryTest.test_rejects_serial_build_or_upload_and_failure_masking` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_rejects_duplicate_assembly_or_comparison_build` | `test_engineering_delivery.ApkDeliveryTest.test_rejects_duplicate_assembly_or_comparison_build` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_development_signing_does_not_replace_release_or_signature_permission` | `test_engineering_delivery.ApkDeliveryTest.test_development_signing_does_not_replace_release_or_signature_permission` |
+| `test_pp_r09f_apk_delivery.PpR09fApkDeliveryTest.test_optional_development_signer_and_default_debug_apk` | `test_engineering_delivery.ApkDeliveryTest.test_optional_development_signer_and_default_debug_apk` |
+| `test_verify_boundaries.ArchitectureVerifierUnitTest.test_large_classes_are_advisories_not_automatic_violations` | `test_engineering_delivery.EngineeringVerifierTest.test_large_classes_are_advisories_not_automatic_violations` |
+| `test_verify_boundaries.ArchitectureVerifierUnitTest.test_current_agents_manifest_and_parts_pass_integrity_check` | `test_engineering_delivery.EngineeringVerifierTest.test_current_agents_manifest_and_parts_pass_integrity_check` |
+| `test_verify_boundaries.ArchitectureVerifierUnitTest.test_agents_integrity_rejects_modified_or_missing_content` | `test_engineering_delivery.EngineeringVerifierTest.test_agents_integrity_rejects_modified_or_missing_content` |
+| `test_verify_boundaries.ArchitectureVerifierUnitTest.test_agents_integrity_rejects_manifest_mismatch` | `test_engineering_delivery.EngineeringVerifierTest.test_agents_integrity_rejects_manifest_mismatch` |
+
+
 ## PP-DEV 架构测试体系重建第三阶段第五批：A09（2026-12-01）
 
 - reviewedHead: `a9ceafd45e80bfa7a7e21dc6e0a416628de7597d`；reviewedTree: `b617c49c0087a412f4745173906c1d7fda747b8b`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46783048933](https://github.com/ttiaogou/FRDM/actions/runs/46783048933) 实际发现 301 个用例、全部通过（195.613s），前 4 批 130 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 在本轮初次核验时尚未完成。
