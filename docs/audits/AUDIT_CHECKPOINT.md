@@ -6,6 +6,34 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第三阶段第四批：A07/A08（2026-12-01）
+
+- reviewedHead: `ad5502e376fc5f9022922ca7fd952c39fc1831ec`；reviewedTree: `8f516d1505c31e098c2120baf8a6c51e9beb7652`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46781704728](https://github.com/ttiaogou/FRDM/actions/runs/46781704728) 实际发现 285 个用例、全部通过（224.755s），前 3 批 114 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 在本次核验时尚未完成。未把未完成的检查标记通过。
+- 本批新增 `tools/architecture/test_ai_boundaries.py`（A07，16 个活动用例），四个 AI gateway/policy/registry 模块各 3 个，M01C 草稿读取边界 2 个，M01D2C 消息分类及已确认行消费边界 2 个。原方法名称、setUpClass、正反例、subTest、真实源码检查与辅助函数完整保留；原 APP 常量值一致并共用。为消除同一文件的全局命名冲突，M01C AI → DRAFT_AI_ROOT，M01D2C POLICY → ROW_CANDIDATE_POLICY，仅可逆标识符重命名，不修改字符串、预期或断言。保持三个原正则清理 helper 与各自调用，不强行归并语义。新文件不导入旧测试模块。
+- A08：核对上一批实际执行 ID 去除 114 条已迁映射后的 57 条剩余原用例，未识别出适合独立迁入 A08 的未归属用例。OCR host/plugin 依赖隔离已在 A01（既有硬检测器仍检验 AIDL 契约及插件模块边界），B06/B07 原持久化及 OCR 行为测试不动；R09F 开发/发布签名与签名权限复合检查主归 A10，D02 证据预算、隐私与来源复合检查主归 A09，M01D2C 已确认行持久化约束主归 A07，均关联 A08、不拆散或重复迁入。保留 A08 管理分类，不建立空壳 test_data_security.py。此结论仅限迁移原 171 项，不代表 §12 数据与通信安全全部覆盖；网络传输/证书验证、密钥存储、敏感数据与 IPC 等实际覆盖缺口须在第四阶段逐契约审计，未核验项不得宣称已保护。
+- 累计迁入 130/171，余 41 项（A09 19、A10 22，待实际逐方法核对）；本批 16 个新 ID 与前 3 批 114 个 ID 无重叠。过渡期原 171 项仍执行，预计 discovery 301 项（171+130），不是新增保护数量。未退役旧文件，生产源码、行为测试、CI、硬检测引擎与历史备份均不改动。新 CI 和后续退化对照待验。下一批 A09。
+
+| 原执行 ID | 新执行 ID |
+| --- | --- |
+| `test_ai_decision_gateway_wiring.AiDecisionGatewayWiringTest.test_draft_coordinator_depends_on_gateway_not_engine_or_transport` | `test_ai_boundaries.AiDecisionGatewayWiringTest.test_draft_coordinator_depends_on_gateway_not_engine_or_transport` |
+| `test_ai_decision_gateway_wiring.AiDecisionGatewayWiringTest.test_application_uses_one_gateway_factory_and_distinct_business_identities` | `test_ai_boundaries.AiDecisionGatewayWiringTest.test_application_uses_one_gateway_factory_and_distinct_business_identities` |
+| `test_ai_decision_gateway_wiring.AiDecisionGatewayWiringTest.test_gateway_does_not_gain_ui_or_second_provider_implementation` | `test_ai_boundaries.AiDecisionGatewayWiringTest.test_gateway_does_not_gain_ui_or_second_provider_implementation` |
+| `test_ai_decision_policy_contracts.AiDecisionPolicyContractsBoundaryTest.test_contracts_remain_in_business_and_never_depend_on_platform_adapters` | `test_ai_boundaries.AiDecisionPolicyContractsBoundaryTest.test_contracts_remain_in_business_and_never_depend_on_platform_adapters` |
+| `test_ai_decision_policy_contracts.AiDecisionPolicyContractsBoundaryTest.test_gateway_reuses_existing_model_outcome_without_second_transport` | `test_ai_boundaries.AiDecisionPolicyContractsBoundaryTest.test_gateway_reuses_existing_model_outcome_without_second_transport` |
+| `test_ai_decision_policy_contracts.AiDecisionPolicyContractsBoundaryTest.test_policy_is_declarative_and_registry_returns_nullable_unknown` | `test_ai_boundaries.AiDecisionPolicyContractsBoundaryTest.test_policy_is_declarative_and_registry_returns_nullable_unknown` |
+| `test_ai_reply_business_policies.AiReplyBusinessPoliciesBoundaryTest.test_separate_policies_declare_distinct_history_scope_but_same_model_contract` | `test_ai_boundaries.AiReplyBusinessPoliciesBoundaryTest.test_separate_policies_declare_distinct_history_scope_but_same_model_contract` |
+| `test_ai_reply_business_policies.AiReplyBusinessPoliciesBoundaryTest.test_composition_uses_strategies_for_private_identity_and_draft_history` | `test_ai_boundaries.AiReplyBusinessPoliciesBoundaryTest.test_composition_uses_strategies_for_private_identity_and_draft_history` |
+| `test_ai_reply_business_policies.AiReplyBusinessPoliciesBoundaryTest.test_policies_cannot_take_over_page_read_ocr_gestures_or_send` | `test_ai_boundaries.AiReplyBusinessPoliciesBoundaryTest.test_policies_cannot_take_over_page_read_ocr_gestures_or_send` |
+| `test_ai_reply_policy_registry_wiring.AiReplyPolicyRegistryWiringTest.test_registry_is_closed_to_unknown_task_ids` | `test_ai_boundaries.AiReplyPolicyRegistryWiringTest.test_registry_is_closed_to_unknown_task_ids` |
+| `test_ai_reply_policy_registry_wiring.AiReplyPolicyRegistryWiringTest.test_root_shares_one_registry_with_both_callbacks_and_model_path` | `test_ai_boundaries.AiReplyPolicyRegistryWiringTest.test_root_shares_one_registry_with_both_callbacks_and_model_path` |
+| `test_ai_reply_policy_registry_wiring.AiReplyPolicyRegistryWiringTest.test_draft_requests_are_admitted_by_registry_and_retry_keeps_source_policy` | `test_ai_boundaries.AiReplyPolicyRegistryWiringTest.test_draft_requests_are_admitted_by_registry_and_retry_keeps_source_policy` |
+| `test_pp_m01c_draft_read_boundary.M01CDraftReadBoundaryTest.test_draft_consumes_effective_sequence_not_platform_classification` | `test_ai_boundaries.DraftReadBoundaryTest.test_draft_consumes_effective_sequence_not_platform_classification` |
+| `test_pp_m01c_draft_read_boundary.M01CDraftReadBoundaryTest.test_recovery_proof_is_not_send_or_return_authority` | `test_ai_boundaries.DraftReadBoundaryTest.test_recovery_proof_is_not_send_or_return_authority` |
+| `test_pp_m01d2c_positive_message_boundary.M01D2CPositiveMessageBoundaryTest.test_retired_classification_cannot_return_to_tracked_kotlin` | `test_ai_boundaries.PositiveMessageBoundaryTest.test_retired_classification_cannot_return_to_tracked_kotlin` |
+| `test_pp_m01d2c_positive_message_boundary.M01D2CPositiveMessageBoundaryTest.test_history_and_dedup_use_existing_confirmed_row_contract` | `test_ai_boundaries.PositiveMessageBoundaryTest.test_history_and_dedup_use_existing_confirmed_row_contract` |
+
+
 ## PP-DEV 架构测试体系重建第三阶段第三批：A05/A06（2026-12-01）
 
 - reviewedHead: `1f50d495754ca1b4245e408d94ce4cef9bfc4646`；reviewedTree: `a1ae7e8993acf00b97af354c9f788f5c0a6664ba`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46780328816](https://github.com/ttiaogou/FRDM/actions/runs/46780328816) 实际发现 241 个用例、全部通过（179.994s），前两批 70 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建及 CodeQL 通过；发布跳过。

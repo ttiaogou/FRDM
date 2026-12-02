@@ -1,0 +1,258 @@
+"""A07: AI decisions, business policies and message admission boundaries.
+
+Migrated active tests from the frozen PP-DEV baseline.
+Original tests remain active until the verified cutover.
+"""
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+def code(path: str) -> str:
+    source = (ROOT / path).read_text(encoding="utf-8")
+    return re.sub(r"/\*[\s\S]*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"", "", source)
+
+
+
+AI = "business/src/main/kotlin/com/freedom/features/aireply/ai/AiDecisionGateway.kt"
+POLICY = "business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt"
+REGISTRY = "business/src/main/kotlin/com/freedom/features/aireply/policy/PolicyRegistry.kt"
+
+
+def code_only(text: str) -> str:
+    return re.sub(r"/\*[\s\S]*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"",
+                  "", text)
+
+
+
+POLICY_ROOT = "business/src/main/kotlin/com/freedom/features/aireply/policy/"
+APP = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+
+def strip_noncode(text: str) -> str:
+    return re.sub(r'"""[\s\S]*?"""|/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"', "", text)
+
+
+BUSINESS = "business/src/main/kotlin/com/freedom/features/aireply/"
+
+def noncode_removed(text: str) -> str:
+    return re.sub(r'"""[\s\S]*?"""|/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"', "", text)
+
+
+DRAFT_AI_ROOT = ROOT / "business/src/main/kotlin/com/freedom/features/aireply"
+
+
+ADAPTER = ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt"
+MODEL = ROOT / "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt"
+ROW_CANDIDATE_POLICY = ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt"
+INDEX = ROOT / "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndex.kt"
+
+RETIRED = re.compile(r"ChatMessageRowKind\s*\.\s*(SYSTEM_NOTICE|SYSTEM_CARD|TIME_SEPARATOR)\b|"
+                     r"ChatMessageRowReason\s*\.\s*(NOTICE_LAYOUT|SYSTEM_CARD_LAYOUT|TIMESTAMP_LAYOUT)\b|"
+                     r"\bisObservedAuxiliaryFeedCard\s*\(")
+
+class AiDecisionGatewayWiringTest(unittest.TestCase):
+    def test_draft_coordinator_depends_on_gateway_not_engine_or_transport(self):
+        source = code("business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt")
+        self.assertIn("private val createGateway:", source)
+        self.assertIn("createGateway(configuration).decide(", source)
+        self.assertIn("ModelDecisionRequest(", source)
+        self.assertNotIn("AiReplyDecisionEngine(", source)
+        self.assertNotIn("createProvider(", source)
+        self.assertNotIn("AiModelTransport(", source)
+
+    def test_application_uses_one_gateway_factory_and_distinct_business_identities(self):
+        source = code("app/src/main/java/com/freedom/app/AppCompositionRoot.kt")
+        self.assertEqual(1, len(re.findall(r"createGateway\s*=", source)))
+        self.assertIn("EngineBackedAiDecisionGateway(", source)
+        self.assertIn("policyRegistry = root.aiReplyPolicyRegistry", source)
+        self.assertIn("taskId = privatePolicy.taskId", source)
+        self.assertIn("taskId = greetingPolicy.taskId", source)
+
+    def test_gateway_does_not_gain_ui_or_second_provider_implementation(self):
+        source = code("business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt")
+        self.assertIn("AiReplyDecisionEngine(", source)
+        self.assertIn("return engine.decide(", source)
+        self.assertNotRegex(source, r"\b(?:sendDraft|dispatchGesture|navigateBack|readRecentMessages|"
+                                    r"writeDraft|performAction)\s*\(")
+        self.assertNotIn("AiModelTransport(", source)
+
+class AiDecisionPolicyContractsBoundaryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sources = {}
+        for path in (AI, POLICY, REGISTRY):
+            cls.sources[path] = (ROOT / path).read_text(encoding="utf-8")
+
+    def test_contracts_remain_in_business_and_never_depend_on_platform_adapters(self):
+        forbidden = (
+            r"\bimport\s+android(?:x)?\.",
+            r"\bimport\s+com\.freedom\.(?:adapters|data|application|accessibility|ui)\.",
+            r"\b(?:dispatchGesture|executeGesture|performAction|navigateBackToSessionList|"
+            r"sendDraft|persistChatSample|setText|onAccessibilityEvent)\s*\(",
+            r"\b(?:AccessibilityService|AccessibilityNodeInfo|ChatPageSnapshot|"
+            r"GestureApi|TaskCoordinator|UnifiedRecoveryTransactionManager)\b",
+        )
+        for path, source in self.sources.items():
+            with self.subTest(path=path):
+                code = code_only(source)
+                for rule in forbidden:
+                    self.assertNotRegex(code, rule)
+
+    def test_gateway_reuses_existing_model_outcome_without_second_transport(self):
+        gateway = code_only(self.sources[AI])
+        self.assertRegex(gateway, r"\binterface\s+AiDecisionGateway\b")
+        self.assertRegex(gateway, r"\bfun\s+decide\s*\(")
+        self.assertIn("typealias ModelDecisionOutcome = AiReplyEvaluation", gateway)
+        self.assertNotRegex(gateway, r"\b(?:interface|class)\s+AiModelTransport\b")
+        self.assertNotRegex(gateway, r"\b(?:DeepSeekAiModelTransport|OpenAiCompatibleAiModelTransport)\b")
+
+    def test_policy_is_declarative_and_registry_returns_nullable_unknown(self):
+        policy = code_only(self.sources[POLICY])
+        registry = code_only(self.sources[REGISTRY])
+        for declaration in ("TaskPolicy", "TaskTriggerEvidence", "TaskPerceptionConfig",
+                            "ContextPolicy", "TaskFailure", "TaskRecoveryDirective"):
+            self.assertIn(declaration, policy)
+        for function in ("evaluateTrigger", "perceptionConfig", "contextPolicy",
+                         "modelContract", "recoveryDirective"):
+            self.assertRegex(policy, r"\bfun\s+" + function + r"\s*\(")
+        self.assertRegex(registry, r"\binterface\s+PolicyRegistry\b")
+        self.assertRegex(registry, r"\bfun\s+resolve\(taskId:\s*String\):\s*TaskPolicy\?")
+
+class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
+    def test_separate_policies_declare_distinct_history_scope_but_same_model_contract(self):
+        greetings = (ROOT / (POLICY_ROOT + "ReceivedGreetingsPolicy.kt")).read_text(encoding="utf-8")
+        private = (ROOT / (POLICY_ROOT + "PrivateMessagesPolicy.kt")).read_text(encoding="utf-8")
+        self.assertIn("ModelContextScope.CURRENT_WINDOW_ONLY", greetings)
+        self.assertIn("ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW", private)
+        for source in (greetings, private):
+            self.assertIn(": TaskPolicy", source)
+            self.assertIn("AiReplyModelContracts.currentOutput()", source)
+
+    def test_composition_uses_strategies_for_private_identity_and_draft_history(self):
+        app = (ROOT / APP).read_text(encoding="utf-8")
+        preload = app.split("prepareDraftHistory = { identity, snapshot ->", 1)[1].split(
+            "onDraftConversationObserved = {", 1)[0]
+        private = app.split("onDraftConversationObserved = {", 1)[1].split(
+            "onGreetingDraftConversationObserved = {", 1)[0]
+        greeting = app.split("onGreetingDraftConversationObserved = {", 1)[1].split(
+            "onSendTransaction = {", 1)[0]
+        self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)", preload)
+        self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)", private)
+        self.assertIn("privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)", preload)
+        self.assertIn("privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)", private)
+        self.assertIn("privatePolicy.contextPolicy().selectHistory(history)", private)
+        self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)", greeting)
+        self.assertIn("greetingPolicy.contextPolicy().selectHistory(null)", greeting)
+        self.assertNotIn("loadDraftHistory(", greeting)
+        self.assertNotIn("ContactHistoryResolver(", greeting)
+        self.assertIn("taskId = privatePolicy.taskId", private)
+        self.assertIn("taskId = greetingPolicy.taskId", greeting)
+
+    def test_policies_cannot_take_over_page_read_ocr_gestures_or_send(self):
+        for name in ("ReceivedGreetingsPolicy.kt", "PrivateMessagesPolicy.kt", "AiReplyTaskPolicyDefaults.kt"):
+            source = strip_noncode((ROOT / (POLICY_ROOT + name)).read_text(encoding="utf-8"))
+            with self.subTest(name=name):
+                self.assertNotRegex(source, r"\bimport\s+(?:android|androidx|com\.freedom\.adapters|com\.freedom\.data)\.")
+                self.assertNotRegex(source, r"\b(?:dispatchGesture|performAction|sendDraft|writeDraft|"
+                                            r"readRecentMessages|persistChatSample|schedule|claimOwnership)\s*\(")
+                self.assertNotRegex(source, r"\b(?:ChatPagePort|ChatMessagePort|GestureApi|"
+                                            r"TaskCoordinator|UnifiedRecoveryTransactionManager)\b")
+
+class AiReplyPolicyRegistryWiringTest(unittest.TestCase):
+    def test_registry_is_closed_to_unknown_task_ids(self):
+        registry = (ROOT / (BUSINESS + "policy/AiReplyPolicyRegistry.kt")).read_text(encoding="utf-8")
+        self.assertIn("object AiReplyPolicyRegistry : PolicyRegistry", registry)
+        self.assertIn("ReceivedGreetingsPolicy.taskId -> ReceivedGreetingsPolicy", registry)
+        self.assertIn("PrivateMessagesPolicy.taskId -> PrivateMessagesPolicy", registry)
+        self.assertIn("else -> null", registry)
+        self.assertNotRegex(noncode_removed(registry), r"\b(?:claimOwnership|sendDraft|dispatchGesture|readRecentMessages)\s*\(")
+
+    def test_root_shares_one_registry_with_both_callbacks_and_model_path(self):
+        root = (ROOT / APP).read_text(encoding="utf-8")
+        self.assertIn("val aiReplyPolicyRegistry: PolicyRegistry = AiReplyPolicyRegistry", root)
+        self.assertIn("policyRegistry = root.aiReplyPolicyRegistry", root)
+        self.assertEqual(2, root.count("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)"))
+        self.assertEqual(1, root.count("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)"))
+        self.assertNotIn("PrivateMessagesPolicy.contextPolicy()", root)
+        self.assertNotIn("ReceivedGreetingsPolicy.contextPolicy()", root)
+        self.assertIn("onDraftConversationObserved = {", root)
+        self.assertIn("onGreetingDraftConversationObserved = {", root)
+
+    def test_draft_requests_are_admitted_by_registry_and_retry_keeps_source_policy(self):
+        coordinator = (ROOT / (BUSINESS + "ai/AiReplyDraftCoordinator.kt")).read_text(encoding="utf-8")
+        self.assertGreaterEqual(coordinator.count("policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }"), 2)
+        self.assertIn("policy.contextPolicy().selectHistory(history)", coordinator)
+        self.assertIn("outputContract = policy.modelContract()", coordinator)
+        self.assertIn("taskId = policy.taskId", coordinator)
+        self.assertIn("policy, contextScope, emptyRetryAttempt + 1", coordinator)
+        self.assertNotIn("AiReplyDecisionEngine(", coordinator)
+        self.assertNotIn("outputContract = AiReplyModelContracts.currentOutput()", coordinator)
+
+class DraftReadBoundaryTest(unittest.TestCase):
+    def test_draft_consumes_effective_sequence_not_platform_classification(self):
+        source = (DRAFT_AI_ROOT / "ai/VisibleDraftContext.kt").read_text(encoding="utf-8")
+        for token in ("batch.effectiveMessagesBottomToTop", "batch.isLatestEffectiveMessage(",
+                      "batch.areConsecutiveEffectiveMessages(", "batch.hasCompleteEffectiveMessageSequence()",
+                      "AiSafeConversationText.visible(", "AiSafeConversationText.diagnosticRejectionReason("):
+            self.assertIn(token, source)
+        for token in ("AccessibilityNodeInfo", "android.view", "MomoChat", "message_root",
+                      "message_tv_", "ChatMessageRowKind.", "ChatMessageRowReason.", "dispatchGesture("):
+            self.assertNotIn(token, source)
+
+    def test_recovery_proof_is_not_send_or_return_authority(self):
+        source = (DRAFT_AI_ROOT / "ai/VisibleDraftContext.kt").read_text(encoding="utf-8")
+        coordinator = (DRAFT_AI_ROOT / "ChatMessageReadCoordinator.kt").read_text(encoding="utf-8")
+        runtime = (DRAFT_AI_ROOT / "AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
+        self.assertIn("observedBatch === batch", source)
+        self.assertIn("val key = VisibleDraftContext.stableVisualDeferralKey(batch, admission)", coordinator)
+        self.assertIn("old.observationId == batch.effectiveObservationBatchId", coordinator)
+        self.assertIn("batch.capturedAtMillis <= old.capturedAtMillis", coordinator)
+        self.assertIn("if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail)) return", runtime)
+        begin = runtime.index("    private fun tryDeferUnreadableVisualVisit(")
+        end = runtime.index("    private fun schedulePrivatePreSendReadRetry(", begin)
+        region = runtime[begin:end]
+        for token in ("unreadableVisualReturnIdle()", "hasSameWindowSession(snapshot, fresh)",
+                      "AndroidRecoveryExecutionGate.assess", "greetingBindingRejectReason(fresh)",
+                      "privateReadDeferralPageReady(fresh)", "repository.save(traversal.checkpoint())",
+                      "禁止 BACK"):
+            self.assertIn(token, region)
+        self.assertLess(region.index("repository.save(traversal.checkpoint())"),
+                        region.index("scheduleReturnToSessionList(fresh)"))
+        self.assertIn('else if (greetingDetail) {\n                // No terminal outcome or UI permit:', runtime)
+        self.assertIn("nextAction=${draftAdmission.recoveryAction}", runtime)
+
+class PositiveMessageBoundaryTest(unittest.TestCase):
+    def test_retired_classification_cannot_return_to_tracked_kotlin(self):
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.kt"], cwd=ROOT)
+        paths = [path for path in tracked.decode("utf-8").split("\0") if path]
+        self.assertTrue(paths)
+        violations = [path for path in paths if RETIRED.search((ROOT / path).read_text(encoding="utf-8"))]
+        self.assertEqual([], violations)
+        model = MODEL.read_text(encoding="utf-8")
+        self.assertIn("enum class ChatMessageRowKind {\n    CHAT_MESSAGE, NON_MESSAGE, UNKNOWN\n}", model)
+        policy = ROW_CANDIDATE_POLICY.read_text(encoding="utf-8")
+        for token in ("hasCompleteRowHierarchy(rowNodes)", "ChatMessageRowKind.NON_MESSAGE",
+                      "ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP", "ChatMessageRowKind.UNKNOWN",
+                      "ChatMessageRowKind.CHAT_MESSAGE"):
+            self.assertIn(token, policy)
+
+    def test_history_and_dedup_use_existing_confirmed_row_contract(self):
+        adapter = ADAPTER.read_text(encoding="utf-8")
+        start = adapter.index("    private fun persistConversationMessagesIfVerified(")
+        end = adapter.index("    override fun persistChatHeaderValidationDiagnostic(", start)
+        persist = adapter[start:end]
+        self.assertIn("val confirmedMessages = batch.messages.filter(batch::hasConfirmedChatRow)", persist)
+        self.assertIn("if (confirmedMessages.isEmpty()) return", persist)
+        self.assertIn("val inputs = confirmedMessages.map", persist)
+        self.assertNotIn("val inputs = batch.messages.map", persist)
+        self.assertIn("identity.confidence != ContactIdentityConfidence.PLATFORM_ID_VERIFIED", persist)
+        index = INDEX.read_text(encoding="utf-8")
+        self.assertIn("val confirmedMessages = batch.messages.filter(batch::hasConfirmedChatRow)", index)
+        self.assertIn("confirmedMessages.forEach", index)
+        self.assertNotIn("batch.messages.forEach", index)
+        model = MODEL.read_text(encoding="utf-8")
+        self.assertIn("rows.filter { it.kind == ChatMessageRowKind.CHAT_MESSAGE }", model)
+        self.assertIn("fun hasConfirmedChatRow(", model)
+
