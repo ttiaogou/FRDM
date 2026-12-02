@@ -1392,58 +1392,67 @@ class AiModelFailureDiagnosticsTest {
     }
 
     @Test fun realHttp200BlankThenNullThenValidJsonUsesFinalDeepSeekCompatibilityOnly() {
-        val fixture = EmptyHttpRecoveryFixture(listOf(
-            """{"choices":[{"message":{"content":"  "},"finish_reason":"stop"}],"usage":{"prompt_tokens":953,"completion_tokens":3}}""",
-            """{"choices":[{"message":{"content":null},"finish_reason":"stop"}],"usage":{"prompt_tokens":953,"completion_tokens":3}}""",
-            """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"draft\":\"你好\"}"},"finish_reason":"stop"}]}"""
-        ))
-        assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
-        assertEquals(1, fixture.requests.size)
-        assertEquals(0, fixture.sendCount)
-        assertEquals(listOf(2_500L), fixture.delays)
-        fixture.step()
-        assertEquals(2, fixture.requests.size)
-        assertEquals(0, fixture.sendCount)
-        assertEquals(listOf(2_500L, 6_000L), fixture.delays)
-        fixture.step()
-        assertEquals(3, fixture.requests.size)
-        assertEquals(0, fixture.sendCount)
-        fixture.drain()
-        val bodies = fixture.requests.map { it.requestBody.toString("UTF-8") }
-        assertTrue(bodies[0].contains("\"type\":\"json_object\""))
-        assertTrue(bodies[1].contains("\"type\":\"json_object\""))
-        assertFalse(bodies[2].contains("\"response_format\""))
-        assertFalse(bodies[2].contains("JSON Schema"))
-        assertTrue(bodies[2].contains("只输出最终回复文字"))
-        assertEquals(listOf("你好"), fixture.sentTexts)
-        assertTrue(fixture.coordinator.isSendConfirmationPending)
-        assertTrue(fixture.coordinator.isConversationReturnBlocked)
-        assertFalse(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
-        assertEquals(3, fixture.requests.size)
-        assertEquals(1, fixture.sendCount)
-        assertEquals(2, fixture.logs.count { it.startsWith("AI 模型调用失败：") })
-        assertTrue(fixture.logs.any { it.contains("responseContentState=BLANK") })
-        assertTrue(fixture.logs.any { it.contains("responseContentState=NULL") })
-        assertTrue(fixture.logs.any { it.contains("responseMode=PLAIN_TEXT") })
-        assertFalse(fixture.logs.joinToString("\n").contains(privateText))
-        assertFalse(fixture.logs.joinToString("\n").contains(secret))
+        val blank = """{"choices":[{"message":{"content":"  "},"finish_reason":"stop"}],"usage":{"prompt_tokens":953,"completion_tokens":3}}"""
+        val missing = """{"choices":[{"message":{"content":null},"finish_reason":"stop"}],"usage":{"prompt_tokens":953,"completion_tokens":3}}"""
+        val valid = """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"draft\":\"你好\"}"},"finish_reason":"stop"}]}"""
+        // The third response is a canary: exhausting the one retry must never request it.
+        // Also exercise valid structured recovery separately from both empty response shapes.
+        for ((responses, expectedText) in listOf(
+            listOf(blank, missing, valid) to "？？？",
+            listOf(blank, valid) to "你好",
+            listOf(missing, valid) to "你好"
+        )) {
+            val fixture = EmptyHttpRecoveryFixture(responses)
+            assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
+            assertEquals(1, fixture.requests.size)
+            assertEquals(0, fixture.sendCount)
+            assertEquals(0, fixture.writeCount)
+            assertEquals(listOf(2_500L), fixture.delays)
+            fixture.step()
+            assertEquals(2, fixture.requests.size)
+            assertEquals(0, fixture.sendCount)
+            assertEquals(0, fixture.writeCount)
+            fixture.drain()
+            val bodies = fixture.requests.map { it.requestBody.toString("UTF-8") }
+            assertEquals(2, bodies.size)
+            assertTrue(bodies.all { it.contains("\"type\":\"json_object\"") })
+            assertTrue(bodies.none { it.contains("只输出最终回复文字") })
+            assertFalse(fixture.delays.contains(6_000L))
+            assertEquals(listOf(expectedText), fixture.sentTexts)
+            assertTrue(fixture.coordinator.isSendConfirmationPending)
+            assertTrue(fixture.coordinator.isConversationReturnBlocked)
+            assertFalse(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
+            assertEquals(2, fixture.requests.size)
+            assertEquals(1, fixture.sendCount)
+            assertEquals(if (expectedText == "？？？") 2 else 1,
+                fixture.logs.count { it.startsWith("AI 模型调用失败：") })
+            if (responses.first() == blank) assertTrue(fixture.logs.any { it.contains("responseContentState=BLANK") })
+            if (responses.contains(missing)) assertTrue(fixture.logs.any { it.contains("responseContentState=NULL") })
+            assertTrue(fixture.logs.any { it.contains("responseMode=SIMPLE_JSON") })
+            assertTrue(fixture.logs.none { it.contains("responseMode=PLAIN_TEXT") })
+            assertFalse(fixture.logs.joinToString("\n").contains(privateText))
+            assertFalse(fixture.logs.joinToString("\n").contains(secret))
 
-        val confirmed = ChatMessage("fresh-outgoing", ChatMessageDirection.OUTGOING,
-            ChatMessageType.TEXT, "你好", ScreenRect(0, 10, 100, 30),
-            DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
-        val after = fixture.batch.copy(messages = listOf(confirmed), capturedAtMillis = 101L)
-        assertEquals(SendConfirmationResult.CONFIRMED, fixture.coordinator.confirmSendResult(after, fixture.snapshot))
-        assertFalse(fixture.coordinator.isConversationReturnBlocked)
-        assertEquals(1, fixture.sendCount)
+            val confirmed = ChatMessage("fresh-outgoing", ChatMessageDirection.OUTGOING,
+                ChatMessageType.TEXT, expectedText, ScreenRect(0, 10, 100, 30),
+                DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
+            val after = fixture.batch.copy(messages = listOf(confirmed), capturedAtMillis = 101L)
+            assertEquals(SendConfirmationResult.CONFIRMED, fixture.coordinator.confirmSendResult(after, fixture.snapshot))
+            assertFalse(fixture.coordinator.isConversationReturnBlocked)
+            assertEquals(1, fixture.sendCount)
+        }
     }
 
     @Test fun reasoningOnlyThenStructuredPhoneDraftUsesConservativeFallback() {
         val empty = """{"choices":[{"message":{"content":"","reasoning_content":"$privateText"},"finish_reason":"stop"}]}"""
-        val third = """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"reasonDetail\":\"测试\",\"draft\":\"电话13800138000\"}"},"finish_reason":"stop"}]}"""
-        val fixture = EmptyHttpRecoveryFixture(listOf(empty, empty, third))
+        val unsafe = """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"reasonDetail\":\"测试\",\"draft\":\"电话13800138000\"}"},"finish_reason":"stop"}]}"""
+        val fixture = EmptyHttpRecoveryFixture(listOf(empty, unsafe))
         assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
         fixture.drain()
-        assertEquals(3, fixture.requests.size)
+        assertEquals(2, fixture.requests.size)
+        assertEquals(listOf(2_500L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
+        assertTrue(fixture.logs.none { it.contains("13800138000") })
+        assertTrue(fixture.logs.any { it.contains("action=WAIT") })
         assertEquals("", fixture.text)
         assertEquals(listOf("？？？"), fixture.sentTexts)
         assertEquals(1, fixture.sendCount)
@@ -1457,9 +1466,12 @@ class AiModelFailureDiagnosticsTest {
         val blank = """{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}"""
         val fixture = EmptyHttpRecoveryFixture(listOf(blank, blank, blank))
         assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
+        assertEquals(1, fixture.requests.size)
+        assertEquals(0, fixture.writeCount)
+        assertEquals(0, fixture.sendCount)
         fixture.drain()
-        assertEquals(3, fixture.requests.size)
-        assertEquals(listOf(2_500L, 6_000L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
+        assertEquals(2, fixture.requests.size)
+        assertEquals(listOf(2_500L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
         assertEquals("", fixture.text)
         assertEquals(listOf("？？？"), fixture.sentTexts)
         assertEquals(1, fixture.writeCount)
@@ -1467,7 +1479,8 @@ class AiModelFailureDiagnosticsTest {
         assertTrue(fixture.coordinator.isSendConfirmationPending)
         assertFalse(fixture.coordinator.isPending)
         assertTrue(fixture.coordinator.isConversationReturnBlocked)
-        assertEquals(2, fixture.logs.count { it.startsWith("AI 模型空输出有限恢复：") })
+        assertEquals(1, fixture.logs.count { it.startsWith("AI 模型空输出有限恢复：") })
+        assertEquals(2, fixture.logs.count { it.startsWith("AI 模型调用失败：") })
         assertTrue(fixture.logs.any { it.startsWith("AI 本地保守策略：") })
         assertFalse(fixture.logs.joinToString("\n").contains(privateText))
     }
@@ -2067,8 +2080,11 @@ class D02RIncidentExportTest {
         val first = evidence.getJSONArray("screenshotReferences").getJSONObject(0)
         assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", first.getString("observationId"))
         assertEquals("LAST_KNOWN", first.getString("phase"))
-        assertEquals("SOURCE_CALLBACK_REFERENCED",
-            evidence.getJSONObject("screenshot").getString("status"))
+        // The source callback is retained, but LAST_KNOWN cannot stand in for a trigger capture.
+        assertEquals("MISSING", evidence.getJSONObject("screenshot").getString("status"))
+        assertEquals("NO_SCREENSHOT_STATUS", evidence.getJSONObject("screenshot").getString("reason"))
+        assertFalse(File(dir, "incidents/incident-2/screenshot.png").exists())
+        assertEquals("SOURCE_CALLBACK_REFERENCED", evidence.getJSONObject("ocr").getString("status"))
         val trace = File(dir, "incidents/incident-2/decision_trace.jsonl").readLines()
         assertTrue(trace.any { it.contains("INCOMPLETE_UNREAD_EVIDENCE") &&
             it.contains("RECOVER_RETRYABLE_PRIVATE_LIST") })
