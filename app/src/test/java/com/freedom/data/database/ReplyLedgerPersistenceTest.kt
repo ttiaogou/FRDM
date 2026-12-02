@@ -239,6 +239,7 @@ class ReplyLedgerPersistenceTest {
         val reopened = LocalReplyTaskRepository(file, requestCipher) { now }
         assertFalse(reopened.tryClaim(pending.copy(requestId = "new-owner", updatedAtMillis = now), 120_000L))
         assertEquals(ReplyTaskStatus.UNKNOWN, reopened.find(pending.requestKey)?.status)
+        assertNull(reopened.find("missing"))
     }
 
     @Test fun retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish() {
@@ -296,6 +297,12 @@ class ReplyLedgerPersistenceTest {
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, reopened.find(first.taskId)?.status)
         assertEquals(ReplySegmentTaskStatus.CREATED, reopened.find(records[1].taskId)?.status)
         assertEquals(2, reopened.findByRequest("request-2").size)
+
+        val three = ReplySegmentTaskFactory.create("request-3", "conversation-3", listOf("甲", "乙", "丙"), 300L)
+        assertEquals(3, three.size)
+        assertEquals(listOf(0, 1, 2), three.map { it.segmentIndex })
+        assertTrue(three.all { it.segmentCount == 3 && it.status == ReplySegmentTaskStatus.CREATED })
+        assertNotEquals(three[0].segmentContentHash, three[1].segmentContentHash)
     }
 
     @Test

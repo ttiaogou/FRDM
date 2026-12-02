@@ -63,6 +63,7 @@ class HorizontalSwipePolicyTest {
         val configuration = config(HorizontalDirection.LEFT_TO_RIGHT)
         val first = requireNotNull(HorizontalSwipePolicy.createSwipe(configuration, Random(42)))
         assertEquals(first, HorizontalSwipePolicy.createSwipe(configuration, Random(42)))
+        assertTrue(first != HorizontalSwipePolicy.createSwipe(configuration, Random(43)))
     }
 
 }
