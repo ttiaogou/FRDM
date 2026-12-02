@@ -2301,9 +2301,10 @@ class D02RRecoveryNodeEvidenceTest {
     @Test fun sameNodeStructureIsRetainedAfterExactRecoveryProof() {
         val dir = temp.newFolder()
         val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
-        val trigger = RunDiagnosticInput("RECOVERY_TRANSACTION_STARTED", RunLogLevel.WARN,
+        val trigger = RunDiagnosticInput("RECOVERY_TRANSACTION_OPENED", RunLogLevel.WARN,
             RunLogCategory.TASK, "UnifiedRecovery", "start", taskId = "private",
-            traceId = "recovery-1", windowId = 7, pageGeneration = 4)
+            traceId = "recovery-1", result = "RECOVERING", requestGeneration = 1L,
+            packageName = "com.immomo.momo", activityClass = "Chat", windowId = 7, pageGeneration = 4)
         store.observe(trigger.toEvent("run", 1, 100, 100), emptyList())
         val window = WindowRef("com.immomo.momo", "Chat", 4, 7)
         val node = AccessibilityNodeSnapshot(NodePath(emptyList()), "android.view.View",
@@ -2311,7 +2312,8 @@ class D02RRecoveryNodeEvidenceTest {
             true, true, false, false, false, false, false, false, false, false, 0)
         fun capture(at: Long, reason: String = "RECOVERY") = store.recordPageEvidence(
             "private", 1, reason, AccessibilityTreeSnapshot(
-                window, listOf(node), 1, false, capturedAtEpochMs = at, windowId = 7))
+                window, listOf(node), 1, false, capturedAtEpochMs = at, windowId = 7,
+                textCapture = NodeTextCapture.NONE), triggerSequence = 1L)
         assertTrue(capture(101))
         val resolved = trigger.copy(eventType = "RECOVERY_TRANSACTION_RESOLVED",
             level = RunLogLevel.INFO, result = "ACTIVE")
