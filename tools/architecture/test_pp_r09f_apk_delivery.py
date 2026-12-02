@@ -35,12 +35,12 @@ def violations(source):
     ):
         body = jobs.get(job, "")
         ordered = (
-            "- name: Restore optional development signing key",
+            "- name: Restore required development signing key",
             TRUSTED,
             "FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}",
             "run: bash tools/ci/development-signing.sh restore",
             task,
-            "- name: Verify APK signature (fixed certificate when configured)",
+            "- name: Verify APK signature against pinned development certificate",
             TRUSTED,
             "run: bash tools/ci/development-signing.sh verify " + apk,
             "- name: Upload ",
@@ -105,6 +105,37 @@ def violations(source):
             issues.append("final APK publication missing: " + required)
     if publish.count("uses: actions/download-artifact@v4") != 2:
         issues.append("final APK publication must download both candidate APKs")
+    if re.findall(r"^\s*if: (.+)$", publish, re.M) != [TRUSTED]:
+        issues.append("publication must retain trusted PP condition without bypasses")
+    ordered_publish = (
+        "uses: actions/checkout@v4",
+        "uses: android-actions/setup-android@v4",
+        'sdkmanager "build-tools;35.0.0"',
+        "name: Freedom-debug-apk-candidate",
+        "name: Freedom-OCR-plugin-debug-apk-candidate",
+        "bash tools/ci/development-signing.sh verify-pair",
+        "release/app-debug.apk release/ocr-plugin-debug.apk",
+        "uses: actions/upload-artifact@v4",
+        "name: Freedom-verified-apks",
+        "path: release/*.apk",
+        "if-no-files-found: error",
+    )
+    cursor = 0
+    for token in ordered_publish:
+        pos = publish.find(token, cursor)
+        if pos < 0:
+            issues.append("missing/reordered publication signing gate: " + token)
+        else:
+            cursor = pos + len(token)
+    if publish.count("bash tools/ci/development-signing.sh verify-pair") != 1:
+        issues.append("publication must verify the exact APK pair once")
+    if publish.count("uses: actions/upload-artifact@v4") != 1:
+        issues.append("publication must upload only the verified APK pair")
+    if "FREEDOM_DEV_KEYSTORE_BASE64" in publish:
+        issues.append("publication must not receive the private signing key")
+    arch = jobs.get("arch-guard", "")
+    if arch.count("run: bash tools/ci/test_development_signing.sh") != 1:
+        issues.append("architecture checks must execute signing gate regression")
     for obsolete in ("freedomShrinkDebug", "Freedom-slim-debug-apk", "freedom-slim-debug.apk",
                      "freedom-apk-candidate"):
         if obsolete in source:
@@ -163,7 +194,20 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
         plugin = (ROOT / "ocr-plugin/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn('android:permission="com.freedom.permission.BIND_OCR_PLUGIN"', plugin)
 
-    def test_optional_development_signer_and_default_debug_apk(self):
+    def test_rejects_removed_or_bypassed_final_signing_gate(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        for old, new in (
+            ("bash tools/ci/development-signing.sh verify-pair", "echo verify-pair"),
+            ("release/app-debug.apk release/ocr-plugin-debug.apk", "release/app-debug.apk release/app-debug.apk"),
+            ("      - name: Verify both candidate APKs against pinned development certificate\n",
+             "      - name: Verify both candidate APKs against pinned development certificate\n        if: false\n"),
+            ("run: bash tools/ci/test_development_signing.sh", "run: echo skipped"),
+        ):
+            self.assertIn(old, source)
+            with self.subTest(old=old):
+                self.assertTrue(violations(source.replace(old, new, 1)))
+
+    def test_required_development_signer_rejects_default_debug_apk(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             env = dict(os.environ)
@@ -182,7 +226,8 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
                 'printf "Signer #1 certificate SHA-256 digest: %s\\n" "$MOCK_SIGNER"\n',
                 encoding="utf-8")
             signer.chmod(0o700)
-            digest = "a" * 64
+            # Public fingerprint verified by CI run 46784670343; independent of script implementation.
+            digest = "5869d5e5eddae03db76c682f9a5b516f6e6180676d3f83b3615cc69b295620d9"
             env.update(MOCK_SIGNER=digest, MOCK_INVALID_APK="0")
 
             def run(*args, **extra):
@@ -190,18 +235,22 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
                                       env={**env, **extra}, capture_output=True, text=True)
 
             restored = run("restore")
-            self.assertEqual(0, restored.returncode, restored.stderr)
+            self.assertNotEqual(0, restored.returncode, restored.stdout)
+            self.assertIn("Fixed development signing is required", restored.stderr)
             self.assertFalse((root / "freedom-dev.keystore").exists())
             self.assertFalse((root / "github-env").exists())
-            default = run("verify", "debug.apk")
-            self.assertEqual(0, default.returncode, default.stderr)
-            self.assertIn("FREEDOM_DEFAULT_DEBUG_APK_VERIFIED", default.stdout)
+            default = run("verify", "debug.apk", MOCK_SIGNER="a" * 64)
+            self.assertNotEqual(0, default.returncode, default.stdout)
             self.assertNotIn("FREEDOM_DEV_APK_SIGNING_VERIFIED", default.stdout)
-            fixed = run("verify", "debug.apk", FREEDOM_DEV_SIGNER_SHA256=digest)
+            fixed = run("verify", "debug.apk")
             self.assertEqual(0, fixed.returncode, fixed.stderr)
             self.assertIn("FREEDOM_DEV_APK_SIGNING_VERIFIED", fixed.stdout)
-            self.assertNotEqual(0, run("verify", "debug.apk",
+            # A caller-controlled digest cannot authorize a different APK signer.
+            self.assertNotEqual(0, run("verify", "debug.apk", MOCK_SIGNER="b" * 64,
                                       FREEDOM_DEV_SIGNER_SHA256="b" * 64).returncode)
+            pair = run("verify-pair", "debug.apk", "ocr.apk")
+            self.assertEqual(0, pair.returncode, pair.stderr)
+            self.assertIn("FREEDOM_DEV_APK_PAIR_SIGNING_VERIFIED", pair.stdout)
             self.assertNotEqual(0, run("verify", "debug.apk", MOCK_INVALID_APK="1").returncode)
             self.assertNotEqual(0, run("verify", "debug.apk", MOCK_SIGNER="invalid").returncode)
             self.assertNotEqual(0, run("restore", FREEDOM_DEV_KEYSTORE_BASE64="%%%").returncode)
