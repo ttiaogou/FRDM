@@ -7,6 +7,38 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第三阶段第五批：A09（2026-12-01）
+
+- reviewedHead: `a9ceafd45e80bfa7a7e21dc6e0a416628de7597d`；reviewedTree: `b617c49c0087a412f4745173906c1d7fda747b8b`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46783048933](https://github.com/ttiaogou/FRDM/actions/runs/46783048933) 实际发现 301 个用例、全部通过（195.613s），前 4 批 130 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 在本轮初次核验时尚未完成。
+- 本批新增 `tools/architecture/test_observability.py`（A09，19 个活动用例），D01B1/B2/B/D1/D2/D3/D4/F、D02/D02R、R10B/R11 共 12 个原活动模块。保留原测试方法、setUp、正反例、subTest、真实源码检查、原 D01D4 tracked_paths/scope/retired_violations/read 及完整扫描范围、正则和契约。复用相同 MANAGER 常量；冲突常量作可逆标识符重命名（归档管理器、退役 inspector/导出入口、R11 Path 常量），不修改断言。
+- R10B 原活动用例仅迭代历史 EDITS 的路径键取现行源码，不读取逆向编辑值；以 ANOMALY_SOURCE_PATHS 保存原有 9 个键及顺序，独立与 BEFORE/AFTER 两字典键核对一致。该方法其余内容保留，仅作标识符替换；不复制无关历史逆向数据。D01D2 原 RETIRED 字典按原值保留；其它 historical_* 方法及专属依赖不迁入。新文件不导入旧测试模块。
+- A09 包含故障截图集中触发、缺失状态、异步采集与 writer 隔离、封存和 AI 导出引用等既有静态保护；本批不是全场景真机故障取证验收，不宣称截图/节点树覆盖率 100%，不改生产观测逻辑及 B05 行为测试。D02 隐私、预算与来源复合用例主归 A09、关联 A08，不拆散或重复迁入。
+- 累计迁入 149/171，余 22 项（A10）；本批 19 个新 ID 与前 4 批 130 个 ID 无重叠。过渡期原 171 项仍执行，预计 discovery 320 项（171+149），不是新增保护数量。未退役旧文件，生产源码、行为测试、CI、硬检测引擎与历史备份均不改动。新 CI、独立运行和退化对照待验。下一批 A10。
+
+| 原执行 ID | 新执行 ID |
+| --- | --- |
+| `test_pp_d01b1_diagnostic_event_schema.PpD01B1DiagnosticEventSchemaTest.test_names_version_and_full_nullable_coverage` | `test_observability.DiagnosticEventSchemaTest.test_names_version_and_full_nullable_coverage` |
+| `test_pp_d01b2_typed_ingress_migration.PpD01B2TypedIngressMigrationTest.test_one_typed_conversion_path_and_original_dedup_severity_contract` | `test_observability.TypedDiagnosticIngressTest.test_one_typed_conversion_path_and_original_dedup_severity_contract` |
+| `test_pp_d01b_node_zip_retirement.D01bNodeZipRetirementTest.test_retired_zip_has_no_production_reference` | `test_observability.RetiredNodeZipEntryTest.test_retired_zip_has_no_production_reference` |
+| `test_pp_d01d1_batch_packager_retirement.D01d1BatchPackagerRetirementTest.test_no_retired_packager_reference_in_any_module` | `test_observability.RetiredBatchPackagerTest.test_no_retired_packager_reference_in_any_module` |
+| `test_pp_d01d2_legacy_inspector_retirement.D01d2LegacyInspectorRetirementTest.test_retired_files_and_production_references_absent` | `test_observability.RetiredNodeInspectorTest.test_retired_files_and_production_references_absent` |
+| `test_pp_d01d3_legacy_node_cache_retirement.D01d3LegacyNodeCacheRetirementTest.test_retired_broadcasts_callbacks_and_cache_absent_from_production` | `test_observability.NodeCaptureOwnershipTest.test_retired_broadcasts_callbacks_and_cache_absent_from_production` |
+| `test_pp_d01d3_legacy_node_cache_retirement.D01d3LegacyNodeCacheRetirementTest.test_live_capture_monitor_and_archive_remain_separate` | `test_observability.NodeCaptureOwnershipTest.test_live_capture_monitor_and_archive_remain_separate` |
+| `test_pp_d01d4_node_export_reference_regression.D01d4NodeExportReferenceRegressionTest.test_tracked_runtime_build_and_test_import_references` | `test_observability.NodeExportReferenceTest.test_tracked_runtime_build_and_test_import_references` |
+| `test_pp_d01d4_node_export_reference_regression.D01d4NodeExportReferenceRegressionTest.test_reference_gate_detects_wire_literals_config_and_test_imports` | `test_observability.NodeExportReferenceTest.test_reference_gate_detects_wire_literals_config_and_test_imports` |
+| `test_pp_d01d4_node_export_reference_regression.D01d4NodeExportReferenceRegressionTest.test_current_verified_export_transaction` | `test_observability.NodeExportReferenceTest.test_current_verified_export_transaction` |
+| `test_pp_d01d4_node_export_reference_regression.D01d4NodeExportReferenceRegressionTest.test_retained_node_paths_have_distinct_owners_and_lifecycle` | `test_observability.NodeExportReferenceTest.test_retained_node_paths_have_distinct_owners_and_lifecycle` |
+| `test_pp_d01f_single_export_entry.D01fSingleExportEntryTest.test_one_top_level_export_action_and_no_legacy_runtime_reference` | `test_observability.UnifiedExportEntryTest.test_one_top_level_export_action_and_no_legacy_runtime_reference` |
+| `test_pp_d01f_single_export_entry.D01fSingleExportEntryTest.test_comprehensive_scope_and_confirmed_seal_preserved` | `test_observability.UnifiedExportEntryTest.test_comprehensive_scope_and_confirmed_seal_preserved` |
+| `test_pp_d02_incident_evidence_migration.PpD02IncidentEvidenceMigrationTest.test_diagnostic_only_budgets_privacy_provenance_and_ai_manifest` | `test_observability.IncidentEvidenceContractTest.test_diagnostic_only_budgets_privacy_provenance_and_ai_manifest` |
+| `test_pp_d02r_full_contract_migration.PpD02RFullContractMigrationTest.test_diagnostic_only_and_real_producer_linkage` | `test_observability.ObservabilityProducerLinkageTest.test_diagnostic_only_and_real_producer_linkage` |
+| `test_pp_r10b_anomaly_node_evidence.R10bAnomalyNodeEvidenceTest.test_live_read_only_shared_path_and_sealed_evidence` | `test_observability.AnomalyNodeEvidenceTest.test_live_read_only_shared_path_and_sealed_evidence` |
+| `test_pp_r11_incident_screenshot_coverage.PpR11IncidentScreenshotCoverageTest.test_incident_creation_has_one_central_screenshot_attempt` | `test_observability.IncidentScreenshotCoverageTest.test_incident_creation_has_one_central_screenshot_attempt` |
+| `test_pp_r11_incident_screenshot_coverage.PpR11IncidentScreenshotCoverageTest.test_android_capture_is_registered_once_at_composition_root` | `test_observability.IncidentScreenshotCoverageTest.test_android_capture_is_registered_once_at_composition_root` |
+| `test_pp_r11_incident_screenshot_coverage.PpR11IncidentScreenshotCoverageTest.test_ai_export_references_canonical_incident_screenshot` | `test_observability.IncidentScreenshotCoverageTest.test_ai_export_references_canonical_incident_screenshot` |
+
+
 ## PP-DEV 架构测试体系重建第三阶段第四批：A07/A08（2026-12-01）
 
 - reviewedHead: `ad5502e376fc5f9022922ca7fd952c39fc1831ec`；reviewedTree: `8f516d1505c31e098c2120baf8a6c51e9beb7652`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46781704728](https://github.com/ttiaogou/FRDM/actions/runs/46781704728) 实际发现 285 个用例、全部通过（224.755s），前 3 批 114 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 在本次核验时尚未完成。未把未完成的检查标记通过。
