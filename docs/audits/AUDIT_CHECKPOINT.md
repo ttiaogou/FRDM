@@ -11,6 +11,74 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第五阶段：正式切换与旧测试退役（2026-12-02）
+
+- reviewedHead: `ab7312f9848b52c9d3ca3401fead30df40d51777`；reviewedTree: `d2181c0eeea70957b0525c0cb669d7b3b47d8075`；施工分支 PP-DEV。用户已明确授权第五阶段退役。冻结备份 [pp-dev-architecture-tests-legacy-20261201](https://github.com/ttiaogou/FRDM/tree/1c8674fecf14b68ba09c9783f2201a03e156477d)（tree f8864c7229e1695a07a2c18709a462fbc144ef62）复核通过，55 个旧 test_*.py 在施工前与备份 blob 完全一致。
+- 第四阶段 [CI 46788510830 / architecture job 143144613045](https://github.com/ttiaogou/FRDM/actions/runs/46788510830/job/143144613045) 已通过：原 342 个用例全部通过，171 组 AST、19 个 fixture、280 个 global binding、0 issue；711 个 UTF-8 文件、2 个非文本文件、0 个保留代码引用命中；临时工作树实际不存在 55 个旧文件，9 个新文件独立执行 171/171（111.560s），missing/extra 为空，失败、错误、跳过、expected failure、unexpected success 均为0，原硬检测 0，MIGRATION_PHASE4_VERIFIED。行为门禁已通过；核验时该 CI 任务状态：Group 1 — Architecture boundaries: success；Groups 2–3 — Action safety and business closures: success；Group 4 — Build OCR plugin debug APK: success；Group 4 — Java and Kotlin CodeQL analysis: in_progress；Group 4 — Build Freedom debug APK: success。此前第三阶段完整 CI 两 APK 构建及 CodeQL 已通过。新正式切换提交仍需完整 CI 与第六阶段验收，不将未完成检查记为通过。
+- 实际退役范围仅为下表 55 个旧 Python 测试命名文件（39 个原活动模块、16 个非活动/历史辅助模块），与第四阶段候选清单精确一致。9 个新测试文件原 blob 不变，171 个新 ID 与原 ID 一对一映射保留；原检测引擎、run_live_checks.py、normalize_agent_parts.py、__init__.py、4 个 JSON 配置/历史清单、Kotlin 行为测试、生产代码、AGENTS 和规则正文不改。无需额外历史辅助模块（独立运行已验证）。不创建仓内 legacy 副本，原件保留在固定历史 SHA 与备份分支。
+- 现行职责表中的 17 个活动旧链接按实际迁移映射改为新职责文件，5 个非活动旧链接指向冻结 SHA 并标为历史证据，未把非活动用例宣称为现行保护；7 个历史检查点相对链接改为固定 SHA，正文、原用例映射及历史证据不改。职责表中本轮之前已不存在的 9 个不同旧路径仍是既有文档遗留事项，未擅自修复或重新分配保护。扫描命中的其他日期化盘点、归属台账、历史报告、archive 以及 pp_r01_contracts.json 的原路径/哈希是历史证据，保持原样；R00 报告的辅助函数保留说明是 PP 历史状态，PP-DEV 现已退役该历史模块。不得据历史清单恢复旧冻结门禁。
+- 移除仅为第四阶段存在的临时工作树/AST/引用审计步骤；经字节内容比较恢复至第三阶段已验收原 android-build.yml，不改变既有 unittest discovery、硬检测、业务/手势门禁、APK、签名及 CodeQL 条件。正式 CI 预计仅发现 171 个架构用例；第六阶段复核真实结果、代表性退化拦截、CI 耗时和完整构建。本次无生产行为变化，无真机验收声明。A08 原体系新增安全覆盖需求仍独立待审计。
+
+| 退役文件（相对仓库路径） | 冻结原件 blob |
+| --- | --- |
+| `tools/architecture/test_ai_decision_gateway_wiring.py` | `096676f9328afff950cfc9cdc1f8d8eef1631535` |
+| `tools/architecture/test_ai_decision_policy_contracts.py` | `48f0b1596bec88f7f70157095525dce514133669` |
+| `tools/architecture/test_ai_reply_business_policies.py` | `53085d09e3e5c84c2fdfcc4b9f4747aefd99e399` |
+| `tools/architecture/test_ai_reply_policy_registry_wiring.py` | `aa51aa3c3e13fe4d3734101f12701102aaf811fb` |
+| `tools/architecture/test_business_results.py` | `b42ee6ec42bf75df80517cb83409bb51142180d1` |
+| `tools/architecture/test_gesture_behavior_results.py` | `79a64077e0c587c9f735e5fe32a0e621dabe7166` |
+| `tools/architecture/test_m04_media_click_freeze.py` | `ee58f6fec177d78317a11b59cb435698360a113e` |
+| `tools/architecture/test_normalize_agent_parts.py` | `2e7758fa2bccf0f02bd9b39c30b074a071374ed9` |
+| `tools/architecture/test_pp_d01b1_diagnostic_event_schema.py` | `1b2dcc497fd7c313efc7633f4edfa2df1276d465` |
+| `tools/architecture/test_pp_d01b2_typed_ingress_migration.py` | `e846f3da03534f7bee1402b4148c377312766be4` |
+| `tools/architecture/test_pp_d01b_node_zip_retirement.py` | `a81475c5d55dde34e4c605110f6c2168719b9af1` |
+| `tools/architecture/test_pp_d01c_combined_export_migration.py` | `83e1dcfe13b3fdc8a55d284082af4b8ee551e45a` |
+| `tools/architecture/test_pp_d01d1_batch_packager_retirement.py` | `cf6c5f76348a256e3e420ad0f0c78c31c426de52` |
+| `tools/architecture/test_pp_d01d2_legacy_inspector_retirement.py` | `667cd324835197c48659e9f1f346c48709459990` |
+| `tools/architecture/test_pp_d01d3_legacy_node_cache_retirement.py` | `f5f6e175283cdf3eb01b114d02658ae24a189db4` |
+| `tools/architecture/test_pp_d01d4_node_export_reference_regression.py` | `37b6461e14fb578512cf3ef946b790c126feb378` |
+| `tools/architecture/test_pp_d01f_single_export_entry.py` | `ce5c597d093bdf55c51d4c428cc0438409f1a349` |
+| `tools/architecture/test_pp_d02_incident_evidence_migration.py` | `199bac2f1a7876c133a052700860047a73185dd1` |
+| `tools/architecture/test_pp_d02r_full_contract_migration.py` | `d73fc16f7fb2219c91545baa32a150e4cb264215` |
+| `tools/architecture/test_pp_g01a_document_inventory.py` | `7acb0a643109acc52e0cb882b2505330efeea22a` |
+| `tools/architecture/test_pp_l09_entry_position_repair.py` | `dfa7abc0d7adc7d402c784373fbf8630facf7926` |
+| `tools/architecture/test_pp_l09b_entry_navigation.py` | `0c06f04c3c4a2f5e14f8e6d67f476542331afcdd` |
+| `tools/architecture/test_pp_m01c_draft_read_boundary.py` | `41c2098764bb2539919b896fa05fe350f7942373` |
+| `tools/architecture/test_pp_m01d2c_positive_message_boundary.py` | `743abaac0f02baace1fda61efc53abe221fb9254` |
+| `tools/architecture/test_pp_m01e2_recovered_detail_search.py` | `eecb31e10cc7bd72c67c2c5b5bb89d3f7287b76d` |
+| `tools/architecture/test_pp_m01e_private_detail_message_search.py` | `d076c9aa0f32c98bdcaf5b29893d3c39f96f5364` |
+| `tools/architecture/test_pp_m02_private_identity_reuse.py` | `74f9cf871de421f53f1b61d95d415ece2b3e6a94` |
+| `tools/architecture/test_pp_r00_freeze.py` | `419b2fd7c96f795f621ffc0b5f1a0cd542b459ff` |
+| `tools/architecture/test_pp_r05_integration_acceptance.py` | `cb2537f571b13e7114f0ba4ecc8aba79785c43d8` |
+| `tools/architecture/test_pp_r06_diagnostics_migration.py` | `eb945df588a40c568290c9959a9c8b55c1580998` |
+| `tools/architecture/test_pp_r06_greeting_evidence_migration.py` | `9f5a2a571c56c659c8f1d85dec31e954e3938437` |
+| `tools/architecture/test_pp_r06_integration_acceptance.py` | `8768c67abd1410f5d3662e0eef55926830dfca20` |
+| `tools/architecture/test_pp_r06_message_read_evidence_migration.py` | `aaf73cfb6191662f18ef0affa7dfc6cf8f0cb628` |
+| `tools/architecture/test_pp_r06_page_evidence_migration.py` | `5e1d4ada8243c63ec2b173fbecb0a74e61b6ffef` |
+| `tools/architecture/test_pp_r06_private_candidate_migration.py` | `abb5697511f320b1bd15b925787340bd7c3f360b` |
+| `tools/architecture/test_pp_r07_greeting_visit_migration.py` | `558aeeffaff376ce76f32ab1ffbf6dd5da394a47` |
+| `tools/architecture/test_pp_r07_integration_acceptance.py` | `5dca4966d3565a01e0b137c5ad396cf1acdab14c` |
+| `tools/architecture/test_pp_r07_message_read_lifecycle_migration.py` | `08fbc2f41673ac2e7344fd149b9764e3affdee2f` |
+| `tools/architecture/test_pp_r07_page_observation_migration.py` | `4104f0d01b78ad234681c0e9982a6c732dcd49bd` |
+| `tools/architecture/test_pp_r07_paired_task_lifecycle_migration.py` | `58167220c7913406780b76f25ba7efa405c8053f` |
+| `tools/architecture/test_pp_r07_private_visit_migration.py` | `a392e5f74c4b779130e2ac89c4f31d1cd57f960b` |
+| `tools/architecture/test_pp_r07_recovery_lifecycle_migration.py` | `9f3957fd7c49806ba2176f7300c66b6efd65c768` |
+| `tools/architecture/test_pp_r07_send_follow_up_lifecycle_migration.py` | `8f8a6a63dabe4c13a485481322dff6778da93479` |
+| `tools/architecture/test_pp_r08_private_viewport_policy_migration.py` | `0d21ff2ddd057194e1f92951c5ab2dcdf373f652` |
+| `tools/architecture/test_pp_r09a_repository_acceptance.py` | `44405dddaa6c4205fc58c6796b5fc05f264be1dd` |
+| `tools/architecture/test_pp_r09b_followup_cleanup.py` | `381e7c0d8818e629037606add9c50b6d91551edf` |
+| `tools/architecture/test_pp_r09b_legacy_cleanup.py` | `159b50349ef1cfd4f0950e1d2f13c2bb65655294` |
+| `tools/architecture/test_pp_r09b_legacy_inventory.py` | `3e5c5d0e7f913113749e72133e101cb28091ccea` |
+| `tools/architecture/test_pp_r09c_authority_acceptance.py` | `33bba22ec8750c58b7005ef2c86d18c09f8f8bfa` |
+| `tools/architecture/test_pp_r09d_recovery_acceptance.py` | `5c075d99cf8655efa9c3baadc772b2fa643f1b07` |
+| `tools/architecture/test_pp_r09f_apk_delivery.py` | `e7c287c1aae80d205e173894d032cdbeadb452a6` |
+| `tools/architecture/test_pp_r10a_child_component_evidence.py` | `2175dd25ca5fadbe2d4e8720f0caf9f7b0d92acd` |
+| `tools/architecture/test_pp_r10b_anomaly_node_evidence.py` | `728dc45d734c174071b9b637a836318eac64d9c9` |
+| `tools/architecture/test_pp_r11_incident_screenshot_coverage.py` | `c82174e121e9a052b2865f8e00205ccc2e9128ff` |
+| `tools/architecture/test_verify_boundaries.py` | `e65c56deba1fd08687db5a1a67b4d45d25dfe36d` |
+
+
 ## PP-DEV 架构测试体系重建第四阶段：独立运行结果采集修复（2026-12-01）
 
 - reviewedHead: `6832f4c615e6611574a8aecf23953579bdf30806`；reviewedTree: `c21c893ef22ba832ff4f4b23a8ca633cf272e52f`；PP-DEV。失败 [CI 46787414538 / architecture job 143140860699](https://github.com/ttiaogou/FRDM/actions/runs/46787414538/job/143140860699)：原 discovery 342 PASS，硬检测 PASS；迁移 AST methods=171、fixtures=19、global_bindings=280、issues=0；引用扫描 tracked_text=711、non_text=2、retained_review=0。隔离工作树旧文件全部不存在，unittest 实际 Ran 171 tests in 99.516s / OK / returncode=0，独立硬检测 0。临时程序把通过统计为170，唯一缺失 ID 为 DocumentReferenceInventoryTest.test_repository_document_reference_inventory，其 G01A_SCAN/REF 等 stdout 插在 verbose 测试名称及 ok 之间；正则匹配遗漏造成末尾 AssertionError，构建/CodeQL 后续门禁正常阻断。业务门禁通过。该问题属于验证器结果采集，不属于生产或迁移测试失败。
@@ -511,7 +579,7 @@
 ## D01-B 本轮证据
 
 - 基线 S0 Service blob 2ee39d722c21947e1a73305ec8559e1f0226cdc8；其旧高亮接收器仍读取 LatestAccessibilityNodeDump。禁止为清理缓存而擅改 S0。
-- MainActivity 7e4148b1006924f66b11308f394b7752279f0984 → 94a8c122f60d52f24d59b4edb96d212a7d6a295d；LatestAccessibilityNodeDump 0373e7e20e2d921aebb2559fe910a6c7aed22c67 → 2d636faa98ed11fdecae133692ab3b4ff720905e。两文件均仅删 70 行，精确逆向重建原文。新检测 [D01-B](../../tools/architecture/test_pp_d01b_node_zip_retirement.py) 保留原 R08-D 历史逆向，R00/R01 追加准确 S1/证据 pin，未删减原断言。
+- MainActivity 7e4148b1006924f66b11308f394b7752279f0984 → 94a8c122f60d52f24d59b4edb96d212a7d6a295d；LatestAccessibilityNodeDump 0373e7e20e2d921aebb2559fe910a6c7aed22c67 → 2d636faa98ed11fdecae133692ab3b4ff720905e。两文件均仅删 70 行，精确逆向重建原文。新检测 [D01-B](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01b_node_zip_retirement.py) 保留原 R08-D 历史逆向，R00/R01 追加准确 S1/证据 pin，未删减原断言。
 - 保留现有运行诊断、归档导出、可视化布局保存、自动监控摘要及缓存读写；D01-C 未施工。无本地 Gradle/真机结果；新提交 CI 状态以后续实际 Actions 为准。
 
 ## D01-B CI 修复证据
@@ -523,18 +591,18 @@
 
 - MainActivity 94a8c122f60d52f24d59b4edb96d212a7d6a295d → 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c；综合范围默认全部已封存样本，选择等待封存时复用原确认、轮询，保留原归档选择路径。诊断、归档、综合共用 createExportBundle、SAF、回读和保护性清理；未改请求码及保存事务。
 - SessionSampleArchiveManager 7840a6f0f279bd4b6f33bc6814c6e053eed059ae → c1527cfb178dffd2b429924f0a245cb6327edde3；只修正关联历史报告兼容条件，排除 active/finalizing、未关联历史封存要求与删除授权不变。
-- [D01-C 精确迁移测试](../../tools/architecture/test_pp_d01c_combined_export_migration.py) 接入原 R00/R01/D01-B/R08-D 历史链；[组合导出测试](../../app/src/test/java/com/freedom/ui/logs/D01cCombinedExportTest.kt) 覆盖双样本共享关联诊断、未封存、旧关联与未关联历史、独立异常、无样本情形、清理保护。新 CI 待验证，未本地构建/真机测试。
+- [D01-C 精确迁移测试](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01c_combined_export_migration.py) 接入原 R00/R01/D01-B/R08-D 历史链；[组合导出测试](../../app/src/test/java/com/freedom/ui/logs/D01cCombinedExportTest.kt) 覆盖双样本共享关联诊断、未封存、旧关联与未关联历史、独立异常、无样本情形、清理保护。新 CI 待验证，未本地构建/真机测试。
 
 ## D01-D1 本轮证据
 
 - 基线 2f5a7a4aa0325cf14cc1163ffc280f56d8d2122a；[CI 46143262439](https://github.com/ttiaogou/FRDM/actions/runs/46143262439) 五个 job 全部 success。分批扫描同一 Git Tree 中 App main 239 个 Kotlin/Java/XML/AIDL/JSON/properties 文件，旧方法仅自身定义，明确已见两处单测调用；不将词法扫描冒充全仓动态调用分析。
 - SessionSampleArchiveManager c1527cfb178dffd2b429924f0a245cb6327edde3 → f64aa840ffb36e8ae9a679af9bbcb2af7fc1efe5，精确删除旧方法 61 行；现行 createExportBundle、cleanupAfterVerifiedExport、源指纹与封存保护逐字节不变。
-- SessionSampleArchiveManagerTest 755a8f1aa7c51037e3c1036223ea9e733d313423 → efbc15dfc2c46e3c976caa10270e07c34aa2fa25；旧多归档隔离、内容和源保护迁移至当前 samples/runId 结构，旧至少两条限制退役，验证单条有效及空选择无诊断拒绝。新增 [D01-D1 精确迁移与全模块引用门禁](../../tools/architecture/test_pp_d01d1_batch_packager_retirement.py)，串接 D01-C 历史逆向，原清单及 S0 不变。新 CI 待验，无本地 Gradle/真机结果。
+- SessionSampleArchiveManagerTest 755a8f1aa7c51037e3c1036223ea9e733d313423 → efbc15dfc2c46e3c976caa10270e07c34aa2fa25；旧多归档隔离、内容和源保护迁移至当前 samples/runId 结构，旧至少两条限制退役，验证单条有效及空选择无诊断拒绝。新增 [D01-D1 精确迁移与全模块引用门禁](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01d1_batch_packager_retirement.py)，串接 D01-C 历史逆向，原清单及 S0 不变。新 CI 待验，无本地 Gradle/真机结果。
 
 ## D01-D2 本轮证据
 
 - 基线 080fcd17a43f919898435a720806b1d9b8440cb4；[CI 46144656958](https://github.com/ttiaogou/FRDM/actions/runs/46144656958) 五个 job 全部 success。接续 D01-D 首段 App 112 个文件引用扫描，对 D01-D1 基线其余 127 个 App main 文件扫描；四个候选标识仅在四个专属文件自身/组内出现，未声称穷尽动态调用。
-- 退役 S1 旧检查器文件及 blob：NodeInspectorDialog.kt 4ed1964e5f932df8ce3a02c72821e7e801f0d648；NodeInspectorBoundsMap.kt ab0dff47ab04ea956eede8d2ba9345177f577629；NodeInspectorTextFormatter.kt a6c7dbb92e20257fc41ad774ea6a4519a8d7b631；NodeCapturePresentationPort.kt dcea2c8aefabbd712435273a9262fcd51ec75f2d。原 manifest 与 S0 不变，R00 校验旧 pin、精确缺失与其它全部源码；新增 [D01-D2 检测](../../tools/architecture/test_pp_d01d2_legacy_inspector_retirement.py)。
+- 退役 S1 旧检查器文件及 blob：NodeInspectorDialog.kt 4ed1964e5f932df8ce3a02c72821e7e801f0d648；NodeInspectorBoundsMap.kt ab0dff47ab04ea956eede8d2ba9345177f577629；NodeInspectorTextFormatter.kt a6c7dbb92e20257fc41ad774ea6a4519a8d7b631；NodeCapturePresentationPort.kt dcea2c8aefabbd712435273a9262fcd51ec75f2d。原 manifest 与 S0 不变，R00 校验旧 pin、精确缺失与其它全部源码；新增 [D01-D2 检测](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01d2_legacy_inspector_retirement.py)。
 - AccessibilityInspectorPipelineBoundaryTest 14aa980f91bd9478b45b95790593439bd27167aa → 8acfe58fc2d9d9f6f6d6e0958a794c8b4b0e8bbb；只迁移旧 Activity 两项展示测试，逆向可恢复原文件，剩余 Service/窗口/预算/触摸/隐私测试原文不变。现行浮动搜索同步计算，旧 Activity 的 160ms 独立 executor 契约不再适用；不宣称性能等价、不改动现行搜索，后续独立性能评估。现行悬浮可视化、归档、Service、缓存、监控及共享 core 工具均未修改。新 CI 待验，无本地 Gradle/真机结果。
 
 ## D01-D3 本轮证据
@@ -542,12 +610,12 @@
 - 基线 880aed8170612c9947caeca18e94301c9c8c089f；[CI 46145903809](https://github.com/ttiaogou/FRDM/actions/runs/46145903809) completed/success。接续 App main 235 文件引用扫描，旧四广播无其他发送者；仅作用于已授权节点旧链路，不将词法扫描等同动态可达性全证明。
 - S0 FreedomAccessibilityService 2ee39d722c21947e1a73305ec8559e1f0226cdc8 → 22d1c7743405d93be4f89013c927bc6f74ba5c0f，精确删除旧手动 receiver、两个旧高亮处理器、旧分支/注册/缓存引用及专属 imports/getter；原 manifest 不改、其余 75 个 S0 pin 不改。保留现行三个广播、统一事件入口、生命周期及手势校准。
 - MonitorActions 7178c1ab450d2f907654ca99b18074380b85d4ce → 33ba225388dd5db5cfc82fcbec2cb8d056c27ce9；AppCompositionRoot 0aed30d8527e25c3ac9d732b194a1f9aaf145b6f → 2611f7d457dbff02c2c4aef116714b86dfa8c7ef；MomoSocialAdapter e92cb4a3348146fa055fd3aa2b6abda2dac80824 → 8af64ca8d467e4d1eea9e8b2a7cdd411b2cee95f；AccessibilityTreePreviewUseCase 0ae9544e71ac944c2090b643ea755ddfedfe6f27 → ea7326f8099a31a976ead6904155fe63f37fc3e7。旧缓存 2d636faa98ed11fdecae133692ab3b4ff720905e 完整退役；监控运行门禁、350ms 防抖、串行扫描及结构化摘要原行为保留；归档记录原文不改。
-- 新增 [D01-D3 精确迁移检测](../../tools/architecture/test_pp_d01d3_legacy_node_cache_retirement.py)，八个修改的生产/单测源码可逆向恢复；历史缓存内容仅在测试证据中保留，继续串接 D01-B、D01-D2、R05-H、R08-F 旧逆向。原安全断言仍作用于现行链路或历史精确证据，不把旧单节点重新定位机制宣称为现行功能。完整新 CI 待验，无本地 Gradle/真机结果。
+- 新增 [D01-D3 精确迁移检测](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01d3_legacy_node_cache_retirement.py)，八个修改的生产/单测源码可逆向恢复；历史缓存内容仅在测试证据中保留，继续串接 D01-B、D01-D2、R05-H、R08-F 旧逆向。原安全断言仍作用于现行链路或历史精确证据，不把旧单节点重新定位机制宣称为现行功能。完整新 CI 待验，无本地 Gradle/真机结果。
 
 ## D01-D4 本轮证据
 
 - 8b51829fd256af52559bfba5c0549dc80a05c028 对应 CI 46147357411，五个 job 全部 success，233 项 Python 测试，D01-B/C/D1/D2/D3 16 项专项及 R00/R01 冻结门禁全部通过。Git Tree 937 个 tracked 文件，459 个 main 源码及文本资源（app 234、business 118、core 58、gesture 21、ocr-plugin-api 11、ocr-plugin 17）。已有门禁覆盖各自范围，不将全部 tracked 文件宣称为已逐个读取。
-- 新增 [D01-D4 全仓引用及专项回归](../../tools/architecture/test_pp_d01d4_node_export_reference_regression.py)，基于 git ls-files 检查运行源码、构建配置、旧广播字面量/参数、旧组件测试 import；保留历史证据及合法负向断言。检查三范围唯一打包、回读再清理、源数据保护、节点职责、窗口变化及生命周期；输出共享候选引用，不禁止合理使用。新 CI 待验，无本地 Gradle 或真机结果。
+- 新增 [D01-D4 全仓引用及专项回归](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01d4_node_export_reference_regression.py)，基于 git ls-files 检查运行源码、构建配置、旧广播字面量/参数、旧组件测试 import；保留历史证据及合法负向断言。检查三范围唯一打包、回读再清理、源数据保护、节点职责、窗口变化及生命周期；输出共享候选引用，不禁止合理使用。新 CI 待验，无本地 Gradle 或真机结果。
 - D01-013/014 新增候选：可视化失败分支保留当前快照的契约需决议；共享类型/工具引用待新门禁输出及语义核验。生产源码未改。D01-001～012 仍待真机，历史状态原样保留。
 
 ## D01-E 最终集成验收证据
@@ -580,7 +648,7 @@
 
 - 施工初始 R10-B fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68，[CI 46153406059](https://github.com/ttiaogou/FRDM/actions/runs/46153406059) 五项全部 success。提交前 PP 前进 R11-A/B，最终基线 04d704ef6137465f23c46768fe1fb5d4274e850a，[CI 46155874225](https://github.com/ttiaogou/FRDM/actions/runs/46155874225) 初查运行中。完整 tree 重新核对并保留 R11 变更及历史证据。用户截图显示三个按钮；授权唯一综合入口。
 - MainActivity 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c → 775008a3cc80927a913e569aa438c8e038dbad59；LogRecordsDialog cc26e51c6a2fb3788359b189ca23f979e1371f4f → 468cbf7f53b5cd88fed715847b09392d25fbabae。仅删独立诊断/归档按钮、launchLogExport、showArchiveExportActions、showSessionSampleArchiveExportPicker、confirmSessionSampleExport（含专属对话框），移除旧 picker 默认回调并更新封存提示。综合导出仍明确 includeAllDiagnostics=true、最近展示日志及全部已封存样本；有活动采集时保留仅导出已封存/确认停止并等待封存两种操作，不停止任务的默认选择不变。底层打包/回读/清理、诊断 writer、异常节点证据、布局保存及节点可视化不改。
-- [D01-F 精确迁移与单入口检测](../../tools/architecture/test_pp_d01f_single_export_entry.py)；原 D01-B/C/D4、R08-D 历史逆向继续核验，Kotlin 浮窗两个测试文件迁移过期 UI 契约；原 S0 与冻结清单不改。新 CI 待验，无本地 Gradle 或真机验收。
+- [D01-F 精确迁移与单入口检测](https://github.com/ttiaogou/FRDM/blob/1c8674fecf14b68ba09c9783f2201a03e156477d/tools/architecture/test_pp_d01f_single_export_entry.py)；原 D01-B/C/D4、R08-D 历史逆向继续核验，Kotlin 浮窗两个测试文件迁移过期 UI 契约；原 S0 与冻结清单不改。新 CI 待验，无本地 Gradle 或真机验收。
 - E02 现行预期改为主界面/悬浮入口均仅一个综合导出按钮。原 E06/E07 独立导出入口已退役，改为验证综合 ZIP 中对应采集/诊断子目录及内容；E08–E10 仍按原安全约束。保留 R11-A/B 最新真机证据及待验证项。
 
 ## 接续维护
