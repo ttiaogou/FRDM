@@ -10,6 +10,7 @@ import com.paddle.ocr.engine.*
 import com.paddle.ocr.PaddleOCRConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import com.paddle.ocr.engine.OcrInferenceTimeout
 
 /** Native OCR deadlines and cache lifetimes in the existing plugin module. */
 class OcrPluginRuntimeProtectionTest {
@@ -234,4 +235,79 @@ class OcrPluginRuntimeProtectionTest {
             ).forEach { assertNotEquals(original, key(it)) }
         }
     }
+}
+
+
+class OcrEngineRecoveryGuardTest {
+    @Test fun blockedColdLoadEscalatesOnceAtHardDeadline() {
+        val now = AtomicLong(0L)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        val reasons = mutableListOf<String>()
+        val cold = OcrEngineRecoveryGuard(0L, now::get, { reasons.add(it) },
+            OcrEngineRecoveryGuard.Phase.COLD_LOAD)
+        val worker = Thread {
+            entered.countDown()
+            release.await()
+            cold.finish()
+            exited.countDown()
+        }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            now.set(29_999L)
+            assertFalse(cold.escalateIfDue())
+            now.set(30_000L)
+            assertTrue(cold.escalateIfDue())
+            assertFalse(cold.escalateIfDue())
+            assertTrue(worker.isAlive)
+        } finally {
+            release.countDown()
+            worker.join(2000L)
+        }
+        assertEquals(0L, exited.count)
+        assertFalse(cold.finish())
+        assertEquals(listOf("COLD_LOAD_DEADLINE_EXPIRED"), reasons)
+    }
+
+    @Test fun lateHotExitCannotSucceedBeforeDelayedWatchdog() {
+        val reasons = mutableListOf<String>()
+        val hot = OcrEngineRecoveryGuard(0L, { 7000L }, { reasons.add(it) })
+        assertFalse(hot.finish())
+        assertFalse(hot.escalateIfDue())
+        assertEquals(listOf("EXIT_GRACE_EXPIRED"), reasons)
+    }
+
+    @Test fun softCancelAndHardRecoveryShareStartAndRetireOnlyAfterCleanup() {
+        var now = 100L
+        val events = mutableListOf<String>()
+        val deadline = OcrInferenceDeadline({ now }, { events.add("terminate") }, startedAtMs = now)
+        val guard = OcrEngineRecoveryGuard(now, { now }, { events.add(it) })
+        now = 5100L
+        assertTrue(deadline.requestTerminationIfDue())
+        assertThrows(OcrInferenceTimeout::class.java) { deadline.complete() }
+        deadline.retire()
+        now = 6000L
+        assertFalse(guard.escalateIfDue())
+        events += "actual-exit-and-cleanup"
+        assertTrue(guard.finish())
+        now = 7100L
+        assertFalse(guard.escalateIfDue())
+        assertFalse(deadline.requestTerminationIfDue())
+        assertEquals(listOf("terminate", "actual-exit-and-cleanup"), events)
+    }
+
+    @Test fun hardRecoveryWaitsForSoftBudgetAndExitGrace() {
+        var now = 100L
+        val reasons = mutableListOf<String>()
+        val guard = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+        now = 7099L
+        assertFalse(guard.escalateIfDue())
+        now = 7100L
+        assertTrue(guard.escalateIfDue())
+        assertFalse(guard.escalateIfDue())
+        assertFalse(guard.finish())
+        assertEquals(listOf("EXIT_GRACE_EXPIRED"), reasons)
+    }
+
 }

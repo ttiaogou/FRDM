@@ -124,6 +124,9 @@ import com.freedom.features.recovery.RecoveryTransactionEvent
 import com.freedom.features.recovery.RecoveryTransactionState
 import com.freedom.features.recovery.UnifiedRecoveryTransactionStateMachine
 import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
+import com.freedom.features.aireply.domain.message.ChatMessageStructureEvidence
+import com.freedom.features.recovery.RecoveryScheduler
+import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 
 /** The single primary business entry for the private-message closure. */
 class PrivateMessagesGoldenClosureTest {
@@ -7853,6 +7856,455 @@ class PrivateMessagesTraversalTaskExecutorTest {
         assertTrue(executor.lockedUnreadSetFinalized)
         assertFalse(executor.atTop)
         assertEquals(null, second.nextCandidate)
+    }
+
+    private fun snapshot(vararg candidates: ChatListCandidateSnapshot) = ChatPageSnapshot(
+        packageName = "com.immomo.momo",
+        activityClass = "MaintabActivity",
+        pageKind = com.freedom.features.aireply.ports.ChatPageKind.CHAT_LIST,
+        scannedNodeCount = candidates.size,
+        editableInputCount = 0,
+        messageListCount = 0,
+        sendActionCount = 0,
+        messageRelatedViewIdCount = 0,
+        hasChatTab = true,
+        messageListTarget = null,
+        inputFieldTarget = null,
+        chatListViewport = ScreenRect(0, 0, 720, 1600),
+        chatListCandidates = candidates.toList()
+    )
+
+    private fun candidate(
+        rowIndex: Int,
+        name: String,
+        unread: ChatUnreadStatus,
+        top: Int = 100 + rowIndex * 150,
+        previewBoundsValid: Boolean = true,
+        badgePresent: Boolean = false,
+        rowHeight: Int = 140,
+        clippedAtEdge: Boolean = false,
+        selectionClass: String = "PRIVATE_CHAT",
+        previewBounds: ScreenRect = ScreenRect(150, top + 50, 620, top + 90),
+        previewBoundsIntersectViewport: Boolean = true,
+        previewBoundsFullyInsideViewport: Boolean = true,
+        rowVisible: Boolean = true,
+        inViewport: Boolean = true,
+        windowGeneration: Long = 1L,
+        nameNodeVisible: Boolean = true,
+        previewNodeVisible: Boolean = true
+    ): ChatListCandidateSnapshot {
+        val row = ScreenRect(0, top, 720, top + rowHeight)
+        val nameBounds = ScreenRect(150, top + 10, 380, top + 40)
+        return ChatListCandidateSnapshot(
+            rowIndex = rowIndex,
+            rowTarget = NodeTarget(
+                WindowRef("com.immomo.momo", "MaintabActivity", windowGeneration, 1),
+                NodePath(listOf(0, rowIndex)),
+                expectedClassName = "android.widget.RelativeLayout"
+            ),
+            rowBounds = row,
+            rowVisibleToUser = rowVisible,
+            intersectsViewport = inViewport,
+            fullyInsideViewport = inViewport,
+            rowBoundsValid = true,
+            avatarBounds = ScreenRect(20, top + 10, 110, top + 100),
+            avatarPath = NodePath(listOf(0, rowIndex, 0)),
+            nameText = name,
+            nameSource = ChatNodeTextSource.NODE_TEXT,
+            nameNodePath = NodePath(listOf(0, rowIndex, 1)),
+            nameBounds = nameBounds,
+            nameNodeVisibleToUser = nameNodeVisible,
+            nameBoundsIntersectViewport = true,
+            nameBoundsFullyInsideViewport = true,
+            nameBoundsValid = true,
+            previewText = "Preview $rowIndex",
+            previewSource = ChatNodeTextSource.NODE_TEXT,
+            previewNodePath = NodePath(listOf(0, rowIndex, 2)),
+            previewBounds = previewBounds,
+            previewNodeVisibleToUser = previewNodeVisible,
+            previewBoundsIntersectViewport = previewBoundsIntersectViewport,
+            previewBoundsFullyInsideViewport = previewBoundsFullyInsideViewport,
+            previewBoundsValid = previewBoundsValid,
+            timestampText = "10:20",
+            timestampSource = ChatNodeTextSource.NODE_TEXT,
+            timestampNodePath = null,
+            timestampBounds = null,
+            timestampNodeVisibleToUser = false,
+            statusNewNodePresent = badgePresent,
+            unreadStatus = unread,
+            selectionClass = selectionClass,
+            rowClippedAtViewportEdge = clippedAtEdge
+        )
+    }
+}
+
+
+class ChatMessageBatchStructureEvidenceTest {
+
+    @Test
+    fun structuralEvidenceIsSummarizedWithoutMessagePayload() {
+        val evidence = ChatMessageStructureEvidence(
+            rowIndex = 2,
+            rowBounds = ScreenRect(0, 400, 720, 520),
+            bodyViewId = "com.immomo.momo:id/message_tv_layouttextview",
+            bodyViewClass = "view",
+            bubbleBounds = ScreenRect(96, 400, 282, 520),
+            avatarBounds = ScreenRect(15, 405, 105, 495)
+        )
+        val batch = ChatMessageBatch(
+            status = MessageReadStatus.MESSAGE_TEXT_NOT_EXPOSED,
+            windowSessionKey = "session",
+            messages = emptyList(),
+            scannedRowCount = 1,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = 1L,
+            unexposedMessageTextViewCount = 1,
+            messageStructureEvidence = listOf(evidence)
+        )
+
+        assertTrue(batch.summary().contains("状态=MESSAGE_TEXT_NOT_EXPOSED"))
+        assertTrue(batch.summary().contains("未暴露正文的消息 View=1"))
+        assertTrue(batch.summary().contains("结构消息行=1"))
+        assertTrue(evidence.toString().contains("bubbleBounds=ScreenRect"))
+        assertFalse(evidence.toString().contains("消息正文"))
+    }
+
+    @Test
+    fun unavailableListReasonIsIncludedInSummary() {
+        val batch = ChatMessageBatch(
+            status = MessageReadStatus.MESSAGE_LIST_UNAVAILABLE,
+            windowSessionKey = null,
+            messages = emptyList(),
+            scannedRowCount = 0,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = 1L,
+            messageListUnavailableReason = "保存的消息列表节点路径在本次窗口树中无法解析"
+        )
+        assertTrue(batch.summary().contains("列表不可用原因="))
+        assertTrue(batch.summary().contains("无法解析"))
+    }
+}
+
+class AiReplyObservationRuntimeSnapshotRecoveryPolicyTest {
+    private fun snapshot(
+        kind: ChatPageKind = ChatPageKind.UNKNOWN,
+        scanned: Int = 0,
+        messageLists: Int = 0,
+        editableInputs: Int = 0,
+        sendActions: Int = 0,
+        messageIds: Int = 0
+    ) = ChatPageSnapshot(
+        packageName = "com.immomo.momo",
+        activityClass = "com.immomo.momo.maintab.MaintabActivity",
+        pageKind = kind,
+        scannedNodeCount = scanned,
+        editableInputCount = editableInputs,
+        messageListCount = messageLists,
+        sendActionCount = sendActions,
+        messageRelatedViewIdCount = messageIds,
+        hasChatTab = false,
+        messageListTarget = null,
+        inputFieldTarget = null
+    )
+
+    @Test fun nullOrCompletelyEmptyUnknownSnapshotIsTransient() {
+        val policy = AiReplySessionTraversalCoordinator(longArrayOf(100L, 200L))
+        assertTrue(policy.isTransient(null))
+        assertTrue(policy.isTransient(snapshot()))
+    }
+
+    @Test fun nonEmptyOrClassifiedSnapshotIsNotTreatedAsTransient() {
+        val policy = AiReplySessionTraversalCoordinator(longArrayOf(100L, 200L))
+        assertFalse(policy.isTransient(snapshot(scanned = 1)))
+        assertFalse(policy.isTransient(snapshot(kind = ChatPageKind.CHAT_LIST)))
+        assertFalse(policy.isTransient(snapshot(messageLists = 1)))
+    }
+
+    @Test fun recoveryUsesFastBackoffThenContinuesLowFrequencyWithoutHardStop() {
+        val policy = AiReplySessionTraversalCoordinator(longArrayOf(500L, 1_000L, 2_000L, 5_000L, 10_000L))
+        assertEquals(500L, policy.nextDelayMs(30_000L))
+        assertEquals(1_000L, policy.nextDelayMs(30_000L))
+        assertEquals(2_000L, policy.nextDelayMs(30_000L))
+        assertEquals(5_000L, policy.nextDelayMs(30_000L))
+        assertEquals(10_000L, policy.nextDelayMs(30_000L))
+        assertEquals(30_000L, policy.nextDelayMs(30_000L))
+        assertEquals(30_000L, policy.nextDelayMs(30_000L))
+        assertTrue(policy.retryCount > 6)
+        policy.reset()
+        assertEquals(0, policy.retryCount)
+        assertEquals(500L, policy.nextDelayMs(30_000L))
+    }
+
+
+    @Test fun aiSnapshotRetryUsesSameFastAndLongWaitStagesAsRecoveryScheduler() {
+        val policy = AiReplySessionTraversalCoordinator(RecoveryScheduler.fastRetryDelaysMs())
+        val observedDelays = (1..8).map { policy.nextDelayMs() }
+        val sharedDelays = (1..8).map(RecoveryScheduler::readOnlyRetryDelayMs)
+        assertEquals(sharedDelays, observedDelays)
+        policy.reset()
+        assertEquals(RecoveryScheduler.readOnlyRetryDelayMs(1), policy.nextDelayMs())
+    }
+
+    @Test fun recoveryGateRequiresTwoEqualFreshStructuralSamples() {
+        val gate = PageRecoveryVerificationGate()
+        val routeId = "AI_REPLY_MESSAGE_LIST_RECOVERY"
+        assertFalse(gate.observe(routeId, "chat-list|rows=3"))
+        assertEquals(1, gate.stableSamples(routeId))
+        assertFalse(gate.observe(routeId, "chat-list|rows=4"))
+        assertTrue(gate.observe(routeId, "chat-list|rows=4"))
+        gate.reset(routeId)
+        assertEquals(0, gate.stableSamples(routeId))
+    }
+}
+
+class PrivateMessagesCheckpointRecoveryTest {
+    private fun observedDetail(): ChatPageSnapshot {
+        val window = WindowRef("com.immomo.momo", "ChatActivity", 2L, 3)
+        return ChatPageSnapshot(
+            packageName = "com.immomo.momo", activityClass = "ChatActivity",
+            pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE, scannedNodeCount = 40,
+            editableInputCount = 1, messageListCount = 1, sendActionCount = 1,
+            messageRelatedViewIdCount = 1, hasChatTab = false,
+            messageListTarget = NodeTarget(window, NodePath(listOf(1, 2))),
+            inputFieldTarget = NodeTarget(window, NodePath(listOf(1, 3))),
+            chatTitleText = "与Sample Contact对话"
+        )
+    }
+
+    @Test
+    fun r04cObservedVisitResumesExactPlatformKeyWithoutMovingInboxCursor() {
+        val executor = PrivateMessagesTraversalTaskExecutor().apply {
+            attemptedSessionKeys += "already-attempted"
+            lockedUnreadSessionKeys += "original-unread"
+            checkpointNextCursorKey = "original-cursor"
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+        }
+        val page = observedDetail()
+        val key = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("contact-A")
+        val title = ChatSessionManagementPolicy.stableSessionKeyForTitle("Sample Contact")
+        val requestKey = "a".repeat(64)
+        val entry = UnfinishedPrivateSession(title, title, key, page.conversationIdentityKey()!!,
+            100L, UnfinishedPrivateSessionDisposition.SEND_REVISIT_ELIGIBLE, requestKey)
+        val before = executor.checkpoint().copy(unfinishedSessions = listOf(entry))
+        executor.restore(before)
+        assertTrue(executor.beginVerifiedObservedDetail(page, key, "Sample Contact", "new-window", 200L))
+        assertTrue(executor.recoveringUnfinishedSession)
+        assertEquals(entry, executor.currentUnfinishedSession())
+        assertEquals(null, executor.currentSessionCandidate)
+        assertFalse(executor.recordVerifiedVisitReplyRequestKey("b".repeat(64)))
+        assertTrue(executor.recordVerifiedVisitReplyRequestKey(requestKey))
+        assertEquals(before.nextCursorKey, executor.checkpoint().nextCursorKey)
+        assertEquals(before.lockedUnreadSessionKeys, executor.checkpoint().lockedUnreadSessionKeys)
+        assertTrue(executor.completeCurrentUnfinishedSession())
+        assertTrue(executor.checkpoint().unfinishedSessions.isEmpty())
+        assertTrue(executor.attemptedSessionKeys.containsAll(before.attemptedSessionKeys + key))
+        assertEquals(before.nextCursorKey, executor.checkpoint().nextCursorKey)
+        assertEquals(before.phase, executor.checkpoint().phase)
+    }
+
+    @Test
+    fun r04cObservedVisitCannotInheritWeakOrDifferentSameTitleRecord() {
+        val page = observedDetail()
+        val key = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("contact-A")
+        val other = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("contact-B")
+        val title = ChatSessionManagementPolicy.stableSessionKeyForTitle("Sample Contact")
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        for (verified in listOf(null, other)) {
+            val entry = UnfinishedPrivateSession(title, title, verified, page.conversationIdentityKey()!!, 100L)
+            val before = executor.checkpoint().copy(unfinishedSessions = listOf(entry))
+            executor.restore(before)
+            assertFalse(executor.beginVerifiedObservedDetail(page, key, "Sample Contact", "new-window", 200L))
+            assertEquals(listOf(entry), executor.checkpoint().unfinishedSessions)
+            assertEquals(null, executor.currentSessionKey)
+        }
+    }
+
+    @Test
+    fun restoreReplacesTransientAndTraversalState() {
+        val executor = PrivateMessagesTraversalTaskExecutor().apply {
+            attemptedSessionKeys += "old-attempt"
+            lockedUnreadSessionKeys += "old-unread"
+            currentSessionKey = "old-session"
+            pendingScrollToTop = true
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+        }
+        val checkpoint = PrivateMessagesTraversalCheckpoint(
+            attemptedSessionKeys = setOf("restored-attempt"),
+            lockedUnreadSessionKeys = setOf("restored-unread"),
+            ambiguousSessionIdentityKeys = setOf("restored-ambiguous"),
+            lastStableVisibleKeys = listOf("restored-unread@0,0,100,100"),
+            phase = SessionListTraversalPhase.SEEKING_UNREAD_BOUNDARY.name,
+            atTop = false,
+            initialInboxPositionCheckCompleted = true,
+            initialUnreadGateSwipeCompleted = true,
+            lockedUnreadSetFinalized = true,
+            normalInboxHadUnread = true,
+            normalInboxUnreadStateUnknown = false,
+            savedAtEpochMs = 100L
+        )
+
+        executor.restore(checkpoint)
+
+        assertEquals(setOf("restored-attempt"), executor.attemptedSessionKeys)
+        assertEquals(setOf("restored-unread"), executor.lockedUnreadSessionKeys)
+        assertEquals("restored-unread@0,0,100,100", executor.lastStableSessionListVisibleKeys?.single())
+        assertEquals(SessionListTraversalPhase.SEEKING_UNREAD_BOUNDARY, executor.phase)
+        assertEquals(null, executor.currentSessionKey)
+        assertFalse(executor.pendingScrollToTop)
+    }
+
+    @Test
+    fun restoreKeepsOpaqueUnknownBlockersWithoutReusingUiHandles() {
+        val executor = PrivateMessagesTraversalTaskExecutor().apply {
+            normalInboxUnreadStateUnknown = true
+            unresolvedUnknownUnreadKeys += "opaque-unknown-row"
+            unknownUnreadViewportKeys += "opaque-row@0,100,720,240"
+        }
+        val snapshot = executor.checkpoint()
+        val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(snapshot) }
+
+        assertEquals(setOf("opaque-unknown-row"), restored.unresolvedUnknownUnreadKeys)
+        assertEquals(listOf("opaque-row@0,100,720,240"), restored.unknownUnreadViewportKeys)
+        assertTrue(restored.normalInboxUnreadStateUnknown)
+        assertEquals(snapshot.unresolvedUnknownUnreadKeys, restored.checkpoint().unresolvedUnknownUnreadKeys)
+        assertEquals(snapshot.unknownUnreadViewportKeys, restored.checkpoint().unknownUnreadViewportKeys)
+    }
+
+    @Test
+    fun emptyRestoredViewportDoesNotBlockInitialRecovery() {
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        val checkpoint = PrivateMessagesTraversalCheckpoint(
+            attemptedSessionKeys = emptySet(),
+            lockedUnreadSessionKeys = emptySet(),
+            ambiguousSessionIdentityKeys = emptySet(),
+            lastStableVisibleKeys = emptyList(),
+            phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM.name,
+            atTop = false,
+            initialInboxPositionCheckCompleted = false,
+            initialUnreadGateSwipeCompleted = false,
+            lockedUnreadSetFinalized = false,
+            normalInboxHadUnread = false,
+            normalInboxUnreadStateUnknown = false,
+            savedAtEpochMs = 100L
+        )
+
+        executor.restore(checkpoint)
+
+        assertTrue(executor.lastStableSessionListVisibleKeys.orEmpty().isEmpty())
+        assertEquals(SessionListTraversalPhase.POSITIONING_AT_BOTTOM, executor.phase)
+    }
+}
+
+class PrivateMessagesUnreadBoundaryCoverageTest {
+    private fun viewport(first: Int, count: Int, total: Int, unread: Set<Int> = emptySet()) =
+        snapshot(*(first until first + count).map { index ->
+            candidate(index, "Contact $index",
+                if (index in unread) ChatUnreadStatus.UNREAD else ChatUnreadStatus.READ,
+                top = 100 + (index - first) * 150)
+        }.toTypedArray()).copy(
+            windowGeneration = 1L,
+            chatListCollectionRowCount = total,
+            chatListVisibleCollectionRows = (first until first + count).toList(),
+            chatListCanScrollForward = first + count < total,
+            chatListCanScrollBackward = first > 0
+        )
+
+    @Test
+    fun emptyMultiViewportRoundCanReturnToTopAfterIndependentLowerProof() {
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        val top = viewport(0, 2, 6)
+        val middle = viewport(2, 2, 6)
+        val bottom = viewport(4, 2, 6)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+            executor.evaluateListSnapshot(top, false, 2).unreadAdmissionDecision)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+            executor.evaluateListSnapshot(middle, false, 2).unreadAdmissionDecision)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+            executor.evaluateListSnapshot(bottom, false, 2).unreadAdmissionDecision)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
+            executor.evaluateListSnapshot(bottom, false, 2).unreadAdmissionDecision)
+        executor.pendingScrollBaseline = executor.scrollPositionKeys(bottom)
+        executor.pendingScrollToTop = true
+        executor.evaluateListSnapshot(middle, false, 2)
+        executor.pendingScrollBaseline = executor.scrollPositionKeys(middle)
+        executor.pendingScrollToTop = true
+        assertEquals(PrivateMessagesScrollObservationDecision.TOP_BOUNDARY_CANDIDATE,
+            executor.evaluateListSnapshot(top, false, 2).scrollDecision)
+        executor.atTop = true // Simulate the existing delayed independent top confirmation.
+        val result = executor.evaluateListSnapshot(top, false, 2)
+        assertEquals(null, result.unreadAdmissionDecision)
+        assertEquals(null, result.nextCandidate)
+        assertTrue(executor.atTop)
+        assertTrue(executor.lockedUnreadSetFinalized)
+        assertFalse(executor.scanContinuityRecoveryPending)
+    }
+
+    @Test
+    fun oldFinalizedEmptyCheckpointAtPartialTopMustReproveOriginWithoutRetiringLedger() {
+        val top = viewport(0, 2, 6)
+        val original = PrivateMessagesTraversalTaskExecutor().apply {
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+            lockedUnreadSetFinalized = true
+            initialInboxPositionCheckCompleted = true
+            initialUnreadGateSwipeCompleted = true
+            atTop = true
+            attemptedSessionKeys += "prior-attempt"
+            checkpointLastSuccessfulTaskId = "prior-confirmed-receipt"
+            recordVerifiedViewport(top)
+        }
+        val saved = original.checkpoint()
+        val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(saved) }
+        val result = restored.evaluateListSnapshot(top, false, 2)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING, result.unreadAdmissionDecision)
+        assertTrue(restored.scanContinuityRecoveryPending)
+        assertFalse(restored.atTop)
+        assertEquals(saved.attemptedSessionKeys, restored.attemptedSessionKeys)
+        assertEquals(saved.lastSuccessfulTaskId, restored.checkpointLastSuccessfulTaskId)
+        assertEquals(null, result.nextCandidate)
+    }
+
+    @Test
+    fun provenSingleViewportStillAllowsNoUnreadWithoutGesture() {
+        val executor = PrivateMessagesTraversalTaskExecutor().apply { atTop = true }
+        val full = viewport(0, 2, 2)
+        assertEquals(true, executor.collectionBoundaryEvidence(full, toTop = true))
+        assertEquals(true, executor.collectionBoundaryEvidence(full, toTop = false))
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+            executor.evaluateUnreadAdmission(full))
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.NO_UNREAD,
+            executor.evaluateUnreadAdmission(full))
+    }
+
+    @Test
+    fun middleReadOriginRemainsValidButAloneCannotProveEmptyPartialTop() {
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        val middle = viewport(2, 2, 6)
+        val top = viewport(0, 2, 6)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+            executor.evaluateListSnapshot(middle, false, 2).unreadAdmissionDecision)
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
+            executor.evaluateListSnapshot(middle, false, 2).unreadAdmissionDecision)
+        executor.pendingScrollBaseline = executor.scrollPositionKeys(middle)
+        executor.pendingScrollToTop = true
+        executor.evaluateListSnapshot(top, false, 2)
+        executor.atTop = true
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+            executor.evaluateListSnapshot(top, false, 2).unreadAdmissionDecision)
+        assertFalse(executor.atTop)
+    }
+
+    @Test
+    fun contradictoryForwardCapabilityDoesNotHideKnownLowerRows() {
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        val partial = viewport(0, 2, 6).copy(chatListCanScrollForward = false)
+        assertEquals(false, executor.collectionBoundaryEvidence(partial, toTop = false))
+        repeat(2) {
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                executor.evaluateListSnapshot(partial, false, 2).unreadAdmissionDecision)
+            assertFalse(executor.lockedUnreadSetFinalized)
+        }
     }
 
     private fun snapshot(vararg candidates: ChatListCandidateSnapshot) = ChatPageSnapshot(

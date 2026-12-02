@@ -935,3 +935,100 @@ class RunDiagnosticsStabilityTest {
         }
     }
 }
+
+
+class RunEventRollingStoreTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun normalCapacityEvictsOldestChunksAndContinuesWithoutTouchingProtectedLanes() {
+        val directory = temp.newFolder()
+        val store = RunEventRollingStore(directory, normalLimit = 12, warningLimit = 8,
+            criticalLimit = 8, lifecycleLimit = 8, segmentLimit = 6)
+        val lane = RunEventRollingStore.Lane.NORMAL
+        assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.LIFECYCLE, "0").status)
+        assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.WARNING, "1").status)
+        assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.CRITICAL, "2").status)
+        for (n in 10..13) assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(lane, n.toString()).status)
+        val rotated = store.append(lane, "14")
+        assertEquals(RunEventRollingStore.Status.WRITTEN, rotated.status)
+        assertEquals(2L, rotated.evictedRecords)
+        assertEquals(6L, rotated.evictedBytes)
+        assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(lane, "15").status)
+        assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.LIFECYCLE, "99").status)
+        RunEventRollingStore.seal(directory) { it.toLong() }
+        assertEquals(listOf("0", "1", "2", "12", "13", "14", "15", "99"),
+            RunEventRollingStore.sources(directory).single().readLines())
+    }
+
+    @Test fun restartSealsSpoolOnceAndLegacyCanonicalFileWinsOverInterruptedCleanup() {
+        val directory = temp.newFolder()
+        val store = RunEventRollingStore(directory, 12, 8, 8, 8, 6)
+        store.append(RunEventRollingStore.Lane.NORMAL, "5")
+        store.append(RunEventRollingStore.Lane.CRITICAL, "3")
+        assertFalse(java.io.File(directory, "events.jsonl").exists())
+        java.io.File(directory, "events.jsonl.sealing").writeText("stale")
+        RunEventRollingStore.seal(directory) { it.toLong() }
+        assertEquals(listOf("3", "5"), RunEventRollingStore.sources(directory).single().readLines())
+        java.io.File(directory, "event_segments").mkdirs()
+        java.io.File(directory, "event_segments/critical.jsonl").writeText("3\n")
+        RunEventRollingStore.seal(directory) { it.toLong() }
+        assertEquals(listOf("3", "5"), RunEventRollingStore.sources(directory).single().readLines())
+        assertFalse(java.io.File(directory, "event_segments").exists())
+    }
+}
+
+class RunIncidentHistoryStoreTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun run(root: File, id: String, state: String): File {
+        val directory = File(root, id)
+        val incident = File(directory, "incidents/incident-1")
+        check(incident.mkdirs())
+        File(incident, "transaction.json").writeText("""{"state":"$state","occurrences":2}""")
+        File(incident, "timeline.jsonl").writeText("frozen")
+        File(directory, "events.jsonl").writeText("ordinary")
+        File(directory, "diagnostic_report.json").writeText("report")
+        return directory
+    }
+
+    private fun manifest(directory: File) {
+        File(directory, "diagnostic_manifest.json").writeText("test-manifest")
+    }
+
+    @Test fun normalPruneCanPreserveIncidentCopyButNotOrdinaryRunFiles() {
+        val runs = temp.newFolder("runs")
+        val history = temp.newFolder("history")
+        val source = run(runs, "run-1", "UNRESOLVED")
+        val store = RunIncidentHistoryStore(history)
+        assertTrue(store.preserve(source, ::manifest))
+        assertTrue(store.preserve(source, ::manifest))
+        assertTrue(source.deleteRecursively())
+        assertEquals("frozen", File(history, "run-1/incidents/incident-1/timeline.jsonl").readText())
+        assertFalse(File(history, "run-1/events.jsonl").exists())
+        assertTrue(File(history, "run-1/incident_retention.json").isFile)
+    }
+
+}
+
+/** D02-F: pure filter semantics; exporting never grants a task/UI lease. */
+class RunIncidentAiExportSelectionTest {
+    @Test fun acceptsOnlyTheSelectedRunAndTimeWindow() {
+        val selection = RunIncidentAiExport.Selection(
+            runId = "run-42", sinceEpochMs = 100L, untilEpochMs = 200L)
+        assertTrue(selection.matches("run-42", 100L, "task"))
+        assertTrue(selection.matches("run-42", 200L, "task"))
+        assertFalse(selection.matches("run-43", 150L, "task"))
+        assertFalse(selection.matches("run-42", 99L, "task"))
+        assertFalse(selection.matches("run-42", 201L, "task"))
+    }
+
+    @Test fun taskAndIncidentFilterMustBothMatch() {
+        val selection = RunIncidentAiExport.Selection(
+            taskId = "private", incidentId = "incident-27")
+        assertTrue(selection.matches("run", 123L, "private", "incident-27"))
+        assertFalse(selection.matches("run", 123L, "greetings", "incident-27"))
+        assertFalse(selection.matches("run", 123L, "private", "incident-28"))
+        assertFalse(selection.matches("run", 123L, "private"))
+        assertTrue(RunIncidentAiExport.Selection().matches("run", 0L, null))
+    }
+}

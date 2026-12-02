@@ -2,18 +2,18 @@
 
 ## 已验收基线
 
-- 仓库 `ttiaogou/FRDM`；仅授权 `PP-DEV`。本批施工前 HEAD `4d7c339276838e246f1551f8479ebf5c6d218ffe`、tree `9016d930954528945697f2a2ccc7a043df17eee3`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。
-- [CI 46899868157](https://github.com/ttiaogou/FRDM/actions/runs/46899868157) success：原 Kotlin 260/260、Python 176/176，Freedom/OCR debug APK 构建成功；CodeQL/verified APK 按原分支条件跳过。完整前次生产缺口修复、checkpoint 余项及未结证据见[固定原检查点](https://github.com/ttiaogou/FRDM/blob/4d7c339276838e246f1551f8479ebf5c6d218ffe/docs/audits/AUDIT_CHECKPOINT.md)。不回滚或改变前次生产修复。
+- 仓库 `ttiaogou/FRDM`；仅授权 `PP-DEV`。本批施工前 HEAD `ce76a4950b861533a3813b0016afdd99416ab3ff`、tree `1667a3b2d55b5228d20e04f5b9abcdfea216432a`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。
+- [CI 46923809071](https://github.com/ttiaogou/FRDM/actions/runs/46923809071) success：全模块 Kotlin 1264/1264（原260+前批1004），Python 176/176，Freedom/OCR debug APK 构建通过；CodeQL及正式发布依原条件跳过、真机 NOT_RUN。逐用例核对该次原始 XML；[前批固定检查点](https://github.com/ttiaogou/FRDM/blob/ce76a4950b861533a3813b0016afdd99416ab3ff/docs/audits/AUDIT_CHECKPOINT.md)。
 
 ## 当前任务
 
-- BGP-AUD-001（OPEN / VERIFY_PENDING）：用户调整为历史全量核销路线，授权 Core 新测试落点及必要通信安全落点，历史分支只读。第三阶段 3A–3E 集中迁移尚未完成；本次提交可独立回读的部分源码迁移，不冒充完整阶段验收。
-- 冻结历史分母：Kotlin 2488、Python 163，共2651个方法；现行 260+176。逐用例交付台账 SHA-256 `0739328bf99139f461bba03c3371209a9d91420cc4fb7cb7ba00856e1061926c`。185 个已确认现行保护（含本轮 Core 17、OCR 13）；本次 1004 个 SOURCE_MIGRATED_CI_PENDING；1262 个默认迁移候选、152 个方法体匹配夹具待核、22 个同名改写待核、12 个历史映射待核、2 个相似候选、10 个明确及2个疑似契约冲突，共1462个尚未处理完。不得据此认定历史用例失效或删除。
-- Core：59个生产 Kotlin 文件及模块 build.gradle.kts 的冻结 Git blob 全部一致；保留原包、原类及夹具，47个含测试的旧文件归入11个授权职责文件（290个原方法）；17个已核对方法及必要夹具/帮助函数等效，保留现行落点。旧零方法兼容占位只保留历史追溯，不伪装测试。Core 原历史CI执行身份来自冻结源码相同的旧报告；合并后完整当前编译及运行仍 PENDING。
-- 其余本批：B04 原手势模块生产及构建文件全部一致，原4文件补90个方法；B07 原 OcrProtectionTest 增20个原方法；B03 原 BrowseGoldenClosureTest 增68；B02 app 原 MomoReceivedGreetingsProtectionTest 增184、business 原 ReceivedGreetingsGoldenClosureTest 增32；B01 app 原 MomoIdentityProfileRecoveryTest 增119、MomoPrivateFollowUpRecoveryTest 增54、business 原 PrivateMessagesGoldenClosureTest 增129；A08 同包通信传输18个方法集中在授权 AiTransportSecurityProtectionTest（原5个 A08 候选及13个传输相关 B01 候选，关联回复职责）。优先相同生产 owner blob、同模块同包、原类和夹具；非 Core 跨模块依赖/接口完整兼容仍需CI，不以 owner 同 SHA 证明全部行为。
-- 新增12个文件（Core 11、A08 1），修改11个既有 Kotlin 测试文件；原260个 Kotlin 方法预期保留，新增1004，预期1264（实际报告待核）。原3黄金入口、9份 Python 测试文件不变；现有 TEST_SOURCE_REGISTRY 仅增加12路径，原有检测规则不改；现有业务 evidence manifest 保留原映射并补齐1004个执行身份，拒绝未执行/失败/跳过的原门禁不变。无生产源码、架构边界、页面指纹、手势算法、默认配置、CI workflow、Gradle 配置、现行断言删减、测试文件删除。
-- 验证：原11个受改文件去除新增 import 和新测试段后，现有代码原文保留，方法增量与证据映射逐文件一致；Core/手势冻结生产 blob 比对；OCR 20 个隔离 Kotlin/JVM 1.9+JDK21 实际通过（JUnit-compatible adapter；部分 Android 类型编译占位未调用，非完整 Gradle）。当前完整 CI/架构硬检测/两APK PENDING、设备 NOT_RUN；本批新增984个其余方法未执行当前完整测试。剩余 B05/B06/B07、跨包夹具、架构与运行时区分、冲突及匹配验证继续 OPEN；不提前进入第四阶段验收或核销。
-- 契约冲突保持单独登记：旧 UNRECOGNIZED_STRUCTURE 禁止搜索 vs 现行一次有界只读搜索（不得准入业务）；旧空输出两次重试 vs 现行一次重试及发送确认门禁。不得因冲突删减其他有效断言或更改生产逻辑。旧第4阶段的新缺口及设备待验仍通过上述固定检查点追溯。
+- BGP-AUD-001（OPEN / VERIFY_PENDING）：本批仅第三阶段第一次剩余有效测试集中迁移，按用户六阶段路线执行；阶段四集中处理失败及契约冲突，阶段五去重收敛，阶段六全量核销。原第四阶段扩展性生产审计暂停。本批为部分施工，不宣称第一次或第三阶段完成。
+- 原用户提供的冻结台账 SHA-256 `0739328bf99139f461bba03c3371209a9d91420cc4fb7cb7ba00856e1061926c` 对应2651条记录、前批写入前状态：2242默认候选中950个原类同名执行、30个手势类改名执行；再核对4个相似候选及20个准备中的OCR，前批1004源码迁移均有实际CI执行身份。原168确认等效+17个前批Core确认等效=185。故本轮默认候选精确1262，不重复迁移。更新后的逐用例交付台账（会话附件）SHA-256 `09a3e3a9012c9856747b312cd43c5575002c3c47474e8148f80220ad022bf630`。
+- 本批实际源迁移67个（B01 17、B02 16、B03 7、B05 5、B06 7、B07 15），19个原测试类归入8个既有同包职责文件。保留原方法、断言及必要夹具，原文件正文去除新增import及尾部迁移段后完全一致；没有新文件、生产代码、CI/Gradle/检测逻辑变更或测试删除。业务证据manifest仅增加67执行身份及相应能力关联，原门禁不变。全量Gradle/架构/APK验证 PENDING，真机 NOT_RUN；预计 Kotlin 1331，实际以本批CI报告为准。
+- 等效合并2个：LocalReplyTaskRepositoryTest#claimIsAtomicAcrossRepositoryInstancesAndStatusIsOwnerChecked → ReplyLedgerPersistenceTest#crossInstanceClaimAndStateUpdatesRequireTheExactOwner（同一账本跨实例claim、拒绝非owner、允许正确owner、状态恢复，额外断言owner未变）；#modelOnlyRetryableFailureCanBeReclaimedAfterRepositoryReopen → #retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish（相同失败及重开后claim、旧owner拒绝和新owner完成断言，现行加密JVM夹具），两目标在CI 46923809071实际PASS。
+- 新增2个契约冲突，保留原测试：MomoSayHiProfileDeferredRetryGateTest#secondDeferralSuspendsRepeatedRequestsUntilWindowEvidenceChanges；MomoSayHiP4RegressionTest#deferralDoesNotConsumeSwipeAndNewRunCannotInheritPreviousRetryHold。旧同窗口二次延期后要求直到窗口变化才允许再次尝试（120000/100000ms仍false）；现行 MomoSayHiProfileDeferredRetryGate.mayAttempt() 对连续延期使用RecoveryScheduler有界退避并在新鲜完整当前窗口证据时允许探测，保留单次真实滑动机会。现行02/03分片要求外层持续有界恢复，不允许静默永久阻塞。建议阶段四裁决旧禁止重试断言，保留其余代次、预算、重置保护；未经授权不改生产、不改旧断言、不退役。原10明确+2疑似冲突保留原样。
+- 冻结分母2651：185 ALREADY_MIGRATED，1004 MIGRATED（前批CI PASS），2 EQUIVALENT_MERGED，67 SOURCE_MIGRATED_CI_PENDING，1191 MIGRATION_CANDIDATE，152方法体匹配夹具待核、22同名改写待核、12历史映射待核、2相似候选、12明确冲突、2疑似冲突。未处理/冲突/本批待CI合计1460，不能核销第三阶段。现行超大职责文件和跨包/旧接口落点需逐一核实，不机械添加新文件或恢复历史冻结测试。后续从1191默认候选继续，不重新盘点、不重复迁移；188等效候选及14冲突仍未完成。
+- 本轮未做生产缺陷修复；前次生产修复、设备待验及原治理记录见[固定历史检查点](https://github.com/ttiaogou/FRDM/blob/ce76a4950b861533a3813b0016afdd99416ab3ff/docs/audits/AUDIT_CHECKPOINT.md)。
 
 ## 最近结项：测试体系重建
 

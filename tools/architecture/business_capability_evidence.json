@@ -98,7 +98,11 @@
       "MessageListCheckpointVerificationTest",
       "PrivateMessagesTaskControllerTest",
       "PrivateMessagesTaskExecutorTest",
-      "PrivateMessagesTraversalTaskExecutorTest"
+      "PrivateMessagesTraversalTaskExecutorTest",
+      "ChatMessageBatchStructureEvidenceTest",
+      "AiReplyObservationRuntimeSnapshotRecoveryPolicyTest",
+      "PrivateMessagesCheckpointRecoveryTest",
+      "PrivateMessagesUnreadBoundaryCoverageTest"
     ],
     "greetings": [
       "ReceivedGreetingsGoldenClosureTest",
@@ -127,7 +131,12 @@
       "ReceivedGreetingsChatEvidenceTest",
       "ReceivedGreetingsCheckpointVerificationTest",
       "ReceivedGreetingsTaskControllerTest",
-      "ReceivedGreetingsTaskExecutorTest"
+      "ReceivedGreetingsTaskExecutorTest",
+      "MomoSayHiProfileDeferredRetryGateTest",
+      "MomoSayHiP4RegressionTest",
+      "R05GreetingsStateTest",
+      "ReceivedGreetingsPageArrivalListenerTest",
+      "ReceivedGreetingsRetryScheduleTest"
     ],
     "browse": [
       "BrowseGoldenClosureTest",
@@ -143,7 +152,10 @@
       "FeedRefreshVerificationPolicyTest",
       "FeedReturnStabilityTest",
       "FeedReturnVerificationPolicyTest",
-      "ImageIndexReadResultTest"
+      "ImageIndexReadResultTest",
+      "ImageBrowsePlanningPolicyTest",
+      "ImagePagingProgressTest",
+      "AccountBrowseTaskTest"
     ],
     "identity": [
       "PrivateMessagesGoldenClosureTest",
@@ -163,7 +175,10 @@
     "ocr": [
       "PrivateMessagesGoldenClosureTest",
       "OcrProtectionTest",
-      "OcrPluginRuntimeProtectionTest"
+      "OcrPluginRuntimeProtectionTest",
+      "OcrEngineRecoveryGuardTest",
+      "OcrPerformanceDiagnosticsTest",
+      "OcrPluginDiscoveryReportTest"
     ],
     "reply": [
       "PrivateMessagesGoldenClosureTest",
@@ -204,7 +219,8 @@
     ],
     "storage": [
       "PrivateMessagesGoldenClosureTest",
-      "ReplyLedgerPersistenceTest"
+      "ReplyLedgerPersistenceTest",
+      "LocalConversationRepositoryTest"
     ],
     "diagnostics": [
       "ReceivedGreetingsGoldenClosureTest",
@@ -222,7 +238,10 @@
       "RunDiagnosticHistoryAnalyzerTest",
       "RunDiagnosticTypedIngressCompatibilityTest",
       "RunIncidentClassificationPolicyTest",
-      "RunLogBudgetPolicyTest"
+      "RunLogBudgetPolicyTest",
+      "RunEventRollingStoreTest",
+      "RunIncidentHistoryStoreTest",
+      "RunIncidentAiExportSelectionTest"
     ]
   },
   "trace_suites": [
@@ -1759,6 +1778,111 @@
       "boundedIdleStepReturnsOneCapturedTraversalDecision",
       "deferredListStepRemainsRetryableAndContinuesAfterReadinessWithoutRestartingTask",
       "readOnlyStatusAndManualPageObservationRemainAvailableWithoutUiLease"
+    ],
+    "ImageBrowsePlanningPolicyTest": [
+      "directPlanConstructionCannotCrossImageBoundary",
+      "equalCapacityRandomizesDirectionAndCount",
+      "prefersDirectionWithMoreAvailableImages"
+    ],
+    "ImagePagingProgressTest": [
+      "eachSwipeMustAdvanceExactlyOneImageBeforeCountChanges",
+      "singleImageAndMissingCounterDoNotPreventSafeReturn",
+      "uncertainOrChangedEvidenceNeverAuthorizesBlindRepeat"
+    ],
+    "AccountBrowseTaskTest": [
+      "task_activation_is_idempotent_and_stop_returns_to_idle"
+    ],
+    "RunEventRollingStoreTest": [
+      "normalCapacityEvictsOldestChunksAndContinuesWithoutTouchingProtectedLanes",
+      "restartSealsSpoolOnceAndLegacyCanonicalFileWinsOverInterruptedCleanup"
+    ],
+    "RunIncidentHistoryStoreTest": [
+      "normalPruneCanPreserveIncidentCopyButNotOrdinaryRunFiles"
+    ],
+    "RunIncidentAiExportSelectionTest": [
+      "acceptsOnlyTheSelectedRunAndTimeWindow",
+      "taskAndIncidentFilterMustBothMatch"
+    ],
+    "OcrEngineRecoveryGuardTest": [
+      "blockedColdLoadEscalatesOnceAtHardDeadline",
+      "hardRecoveryWaitsForSoftBudgetAndExitGrace",
+      "lateHotExitCannotSucceedBeforeDelayedWatchdog",
+      "softCancelAndHardRecoveryShareStartAndRetireOnlyAfterCleanup"
+    ],
+    "OcrPerformanceDiagnosticsTest": [
+      "diagnosticDrainStillReportsMissingEndInterruptionAndRejectedFrames",
+      "diagnosticPipeFramesAreBoundedAndDoNotExportExceptionMessages",
+      "fastCompletionAndOldAttemptCannotWarnForNextAttempt",
+      "metricsPreserveZeroAndSeparateRecognitionStages",
+      "missingMetricsAreNotZeroAndOldPluginStillWorks",
+      "pluginDroppedEvidenceWarningIsPreservedEvenWithValidTerminalFrame",
+      "seriesAreBoundedAndArbitraryPluginTextIsNotLogged",
+      "slowWarningIsSingleShotAndNeverReopensAfterFinish",
+      "terminalDiagnosticFrameEndsDrainWithoutWaitingForEof"
+    ],
+    "OcrPluginDiscoveryReportTest": [
+      "emptyServiceQueryDoesNotClaimThatPluginApkIsNotInstalled",
+      "failedBinderValidationIsReportedSeparatelyFromMissingService"
+    ],
+    "MomoSayHiProfileDeferredRetryGateTest": [
+      "deferredDoesNotImmediatelyResubmitSwipeOnSameWindow",
+      "duplicateDeferredCallbackDoesNotConsumeSameWindowProbe",
+      "newContactGetsIndependentOpportunity",
+      "newlyConfirmedActivityBindingReleasesOldDeferral"
+    ],
+    "MomoSayHiP4RegressionTest": [
+      "staleActivityAloneCannotBypassProfileAnchorsOrWindowBoundPermit",
+      "staleRunCallbackAndResidualReadOnlyStageCannotAuthorizeNextRun"
+    ],
+    "R05GreetingsStateTest": [
+      "entryRuntimeResetDoesNotChangeNavigationPhaseOrExistingStabilityEvidence",
+      "runReceiptCreditIsUniqueAndNeverPartOfTheDurableCheckpoint"
+    ],
+    "LocalConversationRepositoryTest": [
+      "appendingReplyPersistsOnlyTheNewMessageUsingRealParserFingerprints",
+      "contactProfilesAndMessagesSurviveRepositoryRecreationInEncryptedFiles",
+      "expiredConversationHistoryIsRemovedOnNextRepositoryAccess",
+      "incompleteIdentityOrFingerprintIsNotPersisted",
+      "observationBatchAndRowOrderWinOverDelayedScreenRefreshPosition",
+      "tamperedEncryptedStoreFailsClosed",
+      "versionOneBase64StoreIsMigratedToEncryptedStoreWithoutLosingHistory"
+    ],
+    "ChatMessageBatchStructureEvidenceTest": [
+      "structuralEvidenceIsSummarizedWithoutMessagePayload",
+      "unavailableListReasonIsIncludedInSummary"
+    ],
+    "AiReplyObservationRuntimeSnapshotRecoveryPolicyTest": [
+      "aiSnapshotRetryUsesSameFastAndLongWaitStagesAsRecoveryScheduler",
+      "nonEmptyOrClassifiedSnapshotIsNotTreatedAsTransient",
+      "nullOrCompletelyEmptyUnknownSnapshotIsTransient",
+      "recoveryGateRequiresTwoEqualFreshStructuralSamples",
+      "recoveryUsesFastBackoffThenContinuesLowFrequencyWithoutHardStop"
+    ],
+    "PrivateMessagesCheckpointRecoveryTest": [
+      "emptyRestoredViewportDoesNotBlockInitialRecovery",
+      "r04cObservedVisitCannotInheritWeakOrDifferentSameTitleRecord",
+      "r04cObservedVisitResumesExactPlatformKeyWithoutMovingInboxCursor",
+      "restoreKeepsOpaqueUnknownBlockersWithoutReusingUiHandles",
+      "restoreReplacesTransientAndTraversalState"
+    ],
+    "PrivateMessagesUnreadBoundaryCoverageTest": [
+      "contradictoryForwardCapabilityDoesNotHideKnownLowerRows",
+      "emptyMultiViewportRoundCanReturnToTopAfterIndependentLowerProof",
+      "middleReadOriginRemainsValidButAloneCannotProveEmptyPartialTop",
+      "oldFinalizedEmptyCheckpointAtPartialTopMustReproveOriginWithoutRetiringLedger",
+      "provenSingleViewportStillAllowsNoUnreadWithoutGesture"
+    ],
+    "ReceivedGreetingsPageArrivalListenerTest": [
+      "confirmsOnlyAfterAdapterReportsStableListAndDoesNotNavigate",
+      "freshConfirmedSnapshotSupersedesPendingRetryWithoutDoubleConfirmation",
+      "pageChangeCancelsFallbackAndRepeatedEventsDoNotCreateConcurrentRetries",
+      "resetCancelsBothPendingTimersAndInvalidatesTheirCallbacks",
+      "stabilityRetriesAreBoundedThenLowFrequencyFallbackContinuesIndefinitely",
+      "unrelatedAndIntermediatePagesScheduleOnlyOneLowFrequencyFallback"
+    ],
+    "ReceivedGreetingsRetryScheduleTest": [
+      "rejectsZeroRetryNumber",
+      "sharedRecoveryRetriesIncreaseAndThenRemainAtTheLowFrequencyCeiling"
     ]
   }
 }

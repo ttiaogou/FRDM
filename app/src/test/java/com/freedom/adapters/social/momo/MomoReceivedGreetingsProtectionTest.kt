@@ -4996,3 +4996,176 @@ class MomoSayHiTraversalStateTest {
         assertTrue(state.isDeferredRow("recover"))
     }
 }
+
+
+class MomoSayHiProfileDeferredRetryGateTest {
+    private val original = WindowRef("com.immomo.momo", "NewSayHiSessionListActivity", 5L, 12)
+
+    @Test fun deferredDoesNotImmediatelyResubmitSwipeOnSameWindow() {
+        val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 5_000L)
+        assertTrue(gate.mayAttempt(original, 1_000L))
+        gate.onDeferred("request-1", original, 1_000L)
+        assertFalse(gate.mayAttempt(original, 1_001L))
+        assertFalse(gate.mayAttempt(original, 5_999L))
+        assertTrue(gate.mayAttempt(original, 6_000L))
+    }
+
+    @Test fun newlyConfirmedActivityBindingReleasesOldDeferral() {
+        val gate = MomoSayHiProfileDeferredRetryGate()
+        gate.onDeferred("request-1", original, 1_000L)
+        assertTrue(gate.mayAttempt(original.copy(activityClass = "PersonalProfileActivityK"), 1_001L))
+    }
+
+    @Test fun duplicateDeferredCallbackDoesNotConsumeSameWindowProbe() {
+        val gate = MomoSayHiProfileDeferredRetryGate()
+        gate.onDeferred("request-1", original, 1_000L)
+        gate.onDeferred("request-1", original, 1_100L)
+        assertTrue(gate.mayAttempt(original, 6_000L))
+    }
+
+    @Test fun newContactGetsIndependentOpportunity() {
+        val gate = MomoSayHiProfileDeferredRetryGate()
+        gate.onDeferred("request-1", original, 1_000L)
+        gate.onDeferred("request-2", original, 6_000L)
+        gate.reset()
+        assertTrue(gate.mayAttempt(original, 6_001L))
+    }
+}
+
+/**
+ * P4 combined regression for P0 admission diagnostics, P1 run isolation and
+ * P2 fresh-window profile permits/DEFERRED handling. No Android gesture is dispatched.
+ */
+class MomoSayHiP4RegressionTest {
+    private val profileIds = setOf(
+        "com.immomo.momo:id/root_layout",
+        "com.immomo.momo:id/personal_profile_name",
+        "com.immomo.momo:id/toolbar_id",
+        "com.immomo.momo:id/tabs",
+        "com.immomo.momo:id/pagertabcontent"
+    )
+    private val window = WindowRef(
+        packageName = "com.immomo.momo",
+        activityClass = "NewSayHiSessionListActivity",
+        generation = 4L,
+        windowId = 31
+    )
+
+    private fun admission(stage: String = "IDLE", busy: Boolean = false) =
+        MomoReceivedGreetingsAdmissionDiagnostic(
+            listConfirmed = true,
+            listStructureVisible = true,
+            windowTargetPresent = true,
+            windowCurrent = true,
+            sayHiGestureInFlight = busy,
+            readOnlyStage = stage,
+            entrySearchGestureInFlight = false
+        )
+
+    @Test
+    fun staleRunCallbackAndResidualReadOnlyStageCannotAuthorizeNextRun() {
+        val runGuard = MomoSayHiRunGenerationGuard()
+        runGuard.invalidatePreviousRun()
+        val oldCallback = runGuard.capture()
+
+        // Stop invalidates the in-flight gesture and the preflight sees old state as blocked.
+        assertFalse(admission(stage = "WAITING_PROFILE", busy = true).isReadyForCurrentList())
+        assertEquals(
+            listOf("SAYHI_GESTURE_IN_FLIGHT", "READ_ONLY_STAGE_NOT_IDLE"),
+            admission(stage = "WAITING_PROFILE", busy = true).rejectedGates()
+        )
+        runGuard.invalidatePreviousRun()
+        assertFalse(runGuard.isCurrent(oldCallback))
+
+        // Next run must acquire fresh page/window evidence; an old completion is not proof.
+        val current = runGuard.invalidatePreviousRun()
+        assertFalse(runGuard.isCurrent(oldCallback))
+        assertTrue(runGuard.isCurrent(current))
+        assertTrue(admission().isReadyForCurrentList())
+    }
+
+    @Test
+    fun staleActivityAloneCannotBypassProfileAnchorsOrWindowBoundPermit() {
+        assertTrue(MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll(
+            RunMode.AI_REPLY, true, window.windowId, profileIds
+        ))
+        assertFalse(MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll(
+            RunMode.AI_REPLY, true, window.windowId, profileIds.filterNot { it.endsWith("/tabs") }
+        ))
+        assertFalse(MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll(
+            RunMode.AI_REPLY, false, window.windowId, profileIds
+        ))
+        assertFalse(MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll(
+            RunMode.ACCOUNT_BROWSE, true, window.windowId, profileIds
+        ))
+        assertFalse(MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll(
+            RunMode.AI_REPLY, true, -1, profileIds
+        ))
+    }
+
+}
+
+class R05GreetingsStateTest {
+    private class Repository : MomoSayHiTraversalCheckpointRepository {
+        var value: MomoSayHiTraversalCheckpointRecord? = null
+        override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
+        override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) { value = checkpoint }
+        override fun clear() { value = null }
+    }
+
+    @Test fun runReceiptCreditIsUniqueAndNeverPartOfTheDurableCheckpoint() {
+        val repository = Repository()
+        val state = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repository))
+        state.markProcessedRow("sent")
+        state.deferRow("retry", "DRAFT_MODEL_FAILURE", 1_000L)
+        val checkpoint = repository.value
+        state.recordVerifiedReturnReceipt("historical")
+        assertFalse(state.hasVerifiedReturnReceipts())
+        state.recordRunSendReceipt("new-1")
+        state.recordRunSendReceipt("new-1")
+        state.recordRunSendReceipt("new-2")
+        state.recordVerifiedReturnReceipt("new-2")
+        state.recordVerifiedReturnReceipt("new-2")
+        state.recordVerifiedReturnReceipt("new-1")
+        assertTrue(state.hasVerifiedReturnReceipts())
+        assertEquals(listOf("new-2", "new-1"), state.consumeVerifiedReturnReceipts())
+        assertTrue(state.consumeVerifiedReturnReceipts().isEmpty())
+        state.recordRunSendReceipt("late")
+        state.clearRunReturnReceipts()
+        state.recordVerifiedReturnReceipt("late")
+        assertFalse(state.hasVerifiedReturnReceipts())
+        assertEquals(checkpoint, repository.value)
+        assertTrue(state.isProcessedRow("sent"))
+        assertTrue(state.isDeferredRow("retry"))
+    }
+
+    @Test fun entryRuntimeResetDoesNotChangeNavigationPhaseOrExistingStabilityEvidence() {
+        val nav = MomoSayHiNavigationFlowController()
+        nav.beginEntryNavigation()
+        nav.receivedGreetingsEntryTapPending = true
+        nav.manualReceivedGreetingsArrivalProbeActive = true
+        nav.sayHiCardListTapPending = true
+        nav.receivedGreetingsEntryTapAtMs = 1_000L
+        nav.sayHiCardListTapAtMs = 1_001L
+        nav.lastSayHiCardListTapAtMs = 1_002L
+        nav.lastReceivedGreetingsEntryTapAtMs = 1_003L
+        nav.lastReceivedGreetingsEntryDiagnostic = "fixture"
+        nav.lastReceivedGreetingsEntryDiagnosticAtMs = 1_004L
+        nav.lastReceivedGreetingsNavigationWaitActivityClass = "fixture"
+        assertFalse(nav.observeStableCardTarget("card-window", "target", 1_000L))
+        nav.resetEntryNavigationRuntime()
+        assertFalse(nav.receivedGreetingsEntryTapPending)
+        assertFalse(nav.manualReceivedGreetingsArrivalProbeActive)
+        assertFalse(nav.sayHiCardListTapPending)
+        assertEquals(listOf(0L, 0L, 0L, 0L, 0L), listOf(
+            nav.receivedGreetingsEntryTapAtMs, nav.sayHiCardListTapAtMs, nav.lastSayHiCardListTapAtMs,
+            nav.lastReceivedGreetingsEntryTapAtMs, nav.lastReceivedGreetingsEntryDiagnosticAtMs))
+        assertEquals("", nav.lastReceivedGreetingsEntryDiagnostic)
+        assertEquals("", nav.lastReceivedGreetingsNavigationWaitActivityClass)
+        assertEquals(MomoSayHiNavigationPhase.STABILIZING_PROFILE_CARD, nav.phase)
+        assertTrue(nav.observeStableCardTarget("card-window", "target", 1_250L))
+        assertTrue(nav.markCardListTapSubmitted())
+        assertFalse(nav.observeStableReceivedList("list-window", "list", 2_000L))
+        assertTrue(nav.observeStableReceivedList("list-window", "list", 2_250L))
+    }
+}

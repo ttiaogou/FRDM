@@ -1857,3 +1857,132 @@ class ImageIndexReadResultTest {
 
 
 }
+
+
+class ImageBrowsePlanningPolicyTest {
+    @Test
+    fun prefersDirectionWithMoreAvailableImages() {
+        val examples = listOf(
+            Triple(ImageSequencePosition(8, 9), ImageSwipeDirection.RIGHT, 7),
+            Triple(ImageSequencePosition(2, 9), ImageSwipeDirection.LEFT, 7),
+            Triple(ImageSequencePosition(1, 9), ImageSwipeDirection.LEFT, 8),
+            Triple(ImageSequencePosition(9, 9), ImageSwipeDirection.RIGHT, 8),
+            Triple(ImageSequencePosition(1, 2), ImageSwipeDirection.LEFT, 1),
+            Triple(ImageSequencePosition(2, 2), ImageSwipeDirection.RIGHT, 1)
+        )
+        examples.forEach { (position, direction, limit) ->
+            repeat(64) { seed ->
+                val plan = requireNotNull(ImageBrowsePlanningPolicy.plan(position, Random(seed)))
+                assertEquals(position, plan.startPosition)
+                assertEquals(direction, plan.direction)
+                assertEquals(limit, plan.maxSwipes)
+                assertTrue(plan.swipeCount in 1..limit)
+                assertTrue(plan.expectedEndIndex in 1..position.total)
+            }
+        }
+    }
+
+    @Test
+    fun equalCapacityRandomizesDirectionAndCount() {
+        val position = ImageSequencePosition(3, 5)
+        val plans = (0 until 256).map { seed ->
+            requireNotNull(ImageBrowsePlanningPolicy.plan(position, Random(seed)))
+        }
+        assertEquals(setOf(ImageSwipeDirection.RIGHT, ImageSwipeDirection.LEFT), plans.map { it.direction }.toSet())
+        assertEquals(setOf(1, 2), plans.map { it.swipeCount }.toSet())
+        assertTrue(plans.all { it.maxSwipes == 2 && it.expectedEndIndex in 1..5 })
+        val positionEight = ImageSequencePosition(8, 9)
+        val counts = (0 until 256).map { seed ->
+            requireNotNull(ImageBrowsePlanningPolicy.plan(positionEight, Random(seed))).swipeCount
+        }.toSet()
+        assertEquals((1..7).toSet(), counts)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun directPlanConstructionCannotCrossImageBoundary() {
+        ImageBrowsePlan(ImageSequencePosition(8, 9), ImageSwipeDirection.RIGHT, 8)
+    }
+}
+
+class ImagePagingProgressTest {
+    private fun position(n: Int, total: Int = 9) = ImageSequencePosition(n, total)
+
+    @Test
+    fun eachSwipeMustAdvanceExactlyOneImageBeforeCountChanges() {
+        for (direction in ImageSwipeDirection.values()) {
+            val start = position(5)
+            val step = if (direction == ImageSwipeDirection.LEFT) 1 else -1
+            val progress = ImagePagingProgress("window", ImageBrowsePlan(start, direction, 2), deadlineAt = 100)
+            assertEquals(ImagePagingProgress.Decision.READY, progress.observe(start, 1))
+            val pending = progress.copy(awaitingVerification = true)
+            assertEquals(ImagePagingProgress.Decision.WAIT, pending.observe(start, 2))
+            assertEquals(ImagePagingProgress.Decision.WAIT, pending.observe(null, 2))
+            assertEquals(ImagePagingProgress.Decision.FINISH, pending.observe(position(5 + 2 * step), 2))
+            assertEquals(ImagePagingProgress.Decision.VERIFIED, pending.observe(position(5 + step), 2))
+            val next = pending.markVerified(200)
+            assertEquals(1, next.confirmedSwipes)
+            assertFalse(next.finished)
+            assertEquals(ImagePagingProgress.Decision.READY, next.observe(position(5 + step), 3))
+            val done = next.copy(awaitingVerification = true).markVerified(300)
+            assertTrue(done.finished)
+            assertEquals(ImagePagingProgress.Decision.FINISH, done.observe(position(5 + 2 * step), 4))
+        }
+    }
+
+    @Test
+    fun uncertainOrChangedEvidenceNeverAuthorizesBlindRepeat() {
+        val progress = ImagePagingProgress("window", ImageBrowsePlan(position(5), ImageSwipeDirection.LEFT, 2),
+            awaitingVerification = true, deadlineAt = 100)
+        assertEquals(ImagePagingProgress.Decision.WAIT, progress.observe(null, 99))
+        assertEquals(ImagePagingProgress.Decision.FINISH, progress.observe(null, 100))
+        assertEquals(ImagePagingProgress.Decision.FINISH, progress.observe(position(5), 100))
+        assertEquals(ImagePagingProgress.Decision.FINISH, progress.observe(position(6, 8), 20))
+        assertEquals(ImagePagingProgress.Decision.FINISH, progress.observe(position(4), 20))
+        assertTrue(progress.copy(stopAfterVerification = true).markVerified(200).finished)
+    }
+
+    @Test
+    fun singleImageAndMissingCounterDoNotPreventSafeReturn() {
+        val initial = ImagePagingProgress("window", deadlineAt = 100)
+        assertEquals(ImagePagingProgress.Decision.FINISH, initial.observe(position(1, 1), 1))
+        assertEquals(ImagePagingProgress.Decision.WAIT, initial.observe(null, 1))
+        assertEquals(ImagePagingProgress.Decision.FINISH, initial.observe(null, 100))
+        assertEquals(ImagePagingProgress.Decision.READY, initial.observe(position(5), 1))
+    }
+}
+
+class AccountBrowseTaskTest {
+    @Test
+    fun task_activation_is_idempotent_and_stop_returns_to_idle() {
+        val task = AccountBrowseTask(FakeAccountBrowseRuntime.create())
+
+        assertTrue(task.start())
+        assertFalse(task.start())
+        assertEquals(AccountBrowseTask.Status.RUNNING, task.status)
+
+        task.stop({}, {})
+
+        assertEquals(AccountBrowseTask.Status.IDLE, task.status)
+    }
+}
+
+private object FakeAccountBrowseRuntime {
+    fun create(): AccountBrowseRuntime = AccountBrowseRuntime(
+        scheduler = object : com.freedom.core.runtime.TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit) =
+                com.freedom.core.runtime.ScheduledTask { }
+        },
+        canScheduleStep = { false },
+        isSessionEnabled = { false },
+        isTouchActive = { false },
+        targetPackage = { "com.immomo.momo" },
+        onResetSession = {},
+        actions = AccountBrowseRuntime.Actions(
+            waitForDynamicTab = {}, verifyNavigationAction = {}, refreshDynamicFeed = {},
+            verifyDynamicFeedRefresh = {}, waitForFeedStable = {}, runFirstSwipeCountdown = {},
+            performFeedScroll = {}, verifyInitialSwipe = {}, openVisibleFeedCard = {},
+            checkDetailPageLoaded = {}, returnFromDetailPage = {}, waitForImageBrowserReturn = {},
+            waitForDetailRestabilize = {}, checkFeedListReturned = {}
+        )
+    )
+}
