@@ -26,12 +26,48 @@ class OcrProtectionTest {
         }
     }
 
-    @Test fun explicitActivationRequiresTrustedEnabledAndConfirmedStoppedPackage() {
-        assertNull(ocrActivityWakeRejection(true, true, true, true))
-        assertEquals("WAKE_REJECTED_UNTRUSTED_SIGNATURE", ocrActivityWakeRejection(true, false, true, true))
-        assertEquals("WAKE_REJECTED_DISABLED", ocrActivityWakeRejection(true, true, false, true))
+    @Test fun explicitActivationRequiresTrustedEnabledAndKnownPackageRegardlessOfStoppedFlag() {
+        for (stopped in listOf(false, true)) {
+            assertNull(ocrActivityWakeRejection(true, true, true, stopped))
+            assertEquals("WAKE_REJECTED_UNTRUSTED_SIGNATURE", ocrActivityWakeRejection(true, false, true, stopped))
+            assertEquals("WAKE_REJECTED_DISABLED", ocrActivityWakeRejection(true, true, false, stopped))
+        }
         assertEquals("WAKE_SKIPPED_STOPPED_STATE_UNKNOWN", ocrActivityWakeRejection(true, true, true, null))
-        assertEquals("WAKE_SKIPPED_PACKAGE_NOT_STOPPED", ocrActivityWakeRejection(true, true, true, false))
+    }
+
+    @Test fun cachedInstallationMustMatchEvenForSameVersionReinstall() {
+        val bound = OcrPackageRevision(42L, 1000L)
+        assertTrue(ocrPackageRevisionMatches(bound, OcrPackageRevision(42L, 1000L)))
+        assertFalse(ocrPackageRevisionMatches(bound, OcrPackageRevision(43L, 1000L)))
+        assertFalse(ocrPackageRevisionMatches(bound, OcrPackageRevision(42L, 2000L)))
+        assertFalse(ocrPackageRevisionMatches(bound, null))
+    }
+
+    @Test fun disabledSystemComponentStatesAreNotEligible() {
+        // Android's integer constants are inlined; no Android runtime or mocked PackageManager is used.
+        assertFalse(isOcrComponentDisabled(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT))
+        assertFalse(isOcrComponentDisabled(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED))
+        assertTrue(isOcrComponentDisabled(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED))
+        assertTrue(isOcrComponentDisabled(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER))
+        assertTrue(isOcrComponentDisabled(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED))
+    }
+
+    @Test fun failedBindingRegistrationIsReleasedExactlyOnceBeforeNewAttempt() {
+        var oldUnbinds = 0
+        val old = OcrBindingRegistration { oldUnbinds++ }
+        val failure = runCatching {
+            old.initialize(old::close) { throw IllegalStateException("bind failed") }
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        old.close()
+        assertEquals(1, oldUnbinds)
+        var newUnbinds = 0
+        val fresh = OcrBindingRegistration { newUnbinds++ }
+        assertEquals("connected", fresh.initialize(fresh::close) { "connected" })
+        assertEquals(0, newUnbinds)
+        fresh.close()
+        assertEquals(1, newUnbinds)
+        assertEquals(1, oldUnbinds)
     }
 
     private val baselineCapabilities = mapOf<String, Any?>(

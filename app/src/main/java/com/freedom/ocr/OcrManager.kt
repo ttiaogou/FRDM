@@ -460,7 +460,8 @@ class OcrManager(context: android.content.Context) : Closeable {
                     OcrPluginFailureKind.OCR_TIMEOUT else OcrPluginFailureKind.SERVICE_DISCONNECTED)
         if (cached != null) {
             val binder = cached.service.asBinder()
-            val valid = cached.isConnectionCurrent() && host.isTrustedPackage(cached.descriptor.packageName) &&
+            val admissionFailure = host.cachedBindingFailure(cached)
+            val valid = admissionFailure == null &&
                 binder.isBinderAlive && runCatching { binder.pingBinder() }.getOrDefault(false) &&
                 cached.isConnectionCurrent()
             val retained = synchronized(lock) {
@@ -473,7 +474,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                 emitDiagnostic("OCR Binder 复用：package=${cached.descriptor.packageName};alive=true;ping=true")
                 return cached
             }
-            emitDiagnostic("OCR Binder 身份失效、死亡或 ping 失败：package=${cached.descriptor.packageName};丢弃旧连接")
+            emitDiagnostic("OCR Binder 缓存验证失败：package=${cached.descriptor.packageName};reason=${admissionFailure ?: OcrPluginFailureKind.BINDER_DIED};丢弃旧连接并重新发现")
             runCatching { cached.close() }
         }
         val selected = host.selectDefault(
@@ -513,10 +514,13 @@ class OcrManager(context: android.content.Context) : Closeable {
                 },
             onDiagnostic = ::emitDiagnostic,
         )
+        val admissionFailure = host.cachedBindingFailure(selected)
         val alive = selected.isConnectionCurrent() && selected.service.asBinder().isBinderAlive
         val publicationFailure = synchronized(lock) {
             when {
                 bindingEpoch != epoch || stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT -> retired()
+                admissionFailure != null -> OcrPluginException(
+                    "OCR Binder 发布前插件安装或服务验证失败", failureKind = admissionFailure)
                 !alive || !selected.isConnectionCurrent() -> OcrPluginException(
                     "OCR Binder 在连接发布前失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
                 else -> { activePlugin = selected; null }
