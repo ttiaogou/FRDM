@@ -934,3 +934,200 @@ class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
         }
         self.assertEqual(guard.account_browse_state_ownership_leaks(code, state_code), [other_path])
 
+
+class ConfigurationOwnershipBoundaryTest(unittest.TestCase):
+    """Configuration ownership contracts from 19ab986."""
+    # FloatingActionEntryPointBoundaryTest#configurationSectionsUseTheFinalShortLabels
+    def test_configurationSectionsUseTheFinalShortLabels(self):
+        config = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
+        self.assertTrue(("addSectionTitle(body, \"配置\")" in config))
+        self.assertTrue(("addSectionTitle(body, \"权限\", top = 24)" in config))
+        self.assertFalse(("脚本配置" in config))
+        self.assertFalse(("权限设置" in config))
+
+    # FloatingActionEntryPointBoundaryTest#modalEditorsSharePresentationButKeepFieldSpecificValidation
+    def test_modalEditorsSharePresentationButKeepFieldSpecificValidation(self):
+        ui = (ROOT / "app/src/main/java/com/freedom/ui/theme/FreedomUi.kt").read_text(encoding="utf-8")
+        home = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt").read_text(encoding="utf-8")
+        personalization = (ROOT / "app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt").read_text(encoding="utf-8")
+        model = (ROOT / "app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt").read_text(encoding="utf-8")
+        target = (ROOT / "app/src/main/java/com/freedom/ui/config/TargetAppEditor.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        for it in [home, model, target, main]:
+            self.assertTrue(("FreedomUi.editorInput(" in it))
+            self.assertTrue(("FreedomUi.createEditorDialog(" in it))
+            self.assertTrue(("FreedomUi.showEditorDialog(" in it))
+        self.assertTrue(("SOFT_INPUT_ADJUST_RESIZE" in ui))
+        self.assertTrue((".setPositiveButton(positiveLabel, null)" in ui))
+        self.assertTrue(((len(home.split("FreedomUi.parseEditorInteger(")) - 1) == 3))
+        self.assertFalse(("FreedomUi.parseEditorInteger(" in personalization))
+        self.assertTrue(("imageSendThresholdValidationError(parsed)" in home))
+        self.assertTrue(("parameters.imageSendThreshold > parsed" in home))
+        self.assertTrue(("apiKey = input.text.toString().trim()" in model))
+        self.assertTrue(("isSaveEnabled = false" in model))
+        self.assertTrue(("View.IMPORTANT_FOR_AUTOFILL_NO" in model))
+        self.assertTrue(("模型名称不能为空" in model))
+        self.assertTrue(("packagePattern.matches(value)" in target))
+        self.assertTrue(("multiline = true" in main))
+        self.assertFalse(("parseEditorInteger(" in model))
+        self.assertFalse(("parseEditorInteger(" in target))
+
+    # FloatingActionEntryPointBoundaryTest#filterPanelPersistsActivityTimeAlongsideDistanceAndAgePreferences
+    def test_filterPanelPersistsActivityTimeAlongsideDistanceAndAgePreferences(self):
+        home = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt").read_text(encoding="utf-8")
+        model = (ROOT / "app/src/main/java/com/freedom/application/TaskLaunchParameters.kt").read_text(encoding="utf-8")
+        store = (ROOT / "app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt").read_text(encoding="utf-8")
+        policy = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/policy/ConversationFilterPolicy.kt").read_text(encoding="utf-8")
+        self.assertTrue(("筛选条件" in home))
+        self.assertTrue(("text = \"活跃时间\"" in home))
+        self.assertTrue(("text = \"分钟（0为不限）\"" in home))
+        activeRow = home.split("val activeTimeRow =", 1)[-1].split("val distanceRow =", 1)[0]
+        self.assertTrue(("setOnClickListener" in activeRow))
+        self.assertTrue(("showNumberEditor(" in activeRow))
+        self.assertTrue(("title = \"活跃时间\"" in activeRow))
+        self.assertTrue(("value = parameters.maxLastActiveMinutes" in activeRow))
+        self.assertTrue(("suffix = \"分钟\"" in activeRow))
+        self.assertTrue(("value < 0" in activeRow))
+        self.assertTrue(("saveParameters(parameters.copy(maxLastActiveMinutes = value))" in activeRow))
+        self.assertTrue(("activeTimeValue?.apply" in home))
+        self.assertTrue(("text = updated.maxLastActiveMinutes.toString()" in home))
+        self.assertTrue(("callbacks.onTaskParametersChanged(updated)" in home))
+        self.assertTrue(("private fun showNumberEditor(" in home))
+        self.assertTrue(("FreedomUi.createEditorDialog(activity, title, content)" in home))
+        self.assertTrue(("FreedomUi.showEditorDialog(dialog, activity, ::dp, input)" in home))
+        self.assertTrue(("FreedomUi.parseEditorInteger(input.text.toString())" in home))
+        self.assertTrue(("onSave(parsed)" in home))
+        self.assertTrue(("val maxLastActiveMinutes: Int = ConversationFilterSettings.DEFAULT_MAX_LAST_ACTIVE_MINUTES" in model))
+        self.assertTrue(("const val DEFAULT_MAX_LAST_ACTIVE_MINUTES = 0" in policy))
+        self.assertTrue(("KEY_MAX_LAST_ACTIVE_MINUTES = \"max_last_active_minutes\"" in store))
+        self.assertTrue(("maxLastActiveMinutes = readMaxLastActiveMinutes()" in store))
+        self.assertTrue(("val default = ConversationFilterSettings.DEFAULT_MAX_LAST_ACTIVE_MINUTES" in store))
+        self.assertTrue(("if (!preferences.contains(KEY_MAX_LAST_ACTIVE_MINUTES))" in store))
+        migration = store.split("if (!preferences.contains(KEY_MAX_LAST_ACTIVE_MINUTES))", 1)[-1].split("return preferences.getInt", 1)[0]
+        self.assertTrue(("putInt(KEY_MAX_LAST_ACTIVE_MINUTES, default)" in migration))
+        self.assertTrue((".remove(LEGACY_KEY_ONLINE_ONLY).apply()" in migration))
+        self.assertTrue(("getInt(KEY_MAX_LAST_ACTIVE_MINUTES, default).coerceAtLeast(0)" in store))
+        self.assertTrue(("putInt(KEY_MAX_LAST_ACTIVE_MINUTES, parameters.maxLastActiveMinutes.coerceAtLeast(0))" in store))
+        self.assertTrue(("LEGACY_KEY_ONLINE_ONLY = \"online_only\"" in store))
+        self.assertFalse(("在线状态" in home))
+        self.assertFalse(("filterChip(\"不限\"" in home))
+        self.assertFalse(("filterChip(\"仅在线\"" in home))
+        self.assertFalse(("onlineOnly" in home))
+        self.assertFalse(("onlineOnly" in model))
+        self.assertFalse(("getBoolean(KEY_ONLINE_ONLY" in store))
+        self.assertFalse(("getBoolean(LEGACY_KEY_ONLINE_ONLY" in store))
+        self.assertFalse(("putBoolean(KEY_ONLINE_ONLY" in store))
+        self.assertFalse(("putBoolean(LEGACY_KEY_ONLINE_ONLY" in store))
+        self.assertTrue(("title = \"最大距离\"" in home))
+        self.assertTrue(("title = \"最低年龄\"" in home))
+        self.assertTrue(("title = \"最高年龄\"" in home))
+        self.assertTrue(("saveParameters(parameters.copy(maxDistanceKm = value))" in home))
+        self.assertTrue(("saveParameters(parameters.copy(minAge = value))" in home))
+        self.assertTrue(("saveParameters(parameters.copy(maxAge = value))" in home))
+        self.assertTrue(("val maxDistanceKm: Int = 0" in model))
+        self.assertTrue(("val minAge: Int = 0" in model))
+        self.assertTrue(("val maxAge: Int = 0" in model))
+        self.assertTrue(("getInt(KEY_MAX_DISTANCE_KM, 0).coerceAtLeast(0)" in store))
+        self.assertTrue(("getInt(KEY_MIN_AGE, 0).coerceIn(0, 120)" in store))
+        self.assertTrue(("getInt(KEY_MAX_AGE, 0).coerceIn(0, 120)" in store))
+        self.assertTrue(("putInt(KEY_MAX_DISTANCE_KM, parameters.maxDistanceKm.coerceAtLeast(0))" in store))
+        self.assertTrue(("putInt(KEY_MIN_AGE, parameters.minAge.coerceIn(0, 120))" in store))
+        self.assertTrue(("putInt(KEY_MAX_AGE, parameters.maxAge.coerceIn(0, 120))" in store))
+
+
+class LauncherConfigurationBoundaryTest(unittest.TestCase):
+    # FloatingActionEntryPointBoundaryTest#imageAndInterceptionThresholdsLiveInLauncherAndPersistAsPreferences
+    def test_imageAndInterceptionThresholdsLiveInLauncherAndPersistAsPreferences(self):
+        home = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt").read_text(encoding="utf-8")
+        homeOnly = home
+        personalization = (ROOT / "app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt").read_text(encoding="utf-8")
+        model = (ROOT / "app/src/main/java/com/freedom/application/TaskLaunchParameters.kt").read_text(encoding="utf-8")
+        store = (ROOT / "app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt").read_text(encoding="utf-8")
+        self.assertFalse("回复数量限制" in homeOnly)
+        self.assertTrue("messageInterceptionPreferenceRow()" in home)
+        self.assertTrue("图片预回复" in home)
+        self.assertFalse("messageInterceptionPreferenceRow()" in personalization)
+        self.assertFalse("图片预回复" in personalization)
+        self.assertFalse("回复行为设置" in personalization)
+        layout = home.split("fun create(): View", 1)[-1].split("private fun installLeftEdgeGesture", 1)[0]
+        order = ["content.addView(buildTargetSection()","content.addView(buildPersonalizationRow(), spaced(18))","content.addView(messageInterceptionPreferenceRow()","content.addView(imagePreReplyPreferenceRow()","content.addView(buildFilterPanel()","root.addView(buildRunFooter()"]
+        self.assertTrue(all(item in layout for item in order))
+        self.assertTrue(all(layout.find(a) < layout.find(b) for a, b in zip(order, order[1:])))
+        self.assertTrue("isFillViewport = true" in layout)
+        self.assertTrue("content.addView(View(activity), LinearLayout.LayoutParams(-1, 0, 1f))" in layout)
+        footer = home.split("private fun buildRunFooter()", 1)[-1].split("private fun buildTargetSection()", 1)[0]
+        self.assertTrue("R.drawable.ic_run_start" in footer)
+        self.assertTrue("LinearLayout.LayoutParams(dp(68), dp(68))" in footer)
+        self.assertTrue("callbacks.onRunClick()" in footer)
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertTrue("onImageResourceImportRequested = ::launchImageResourceImport" in main)
+        self.assertTrue("onImageResourceClearRequested = ::clearImportedImageResources" in main)
+        self.assertTrue(len(main.split("configurationHome?.refreshTaskParameters()")) - 1 == 2)
+        self.assertTrue("messageInterceptionThreshold" in model)
+        self.assertTrue("imageSendThreshold" in model)
+        self.assertTrue("imageResourceUris" in model)
+        self.assertTrue("KEY_MESSAGE_INTERCEPTION_THRESHOLD" in store)
+        self.assertTrue("KEY_IMAGE_SEND_THRESHOLD" in store)
+        self.assertTrue("KEY_IMAGE_RESOURCE_URIS" in store)
+        self.assertTrue("回复消息满足后发送图片 / 0 不开启" in home)
+        self.assertTrue("callbacks.onImageResourceImportRequested()" in home)
+        self.assertTrue("callbacks.onImageResourceClearRequested()" in home)
+
+    # FloatingActionEntryPointBoundaryTest#chatPersonalizationUsesProviderNeutralDropdownsAndModelSettingsLiveInConfigMenu
+    def test_chatPersonalizationUsesProviderNeutralDropdownsAndModelSettingsLiveInConfigMenu(self):
+        personalization = (ROOT / "app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt").read_text(encoding="utf-8")
+        preferences = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyPersonalization.kt").read_text(encoding="utf-8")
+        configMenu = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
+        modelScreen = (ROOT / "app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt").read_text(encoding="utf-8")
+        activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        for label in ["性格风格","语言风格","回复长度","情绪表达程度","幽默程度","主动互动程度"]:
+            self.assertIn('label = "' + label + '"', personalization)
+        self.assertTrue("Spinner.MODE_DROPDOWN" in personalization)
+        self.assertTrue("InputFilter.LengthFilter" in personalization)
+        self.assertTrue("systemPromptInstructions()" in preferences)
+        self.assertTrue("MAX_CUSTOM_INSTRUCTION_LENGTH = 500" in preferences)
+        self.assertTrue("AI 模型配置" in configMenu)
+        self.assertTrue("callbacks.onAiModelConfiguration()" in configMenu)
+        self.assertTrue("onAiModelConfiguration = ::showAiModelConfigurationPage" in activity)
+        self.assertFalse("private fun cloudConsentPreferenceRow()" in modelScreen)
+        self.assertFalse("private fun confirmClearApiKey()" in modelScreen)
+        self.assertFalse("private val cloudConsentGranted:" in modelScreen)
+        self.assertFalse("private val onClearApiKey:" in modelScreen)
+        self.assertTrue("onCloudConsentChanged(next.apiKey.isNotBlank())" in modelScreen)
+        self.assertTrue("apiKey = input.text.toString().trim()" in modelScreen)
+        self.assertTrue("val saved = runCatching { onSave(next).getOrThrow() }" in modelScreen)
+        self.assertTrue("if (saved.isSuccess && updateConsent)" in modelScreen)
+        self.assertTrue("onCloudConsentChanged(next.apiKey.isNotBlank())" in modelScreen)
+        self.assertTrue("saved.onSuccess {" in modelScreen)
+        self.assertTrue("}.onFailure { failure ->" in modelScreen)
+        self.assertTrue("val worker = Thread({" in modelScreen)
+        self.assertTrue("activity.runOnUiThread {" in modelScreen)
+        self.assertTrue("onSaved(consentFailure)" in modelScreen)
+        self.assertTrue("input.error = failure.message" in modelScreen)
+        self.assertTrue(modelScreen.find("val worker = Thread({") < modelScreen.find("val saved = runCatching { onSave(next).getOrThrow() }") < modelScreen.find("if (saved.isSuccess && updateConsent)") < modelScreen.find("onCloudConsentChanged(next.apiKey.isNotBlank())"))
+        self.assertTrue("onCloudConsentChanged = aiModelCloudConsent::setGranted" in activity)
+        self.assertFalse("onClearApiKey =" in activity)
+        self.assertFalse("cloudConsentGranted =" in activity)
+        self.assertFalse("modelConfigurationPreferenceRow()" in personalization)
+        self.assertFalse("cloudConsentPreferenceRow()" in personalization)
+
+class DataAdapterAccessBoundaryTest(unittest.TestCase):
+    def app_files_outside_data(self):
+        root = ROOT / "app/src/main/java/com/freedom"
+        data = root / "data"
+        files = sorted(path for path in root.rglob("*.kt") if path.is_file() and data not in path.parents)
+        self.assertTrue(files, "App source scope must not be empty")
+        return files
+
+    # ArchitectureBoundaryTest#monitorStoreImplementationIsConfinedToDataAdapters
+    def test_monitorStoreImplementationIsConfinedToDataAdapters(self):
+        violations = [str(file.relative_to(ROOT)) for file in self.app_files_outside_data()
+                      if re.search(r"\bMonitorStore\s*\.\s*[A-Za-z_]", file.read_text(encoding="utf-8"))]
+        self.assertFalse(violations, "MonitorStore must be accessed only inside Data:\n" + "\n".join(violations))
+
+    # ArchitectureBoundaryTest#sharedPreferencesAccessIsConfinedToDataAdapters
+    def test_sharedPreferencesAccessIsConfinedToDataAdapters(self):
+        violations = [str(file.relative_to(ROOT)) for file in self.app_files_outside_data()
+                      if any(token in file.read_text(encoding="utf-8") for token in
+                             ("getSharedPreferences(", "SharedPreferences.Editor", "android.content.SharedPreferences"))]
+        self.assertFalse(violations, "SharedPreferences access must be confined to Data:\n" + "\n".join(violations))

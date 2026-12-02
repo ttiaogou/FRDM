@@ -179,3 +179,18 @@ class VerifiedNavigationBackSourceTest {
         assertFalse(matchesVerifiedBackSource(chat, "", chat, false))
     }
 }
+
+/** User input at the configuration entry must not coerce invalid integer text. */
+class ConfigurationEditorInputBoundaryTest {
+    // FloatingActionEntryPointBoundaryTest#modalIntegerEditorParsesBlankAsZeroWithoutCoercingInvalidInput
+    @Test
+    fun modalIntegerEditorParsesBlankAsZeroWithoutCoercingInvalidInput() {
+        listOf("", " ", "\t\n", "　").forEach { assertTrue(com.freedom.ui.theme.FreedomUi.parseEditorInteger(it) == 0) }
+        assertTrue(com.freedom.ui.theme.FreedomUi.parseEditorInteger(" 12 ") == 12)
+        assertTrue(com.freedom.ui.theme.FreedomUi.parseEditorInteger("-1") == -1)
+        assertTrue(com.freedom.ui.theme.FreedomUi.parseEditorInteger("2147483647") == Int.MAX_VALUE)
+        listOf("abc", "1.2", "2147483648", "1 2").forEach {
+            assertTrue(com.freedom.ui.theme.FreedomUi.parseEditorInteger(it) == null)
+        }
+    }
+}

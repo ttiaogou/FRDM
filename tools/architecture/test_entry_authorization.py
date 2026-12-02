@@ -461,3 +461,61 @@ class EntryAuthorizationVerifierTest(unittest.TestCase):
         violations = guard.unified_accessibility_entry_violations(bypass)
         self.assertTrue(any("declared exactly once" in item for item in violations))
 
+
+class BrowseReadOnlyAuthorityBoundaryTest(unittest.TestCase):
+    """Browse protection preserved from 19ab986."""
+    # AccountBrowseManualHandoffBoundaryTest#browseReadOnlyVerificationUsesEvidenceOnlyAndRetainsActionGate
+    def test_browseReadOnlyVerificationUsesEvidenceOnlyAndRetainsActionGate(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        observation = workflow.split("private fun observeAccountBrowseRecoveryReadOnly() {", 1)[-1].split("private fun onCoalescedPageObservationRequested()", 1)[0]
+        self.assertTrue(("socialBrowsePort.inspectFeed()" in observation))
+        self.assertTrue(("accountBrowseRuntime.observeDynamicFeedFingerprintReadOnly(" in observation))
+        self.assertTrue(("socialBrowsePort.inspectPopup() == null" in observation))
+        self.assertTrue(("RecoveryTransactionState.ACTIVE" in observation))
+        self.assertFalse(("if (handleMomoPopup()" in observation))
+        self.assertFalse(("gesturePolicy.execute(" in observation))
+        self.assertFalse(("performFeedScroll()" in observation))
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        dispatch = runtime.split("fun performStep() {", 1)[-1].split("fun resetSession(", 1)[0]
+        self.assertTrue(("interactionPolicy.mayPerformAutomaticStep(" in dispatch))
+        recovery = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt").read_text(encoding="utf-8")
+        sampling = recovery.split("fun observeFingerprint(", 1)[-1].split("fun state()", 1)[0]
+        self.assertTrue(("recoveryScheduler.begin(eventIdentity)" in sampling))
+
+
+class FloatingMenuEntryBoundaryTest(unittest.TestCase):
+    """Floating entry protection preserved from 19ab986."""
+    # FloatingActionEntryPointBoundaryTest#globalNodeCollectionHasExactlyOneEntryInTheFloatingMenu
+    def test_globalNodeCollectionHasExactlyOneEntryInTheFloatingMenu(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        actions = (ROOT / "app/src/main/java/com/freedom/adapters/android/MonitorActions.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        home = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt").read_text(encoding="utf-8")
+        records = (ROOT / "app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt").read_text(encoding="utf-8")
+        self.assertTrue(("icon = R.drawable.ic_floating_visualizer" in menuFactory))
+        self.assertTrue(("requestNodeBounds(context)" in menuFactory))
+        self.assertTrue(("requestNodeBounds = ::requestGlobalNodeLayoutBounds" in overlay))
+        self.assertTrue(("ACTION_SHOW_GLOBAL_NODE_LAYOUT_BOUNDS" in overlay))
+        self.assertTrue(((len(overlay.split("ACTION_SHOW_GLOBAL_NODE_LAYOUT_BOUNDS")) - 1) == 1), "Only the visualization callback may initiate global node collection")
+        self.assertFalse(("MainActivity::class.java" in overlay))
+        self.assertFalse(("ACTION_OPEN_NODE_VISUALIZER" in overlay))
+        self.assertFalse((("节点可视化" in home) or ("onVisualizeNodes" in home)))
+        self.assertFalse((("打开节点可视化" in records) or ("onVisualizeNodes" in records)))
+        self.assertFalse(("ACTION_OPEN_NODE_VISUALIZER" in main))
+        self.assertFalse((("showNodeInspector(" in main) or ("NodeInspectorDialog" in main)))
+        self.assertTrue(("ACTION_SHOW_GLOBAL_NODE_LAYOUT_BOUNDS" in actions))
+        self.assertTrue(("ACTION_SHOW_GLOBAL_NODE_HIERARCHY" in actions))
+
+    # FloatingActionEntryPointBoundaryTest#notificationPublishingIsUserManagedAndDoesNotGateRunStartup
+    def test_notificationPublishingIsUserManagedAndDoesNotGateRunStartup(self):
+        activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        config = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
+        toggle = activity.split("private fun toggleMonitoring()", 1)[-1].split("private fun showTargetEditor()", 1)[0]
+        start = activity.split("private fun startMonitoringAfterPermissionChecks()", 1)[-1].split("@Suppress(\"DEPRECATION\")\n    override fun onRequestPermissionsResult", 1)[0]
+        self.assertTrue(("通知发布" in config))
+        self.assertTrue(("isNotificationEnabled" in config))
+        self.assertTrue(("requestNotificationPermission" in config))
+        self.assertTrue(("startMonitoringAfterPermissionChecks()" in toggle))
+        self.assertFalse(("hasNotificationPermission()" in start))
+        self.assertFalse(("isNotificationEnabled()" in start))

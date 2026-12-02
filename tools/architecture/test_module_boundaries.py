@@ -208,3 +208,102 @@ class ModuleBoundaryVerifierTest(unittest.TestCase):
                 ["core/src/test/kotlin/com/freedom/core/runtime/BadBoundaryTest.kt"],
             )
 
+# Kotlin package roots mirror the historical TestSourceResolver.resolveAll order.
+# The nonempty assertion prevents a module move from silently vacating a guard.
+class PackageDependencyBoundaryTest(unittest.TestCase):
+    _source_roots = (
+        "core/src/main/kotlin", "business/src/main/kotlin",
+        "gesture/gesture-api/src/main/kotlin", "gesture/gesture-core/src/main/kotlin",
+        "gesture/gesture-runtime/src/main/kotlin", "gesture/gesture-android/src/main/kotlin",
+        "app/src/main/java",
+    )
+
+    def package_files(self, relative):
+        files = sorted({path for base in self._source_roots
+                        for path in (ROOT / base / "com/freedom" / relative).rglob("*.kt")
+                        if path.is_file()})
+        self.assertTrue(files, "Missing package source scope: " + relative)
+        return files
+
+    def forbidden_imports(self, files, patterns):
+        return [f"{path.relative_to(ROOT)}: {line.strip()}" for path in files
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip().startswith("import ")
+                and any(re.search(pattern, line.strip()) for pattern in patterns)]
+
+    # ArchitectureBoundaryTest#coreHasNoPlatformOrOuterLayerDependencies
+    def test_coreHasNoPlatformOrOuterLayerDependencies(self):
+        forbidden = self.forbidden_imports(self.package_files("core"), (
+            r"android\.", r"androidx\.",
+            r"com\.freedom\.(features|adapters|data|application|accessibility|overlay|ui|stability)\.",
+        ))
+        self.assertFalse(forbidden, "Core dependency violations:\n" + "\n".join(forbidden))
+
+    # ArchitectureBoundaryTest#featureCodeIsPlatformFreeAndDependsOnlyOnCoreOrItsOwnDomain
+    def test_featureCodeIsPlatformFreeAndDependsOnlyOnCoreOrItsOwnDomain(self):
+        forbidden = self.forbidden_imports(self.package_files("features"), (
+            r"android\.", r"androidx\.",
+            r"com\.freedom\.(adapters|data|application|accessibility|overlay|ui|stability)\.",
+        ))
+        self.assertFalse(forbidden, "Feature dependency violations:\n" + "\n".join(forbidden))
+
+    # ArchitectureBoundaryTest#featureCodeDoesNotEmbedMomoPackageOrActivityIdentifiers
+    def test_featureCodeDoesNotEmbedMomoPackageOrActivityIdentifiers(self):
+        violations = []
+        for file in self.package_files("features"):
+            source = file.read_text(encoding="utf-8")
+            if (any(token in source for token in ("com.immomo.momo", "MaintabActivity",
+                    "LuaViewActivity", "androidx.recyclerview.widget.RecyclerView"))
+                    or re.search(r"\bMOMO_[A-Z0-9_]+\b", source)):
+                violations.append(str(file.relative_to(ROOT)))
+        self.assertFalse(violations, "Feature code must consume adapter-derived semantic evidence, not Momo identifiers:\n" + "\n".join(violations))
+
+    # ArchitectureBoundaryTest#productionMomoIdentityLiteralsAreCentralizedInTheSocialAdapterDescriptor
+    def test_productionMomoIdentityLiteralsAreCentralizedInTheSocialAdapterDescriptor(self):
+        descriptor = ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoAppDescriptor.kt"
+        self.assertTrue(descriptor.is_file(), "Momo descriptor is required")
+        boundary_files = self.package_files("features") + [
+            ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt",
+            ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt",
+        ]
+        violations = []
+        for file in boundary_files:
+            self.assertTrue(file.is_file(), str(file))
+            source = file.read_text(encoding="utf-8")
+            if re.search(r"com\.immomo\.momo", source) or "MaintabActivity" in source or "LuaViewActivity" in source:
+                violations.append(str(file.relative_to(ROOT)))
+        self.assertFalse(violations, "Application and feature boundaries must obtain Momo identifiers from the social adapter descriptor: " + ", ".join(violations))
+
+    # ArchitectureBoundaryTest#applicationLayerHasNoAndroidOrConcreteAdapterDataDependencies
+    def test_applicationLayerHasNoAndroidOrConcreteAdapterDataDependencies(self):
+        forbidden = self.forbidden_imports(self.package_files("application"), (
+            r"android\.", r"androidx\.",
+            r"com\.freedom\.(adapters|data|accessibility|overlay|ui|stability)\.",
+        ))
+        self.assertFalse(forbidden, "Application dependency violations:\n" + "\n".join(forbidden))
+
+    # ArchitectureBoundaryTest#presentationAndBusinessFeaturesDependOnRepositoryPortsRatherThanDataImplementation
+    def test_presentationAndBusinessFeaturesDependOnRepositoryPortsRatherThanDataImplementation(self):
+        forbidden = self.forbidden_imports(self.package_files("ui") + self.package_files("features"), (
+            r"com\.freedom\.data\.",
+        ))
+        self.assertFalse(forbidden, "UI/Feature must not depend on concrete Data classes:\n" + "\n".join(forbidden))
+
+    # ArchitectureBoundaryTest#presentationUiDependsOnPortsAndCallbacksNotConcreteAdaptersOrData
+    def test_presentationUiDependsOnPortsAndCallbacksNotConcreteAdaptersOrData(self):
+        forbidden = self.forbidden_imports(self.package_files("ui"), (
+            r"com\.freedom\.(adapters|data|accessibility|stability)\.",
+        ))
+        self.assertFalse(forbidden, "UI must use application ports/callbacks rather than concrete platform or data adapters:\n" + "\n".join(forbidden))
+
+    # ArchitectureBoundaryTest#platformImplementationsAreNotStoredUnderCoreOrFeaturePackages
+    def test_platformImplementationsAreNotStoredUnderCoreOrFeaturePackages(self):
+        old_paths = (
+            "core/accessibility/android/AndroidAccessibilityGateway.kt",
+            "core/accessibility/android/AndroidAccessibilityEventNormalizer.kt",
+            "core/runtime/android/HandlerTaskScheduler.kt",
+            "features/accountbrowse/android/AndroidAccountBrowseWorkflow.kt",
+        )
+        present = [str(path.relative_to(ROOT)) for base in self._source_roots for relative in old_paths
+                   if (path := ROOT / base / "com/freedom" / relative).exists()]
+        self.assertFalse(present, "Android implementations remain inside Core/Feature: " + ", ".join(present))

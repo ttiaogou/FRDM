@@ -124,3 +124,401 @@ class PageObservationVerifierTest(unittest.TestCase):
         self.assertTrue(any("missing required wiring" in item
                             for item in guard.unified_page_observation_violations(changed)))
 
+
+class InspectorSnapshotBoundaryTest(unittest.TestCase):
+    """Historical inspector contracts, migrated from the fixed 19ab986 source."""
+    # AccessibilityInspectorPipelineBoundaryTest#inspectorRemainsSnapshotOnlyAndDoesNotExecuteTargetActions
+    def test_inspectorRemainsSnapshotOnlyAndDoesNotExecuteTargetActions(self):
+        bounds = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        hierarchy = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt").read_text(encoding="utf-8")
+        owner = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        self.assertTrue(("showInteractiveNodeLayoutBounds(snapshots, label)" in owner), "The capture owner passes detached snapshots to the overlay")
+        self.assertTrue(("fun snapshots(): List<AccessibilityTreeSnapshot> = latestSnapshots" in owner), "The capture owner exposes the same detached snapshots")
+        self.assertTrue(("NodeHierarchyOverlay.show(this.context, capturedSnapshots)" in bounds), "The bounds view reuses captured windows for hierarchy")
+        for inspector in [bounds, hierarchy]:
+            self.assertTrue(("AccessibilityNodeSnapshot" in inspector), "Inspector must render immutable node snapshots")
+            self.assertTrue(("AccessibilityTreeSnapshot" in inspector), "Inspector must consume detached trees")
+            self.assertFalse(("requestManualCapture()" in inspector), "Manual capture entry belongs to the floating-button menu, not the inspector")
+            self.assertFalse(("ACTION_MANUAL_NODE_CAPTURE" in inspector), "UI must not send Android capture broadcasts directly")
+            self.assertFalse(("import android.view.accessibility.AccessibilityNodeInfo" in inspector), "UI must not import live Android node handles")
+            self.assertFalse(("performAction(" in inspector), "Inspector must not perform node actions")
+            self.assertFalse(("dispatchGesture(" in inspector), "Inspector must not dispatch screen gestures")
+
+    # AccessibilityInspectorPipelineBoundaryTest#liveInspectorSearchUsesCurrentDetachedSnapshotsAndClearsItsPresentation
+    def test_liveInspectorSearchUsesCurrentDetachedSnapshotsAndClearsItsPresentation(self):
+        bounds = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        hierarchy = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt").read_text(encoding="utf-8")
+        search = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/InspectorSearchBarView.kt").read_text(encoding="utf-8")
+        self.assertTrue(("private fun notifyChanged() = onChanged(currentQuery(), regularExpression, enabledAttributes.toSet())" in search))
+        self.assertTrue(("searchCriteria = searchCriteria.copy(query = query, regularExpression = regex, attributes = attributes)" in bounds))
+        self.assertTrue(("searchResults = capturedSnapshots.associate" in bounds))
+        self.assertTrue(("NodeInspectorVisibilitySession.hiddenPaths(snapshot.window)" in bounds))
+        self.assertTrue(("fun dispose()" in bounds))
+        self.assertTrue(("removeCallbacks(longPressRunnable)" in bounds))
+        self.assertTrue(("searchBar?.hideKeyboard()" in bounds))
+        self.assertTrue(("searchBar = null" in bounds))
+        self.assertTrue(("searchCriteria = searchCriteria.copy(query = query, regularExpression = regex, attributes = attributes)" in hierarchy))
+        self.assertTrue(("val snapshot = currentSnapshot() ?: return" in hierarchy))
+        self.assertTrue(("val rows = treeRows ?: return" in hierarchy))
+        self.assertTrue(("InspectorSearchEngine.evaluate(snapshot, searchCriteria, hiddenPaths)" in hierarchy))
+        self.assertTrue(("removeVisibilityObserver?.invoke()" in hierarchy))
+        self.assertTrue(("treeRows = null" in hierarchy))
+        self.assertTrue(("capturedSnapshots = emptyList()" in hierarchy))
+        self.assertTrue(("searchCriteria = InspectorSearchCriteria()" in hierarchy))
+
+    # AccessibilityInspectorPipelineBoundaryTest#retiredHighlightBroadcastsAreAbsentAndFreshGlobalCapturePrecedesDrawing
+    def test_retiredHighlightBroadcastsAreAbsentAndFreshGlobalCapturePrecedesDrawing(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        useCase = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        self.assertFalse(("handleNodeBoundsHighlightRequest(" in service))
+        self.assertFalse(("handleNodeLayoutBoundsRequest(" in service))
+        self.assertFalse(("LatestAccessibilityNodeDump" in service))
+        capture = useCase.find("gateway.inspectTargetWindows(")
+        filter = useCase.find("snapshot.window.packageName == expectedPackage")
+        draw = useCase.find("overlay.showInteractiveNodeLayoutBounds(snapshots, label)")
+        self.assertTrue((((capture >= 0) and (filter > capture)) and (draw > filter)))
+        self.assertTrue(("overlay.clearNodeBoundsHighlight()" in useCase))
+
+    # AccessibilityInspectorPipelineBoundaryTest#transientNodeHighlightsRemainPassThroughAndHaveBoundedLifetime
+    def test_transientNodeHighlightsRemainPassThroughAndHaveBoundedLifetime(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY" in overlay), "Highlight must use the accessibility overlay window type")
+        self.assertTrue(("WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE" in overlay), "Highlight must not intercept touch input")
+        self.assertTrue(("MIN_DURATION_MS = 500L" in overlay), "Highlight lifetime must have a minimum bound")
+        self.assertTrue(("MAX_DURATION_MS = 15_000L" in overlay), "Highlight lifetime must have a maximum bound")
+        self.assertTrue(("durationMs.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)" in overlay), "Scheduled removal must clamp the requested lifetime")
+        self.assertTrue(("MAX_LAYOUT_BOUNDS = 600" in overlay), "Full layout preview must cap drawn rectangles")
+        self.assertTrue(("fun showAll(" in overlay), "Legacy full layout preview remains available")
+        self.assertTrue(("fun showInteractiveAll(" in overlay), "Persistent full layout inspection is touch-interactive")
+        self.assertTrue(("if (interactive) {\n            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL" in overlay), "Interactive mode receives touches rather than setting FLAG_NOT_TOUCHABLE")
+        self.assertTrue(("退出节点检查器，恢复原页面" in overlay), "Interactive inspector has an explicit restore/exit control")
+        self.assertTrue(("manager.removeViewImmediate(view)" in overlay), "Highlight cleanup must remove the attached view")
+
+    # AccessibilityInspectorPipelineBoundaryTest#manualCaptureIsPackageFilteredAndHasABoundedCrossWindowBudget
+    def test_manualCaptureIsPackageFilteredAndHasABoundedCrossWindowBudget(self):
+        gateway = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
+        self.assertTrue(("rootPackage != expectedPackage" in gateway), "Window roots must be checked against the selected target package")
+        self.assertTrue(("MAX_TARGET_WINDOWS_PER_CAPTURE = 8" in gateway), "The number of same-package windows must be capped")
+        self.assertTrue(("request.copy(maxNodes = (request.maxNodes / selectedRoots.size)" in gateway), "The node budget must be shared across windows")
+        self.assertTrue(("window.recycle()" in gateway), "Accessibility window handles must be recycled")
+        self.assertTrue(("priority = if (isActiveOrFocused) -1 else index" in gateway), "Active and focused target windows must be prioritized")
+        self.assertTrue(("prioritized.drop(MAX_TARGET_WINDOWS_PER_CAPTURE).forEach { recycle(it.root) }" in gateway), "Excess same-package roots must be released")
+        self.assertTrue(("windowBudgetTruncated -> \"WINDOW_BUDGET\"" in gateway), "Exceeding the window cap must mark results incomplete")
+
+    # AccessibilityInspectorPipelineBoundaryTest#globalHierarchyUsesTheSameFreshWindowSnapshotsAndClearsOnTargetChange
+    def test_globalHierarchyUsesTheSameFreshWindowSnapshotsAndClearsOnTargetChange(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        owner = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        handler = service.split("private fun handleGlobalNodeHierarchyRequest()", 1)[-1].split("override fun onServiceConnected()", 1)[0]
+        self.assertTrue(("globalNodeLayoutVisualizationUseCase.snapshots()" in handler))
+        self.assertTrue(("NodeHierarchyOverlay.show(this, snapshots)" in handler))
+        self.assertFalse(("inspectTargetWindows(" in handler))
+        self.assertTrue(("snapshot.window.packageName == expectedPackage" in owner))
+        self.assertTrue(("fun snapshots(): List<AccessibilityTreeSnapshot> = latestSnapshots" in owner))
+        target = service.split("private val targetChangedReceiver", 1)[-1].split("private val refreshReceiver", 1)[0]
+        self.assertTrue(("globalNodeLayoutVisualizationUseCase.clear()" in target))
+        self.assertTrue(("NodeHierarchyOverlay.clear()" in target))
+
+    # AccessibilityInspectorPipelineBoundaryTest#floatingGlobalVisualizationCapturesAllFreshSamePackageWindowsInPlace
+    def test_floatingGlobalVisualizationCapturesAllFreshSamePackageWindowsInPlace(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        useCase = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        start = service.find("private fun handleGlobalNodeLayoutBoundsRequest()")
+        self.assertTrue((start >= 0), "Floating global visualization handler must exist")
+        end = service.find("private fun handleGlobalNodeHierarchyRequest()", start)
+        self.assertTrue((end > start), "Floating global visualization handler must be bounded")
+        handler = service[start:end]
+        self.assertTrue(("globalNodeLayoutVisualizationUseCase.show()" in handler), "Service receiver must delegate the complete scan to the use case")
+        capture = useCase.find("inspectTargetWindows(")
+        packageFilter = useCase.find("snapshot.window.packageName == expectedPackage")
+        bounds = useCase.find("flatMap { snapshot -> snapshot.nodes.asSequence() }")
+        draw = useCase.find("showInteractiveNodeLayoutBounds(snapshots, label)")
+        self.assertTrue((capture >= 0), "The launcher action must collect a fresh detached tree")
+        self.assertTrue((packageFilter > capture), "Only the selected target package may be drawn")
+        self.assertTrue((bounds > packageFilter), "All same-package windows must contribute nodes")
+        self.assertTrue((draw >= 0), "Interactive drawing must receive the detached node snapshots")
+        self.assertTrue(("textCapture = NodeTextCapture.EPHEMERAL" in useCase), "The user-invoked inspector may capture transient text for search")
+        exporter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeLayoutSnapshotExporter.kt").read_text(encoding="utf-8")
+        self.assertTrue(("put(\"textCapture\", \"NONE\")" in exporter), "Saved layout snapshots must continue to omit captured text")
+        self.assertTrue(("put(\"text\", \"\")" in exporter), "Saved node text must remain blank")
+        self.assertTrue(("overlay.clearNodeBoundsHighlight()" in useCase), "Failure must clear an old visualization")
+        self.assertTrue(("fun snapshots(): List<AccessibilityTreeSnapshot> = latestSnapshots" in useCase), "The same detached snapshots are reused for hierarchy view")
+
+    # AccessibilityInspectorPipelineBoundaryTest#persistentBoundsOverlayIsPassThroughUntilExplicitlyCleared
+    def test_persistentBoundsOverlayIsPassThroughUntilExplicitlyCleared(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidOverlayPort.kt").read_text(encoding="utf-8")
+        port = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt").read_text(encoding="utf-8")
+        self.assertTrue(("fun showAllPersistent(" in overlay))
+        self.assertTrue(("showAllInternal(context, bounds, label, durationMs = null)" in overlay))
+        self.assertTrue(("durationMs?.let { duration ->" in overlay))
+        self.assertTrue(("WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE" in overlay))
+        self.assertTrue(("NodeBoundsHighlightOverlay.showAllPersistent(" in adapter))
+        self.assertTrue(("fun showPersistentNodeLayoutBounds(" in port))
+
+    # NodeBoundsContextMenuBoundaryTest#allNineAutoJs6ContextActionsArePresentAndConnected
+    def test_allNineAutoJs6ContextActionsArePresentAndConnected(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        for title in ["显示节点信息", "查看布局层级", "生成代码", "选择父节点", "隐藏节点", "隐藏相同边界节点", "切换窗口", "保存布局到文件", "退出"]:
+            self.assertTrue(("action(\"" + str(title) + "\"" in overlay), "Missing context action: " + str(title))
+        for call in ["selectNode(captured)", "NodeHierarchyOverlay.show(", "generateCode(captured)", "NodeInspectorOperations.parentOf(", "hideNode(captured)", "hideSameBounds(captured)", "showWindowPicker(", "saveLayoutSnapshot()", "exitInspector()"]:
+            self.assertTrue((call in overlay), "Missing action handler: " + str(call))
+
+    # NodeBoundsContextMenuBoundaryTest#parentHideAndWindowSelectionAreScopedToCapturedWindowIdentity
+    def test_parentHideAndWindowSelectionAreScopedToCapturedWindowIdentity(self):
+        operations = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorOperations.kt").read_text(encoding="utf-8")
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("entry.identity.window == selected.window" in operations))
+        self.assertTrue(("entry.identity.path.childIndices == parentPath" in operations))
+        self.assertTrue(("it.bounds == bounds" in operations))
+        self.assertTrue(("activeWindow = snapshot.window" in overlay))
+        self.assertTrue(("refreshVisibleBounds()" in overlay))
+
+    # NodeBoundsContextMenuBoundaryTest#hiddenNodesAreExcludedFromBoundsHitsHierarchyRowsAndSearchResults
+    def test_hiddenNodesAreExcludedFromBoundsHitsHierarchyRowsAndSearchResults(self):
+        bounds = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        hierarchy = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt").read_text(encoding="utf-8")
+        search = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/inspector/InspectorSearch.kt").read_text(encoding="utf-8")
+        tree = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/inspector/AccessibilityHierarchyTree.kt").read_text(encoding="utf-8")
+        self.assertTrue(("NodeInspectorVisibilitySession.hiddenIdentities()" in bounds))
+        self.assertTrue(("NodeInspectorVisibilitySession.hide(captured.identity)" in bounds))
+        self.assertTrue(("NodeInspectorVisibilitySession.hiddenPaths(snapshot.window)" in hierarchy))
+        self.assertTrue(("NodeInspectorVisibilitySession.observe" in hierarchy))
+        self.assertTrue(("excludedPaths: Set<List<Int>>" in search))
+        self.assertTrue(("hiddenPaths: Set<List<Int>> = emptySet()" in tree))
+
+    # NodeBoundsContextMenuBoundaryTest#codeGenerationUsesCapturedSelectorsAndDoesNotReadText
+    def test_codeGenerationUsesCapturedSelectorsAndDoesNotReadText(self):
+        generator = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeCodeSnippetGenerator.kt").read_text(encoding="utf-8")
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("NodeLocatorCandidateBuilder.build(NodeTreeIndex(snapshot), node.path)" in generator))
+        self.assertTrue(("UNIQUE_IN_SNAPSHOT" in generator))
+        self.assertTrue(("文本和描述字段" in generator))
+        self.assertFalse(("node.text" in generator))
+        self.assertTrue(("NodeCodeSnippetGenerator.generate(captured.node, captured.snapshot)" in overlay))
+        self.assertTrue(("copy(\"节点定位代码\", code)" in overlay))
+
+    # InspectorSearchBoundaryTest#pureSearchEngineCoversQueryAttributesRegexAndRegion
+    def test_pureSearchEngineCoversQueryAttributesRegexAndRegion(self):
+        engine = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/inspector/InspectorSearch.kt").read_text(encoding="utf-8")
+        for it in ["regularExpression", "Pattern.compile", "CLICKABLE", "EDITABLE", "SCROLLABLE", "containsBounds", "retainedPaths"]:
+            self.assertTrue((it in engine), "Missing search contract: " + str(it))
+
+    # InspectorSearchBoundaryTest#bothInspectorSurfacesExposeSearchAndHighlightMatches
+    def test_bothInspectorSurfacesExposeSearchAndHighlightMatches(self):
+        bounds = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        hierarchy = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt").read_text(encoding="utf-8")
+        bar = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/InspectorSearchBarView.kt").read_text(encoding="utf-8")
+        self.assertTrue(("InspectorSearchBarView(context" in bounds))
+        self.assertTrue(("regionPreview = ScreenRect(" in bounds))
+        self.assertTrue(("regionSelectionMode = enabled" in bounds))
+        self.assertTrue(("框选区域" in bar))
+        self.assertTrue(("matchedBoundsPaint" in bounds))
+        self.assertTrue(("InspectorSearchEngine.evaluate" in bounds))
+        self.assertTrue(("InspectorSearchBarView(context" in hierarchy))
+        self.assertTrue(("highlightedRowLabel(" in hierarchy))
+        self.assertTrue(("BackgroundColorSpan" in hierarchy))
+        self.assertTrue(("搜索文本 / ID / 类名" in bar))
+        self.assertTrue(("InspectorNodeAttribute.values()" in bar))
+
+
+class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
+    """Browse protection preserved from 19ab986."""
+    # AccountBrowseManualHandoffBoundaryTest#pictureContentSharesDetailLifecycleAndExistingWindowSafetyChecks
+    def test_pictureContentSharesDetailLifecycleAndExistingWindowSafetyChecks(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        load = workflow.split("private fun checkDetailPageLoaded() {", 1)[-1].split("private fun returnFromDetailPage()", 1)[0]
+        self.assertTrue(("page.pageKind.isDynamicContent" in load))
+        self.assertTrue(("REQUIRED_STABLE_PAGE_SAMPLES" in load))
+        self.assertTrue(("scrollExecutor.randomBrowseDelayMs()" in load))
+        self.assertTrue(("AccountBrowsePhase.DETAIL_DWELL" in load))
+        back = workflow.split("private fun returnFromDetailPage() {", 1)[-1].split("private fun beginDynamicNavigationRecovery(", 1)[0]
+        self.assertTrue(("socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)" in back))
+        self.assertTrue(("if (identity.isFeedPage)" in back))
+        self.assertTrue(("!preBackPage.pageKind.isDynamicContent" in back))
+        self.assertTrue(("preBackPage.fingerprint != identity.fingerprint" in back))
+        self.assertTrue(("accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)" in back))
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        image = adapter.split("private fun confirmedImageBrowserIdentity(", 1)[-1].split("override fun inspectPage()", 1)[0]
+        self.assertTrue(("inspectGesturePageReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE).ready" in image))
+        self.assertTrue(("observedDialogWindowIdFor(window)" in image))
+        self.assertTrue(("MomoWindowPageFingerprint.windowIdentity(" in image))
+        self.assertFalse(("viewIdResourceName" in image))
+        self.assertTrue(("fingerprint = imageIdentity" in adapter))
+        self.assertTrue(("preBackPage.fingerprint.isBlank()" in back))
+
+    # AccountBrowseManualHandoffBoundaryTest#imageIndexRemainsOptionalReadOnlyBusinessEvidence
+    def test_imageIndexRemainsOptionalReadOnlyBusinessEvidence(self):
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        read = adapter.split("override fun readImageIndex(", 1)[-1].split("override fun inspectDetail(", 1)[0]
+        self.assertTrue(("confirmedImageBrowserIdentity(root, window)" in read))
+        self.assertTrue(("fingerprint != expectedFingerprint" in read))
+        self.assertTrue(("root.findAccessibilityNodeInfosByViewId(viewId)" in read))
+        self.assertTrue(("it.isVisibleToUser" in read))
+        self.assertTrue(("accessibilityGateway.isWindowCurrent(window)" in read))
+        self.assertTrue(("ImageIndexReadResult.fromVisibleLabels(" in read))
+        self.assertTrue(("node.recycle()" in read))
+        self.assertFalse(("gesturePolicy.execute(" in read))
+        self.assertFalse(("performGlobalAction(" in read))
+        identity = adapter.split("private fun confirmedImageBrowserIdentity(", 1)[-1].split("override fun inspectPage()", 1)[0]
+        self.assertFalse(("include_feed_tv_index" in identity))
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        readStart = "private fun readImagePosition("
+        initStart = "private fun initializeImagePaging("
+        advanceStart = "private fun advanceImagePaging("
+        returnStart = "private fun returnFromDetailPage()"
+        self.assertTrue((readStart in workflow))
+        self.assertTrue((initStart in workflow))
+        self.assertTrue((advanceStart in workflow))
+        self.assertTrue((returnStart in workflow))
+        evidence = workflow.split(readStart, 1)[-1].split(initStart, 1)[0]
+        initializeDelegate = workflow.split(initStart, 1)[-1].split(advanceStart, 1)[0]
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        initialize = runtime.split("fun initializeImagePaging(", 1)[-1].split("fun observeFeedReturn(", 1)[0]
+        self.assertTrue(("accountBrowseRuntime.initializeImagePaging(page, ::readImagePosition, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog)" in initializeDelegate))
+        self.assertFalse(("gesturePolicy.execute(" in initializeDelegate))
+        self.assertFalse(("performGlobalAction(" in initializeDelegate))
+        self.assertFalse(("scheduleAccountBrowseStep(" in initializeDelegate))
+        self.assertFalse(("pauseAccountBrowse(" in initializeDelegate))
+        self.assertFalse(("accountBrowsePhase =" in initializeDelegate))
+        self.assertTrue(("socialBrowsePort.readImageIndex(page.fingerprint)" in evidence))
+        self.assertTrue(("ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED)" in evidence))
+        self.assertTrue(("page.pageKind != BrowsePageKind.IMAGE_VIEWER" in initialize))
+        for readOnly in [evidence, initialize]:
+            self.assertFalse(("gesturePolicy.execute(" in readOnly))
+            self.assertFalse(("performGlobalAction(" in readOnly))
+            self.assertFalse(("scheduleAccountBrowseStep(" in readOnly))
+            self.assertFalse(("pauseAccountBrowse(" in readOnly))
+            self.assertFalse(("accountBrowsePhase =" in readOnly))
+        back = workflow.split(returnStart, 1)[-1].split("private fun beginDynamicNavigationRecovery(", 1)[0]
+        self.assertFalse(("readImageIndex(" in back))
+        self.assertFalse(("readImagePosition(" in back))
+        self.assertTrue(("if (accountBrowseSession.imagePagingProgress?.finished == false)" in back))
+        self.assertTrue(("if (advanceImagePaging(pagingPage)) return" in back))
+        safeBack = back.split("val preBackPage = socialBrowsePort.inspectPage()", 1)[-1]
+        self.assertTrue(("preBackPage.fingerprint != identity.fingerprint" in safeBack))
+        self.assertTrue(("accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)" in safeBack))
+        self.assertFalse(("ImageIndex" in safeBack))
+        self.assertFalse(("imagePagingProgress" in safeBack))
+
+
+class FloatingObservationBoundaryTest(unittest.TestCase):
+    """Floating entry protection preserved from 19ab986."""
+    # FloatingActionEntryPointBoundaryTest#nodeHierarchyUsesTheLastDetachedSnapshotWithoutStartingAnotherCollection
+    def test_nodeHierarchyUsesTheLastDetachedSnapshotWithoutStartingAnotherCollection(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        useCase = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        hierarchy = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("ACTION_SHOW_GLOBAL_NODE_HIERARCHY" in overlay))
+        self.assertTrue(("fun snapshots(): List<AccessibilityTreeSnapshot> = latestSnapshots" in useCase))
+        self.assertTrue(("NodeHierarchyOverlay.show(this, snapshots)" in service))
+        self.assertTrue(("TYPE_ACCESSIBILITY_OVERLAY" in hierarchy))
+        self.assertTrue(("PopupMenu(context, anchor)" in hierarchy))
+        self.assertTrue(("复制节点路径" in hierarchy))
+        self.assertFalse(("startActivity(" in hierarchy))
+
+    # FloatingActionEntryPointBoundaryTest#tappingVisualizationKeepsTheCurrentAppInPlaceAndCanClearTheOverlay
+    def test_tappingVisualizationKeepsTheCurrentAppInPlaceAndCanClearTheOverlay(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        useCase = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        visualization = overlay.split("private fun requestGlobalNodeLayoutBounds(context: Context)", 1)[-1].split("private fun clearGlobalNodeLayoutBounds", 1)[0]
+        self.assertTrue(("sendBroadcast(" in visualization))
+        self.assertFalse(("startActivity(" in visualization))
+        self.assertTrue(("handleGlobalNodeLayoutBoundsRequest()" in service))
+        self.assertTrue(("showInteractiveNodeLayoutBounds(snapshots, label)" in useCase))
+        self.assertTrue(("ACTION_CLEAR_GLOBAL_NODE_LAYOUT_BOUNDS -> {" in service))
+        self.assertTrue(("NodeHierarchyOverlay.clear()" in service))
+        self.assertFalse(("ACTION_MANUAL_NODE_CAPTURE" in overlay))
+        self.assertTrue(("openCollectionExport(context)" in menuFactory), "The green floating action must open the existing collection/export flow")
+        self.assertTrue(("openCollectionExport = ::openCollectionExport" in overlay), "Window owner must inject the existing export callback")
+        self.assertTrue(("ACTION_OPEN_CAPTURE_EXPORT" in overlay))
+        self.assertTrue(("采集与 ZIP 导出" in overlay))
+        self.assertTrue(("menu.add(\"查看节点层级\")" in overlay), "Node hierarchy remains available from the more menu")
+
+
+class InspectorSelectionBoundaryTest(unittest.TestCase):
+    # FloatingActionEntryPointBoundaryTest#globalBoundsOverlaySupportsNodeSelectionAndContextActions
+    def test_globalBoundsOverlaySupportsNodeSelectionAndContextActions(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
+        hitTester = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHitTester.kt").read_text(encoding="utf-8")
+        port = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt").read_text(encoding="utf-8")
+        self.assertTrue("fun showInteractiveAll(" in overlay)
+        self.assertTrue("WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL" in overlay)
+        self.assertTrue("MotionEvent.ACTION_DOWN" in overlay)
+        self.assertTrue("MotionEvent.ACTION_UP" in overlay)
+        self.assertTrue("NodeBoundsHitTester.find(" in overlay)
+        self.assertTrue("private fun selectNode(" in overlay)
+        self.assertTrue("showNodeContextMenu(" in overlay)
+        self.assertTrue("显示节点信息" in overlay)
+        self.assertTrue("复制节点路径" in overlay)
+        self.assertTrue("复制资源 ID" in overlay)
+        self.assertTrue("复制边界坐标" in overlay)
+        self.assertTrue("selectedStrokePaint" in overlay)
+        self.assertTrue("ACTION_CLEAR_GLOBAL_NODE_LAYOUT_BOUNDS" in overlay)
+        self.assertTrue("点击选择 / 长按菜单" in overlay)
+        self.assertTrue("thenByDescending { it.path.childIndices.size }" in hitTester)
+        self.assertTrue("showInteractiveNodeLayoutBounds(" in port)
+
+
+class BrowseImagePlanBoundaryTest(unittest.TestCase):
+    # AccountBrowseManualHandoffBoundaryTest#imageBrowsePlanIsCreatedFromConfirmedIndexEvidenceAndExecutedSeparately
+    def test_imageBrowsePlanIsCreatedFromConfirmedIndexEvidenceAndExecutedSeparately(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        initStart = "private fun initializeImagePaging("
+        advanceStart = "private fun advanceImagePaging("
+        returnStart = "private fun returnFromDetailPage()"
+        self.assertTrue(initStart in workflow)
+        self.assertTrue(advanceStart in workflow)
+        self.assertTrue(returnStart in workflow)
+        initializeDelegate = workflow.split(initStart, 1)[-1].split(advanceStart, 1)[0]
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        initialize = runtime.split("fun initializeImagePaging(", 1)[-1].split("fun observeFeedReturn(", 1)[0]
+        self.assertTrue("accountBrowseRuntime.initializeImagePaging(page, ::readImagePosition, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog)" in initializeDelegate)
+        self.assertFalse("gesturePolicy.execute(" in initializeDelegate)
+        self.assertFalse("performGlobalAction(" in initializeDelegate)
+        self.assertFalse("scheduleAccountBrowseStep(" in initializeDelegate)
+        self.assertFalse("pauseAccountBrowse(" in initializeDelegate)
+        self.assertFalse("accountBrowsePhase =" in initializeDelegate)
+        self.assertTrue("readImagePosition(page) as? ImageIndexReadResult.Confirmed" in initialize)
+        self.assertTrue("evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }" in initialize)
+        self.assertTrue("finished = evidence?.position?.total == 1" in initialize)
+        self.assertFalse("gesturePolicy.execute(" in initialize)
+        self.assertFalse("performGlobalAction(" in initialize)
+        self.assertFalse("scheduleAccountBrowseStep(" in initialize)
+        advance = workflow.split(advanceStart, 1)[-1].split(returnStart, 1)[0]
+        self.assertTrue("page.pageKind != BrowsePageKind.IMAGE_VIEWER" in advance)
+        self.assertTrue("page.fingerprint != progress.fingerprint" in advance)
+        self.assertTrue("readImagePosition(page) as? ImageIndexReadResult.Confirmed" in advance)
+        self.assertTrue("when (progress.observe(evidence?.position, now))" in advance)
+        self.assertTrue("val current = evidence ?: return true" in advance)
+        self.assertTrue("if (progress.plan == null)" in advance)
+        self.assertTrue("ImageBrowsePlanningPolicy.plan(current.position)" in advance)
+        self.assertTrue("accountBrowseRuntime.markImagePagingVerified(progress, now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)" in advance)
+        verified_owner = runtime.split("fun markImagePagingVerified(", 1)[-1].split("\n    }", 1)[0]
+        self.assertTrue("val verified = progress.markVerified(nextDeadlineAt)" in verified_owner)
+        self.assertTrue("session.imagePagingProgress = verified" in verified_owner)
+        self.assertTrue("return verified" in verified_owner)
+        self.assertTrue(advance.find("ImagePagingProgress.Decision.VERIFIED -> {") >= 0 and advance.find("ImagePagingProgress.Decision.VERIFIED -> {") < advance.find("accountBrowseRuntime.markImagePagingVerified(progress, now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)") < advance.find("ImagePagingProgress.Decision.READY -> Unit"))
+        self.assertTrue("fresh.position == current.position" in advance)
+        self.assertTrue("fresh.targetWindow == current.targetWindow" in advance)
+        self.assertTrue("gesturePolicy.captureContext(fresh.targetWindow, metrics.toGestureCoordinateContext())" in advance)
+        beforeDispatch = advance.split("gesturePolicy.execute(request)", 1)[0]
+        self.assertTrue("!accountBrowseRuntime.canExecuteAutomaticStep()" in beforeDispatch)
+        self.assertTrue("accountBrowseSession.touchActive" in beforeDispatch)
+        self.assertTrue("activeBrowseGestureRequestId = request.id" in beforeDispatch)
+        self.assertTrue("progress.copy(awaitingVerification = true)" in beforeDispatch)
+        settle = advance.split("fun settle(deferred: Boolean, completed: Boolean)", 1)[-1].split("val submission = runCatching", 1)[0]
+        self.assertTrue(settle.lstrip().startswith("{"))
+        self.assertTrue("if (!isCurrentBrowseCallback(generation, epoch) || activeBrowseGestureRequestId != request.id) return" in settle)
+        self.assertTrue("pending.copy(awaitingVerification = false)" in settle)
+        self.assertFalse("markVerified(" in settle)
+        self.assertTrue(len(re.findall("gesturePolicy\\.execute\\(", advance)) == 1)
+        self.assertFalse("performGlobalAction(" in advance)
+        policy = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/ImageBrowsePlanningPolicy.kt").read_text(encoding="utf-8")
+        self.assertFalse("import android." in policy)
+        self.assertFalse("HorizontalSwipePolicy" in policy)
+        self.assertFalse("GestureIntent" in policy)
+        self.assertFalse("markImagePagingVerified(" in settle)

@@ -3,9 +3,12 @@
 Migrated active tests from the frozen PP-DEV baseline.
 The original geometry checks are retained; runtime report evidence is independently required.
 """
+import re
 import tempfile
 import unittest
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
 
 from tools.architecture.verify_gesture_behavior_results import REQUIRED_CASES, RUNTIME_REQUIRED_CASES, violations
 
@@ -70,3 +73,31 @@ class GestureSafetyResultsTest(unittest.TestCase):
                 self.assertTrue(any(message in item for item in check()))
             write(cases + cases[:1])
             self.assertTrue(any("more than once" in item for item in check()))
+
+
+class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
+    """Browse protection preserved from 19ab986."""
+    # AccountBrowseManualHandoffBoundaryTest#queuedBrowseGesturesRecheckRecoveryGateAndRunGenerationBeforeSubmission
+    def test_queuedBrowseGesturesRecheckRecoveryGateAndRunGenerationBeforeSubmission(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        callbacks = workflow.split("gestureDispatchSyncTask = taskScheduler.schedule(SWIPE_WINDOW_SYNC_DELAY_MS) {")[1:]
+        self.assertEqual(2, len(callbacks), "Both ordinary and fallback swipe must use the shared dispatch gate")
+        self.assertEqual(2, len(list(re.compile("val scheduledRunGeneration = currentRunGeneration\\(\\)").finditer(workflow))), "Each queued gesture must bind the scheduling run generation")
+        for callback in callbacks:
+            beforeDispatch = callback.split("gesturePolicy.execute(", 1)[0]
+            self.assertTrue(("scheduledRunGeneration != currentRunGeneration()" in beforeDispatch))
+            self.assertTrue(("!accountBrowseRuntime.canExecuteAutomaticStep()" in beforeDispatch))
+
+    # AccountBrowseManualHandoffBoundaryTest#everyBrowseGestureCompletionChecksGenerationAndRequestBeforeMutatingState
+    def test_everyBrowseGestureCompletionChecksGenerationAndRequestBeforeMutatingState(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        callbacks = list(re.compile("gesturePolicy\\.execute\\((tap\\.request|gestureRequest)\\) \\{ result ->").finditer(workflow))
+        self.assertEqual(6, len(callbacks))
+        for match in callbacks:
+            callbackStart = workflow[((match.end() - 1) + 1):].lstrip()
+            self.assertTrue(callbackStart.startswith("if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch)"))
+            self.assertTrue(("return@execute" in callbackStart.split("activeBrowseGestureRequestId = null", 1)[0]))
+        exit = workflow.split("internal fun suspendForPageExit() {", 1)[-1].split("private fun addLog", 1)[0]
+        self.assertTrue(("invalidateBrowseCallbacks()" in exit))
+        self.assertTrue(("accountBrowseTask.suspendForPageExit()" in exit))
+        self.assertFalse(("resetAccountBrowseSession()" in exit))

@@ -492,3 +492,133 @@ class IncidentScreenshotCoverageTest(unittest.TestCase):
         self.assertIn('"INCIDENT_DIRECTORY"', source)
         self.assertIn('"INCIDENT_TRIGGER_CAPTURE"', source)
 
+
+class InspectorLayoutEvidenceBoundaryTest(unittest.TestCase):
+    """Historical inspector contracts, migrated from the fixed 19ab986 source."""
+    # NodeBoundsContextMenuBoundaryTest#layoutExportUsesTheAutoJs6LayoutEnvelopeAndTextFreeNodeSnapshot
+    def test_layoutExportUsesTheAutoJs6LayoutEnvelopeAndTextFreeNodeSnapshot(self):
+        exporter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeLayoutSnapshotExporter.kt").read_text(encoding="utf-8")
+        self.assertTrue((".layout.json" in exporter))
+        for key in ["version", "generator", "capturedAt", "root", "children", "bounds", "fullId", "textCapture"]:
+            self.assertTrue(("\"" + str(key) + "\"" in exporter), "Missing layout export field: " + str(key))
+        self.assertTrue(("put(\"text\", \"\")" in exporter))
+        self.assertTrue(("getExternalFilesDir(\"layouts\")" in exporter))
+
+    # InspectorSearchBoundaryTest#textIsEphemeralForSearchAndStrippedFromSavedLayout
+    def test_textIsEphemeralForSearchAndStrippedFromSavedLayout(self):
+        useCase = (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")
+        exporter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeLayoutSnapshotExporter.kt").read_text(encoding="utf-8")
+        self.assertTrue(("textCapture = NodeTextCapture.EPHEMERAL" in useCase))
+        self.assertTrue(("put(\"textCapture\", \"NONE\")" in exporter))
+        self.assertTrue(("put(\"text\", \"\")" in exporter))
+        self.assertTrue(("put(\"desc\", JSONObject.NULL)" in exporter))
+
+
+class FloatingWindowExportBoundaryTest(unittest.TestCase):
+    """Preserve historical floating window contracts from 19ab986."""
+    # FloatingWindowLifecycleBoundaryTest#runRecordsZipExportRemainsIndependentOfTheFloatingWindow
+    def test_runRecordsZipExportRemainsIndependentOfTheFloatingWindow(self):
+        records = (ROOT / "app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt").read_text(encoding="utf-8")
+        activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        recordsEntry = activity.split("private fun showCollectionExportActions()", 1)[-1].split("private fun showCombinedExportActions()", 1)[0]
+        logExport = activity.split("private fun confirmCombinedExport(", 1)[-1].split("private fun confirmStopCurrentRunAndExport(", 1)[0]
+        bundleExport = activity.split("private fun beginSessionSampleExport(", 1)[-1].split("private fun launchSessionSampleSavePicker(", 1)[0]
+        picker = activity.split("private fun launchSessionSampleSavePicker(", 1)[-1].split("private fun exportSessionSampleArchive(", 1)[0]
+        self.assertTrue(("fun stylePrimaryExportButton(" in records))
+        self.assertTrue(("intArrayOf(FreedomUi.LIME_DARK, FreedomUi.FOREST)" in records))
+        self.assertTrue(("cornerRadius = dp(11).toFloat()" in records))
+        self.assertTrue(("view.typeface = Typeface.DEFAULT_BOLD" in records))
+        self.assertTrue(("view.setTextColor(Color.WHITE)" in records))
+        self.assertTrue(("primary = true" in recordsEntry))
+        self.assertFalse(("launchLogExport()" in activity))
+        self.assertTrue(("monitorRepository.snapshotDisplayLogsForExport()" in logExport))
+        self.assertTrue(("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)" in logExport))
+        self.assertTrue(("recentLogText = displayLogs?.let { buildLogExportContent(it.records) }" in bundleExport))
+        self.assertTrue(("SessionSampleArchiveManager.createExportBundle(" in bundleExport))
+        self.assertTrue(("withSealedHistory = diagnostics::withSealedHistoryForExport" in bundleExport))
+        self.assertTrue(("launchSessionSampleSavePicker(PendingCollectionExport(combinedArchive, it, displayLogs))" in bundleExport))
+        self.assertTrue(("Intent.ACTION_CREATE_DOCUMENT" in picker))
+        self.assertTrue(("type = \"application/zip\"" in picker))
+        self.assertTrue(("startActivityForResult(intent, REQUEST_EXPORT_SESSION_SAMPLES)" in picker))
+        self.assertFalse(("导出运行诊断 ZIP" in recordsEntry))
+        self.assertFalse(("导出完整采集归档 ZIP" in recordsEntry))
+        self.assertTrue(("综合导出 ZIP" in recordsEntry))
+        combinedEntry = recordsEntry
+        self.assertTrue(("primary = true\n                ) { showCombinedExportActions() }" in combinedEntry))
+        self.assertTrue(((len(recordsEntry.split("CollectionExportDialog.Action(")) - 1) == 1))
+        self.assertFalse(("showArchiveExportActions()" in activity))
+        self.assertFalse(("launchNodeDumpExport()" in recordsEntry))
+        self.assertFalse(("private fun launchNodeDumpExport(" in activity))
+        self.assertFalse(("LogRecordsDialog.show(" in activity))
+        self.assertFalse(("diagnostics.latestReportText()" in activity))
+        self.assertFalse(("MonitorOverlay" in logExport))
+        self.assertFalse(("MonitorOverlay" in bundleExport))
+        self.assertFalse(("MonitorOverlay" in picker))
+        self.assertFalse(("导出 TXT" in records))
+        self.assertFalse(("导出运行日志 TXT" in activity))
+        self.assertFalse(("REQUEST_EXPORT_LOGS" in activity))
+        self.assertFalse(("pendingLogExportContent" in activity))
+        saveResult = activity.split("private fun exportSessionSampleArchive(", 1)[-1].split("private fun buildLogExportContent(", 1)[0]
+        self.assertTrue((saveResult.find("output.use") < saveResult.find("contentResolver.openInputStream(destinationUri)")))
+        self.assertTrue((saveResult.find("contentResolver.openInputStream(destinationUri)") < saveResult.find("cleanupAfterVerifiedExport(")))
+        self.assertTrue((saveResult.find("cleanupAfterVerifiedExport(") < saveResult.find("clearExportedDisplayLogs(")))
+
+
+class FloatingCollectionExportBoundaryTest(unittest.TestCase):
+    """Floating entry protection preserved from 19ab986."""
+    # FloatingActionEntryPointBoundaryTest#collectionExportWaitsForActiveRunSealingBeforeOfferingSafExport
+    def test_collectionExportWaitsForActiveRunSealingBeforeOfferingSafExport(self):
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        archiveManager = (ROOT / "app/src/main/java/com/freedom/ui/logs/SessionSampleArchiveManager.kt").read_text(encoding="utf-8")
+        self.assertTrue(("停止当前采集、封存后综合导出" in main))
+        self.assertTrue(("等待当前采集封存后综合导出" in main))
+        self.assertTrue(("confirmStopCurrentRunAndExport(activeRunIds)" in main))
+        self.assertTrue(("targetRunIds = activeRunIds" in main))
+        self.assertTrue(("onSealed = onSealed" in main))
+        self.assertTrue(("confirmCombinedExport(listSessionSampleArchives())" in main))
+        self.assertTrue(("SessionSampleArchiveManager.listSealedArchives(runsDirectory)" in main))
+        self.assertTrue(("SessionSampleArchiveManager.listActiveRunIds(runsDirectory)" in main))
+        self.assertTrue(("Intent.ACTION_CREATE_DOCUMENT" in main))
+        self.assertTrue(("fun listSealedArchives(" in archiveManager))
+        self.assertTrue(("File(runsDirectory, runId).isDirectory" in archiveManager))
+
+    # FloatingActionEntryPointBoundaryTest#collectionExportUsesTheExistingRuntimeLogRepositoryWithoutLiveLogWindows
+    def test_collectionExportUsesTheExistingRuntimeLogRepositoryWithoutLiveLogWindows(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        dialog = (ROOT / "app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt").read_text(encoding="utf-8")
+        home = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt").read_text(encoding="utf-8")
+        self.assertFalse(("FloatingRunLogWindow" in overlay))
+        self.assertFalse(("LogRecordsDialog.show(" in main))
+        self.assertFalse(("diagnostics.latestReportText()" in main))
+        self.assertFalse(("onShowDiagnosticReport" in dialog))
+        self.assertFalse(("onCleared" in dialog))
+        self.assertFalse(("launchLogExport()" in main))
+        self.assertTrue(("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)" in main))
+        self.assertTrue(("monitorRepository.snapshotDisplayLogsForExport()" in main))
+        self.assertTrue(("onCollectionExport = ::showCollectionExportActions" in main))
+        self.assertTrue(("callbacks.onCollectionExport()" in home))
+        self.assertTrue(("stylePrimaryExportButton" in dialog))
+
+
+class FloatingCollectionIntentBoundaryTest(unittest.TestCase):
+    # FloatingActionEntryPointBoundaryTest#floatingCollectionExportActionTargetsMainActivityThroughItsExistingIntentContract
+    def test_floatingCollectionExportActionTargetsMainActivityThroughItsExistingIntentContract(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        actions = (ROOT / "app/src/main/java/com/freedom/adapters/android/MonitorActions.kt").read_text(encoding="utf-8")
+        menu = menuFactory.split("fun create(context: Context): FrameLayout", 1)[-1].split("/** Places the two icon-only actions", 1)[0]
+        self.assertTrue("R.drawable.ic_floating_visualizer" in menu)
+        self.assertTrue("R.drawable.ic_floating_export" in menu)
+        self.assertTrue("openCollectionExport(context)" in menu)
+        self.assertFalse("R.drawable.ic_floating_logs" in menu)
+        self.assertFalse("requestGlobalNodeLayoutBounds(context)" in menu.split("ic_floating_export", 1)[-1].split("menu.addView(", 1)[0])
+        self.assertTrue("Intent(MonitorActions.ACTION_OPEN_CAPTURE_EXPORT)" in overlay)
+        self.assertTrue("setClassName(app.packageName, \"${app.packageName}.MainActivity\")" in overlay)
+        self.assertTrue("Intent.FLAG_ACTIVITY_NEW_TASK" in overlay)
+        self.assertTrue("Intent.FLAG_ACTIVITY_CLEAR_TOP" in overlay)
+        self.assertTrue("Intent.FLAG_ACTIVITY_SINGLE_TOP" in overlay)
+        self.assertTrue("enqueueFloatingAction(intent)" in main)
+        self.assertTrue("MonitorActions.ACTION_OPEN_CAPTURE_EXPORT -> showCollectionExportActions()" in main)
+        self.assertTrue("const val ACTION_OPEN_CAPTURE_EXPORT" in actions)

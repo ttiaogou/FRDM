@@ -794,3 +794,271 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         self.assertEqual(len(violations), 1)
         self.assertIn("bypasses", violations[0])
 
+
+class FloatingWindowLifecycleBoundaryTest(unittest.TestCase):
+    """Preserve historical floating window contracts from 19ab986."""
+    # FloatingWindowLifecycleBoundaryTest#activityLifecycleChangesVisibilityInsteadOfDestroyingTheWindow
+    def test_activityLifecycleChangesVisibilityInsteadOfDestroyingTheWindow(self):
+        activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        lifecycle = activity.split("override fun onResume()", 1)[-1].split("override fun onNewIntent", 1)[0]
+        self.assertTrue(("MonitorOverlay.setHostActivityVisible(this, true)" in lifecycle))
+        self.assertTrue(("visible = false" in lifecycle))
+        self.assertTrue(("suppressFloatingButton = !shouldShowFloatingButton" in lifecycle))
+        self.assertFalse(("MonitorOverlay.hide()" in lifecycle))
+        self.assertFalse(("MonitorOverlay.show(this)" in lifecycle))
+        self.assertTrue(("private var hostActivityForeground = false" in overlay))
+        self.assertTrue(("private var systemSettingsSuppressed = false" in overlay))
+        self.assertTrue(("suppressFloatingButton: Boolean = false" in overlay))
+        self.assertFalse(("enabled && permitted && !hostActivityForeground" in overlay))
+        self.assertTrue(("enabled && permitted && !systemSettingsSuppressed" in overlay))
+
+    # FloatingWindowLifecycleBoundaryTest#launcherAndFloatingActionsAreSeparateWindowManagerWindows
+    def test_launcherAndFloatingActionsAreSeparateWindowManagerWindows(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("private var launcherView: ImageView?" in overlay))
+        self.assertTrue(("private var menuView: FrameLayout?" in overlay))
+        self.assertTrue(("manager.addView(launcher, params)" in overlay))
+        self.assertTrue(("manager.addView(menu, menuWindowParams)" in overlay))
+        self.assertTrue(("private fun expandMenu(context: Context)" in overlay))
+        self.assertTrue(("private fun collapseMenu()" in overlay))
+        self.assertFalse(("☰" in overlay))
+        self.assertFalse(("actionTile(" in overlay))
+
+    # FloatingWindowLifecycleBoundaryTest#actualViewAttachmentAndWindowManagerValidationDriveAutomaticRecovery
+    def test_actualViewAttachmentAndWindowManagerValidationDriveAutomaticRecovery(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("view?.isAttachedToWindow == true" in overlay))
+        self.assertTrue(("manager.updateViewLayout(view, params)" in overlay))
+        self.assertTrue(("WINDOW_HEALTH_CHECK_MS = 2_000L" in overlay))
+        self.assertTrue(("private fun checkAndRecoverWindow()" in overlay))
+        self.assertTrue(("private fun recoverDetachedWindow(context: Context, reason: String)" in overlay))
+        self.assertTrue(("scheduleHealthCheck()" in overlay))
+
+    # FloatingWindowLifecycleBoundaryTest#positionIsPersistedAsEdgeAndScreenRelativeVerticalFraction
+    def test_positionIsPersistedAsEdgeAndScreenRelativeVerticalFraction(self):
+        placement = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPlacement.kt").read_text(encoding="utf-8")
+        store = (ROOT / "app/src/main/java/com/freedom/data/MonitorStore.kt").read_text(encoding="utf-8")
+        repository = (ROOT / "app/src/main/java/com/freedom/data/MonitorStoreRepository.kt").read_text(encoding="utf-8")
+        self.assertTrue(("HIDDEN_WIDTH_RATIO = 0.25f" in placement))
+        self.assertTrue(("persistedPosition" in placement))
+        self.assertTrue(("KEY_FLOATING_BUTTON_RIGHT_EDGE" in store))
+        self.assertTrue(("KEY_FLOATING_BUTTON_Y_FRACTION" in store))
+        self.assertTrue(("setFloatingButtonPosition(position: FloatingButtonPosition)" in repository))
+
+    # FloatingWindowLifecycleBoundaryTest#floatingActionWindowIsAttachedBeforeLauncherAndReusedAcrossExpandCollapse
+    def test_floatingActionWindowIsAttachedBeforeLauncherAndReusedAcrossExpandCollapse(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        attachMenu = overlay.find("manager.addView(menu, menuWindowParams)")
+        attachLauncher = overlay.find("manager.addView(launcher, params)")
+        self.assertTrue(((attachMenu >= 0) and (attachLauncher > attachMenu)))
+        expand = overlay.split("private fun expandMenu(context: Context)", 1)[-1].split("private fun collapseMenu()", 1)[0]
+        collapse = overlay.split("private fun collapseMenu()", 1)[-1].split("private fun removeMenuWindow", 1)[0]
+        self.assertTrue(("manager.updateViewLayout(view, params)" in expand))
+        self.assertTrue(("view.visibility = View.VISIBLE" in expand))
+        self.assertTrue(("FLAG_WATCH_OUTSIDE_TOUCH" in expand))
+        self.assertTrue(("view.visibility = View.INVISIBLE" in collapse))
+        self.assertTrue(("FLAG_NOT_TOUCHABLE" in collapse))
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        self.assertTrue(("event.actionMasked == MotionEvent.ACTION_OUTSIDE" in menuFactory))
+        self.assertFalse(("manager.addView(" in expand))
+        self.assertFalse(("removeViewImmediate(" in collapse))
+
+    # FloatingWindowLifecycleBoundaryTest#watchdogValidatesBothWindowsAndRebuildsThePairTogether
+    def test_watchdogValidatesBothWindowsAndRebuildsThePairTogether(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        health = overlay.split("private fun checkAndRecoverWindow()", 1)[-1].split("private fun recoverDetachedWindow", 1)[0]
+        recovery = overlay.split("private fun recoverDetachedWindow(context: Context, reason: String)", 1)[-1].split("private fun scheduleHealthCheck", 1)[0]
+        self.assertTrue(("validateLauncherWindow(manager, view)" in health))
+        self.assertTrue(("validateMenuWindow(manager, menu)" in health))
+        self.assertTrue(("removeMenuWindow(manager)" in recovery))
+        self.assertTrue(("ensureLauncherAttached(context)" in recovery))
+
+    # FloatingWindowLifecycleBoundaryTest#dedicatedHostServiceOwnsWindowLifetimeAndRequestsStickyRecreation
+    def test_dedicatedHostServiceOwnsWindowLifetimeAndRequestsStickyRecreation(self):
+        service = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/FloatingWindowHostService.kt").read_text(encoding="utf-8")
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertTrue(("class FloatingWindowHostService : Service()" in service))
+        self.assertTrue(("return START_STICKY" in service))
+        self.assertTrue(("MonitorOverlay.onHostServiceReady(applicationContext)" in service))
+        self.assertTrue(("MonitorOverlay.onHostServiceDestroyed()" in service))
+        self.assertTrue((".adapters.accessibility.android.FloatingWindowHostService" in manifest))
+        self.assertTrue(("android:stopWithTask=\"false\"" in manifest))
+
+    # FloatingWindowLifecycleBoundaryTest#unexpectedHostServiceDestructionKeepsWindowRecoveryActiveWhenFeatureRemainsEnabled
+    def test_unexpectedHostServiceDestructionKeepsWindowRecoveryActiveWhenFeatureRemainsEnabled(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        destroyed = overlay.split("fun onHostServiceDestroyed()", 1)[-1].split("/**\n     * MainActivity is only a visibility input", 1)[0]
+        self.assertTrue(("stillEnabled" in destroyed))
+        self.assertTrue(("scheduleHealthCheck()" in destroyed))
+        self.assertTrue(("postDelayed" in destroyed))
+        self.assertTrue(("FloatingWindowHostService.ensureStarted(current)" in destroyed))
+        enabledRecovery = destroyed.split("} else {", 1)[-1]
+        self.assertFalse(("hideOnMainThread(resetTouchPassthrough = false)" in enabledRecovery))
+
+    # FloatingWindowLifecycleBoundaryTest#floatingActionsFollowSemiCircularGeometryOnTheOpenSide
+    def test_floatingActionsFollowSemiCircularGeometryOnTheOpenSide(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        self.assertTrue(("fun position(menu: FrameLayout, onRightEdge: Boolean, anchorCenterY: Float)" in menuFactory))
+        self.assertTrue(("RadialMenuGeometry.fanPositions(" in menuFactory))
+        self.assertTrue(("anglesDegrees = actionAngles" in menuFactory))
+        self.assertTrue(("MENU_ACTION_ANGLES = listOf(-45f, 45f)" in overlay))
+        self.assertTrue(("FloatingButtonPlacement.menuOrigin(" in overlay))
+        self.assertTrue(("event.actionMasked == MotionEvent.ACTION_OUTSIDE" in menuFactory))
+        self.assertTrue(("MENU_ACTION_SIZE_DP = 60" in overlay))
+
+    # FloatingWindowLifecycleBoundaryTest#floatingLauncherStaysVisibleOverFreedomAndUsesSemiHiddenRestingAlpha
+    def test_floatingLauncherStaysVisibleOverFreedomAndUsesSemiHiddenRestingAlpha(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        visibility = overlay.split("private fun applyCurrentVisibility(", 1)[-1].split("fun touchStateDescription()", 1)[0]
+        self.assertTrue(("!systemSettingsSuppressed" in visibility))
+        self.assertFalse(("!hostActivityForeground" in visibility))
+        self.assertTrue(("private const val RESTING_ALPHA = 0.34f" in overlay))
+        self.assertTrue(("alpha = RESTING_ALPHA" in overlay))
+        self.assertTrue(("HapticFeedbackConstants.LONG_PRESS" in overlay))
+
+    # FloatingWindowLifecycleBoundaryTest#failedPassthroughRestorationRequiresValidatedReconstructionOrReturnsFailure
+    def test_failedPassthroughRestorationRequiresValidatedReconstructionOrReturnsFailure(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        restore = overlay.split("fun setTouchPassthrough(enabled: Boolean)", 1)[-1].split("fun acquireObservationVisibility(", 1)[0]
+        self.assertTrue(("if (!enabled && app != null" in restore))
+        self.assertTrue(("hasOverlayPermission(app) && ensureLauncherAttached(app)" in restore))
+        self.assertTrue(("isAttached() && applyCurrentVisibility(app)" in restore))
+        self.assertTrue(("touchPassthrough = previous" in restore))
+        self.assertTrue(("return false" in restore))
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        self.assertTrue(("check(restoreMonitorOverlayTouchPassthrough())" in workflow))
+
+    # FloatingWindowLifecycleBoundaryTest#doubleTapRequestsStopAndReturnsToMainConfiguration
+    def test_doubleTapRequestsStopAndReturnsToMainConfiguration(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        actions = (ROOT / "app/src/main/java/com/freedom/adapters/android/MonitorActions.kt").read_text(encoding="utf-8")
+        self.assertTrue(("ViewConfiguration.getDoubleTapTimeout()" in overlay))
+        self.assertTrue(("RunSessionCommandUseCase(state, onDiagnostic = state::addLog).requestStop()" in overlay))
+        self.assertTrue(("view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)" in overlay))
+        self.assertTrue(("MonitorActions.ACTION_RETURN_TO_CONFIGURATION" in overlay))
+        self.assertTrue(("Intent.FLAG_ACTIVITY_NEW_TASK" in overlay))
+        self.assertTrue(("MonitorActions.ACTION_RETURN_TO_CONFIGURATION -> showConfigurationPage()" in main))
+        self.assertTrue(("const val ACTION_RETURN_TO_CONFIGURATION" in actions))
+
+
+class BrowseRecoveryBoundaryTest(unittest.TestCase):
+    """Browse protection preserved from 19ab986."""
+    # AccountBrowseManualHandoffBoundaryTest#obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent
+    def test_obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent(self):
+        self.assertFalse((ROOT / "core/src/main/kotlin/com/freedom/core/runtime/TieredManualHandoffQuietPeriod.kt").exists())
+        self.assertFalse((ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseManualHandoffCoordinator.kt").exists())
+
+    # AccountBrowseManualHandoffBoundaryTest#confirmedFeedReturnReconcilesPhaseWithoutDispatchingBackOrSkippingPositionVerification
+    def test_confirmedFeedReturnReconcilesPhaseWithoutDispatchingBackOrSkippingPositionVerification(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        reconcile = workflow.split("private fun resumeFeedReturnIfConfirmed(", 1)[-1].split("private fun awaitContentPageEvidence(", 1)[0]
+        self.assertTrue(("canResumeFeedReturn(page, matchDynamicFeedRoute(page))" in reconcile))
+        self.assertTrue(("AccountBrowsePhase.WAIT_FOR_LIST_RETURN" in reconcile))
+        self.assertTrue(("socialBrowsePort.inspectPopup() != null" in reconcile))
+        self.assertFalse(("performGlobalAction(" in reconcile))
+        self.assertFalse(("sourceSnapshot =" in reconcile))
+        self.assertFalse(("AccountBrowsePhase.WAIT_FOR_LIST_SCROLL" in reconcile))
+        load = workflow.split("private fun checkDetailPageLoaded() {", 1)[-1].split("private fun returnFromDetailPage()", 1)[0]
+        self.assertTrue((load.find("resumeFeedReturnIfConfirmed(page)") in range(0, load.find("System.currentTimeMillis() >= accountBrowseSession.deadlineAt"))))
+        recovery = workflow.split("private fun observeAccountBrowseRecoveryReadOnly() {", 1)[-1].split("private fun onCoalescedPageObservationRequested()", 1)[0]
+        self.assertTrue(("if (recovered && resumeFeedReturnIfConfirmed(page)) return" in recovery))
+        verify = workflow.split("private fun checkFeedListReturned() {", 1)[-1]
+        self.assertTrue(("scrollExecutor.isFeedPositionRestored(accountBrowseSession.sourceSnapshot, currentSnapshot)" in verify))
+        self.assertTrue(("accountBrowseRuntime.observeFeedReturn(" in verify))
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        returnOwner = runtime.split("fun observeFeedReturn(", 1)[-1].split("fun interactionContext(", 1)[0]
+        self.assertTrue(("FeedReturnStability.update(" in returnOwner))
+        self.assertTrue(("session.lastReturnedSnapshot = stability.lastSnapshot" in returnOwner))
+        self.assertTrue(("session.returnedStableSamples = stability.stableSamples" in returnOwner))
+        self.assertTrue(("return FeedReturnVerificationPolicy.decide(" in returnOwner))
+        self.assertTrue(("FeedReturnVerificationPolicy.Decision.RESTORED" in verify))
+        self.assertTrue(("lateContentArrival" in verify))
+        self.assertTrue(("AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD" in verify))
+        imageReturn = workflow.split("private fun waitForImageBrowserReturn() {", 1)[-1].split("private fun waitForDetailRestabilize()", 1)[0]
+        self.assertTrue(("page.pageKind.isDynamicContent" in imageReturn))
+        self.assertTrue(("AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE" in imageReturn))
+        self.assertFalse(("performGlobalAction(" in imageReturn))
+
+    # AccountBrowseManualHandoffBoundaryTest#unattributedScrollRecoveryDoesNotSynthesizeTouchEndOrRepeatPreparation
+    def test_unattributedScrollRecoveryDoesNotSynthesizeTouchEndOrRepeatPreparation(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        fallback = workflow.split("internal fun handleManualInteractionFallback(", 1)[-1].split("private fun checkFeedListReturned()", 1)[0]
+        self.assertTrue(("eventType == AccessibilityEventType.VIEW_SCROLLED" in fallback))
+        self.assertTrue(("!evidence.hasIndependentTouchEvidence" in fallback))
+        self.assertTrue(("!accountBrowseSession.touchActive" in fallback))
+        self.assertTrue(("pauseAccountBrowse(" in fallback))
+        self.assertFalse(("onUserInteractionEnded()" in fallback))
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        request = runtime.split("fun requestRecovery(", 1)[-1].split("fun beginNavigationRecovery(", 1)[0]
+        self.assertTrue(("preparedRecoveryGeneration == generation" in request))
+        self.assertTrue(("alreadyPrepared && observationHint && !isTouchActive()" in request))
+        self.assertTrue(("if (!alreadyPrepared)" in request))
+        self.assertTrue(("dynamicPageRecovery.invalidateRestoredCheckpointEvidence()" in request))
+        self.assertTrue(("dynamicPageRecovery.observePage(" in request))
+
+    # AccountBrowseManualHandoffBoundaryTest#overlayWatchdogTimeoutEntersUnifiedRecoveryInsteadOfManualHold
+    def test_overlayWatchdogTimeoutEntersUnifiedRecoveryInsteadOfManualHold(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        watchdog = workflow.split("private fun scheduleOverlayPassthroughWatchdog(delayMs: Long) {", 1)[-1].split("private fun cancelOverlayPassthroughWatchdog()", 1)[0]
+        self.assertTrue(("restoreMonitorOverlayTouchPassthrough()" in watchdog), "Overlay watchdog must restore monitor touch state")
+        self.assertTrue(("pauseAccountBrowse(" in watchdog), "Watchdog must route timeout through browse recovery")
+        pause = workflow.split("internal fun pauseAccountBrowse(reason: String) {", 1)[-1].split("internal fun performAccountBrowseStep()", 1)[0]
+        self.assertTrue(("accountBrowseRuntime.requestRecovery(" in pause), "Browse pause must request the shared recovery transaction")
+        self.assertFalse(("MANUAL_RECOVERY_NAVIGATION_TIMEOUT_MS" in workflow))
+        self.assertFalse(("pauseAfterWatchdog" in workflow))
+        self.assertFalse(("onResumeManualTouch" in workflow))
+
+    # AccountBrowseManualHandoffBoundaryTest#cleanupCancelsWatchdogAndPreservesRealUserInteractionSafety
+    def test_cleanupCancelsWatchdogAndPreservesRealUserInteractionSafety(self):
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        cleanup = workflow.split("internal fun cleanup() {", 1)[-1].split("private fun restoreMonitorOverlayTouchPassthrough(", 1)[0]
+        self.assertTrue(("cancelOverlayPassthroughWatchdog()" in cleanup), "Cleanup must cancel any pending overlay watchdog")
+        self.assertTrue(("internal fun handleManualInteractionFallback(event: AccessibilityEventEnvelope)" in workflow), "Touch fallback remains a safety boundary, not manual handoff")
+
+
+class FloatingMenuWindowBoundaryTest(unittest.TestCase):
+    """Floating entry protection preserved from 19ab986."""
+    # FloatingActionEntryPointBoundaryTest#twoFloatingActionsUseDistinctIconsAndSemiCircularGeometry
+    def test_twoFloatingActionsUseDistinctIconsAndSemiCircularGeometry(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        menuFactory = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt").read_text(encoding="utf-8")
+        createMenu = menuFactory.split("fun create(context: Context): FrameLayout", 1)[-1].split("/** Places the two icon-only actions", 1)[0]
+        self.assertTrue(("icon = R.drawable.ic_floating_visualizer" in createMenu))
+        self.assertTrue(("requestNodeBounds(context)" in createMenu))
+        self.assertTrue(("icon = R.drawable.ic_floating_export" in createMenu))
+        self.assertTrue(("openCollectionExport(context)" in createMenu))
+        self.assertFalse(("ic_floating_logs" in createMenu))
+        self.assertFalse(("showRunLog" in createMenu))
+        self.assertFalse(("FloatingRunLogWindow" in overlay), "The former window must not be reachable from the overlay")
+        self.assertTrue(((len(createMenu.split("menu.addView(")) - 1) == 2), "Exactly two real entries should be attached")
+        self.assertTrue(("MENU_ACTION_ANGLES = listOf(-45f, 45f)" in overlay))
+        self.assertTrue(("actionAngles = MENU_ACTION_ANGLES" in overlay))
+        self.assertTrue(("RadialMenuGeometry.fanPositions(" in menuFactory))
+        self.assertTrue(("MENU_ACTION_SIZE_DP = 60" in overlay))
+        self.assertFalse(("ic_floating_hierarchy" in createMenu))
+        self.assertFalse(("ic_floating_clear" in createMenu))
+        self.assertFalse(("ic_floating_close" in createMenu))
+        self.assertFalse(("ic_floating_more" in createMenu))
+
+
+class FloatingLauncherOwnerBoundaryTest(unittest.TestCase):
+    # FloatingActionEntryPointBoundaryTest#floatingLauncherStillOwnsItsWindowAndTouchLifecycle
+    def test_floatingLauncherStillOwnsItsWindowAndTouchLifecycle(self):
+        overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt").read_text(encoding="utf-8")
+        config = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
+        self.assertTrue("浮动按钮" in config)
+        self.assertTrue("R.drawable.ic_floating_launcher" in overlay)
+        self.assertTrue("setOnClickListener { handleLauncherClick(context, it) }" in overlay)
+        self.assertTrue("ViewConfiguration.getDoubleTapTimeout()" in overlay)
+        self.assertTrue("stopRunFromFloatingButton(context)" in overlay)
+        self.assertTrue("returnToMainConfiguration(app)" in overlay)
+        self.assertTrue("private fun handleLauncherTouch(context: Context, view: View, event: MotionEvent)" in overlay)
+        self.assertTrue("private fun snapToNearestEdge(context: Context)" in overlay)
+        self.assertTrue("RunSessionCommandUseCase(state, onDiagnostic = state::addLog).requestStop()" in overlay)
+        self.assertTrue("FloatingButtonPlacement.menuOrigin" in overlay)
+        self.assertTrue("Failed to show radial action menu" in overlay)
+        self.assertTrue("WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS" in overlay)
+        self.assertTrue("view.animate()" in overlay)
