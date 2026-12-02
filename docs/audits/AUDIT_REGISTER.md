@@ -200,3 +200,15 @@
 
 [当前检查点](AUDIT_CHECKPOINT.md) · [职责归属表](RESPONSIBILITY_MAP.md) · [R09-F 真机清单](FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md)
 
+
+
+## BGP-AUD-001：第三阶段最终核销 / 第四阶段失败与契约复核（2026-12-02）
+
+| 范围 | 当前状态 | 证据与后续 |
+|---|---|---|
+| 第三阶段历史身份归类 | 2651/2651 已归类：185 ALREADY_MIGRATED、2251 MIGRATED、191 EQUIVALENT_MERGED、24 CONTRACT_CONFLICT；PENDING=0、RETIRED_APPROVED=0。 | 旧中间状态计数已由逐身份 TSV 更正；冲突不等于保护核销。历史保护的最终核销仍待24项裁决。详见 AUDIT_CHECKPOINT.md 新增的“第三阶段最终台账更正与第四阶段失败/契约复核”。 |
+| 第四阶段 CI | 当前PP-DEV HEAD 485070766321820675f87f63cd674c5ac1f6d385 的 CI #1388 / run 46976383724 success：架构、动作安全与业务闭环、Freedom debug APK、OCR插件 debug APK PASS。真机未运行。 | 不修改生产行为、测试预期或安全门禁；CI不替代设备验收。 |
+| 契约冲突 | 24 项 CONTRACT_CONFLICT，未裁决。 | [逐项冲突清单](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md)列原要求、现行行为、源码、规范及建议；按用户安排稍后裁决。 |
+| 生产缺陷 | 当前开放0项；历史确认的2项隐私日志缺陷已修复并通过后续CI。 | [生产缺陷清单](PP-DEV-PHASE4-PRODUCTION-DEFECTS.md)保留发现、修复与验证记录。 |
+| 退役候选 | 0项，未执行退役。 | [退役候选清单](PP-DEV-PHASE4-RETIREMENT-CANDIDATES.md)；没有正式废弃依据。 |
+
