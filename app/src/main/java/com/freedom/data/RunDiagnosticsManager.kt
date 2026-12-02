@@ -84,6 +84,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val nodeMissingReasons: LinkedHashMap<Long, String> = LinkedHashMap(),
         var lastPageAnomalyAttemptMs: Long = -1_000L,
         var pageAnomalyWritePending: Boolean = false,
+        var ocrSourceWritePending: Boolean = false,
         var incidentUnexpectedFailures: Long = 0,
         var writtenEventBytes: Long = 0L,
         var normalEvictedEvents: Long = 0L,
@@ -328,6 +329,34 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
     }
 
+    @Synchronized
+    override fun recordInputForRun(runId: String, input: RunDiagnosticInput) {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        recordInput(input)
+    }
+
+    @Synchronized
+    override fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
+                                           png: ByteArray, capturedAtEpochMs: Long) {
+        val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
+        if (png.isEmpty() || png.size > RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES ||
+            capturedAtEpochMs <= 0L || state.ocrSourceWritePending ||
+            !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+        state.ocrSourceWritePending = true
+        try {
+            writer.execute {
+                try {
+                    state.incidentStore.rememberOcrSourceScreenshot(source, png, capturedAtEpochMs)
+                } finally {
+                    synchronized(this) { state.ocrSourceWritePending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            state.ocrSourceWritePending = false
+            state.incidentQueueRejected++
+        }
+    }
+
     /** Single typed event conversion, identity allocation, and submission owner.
      *  Each public entry retains its original deduplication admission policy.
      */
@@ -460,8 +489,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     /** The plugin pipe is bound to the run that issued the OCR request, never a later run. */
     @Synchronized
-    internal fun recordOcrPluginDiagnostic(runId: String, requestId: String, attempt: Int, level: RunLogLevel, message: String) {
+    internal fun recordOcrPluginDiagnostic(runId: String, requestId: String, attempt: Int, level: RunLogLevel, message: String,
+                                           source: com.freedom.core.logging.OcrObservationContext? = null) {
         if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        if (source != null) {
+            if (source.runId != runId) return
+            recordTypedInput(source.input("ocr_plugin_diagnostic", level, "OcrPlugin",
+                "requestId=$requestId;attempt=$attempt;$message", "$requestId-attempt-$attempt"),
+                allowDedup = false)
+            return
+        }
         recordStructured(
             eventType = "ocr_plugin_diagnostic",
             category = RunLogCategory.COLLECTION,
@@ -847,8 +884,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             // Ordinary/legacy dedup remains unchanged.
             if ((event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
                 !event.packageName.isNullOrBlank() &&
-                event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
-                    RunLogCategory.TASK, RunLogCategory.INPUT) &&
+                (event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+                    RunLogCategory.TASK, RunLogCategory.INPUT) ||
+                    RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
                 RunIncidentEvidencePolicy.triggerLevel(event) != null) {
                 state.pendingPageAnomaly = event
             }

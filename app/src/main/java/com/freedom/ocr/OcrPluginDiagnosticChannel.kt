@@ -47,10 +47,11 @@ internal class OcrPluginDiagnosticChannel private constructor(
             runId: String,
             requestId: String,
             attempt: Int,
-            supported: Boolean
+            supported: Boolean,
+            source: com.freedom.core.logging.OcrObservationContext? = null
         ): OcrPluginDiagnosticChannel? {
             val record = { level: RunLogLevel, message: String ->
-                runCatching { diagnostics.recordOcrPluginDiagnostic(runId, requestId, attempt, level, message) }
+                runCatching { diagnostics.recordOcrPluginDiagnostic(runId, requestId, attempt, level, message, source) }
                 Unit
             }
             if (!supported) {

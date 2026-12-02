@@ -129,7 +129,8 @@ internal class MomoSocialAdapter(
     /** The AI task lease must still be current when a send gesture is admitted. */
     private val isAiReplyUiOperationOwned: () -> Boolean = { true },
     /** Exact lease captured at model admission; task handoff revokes old async callbacks. */
-    private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true }
+    private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
+    private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null }
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
     ChatDraftSendPort, PrivateChatFollowUpPort {
 
@@ -237,6 +238,7 @@ internal class MomoSocialAdapter(
         sampleStore = sessionComponents.sampleStore,
         ocrReviewRepository = ocrReviewRepository,
         onLog = onLog,
+        diagnostics = diagnostics,
         onEvidence = { observationId, kind, status, sampleName, capturedAt ->
             // The OCR producer already hashed the batch identity. This log is
             // provenance-only: neither sample attachments nor text are copied.
@@ -7832,6 +7834,9 @@ internal class MomoSocialAdapter(
         onResult: (ChatMessageBatch) -> Unit
     ) {
         val expectedWindow = page.messageListTarget?.window
+        // Capture the original authority's identity for evidence only, not for granting writes.
+        val diagnosticRunId = diagnostics.activeRunId()
+        val diagnosticLease = captureOcrTaskLease()
         diagnostics.recordStructured(
             eventType = "CHAT_MESSAGE_READ_REQUEST",
             category = RunLogCategory.DATA_QUALITY,
@@ -7949,9 +7954,20 @@ internal class MomoSocialAdapter(
                 result = "TARGETS_AVAILABLE",
                 inputOriginEvidence = "targets=${structuralBatch.ocrTargets.size}"
             )
+            val observation = if (diagnosticRunId != null && diagnosticLease != null &&
+                expectedWindow != null && diagnostics.activeRunId() == diagnosticRunId &&
+                captureOcrTaskLease() == diagnosticLease
+            ) com.freedom.core.logging.OcrObservationContext(
+                diagnosticRunId, diagnosticLease.taskId, diagnosticLease.runGeneration, expectedWindow,
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(structuralBatch.effectiveObservationBatchId.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }.take(32)
+            ) else null
             try {
                 messageComponents.ocrProcessor.recognize(
                     batch = structuralBatch,
+                    observation = observation,
+                    diagnosticRunId = diagnosticRunId,
                     expectedPackage = page.packageName,
                     expectedActivity = page.activityClass,
                     reuseVerifiedIncoming = reuseVerifiedIncoming,

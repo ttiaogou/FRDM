@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     private var archiveReadWorker: Thread? = null
     private var runStartWaitWorker: Thread? = null
     private var modelConfigurationReadWorker: Thread? = null
-    private var activityResumed = false
+    @Volatile private var activityResumed = false
     private var imagePoolOperationRunning = false
     private enum class Screen { CONFIGURATION, PERSONALIZATION, AI_MODEL_CONFIGURATION }
     private var currentScreen = Screen.CONFIGURATION
@@ -411,6 +411,11 @@ class MainActivity : Activity() {
         val discoveryStatus: String?,
     )
 
+    // Only the existing user-initiated OCR screens may activate a stopped plugin.
+    // Use the authoritative run intent, not the OCR connection state, to avoid interrupting business pages.
+    private fun canActivateStoppedOcrPlugin(): Boolean =
+        activityResumed && !isFinishing && !isDestroyed && !monitorRepository.isRunRequested()
+
     private fun showOcrPluginManager() {
         val progress = AlertDialog.Builder(this)
             .setTitle("OCR 插件管理")
@@ -421,7 +426,9 @@ class MainActivity : Activity() {
         val appContext = applicationContext
         Thread({
             val discovery = runCatching {
-                OcrPluginHost(appContext).discoverInstalledWithDiagnostics(maxAttempts = 3)
+                OcrPluginHost(appContext).discoverInstalledWithDiagnostics(
+                    maxAttempts = 3, allowActivityWake = ::canActivateStoppedOcrPlugin,
+                )
             }
             val catalog = runCatching { OcrPluginInstaller(appContext).loadCatalog() }
             runOnUiThread {
@@ -1121,7 +1128,7 @@ class MainActivity : Activity() {
                 )
                 require(bitmap!!.width > 0 && bitmap!!.height > 0) { "IMAGE_DECODE_FAILED：图片尺寸无效" }
                 diagnostics += "OCR_IMAGE_DECODED：${bitmap!!.width}x${bitmap!!.height};sample=$sample"
-                val plugin = manager.preflight()
+                val plugin = manager.preflight(allowActivityWake = ::canActivateStoppedOcrPlugin)
                 val lines = manager.recognize(bitmap!!)
                 OcrImageTestResult(
                     pluginName = plugin.info.name.ifBlank { plugin.packageName },

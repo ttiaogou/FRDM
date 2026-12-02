@@ -129,6 +129,13 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
         coordinator = business + "ChatMessageReadCoordinator.kt"
         for path, old, new in (
             (ort, "options.setTerminate(true)", "Unit"),
+            (ort, "scheduleElapsedDeadlineWatchdog(", "unsafeScheduler("),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "terminationExited.await()", "Unit"),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "if (nowMs() >= dueAtMs) onDue()", "onDue()"),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "terminationClaimed = true", "terminationClaimed = false"),
+            (service, "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE", "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.COLD_LOAD"),
+            (service, "recovery.escalateReleaseFailure()", "Unit"),
+            (service, "RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt", "OTHER_WATCHDOG, SystemClock::elapsedRealtime, dueAt"),
             (ort, "session.run(mapOf(inputName to tensor), scope.options)", "session.run(mapOf(inputName to tensor))"),
             (ort, "deadline.complete()", "Unit"),
             (service, "android.os.Process.killProcess(android.os.Process.myPid())", "android.os.Process.killProcess(1)"),

@@ -694,7 +694,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             isBoundAiReplyUiOperationOwned = { lease ->
                 uiWriteAuthorization.permitsBound(UiWriteScope.AI_COMPOSER, lease) ||
                     uiWriteAuthorization.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease)
-            }
+            },
+            captureOcrTaskLease = { root.taskCoordinator.currentLease() }
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate

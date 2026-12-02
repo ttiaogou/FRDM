@@ -13,7 +13,6 @@ import com.paddle.ocr.model.OCRError
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 
 /** PaddleOCR ONNX session manager with support for app-private external model files. */
 class ORTSessionManager(
@@ -39,26 +38,31 @@ class ORTSessionManager(
         check(activeRequest == null) { "OCR engine already has an inference owner" }
         val options = OrtSession.RunOptions()
         val startedAt = inferenceStartedAtMs ?: SystemClock.elapsedRealtime()
+        val armedElapsed = SystemClock.elapsedRealtime()
+        val armedUptime = SystemClock.uptimeMillis()
+        val dueAt = startedAt + OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS
         val deadline = OcrInferenceDeadline(SystemClock::elapsedRealtime, {
-            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_REQUESTED;budgetMs=${OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS}")
+            val actualElapsed = SystemClock.elapsedRealtime()
+            val actualUptime = SystemClock.uptimeMillis()
+            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_REQUESTED;budgetMs=${OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS};dueElapsedMs=$dueAt;actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - dueAt).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime")
             val termination = runCatching { options.setTerminate(true) }
             Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL;accepted=${termination.isSuccess};type=${termination.exceptionOrNull()?.javaClass?.simpleName ?: "NONE"}")
         }, startedAtMs = startedAt)
         val scope = RequestScope(requestId, options, deadline)
         activeRequest = scope
         try {
-            val watchdog = DEADLINE_WATCHDOG.schedule(
-                { deadline.requestTerminationIfDue() },
-                (OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS -
-                    (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0L),
-                TimeUnit.MILLISECONDS,
-            )
+            val watchdog = scheduleElapsedDeadlineWatchdog(
+                DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt,
+            ) { deadline.requestTerminationIfDue() }
             try {
+                Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_ARMED;dueElapsedMs=$dueAt;armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")
                 val result = run()
                 // A late success must never publish even if native code ignored termination.
                 deadline.complete()
                 return result
             } catch (failure: Throwable) {
+                // An uncertain Native cleanup requires process isolation even if also timed out.
+                if (failure is OcrNativeCleanupFailure) throw failure
                 // Preserve a typed timeout rather than reporting it as an ordinary retryable error.
                 deadline.checkActive()
                 throw failure
@@ -70,7 +74,7 @@ class ORTSessionManager(
         } finally {
             deadline.retire()
             activeRequest = null
-            options.close()
+            closeOcrNativeResource("RUN_OPTIONS") { options.close() }
             Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=REQUEST_EXITED;durationMs=${SystemClock.elapsedRealtime() - startedAt}")
         }
     }
@@ -204,7 +208,7 @@ class ORTSessionManager(
                 throw OCRError.InferenceFailed(modelName, t)
             }
         } finally {
-            tensor.close()
+            closeOcrNativeResource("INPUT_TENSOR") { tensor.close() }
         }
         return try {
             try {
@@ -221,7 +225,7 @@ class ORTSessionManager(
                 throw OCRError.InferenceFailed(modelName, t)
             }
         } finally {
-            result.close()
+            closeOcrNativeResource("INFERENCE_RESULT") { result.close() }
         }
     }
 

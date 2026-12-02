@@ -20,6 +20,20 @@ class OcrProtectionTest {
         assertFalse(sameOcrSignerSet(setOf("a"), setOf("c")))
     }
 
+    @Test fun ordinaryOcrRecoveryNeverLaunchesActivityEvenForStoppedPackage() {
+        for (stopped in listOf<Boolean?>(null, false, true)) {
+            assertEquals("WAKE_SKIPPED_SERVICE_ONLY", ocrActivityWakeRejection(false, true, true, stopped))
+        }
+    }
+
+    @Test fun explicitActivationRequiresTrustedEnabledAndConfirmedStoppedPackage() {
+        assertNull(ocrActivityWakeRejection(true, true, true, true))
+        assertEquals("WAKE_REJECTED_UNTRUSTED_SIGNATURE", ocrActivityWakeRejection(true, false, true, true))
+        assertEquals("WAKE_REJECTED_DISABLED", ocrActivityWakeRejection(true, true, false, true))
+        assertEquals("WAKE_SKIPPED_STOPPED_STATE_UNKNOWN", ocrActivityWakeRejection(true, true, true, null))
+        assertEquals("WAKE_SKIPPED_PACKAGE_NOT_STOPPED", ocrActivityWakeRejection(true, true, true, false))
+    }
+
     private val baselineCapabilities = mapOf<String, Any?>(
         PluginCapabilityKeys.REQUIRES_HOST_VERSION to 1L,
         PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION to true,

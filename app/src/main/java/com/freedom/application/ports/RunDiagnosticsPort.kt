@@ -18,6 +18,11 @@ interface RunDiagnosticsPort {
     fun withSealedHistoryForExport(copy: (Set<String>) -> Unit) = copy(emptySet())
     /** Diagnostic-only input; no monitor-history duplication is required. */
     fun recordInput(input: RunDiagnosticInput) {}
+    /** Late producer callbacks must remain scoped to their original run. */
+    fun recordInputForRun(runId: String, input: RunDiagnosticInput) {}
+    /** Existing verified OCR source frame; never a new platform screenshot request. */
+    fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
+                                  png: ByteArray, capturedAtEpochMs: Long) {}
 
     /** Read-only, run-scoped anomaly evidence; no task or UI authority. */
     fun pendingPageAnomaly(window: WindowRef, taskId: String): String? = null

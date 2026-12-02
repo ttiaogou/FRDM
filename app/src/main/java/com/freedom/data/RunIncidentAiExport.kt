@@ -139,6 +139,21 @@ internal object RunIncidentAiExport {
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
                     .put("attachmentStatus", if (screenshotVerified) "CAPTURED" else "CAPTURED_UNVERIFIED"))
             }
+            val sourceScreenshot = File(incident, "last_known_screenshot.png")
+            val sourceStatus = jsonFile(File(incident, "last_known_screenshot_status.json"))
+            val sourceAt = sourceStatus?.optLong("capturedAtEpochMs", 0L) ?: 0L
+            val sourceVerified = sourceScreenshot.isFile && sourceScreenshot.length() > 0L &&
+                transactionKey?.family == "OCR" && sourceStatus?.optString("status") == "CAPTURED" &&
+                sourceStatus.optString("phase") == "LAST_KNOWN" &&
+                sourceStatus.optString("contextStatus") == "EXACT_OCR_SOURCE_BATCH" &&
+                sourceStatus.optString("observationId") == event?.observationId &&
+                sourceAt in 1L..timestamp
+            if (sourceVerified) screenshotRefs.put(JSONObject()
+                .put("kind", "OCR_SOURCE_FRAME").put("phase", "LAST_KNOWN")
+                .put("observationId", event?.observationId)
+                .put("capturedAtEpochMs", sourceAt).put("captureDelayMs", sourceAt - timestamp)
+                .put("path", "last_known_screenshot.png").put("artifactStorage", "INCIDENT_DIRECTORY")
+                .put("attachmentStatus", "CAPTURED"))
             val screenshotStatus = when {
                 screenshotVerified -> "CAPTURED"
                 screenshotFilePresent -> "CAPTURED_UNVERIFIED"
@@ -173,6 +188,11 @@ internal object RunIncidentAiExport {
                         else -> incidentScreenshotStatus?.optString("reason", "NO_VERIFIED_INCIDENT_LINK")
                             ?: "NO_SCREENSHOT_STATUS"
                     }))
+                .put("lastKnownScreenshot", JSONObject()
+                    .put("status", if (sourceVerified) "CAPTURED" else "MISSING")
+                    .put("reason", if (sourceVerified) "EXACT_OCR_SOURCE_FRAME"
+                        else if (sourceStatus?.optString("status") == "CAPTURED") "SOURCE_ATTACHMENT_UNVERIFIED"
+                        else sourceStatus?.optString("reason") ?: "NO_VERIFIED_SOURCE_FRAME"))
                 .put("ocr", JSONObject().put("status",
                     if (ocrRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
                     .put("reason", if (ocrRefs.length() > 0) "SOURCE_EVENT_LINKED"
@@ -435,8 +455,8 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                     .put("kind", if (target === screenshots) "SCREENSHOT" else "OCR")
                     .put("phase", phase)
                     .put("status", event.optString("result", "UNKNOWN"))
-                    .put("capturedAtEpochMs", event.optLong("timestampEpochMs"))
-                    .put("captureDelayMs", event.optLong("timestampEpochMs") - triggerAtEpochMs)
+                    .put("capturedAtEpochMs", event.optLong("capturedAtEpochMs", event.optLong("timestampEpochMs")))
+                    .put("captureDelayMs", event.optLong("capturedAtEpochMs", event.optLong("timestampEpochMs")) - triggerAtEpochMs)
                     .put("sampleArchiveFileName", saved ?: JSONObject.NULL)
                     .put("artifactStorage", if (saved != null) "SESSION_SAMPLE_ARCHIVE_REFERENCE_UNVERIFIED"
                         else "NOT_STORED_IN_DIAGNOSTIC_RUN")

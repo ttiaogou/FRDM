@@ -165,6 +165,47 @@ class RunDiagnosticsStabilityTest {
         store.finish()
     }
 
+    @Test fun ocrFailureKeepsExactSourceFrameSeparateFromMissingLiveScreenshot() {
+        val directory = temporary.newFolder("ocr-source")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L,
+            com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1),
+            "a".repeat(32))
+        val png = byteArrayOf(1, 2, 3) // bounded opaque bytes: platform PNG encoding is outside this test
+        store.rememberOcrSourceScreenshot(source, png, 100L)
+        val plugin = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "OCR_ENGINE_RECOVERY", "ocr-74-attempt-1").toEvent("run", 1L, 120L, 120L)
+        store.observe(plugin, emptyList())
+        val host = source.input("OCR_CLIENT_BINDER_CALL_FAILED", RunLogLevel.ERROR, "OcrManager",
+            "Binder died", "ocr-74-attempt-1").toEvent("run", 2L, 121L, 121L)
+        store.observe(host, listOf(plugin))
+        val terminal = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.WARN, "ChatOcrEvidence",
+            "batch failed").copy(result = "FAILED").toEvent("run", 3L, 122L, 122L)
+        store.observe(terminal, listOf(plugin, host))
+        val wrongSource = source.copy(observationId = "b".repeat(32))
+        val other = wrongSource.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "different batch", "ocr-75-attempt-1").toEvent("run", 4L, 123L, 123L)
+        store.observe(other, listOf(plugin, host, terminal))
+        store.finish()
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        assertEquals(2, incidents.size)
+        val exact = incidents.first()
+        assertArrayEquals(png, File(exact, "last_known_screenshot.png").readBytes())
+        val status = JSONObject(File(exact, "last_known_screenshot_status.json").readText())
+        assertEquals("LAST_KNOWN", status.getString("phase"))
+        assertEquals(100L, status.getLong("capturedAtEpochMs"))
+        assertEquals("CAPTURED", status.getString("status"))
+        assertFalse(File(exact, "screenshot.png").exists())
+        assertEquals("CAPTURE_NOT_REGISTERED", captureStatus(directory, 1L).getString("status"))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            RunIncidentEvidenceStore.transactionState(exact))
+        assertEquals(2L, RunIncidentEvidenceStore.mergedOccurrences(exact))
+        assertFalse(File(incidents.last(), "last_known_screenshot.png").exists())
+        assertEquals("NO_VERIFIED_SOURCE_FRAME",
+            JSONObject(File(incidents.last(), "last_known_screenshot_status.json").readText()).getString("reason"))
+        assertTrue(RunIncidentEvidenceStore.files(directory).contains(File(exact, "last_known_screenshot.png")))
+    }
+
     @Test fun screenshotWorkerRejectsQueueingBehindAStalledCapture() {
         val worker = createIncidentScreenshotWorker()
         val entered = CountDownLatch(1)

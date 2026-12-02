@@ -106,6 +106,54 @@ internal class RunIncidentEvidenceStore(
 
     private var pendingScreenshot: ScreenshotTicket? = null
     private var screenshotBytes = 0L
+    // One writer-owned, bounded source frame. It is not a new screenshot capture or event buffer.
+    private data class OcrSourceFrame(
+        val context: com.freedom.core.logging.OcrObservationContext,
+        val png: ByteArray,
+        val capturedAtEpochMs: Long,
+    )
+    private var ocrSourceFrame: OcrSourceFrame? = null
+
+    fun rememberOcrSourceScreenshot(context: com.freedom.core.logging.OcrObservationContext,
+                                    png: ByteArray, capturedAtEpochMs: Long) {
+        if (png.isEmpty() || png.size > MAX_SCREENSHOT_BYTES || capturedAtEpochMs <= 0L ||
+            !context.observationId.matches(Regex("[0-9a-f]{32}"))) return
+        // Caller transfers a read-only PNG. The single slot is replaced, never accumulated.
+        ocrSourceFrame = OcrSourceFrame(context, png, capturedAtEpochMs)
+    }
+
+    private fun writeOcrSourceScreenshot(capture: OpenCapture) {
+        if (capture.key?.family != "OCR") return
+        val frame = ocrSourceFrame?.takeIf {
+            it.context.matches(capture.trigger) && it.capturedAtEpochMs <= capture.trigger.timestampEpochMs
+        }
+        val metadata = org.json.JSONObject()
+            .put("schemaVersion", 1).put("phase", "LAST_KNOWN")
+            .put("observationId", capture.trigger.observationId)
+        val reason = when {
+            frame == null -> "NO_VERIFIED_SOURCE_FRAME"
+            // Share the existing run byte budget; preserve one maximum-sized live capture.
+            frame.png.size.toLong() > MAX_RUN_SCREENSHOT_BYTES - MAX_SCREENSHOT_BYTES - screenshotBytes ->
+                "SCREENSHOT_RUN_BYTE_BUDGET"
+            else -> {
+                val written = runCatching { writeAtomicBytes(File(capture.directory, SOURCE_SCREENSHOT), frame.png) }
+                if (written.isSuccess) {
+                    screenshotBytes += frame.png.size
+                    metadata.put("capturedAtEpochMs", frame.capturedAtEpochMs)
+                        .put("contextStatus", "EXACT_OCR_SOURCE_BATCH")
+                    "EXACT_OCR_SOURCE_FRAME"
+                } else {
+                    stats = stats.copy(writeFailures = stats.writeFailures + 1)
+                    "SOURCE_SCREENSHOT_WRITE_FAILED"
+                }
+            }
+        }
+        runCatching {
+            writeAtomic(File(capture.directory, SOURCE_SCREENSHOT_STATUS), metadata
+                .put("status", if (reason == "EXACT_OCR_SOURCE_FRAME") "CAPTURED" else "MISSING")
+                .put("reason", reason).toString())
+        }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
+    }
     private val linkedNodeIncidents = mutableSetOf<String>()
     private val open = mutableListOf<OpenCapture>()
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
@@ -145,7 +193,9 @@ internal class RunIncidentEvidenceStore(
             val structure = full.content.replaceFirst(
                 "\"capturedAtEpochMs\": ${snapshot.capturedAtEpochMs}", "\"capturedAtEpochMs\": 0")
             val matched = transactions.asReversed().firstOrNull { previous ->
-                triggerSequence != null && previous.trigger.sequence == triggerSequence &&
+                triggerSequence != null && (previous.trigger.sequence == triggerSequence ||
+                    (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
+                        snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     !previous.trigger.activityClass.isNullOrBlank() &&
@@ -395,6 +445,8 @@ internal class RunIncidentEvidenceStore(
         }
 
         if (level == null || mergedTrigger) return
+        if (key?.family == "OCR" && transactions.any { it.key == key &&
+                Lifecycle.isTerminal(it.transaction.state) }) return
         // Preserve the existing total/WARN/error/fatal ceilings. Unattributed
         // context warnings cannot consume the last four WARN slots reserved for
         // explicitly keyed producer incidents. No signature-only merge is allowed.
@@ -443,6 +495,7 @@ internal class RunIncidentEvidenceStore(
             transactions.add(capture)
             if (key != null) byKey[key] = capture
             writeIncidentScreenshot(directory, event)
+            writeOcrSourceScreenshot(capture)
             stats = stats.copy(captured = stats.captured + 1,
                 triggerBytes = stats.triggerBytes + triggerBytes,
                 beforeBytes = stats.beforeBytes + beforeBytes)
@@ -676,6 +729,7 @@ internal class RunIncidentEvidenceStore(
         refreshOutcomes()
         byKey.clear()
         failureStreaks.clear()
+        ocrSourceFrame = null
     }
 
     /** Status is written after all admitted node writes, with exact incident identity. */
@@ -686,6 +740,8 @@ internal class RunIncidentEvidenceStore(
             val reason = when {
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
+                capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
+                    safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))
                 (trigger.windowId ?: -1) < 0 || trigger.pageGeneration == null ||
                     trigger.packageName.isNullOrBlank() || trigger.activityClass.isNullOrBlank() ->
                     "TRIGGER_CONTEXT_INCOMPLETE"
@@ -727,6 +783,8 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_NON_FATAL_CAPTURES = 28
         private const val SCREENSHOT = "screenshot.png"
         private const val SCREENSHOT_STATUS = "screenshot_status.json"
+        private const val SOURCE_SCREENSHOT = "last_known_screenshot.png"
+        private const val SOURCE_SCREENSHOT_STATUS = "last_known_screenshot_status.json"
 
         private fun bytes(value: String): Long = value.toByteArray(Charsets.UTF_8).size.toLong()
 
@@ -742,7 +800,8 @@ internal class RunIncidentEvidenceStore(
 
         fun files(runDirectory: File): List<File> =
             directories(runDirectory).flatMap { dir ->
-                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS, NODE_STATUS, "error_detail.txt",
+                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS,
+                    SOURCE_SCREENSHOT, SOURCE_SCREENSHOT_STATUS, NODE_STATUS, "error_detail.txt",
                     "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json",
                     "change_evidence.json", "decision_trace_meta.json")
                     .map { File(dir, it) }.filter(File::isFile)

@@ -104,6 +104,35 @@ enum class RunLogLevel { TRACE, DEBUG, INFO, WARN, ERROR, FATAL }
 /** Persisted provenance: a producer's declared level must not be inferred again. */
 enum class RunLogSeveritySource { LEGACY_INFERRED, PRODUCER_DECLARED }
 
+/** Immutable provenance of an actual OCR batch; not an operation or recovery permit. */
+data class OcrObservationContext(
+    val runId: String,
+    val taskId: String,
+    val runGeneration: Long,
+    val window: com.freedom.core.accessibility.api.WindowRef,
+    val observationId: String,
+) {
+    fun input(type: String, level: RunLogLevel, component: String, message: String,
+              requestId: String? = null): RunDiagnosticInput = RunDiagnosticInput(
+        eventType = type, level = level, category = RunLogCategory.COLLECTION,
+        component = component, message = message, taskId = taskId,
+        traceId = observationId, observationId = observationId, captureId = observationId,
+        requestId = requestId ?: observationId, actionId = requestId ?: observationId,
+        requestGeneration = runGeneration, windowId = window.windowId,
+        packageName = window.packageName, activityClass = window.activityClass,
+        pageGeneration = window.generation, windowGeneration = window.generation,
+        inputOrigin = "OCR_BATCH_HASH", inputOriginEvidence = "SOURCE_CALLBACK_VERIFIED",
+    )
+
+    fun matches(event: RunDiagnosticEvent): Boolean =
+        event.runId == runId && event.taskId == taskId &&
+            event.traceId == observationId && event.observationId == observationId &&
+            event.requestGeneration == runGeneration && event.windowId == window.windowId &&
+            event.packageName == window.packageName && event.activityClass == window.activityClass &&
+            event.pageGeneration == window.generation && event.windowGeneration == window.generation &&
+            event.captureId == observationId && event.inputOrigin == "OCR_BATCH_HASH"
+}
+
 /** A producer-owned observation, without storage identities or any business/UI authority.
  *  Text is for display; typed fields, not its wording, govern classification.
  */

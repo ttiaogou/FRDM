@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.BadParcelableException
@@ -92,6 +93,7 @@ class OcrPluginHost(context: Context) {
 
     fun discoverInstalledWithDiagnostics(
         maxAttempts: Int = DEFAULT_DISCOVERY_ATTEMPTS,
+        allowActivityWake: () -> Boolean = { false },
         onDiagnostic: (String) -> Unit = {},
     ): OcrPluginDiscoveryReport {
         require(maxAttempts in 1..5)
@@ -184,7 +186,7 @@ class OcrPluginHost(context: Context) {
                 }
             }
             if (attempt < maxAttempts && retryableFailure) {
-                val wakeResult = wakePlugin(PLUGIN_PACKAGE)
+                val wakeResult = wakePlugin(PLUGIN_PACKAGE, allowActivityWake)
                 failures += "插件唤醒结果：$wakeResult"
                 onDiagnostic("OCR_WAKE attempt=$attempt package=$PLUGIN_PACKAGE result=$wakeResult")
                 SystemClock.sleep(DISCOVERY_RETRY_DELAY_MS * attempt)
@@ -221,6 +223,7 @@ class OcrPluginHost(context: Context) {
 
     /** Binds once, verifies metadata and returns the still-open Binder connection to the caller. */
     internal fun selectDefault(
+        allowActivityWake: () -> Boolean = { false },
         onEvent: (OcrPluginHostEvent) -> Unit = {},
         onDiagnostic: (String) -> Unit = {},
     ): BoundOcrPlugin {
@@ -311,6 +314,10 @@ class OcrPluginHost(context: Context) {
                         )
                     )
                     val info = binding.service.getInfo()
+                    if (!binding.isConnectionCurrent()) {
+                        throw OcrPluginException("OCR Binder 已在 PluginInfo 核验期间失效",
+                            failureKind = OcrPluginFailureKind.BINDER_DIED)
+                    }
                     val incompatibility = inspectPluginCompatibility(serviceInfo, info, onDiagnostic)
                     if (incompatibility != null) {
                         strongestFailure = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE
@@ -381,7 +388,7 @@ class OcrPluginHost(context: Context) {
 
             if (attempt < SELECT_DEFAULT_ATTEMPTS && wakePackages.isNotEmpty()) {
                 wakePackages.toList().forEach { packageName ->
-                    val wake = wakePlugin(packageName)
+                    val wake = wakePlugin(packageName, allowActivityWake)
                     onEvent(OcrPluginHostEvent(OcrPluginHostStage.WAKE_RESULT, attempt, packageName, detail = wake))
                 }
                 wakePackages.clear()
@@ -485,14 +492,34 @@ class OcrPluginHost(context: Context) {
         return null
     }
 
-    private fun wakePlugin(packageName: String): String {
-        if (!isTrustedPackage(packageName)) return "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
+    private fun wakePlugin(packageName: String, allowActivityWake: () -> Boolean): String {
+        // Both discovery paths reach this same gate. Ordinary OCR/rebind never grants activation.
+        if (!runCatching(allowActivityWake).getOrDefault(false)) return "WAKE_SKIPPED_SERVICE_ONLY"
+        val trusted = isTrustedPackage(packageName)
+        if (!trusted) return "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
+        val appInfo = runCatching {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.packageManager.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                appContext.packageManager.getApplicationInfo(packageName, 0)
+            }
+        }.getOrNull()
+        val stopped = appInfo?.let { it.flags and ApplicationInfo.FLAG_STOPPED != 0 }
+        ocrActivityWakeRejection(
+            activationAllowed = runCatching(allowActivityWake).getOrDefault(false),
+            trusted = trusted,
+            enabled = isEnabled(packageName) && appInfo?.enabled != false,
+            stopped = stopped,
+        )?.let { return it }
         val componentClass = "$packageName.OcrPluginWakeActivity"
         val intent = Intent(OcrPluginContract.ACTION_WAKE)
             .addCategory(Intent.CATEGORY_DEFAULT)
             .setClassName(packageName, componentClass)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
+            // Recheck the caller's live foreground/run authorization at the actual launch boundary.
+            if (!runCatching(allowActivityWake).getOrDefault(false)) return "WAKE_SKIPPED_SERVICE_ONLY"
             appContext.startActivity(intent)
             "WAKE_ACTIVITY_START_REQUESTED component=$componentClass"
         } catch (error: Exception) {
@@ -592,6 +619,21 @@ internal fun evaluateOcrCompatibility(
     return null
 }
 
+/** Activity activation is a user-facing fallback, not an ordinary Binder recovery action. */
+internal fun ocrActivityWakeRejection(
+    activationAllowed: Boolean,
+    trusted: Boolean,
+    enabled: Boolean,
+    stopped: Boolean?,
+): String? = when {
+    !activationAllowed -> "WAKE_SKIPPED_SERVICE_ONLY"
+    !trusted -> "WAKE_REJECTED_UNTRUSTED_SIGNATURE"
+    !enabled -> "WAKE_REJECTED_DISABLED"
+    stopped == null -> "WAKE_SKIPPED_STOPPED_STATE_UNKNOWN"
+    !stopped -> "WAKE_SKIPPED_PACKAGE_NOT_STOPPED"
+    else -> null
+}
+
 /** The installed host's signer is the existing companion-plugin trust anchor. */
 internal fun hasTrustedOcrSignature(context: Context, packageName: String): Boolean =
     runCatching {
@@ -613,6 +655,7 @@ class BoundOcrPlugin internal constructor(
     private val binding: OcrPluginBinding,
 ) : Closeable {
     val service: IOcrPlugin get() = binding.service
+    internal fun isConnectionCurrent(): Boolean = binding.isConnectionCurrent()
     override fun close() = binding.close()
 }
 
@@ -768,6 +811,12 @@ internal class OcrPluginBinding(
                 throw OcrPluginException("OCR 插件连接失败：${error.message}", error, OcrPluginFailureKind.BINDER_DIED)
             }
         }
+    }
+
+    // A disconnected/binding-died callback is terminal for this registration, even if a stale
+    // Binder proxy still reports alive. Only a new registration may become current again.
+    internal fun isConnectionCurrent(): Boolean = synchronized(stateLock) {
+        !closed && failure == null && connectedBinder != null
     }
 
     private fun fail(error: Throwable) {

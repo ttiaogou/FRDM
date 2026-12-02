@@ -645,7 +645,11 @@ internal object GoldenRuntimeFailureInjections {
         /** Both golden reply entries exercise the actual draft coordinator, not a second state machine. */
         fun verifyDraftChunkRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
-            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN")) {
+            val secondAnswer = "明天再聊呀"
+            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
+                    "NEXT_SEGMENT_OCR_RECOVERY")) {
+                val multiSegment = scenario == "NEXT_SEGMENT_OCR_RECOVERY"
+                val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
                 val scheduler = FakeScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
                 val lease = requireNotNull(tasks.tryAcquire(taskId, 1L))
@@ -708,7 +712,7 @@ internal object GoldenRuntimeFailureInjections {
                     createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
                         override fun generate(request: AiModelRequest): AiModelResult {
                             modelCalls++
-                            return AiModelResult("""{"action":"REPLY","reason":"OK","draft":"$answer"}""",
+                            return AiModelResult("""{"action":"REPLY","reason":"OK","draft":"$modelDraft"}""",
                                 "fake", "fake", TokenUsage(10, 20), "stop")
                         }
                     }, AiModelCloudConsent { true }) },
@@ -717,8 +721,9 @@ internal object GoldenRuntimeFailureInjections {
                         override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
                             assertEquals(lease, target.taskLease)
                             assertTrue(ready)
-                            assertEquals(answer, expectedText)
-                            assertEquals(answer, composer)
+                            val expectedSegment = if (multiSegment && sendCalls >= 2) secondAnswer else answer
+                            assertEquals(expectedSegment, expectedText)
+                            assertEquals(expectedSegment, composer)
                             sendCalls++
                             if (scenario == "SEND_UNKNOWN") error("dispatch result lost")
                             return if (sendCalls == 1)
@@ -759,7 +764,8 @@ internal object GoldenRuntimeFailureInjections {
                 if (scenario != "SEND_UNKNOWN") {
                     runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
                     assertEquals(1, sendCalls)
-                    assertEquals(ReplySegmentTaskStatus.PENDING_SEND, segments.values.single().status)
+                    assertEquals(ReplySegmentTaskStatus.PENDING_SEND,
+                        (if (multiSegment) segments.values.single { it.segmentIndex == 0 } else segments.values.single()).status)
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
                 assertEquals(1, modelCalls)
@@ -775,6 +781,60 @@ internal object GoldenRuntimeFailureInjections {
                     assertTrue(coordinator.isSendConfirmationPending)
                 }
                 val result = coordinator.confirmSendTransaction(confirmed.copy(capturedAtMillis = 3L), snapshot)
+                if (multiSegment) {
+                    assertEquals(SendConfirmationResult.WAITING, result.status)
+                    assertNull(result.finalSendConfirmationId)
+                    val first = segments.values.single { it.segmentIndex == 0 }
+                    val second = segments.values.single { it.segmentIndex == 1 }
+                    assertEquals(ReplySegmentTaskStatus.SENT, first.status)
+                    assertTrue(!first.confirmationId.isNullOrBlank())
+                    assertEquals(ReplySegmentTaskStatus.CREATED, second.status)
+                    val checkpoint = coordinator.nextSegmentConfirmedObservationId
+                    assertTrue(!checkpoint.isNullOrBlank())
+                    composer = ""
+                    val previousWrites = writes.toList()
+                    val fresh = confirmed.copy(capturedAtMillis = 4L)
+                    val rejected = listOf(
+                        fresh.copy(status = MessageReadStatus.OCR_FAILED, messages = emptyList()),
+                        fresh.copy(status = MessageReadStatus.OCR_PARTIAL, ocrFailedTargetCount = 1),
+                        fresh.copy(ocrRetryableFailure = true),
+                        fresh.copy(ocrAdmissionDeferred = true),
+                        fresh.copy(ocrFailedTargetCount = 1),
+                        fresh.copy(status = MessageReadStatus.WINDOW_STALE),
+                        fresh.copy(capturedAtMillis = 3L),
+                    )
+                    for (invalid in rejected) {
+                        val withheld = coordinator.confirmSendTransaction(invalid, snapshot)
+                        assertEquals(SendConfirmationResult.WAITING, withheld.status)
+                        assertNull(withheld.finalSendConfirmationId)
+                        assertEquals(checkpoint, coordinator.nextSegmentConfirmedObservationId)
+                        assertEquals(first, segments[first.taskId])
+                        assertEquals(second, segments[second.taskId])
+                        assertEquals(previousWrites, writes)
+                        assertEquals(2, sendCalls)
+                        assertEquals(1, modelCalls)
+                    }
+                    val resumed = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 5L), snapshot)
+                    assertEquals(SendConfirmationResult.WAITING, resumed.status)
+                    assertNull(resumed.finalSendConfirmationId)
+                    runUntil(scheduler, 30) { sendCalls == 3 && coordinator.isSendConfirmationPending }
+                    assertEquals(secondAnswer, composer)
+                    assertEquals(1, modelCalls)
+                    val oldOnly = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 6L), snapshot)
+                    assertEquals(SendConfirmationResult.WAITING, oldOnly.status)
+                    assertNull(oldOnly.finalSendConfirmationId)
+                    val nextOutgoing = outgoing.copy(id = "outgoing-second", content = secondAnswer)
+                    val completed = coordinator.confirmSendTransaction(fresh.copy(
+                        messages = listOf(outgoing, nextOutgoing), capturedAtMillis = 7L), snapshot)
+                    assertEquals(SendConfirmationResult.CONFIRMED, completed.status)
+                    assertTrue(!completed.finalSendConfirmationId.isNullOrBlank())
+                    assertFalse(coordinator.isSendConfirmationPending)
+                    assertEquals(first, segments[first.taskId])
+                    assertEquals(ReplySegmentTaskStatus.SENT, segments[second.taskId]?.status)
+                    assertEquals(3, sendCalls)
+                    assertEquals(1, modelCalls)
+                    continue
+                }
                 assertEquals(SendConfirmationResult.CONFIRMED, result.status)
                 assertTrue(!result.finalSendConfirmationId.isNullOrBlank())
                 assertFalse(coordinator.isSendConfirmationPending)

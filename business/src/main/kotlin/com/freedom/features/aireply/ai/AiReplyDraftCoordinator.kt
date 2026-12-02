@@ -2253,6 +2253,17 @@ class AiReplyDraftCoordinator(
             onLog("AI 消息段推进[STALE_REQUEST]：发送任务或运行代次已变化；不提交后续消息")
             return SendConfirmationResult.UNKNOWN
         }
+        // A current window and empty composer do not make a failed OCR observation
+        // a usable pre-send baseline. Keep the confirmed receipt and unstarted segment.
+        if (batch.ocrAdmissionDeferred || batch.ocrRetryableFailure ||
+            batch.status != MessageReadStatus.SUCCESS || batch.ocrFailedTargetCount != 0 ||
+            batch.messages.isEmpty()
+        ) {
+            onLog("AI 消息段推进[BASELINE_RETRY_REQUIRED]：status=${batch.status};" +
+                "retryable=${batch.ocrRetryableFailure};failedTargets=${batch.ocrFailedTargetCount}；" +
+                "保留已确认收据和未提交段，仅等待新鲜消息观察")
+            return SendConfirmationResult.WAITING
+        }
         val targetBefore = next.previousTarget
         val currentInput = snapshot.inputFieldTarget
         val currentWindowIdentity = snapshot.windowIdentityKey()

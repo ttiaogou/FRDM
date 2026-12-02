@@ -54,6 +54,8 @@ class OcrManager(context: android.content.Context) : Closeable {
     private val host = OcrPluginHost(context.applicationContext)
     private val diagnostics by lazy { RunDiagnosticsManager.get(context.applicationContext) }
     private val lock = Any()
+    // Existing connection owner: retirement revokes all in-flight publication attempts.
+    private var bindingEpoch = 0L
     private val activeRequestLock = Any()
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationLock = ReentrantLock(true)
@@ -91,20 +93,15 @@ class OcrManager(context: android.content.Context) : Closeable {
      * Must be called from a worker thread; the Android ServiceConnection callback is delivered on
      * the main thread and this method waits for it.
      */
-    fun preflight(): InstalledOcrPlugin = operationLock.withLock {
+    fun preflight(allowActivityWake: () -> Boolean = { false }): InstalledOcrPlugin = operationLock.withLock {
         val requestId = "preflight-${requestSequence.incrementAndGet()}"
         try {
             if (activePlugin == null) {
                 transition(OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
             } else {
-                transition(
-                    OcrLifecycleState.SERVICE_READY,
-                    requestId,
-                    packageName = activePlugin?.descriptor?.packageName,
-                    reason = "启动预检：复核并复用进程内已验证的 Binder 连接",
-                )
+                emitDiagnostic("OCR_PREFLIGHT_CACHED_BINDING_CHECK requestId=$requestId;ready=false")
             }
-            val plugin = getOrBindPlugin(requestId, 1)
+            val plugin = getOrBindPlugin(requestId, 1, allowActivityWake)
             transition(OcrLifecycleState.SERVICE_READY, requestId, packageName = plugin.descriptor.packageName, reason = "Binder 已连接且 PluginInfo 已验证")
             scheduleIdleUnbind()
             return@withLock plugin.descriptor
@@ -127,6 +124,7 @@ class OcrManager(context: android.content.Context) : Closeable {
     fun recognize(
         bitmap: Bitmap,
         modelId: String? = null,
+        observation: com.freedom.core.logging.OcrObservationContext? = null,
         isRequestCurrent: () -> Boolean = { true }
     ): List<OcrLineResult> = operationLock.withLock {
         fun requireCurrentRead() {
@@ -137,7 +135,7 @@ class OcrManager(context: android.content.Context) : Closeable {
             "模型配置由 OCR 插件自身提供；请在 OCR 插件管理中安装或切换模型配置对应的插件。"
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
-        val diagnosticRunId = runCatching { diagnostics.activeRunId() }.getOrNull()
+        val diagnosticRunId = observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
         val requestStartedAt = SystemClock.elapsedRealtime()
         var attemptsUsed = 0
         var requestOutcome = "FAILED"
@@ -227,7 +225,8 @@ class OcrManager(context: android.content.Context) : Closeable {
                 val diagnosticChannel = diagnosticRunId?.let { runId ->
                     runCatching {
                         OcrPluginDiagnosticChannel.open(diagnostics, runId, requestId, attempt,
-                            plugin.descriptor.info.capabilities?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true)
+                            plugin.descriptor.info.capabilities?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true,
+                            observation)
                     }.getOrNull()
                 }
                 val result = try {
@@ -254,11 +253,16 @@ class OcrManager(context: android.content.Context) : Closeable {
                     slowObservation.finish()
                     idleHandler.removeCallbacks(slowWarning)
                     detectFailure = failure
-                    emitDiagnostic(
-                        "OCR_CLIENT_BINDER_CALL_FAILED requestId=$requestId;attempt=$attempt;" +
-                            "durationMs=${SystemClock.elapsedRealtime() - binderCallStartedAt};" +
-                            "type=${failure.javaClass.simpleName};message=${failure.message ?: "无异常消息"}"
-                    )
+                    val failureDetail = "OCR_CLIENT_BINDER_CALL_FAILED requestId=$requestId;attempt=$attempt;" +
+                        "durationMs=${SystemClock.elapsedRealtime() - binderCallStartedAt};type=${failure.javaClass.simpleName}"
+                    if (observation != null) {
+                        runCatching {
+                            diagnostics.recordInputForRun(observation.runId, observation.input(
+                                "OCR_CLIENT_BINDER_CALL_FAILED", com.freedom.core.logging.RunLogLevel.ERROR,
+                                "OcrManager", failureDetail, "$requestId-attempt-$attempt"
+                            ).copy(result = "FAILED", errorType = failure.javaClass.simpleName))
+                        }
+                    } else emitDiagnostic("$failureDetail;message=${failure.message ?: "无异常消息"}")
                     throw failure
                 } finally {
                     slowObservation.finish()
@@ -440,53 +444,89 @@ class OcrManager(context: android.content.Context) : Closeable {
         )
     }
 
-    private fun getOrBindPlugin(requestId: String, attempt: Int): BoundOcrPlugin {
-        synchronized(lock) {
+    private fun getOrBindPlugin(
+        requestId: String, attempt: Int, allowActivityWake: () -> Boolean = { false },
+    ): BoundOcrPlugin {
+        // operationLock serializes callers. This short lock owns only the live
+        // connection slot, never discovery, PackageManager, ping or Binder waits.
+        val (epoch, cached) = synchronized(lock) {
             idleUnbindRunnable?.let(idleHandler::removeCallbacks)
             idleUnbindRunnable = null
-            activePlugin?.let { current ->
-                val binder = current.service.asBinder()
-                if (host.isTrustedPackage(current.descriptor.packageName) &&
-                    binder.isBinderAlive && runCatching { binder.pingBinder() }.getOrDefault(false)) {
-                    emitDiagnostic("OCR Binder 复用：package=${current.descriptor.packageName};alive=true;ping=true")
-                    return current
-                }
-                emitDiagnostic("OCR Binder 身份失效、死亡或 ping 失败：package=${current.descriptor.packageName};丢弃旧连接")
-                runCatching { current.close() }
-                activePlugin = null
+            bindingEpoch to activePlugin
+        }
+        fun retired(): OcrPluginException =
+            OcrPluginException("OCR 连接尝试已退休",
+                failureKind = if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT)
+                    OcrPluginFailureKind.OCR_TIMEOUT else OcrPluginFailureKind.SERVICE_DISCONNECTED)
+        if (cached != null) {
+            val binder = cached.service.asBinder()
+            val valid = cached.isConnectionCurrent() && host.isTrustedPackage(cached.descriptor.packageName) &&
+                binder.isBinderAlive && runCatching { binder.pingBinder() }.getOrDefault(false) &&
+                cached.isConnectionCurrent()
+            val retained = synchronized(lock) {
+                if (bindingEpoch != epoch || activePlugin !== cached ||
+                    stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) throw retired()
+                if (!valid) activePlugin = null
+                valid
             }
-            return host.selectDefault(
-                onEvent = { event ->
-                    when (event.stage) {
-                        OcrPluginHostStage.DISCOVERY_STARTED -> transition(
-                            OcrLifecycleState.DISCOVERING, requestId, attempt, event.packageName,
-                            "第 ${event.attempt} 轮发现 OCR 服务",
-                        )
-                        OcrPluginHostStage.BIND_STARTED -> transition(
-                            OcrLifecycleState.BINDING, requestId, attempt, event.packageName,
-                            "正在绑定 ${event.componentName ?: "OCR Service"}",
-                        )
-                        OcrPluginHostStage.BIND_REJECTED -> transition(
-                            OcrLifecycleState.BIND_FAILED, requestId, attempt, event.packageName,
-                            event.detail,
-                        )
-                        OcrPluginHostStage.PLUGIN_INFO_VERIFIED -> transition(
-                            OcrLifecycleState.SERVICE_READY, requestId, attempt, event.packageName,
-                            "PluginInfo 验证完成；${event.detail}",
-                        )
-                        OcrPluginHostStage.CANDIDATES_FOUND,
-                        OcrPluginHostStage.BIND_CONNECTED,
-                        OcrPluginHostStage.WAKE_RESULT -> Unit
+            if (retained) {
+                emitDiagnostic("OCR Binder 复用：package=${cached.descriptor.packageName};alive=true;ping=true")
+                return cached
+            }
+            emitDiagnostic("OCR Binder 身份失效、死亡或 ping 失败：package=${cached.descriptor.packageName};丢弃旧连接")
+            runCatching { cached.close() }
+        }
+        val selected = host.selectDefault(
+            allowActivityWake = { synchronized(lock) { bindingEpoch == epoch } && allowActivityWake() },
+            onEvent = { event ->
+                // A late discovery callback cannot reset a retired request's timeout state.
+                synchronized(activeRequestLock) {
+                    synchronized(lock) {
+                        if (bindingEpoch == epoch && stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
+                            when (event.stage) {
+                                OcrPluginHostStage.DISCOVERY_STARTED -> transition(
+                                    OcrLifecycleState.DISCOVERING, requestId, attempt, event.packageName,
+                                    "第 ${event.attempt} 轮发现 OCR 服务",
+                                )
+                                OcrPluginHostStage.BIND_STARTED -> transition(
+                                    OcrLifecycleState.BINDING, requestId, attempt, event.packageName,
+                                    "正在绑定 ${event.componentName ?: "OCR Service"}",
+                                )
+                                OcrPluginHostStage.BIND_REJECTED -> transition(
+                                    OcrLifecycleState.BIND_FAILED, requestId, attempt, event.packageName,
+                                    event.detail,
+                                )
+                                // A host discovery event is evidence, not publication of a current connection.
+                                OcrPluginHostStage.PLUGIN_INFO_VERIFIED,
+                                OcrPluginHostStage.CANDIDATES_FOUND,
+                                OcrPluginHostStage.BIND_CONNECTED,
+                                OcrPluginHostStage.WAKE_RESULT -> Unit
+                            }
+                        }
                     }
-                    emitDiagnostic(
+                }
+                emitDiagnostic(
                         "OCR_HOST[${event.stage}]：attempt=${event.attempt};" +
                             "package=${event.packageName ?: "UNKNOWN"};" +
                             "component=${event.componentName ?: "NONE"};detail=${event.detail}"
                     )
                 },
-                onDiagnostic = ::emitDiagnostic,
-            ).also { activePlugin = it }
+            onDiagnostic = ::emitDiagnostic,
+        )
+        val alive = selected.isConnectionCurrent() && selected.service.asBinder().isBinderAlive
+        val publicationFailure = synchronized(lock) {
+            when {
+                bindingEpoch != epoch || stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT -> retired()
+                !alive || !selected.isConnectionCurrent() -> OcrPluginException(
+                    "OCR Binder 在连接发布前失效", failureKind = OcrPluginFailureKind.BINDER_DIED)
+                else -> { activePlugin = selected; null }
+            }
         }
+        if (publicationFailure != null) {
+            runCatching { selected.close() }
+            throw publicationFailure
+        }
+        return selected
     }
 
     private fun scheduleIdleUnbind() {
@@ -496,6 +536,7 @@ class OcrManager(context: android.content.Context) : Closeable {
             val task = Runnable {
                 val previous = synchronized(lock) idleUnbind@{
                     if (idleUnbindRunnable !== taskRef.get()) return@idleUnbind null
+                    bindingEpoch++
                     activePlugin.also { activePlugin = null; idleUnbindRunnable = null }
                 }
                 if (previous != null) {
@@ -513,6 +554,7 @@ class OcrManager(context: android.content.Context) : Closeable {
         val previous = synchronized(lock) {
             idleUnbindRunnable?.let(idleHandler::removeCallbacks)
             idleUnbindRunnable = null
+            bindingEpoch++
             activePlugin.also { activePlugin = null }
         }
         runCatching { previous?.close() }

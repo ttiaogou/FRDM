@@ -89,7 +89,8 @@ internal class MomoMessageAdapterComponents(
     sampleStore: MomoChatSessionSampleStore,
     ocrReviewRepository: OcrReviewRepository,
     onLog: (String) -> Unit,
-    onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> }
+    onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
+    diagnostics: RunDiagnosticsPort? = null
 ) {
     val reader = MomoChatMessageReader(
         rootAccess = rootAccess,
@@ -103,7 +104,8 @@ internal class MomoMessageAdapterComponents(
             sampleStore,
             ocrReviewRepository,
             onLog,
-            onEvidence
+            onEvidence,
+            diagnostics
         )
     }
     val ocrProcessor by ocrProcessorDelegate

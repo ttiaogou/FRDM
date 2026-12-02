@@ -5527,6 +5527,11 @@ class AiReplyObservationRuntime(
                 return@sendOcr
             }
             if (deferBusyOcrResult(ocrBatch)) return@sendOcr
+            if (confirmedBaselineId != null && ocrBatch.ocrRetryableFailure) {
+                onLog("AI 消息段基线[OCR_RETRYABLE]：保留已确认段与原检查点；仅重检，不进入下一段输入")
+                scheduleDeferredSendProofRecheck("NEXT_SEGMENT_OCR_RETRYABLE")
+                return@sendOcr
+            }
             // Fresh page evidence alone is not progress in send proof. Keep the
             // read-only backoff until the matcher reports progress or confirmation.
             // The full validated OCR batch, not the preceding geometry-only read, is the

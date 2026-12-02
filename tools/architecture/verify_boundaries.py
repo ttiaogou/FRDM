@@ -2133,17 +2133,26 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
 
     order(ort, "fun <T> withInferenceDeadline(", "fun checkInferenceDeadline(",
           "check(activeRequest == null)", "val options = OrtSession.RunOptions()",
-          "options.setTerminate(true)", "activeRequest = scope", "DEADLINE_WATCHDOG.schedule(",
+          "options.setTerminate(true)", "activeRequest = scope", "scheduleElapsedDeadlineWatchdog(",
+          "DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt", "deadline.requestTerminationIfDue()",
           "val result = run()", "deadline.complete()", "return result",
           "deadline.retire()", "watchdog.cancel(false)", "deadline.retire()",
-          "activeRequest = null", "options.close()")
+          "activeRequest = null", "closeOcrNativeResource(", "options.close()")
     order(ort, "fun runSession(", "companion object",
           "scope.deadline.checkActive()", "OnnxTensor.createTensor(",
           "scope.deadline.checkActive()", "session.run(mapOf(inputName to tensor), scope.options)",
           "tensor.close()", "scope.deadline.checkActive()", "result.close()")
     order(deadline, "fun requestTerminationIfDue(", "fun checkActive(",
-          "if (retired || expired || nowMs() - startedAtMs < budgetMs) return false",
-          "expired = true", "terminate()", "return true")
+          "synchronized(this)", "if (retired || terminationClaimed || nowMs() - startedAtMs < budgetMs) return false",
+          "terminationClaimed = true", "} try { terminate()", "finally", "terminationExited.countDown()", "return true")
+    order(deadline, "fun checkActive(", "fun complete(",
+          "if (terminationClaimed) throw OcrInferenceTimeout()", "if (nowMs() - startedAtMs >= budgetMs) throw OcrInferenceTimeout()")
+    order(deadline, "fun retire(", "companion object", "synchronized(this)", "retired = true",
+          "terminationClaimed", "} if (!mustAwaitTermination) return", "terminationExited.await()")
+    order(deadline, "fun scheduleElapsedDeadlineWatchdog(", None,
+          "(dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)",
+          "executor.scheduleWithFixedDelay(", "if (nowMs() >= dueAtMs) onDue()",
+          "ELAPSED_DEADLINE_RECHECK_MS = 250L")
     order(deadline, "fun complete(", "fun retire(", "checkActive()", "retired = true")
     order(hard, "fun escalateOnce(", "fun finish(",
           "if (finished || escalated) return false", "escalated = true", "escalate(reason)")
@@ -2159,19 +2168,24 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "synchronized(engineLock)", "check(!PROCESS_QUARANTINED.get())",
           "val acquisition = withColdLoadRecovery(requestId)",
           "modelManager.ensureInstalled(modelId)", "engineHolder.get(files, options)", "acquired",
-          "val inferenceStartedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(inferenceStartedAt",
-          "restartOcrPluginProcess(requestId, reason)",
-          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
+          "val inferenceStartedAt = SystemClock.elapsedRealtime()", "armRecoveryWatchdog(",
+          "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE",
           "acquisition.engine.recognize(bitmap, acquisition.detMaxSideLimit, requestId, inferenceStartedAt)",
-          "catch (timeout: OcrInferenceTimeout)", "engineHolder.isolateAfterTimeout(acquisition)",
+          "catch (cleanup: OcrNativeCleanupFailure)", "recovery.escalateReleaseFailure()",
+          "throw OcrInferenceTimeout()", "catch (timeout: OcrInferenceTimeout)", "engineHolder.isolateAfterTimeout(acquisition)",
           "if (!released) recovery.escalateReleaseFailure()", "throw timeout",
           "recovery.finish()", "hardWatchdog.cancel(false)", "if (!safeExit) throw OcrInferenceTimeout()")
-    order(service, "fun <T> withColdLoadRecovery(", "fun restartOcrPluginProcess(",
-          "val startedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(",
-          "restartOcrPluginProcess(requestId, reason)", "OcrEngineRecoveryGuard.Phase.COLD_LOAD",
-          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
-          "OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS", "return acquire()",
+    order(service, "fun <T> withColdLoadRecovery(", "fun armRecoveryWatchdog(",
+          "val startedAt = SystemClock.elapsedRealtime()", "armRecoveryWatchdog(",
+          "requestId, startedAt, OcrEngineRecoveryGuard.Phase.COLD_LOAD", "return acquire()",
           "recovery.finish()", "coldWatchdog.cancel(false)", "if (!safeExit) throw OcrColdLoadTimeout()")
+    order(service, "fun armRecoveryWatchdog(", "fun restartOcrPluginProcess(",
+          "if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD)", "OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS",
+          "else OcrEngineRecoveryGuard.HARD_EXIT_BUDGET_MS", "val dueAt = startedAt + budgetMs",
+          "OcrEngineRecoveryGuard(startedAt, SystemClock::elapsedRealtime",
+          "restartOcrPluginProcess(requestId, reason, phase, dueAt, armedElapsed, armedUptime)", "}, phase)",
+          "scheduleElapsedDeadlineWatchdog(", "RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt",
+          "recovery.escalateIfDue()", "recovery to watchdog", "watchdog.cancel(false)", "throw failure")
     order(service, "fun restartOcrPluginProcess(", "fun <T> traceStage(",
           "PROCESS_QUARANTINED.set(true)", "android.os.Process.killProcess(android.os.Process.myPid())")
     order(service, "companion object", None, "RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1)")
