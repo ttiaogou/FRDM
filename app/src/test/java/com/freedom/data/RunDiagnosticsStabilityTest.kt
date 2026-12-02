@@ -1446,20 +1446,38 @@ class AiModelFailureDiagnosticsTest {
     @Test fun reasoningOnlyThenStructuredPhoneDraftUsesConservativeFallback() {
         val empty = """{"choices":[{"message":{"content":"","reasoning_content":"$privateText"},"finish_reason":"stop"}]}"""
         val unsafe = """{"choices":[{"message":{"content":"{\"action\":\"REPLY\",\"reason\":\"READY\",\"reasonDetail\":\"测试\",\"draft\":\"电话13800138000\"}"},"finish_reason":"stop"}]}"""
-        val fixture = EmptyHttpRecoveryFixture(listOf(empty, unsafe))
-        assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
-        fixture.drain()
-        assertEquals(2, fixture.requests.size)
-        assertEquals(listOf(2_500L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
-        assertTrue(fixture.logs.none { it.contains("13800138000") })
-        assertTrue(fixture.logs.any { it.contains("action=WAIT") })
-        assertEquals("", fixture.text)
-        assertEquals(listOf("？？？"), fixture.sentTexts)
-        assertEquals(1, fixture.sendCount)
-        assertTrue(fixture.coordinator.isSendConfirmationPending)
-        assertTrue(fixture.logs.any { it.contains("responseContentState=BLANK") &&
-            it.contains("reasoningContentState=PRESENT") && it.contains("finishReason=stop") })
-        assertFalse(fixture.logs.any { it.contains(privateText) })
+        // An empty retry ending in a locally rejected phone draft is a no-send decision.
+        // An empty retry ending in another empty response retains the conservative fallback.
+        for ((responses, rejected) in listOf(
+            listOf(empty, unsafe) to true,
+            listOf(empty, empty) to false
+        )) {
+            val fixture = EmptyHttpRecoveryFixture(responses)
+            assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
+            assertEquals(0, fixture.writeCount)
+            assertEquals(0, fixture.sendCount)
+            fixture.drain()
+            assertEquals(2, fixture.requests.size)
+            assertEquals(listOf(2_500L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
+            assertTrue(fixture.logs.none { it.contains("13800138000") })
+            assertEquals("", fixture.text)
+            if (rejected) {
+                assertTrue(fixture.logs.any { it.contains("action=WAIT") })
+                assertTrue(fixture.logs.none { it.startsWith("AI 本地保守策略：") })
+                assertEquals(0, fixture.writeCount)
+                assertEquals(0, fixture.sendCount)
+                assertTrue(fixture.sentTexts.isEmpty())
+                assertFalse(fixture.coordinator.isSendConfirmationPending)
+            } else {
+                assertEquals(listOf("？？？"), fixture.sentTexts)
+                assertEquals(1, fixture.sendCount)
+                assertTrue(fixture.coordinator.isSendConfirmationPending)
+                assertTrue(fixture.logs.any { it.startsWith("AI 本地保守策略：") })
+            }
+            assertTrue(fixture.logs.any { it.contains("responseContentState=BLANK") &&
+                it.contains("reasoningContentState=PRESENT") && it.contains("finishReason=stop") })
+            assertFalse(fixture.logs.any { it.contains(privateText) })
+        }
     }
 
     @Test fun realHttp200ThreeEmptyResponsesUseConservativeFallbackAndAwaitConfirmation() {
