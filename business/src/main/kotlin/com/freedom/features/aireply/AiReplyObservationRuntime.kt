@@ -7965,7 +7965,10 @@ class AiReplyObservationRuntime(
             requestPairWake(AiReplyTaskOwnership.PairWakeMode.REFRESH_PRIVATE, due = true)
             scheduleFullInspectionAfter(0L)
         } else {
-            recoverRetryablePrivateList("PRIVATE_RESUME_AFTER_GREETINGS")
+            // A verified return is ordinary same-round continuation, not an UNKNOWN page.
+            // The existing pair-wake gate obtains fresh samples/READY/lease before reanchoring.
+            requestPairWake(AiReplyTaskOwnership.PairWakeMode.RESUME_PRIVATE, due = true)
+            scheduleFullInspectionAfter(0L)
         }
     }
 
@@ -8102,8 +8105,14 @@ class AiReplyObservationRuntime(
         invalidatePendingMessageRead()
         if (wake.mode == AiReplyTaskOwnership.PairWakeMode.RESUME_PRIVATE || executor.scanContinuityRecoveryPending) {
             resetPairWake()
-            onLog("跨任务循环[CURSOR_RESUME]：保留原私聊候选、延期记录及游标")
-            recoverRetryablePrivateList("PRIVATE_RESUME_AFTER_PAIR_IDLE")
+            // The fresh inbox passed the same destination, independent samples, READY,
+            // busy-send and lease gates above. Reuse the existing viewport reanchor
+            // rather than synthesizing an UNKNOWN and reloading a just-saved checkpoint.
+            messageListCheckpointRestored = true
+            reanchorRestoredMessageList(snapshot)
+            sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+            onLog("跨任务循环[CURSOR_RESUME]：普通消息列表已双快照复核；保留原私聊候选、延期记录及游标；不创建异常恢复事务")
+            scheduleFullInspectionAfter(0L)
             return
         }
         val previousAttempted = executor.attemptedSessionKeys.size

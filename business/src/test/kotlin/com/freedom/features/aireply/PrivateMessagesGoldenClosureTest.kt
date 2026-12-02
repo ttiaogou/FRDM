@@ -265,6 +265,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true)
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true, stopDuringRecovery = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
+        GoldenRuntimeFailureInjections.verifyNormalPairResumeDoesNotCreateUnknownRecovery(snapshot)
         verifySharedHandoffDestinationEvidence(snapshot)
     }
 
@@ -1790,6 +1791,66 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(2, port.persistedChatSamples)
             assertEquals(1, consumed)
             assertEquals(2, port.greetingSendJournalWrites)
+        }
+
+        fun verifyNormalPairResumeDoesNotCreateUnknownRecovery(inbox: ChatPageSnapshot) {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val logs = ArrayList<String>()
+            val window = inbox.chatListCandidates.first().rowTarget.window
+            val fresh = inbox.copy(
+                screenBounds = ScreenRect(0, 0, 720, 1600),
+                sessionListNavigationTarget = SessionListNavigationTarget(
+                    NodeTarget(window, NodePath(listOf(0, 2, 1))),
+                    ScreenRect(288, 1486, 432, 1600)
+                )
+            )
+            val port = FakeChatPort().apply { sessionRunEnabled = true; page = fresh }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = tasks,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            runtime.scheduleInitialObservation()
+            assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
+            AiReplyObservationRuntime::class.java.getDeclaredField("sessionRunStarted").apply {
+                isAccessible = true
+            }.setBoolean(runtime, true)
+            val owner = AiReplyObservationRuntime::class.java.getDeclaredField("taskOwnership").apply {
+                isAccessible = true
+            }.get(runtime) as AiReplyTaskOwnership
+            val executor = AiReplyObservationRuntime::class.java.getDeclaredField("privateMessagesTraversalTaskExecutor").apply {
+                isAccessible = true
+            }.get(runtime) as PrivateMessagesTraversalTaskExecutor
+            executor.recordVerifiedViewport(fresh)
+            executor.checkpointLastSuccessfulTaskId = "confirmed-send"
+            val before = executor.attemptedSessionKeys.toSet()
+            val schedule = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "schedulePairedContinuation", AiReplyTaskYieldReason::class.java,
+                AiReplyTaskYieldReason::class.java, Boolean::class.javaPrimitiveType!!
+            ).apply { isAccessible = true }
+            schedule.invoke(runtime, AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY,
+                AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY, true)
+            assertEquals(AiReplyTaskOwnership.PairWakeMode.RESUME_PRIVATE, owner.pairWake?.mode)
+            assertFalse(runtime.isObservedPrivateRecoveryPending())
+            val observe = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "observePairWake", ObservationResult::class.java, ChatPageSnapshot::class.java, String::class.java
+            ).apply { isAccessible = true }
+            val confirmed = ObservationResult(ObservationStatus.CONFIRMED_PAGE, "test", fresh)
+            observe.invoke(runtime, confirmed, fresh, "AI_REPLY_PRIVATE_MESSAGES")
+            assertNotNull("one sample cannot admit continuation", owner.pairWake)
+            observe.invoke(runtime, confirmed, fresh, "AI_REPLY_PRIVATE_MESSAGES")
+            assertNull(owner.pairWake)
+            assertFalse(runtime.isObservedPrivateRecoveryPending())
+            assertEquals(before, executor.attemptedSessionKeys.toSet())
+            assertEquals("confirmed-send", executor.checkpointLastSuccessfulTaskId)
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.navigateBackCalls)
+            assertTrue(logs.any { it.contains("跨任务循环[CURSOR_RESUME]") })
+            assertFalse(logs.any { it.contains("PRIVATE_RESUME_AFTER_GREETINGS") || it.contains("PRIVATE_RESUME_AFTER_PAIR_IDLE") })
         }
 
         fun verifyVerifiedGreetingInboxReturnCanTransferPrivateLease() {

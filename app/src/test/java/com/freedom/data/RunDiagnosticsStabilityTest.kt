@@ -18,6 +18,18 @@ import java.io.File
 class RunDiagnosticsStabilityTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun processExitEvidenceRequiresOriginalProcessAndRunTimeRange() {
+        fun matches(pid: Int = 12, name: String? = "com.freedom", at: Long = 150L) =
+            matchesPreviousRunExit(12, "com.freedom", 100L, 200L, pid, name, at)
+        assertTrue(matches())
+        assertFalse(matches(pid = 13))
+        assertFalse(matches(name = "com.freedom.ocr.plugin"))
+        assertFalse(matches(at = 99L))
+        assertFalse(matches(at = 201L))
+        assertFalse(matches(name = null))
+        assertFalse(matchesPreviousRunExit(-1, "", 100L, 200L, 12, "com.freedom", 150L))
+    }
+
     @Test fun repeatedCancelledFinishAndExpiryTasksDoNotAccumulate() {
         val scheduler = createRunDiagnosticsFinishScheduler()
         try {

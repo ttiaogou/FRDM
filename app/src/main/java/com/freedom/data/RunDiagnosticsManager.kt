@@ -6,6 +6,10 @@ import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogSeveritySource
 import android.content.Context
+import android.app.ActivityManager
+import android.app.Application
+import android.os.Build
+import android.os.Process
 import android.os.SystemClock
 import com.freedom.core.logging.RunDiagnosticAnalyzer
 import com.freedom.core.logging.RunDiagnosticCounters
@@ -270,6 +274,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     .put("runId", runId)
                     .put("mode", state.mode)
                     .put("startedAtEpochMs", state.startedAt)
+                    .put("processPid", Process.myPid())
+                    .put("processName", if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else appContext.packageName)
                     .put("directory", runId)
             )
             recordInternal(
@@ -821,7 +827,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // failed: that would hide the original spool. Analyze surviving sources instead.
         val recoveryMarkerWritten = sealed && runCatching {
             if (readEvents(safeDirectory).none { it.eventType == "previous_run_recovered_uncleanly" }) {
-                appendRecoveryEvent(safeDirectory, runId, finishedAt)
+                appendRecoveryEvent(safeDirectory, runId, finishedAt, previousProcessExitEvidence(marker, startedAt, finishedAt))
             }
         }.isSuccess
         val recoveredEvents = readEvents(safeDirectory)
@@ -1428,7 +1434,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun boundEventFields(event: RunDiagnosticEvent): RunDiagnosticEvent =
         RunDiagnosticEventJsonCodec.boundEventFields(event)
 
-    private fun appendRecoveryEvent(directory: File, runId: String, finishedAt: Long) {
+    /** Bounded OS exit-history lookup, not a guess based on the last page or action.
+     * Never read the platform trace stream or arbitrary description into the export. */
+    private fun previousProcessExitEvidence(marker: JSONObject, startedAt: Long, recoveredAt: Long): String {
+        if (Build.VERSION.SDK_INT < 30) return "exitEvidence=UNAVAILABLE_API_LEVEL"
+        val pid = marker.optInt("processPid", -1)
+        val processName = marker.optString("processName")
+        if (pid <= 0 || processName.isBlank()) return "exitEvidence=LEGACY_MARKER_NO_PROCESS_ID"
+        return runCatching {
+            val manager = appContext.getSystemService(ActivityManager::class.java)
+                ?: return "exitEvidence=ACTIVITY_MANAGER_UNAVAILABLE"
+            val records = manager.getHistoricalProcessExitReasons(appContext.packageName, pid, 4).filter {
+                matchesPreviousRunExit(pid, processName, startedAt, recoveredAt,
+                    it.pid, it.processName, it.timestamp)
+            }
+            val exit = records.singleOrNull()
+                ?: return if (records.isEmpty()) "exitEvidence=NO_MATCHING_SYSTEM_RECORD" else "exitEvidence=AMBIGUOUS_SYSTEM_RECORD"
+            "exitEvidence=SYSTEM_RECORD;reasonCode=${exit.reason};status=${exit.status};" +
+                "exitTimestampEpochMs=${exit.timestamp};importance=${exit.importance};pssKb=${exit.pss};rssKb=${exit.rss}"
+        }.getOrElse { "exitEvidence=QUERY_FAILED;type=${it.javaClass.simpleName}" }
+    }
+
+    private fun appendRecoveryEvent(directory: File, runId: String, finishedAt: Long, exitEvidence: String) {
         val event = RunDiagnosticEvent(
             sequence = (readEvents(directory).maxOfOrNull { it.sequence } ?: -1L) + 1L,
             eventId = UUID.randomUUID().toString(),
@@ -1441,7 +1468,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             category = RunLogCategory.LIFECYCLE,
             component = "ProcessRecovery",
             eventType = "previous_run_recovered_uncleanly",
-            message = "本次启动识别并恢复上一次未正常收尾的运行记录；上一进程终止前尚在异步队列中的少量记录可能未落盘",
+            message = "本次启动识别并恢复上一次未正常收尾的运行记录；上一进程终止前尚在异步队列中的少量记录可能未落盘；$exitEvidence",
             result = "ABORTED_UNCLEANLY"
         )
         File(directory, "events.jsonl").appendText(RunDiagnosticEventJsonCodec.encode(event) + "\n", Charsets.UTF_8)
@@ -1517,6 +1544,13 @@ internal fun matchesRecentPageTrigger(
             (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return false
     return true
 }
+
+/** The original run's process identity and time range must match the system record. */
+internal fun matchesPreviousRunExit(
+    expectedPid: Int, expectedName: String, startedAt: Long, recoveredAt: Long,
+    pid: Int, processName: String?, exitAt: Long
+): Boolean = expectedPid > 0 && expectedName.isNotBlank() && startedAt > 0L &&
+    pid == expectedPid && processName == expectedName && exitAt in startedAt..recoveredAt
 
 internal fun createRunDiagnosticsFinishScheduler(): ScheduledThreadPoolExecutor =
     ScheduledThreadPoolExecutor(1) { runnable ->
