@@ -255,17 +255,20 @@ class ReplyLedgerPersistenceTest {
     }
 
     @Test fun staleRequestedBecomesUnknownAndCannotBeReclaimedAfterReopen() {
-        val file = File(temporary.root, "stale-claim.tsv")
-        val now = 300_000L
-        val first = LocalReplyTaskRepository(file, requestCipher) { now }
-        val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "old-owner",
-            updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
-        first.save(pending)
-        assertEquals(ReplyTaskStatus.UNKNOWN, first.find(pending.requestKey)?.status)
-        val reopened = LocalReplyTaskRepository(file, requestCipher) { now }
-        assertFalse(reopened.tryClaim(pending.copy(requestId = "new-owner", updatedAtMillis = now), 120_000L))
-        assertEquals(ReplyTaskStatus.UNKNOWN, reopened.find(pending.requestKey)?.status)
-        assertNull(reopened.find("missing"))
+        // Preserve the historical just-expired case as well as the existing long-expired case.
+        for (ageMillis in listOf(121_000L, 299_000L)) {
+            val file = File(temporary.root, "stale-claim-$ageMillis.tsv")
+            val now = 1_000L + ageMillis
+            val first = LocalReplyTaskRepository(file, requestCipher) { now }
+            val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "old-owner",
+                updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
+            first.save(pending)
+            assertEquals(ReplyTaskStatus.UNKNOWN, first.find(pending.requestKey)?.status)
+            val reopened = LocalReplyTaskRepository(file, requestCipher) { now }
+            assertFalse(reopened.tryClaim(pending.copy(requestId = "new-owner", updatedAtMillis = now), 120_000L))
+            assertEquals(ReplyTaskStatus.UNKNOWN, reopened.find(pending.requestKey)?.status)
+            assertNull(reopened.find("missing"))
+        }
     }
 
     @Test fun retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish() {
