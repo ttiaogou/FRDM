@@ -35,6 +35,70 @@ import com.freedom.ui.logs.*
 class RunDiagnosticsStabilityTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private fun evidenceEvent(
+        sequence: Long, level: RunLogLevel = RunLogLevel.INFO,
+        trace: String = "request-a", task: String = "private", run: String = "run",
+        elapsed: Long = sequence * 100L, result: String? = null
+    ) = RunDiagnosticEvent(
+        sequence = sequence, eventId = "event-$sequence", runId = run, taskId = task, traceId = trace,
+        timestampEpochMs = elapsed, elapsedRealtimeMs = elapsed, level = level,
+        category = RunLogCategory.TASK, component = "Test", eventType = "test_event", message = "bounded evidence",
+        result = result, severitySource = RunLogSeveritySource.PRODUCER_DECLARED
+    )
+
+
+    @Test
+    fun unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof() {
+        val directory = temporary.newFolder()
+        val store = RunIncidentEvidenceStore(directory, encode = { """{"sequence":${it.sequence}}""" })
+        for (n in 1L..20L) store.observe(evidenceEvent(n, RunLogLevel.WARN, trace = "run",
+            task = "run").copy(severitySource = RunLogSeveritySource.LEGACY_INFERRED), emptyList())
+        assertEquals(12L, store.stats.captured)
+        assertEquals(8L, store.stats.rejected)
+        assertEquals(3L, store.stats.activeCaptures)
+        fun recovery(n: Long, trace: String, kind: String, result: String, level: RunLogLevel,
+                     generation: Long = 7L) = evidenceEvent(n, level, trace = trace, result = result).copy(
+            component = "UnifiedRecovery", eventType = kind, requestGeneration = generation)
+        for (n in 21L..24L) store.observe(recovery(n, "recovery-$n",
+            "RECOVERY_TRANSACTION_OPENED", "RECOVERING", RunLogLevel.WARN), emptyList())
+        assertEquals(16L, store.stats.captured)
+        val incident = java.io.File(directory, "incidents/incident-21")
+        assertTrue(incident.isDirectory)
+        assertFalse(java.io.File(incident, "capture_end.json").exists())
+        store.expireAt(40_000L)
+        store.observe(recovery(25, "recovery-21", "RECOVERY_TRANSACTION_RESOLVED",
+            "ACTIVE", RunLogLevel.INFO, 8L), emptyList())
+        assertEquals(0L, store.stats.resolved)
+        store.observe(recovery(26, "recovery-21", "RECOVERY_TRANSACTION_RESOLVED",
+            "ACTIVE", RunLogLevel.INFO), emptyList())
+        assertEquals(1L, store.stats.resolved)
+        assertTrue(java.io.File(incident, "latest_evidence.json").readText().contains("\"sequence\":26"))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.RESOLVED, RunIncidentEvidenceStore.transactionState(incident))
+        store.observe(evidenceEvent(27, RunLogLevel.ERROR, trace = "error"), emptyList())
+        store.observe(evidenceEvent(28, RunLogLevel.FATAL, trace = "fatal"), emptyList())
+        assertEquals(18L, store.stats.captured)
+        store.finish()
+        assertEquals(1L, store.stats.resolved)
+        assertEquals(17L, store.stats.unresolved)
+    }
+
+    @Test
+    fun largeUncorrelatedPostEventCannotCloseWindowOrConsumeRelatedBudget() {
+        val directory = temporary.newFolder()
+        val store = RunIncidentEvidenceStore(directory, encode = {
+            """{"sequence":${it.sequence},"message":"${it.message}"}"""
+        })
+        store.observe(evidenceEvent(1, RunLogLevel.ERROR), emptyList())
+        store.observe(evidenceEvent(2, trace = "run", task = "UNKNOWN").copy(message = "x".repeat(20_000)), emptyList())
+        store.observe(evidenceEvent(3), emptyList())
+        store.finish()
+        val lines = java.io.File(directory, "incidents/incident-1/timeline.jsonl").readLines()
+        assertEquals(2, lines.size)
+        assertTrue(lines.last().contains("SAME_TRACE"))
+        assertTrue(lines.last().contains("\"sequence\":3"))
+        assertEquals(0L, store.stats.postLimited)
+    }
+
     @Test fun repeatedCancelledFinishAndExpiryTasksDoNotAccumulate() {
         val scheduler = createRunDiagnosticsFinishScheduler()
         try {
@@ -365,7 +429,35 @@ class RunDiagnosticsStabilityTest {
     @Test
     fun explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace() = IncidentLifecycleFixture(temporary).explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace()
 
+    @Test
+    fun opensCaptureThenExpiresWithoutNextBusinessEvent() = IncidentLifecycleFixture(temporary).opensCaptureThenExpiresWithoutNextBusinessEvent()
+
+    @Test
+    fun boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof() = IncidentLifecycleFixture(temporary).boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof()
+
     private class IncidentLifecycleFixture(private val folder: TemporaryFolder) {
+        fun opensCaptureThenExpiresWithoutNextBusinessEvent() {
+            val dir = folder.newFolder()
+            val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+            store.observe(event(1, RunLogLevel.WARN), emptyList())
+            assertTrue(store.nextExpiryDelayMillis(100L) != null)
+            store.expireAt(31_000L)
+            val end = File(dir, "incidents/incident-1/capture_end.json")
+            assertTrue(end.isFile)
+            assertTrue(end.readText().contains("WINDOW_ELAPSED_TIMER"))
+            assertEquals(null, store.nextExpiryDelayMillis(31_000L))
+        }
+
+        fun boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof() {
+            val dir = folder.newFolder()
+            val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+            store.observe(event(1, RunLogLevel.WARN), emptyList())
+            store.observe(event(2, RunLogLevel.INFO, "ORDINARY_LOG"), emptyList())
+            store.finish()
+            assertTrue(File(dir, "incidents/incident-1/capture_end.json").isFile)
+            assertFalse(File(dir, "incidents/incident-1/transaction.json").readText().contains("\"state\":\"RESOLVED\""))
+        }
+
         private fun event(seq: Long, level: RunLogLevel, kind: String = "RETRY",
                           result: String? = null) = RunDiagnosticInput(
             eventType = kind, level = level, category = RunLogCategory.TASK,

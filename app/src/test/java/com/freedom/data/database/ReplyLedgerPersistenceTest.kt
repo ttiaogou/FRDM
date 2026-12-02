@@ -33,6 +33,22 @@ import com.freedom.data.ai.AiModelConfigurationCodec
 class ReplyLedgerPersistenceTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun durableRecordPreservesMemoryBufferIdentityAndRejectsIllegalTransition() {
+        val file = File(temporary.root, "claim-metadata.tsv")
+        val repository = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        val record = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "owner-3",
+            updatedAtMillis = 3_000L, userId = "user-3", contentHash = "reply-hash",
+            createdAtMillis = 2_000L, cooldownUntilMillis = 9_000L, resultCode = "CLAIMED")
+        assertTrue(repository.tryClaim(record, 120_000L))
+        val reopened = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        assertEquals(record, reopened.find(record.requestKey))
+        assertFalse(reopened.updateStatus(record.requestKey, record.requestId, ReplyTaskStatus.SENT, 4_000L))
+        assertEquals(record, repository.find(record.requestKey))
+        assertTrue(reopened.updateStatus(record.requestKey, record.requestId, ReplyTaskStatus.MODEL_COMPLETED, 4_000L))
+        assertEquals(record.copy(status = ReplyTaskStatus.MODEL_COMPLETED, updatedAtMillis = 4_000L),
+            repository.find(record.requestKey))
+    }
+
     private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
         private val key = SecretKeySpec(ByteArray(32) { keyByte }, "AES")
         override fun encrypt(plaintext: ByteArray): ByteArray {

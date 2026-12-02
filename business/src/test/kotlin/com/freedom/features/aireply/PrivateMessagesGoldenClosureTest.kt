@@ -117,6 +117,227 @@ import com.freedom.core.accessibility.query.*
 
 /** The single primary business entry for the private-message closure. */
 class PrivateMessagesGoldenClosureTest {
+    private fun routingPage(
+        semanticPage: String,
+        packageName: String = "com.immomo.momo",
+        adapterFingerprint: String? = null
+    ) = PageFingerprint(
+        packageName = packageName,
+        activityClass = "com.immomo.momo.ui.ChatActivity",
+        semanticPage = semanticPage,
+        adapterFingerprint = adapterFingerprint
+    )
+
+
+    @Test
+    fun unknownAndForeignPagesDoNotMatchARegisteredBusinessRoute() {
+        val router = PageFingerprintRouter()
+        router.register(PageFingerprintRoute("MESSAGE_LIST") {
+            it.packageName == "com.immomo.momo" &&
+                it.semanticPage == "CHAT_LIST" &&
+                it.adapterFingerprint?.startsWith("list|") == true
+        })
+
+        assertNull(router.match(routingPage("UNKNOWN", adapterFingerprint = "list|rows=3")))
+        assertNull(router.match(routingPage("CHAT_LIST", "another.application", "list|rows=3")))
+        assertNull(router.match(routingPage("CHAT_LIST")))
+        assertEquals("MESSAGE_LIST", router.match(routingPage("CHAT_LIST", adapterFingerprint = "list|rows=3")))
+        assertEquals(setOf("MESSAGE_LIST"), router.registeredRouteIds())
+    }
+
+    @Test
+    fun unifiedRecoveryRegistryScopesOverlappingLegacyMatchersByTask() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                object : ScheduledTask { override fun cancel() = Unit }
+        }
+        val coordinator = PageObservationCoordinator(scheduler)
+        var checkpointWrites = 0
+        val greetings = object : PageRecoveryRouteAdapter {
+            override val routeId = "AI_REPLY_RECEIVED_GREETINGS"
+            override val taskId = "AI_REPLY_RECEIVED_GREETINGS"
+            override fun matches(fingerprint: PageFingerprint) =
+                !fingerprint.adapterFingerprint.isNullOrBlank()
+            override fun saveCheckpoint() { checkpointWrites++ }
+        }
+        val browse = object : PageRecoveryRouteAdapter {
+            override val routeId = "account-browse.dynamic-feed"
+            override val taskId = "ACCOUNT_BROWSE"
+            override fun matches(fingerprint: PageFingerprint) =
+                fingerprint.semanticPage == "DYNAMIC_FEED" &&
+                    !fingerprint.adapterFingerprint.isNullOrBlank()
+            override fun saveCheckpoint() { checkpointWrites++ }
+        }
+        coordinator.registerRecoveryAdapter(greetings)
+        coordinator.registerRecoveryAdapter(browse)
+        val fingerprint = routingPage("DYNAMIC_FEED", adapterFingerprint = "fresh-feed")
+
+        assertEquals("account-browse.dynamic-feed",
+            coordinator.matchRecoveryAdapter(fingerprint, setOf("ACCOUNT_BROWSE"))?.routeId)
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS",
+            coordinator.matchRecoveryAdapter(fingerprint, setOf("AI_REPLY_RECEIVED_GREETINGS"))?.routeId)
+        assertNull(coordinator.matchRecoveryAdapter(fingerprint, emptySet()))
+        assertNull(coordinator.matchRecoveryAdapter(fingerprint, setOf("UNKNOWN_TASK")))
+        assertEquals("ACCOUNT_BROWSE",
+            coordinator.recoveryAdapterForRoute("account-browse.dynamic-feed")?.taskId)
+        assertEquals("account-browse.dynamic-feed",
+            coordinator.primaryRecoveryAdapterForTask("ACCOUNT_BROWSE")?.routeId)
+        assertEquals(0, checkpointWrites)
+    }
+
+    @Test
+    fun taskScopedRecoveryRoutesNeverLeakIntoLegacyUnscopedFingerprintRouter() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                ScheduledTask { }
+        }
+        val observation = PageObservationCoordinator(scheduler)
+        var checkpointWrites = 0
+        val route = object : PageRecoveryRouteAdapter {
+            override val routeId = "ACCOUNT_BROWSE"
+            override val taskId = "ACCOUNT_BROWSE"
+            override fun matches(fingerprint: PageFingerprint): Boolean = true
+            override fun saveCheckpoint() { checkpointWrites++ }
+        }
+        observation.registerRecoveryAdapter(route)
+        val candidate = routingPage("DYNAMIC_FEED", adapterFingerprint = "fresh-feed")
+        // The old unrestricted route table may no longer match a business recovery route.
+        assertNull(observation.matchFingerprint(candidate))
+        assertTrue(observation.registeredFingerprintRouteIds().isEmpty())
+        assertEquals(route,
+            observation.matchRecoveryAdapter(candidate, setOf("ACCOUNT_BROWSE")))
+        assertNull(observation.matchRecoveryAdapter(candidate, setOf("AI_REPLY_PRIVATE_MESSAGES")))
+        assertThrows(IllegalStateException::class.java) {
+            observation.registerFingerprintRoute(PageFingerprintRoute("ACCOUNT_BROWSE") { true })
+        }
+        observation.unregisterFingerprintRoute("ACCOUNT_BROWSE")
+        assertEquals(route, observation.recoveryAdapterForRoute("ACCOUNT_BROWSE"))
+        assertEquals(0, checkpointWrites)
+        observation.unregisterRecoveryAdapter("ACCOUNT_BROWSE")
+        assertNull(observation.recoveryAdapterForRoute("ACCOUNT_BROWSE"))
+    }
+
+    private val searchListBounds = ScreenRect(0, 293, 720, 1359)
+
+    // Redacted row projection of page_009.json from the actual device archive
+    // Freedom-运行诊断与会话采集-20261129-005655-499.zip.
+    // SHA256 7a6c166f73caff925104ba56d261d8421cd04092f599f10c61acb941b5da5a0e.
+    // All four roots are non-message structures; no left avatar/formal body is exposed.
+    private fun cardOnlySearchBatch(key: String = "fixture-window"): ChatMessageBatch {
+        val raw = listOf(ScreenRect(0, 293, 720, 304), ScreenRect(0, 304, 720, 989),
+            ScreenRect(0, 989, 720, 1060), ScreenRect(0, 1060, 720, 1359))
+        return ChatMessageBatch(MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED, key, emptyList(),
+            4, 0, false, 1L, coordinateListBounds = searchListBounds,
+            rowClassifications = raw.mapIndexed { i, bounds ->
+                ChatMessageRowClassification(i, bounds, ChatMessageRowKind.NON_MESSAGE,
+                    ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+            })
+    }
+
+    @Test
+    fun capturedCardOnlyViewportAndConfirmedEmptyViewportPermitSearch() {
+        val batch = cardOnlySearchBatch()
+        assertTrue(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(batch))
+        assertTrue(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(batch.copy(
+            status = MessageReadStatus.EMPTY_CONFIRMED, scannedRowCount = 0, rowClassifications = emptyList())))
+    }
+
+    @Test
+    fun capturedPostScrollTextSlotsStopSearchEvenBeforeOcr() {
+        // page_012.json: real text rows 0 and 1 were exposed only after manual scrolling.
+        val raw = listOf(ScreenRect(0, 293, 720, 431), ScreenRect(0, 431, 720, 551))
+        val before = cardOnlySearchBatch()
+        val real = raw.mapIndexed { index, bounds ->
+            ChatMessageRowClassification(index, bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                ChatMessageRowReason.FORMAL_MESSAGE_BODY)
+        }
+        val after = before.copy(rowClassifications = real + before.rowClassifications.drop(1).map {
+            it.copy(rowIndex = it.rowIndex + 1)
+        }, scannedRowCount = 5)
+        assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(after))
+        assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(before.copy(
+            ocrTargets = listOf(ChatMessageOcrTarget(0, raw[0], ScreenRect(140, 349, 405, 392),
+                null, ScreenRect(24, 320, 96, 392))))))
+        assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(before.copy(
+            unexposedMessageTextViewCount = 1)))
+        assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(before.copy(
+            candidateRowCount = 1)))
+    }
+
+    @Test
+    fun readFailureIsNotProofOfAbsentMessages() {
+        val value = cardOnlySearchBatch()
+        val row = value.rowClassifications.first()
+        for (reason in listOf(ChatMessageRowReason.INCOMPLETE_STRUCTURE, ChatMessageRowReason.ROW_UNAVAILABLE,
+            ChatMessageRowReason.ROW_NOT_VISIBLE)) {
+            assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(value.copy(
+                rowClassifications = listOf(row.copy(kind = ChatMessageRowKind.UNKNOWN, reason = reason)) +
+                    value.rowClassifications.drop(1))))
+        }
+        // Current contract: an unresolved structural row may trigger only a bounded read-only search.
+        // Incomplete/hidden rows and failed or stale reads still cannot prove absence.
+        assertTrue(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(value.copy(
+            rowClassifications = listOf(row.copy(kind = ChatMessageRowKind.UNKNOWN,
+                reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)) + value.rowClassifications.drop(1))))
+        for (batch in listOf(value.copy(truncated = true), value.copy(coordinateSpaceReliable = false),
+            value.copy(windowSessionKey = null), value.copy(coordinateListBounds = null),
+            value.copy(rowClassifications = value.rowClassifications.dropLast(1)),
+            value.copy(rowClassifications = value.rowClassifications.dropLast(1) + row),
+            value.copy(status = MessageReadStatus.READ_FAILED), value.copy(status = MessageReadStatus.WINDOW_STALE),
+            value.copy(ocrAttempted = true), value.copy(ocrAdmissionDeferred = true))) {
+            assertFalse(PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(batch))
+        }
+    }
+
+    @Test
+    fun swipeRegionMustBeUsableAndInsideFreshMessageList() {
+        val list = searchListBounds
+        assertTrue(PrivateDetailMessageSearchPolicy.isSafeViewport(list, list))
+        assertTrue(PrivateDetailMessageSearchPolicy.isSafeViewport(ScreenRect(0, 400, 720, 1200), list))
+        assertFalse(PrivateDetailMessageSearchPolicy.isSafeViewport(ScreenRect(0, 200, 720, 1200), list))
+        assertFalse(PrivateDetailMessageSearchPolicy.isSafeViewport(ScreenRect(0, 400, 720, 1400), list))
+        assertFalse(PrivateDetailMessageSearchPolicy.isSafeViewport(ScreenRect(0, 400, 200, 1200), list))
+        assertFalse(PrivateDetailMessageSearchPolicy.isSafeViewport(ScreenRect(0, 400, 720, 500), list))
+    }
+
+    @Test
+    fun quotaSlicesRetainReceiptDeduplicationAndReadyReturnProof() {
+        val owner = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        owner.retainPrivateQuotaReceipt("private-a", "contact-a")
+        owner.markPrivateQuotaReturnReady("different")
+        assertFalse(owner.privateQuotaReturnReady)
+        owner.markPrivateQuotaReturnReady("private-a")
+        owner.retainPrivateQuotaReceipt("different", "other-contact")
+        owner.discardUnreadyPrivateQuotaReceipt()
+        assertTrue(owner.privateQuotaReturnReady)
+        assertEquals("private-a", owner.pendingPrivateQuotaReceipt)
+        assertEquals("contact-a", owner.pendingPrivateQuotaParticipantKey)
+        val privateQuota = owner.privateSliceQuota
+        val greetingsQuota = owner.greetingSliceQuota
+        assertTrue(privateQuota.record("private-a", "contact-a"))
+        assertFalse(privateQuota.record("private-a", "contact-b"))
+        assertFalse(privateQuota.record("private-b", "contact-a"))
+        assertTrue(privateQuota.record("private-c", "contact-b"))
+        assertTrue(privateQuota.reached)
+        assertEquals(2, privateQuota.completed)
+        assertEquals(0, greetingsQuota.completed)
+        privateQuota.finishSlice()
+        assertTrue(greetingsQuota.record("greeting-a", "contact-g"))
+        assertTrue(greetingsQuota.record("greeting-b", "contact-h"))
+        assertTrue(greetingsQuota.reached)
+        greetingsQuota.finishSlice()
+        assertFalse(privateQuota.record("private-a", "contact-a"))
+        assertFalse(greetingsQuota.record("greeting-a", "contact-g"))
+        assertTrue(privateQuota.record("private-d", "contact-a"))
+        assertTrue(privateQuota.record("private-e", "contact-b"))
+        assertTrue(privateQuota.reached)
+        owner.resetPairedRun()
+        assertEquals(0, privateQuota.completed)
+        assertEquals(0, greetingsQuota.completed)
+        assertNull(owner.pendingPrivateQuotaReceipt)
+        assertTrue(privateQuota.record("private-a", "contact-a"))
+    }
+
     @Test
     fun readsConfirmsCountsReturnsAndContinuesToNextPrivateUser() {
         val confirmedReceipt = "confirmed-text-send-1"

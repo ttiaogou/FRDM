@@ -297,7 +297,203 @@ class GestureRuntimeProtectionTest {
     @Test
     fun platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly() = ExecutionLifecycleFixture().platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly()
 
+    @Test
+    fun pendingQueueHasABoundedCapacity() = ExecutionLifecycleFixture().pendingQueueHasABoundedCapacity()
+
+    @Test
+    fun pageTransitionCancelsQueuedCommandsFromTheOldGeneration() = ExecutionLifecycleFixture().pageTransitionCancelsQueuedCommandsFromTheOldGeneration()
+
+    @Test
+    fun queuedDispatcherDeferralIsReportedAndTheQueueContinues() = ExecutionLifecycleFixture().queuedDispatcherDeferralIsReportedAndTheQueueContinues()
+
+    @Test
+    fun delayedBusinessTargetRevalidationRejectsBeforeDispatchAndReleasesFifo() = ExecutionLifecycleFixture().delayedBusinessTargetRevalidationRejectsBeforeDispatchAndReleasesFifo()
+
+    @Test
+    fun delayedDispatchRevalidatesLiveContextBeforeSubmittingToAndroid() = ExecutionLifecycleFixture().delayedDispatchRevalidatesLiveContextBeforeSubmittingToAndroid()
+
+    @Test
+    fun pageTransitionCancelsOldPageBusinessActionButWaitsForPlatformCallback() = ExecutionLifecycleFixture().pageTransitionCancelsOldPageBusinessActionButWaitsForPlatformCallback()
+
     private class ExecutionLifecycleFixture {
+        fun pendingQueueHasABoundedCapacity() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val visualizer = FakeVisualizer(events)
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = visualizer,
+                maxPendingCommands = 1
+            )
+    
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "active"), {}))
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "only-pending"), {}))
+            assertEquals(GestureSubmission.REJECTED, coordinator.executeApproved(validSwipe(id = "overflow"), {}))
+            assertEquals(listOf("show", "dispatch"), events)
+    
+            dispatcher.callbacks[0].onResult(GestureCompletion.COMPLETED)
+            assertEquals(listOf("active", "only-pending"), visualizer.shownCommandIds)
+        }
+
+        fun pageTransitionCancelsQueuedCommandsFromTheOldGeneration() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val visualizer = FakeVisualizer(events)
+            var pageGeneration = 12L
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = visualizer,
+                currentPageGeneration = { pageGeneration }
+            )
+            var queuedResult: GestureExecutionResult? = null
+    
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "old-active", windowGeneration = 12L), {}))
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "old-queued", windowGeneration = 12L)) { queuedResult = it }
+            )
+            pageGeneration = 13L
+            coordinator.onPageTransition(13L, "queue_page_changed")
+            assertEquals(GestureExecutionStatus.CANCELLED, queuedResult?.status)
+            assertTrue(queuedResult?.reason.orEmpty().contains("queued_command_invalidated"))
+            assertEquals(1, dispatcher.callbacks.size)
+    
+            dispatcher.callbacks[0].onResult(GestureCompletion.COMPLETED)
+            assertEquals(listOf("old-active"), visualizer.shownCommandIds)
+            assertEquals(1, dispatcher.callbacks.size)
+        }
+
+        fun queuedDispatcherDeferralIsReportedAndTheQueueContinues() {
+            val events = mutableListOf<String>()
+            val callbacks = mutableListOf<GestureResultListener>()
+            var dispatchCount = 0
+            val dispatcher = object : GestureExecutionPort {
+                override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+                    dispatchCount++
+                    events += "dispatch$dispatchCount"
+                    if (dispatchCount == 2) return GestureSubmission.DEFERRED_NOT_READY
+                    callbacks += listener
+                    return GestureSubmission.ACCEPTED
+                }
+            }
+            val visualizer = FakeVisualizer(events)
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = visualizer
+            )
+            var deferredResult: GestureExecutionResult? = null
+    
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "defer-active"), {}))
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "deferred-queued")) { deferredResult = it }
+            )
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "after-deferred"), {}))
+    
+            callbacks[0].onResult(GestureCompletion.COMPLETED)
+            assertEquals(GestureExecutionStatus.DEFERRED, deferredResult?.status)
+            assertTrue(deferredResult?.reason.orEmpty().contains("refresh_context_and_retry"))
+            assertEquals(listOf("defer-active", "deferred-queued", "after-deferred"), visualizer.shownCommandIds)
+            assertEquals(2, callbacks.size)
+            callbacks[1].onResult(GestureCompletion.COMPLETED)
+        }
+
+        fun delayedBusinessTargetRevalidationRejectsBeforeDispatchAndReleasesFifo() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val scheduler = FakeTaskScheduler()
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = FakeVisualizer(events),
+                scheduler = scheduler
+            )
+            var targetCurrent = true
+            var result: GestureExecutionResult? = null
+            val listener = object : com.freedom.core.accessibility.gesture.GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String) = targetCurrent
+                override fun onResult(value: GestureExecutionResult) { result = value }
+                override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
+                    events += "unexpected-old-dispatch"
+                }
+            }
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(
+                validSwipe(id = "stale-target", preDispatchDelayMs = 250L), listener))
+            assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(
+                validSwipe(id = "next-command"), {}))
+            targetCurrent = false
+            scheduler.runNext()
+            assertEquals(GestureExecutionStatus.REJECTED, result?.status)
+            assertEquals("dispatch_target_unverified", result?.reason)
+            assertTrue("Old command must not report a platform dispatch", "unexpected-old-dispatch" !in events)
+            assertEquals(1, dispatcher.callbacks.size)
+        }
+
+        fun delayedDispatchRevalidatesLiveContextBeforeSubmittingToAndroid() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val scheduler = FakeTaskScheduler()
+            var runGeneration = 0L
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = FakeVisualizer(events),
+                scheduler = scheduler,
+                currentRunGeneration = { runGeneration }
+            )
+            var result: GestureExecutionResult? = null
+    
+            assertEquals(GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "stale-during-delay", preDispatchDelayMs = 250L)) { result = it })
+            runGeneration++
+            scheduler.runNext()
+    
+            assertEquals(listOf("show"), events)
+            assertEquals(GestureExecutionStatus.REJECTED, result?.status)
+            assertTrue(result?.reason.orEmpty().contains("pre_dispatch_revalidation_failed"))
+        }
+
+        fun pageTransitionCancelsOldPageBusinessActionButWaitsForPlatformCallback() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val visualizer = FakeVisualizer(events)
+            var pageGeneration = 12L
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = visualizer,
+                currentPageGeneration = { pageGeneration }
+            )
+            var result: GestureExecutionResult? = null
+    
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "old-page-gesture", windowGeneration = 12L)) { result = it }
+            )
+            val oldPlatformCallback = dispatcher.callback
+            pageGeneration = 13L
+            coordinator.onPageTransition(13L, "test_page_changed")
+    
+            assertEquals(null, result)
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "new-page-too-early", windowGeneration = 13L), {})
+            )
+    
+            // Even if Android reports COMPLETED, a gesture submitted on the old page is a
+            // cancelled business action. The callback drains the old platform slot, then the
+            // first valid command for the new page is dispatched from FIFO.
+            oldPlatformCallback?.onResult(GestureCompletion.COMPLETED)
+            assertEquals(GestureExecutionStatus.CANCELLED, result?.status)
+            assertTrue(result?.reason.orEmpty().contains("test_page_changed"))
+            assertTrue(result?.reason.orEmpty().contains("platform_result=COMPLETED"))
+            assertEquals(2, dispatcher.callbacks.size)
+            dispatcher.callback?.onResult(GestureCompletion.COMPLETED)
+        }
+
         fun visualizationMustBeReadyBeforeDispatch() {
             val events = mutableListOf<String>()
             val dispatcher = FakeDispatcher(events)

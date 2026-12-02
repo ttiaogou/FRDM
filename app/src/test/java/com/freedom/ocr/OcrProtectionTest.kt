@@ -27,8 +27,42 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.fail
 import org.junit.Assert.assertFalse
 import org.autojs.plugin.common.api.PluginInfo
+import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 
 class OcrProtectionTest {
+
+    @Test fun exactTypedSignalIsNonRetryableTimeout() {
+        assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
+        assertFalse(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
+    }
+
+    @Test fun coldTimeoutIsExactAndUsesExistingFreshObservationPolicy() {
+        val marker = OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
+        assertTrue(isColdLoadTimeoutSignal(IllegalStateException(marker)))
+        assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException(marker)))
+        assertFalse(isColdLoadTimeoutSignal(IllegalStateException("prefix $marker")))
+        assertFalse(isColdLoadTimeoutSignal(IllegalArgumentException(marker)))
+        assertFalse(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
+        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+    }
+
+    @Test fun unrelatedErrorsCannotMasqueradeAsTimeout() {
+        assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("other error")))
+        assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("prefix " + OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
+        assertFalse(isNativeInferenceTimeoutSignal(IllegalArgumentException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
+    }
+    @Test fun engineChannelFaultsRequireFreshFrameButOrdinaryFailuresKeepExistingPolicy() {
+        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.BINDER_DIED.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.SERVICE_DISCONNECTED.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.UNKNOWN.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.BIND_TIMEOUT.requiresFreshOcrObservation())
+        assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     @Test fun rejectsEmptyPartialOrUnrelatedSignerSets() {

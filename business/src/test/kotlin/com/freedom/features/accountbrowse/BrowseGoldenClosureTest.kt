@@ -34,6 +34,31 @@ import kotlin.random.Random
 /** The single primary business entry for the browse/detail/return closure. */
 class BrowseGoldenClosureTest {
     @Test
+    fun target_mismatch_is_not_authorized_for_dynamic_recovery() {
+        val recovery = DynamicPageRecovery(
+            scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask { }
+            },
+            targetPackage = { "com.immomo.momo" },
+            currentRunGeneration = { 1L }
+        )
+
+        assertEquals(
+            RecoveryTransactionState.RECOVERING,
+            recovery.observePage(
+                BrowsePageEvidence(
+                    packageName = "other.package",
+                    activityClass = "OtherActivity",
+                    pageKind = BrowsePageKind.DYNAMIC_FEED,
+                    fingerprint = "other-feed",
+                    confidence = 100,
+                    reason = "wrong_target"
+                )
+            )
+        )
+    }
+
+    @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
         val trace = mutableListOf<String>()
         trace += "TARGET:opened"

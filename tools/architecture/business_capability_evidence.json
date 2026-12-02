@@ -98,6 +98,8 @@
     "PrivateMessagesGoldenClosureTest": [
       "abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle",
       "appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts",
+      "capturedCardOnlyViewportAndConfirmedEmptyViewportPermitSearch",
+      "capturedPostScrollTextSlotsStopSearchEvenBeforeOcr",
       "checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact",
       "cloudProcessingIsDeniedUntilUserConsentIsGranted",
       "delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow",
@@ -114,12 +116,18 @@
       "onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes",
       "ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff",
       "partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread",
+      "quotaSlicesRetainReceiptDeduplicationAndReadyReturnProof",
       "reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange",
+      "readFailureIsNotProofOfAbsentMessages",
       "refusesAmbiguousDuplicateTargets",
       "refusesRelocationWhenTheFreshSnapshotIsTruncated",
       "refusesWhenFreshCandidateIsNoLongerExplicitlyUnread",
       "runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim",
       "staleTaskLeaseCannotTransferOrReleaseTheCurrentTask",
+      "swipeRegionMustBeUsableAndInsideFreshMessageList",
+      "taskScopedRecoveryRoutesNeverLeakIntoLegacyUnscopedFingerprintRouter",
+      "unifiedRecoveryRegistryScopesOverlappingLegacyMatchersByTask",
+      "unknownAndForeignPagesDoNotMatchARegisteredBusinessRoute",
       "unknownOrDuplicateJsonPropertiesAreRejected",
       "unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment",
       "unverifiedIdentityCannotRequestModel"
@@ -136,7 +144,8 @@
       "repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait",
       "stablePlatformIdsKeepSameNamedUsersSeparateAndDeduplicateAcrossSnapshots",
       "submittedBackRequiresSettledIndependentSourceProofBeforeRetry",
-      "uncertainProfileScrollResultsNeverQualifyAsDefiniteNonExecution"
+      "uncertainProfileScrollResultsNeverQualifyAsDefiniteNonExecution",
+      "unsafeOrConflictingUnreadEvidenceNeverBecomesSelectableProof"
     ],
     "MomoPrivateFollowUpRecoveryTest": [
       "ambiguousSendDoesNotReopenAlbumEvenAfterTimeout",
@@ -159,6 +168,8 @@
     ],
     "MomoReceivedGreetingsProtectionTest": [
       "ambiguousReceivedGreetingsLabelsAreNotClicked",
+      "cardListControlRequiresMatchingFreshGeometryAndWindow",
+      "cardListControlRequiresUniqueClickableContainedLabelAndExpectedPage",
       "changedCardWindowOrTargetRestartsStabilityCount",
       "descendingPastEntryRemembersAboveAcrossDetailAndReturn",
       "freshSnapshotMustPreserveUniqueLabelAndClickableParentPositionBeforeTap",
@@ -201,9 +212,11 @@
       "secondExpiredAttemptRequiresSafePause",
       "singleImageDoesNotProduceAPlan",
       "sixOfEightMatchingRowsMeetTheSeventyPercentThreshold",
-      "supportsSchedulersThatExecuteTheCallbackImmediately"
+      "supportsSchedulersThatExecuteTheCallbackImmediately",
+      "target_mismatch_is_not_authorized_for_dynamic_recovery"
     ],
     "RunDiagnosticsStabilityTest": [
+      "boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof",
       "detectsChangedSourceFileAfterManifestCreation",
       "exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne",
       "explicitErrorSeverityIsNotDowngradedWithObservationQualityText",
@@ -214,9 +227,11 @@
       "firstEvidencePreservedAndSameReasonStructureDeduplicated",
       "independentLimitEvictsResolvedBeforeUnresolvedEvenWhenResolvedIsNewer",
       "interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak",
+      "largeUncorrelatedPostEventCannotCloseWindowOrConsumeRelatedBudget",
       "longNormalEventStreamRotatesWithoutErasingFaultOrLifecycleEvidence",
       "malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata",
       "neverTouchesRunOwnedByCurrentProcess",
+      "opensCaptureThenExpiresWithoutNextBusinessEvent",
       "ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit",
       "pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal",
       "producerInfoWithErrorWordsIsNeverReinterpreted",
@@ -232,6 +247,7 @@
       "separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges",
       "signatureIsStableForSameCauseAndChangesForDifferentCause",
       "successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit",
+      "unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof",
       "verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences",
       "warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention"
     ],
@@ -239,6 +255,7 @@
       "conversationCorruptLegacyRecordsDoNotRewriteOriginal",
       "corruptOrDuplicateLegacyRecordsNeverMigrateOrOverwrite",
       "crossInstanceClaimAndStateUpdatesRequireTheExactOwner",
+      "durableRecordPreservesMemoryBufferIdentityAndRejectsIllegalTransition",
       "encryptedSegmentRecordsKeepIndependentStateAndRejectUnconfirmedReplay",
       "failedEncryptionAndAtomicPublishDoNotDestroyExistingData",
       "historicalShortRowsMigrateWithoutInventingSendEvidence",
@@ -259,6 +276,7 @@
     ],
     "OcrProtectionTest": [
       "byteBudgetRejectsNewEvidenceWithoutEvictingExistingReview",
+      "coldTimeoutIsExactAndUsesExistingFreshObservationPolicy",
       "coloredEmojiMisreadAsAsciiLetterIsReplacedByExplicitUnknownMarker",
       "concurrentAttemptsAdmitOnlyOneBatch",
       "defaultSelectionPrefersNewerVariantThenStablePackageName",
@@ -266,6 +284,8 @@
       "edgeVisualRegionNeedsSeparateMatchingOcrEvidence",
       "emptyRecognitionIsDistinctFromPluginOrCallFailure",
       "emptyResultIsFailed",
+      "engineChannelFaultsRequireFreshFrameButOrdinaryFailuresKeepExistingPolicy",
+      "exactTypedSignalIsNonRetryableTimeout",
       "exceptionalBindingAndInterruptedWaitReleaseExactlyOnce",
       "independentlyRecognizedLinesSurviveASeparateUncertainVisualLine",
       "lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain",
@@ -289,6 +309,7 @@
       "timeoutDoesNotImplicitlyReleaseTheWorkerLease",
       "transientBindFailureCanRecoverThroughRediscovery",
       "uncertaintyWithinSameLineIsNeverStrippedToAdmitNeighborText",
+      "unrelatedErrorsCannotMasqueradeAsTimeout",
       "visualSymbolWithoutCharacterGeometryMakesWholeLineUncertain"
     ],
     "OcrPluginRuntimeProtectionTest": [
@@ -306,7 +327,13 @@
       "successfulOrRetiredRequestCannotCancelItsSuccessor"
     ],
     "GestureRuntimeProtectionTest": [
-      "platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly"
+      "delayedBusinessTargetRevalidationRejectsBeforeDispatchAndReleasesFifo",
+      "delayedDispatchRevalidatesLiveContextBeforeSubmittingToAndroid",
+      "pageTransitionCancelsOldPageBusinessActionButWaitsForPlatformCallback",
+      "pageTransitionCancelsQueuedCommandsFromTheOldGeneration",
+      "pendingQueueHasABoundedCapacity",
+      "platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly",
+      "queuedDispatcherDeferralIsReportedAndTheQueueContinues"
     ]
   }
 }
