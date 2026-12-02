@@ -185,7 +185,9 @@ class AiReplyObservationRuntime(
     private val privateChatFollowUpPort: com.freedom.features.aireply.ports.PrivateChatFollowUpPort? = null,
     private val isPrivateFollowUpTouchActive: () -> Boolean = { false },
     private val privateImageResourceCount: () -> Int = { 0 },
-    private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) }
+    private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
+    /** Requests an independent read of a held greeting route; never grants write authority. */
+    private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false }
 ) {
     /** Private evidence only; logging is not a recovery decision or operation permit. */
     private fun recordPrivateUnreadDiagnostic(
@@ -3014,8 +3016,18 @@ class AiReplyObservationRuntime(
                 }
                 ReceivedGreetingsTaskFlowController.DecisionKind.DETAIL_READY -> Unit
                 ReceivedGreetingsTaskFlowController.DecisionKind.RETRY_REQUIRED -> {
+                    // The current inbox proof is a reason to ask the route owner for
+                    // another independent snapshot, not a reason to reopen UI writes.
+                    val routeRecheckRequested = verifiedEntrySource &&
+                        chatPagePort.isReceivedGreetingsEntryNavigationPending() &&
+                        onVerifiedGreetingEntryRouteRecheck()
+                    if (routeRecheckRequested) {
+                        onLog("收到招呼入口搜索[ROUTE_RECHECK_REQUESTED]：普通消息列表已独立确认；仅唤醒统一入口取证，保留操作权门禁")
+                    }
                     scheduleReceivedGreetingsRecoveryRetry(
-                        "页面身份/安全导航步骤暂未确认；保留导航现场，不盲目点击或返回"
+                        "页面身份/安全导航步骤暂未确认；保留导航现场，不盲目点击或返回",
+                        if (routeRecheckRequested) AiReplyPageReadPurpose.GREETING_ENTRY_ROUTE_RETRY
+                        else AiReplyPageReadPurpose.FULL_INSPECTION
                     )
                     return
                 }
@@ -4928,7 +4940,7 @@ class AiReplyObservationRuntime(
         }
     }
 
-    fun requestPageRouteObservation(): Boolean {
+    fun requestPageRouteObservation(recoveredTaskId: String? = null): Boolean {
         if (!isAiReplyActive() || !sessionRunStarted) return false
         if (isPrivateFollowUpActive()) {
             if (!pageObservationCoordinator.hasExplicitInspection())
@@ -4946,8 +4958,25 @@ class AiReplyObservationRuntime(
                     schedulePrivateModelFailureRecovery(failure.retryDelayMs)
             }
         }
-        if (hasProtectedPrivateInspection() || hasProtectedSendInspection() ||
-            pageObservationCoordinator.hasExplicitInspection()) return true
+        if (hasProtectedPrivateInspection() || hasProtectedSendInspection()) return true
+        // Only the existing exact-lease READY notification can preempt this specific
+        // entry-route retry. Ordinary startup/events and unrelated recovery timers
+        // retain their original timing and all subsequent live write checks.
+        if (recoveredTaskId == RECEIVED_GREETINGS_TASK_ID &&
+            receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
+            !recoveryContext.pending && !awaitingNormalInboxAfterGreetingsReturn &&
+            !userInteractionActive && !receivedGreetingsUserActive &&
+            !isSendConfirmationPending() && !isConversationDraftPending() && !isSendControlRecoveryPending() &&
+            chatPagePort.isReceivedGreetingsEntryNavigationPending() &&
+            pageObservationCoordinator.hasExplicitInspection() &&
+            pageObservationCoordinator.pendingPageReadPurpose == AiReplyPageReadPurpose.GREETING_ENTRY_ROUTE_RETRY
+        ) {
+            receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt = 0
+            onLog("收到招呼入口搜索[ROUTE_READY_WAKE]：同任务页面恢复READY；取消旧退避，立即获取新快照；不授予操作权")
+            scheduleFullInspectionAfter(0L)
+            return true
+        }
+        if (pageObservationCoordinator.hasExplicitInspection()) return true
         scheduleFullInspection()
         return true
     }
@@ -9954,7 +9983,10 @@ class AiReplyObservationRuntime(
      * The delay grows to a low-frequency ceiling and remains there while the task is active; the
      * recovery transaction has no retry-count termination.
      */
-    private fun scheduleReceivedGreetingsRecoveryRetry(reason: String) {
+    private fun scheduleReceivedGreetingsRecoveryRetry(
+        reason: String,
+        purpose: AiReplyPageReadPurpose = AiReplyPageReadPurpose.FULL_INSPECTION
+    ) {
         if (!sessionRunStarted || !receivedGreetingsTaskActive) return
         receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt += 1
         val retryCount = receivedGreetingsCheckpointVerifier.receivedGreetingsRecoveryRetryAttempt
@@ -9965,7 +9997,7 @@ class AiReplyObservationRuntime(
                 "delay=${delayMs}ms；任务和当前用户进度保持不变；" +
                 "不因重试次数终止恢复"
         )
-        scheduleFullInspectionAfter(delayMs)
+        scheduleFullInspectionAfter(delayMs, purpose)
     }
 
     private fun cancelAiReadinessRetry(resetCount: Boolean) {

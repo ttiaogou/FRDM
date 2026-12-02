@@ -1305,6 +1305,92 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, port.navigateBackCalls)
         }
 
+        /** A route hold during entry search retains the task and only wakes a fresh read. */
+        fun verifyGreetingEntryRouteRetryWakesAfterReady() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val candidate = sessionCandidate(completeBoundaryEvidence = true)
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                receivedGreetingsWorkflowEnabled = true
+                entryNavigationPending = true
+                receivedGreetingsIdleStepAccepted = false
+                receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
+                provideMessageTabPositionEvidence = true
+                page = ChatPageSnapshot(
+                    packageName = "com.immomo.momo",
+                    activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                    pageKind = ChatPageKind.CHAT_LIST,
+                    scannedNodeCount = 80,
+                    editableInputCount = 0,
+                    messageListCount = 0,
+                    sendActionCount = 0,
+                    messageRelatedViewIdCount = 0,
+                    hasChatTab = true,
+                    messageListTarget = null,
+                    inputFieldTarget = null,
+                    chatListViewport = ScreenRect(0, 120, 720, 1480),
+                    chatListCandidates = listOf(candidate),
+                    windowGeneration = 1L
+                )
+            }
+            var held = true
+            var independentRechecks = 0
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
+                onVerifiedGreetingEntryRouteRecheck = {
+                    if (held) { independentRechecks++; true } else false
+                }
+            )
+            activateGreetingTestFlow(runtime)
+            val lease = requireNotNull(tasks.currentLease())
+            val taskId = ReceivedGreetingsTaskController.TASK_ID
+            observeRecovery(runtime)
+            for (delay in listOf(500L, 1_000L, 2_000L)) {
+                assertTrue("missing entry-route retry $delay", scheduler.hasPendingDelay(delay))
+                scheduler.runNextWithDelay(delay)
+            }
+            assertEquals(4, independentRechecks)
+            assertTrue(scheduler.hasPendingDelay(5_000L))
+            assertEquals(lease, tasks.currentLease())
+            assertNull(manager.snapshot(taskId))
+            val retired = scheduler.pendingCallback(5_000L)
+            val readsBefore = port.fullInspections
+            val stepsBefore = port.receivedGreetingsIdleSteps
+            // A passive event or another task's READY cannot consume the hold.
+            assertTrue(runtime.requestPageRouteObservation())
+            assertTrue(runtime.requestPageRouteObservation(recoveredTaskId = PrivateMessagesTaskController.TASK_ID))
+            assertTrue(scheduler.hasPendingDelay(5_000L))
+            held = false
+            port.receivedGreetingsIdleStepAccepted = true
+            assertTrue(runtime.requestPageRouteObservation(recoveredTaskId = taskId))
+            assertFalse(scheduler.hasPendingDelay(5_000L))
+            assertTrue(scheduler.hasPendingDelay(0L))
+            // Deliver an already dequeued stale callback; it must not read or advance.
+            retired()
+            assertEquals(readsBefore, port.fullInspections)
+            assertEquals(stepsBefore, port.receivedGreetingsIdleSteps)
+            scheduler.runNextWithDelay(0L)
+            assertTrue(port.fullInspections > readsBefore)
+            assertTrue(port.receivedGreetingsIdleSteps > stepsBefore)
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertTrue(logs.any { it.contains("ROUTE_READY_WAKE") })
+            // A new hold starts at the first backoff interval, not the retired 5s.
+            held = true
+            port.receivedGreetingsIdleStepAccepted = false
+            observeRecovery(runtime)
+            assertTrue(scheduler.hasPendingDelay(500L))
+        }
+
         fun verifyGreetingDetailRecoveryRetainsVisit() {
             val scheduler = FakeScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
