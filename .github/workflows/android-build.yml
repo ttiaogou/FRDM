@@ -252,16 +252,22 @@ jobs:
                   assert actual_files == targets
                   assert all(not (isolated / p).exists() for p in legacy_paths)
                   print("MIGRATION_ISOLATED_FILES", len(actual_files), "legacy_absent", len(legacy_paths), flush=True)
-                  result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v"], cwd=isolated, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  # Capture actual unittest result callbacks, not interleaved stdout/stderr.
+                  report = Path(temp) / "migration-results.json"
+                  runner = "import json\nimport sys\nimport unittest\nfrom pathlib import Path\n\nclass MigrationResult(unittest.TextTestResult):\n    def __init__(self, *args, **kwargs):\n        super().__init__(*args, **kwargs)\n        self.passed_ids = []\n\n    def addSuccess(self, test):\n        super().addSuccess(test)\n        self.passed_ids.append(test.id())\n\nsuite = unittest.defaultTestLoader.discover(\"tools/architecture\", pattern=\"test_*.py\")\nresult = unittest.TextTestRunner(verbosity=2, resultclass=MigrationResult).run(suite)\nPath(sys.argv[1]).write_text(json.dumps({\n    \"passed\": result.passed_ids, \"ran\": result.testsRun,\n    \"failures\": len(result.failures), \"errors\": len(result.errors),\n    \"skipped\": len(result.skipped), \"expected_failures\": len(result.expectedFailures),\n    \"unexpected_successes\": len(result.unexpectedSuccesses),\n}), encoding=\"utf-8\")\nraise SystemExit(0 if result.wasSuccessful() else 1)\n"
+                  result = subprocess.run([sys.executable, "-c", runner, str(report)], cwd=isolated, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                   print(result.stdout, flush=True)
-                  actual_ids = re.findall(r"\btest_\w+ \((test_\w+\.\w+\.test_\w+)\) \.\.\. ok", result.stdout)
+                  import json
+                  counts = json.loads(report.read_text(encoding="utf-8"))
+                  actual_ids = counts["passed"]
                   expected_ids = {b for _, b in pairs}
                   missing = expected_ids - set(actual_ids)
                   extra = set(actual_ids) - expected_ids
-                  print("MIGRATION_ISOLATED_RESULT", "passed", len(actual_ids), "missing", sorted(missing), "extra", sorted(extra), "returncode", result.returncode, flush=True)
+                  nonpass = {key: counts[key] for key in ("failures", "errors", "skipped", "expected_failures", "unexpected_successes")}
+                  print("MIGRATION_ISOLATED_RESULT", "passed", len(actual_ids), "ran", counts["ran"], "missing", sorted(missing), "extra", sorted(extra), "nonpass", nonpass, "returncode", result.returncode, flush=True)
                   hard = subprocess.run([sys.executable, "tools/architecture/verify_boundaries.py", "--root", ".", "--show-advisories"], cwd=isolated)
                   print("MIGRATION_ISOLATED_HARD_CHECK", hard.returncode, flush=True)
-                  assert result.returncode == 0 and len(actual_ids) == 171 and not missing and not extra and hard.returncode == 0
+                  assert result.returncode == 0 and counts["ran"] == len(actual_ids) == len(set(actual_ids)) == 171 and not missing and not extra and not any(nonpass.values()) and hard.returncode == 0
               finally:
                   subprocess.run(["git", "worktree", "remove", "--force", str(isolated)], cwd=root, check=True)
           assert not issues, "Migration AST/binding review required; no legacy retirement authorized"

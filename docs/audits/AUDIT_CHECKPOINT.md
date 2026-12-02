@@ -10,6 +10,14 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第四阶段：独立运行结果采集修复（2026-12-01）
+
+- reviewedHead: `6832f4c615e6611574a8aecf23953579bdf30806`；reviewedTree: `c21c893ef22ba832ff4f4b23a8ca633cf272e52f`；PP-DEV。失败 [CI 46787414538 / architecture job 143140860699](https://github.com/ttiaogou/FRDM/actions/runs/46787414538/job/143140860699)：原 discovery 342 PASS，硬检测 PASS；迁移 AST methods=171、fixtures=19、global_bindings=280、issues=0；引用扫描 tracked_text=711、non_text=2、retained_review=0。隔离工作树旧文件全部不存在，unittest 实际 Ran 171 tests in 99.516s / OK / returncode=0，独立硬检测 0。临时程序把通过统计为170，唯一缺失 ID 为 DocumentReferenceInventoryTest.test_repository_document_reference_inventory，其 G01A_SCAN/REF 等 stdout 插在 verbose 测试名称及 ok 之间；正则匹配遗漏造成末尾 AssertionError，构建/CodeQL 后续门禁正常阻断。业务门禁通过。该问题属于验证器结果采集，不属于生产或迁移测试失败。
+- 仅修复临时独立验证结果采集：用相同 unittest discovery 和标准 TextTestRunner，通过 TextTestResult.addSuccess 实际成功回调获取 test.id()，JSON 单独写入临时目录而非解析混合日志；完整 stdout/stderr 仍输出供追溯。保留精确171个 ID、退出码、独立硬检测及所有既有 AST/引用断言；额外显式核验 testsRun=171、成功 ID 不重复、失败/错误/跳过/预期失败/意外成功均为0。未改任何测试方法、生产代码、旧文件、CI 原门禁或发布条件。
+- 本地以独立合成 unittest 夹具验证修复机制：有输出的正常测试复现原正则少计（1/2），结构化回调正确记录2/2；跳过、断言失败、缺失用例三个负例均拒绝。该夹具不是仓库实际测试，完整验证以新 CI 为准。原始失败日志保留为证据；历史/现行文档引用仍待分类处理，旧文件未获最终退役资格，本次不提前切换。
+
+
 ## PP-DEV 架构测试体系重建第四阶段：覆盖对照与独立运行验证（2026-12-01）
 
 - reviewedHead: `7b3c2aa4b667c159faac6753ccc308c4ddc1fd04`；reviewedTree: `8271df5e7b90dd3367cea3e62a58e4460518a6d1`；PP-DEV。冻结备份 `1c8674fecf14b68ba09c9783f2201a03e156477d`（tree f8864c7229e1695a07a2c18709a462fbc144ef62）复核通过。完整 Git Tree 对照证明原 55 个旧 test_*.py blob 全部不变；冻结后仅新增 9 个职责测试文件、修改现有检查点。前一完整 [CI 46785849697](https://github.com/ttiaogou/FRDM/actions/runs/46785849697/job/143135449130) 实际发现 342 个用例、342 PASS、0 failure/error/skip（177.867s），171 原 ID 与 171 新 ID 均与检查点映射一致；原架构硬检测、行为门禁、两 APK 构建和 CodeQL 全部通过；发布跳过。此为并存执行证据，不等同独立运行证明。
