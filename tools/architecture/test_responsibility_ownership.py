@@ -1,0 +1,936 @@
+"""A02: component responsibility, state ownership and authority construction.
+
+Migrated active tests from the frozen PP-DEV baseline.
+Original tests remain active until the verified cutover.
+"""
+import fnmatch
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_boundaries as guard  # noqa: E402
+from tools.architecture.verify_boundaries import (
+    ALLOWED_PROJECT_DEPENDENCIES, EXPECTED_MODULES, kotlin_sources,
+    mask_kotlin_non_code, project_dependencies, strip_gradle_comments,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+DOMAIN_OWNERS = {
+  "FreedomApplication": "app/src/main/java/com/freedom/app/FreedomApplication.kt",
+  "AppCompositionRoot": "app/src/main/java/com/freedom/app/AppCompositionRoot.kt",
+  "RunGenerationClock": "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt",
+  "RunSessionCoordinator": "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt",
+  "TaskExecutionController": "core/src/main/kotlin/com/freedom/core/runtime/TaskExecutionController.kt",
+  "UnifiedRecoveryTransactionManager": "business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt",
+  "RecoveryContext": "business/src/main/kotlin/com/freedom/features/recovery/RecoveryContext.kt",
+  "PrivateMessagesTraversalTaskExecutor": "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt",
+  "ReceivedGreetingsTaskFlowController": "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt",
+  "MomoSayHiTraversalState": "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt",
+  "ChatMessageReadCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt",
+  "AiReplyTaskOwnership": "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt",
+  "AccountBrowseSessionStateOwner": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt",
+  "AccountBrowseRuntime": "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt",
+  "AiReplyDraftCoordinator": "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt",
+  "LocalConversationRepository": "app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt",
+  "LocalReplyTaskRepository": "app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt",
+  "RunDiagnosticsManager": "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt",
+  "OcrManager": "app/src/main/java/com/freedom/ocr/OcrManager.kt",
+  "GestureExecutionCoordinator": "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt"
+}
+EDGES = {
+  "app/src/main/java/com/freedom/app/FreedomApplication.kt": [
+    "compositionRoot = AppCompositionRoot(this)"
+  ],
+  "app/src/main/java/com/freedom/app/AppCompositionRoot.kt": [
+    "TaskCoordinator(uiOperationOwnershipCoordinator)",
+    "currentRunGeneration = runGenerationClock::current",
+    "generationClock = root.runGenerationClock",
+    "taskCoordinator = root.taskCoordinator",
+    "recoveryTransactionManager = root.recoveryTransactionManager",
+    "RunMode.ACCOUNT_BROWSE to accountBrowseRuntimeAdapter",
+    "RunMode.AI_REPLY to AiReplyModeRuntimeAdapter(",
+    "runSessionCoordinator.dispatchTargetApplicationEvent(notification.event)",
+    "runSessionCoordinator.dispatchGlobalTouchEvent(notification.event)",
+    "runSessionCoordinator.dispatchActivityTransition(notification.activityClass)",
+    "replyTaskRepository = root.replyTaskRepository",
+    "replySegmentTaskRepository = root.replySegmentTaskRepository",
+    "policyRegistry = root.aiReplyPolicyRegistry"
+  ],
+  "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt": [
+    "accessibilityEventForwarder.accept(event)"
+  ],
+  "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt": [
+    "if (runMode == null) pipeline.processWithoutRuntime(event)",
+    "else pipeline.process(event, runMode)"
+  ],
+  "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt": [
+    "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))",
+    "unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.GlobalTouch(routedTouchEvent))"
+  ],
+  "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt": [
+    "private var generation = 0L",
+    "private var pageRuntime: PageRuntimeSessionState? = null",
+    "route.lifecycle != PageRuntimeLifecycle.READY",
+    "route.runGeneration != generationClock.current()",
+    "lease.taskId != route.taskId || lease.runGeneration != route.runGeneration",
+    "tasks.withOwnershipBarrier(action)",
+    "mode?.let { runtimes[it]?.onTargetApplicationEvent(event) }"
+  ],
+  "core/src/main/kotlin/com/freedom/core/runtime/TaskCoordinator.kt": [
+    "private var activeLease: TaskLease? = null",
+    "uiOperationOwnership.tryAcquire(taskId, runGeneration)",
+    "uiOperationOwnership.transfer(current.uiOperationLease, nextTaskId)",
+    "uiOperationOwnership.isCurrent(lease.uiOperationLease)"
+  ],
+  "core/src/main/kotlin/com/freedom/core/runtime/UiOperationOwnershipCoordinator.kt": [
+    "private var activeLease: UiOperationLease? = null"
+  ],
+  "core/src/main/kotlin/com/freedom/core/runtime/TaskExecutionController.kt": [
+    "private var lease: TaskLease? = null",
+    "taskCoordinator.tryAcquire(taskId, generation)",
+    "taskCoordinator.transfer(current, taskId)"
+  ],
+  "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt": [
+    "override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = runtime().schedule(event)"
+  ],
+  "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt": [
+    "private val taskExecutionController = TaskExecutionController(",
+    "workflow().onTargetAppEvent(platformType, event.eventTimeMillis)"
+  ],
+  "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt": [
+    "private val accountBrowseRuntime by lazy(LazyThreadSafetyMode.NONE)",
+    "AccountBrowseRuntime("
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
+    "private val taskOwnership = AiReplyTaskOwnership(",
+    "private val receivedGreetingsTaskFlow = ReceivedGreetingsTaskFlowController(",
+    "private val privateMessagesTraversalTaskExecutor = PrivateMessagesTraversalTaskExecutor()",
+    "inspectPage = { chatPagePort.inspectChatPage() }",
+    "sharedManager = recoveryTransactionManager"
+  ],
+  "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt": [
+    "private val sessionStateOwner = AccountBrowseSessionStateOwner()",
+    "val session: AccountBrowseSessionStatePort = sessionStateOwner.port",
+    "private val stateMachine = AccountBrowseStateMachine()"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt": [
+    "var currentSessionBinding: CurrentSessionBinding? = null",
+    "var currentSessionSendConfirmed = false"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt": [
+    "var greetingChatBinding: GreetingChatBinding? = null",
+    "var confirmedGreetingSend: ConfirmedGreetingSend? = null"
+  ],
+  "app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt": [
+    "private val processedRowKeys = LinkedHashSet<String>()",
+    "private val deferredRowKeys = LinkedHashSet<String>()"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt": [
+    "private var requestGeneration = 0L",
+    "var draftVisitToken = java.util.UUID.randomUUID().toString()"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt": [
+    "private val delegate = TaskExecutionController(",
+    "val privateSliceQuota = AiReplyTaskSliceQuota()",
+    "val greetingSliceQuota = AiReplyTaskSliceQuota()"
+  ],
+  "business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt": [
+    "private val transactions = LinkedHashMap<LaneKey, TransactionSnapshot>()"
+  ],
+  "business/src/main/kotlin/com/freedom/features/recovery/RecoveryEventDispatcher.kt": [
+    "sharedManager?.dispatch(",
+    "manager.onUnboundEvent(RecoveryTransactionEvent.VerificationSample(stable = false))"
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
+    "private val pending = AtomicBoolean(false)",
+    "private val generation = AtomicLong(0L)",
+    "createGateway(configuration).decide("
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt": [
+    "private val engine = AiReplyDecisionEngine(",
+    "return engine.decide("
+  ],
+  "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionEngine.kt": [
+    "modelProvider.generate(request)"
+  ],
+  "app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt": [
+    "private var contacts = loadContacts()",
+    "private var messages = loadMessages()"
+  ],
+  "app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt": [
+    "private val processLock = Any()",
+    "override fun tryClaim("
+  ],
+  "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt": [
+    "private var activeRun: ActiveRun? = null",
+    "private var finalizingRun: ActiveRun? = null",
+    "private var finalizationPending: Boolean = false"
+  ],
+  "app/src/main/java/com/freedom/ocr/OcrManager.kt": [
+    "private val activeRequestLock = Any()",
+    "private var activeRequestId: String? = null",
+    "private var activePlugin: BoundOcrPlugin? = null"
+  ],
+  "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt": [
+    "commandCompiler.compile(validatedRequest, policyDecision)",
+    "validator.validateAndApprove(command)",
+    "return executor.execute(approvedCommand, listener)"
+  ],
+  "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt": [
+    "private val pendingExecutions = ArrayDeque<ActiveExecution>()",
+    "taskCoordinator?.withCurrentLease(taskLease, submitToPlatform)",
+    "dispatcher.dispatchGesture(command.gesture,"
+  ],
+  "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt": [
+    "service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {"
+  ]
+}
+
+def owner_violations(sources):
+    issues = []
+    masked = {path: mask_kotlin_non_code(code) for path, code in sources.items()}
+    for name, owner in DOMAIN_OWNERS.items():
+        pattern = r"\b(?:class|object|interface)\s+" + re.escape(name) + r"\b"
+        found = sorted(path for path, code in masked.items() for _ in re.finditer(pattern, code))
+        if found != [owner]:
+            issues.append(name + ": expected " + owner + ", found " + str(found))
+    return issues
+
+def edge_violations(sources):
+    issues = []
+    for path, tokens in EDGES.items():
+        code = sources.get(path, "")
+        for token in tokens:
+            if token not in code:
+                issues.append(path + ": missing live boundary " + token)
+    return issues
+
+class DomainOwnershipTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sources = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8")
+                       for p in kotlin_sources(ROOT)}
+
+    def test_additional_domain_owner_declarations_and_live_integration_edges(self):
+        self.assertEqual([], owner_violations(self.sources))
+        self.assertEqual([], edge_violations(self.sources))
+
+    def test_missing_or_duplicate_authority_and_disconnected_edge_are_rejected(self):
+        for name, path in DOMAIN_OWNERS.items():
+            # Use tiny source fixtures here; the production check above spans the entire checkout.
+            original = {p: "class " + n + "\n" for n, p in DOMAIN_OWNERS.items()}
+            original[path] = "class " + name
+            changed = dict(original)
+            changed["unexpected/src/main/kotlin/Duplicate.kt"] = "class " + name
+            self.assertTrue(any(issue.startswith(name + ":") for issue in owner_violations(changed)), name)
+            del changed[path]
+            del changed["unexpected/src/main/kotlin/Duplicate.kt"]
+            self.assertTrue(any(issue.startswith(name + ":") for issue in owner_violations(changed)), name)
+        for path, tokens in EDGES.items():
+            token = tokens[0]
+            self.assertIn(token, self.sources[path])
+            changed = dict(self.sources)
+            changed[path] = changed[path].replace(token, "R09A_REMOVED_EDGE")
+            self.assertTrue(any(token in issue for issue in edge_violations(changed)), path)
+
+MOMO = "app/src/main/java/com/freedom/adapters/social/momo/"
+RULES = {
+    "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt": [
+        ["private val sayHiTraversalState = MomoSayHiTraversalState(",1],
+        ["private val sayHiNavigationFlowController = MomoSayHiNavigationFlowController(",1],
+        ["private val receivedGreetingsEntrySearchController = MomoReceivedGreetingsEntrySearchController(",1],
+        ["private val draftTransaction = MomoDraftTransactionController(",1],
+        ["private val privateFollowUpController = MomoPrivateFollowUpController(",1],
+        ["private val imageTransaction = MomoImageSendTransactionController(",1],
+        ["private val interceptionTransaction = MomoInterceptionTransactionController(",1],
+        ["private var privateFollowUp: PrivateFollowUpTransaction?",0],
+        ["private val inboxIdentityCaptureLock",0],
+        ["submitPrivateFollowUpStep = privateFollowUpController::submitPrivateFollowUpStep",1],
+        ["privateFollowUpController.submitPrivateFollowUpStep(child, PrivateFollowUpStage.WAIT_SEND_RESULT)",2],
+        ["privateFollowUpController.submitPrivateFollowUpStep(child, next)",1],
+        ["isBoundAiReplyUiOperationOwned = isBoundAiReplyUiOperationOwned,",2],
+        ["private fun submitPrivateFollowUpStep(",0],
+        ["private fun persistPrivateFollowUpStep(",0],
+        ["reconcileInterception = interceptionTransaction::reconcileInterception",1],
+        ["observeImage = imageTransaction::observe",1],
+        ["observeInterception = interceptionTransaction::observe",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt": [
+        ["val inboxIdentity = MomoInboxIdentityCaptureState(contactIdentityManager)",1],
+        ["internal class MomoInboxIdentityCaptureState(",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt": [
+        ["@Volatile private var privateFollowUp: PrivateFollowUpTransaction? = null",1],
+        ["val image = MomoImageSendState()",1],
+        ["val interceptionState = MomoInterceptionState()",1],
+        ["!isBoundAiReplyUiOperationOwned(child.target.taskLease)",1],
+        ["if (!persistPrivateFollowUpStep(child, previous))",1],
+        ["if (child.inFlight)",1],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendTransactionController.kt": [
+        ["internal class MomoImageSendTransactionController(",1],
+        ["internal class PrivateFollowUpTransaction(",0],
+        ["private var privateFollowUp:",0],
+    ],
+    "app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionTransactionController.kt": [
+        ["internal class MomoInterceptionTransactionController(",1],
+        ["private var privateFollowUp:",0],
+    ],
+    "app/src/main/java/com/freedom/app/AppCompositionRoot.kt": [
+        ["MomoSocialAdapter(",1],
+        ["inputPort = momoSocialAdapter,",1],
+        ["sendPort = momoSocialAdapter,",1],
+        ["privateChatFollowUpPort = momoSocialAdapter,",1],
+        ["aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()",1],
+        ["inspectObservedChildPageReadiness = { root, activity, mode ->",1],
+        ["momoSocialAdapter.inspectObservedPrivateFollowUpReadiness(root, activity, mode)",1],
+    ],
+    "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt": [
+        ["ownsTransaction = { ownsPrivateFollowUp(child) }",1],
+        ["val observed = runCatching { port.observe() }",1],
+        ["if (!port.privateFollowUpSucceeded())",1],
+    ],
+}
+
+def platform_ownership_violations(sources):
+    issues = []
+    for path, rules in RULES.items():
+        source = sources.get(path)
+        if source is None:
+            issues.append("Missing integration owner: " + path)
+            continue
+        for token, expected in rules:
+            actual = source.count(token)
+            if actual != expected:
+                issues.append(f"{path}: {token}: expected {expected}, got {actual}")
+    return issues
+
+
+class PlatformComponentOwnershipTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in RULES}
+
+    def test_reviewed_single_owners_and_live_wiring(self):
+        self.assertEqual([], platform_ownership_violations(self.sources))
+
+    def test_missing_owner_duplicate_state_and_disconnected_ports_fail_closed(self):
+        adapter = MOMO + "MomoSocialAdapter.kt"
+        shared = MOMO + "MomoPrivateFollowUpController.kt"
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        for path, old, new in (
+            (adapter, "observeImage = imageTransaction::observe", "observeImage = unchecked"),
+            (adapter, "observeInterception = interceptionTransaction::observe", "observeInterception = unchecked"),
+            (adapter, "submitPrivateFollowUpStep = privateFollowUpController::submitPrivateFollowUpStep", "submitPrivateFollowUpStep = unchecked"),
+            (adapter, "private val privateFollowUpController = MomoPrivateFollowUpController(", "private var privateFollowUp: PrivateFollowUpTransaction? = null"),
+            (shared, "if (!persistPrivateFollowUpStep(child, previous))", "if (false)"),
+            (root, "privateChatFollowUpPort = momoSocialAdapter,", "privateChatFollowUpPort = other,"),
+            (root, "aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()", "false"),
+        ):
+            with self.subTest(path=path, token=old):
+                self.assertIn(old, self.sources[path])
+                changed = dict(self.sources)
+                changed[path] = changed[path].replace(old, new, 1)
+                self.assertTrue(platform_ownership_violations(changed))
+        for path in RULES:
+            with self.subTest(missing=path):
+                changed = dict(self.sources)
+                del changed[path]
+                self.assertTrue(platform_ownership_violations(changed))
+
+AI = "business/src/main/kotlin/com/freedom/features/aireply/"
+RUNTIME = AI + "AiReplyObservationRuntime.kt"
+PAGE_OWNER = AI + "MomoPageObservationCoordinator.kt"
+PRIVATE_OWNER = AI + "PrivateMessagesTraversalTaskExecutor.kt"
+GREETING_OWNER = AI + "ReceivedGreetingsTaskFlowController.kt"
+READ_OWNER = AI + "ChatMessageReadCoordinator.kt"
+PAGE_STATE = {"pageInspectionTask", "fullInspectionCallbackToken", "pendingPageReadPurpose",
+              "regionRefreshTask", "lastPageInspection", "lastConfirmedChatListInspection", "lastRegionFingerprint"}
+EVIDENCE_OWNERS = {
+    "AiReplyPageEvidence.kt": (
+        "recoveryStructuralKey", "isMessageViewportPositionedAgainstTab",
+        "hasRelevantMessageStructureDelta", "pageIdentityChanged", "hasSameWindowSession",
+        "windowSessionKey", "selfNavigationMatchesInspection", "chatSurfaceKey",
+    ),
+    "PrivateMessageCandidateEvidence.kt": (
+        "countEligiblePrivateRows", "countAffectedEligibleRows", "hasOnlyVerifiedEligiblePrivateRows",
+        "formatUnreadAudit",
+    ),
+    "ReceivedGreetingsChatEvidence.kt": (
+        "matchesReceivedGreetingsChatHeader", "collectReceivedGreetingsChatWindowEvidence",
+        "verifyReceivedGreetingsChatWindowEvidence", "hasOffscreenGreetingChatLocators",
+    ),
+    "ChatMessageReadEvidence.kt": (
+        "matchesMessageReadWindowEvidence", "matchesPrivateMessageReadPageEvidence",
+        "sendConfirmationPageEvidenceRejectionReason", "sendConfirmationBatchEvidenceRejectionReason",
+        "countMergedOcrTargets", "createOcrDebugFingerprint", "escapeOcrDebugText",
+    ),
+    "AiReplyPageDiagnostics.kt": (
+        "summarize", "formatChatListSessionSummary", "formatNodeTreeProbeSummary", "formatNodeEvidence",
+    ),
+}
+STATE = (
+    "receivedGreetingsTaskFlow", "pageInspectionTask", "fullInspectionCallbackToken",
+    "pendingPageReadPurpose", "regionRefreshTask", "lastPageInspection",
+    "lastConfirmedChatListInspection", "lastRegionFingerprint", "lastMessageFingerprint",
+    "loggedOcrDebugFingerprints", "contactMessageLedger", "ocrDebugBatchLimitLogged",
+    "messageReadCoordinator", "recoveryContext", "privateMessagesTraversalTaskExecutor",
+    "pageReadCoordinator", "greetingChatBinding", "currentSessionBinding", "activePrivateFollowUp",
+)
+FORBIDDEN = (
+    "TaskCoordinator", "TaskLease", "TaskScheduler", "RecoveryContext", "ChatPagePort",
+    "ChatMessagePort", "GestureApi", "AccessibilityNodeInfo", "android.accessibilityservice",
+    "inspectChatPage(", "dispatchGesture(", "onLog(", "onDiagnosticLog(",
+)
+ENTRY = "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt"
+PIPELINE = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt"
+COMPOSITION = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+SESSION = "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt"
+WIRING = {
+    ENTRY: ("accessibilityEventForwarder.accept(event)",),
+    PIPELINE: ("unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))",),
+    COMPOSITION: ("runSessionCoordinator.dispatchTargetApplicationEvent(notification.event)",
+                  "AiReplyObservationRuntime("),
+    SESSION: ("mode?.let { runtimes[it]?.onTargetApplicationEvent(event) }",),
+    RUNTIME: (
+        "ChatMessageReadCoordinator(", "AiReplyPageReadCoordinator(",
+        "inspectPage = { chatPagePort.inspectChatPage() }", "isResultCurrent = ::isMessageReadResultCurrent",
+        "handleMessageReadBatch(batch, requestedSnapshot)",
+        "if (batch.status == MessageReadStatus.WINDOW_STALE) return false",
+        "matchesMessageReadWindowEvidence(snapshot, batch, active, expectedWindowSessionKey)",
+        "privateMessagesTraversalTaskExecutor.ambiguousSessionIdentityKeys,",
+        "privateMessagesTraversalTaskExecutor.attemptedSessionKeys",
+        "verifyReceivedGreetingsChatWindowEvidence(", "greetingBindingRejectReason(active)",
+        "summarize(inspection)", "logStructureEvidence(inspection)", ".map(::formatNodeEvidence)",
+        "MAX_LOGGED_STRUCTURE_EVIDENCE = 256", "MAX_STRUCTURE_LOG_LINE_CHARS = 3_500",
+    ),
+}
+
+
+def evidence_ownership_violations(sources):
+    issues = []
+    runtime = sources.get(RUNTIME, "")
+    helper_sources = {name: sources.get(AI + name, "") for name in EVIDENCE_OWNERS}
+    for name, methods in EVIDENCE_OWNERS.items():
+        source = helper_sources[name]
+        for method in methods:
+            declaration = r"\bfun\s+" + re.escape(method) + r"\s*\("
+            if len(re.findall(declaration, source)) != 1:
+                issues.append(name + ": missing or duplicate owner for " + method)
+            if re.search(declaration, runtime) or any(
+                re.search(declaration, other) for other_name, other in helper_sources.items()
+                if other_name != name
+            ):
+                issues.append(name + ": duplicate owner outside helper for " + method)
+        for token in FORBIDDEN:
+            if token in source:
+                issues.append(name + ": forbidden dependency " + token)
+    for state in STATE:
+        declaration = r"\b(?:val|var)\s+" + re.escape(state) + r"\b"
+        if state == "regionRefreshTask":
+            if any(re.search(declaration, source) for source in sources.values()):
+                issues.append("Retired region refresh handle reintroduced")
+        elif state in PAGE_STATE:
+            owner = sources.get(PAGE_OWNER, "")
+            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+                issues.append("Page observation state ownership changed: " + state)
+        elif state == "lastMessageFingerprint":
+            owner = sources.get(READ_OWNER, "")
+            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+                issues.append("Message read state ownership changed: " + state)
+        elif state == "greetingChatBinding":
+            owner = sources.get(GREETING_OWNER, "")
+            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+                issues.append("Greeting visit binding state ownership changed: " + state)
+        elif state in {"currentSessionBinding", "activePrivateFollowUp"}:
+            owner = sources.get(PRIVATE_OWNER, "")
+            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+                issues.append("Private visit binding state ownership changed: " + state)
+        elif len(re.findall(r"\bprivate\s+(?:val|var)\s+" + re.escape(state) + r"\b", runtime)) != 1:
+            issues.append("Runtime state declaration changed: " + state)
+        if any(re.search(declaration, source) for source in helper_sources.values()):
+            issues.append("Runtime state duplicated in helper: " + state)
+    for path, tokens in WIRING.items():
+        for token in tokens:
+            if token not in sources.get(path, ""):
+                issues.append(path + ": disconnected boundary " + token)
+    return issues
+
+
+class ReadOnlyEvidenceOwnershipTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        paths = set(WIRING) | {AI + name for name in EVIDENCE_OWNERS} | {PAGE_OWNER, PRIVATE_OWNER, GREETING_OWNER, READ_OWNER}
+        cls.sources = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
+
+    def test_integrated_single_owners_state_and_entry_wiring(self):
+        self.assertEqual([], evidence_ownership_violations(self.sources))
+
+    def test_duplicate_owner_state_or_disconnected_boundary_fails_closed(self):
+        for path in self.sources:
+            with self.subTest(missing=path):
+                changed = dict(self.sources)
+                del changed[path]
+                self.assertTrue(evidence_ownership_violations(changed))
+        for path, fragment in (
+            (RUNTIME, "\nprivate fun summarize() = \"duplicate\"\n"),
+            (AI + "AiReplyPageEvidence.kt", "\nprivate var lastPageInspection = null\n"),
+            (AI + "ChatMessageReadEvidence.kt", "\nprivate fun bypass() = dispatchGesture()\n"),
+            (AI + "AiReplyPageDiagnostics.kt", "\nprivate fun write() = onLog(\"raw\")\n"),
+        ):
+            with self.subTest(path=path, fragment=fragment):
+                changed = dict(self.sources)
+                changed[path] += fragment
+                self.assertTrue(evidence_ownership_violations(changed))
+        for path, token in (
+            (ENTRY, "accessibilityEventForwarder.accept(event)"),
+            (COMPOSITION, "runSessionCoordinator.dispatchTargetApplicationEvent(notification.event)"),
+            (RUNTIME, "isResultCurrent = ::isMessageReadResultCurrent"),
+            (RUNTIME, "if (batch.status == MessageReadStatus.WINDOW_STALE) return false"),
+        ):
+            with self.subTest(path=path, token=token):
+                self.assertIn(token, self.sources[path])
+                changed = dict(self.sources)
+                changed[path] = changed[path].replace(token, "Unit", 1)
+                self.assertTrue(evidence_ownership_violations(changed))
+
+STATE_RUNTIME = "AiReplyObservationRuntime.kt"
+ADAPTER = "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt"
+FIELDS = {
+  "MomoPageObservationCoordinator.kt": [
+    "pageInspectionTask",
+    "fullInspectionCallbackToken",
+    "pendingPageReadPurpose",
+    "regionRefreshTask",
+    "lastPageInspection",
+    "lastConfirmedChatListInspection",
+    "lastRegionFingerprint"
+  ],
+  "PrivateMessagesTraversalTaskExecutor.kt": [
+    "currentSessionBinding",
+    "expectedPrivateSessionDetailNavigation",
+    "incompleteUnreadRelocationWait",
+    "identityCaptureSessionKey",
+    "identityCaptureStartedAtMs",
+    "identityCaptureRetryCount",
+    "identityCaptureTerminalSessionKey",
+    "identityCaptureTimeoutTask",
+    "missedPrivateSessionTapKey",
+    "missedPrivateSessionTapCount",
+    "confirmedPrivateReturnBackRetryCount",
+    "confirmedPrivateReturnAwaitingRecovery",
+    "sessionSafeViewportRetryTask",
+    "sessionSafeViewportRetryCount",
+    "sessionSafeViewportRetryGeneration",
+    "activePrivateFollowUp",
+    "currentSessionSendConfirmed",
+    "confirmedPrivateCompletionReceipt"
+  ],
+  "ReceivedGreetingsTaskFlowController.kt": [
+    "greetingChatBinding",
+    "confirmedGreetingSend"
+  ],
+  "ChatMessageReadCoordinator.kt": [
+    "messageReadRetryTask",
+    "messageReadRetryCount",
+    "lastMessageFingerprint",
+    "latestGreetingMessageBatch",
+    "latestPrivateMessageBatch",
+    "greetingModelFailureRecovery",
+    "greetingModelFailureRecoveryTask",
+    "draftVisitToken",
+    "draftReadRetries",
+    "draftRetryTask",
+    "stableVisualReadFailure",
+    "deferredPrivateReadReturnVisit",
+    "ocrAdmissionRetryTask",
+    "ocrAdmissionRetryAttempt",
+    "ocrAdmissionRetryGeneration",
+    "privateOcrRecoveryAttempt",
+    "privateModelFailureRecovery",
+    "privateModelFailureRecoveryTask",
+    "privateModelRetryAwaitingDraft",
+    "deferredSendProofRetryAttempt"
+  ],
+  "AiReplyTaskOwnership.kt": [
+    "privateToGreetingsHandoff",
+    "privateSliceQuota",
+    "greetingSliceQuota",
+    "pendingPrivateQuotaReceipt",
+    "privateQuotaReturnReady",
+    "pairWake",
+    "privateRelocationRetryOwed",
+    "crossTaskGreetingsHandoffRetryGate",
+    "crossTaskGreetingsHandoffRetryTask"
+  ],
+  "AiReplySessionTraversalCoordinator.kt": [
+    "snapshotRecoveryStartedAtMs"
+  ],
+  "PageRecoveryVerificationGate.kt": [
+    "lastRecoveryAndroidReadinessWait",
+    "receivedGreetingsRecoveryVerificationPending",
+    "receivedGreetingsRecoveryVerifiedForNextSnapshot",
+    "messageListRecoveryVerificationPending"
+  ],
+  "MessageListCheckpointVerification.kt": [
+    "messageRecoveryRetryAttempt"
+  ],
+  "ReceivedGreetingsCheckpointVerification.kt": [
+    "receivedGreetingsRecoveryRetryAttempt"
+  ]
+}
+RUNTIME_ORDER = {
+  "reset": [
+    "sessionActionGeneration += 1L",
+    "pageObservationCoordinator.cancelExplicitInspectionHandle()",
+    "taskOwnership.resetCrossTaskGreetingsHandoffRetry()",
+    "sessionTransitionTask?.cancel()",
+    "recoveryTransaction.reset()",
+    "messageListCheckpointVerifier.reset()",
+    "receivedGreetingsCheckpointVerifier.reset()",
+    "if (!preservePendingRecovery || !recoveryContext.pending) recoveryContext.clear()",
+    "invalidatePendingMessageRead()",
+    "resetPairWake()",
+    "taskOwnership.resetPairedRun()",
+    "sessionManagerState = SessionManagerState.STOPPED",
+    "taskOwnership.reset(",
+    "privateMessagesTraversalTaskExecutor.reset()",
+    "receivedGreetingsTaskFlow.reset()"
+  ],
+  "invalidatePendingMessageRead": [
+    "messageReadCoordinator.clearGreetingModelFailureRetry()",
+    "messageReadCoordinator.renewVisit()",
+    "receivedGreetingsTaskFlow.clearGreetingVisit()",
+    "messageReadCoordinator.clearPrivateReadAndModelRetry()",
+    "invalidateMessageReadTransaction()",
+    "cancelMessageReadRetry()"
+  ]
+}
+ADAPTER_ORDER = {
+  "onAccessibilityServiceConnected": [
+    "runtime().scheduleInitialObservation()",
+    "runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()",
+    "runtime().reloadReceivedGreetingsCheckpointAfterServiceReconnect()"
+  ],
+  "onAccessibilityServiceDisconnected": [
+    "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DISCONNECTED\")",
+    "activeRuntime.reset("
+  ],
+  "onAccessibilityServiceInterrupted": [
+    "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_INTERRUPTED\")",
+    "activeRuntime.reset("
+  ],
+  "onServiceDestroyed": [
+    "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DESTROYED\")",
+    "activeRuntime.reset("
+  ],
+  "onRunStopped": [
+    "activeRuntime.reset(",
+    "finally",
+    "activeRuntime.clearRecoverySchedulesAfterRunStop()"
+  ]
+}
+STATE_WIRING = [
+  "sharedPageObservationCoordinator.registerRecoveryAdapter(messageListRecoveryRoute)",
+  "sharedPageObservationCoordinator.registerRecoveryAdapter(receivedGreetingsRecoveryRoute)",
+  "sharedPageObservationCoordinator.registerRecoveryAdapter(chatDetailRecoveryRoute)",
+  "sharedManager = recoveryTransactionManager",
+  "recoveryContext.recordPauseState(value == SessionManagerState.PAUSED)",
+  "pageObservationCoordinator.scheduleExplicitFullInspection(delayMs, purpose, ::runFullInspection)",
+  "messageListCheckpointVerifier.hasRetainedObservationPlan()",
+  "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
+  "receivedGreetingsTaskFlow.retainConfirmedGreetingSend(",
+  "privateMessagesTraversalTaskExecutor.beginPrivateFollowUpBinding(",
+  "messageReadCoordinator.draftVisitToken",
+  "recoveryContext.acknowledgeVerifiedCheckpoint(targetRoute, sharedProof)"
+]
+
+def ownership_violations(sources):
+    issues = []
+    for owner, fields in FIELDS.items():
+        for field in fields:
+            declaration = r"\b(?:var|val)\s+" + re.escape(field) + r"\b"
+            locations = [
+                name for name, source in sources.items()
+                for _ in re.finditer(declaration, source)
+            ]
+            if field == "regionRefreshTask":
+                if locations:
+                    issues.append(f"{field}: retired declaration reintroduced in {locations}")
+                continue
+            if locations != [owner]:
+                issues.append(f"{field}: expected one declaration in {owner}, found {locations}")
+    return issues
+
+def method_body(source, name):
+    # The checked methods are existing class-level block-bodied functions.
+    lines = source.splitlines()
+    pattern = r"^    (?:(?:private|override|internal) )?fun " + re.escape(name) + r"\("
+    start = next((i for i, line in enumerate(lines) if re.match(pattern, line)), -1)
+    if start < 0:
+        return ""
+    end = next((i for i in range(start + 1, len(lines)) if lines[i] == "    }"), -1)
+    return "\n".join(lines[start:end + 1]) if end >= 0 else ""
+
+def lifecycle_violations(runtime, adapter):
+    issues = []
+    for token in STATE_WIRING:
+        if token not in runtime:
+            issues.append("missing live wiring: " + token)
+    for source, sequences in ((runtime, RUNTIME_ORDER), (adapter, ADAPTER_ORDER)):
+        for name, tokens in sequences.items():
+            body = method_body(source, name)
+            cursor = -1
+            for token in tokens:
+                cursor = body.find(token, cursor + 1)
+                if cursor < 0:
+                    issues.append(name + ": missing ordered boundary " + token)
+                    break
+    if "override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = runtime().schedule(event)" not in adapter:
+        issues.append("mode adapter entry disconnected")
+    return issues
+
+class CrossOwnerStateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sources = {name: (ROOT / AI / name).read_text(encoding="utf-8")
+                       for name in (STATE_RUNTIME, *FIELDS)}
+        cls.adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+
+    def test_integrated_63_migrated_declarations_have_nine_unique_owners(self):
+        self.assertEqual(9, len(FIELDS))
+        self.assertEqual(63, sum(len(fields) for fields in FIELDS.values()))
+        self.assertEqual([], ownership_violations(self.sources))
+        # The original 63-field inventory includes 62 live fields and one retired field.
+        for name in self.sources:
+            changed = dict(self.sources)
+            changed[name] += "\nprivate var regionRefreshTask = null\n"
+            self.assertTrue(ownership_violations(changed), name)
+
+    def test_cross_owner_reset_reconnect_and_live_wiring(self):
+        self.assertEqual([], lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter))
+
+    def test_cross_owner_duplicate_missing_and_lifetime_mutations_rejected(self):
+        for owner, fields in FIELDS.items():
+            field = fields[0]
+            changed = dict(self.sources)
+            changed[STATE_RUNTIME] += "\nprivate var " + field + " = null\n"
+            self.assertTrue(ownership_violations(changed), field)
+            changed = dict(self.sources)
+            del changed[owner]
+            self.assertTrue(ownership_violations(changed), owner)
+        for token in ("recoveryContext.recordPauseState(value == SessionManagerState.PAUSED)",
+                      "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
+                      "if (!preservePendingRecovery || !recoveryContext.pending) recoveryContext.clear()",
+                      "taskOwnership.resetPairedRun()"):
+            self.assertIn(token, self.sources[STATE_RUNTIME])
+            # Replacing every occurrence avoids accepting another branch's unrelated call.
+            self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME].replace(token, "Unit"), self.adapter), token)
+        for token in ("runtime().scheduleInitialObservation()",
+                      "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DISCONNECTED\")",
+                      "activeRuntime.clearRecoverySchedulesAfterRunStop()"):
+            self.assertIn(token, self.adapter)
+            self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter.replace(token, "Unit")), token)
+
+class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Read the actual P1 production graph, not hand-written fragments that could miss
+        # renamed sources or detached verifier calls.
+        root = Path(__file__).resolve().parents[2]
+        cls.recovery_code = {
+            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
+                source.read_text(encoding="utf-8")
+            )
+            for source in guard.kotlin_sources(root)
+        }
+
+    def test_pp_reduction_guard_accepts_current_production_graph(self):
+        self.assertEqual(guard.runtime_architecture_reduction_violations(self.recovery_code), [])
+
+    def test_pp_reduction_guard_rejects_new_runtime_file_even_with_unrelated_name(self):
+        changed = dict(self.recovery_code)
+        changed["core/src/main/kotlin/com/freedom/core/runtime/Extra.kt"] = "class Extra"
+        self.assertTrue(any("unreviewed core/runtime source" in item
+                            for item in guard.runtime_architecture_reduction_violations(changed)))
+
+    def test_pp_reduction_guard_rejects_new_or_duplicate_declaration_in_existing_runtime(self):
+        owner = "core/src/main/kotlin/com/freedom/core/runtime/PageFingerprintRouter.kt"
+        for declaration in ("class AlternatePageResolver", "class PageFingerprintRouter"):
+            with self.subTest(declaration=declaration):
+                changed = dict(self.recovery_code)
+                changed[owner] += "\n" + declaration + "\n"
+                self.assertTrue(any("unreviewed core/runtime declarations" in item
+                                    for item in guard.runtime_architecture_reduction_violations(changed)))
+
+    def test_pp_reduction_guard_rejects_new_observation_channel_in_existing_or_external_owner(self):
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        for owner in (root, "business/src/main/kotlin/com/freedom/features/bad/Extra.kt"):
+            with self.subTest(owner=owner):
+                changed = dict(self.recovery_code)
+                changed[owner] = changed.get(owner, "") + "\nval extra = observer.registerChannel()\n"
+                self.assertTrue(any("control surface expanded" in item and "registerChannel" in item
+                                    for item in guard.runtime_architecture_reduction_violations(changed)))
+
+    def test_pp_reduction_guard_rejects_duplicate_control_reference_and_new_consumer(self):
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        for owner in (root, "business/src/main/kotlin/com/freedom/features/bad/Extra.kt"):
+            with self.subTest(owner=owner):
+                changed = dict(self.recovery_code)
+                changed[owner] = changed.get(owner, "") + "\nval extra = UnifiedPageObservationBus()\n"
+                self.assertTrue(any("control surface expanded" in item and "UnifiedPageObservationBus" in item
+                                    for item in guard.runtime_architecture_reduction_violations(changed)))
+
+    def test_pp_reduction_guard_rejects_retired_page_control_symbols_anywhere(self):
+        owner = "business/src/main/kotlin/com/freedom/features/bad/Extra.kt"
+        for name in sorted(guard.RETIRED_PAGE_CONTROL_SYMBOLS):
+            with self.subTest(name=name):
+                changed = dict(self.recovery_code)
+                changed[owner] = "val extra = " + name + "()"
+                self.assertTrue(any("control surface expanded" in item and name in item
+                                    for item in guard.runtime_architecture_reduction_violations(changed)))
+
+    def test_pp_reduction_guard_rejects_retired_shared_observation_reset_alias(self):
+        owner = "core/src/main/kotlin/com/freedom/core/runtime/PageObservationCoordinator.kt"
+        changed = dict(self.recovery_code)
+        changed[owner] += "\nfun reset() = resetAll()\n"
+        self.assertTrue(any("retired shared observation reset alias" in item
+                            for item in guard.runtime_architecture_reduction_violations(changed)))
+        # A feature-local reset remains valid and is not a retired global entry.
+        feature = "business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt"
+        changed = dict(self.recovery_code)
+        changed[feature] += "\nfun reset() = Unit\n"
+        self.assertEqual(guard.runtime_architecture_reduction_violations(changed), [])
+
+    def test_pp_reduction_guard_permits_retiring_debt_and_ignores_comments(self):
+        changed = dict(self.recovery_code)
+        root = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        changed[root] = changed[root].replace("UnifiedPageObservationBus", "")
+        changed.pop("app/src/main/java/com/freedom/application/runtime/EntryPageObservationRetry.kt")
+        changed[root] += guard.mask_kotlin_non_code(
+            '\n// UnifiedPageObservationBus() observer.registerChannel()\n'
+            'val diagnostic = "PageRuntimeSessionState"\n'
+        )
+        self.assertEqual(guard.runtime_architecture_reduction_violations(changed), [])
+
+    def test_p0_authority_guard_accepts_current_production_graph(self):
+        self.assertEqual(guard.architecture_authority_violations(self.recovery_code), [])
+
+    def test_p0_authority_guard_rejects_duplicate_or_missing_declarations(self):
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/BadCoordinator.kt"] = \
+            "class TaskCoordinator()\n"
+        self.assertTrue(any("declared exactly once" in item and "TaskCoordinator" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+        changed = dict(self.recovery_code)
+        owner = guard.P0_AUTHORITY_DECLARATIONS["TaskCoordinator"]
+        changed.pop(owner)
+        self.assertTrue(any("declared exactly once" in item and "TaskCoordinator" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+    def test_p0_authority_guard_rejects_new_construction_and_extra_owner_instance(self):
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/NewTask.kt"] = \
+            "val unapproved = TaskCoordinator(ownership)\n"
+        self.assertTrue(any("construction drift" in item and "TaskCoordinator" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+        changed = dict(self.recovery_code)
+        owner = "app/src/main/java/com/freedom/app/AppCompositionRoot.kt"
+        changed[owner] += "\nval unintended = UiOperationOwnershipCoordinator()\n"
+        self.assertTrue(any("construction drift" in item and "UiOperationOwnershipCoordinator" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+    def test_p0_authority_guard_freezes_per_route_recovery_owners(self):
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/OtherRecovery.kt"] = \
+            "val unapproved = UnifiedRecoveryTransactionStateMachine()\n"
+        self.assertTrue(any("construction drift" in item and "UnifiedRecoveryTransactionStateMachine" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+    def test_p0_authority_guard_limits_existing_transition_factories(self):
+        changed = dict(self.recovery_code)
+        browse = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
+        changed[browse] += "\nval unintended = PageObservationCoordinator(taskScheduler)\n"
+        self.assertTrue(any("construction drift" in item and "PageObservationCoordinator" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+        changed = dict(self.recovery_code)
+        wiring = "business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt"
+        changed[wiring] += "\nval unintended = RecoveryEventDispatcher(UnifiedRecoveryTransactionStateMachine())\n"
+        violations = guard.architecture_authority_violations(changed)
+        self.assertTrue(any("construction drift" in item and "RecoveryEventDispatcher" in item
+                            for item in violations))
+        self.assertTrue(any("construction drift" in item and "UnifiedRecoveryTransactionStateMachine" in item
+                            for item in violations))
+
+    def test_p0_authority_guard_rejects_alias_and_typealias_bypasses(self):
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/OtherObserver.kt"] = (
+            "import com.freedom.core.runtime.PageObservationCoordinator as Observer\n"
+            "val local = Observer(scheduler)\n"
+        )
+        self.assertTrue(any("alias bypass" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/OtherObserver.kt"] = \
+            "typealias Shadow = com.freedom.core.runtime.TaskCoordinator\n"
+        self.assertTrue(any("typealias bypass" in item
+                            for item in guard.architecture_authority_violations(changed)))
+
+    def test_p0_authority_guard_ignores_comments_and_literals(self):
+        changed = dict(self.recovery_code)
+        changed["business/src/main/kotlin/com/freedom/features/bad/Documentation.kt"] = \
+            guard.mask_kotlin_non_code(
+                '// TaskCoordinator() is documentation\n'
+                'val help = "UiOperationOwnershipCoordinator()"\n'
+                '/* class RecoveryScheduler() */\n'
+            )
+        self.assertEqual(guard.architecture_authority_violations(changed), [])
+
+    def test_account_browse_runtime_owns_immutable_session_snapshot(self):
+        state_path = "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt"
+        runtime_path = "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt"
+        adapter_path = "app/src/main/java/com/freedom/adapters/accessibility/android/Workflow.kt"
+        state_code = """
+            internal class AccountBrowseSessionStateOwner {
+                data class AccountBrowseSessionSnapshot(val pauseReason: String = "")
+            }
+        """
+        runtime_code = """
+            private val sessionStateOwner = AccountBrowseSessionStateOwner()
+            val session: AccountBrowseSessionStatePort = sessionStateOwner.port
+        """
+        base = {state_path: state_code, runtime_path: runtime_code}
+        self.assertEqual(guard.account_browse_state_ownership_leaks(base, state_code), [])
+
+        leaking_adapter = dict(base)
+        leaking_adapter[adapter_path] = "private val owner = AccountBrowseSessionStateOwner()"
+        self.assertEqual(
+            guard.account_browse_state_ownership_leaks(leaking_adapter, state_code),
+            [adapter_path],
+        )
+
+        mutable_snapshot = state_code.replace("val pauseReason", "var pauseReason")
+        self.assertEqual(
+            guard.account_browse_state_ownership_leaks(base, mutable_snapshot),
+            [state_path],
+        )
+
+    def test_account_browse_session_owner_cannot_be_constructed_outside_runtime(self):
+        state_path = "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt"
+        runtime_path = "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt"
+        other_path = "business/src/test/kotlin/com/freedom/features/accountbrowse/RuntimeTest.kt"
+        state_code = "internal class AccountBrowseSessionStateOwner { data class AccountBrowseSessionSnapshot(val pauseReason: String = "") }"
+        code = {
+            state_path: state_code,
+            runtime_path: "private val sessionStateOwner = AccountBrowseSessionStateOwner()\nval session: AccountBrowseSessionStatePort = sessionStateOwner.port",
+            other_path: "val owner = AccountBrowseSessionStateOwner()",
+        }
+        self.assertEqual(guard.account_browse_state_ownership_leaks(code, state_code), [other_path])
+
