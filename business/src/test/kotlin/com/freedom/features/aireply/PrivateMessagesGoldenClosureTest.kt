@@ -1537,8 +1537,8 @@ internal object GoldenRuntimeFailureInjections {
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 resolvedTapBounds = candidate.rowBounds
-                identityCaptureOutcomeOverride = ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.IN_PROGRESS)
-                privateIdentityNavigationPageOnRequest = unknown
+                // First avatar attempt is definitely retryable and stays on the source.
+                identityCaptureOutcomeOverride = ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER)
                 page = inbox
             }
             val runtime = AiReplyObservationRuntime(
@@ -1561,6 +1561,23 @@ internal object GoldenRuntimeFailureInjections {
             val task = PrivateMessagesTaskController.TASK_ID
             val lease = requireNotNull(tasks.currentLease())
             assertEquals(task, lease.taskId)
+            val initialAttempts = port.identityCaptureRequests
+            val initialInspections = port.fullInspections
+            assertEquals(0, port.persistedChatSamples)
+            assertNull(manager.snapshot(task))
+            assertTrue("RETRY_LATER must arrange a fresh source observation without an event",
+                scheduler.hasPendingDelay(500L))
+            assertTrue(logs.any { it.contains("PRIVATE_IDENTITY_RECHECK_SCHEDULED request=RETRY_LATER") })
+            port.identityCaptureOutcomeOverride =
+                ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.IN_PROGRESS)
+            port.privateIdentityNavigationPageOnRequest = unknown
+            scheduler.runNextWithDelay(500L)
+            scheduler.drainImmediateTasks()
+            assertTrue(port.fullInspections > initialInspections)
+            assertTrue(port.identityCaptureRequests > initialAttempts)
+            assertEquals(lease, tasks.currentLease())
+            assertEquals(0, port.persistedChatSamples)
+            assertNull(manager.snapshot(task))
             val reads = port.messageReads
             port.page = GoldenExternalWindowInterference.obscured(detail)
             observeRecovery(runtime)

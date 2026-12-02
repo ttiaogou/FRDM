@@ -120,6 +120,38 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun greetingProfileEntryMissRemainsRetryableWithoutSafeTargetFailureOrSuccessCredit() {
+        val repo = object : MomoSayHiTraversalCheckpointRepository {
+            var saved: MomoSayHiTraversalCheckpointRecord? = null
+            override fun load(nowEpochMs: Long) = saved
+            override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) { saved = checkpoint }
+            override fun clear() { saved = null }
+        }
+        val state = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repo))
+        val row = "a".repeat(64)
+        val other = "b".repeat(64)
+        val reason = MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED.name
+        var now = 1_000L
+        repeat(6) {
+            val result = state.deferRow(row, reason, now)
+            assertEquals(0, result.safeTargetFailures)
+            assertFalse(result.safeTargetRetryExhausted)
+            assertFalse(state.isProcessedRow(row))
+            assertFalse(state.isDeferredRow(other))
+            assertTrue(state.hasRetryableDeferredRows())
+            assertFalse(state.isDeferredRetryDue(row, now + result.delayMs - 1))
+            now += result.delayMs
+            assertTrue(state.isDeferredRetryDue(row, now))
+        }
+        assertTrue(state.consumeVerifiedReturnReceipts().isEmpty())
+        val restored = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repo))
+        restored.restore()
+        assertTrue(restored.isDeferredRetryDue(row, now))
+        assertFalse(restored.isProcessedRow(row))
+        assertTrue(restored.consumeVerifiedReturnReceipts().isEmpty())
+    }
+
+    @Test
     fun repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait() {
         val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         assertTrue(gate.mayAttempt(window, 1000L))
@@ -290,7 +322,19 @@ class MomoIdentityProfileRecoveryTest {
         assertNull(state.pendingInboxIdentityCapture)
         assertFalse(state.hasIdentityConflict(key))
         assertFalse(state.hasReturnReinspection(key))
+        val missed = begin()
+        state.applyAvatarGestureResult(missed, GestureExecutionStatus.COMPLETED, {})
+        assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, missed.stage)
+        state.releaseAvatarCaptureAfterProfileMiss(
+            missed, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED, {}
+        )
+        assertEquals(MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING, missed.avatarClickState)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertFalse(state.hasIdentityConflict(key))
+        assertFalse(state.hasReturnReinspection(key))
+        assertNull(state.cachedPlatformId(key))
         val retry = begin()
+        state.applyAvatarGestureResult(missed, GestureExecutionStatus.COMPLETED, {})
         state.applyAvatarGestureResult(rejected, GestureExecutionStatus.COMPLETED, {})
         assertEquals(InboxIdentityCaptureStage.AVATAR_TAP_PENDING, retry.stage)
         state.applyAvatarGestureResult(retry, GestureExecutionStatus.FAILED, {})

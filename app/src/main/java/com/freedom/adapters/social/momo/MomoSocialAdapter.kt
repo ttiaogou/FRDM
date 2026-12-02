@@ -3655,7 +3655,17 @@ internal class MomoSocialAdapter(
     private fun returnFromSayHiIdentityProfile(pageChanged: Boolean): Boolean {
         val selected = sayHiSelectedGreeting ?: return false
         if (!pageChanged) {
-            deferSayHiRow(selected.rowKey, "ITEM_NOT_READY")
+            // The caller independently observed the source list after the avatar
+            // deadline. This is a retryable profile-entry miss, not a safe-target
+            // validation failure or a completed identity.
+            val reason = MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED.name
+            sessionComponents.inboxIdentity.transitionAvatarClickState(
+                greetingProfile, MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING,
+                reason, onLog
+            )
+            deferSayHiRow(selected.rowKey, reason)
+            onLog("IDENTITY_RETRYABLE task=AI_REPLY_RECEIVED_GREETINGS;reason=$reason;" +
+                "anchorHash=${selected.rowKey.take(12)};nextAction=REACQUIRE_AVATAR;processed=false")
             clearSayHiSelectedGreeting()
             return inspectSayHiPageAndAutonomousBrowse(
                 allowAutonomousScroll = true, minimumIntervalMs = 0L, forceFresh = true

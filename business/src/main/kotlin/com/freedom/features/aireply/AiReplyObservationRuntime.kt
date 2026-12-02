@@ -6581,6 +6581,17 @@ class AiReplyObservationRuntime(
                                     "stage=${identityOutcome.request.name}；" +
                                     "elapsedMs=${elapsed.coerceAtLeast(0L)}；继续等待，不加载历史"
                             )
+                            // A RETRY_LATER may have already released the adapter's old
+                            // avatar transaction. Do not rely on another accessibility
+                            // event or the existing identity timeout to resume the visit.
+                            // The same observation owner re-reads the live page; pending
+                            // profile navigation and the existing action gates still win.
+                            val delayMs = RecoveryScheduler.readOnlyRetryDelayMs(
+                                privateMessagesTraversalTaskExecutor.identityCaptureRetryCount
+                            )
+                            onLog("PRIVATE_IDENTITY_RECHECK_SCHEDULED request=${identityOutcome.request.name};" +
+                                "delayMs=$delayMs;freshPage=true;reuseAvatar=false")
+                            scheduleFullInspectionAfter(delayMs)
                             return
                         }
                         privateMessagesTraversalTaskExecutor.identityCaptureTerminalSessionKey = identitySessionKey
