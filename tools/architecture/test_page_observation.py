@@ -631,7 +631,7 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
     # ArchitectureBoundaryTest#momoPrivateProfileUsesSameIdAndWindowSafetyBeforeOriginalChatTitleBinding
     def test_momoPrivateProfileUsesSameIdAndWindowSafetyBeforeOriginalChatTitleBinding(self):
         adapter, gate = self.sources()
-        scan = self.section(adapter, "private fun inspectPendingInboxIdentityCapture(", "private fun failPendingInboxIdentityCapture(")
+        scan = self.section(adapter, "private fun inspectPendingInboxIdentityCapture(", "private fun submitInboxIdentityProfileBack(")
         scroll = self.section(adapter, "private fun dispatchInboxProfileIdentityScroll(", "private fun executeIdentityProfileScroll(")
         self.ordered(scan, ("!accessibilityGateway.isWindowCurrent(tree.window)", "MomoSayHiPlatformIdentityParser.parse(tree.nodes)",
                            "if (pending.platformUserId != null)", "else if (!pending.profileScrollAttempted)"))
