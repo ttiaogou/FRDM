@@ -405,6 +405,37 @@ data class GlobalActionEvidence(val fact: ActionDispatchFact, val reason: String
 /** Missing source evidence must not be promoted to either verified or conflicting evidence. */
 enum class ActionTargetEvidence { VERIFIED, MISSING, CONFLICT }
 
+/** Shared, stateless navigation evidence rules. Task owners retain their own source checks,
+ * deadlines, retry budgets and destination confirmation. This policy never authorizes a write. */
+object NavigationTransactionPolicy {
+    fun notDispatched(reason: String): GlobalActionEvidence =
+        GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
+
+    /** A thrown gateway call is not proof that the platform was never reached. */
+    fun submitBack(submit: () -> GlobalActionEvidence): GlobalActionEvidence =
+        runCatching(submit).getOrElse {
+            GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION")
+        }
+
+    /** Only positive non-dispatch proof permits a fresh-source retry without spending an attempt.
+     * All other facts, including UNKNOWN, require independent destination observation. */
+    fun requiresDestinationVerification(receipt: GlobalActionEvidence): Boolean =
+        receipt.fact != ActionDispatchFact.NOT_DISPATCHED
+
+    /** Structural destination proof does not prove which source control was clicked.
+     * A conflicting or expired missing source may be isolated, never admitted for message reads.
+     * The caller must still verify ownership, the current window, overlays and write authority. */
+    fun shouldIsolateUnverifiedDestination(
+        source: ActionTargetEvidence,
+        destinationConfirmed: Boolean,
+        observationDeadlineReached: Boolean
+    ): Boolean = destinationConfirmed && when (source) {
+        ActionTargetEvidence.VERIFIED -> false
+        ActionTargetEvidence.CONFLICT -> true
+        ActionTargetEvidence.MISSING -> observationDeadlineReached
+    }
+}
+
 enum class GestureSubmission(val dispatchFact: ActionDispatchFact) {
     /** Accepted by the Runtime; a single active command or a bounded FIFO waiting slot is reserved. */
     ACCEPTED(ActionDispatchFact.ADMITTED),

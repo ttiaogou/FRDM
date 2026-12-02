@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.ActionTargetEvidence
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GlobalActionEvidence
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -243,6 +244,41 @@ class MomoIdentityProfileRecoveryTest {
         assertTrue(admit("profile", 8100L, 2, true))
         gate.onSubmitted(8100L)
         assertFalse(admit("profile", 8200L, 1, true))
+    }
+
+    @Test
+    fun sharedNavigationPolicyRetainsUncertainDispatchAndIsolatesOnlyUnverifiedDestinations() {
+        for (fact in ActionDispatchFact.values()) {
+            assertEquals(fact != ActionDispatchFact.NOT_DISPATCHED,
+                NavigationTransactionPolicy.requiresDestinationVerification(GlobalActionEvidence(fact, "test")))
+        }
+        assertEquals(ActionDispatchFact.UNKNOWN,
+            NavigationTransactionPolicy.submitBack { error("gateway failure") }.fact)
+        val notDispatched = NavigationTransactionPolicy.notDispatched("gate rejected")
+        assertEquals(ActionDispatchFact.NOT_DISPATCHED, notDispatched.fact)
+        for (source in ActionTargetEvidence.values()) {
+            for (destination in listOf(false, true)) {
+                for (deadline in listOf(false, true)) {
+                    val expected = destination && (source == ActionTargetEvidence.CONFLICT ||
+                        (source == ActionTargetEvidence.MISSING && deadline))
+                    assertEquals(expected, NavigationTransactionPolicy.shouldIsolateUnverifiedDestination(
+                        source, destination, deadline))
+                }
+            }
+        }
+        val gate = MomoCompletionBackRetryGate(5000L)
+        val unknown = GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "platform outcome unavailable")
+        if (NavigationTransactionPolicy.requiresDestinationVerification(unknown)) gate.onSubmitted(1000L)
+        assertFalse(gate.mayRetry("original", 5999L))
+        assertFalse(gate.mayRetry("original", 6000L))
+        assertTrue(gate.mayRetry("original", 6500L))
+        if (NavigationTransactionPolicy.requiresDestinationVerification(notDispatched)) {
+            gate.onSubmitted(6500L)
+        } else {
+            gate.invalidateSamples()
+        }
+        assertFalse(gate.mayRetry("original", 7000L))
+        assertTrue(gate.mayRetry("original", 7500L))
     }
 
     @Test

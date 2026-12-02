@@ -9,6 +9,7 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.api.GlobalAccessibilityAction
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.NodeActionRequest
 import com.freedom.core.accessibility.api.ScreenRect
@@ -1124,18 +1125,22 @@ internal class AndroidAccountBrowseWorkflow(
 
     private fun submitNavigationBack(beforeFingerprint: String) {
         val beforeActivity = accountBrowseSession.currentActivityClass
-        accountBrowseSession.recoveryBackAttempts++
+        val previousActionLabel = accountBrowseSession.programmaticActionLabel
+        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 页面层级返回"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + NAVIGATION_ACTION_EVENT_WINDOW_MS
-        val receipt = runCatching {
+        val receipt = NavigationTransactionPolicy.submitBack {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        }.getOrElse { com.freedom.core.accessibility.api.GlobalActionEvidence(
-            com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION") }
+        }
         addLog("浏览 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!receipt.accepted) {
-            pauseAccountBrowse("当前已识别为陌陌子页面，但系统未接受返回操作；停止自动导航")
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            accountBrowseSession.programmaticActionLabel = previousActionLabel
+            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
+            addLog("浏览 BACK 未派发；不消耗导航次数，等待新鲜页面")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        accountBrowseSession.recoveryBackAttempts++
 
         accountBrowseSession.navigationActionKey = NAV_ACTION_BACK
         accountBrowseSession.navigationBeforeActivity = beforeActivity
@@ -2618,15 +2623,19 @@ internal class AndroidAccountBrowseWorkflow(
             )
             return
         }
+        val previousActionLabel = accountBrowseSession.programmaticActionLabel
+        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 返回详情"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + 1_500L
-        val receipt = runCatching {
+        val receipt = NavigationTransactionPolicy.submitBack {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        }.getOrElse { com.freedom.core.accessibility.api.GlobalActionEvidence(
-            com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION") }
+        }
         addLog("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!receipt.accepted) {
-            beginDynamicNavigationRecovery("详情页面身份已确认，但系统未接受返回操作")
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            accountBrowseSession.programmaticActionLabel = previousActionLabel
+            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
+            addLog("浏览详情 BACK 未派发；保留详情与原列表位置，等待新鲜页面")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN

@@ -19,6 +19,7 @@ import com.freedom.core.runtime.PageFingerprint
 import com.freedom.core.runtime.PageRecoveryRouteAdapter
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
@@ -2138,8 +2139,20 @@ class AiReplyObservationRuntime(
             activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 greetingBindingRejectReason(inspection) == null
+        // A structurally confirmed chat with unverified click-source evidence belongs to
+        // the original greeting's isolation transaction, not to the OCR/binding path.
+        val unverifiedGreetingDetailReturnTransition =
+            activeTaskId == RECEIVED_GREETINGS_TASK_ID && sessionRunStarted &&
+                receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
+                !recoveryContext.pending && !awaitingNormalInboxAfterGreetingsReturn &&
+                !isSendConfirmationPending() && !isConversationDraftPending() && !isSendControlRecoveryPending() &&
+                receivedGreetingsTaskFlow.greetingChatBinding == null &&
+                observation.status == ObservationStatus.CONFIRMED_PAGE &&
+                inspection.packageName == targetPackage() &&
+                inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                runCatching { chatPagePort.isReceivedGreetingsUnverifiedDetailReturnReady(inspection) }.getOrDefault(false)
         val receivedGreetingsWorkflowTransition =
-            receivedGreetingsEntryCardTransition ||
+            unverifiedGreetingDetailReturnTransition || receivedGreetingsEntryCardTransition ||
                 receivedGreetingsIdentityProfileTransition ||
                 receivedGreetingsChatDetailTransition ||
                 activeReceivedGreetingsChatDetail
@@ -2966,6 +2979,15 @@ class AiReplyObservationRuntime(
         }
 
         if (sessionRunStarted && receivedGreetingsTaskActive && !verifiedGreetingsInboxReturn) {
+            if (unverifiedGreetingDetailReturnTransition) {
+                if (!ensureAndroidRecoveryReady(inspection, "GREETING_UNVERIFIED_DETAIL_RETURN")) return
+                // Only the existing adapter transaction may act. Do not enter message
+                // reads, bind a conversation, start a draft, or mark a row completed here.
+                receivedGreetingsTaskFlow.performInitialIdleStep()
+                onLog("收到招呼业务导航[UNVERIFIED_DETAIL_ISOLATION]：保留原用户行与租约；执行现有安全回退步骤，不进入OCR")
+                scheduleFullInspectionAfter(RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS)
+                return
+            }
             if (verifiedEntryCardTransition && !ensureAndroidRecoveryReady(inspection, "GREETING_ENTRY_CARD")) return
             if (handleGreetingQuotaBoundary(observation, inspection)) return
             val decision = receivedGreetingsTaskFlow.evaluatePageSnapshot(inspection.pageKind)
@@ -9064,16 +9086,18 @@ class AiReplyObservationRuntime(
                 return@rejectedReturn
             }
 
-            val accepted = runCatching {
+            val receipt = NavigationTransactionPolicy.submitBack {
                 chatSessionManagementPort.navigateBackToSessionList()
-            }.getOrDefault(false)
-            if (!accepted) {
+            }
+            val awaitingDestination = NavigationTransactionPolicy.requiresDestinationVerification(receipt)
+            onLog("AI 私聊拒绝会话返回证据：fact=${receipt.fact}；reason=${receipt.reason}")
+            if (!awaitingDestination) {
                 onLog("AI 会话管理已暂停：身份不匹配后系统未接受返回动作；不尝试其它会话")
                 recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_BACK_REJECTED")
                 return@rejectedReturn
             }
 
-            onLog("AI 会话管理：已拒绝当前会话并提交安全返回；等待会话列表验证后尝试下一候选")
+            onLog("AI 会话管理：已拒绝当前会话；返回事实=${receipt.fact}；等待会话列表验证后尝试下一候选")
             sessionTransitionTask = scheduler.schedule(SESSION_RETURN_VERIFY_DELAY_MS) verifyRejectedReturn@{
                 sessionTransitionTask = null
                 if (!isAiReplyActive() || !sessionRunStarted ||
@@ -9238,19 +9262,21 @@ class AiReplyObservationRuntime(
         // No old coordinates or node paths are reused. The adapter keeps ownership of
         // the same global BACK operation, including its existing platform safety gates.
         pageRecoveryVerificationGate.reset(CONFIRMED_PRIVATE_RETURN_DETAIL_GATE)
-        privateMessagesTraversalTaskExecutor.confirmedPrivateReturnBackRetryCount += 1
-        val accepted = runCatching {
+        val receipt = NavigationTransactionPolicy.submitBack {
             chatSessionManagementPort.navigateBackToSessionList()
-        }.getOrDefault(false)
+        }
+        if (NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            privateMessagesTraversalTaskExecutor.confirmedPrivateReturnBackRetryCount += 1
+        }
         onLog(
-            if (accepted) "$returnLog[BACK_RETRY_ACCEPTED]：原会话双快照已验证；等待列表新快照"
-            else "$returnLog[BACK_RETRY_REJECTED]：适配器未接受本次 BACK；保留业务检查点并继续只读复核"
+            "$returnLog[${if (receipt.accepted) "BACK_RETRY_ACCEPTED" else if (NavigationTransactionPolicy.requiresDestinationVerification(receipt)) "BACK_RETRY_AWAIT_DESTINATION" else "BACK_RETRY_NOT_DISPATCHED"}]：fact=${receipt.fact}；reason=${receipt.reason}；" +
+                "attempts=${privateMessagesTraversalTaskExecutor.confirmedPrivateReturnBackRetryCount}；等待新鲜页面证据"
         )
         // Keep the existing 900ms post-BACK verification floor; apply unbounded recovery
         // backoff after repeated failures instead of rapidly dispatching global BACK.
         val delayMs = maxOf(
             SESSION_RETURN_VERIFY_DELAY_MS,
-            RecoveryScheduler.readOnlyRetryDelayMs(privateMessagesTraversalTaskExecutor.confirmedPrivateReturnBackRetryCount)
+            RecoveryScheduler.readOnlyRetryDelayMs(privateMessagesTraversalTaskExecutor.confirmedPrivateReturnBackRetryCount.coerceAtLeast(1))
         )
         scheduleConfirmedPrivateReturnVerification("BACK_RETRY", delayMs)
     }
@@ -9372,9 +9398,12 @@ class AiReplyObservationRuntime(
                 completePrivateBusinessObservation("MODEL_NO_REPLY")
             }
             sessionManagerState = SessionManagerState.RETURNING_TO_SESSION_LIST
-            val accepted = runCatching {
+            val receipt = NavigationTransactionPolicy.submitBack {
                 chatSessionManagementPort.navigateBackToSessionList()
-            }.getOrDefault(false)
+            }
+            val accepted = receipt.accepted
+            val awaitingDestination = NavigationTransactionPolicy.requiresDestinationVerification(receipt)
+            onLog("AI 私聊初次返回证据：fact=${receipt.fact}；reason=${receipt.reason}")
             if (messageReadCoordinator.deferredPrivateReadReturnVisit == messageReadCoordinator.draftVisitToken) {
                 onLog("AI 私聊延期返回[BACK_SUBMITTED]：accepted=$accepted；等待独立列表验证；不重新 OCR")
                 scheduleConfirmedPrivateReturnVerification(
@@ -9384,7 +9413,7 @@ class AiReplyObservationRuntime(
             }
             if (privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed) {
                 if (!accepted) {
-                    onLog("AI 私聊发送返回[INITIAL_BACK_REJECTED]：系统未接受 BACK；保留发送检查点并重新确认页面")
+                    onLog("AI 私聊发送返回[INITIAL_BACK_REJECTED]：未获得 BACK 接受证明；fact=${receipt.fact}；保留发送检查点并重新确认页面")
                 } else {
                     onLog("AI 会话管理：确认发送后已提交系统返回动作；等待独立页面验证")
                 }
@@ -9395,12 +9424,12 @@ class AiReplyObservationRuntime(
                 )
                 return@schedule
             }
-            if (!accepted) {
-                onLog("AI 会话管理已暂停：系统未接受返回会话列表动作")
+            if (!awaitingDestination) {
+                onLog("AI 会话管理已暂停：本次返回未派发，重新复核页面")
                 recoverRetryablePrivateList("PRIVATE_RETURN_BACK_REJECTED")
                 return@schedule
             }
-            onLog("AI 会话管理：消息采集完成，已提交系统返回动作；等待会话列表页面验证")
+            onLog("AI 会话管理：消息采集完成，返回可能已派发；等待会话列表页面验证")
             if (observedVisit) {
                 // Reuse the unified list checkpoint verifier, not direct list admission.
                 requestUnifiedPauseAndCheckpoint(PRIVATE_MESSAGES_TASK_ID, "OBSERVED_DETAIL_RETURN")

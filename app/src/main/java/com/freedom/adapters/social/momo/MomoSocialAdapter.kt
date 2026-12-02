@@ -34,6 +34,9 @@ import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.api.ActionTargetEvidence
+import com.freedom.core.accessibility.api.GlobalActionEvidence
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
@@ -351,6 +354,7 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiDetailBackRecoveryAttempted: Boolean = false
     @Volatile private var sayHiDetailBackSourceWindow: WindowRef? = null
     private val sayHiDetailBackReturnConfirmation = MomoSayHiListReturnConfirmationPolicy()
+    private val sayHiDetailBackRetryGate = MomoCompletionBackRetryGate(SAYHI_DETAIL_BACK_TIMEOUT_MS)
     private val sayHiRestoredReturnConfirmation = MomoSayHiListReturnConfirmationPolicy()
     private val sayHiSendReturnJournal = ReceivedGreetingsSendReturnJournal(receivedGreetingsSendReturnRepository)
     @Volatile private var sayHiPendingNoSendReturnRow: String? = null
@@ -1463,35 +1467,10 @@ internal class MomoSocialAdapter(
                     val detailWaitElapsedMs =
                         (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs).coerceAtLeast(0L)
                     if (detailWaitElapsedMs < SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS) return true
-                    if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.TIMED_OUT &&
-                        !sayHiUnverifiedBackAttempted
-                    ) {
-                        // The destination page is independently fingerprinted, but the source tap
-                        // event never arrived. Do not read the conversation. Use only the
-                        // existing exact-window + overlay-checked ChatActivity BACK, then defer
-                        // this row after the received-greetings list is independently confirmed.
-                        sayHiUnverifiedBackAttempted = true
-                        val sourceWindow = inspectCurrentChatDetailFingerprint()?.first
-                        var submittedWindow: WindowRef? = null
-                        val accepted = sourceWindow?.let { expectedWindow ->
-                            requestChatActivityBack(
-                                reason = "收到招呼点击反馈超时后的安全单用户隔离回退；不执行 OCR",
-                                expectedWindow = expectedWindow,
-                                onSubmitted = { submittedWindow = it }
-                            )
-                        } ?: false
-                        if (accepted) {
-                            sayHiUnverifiedDetailReturnPending = true
-                            sayHiReadOnlyStage = SayHiReadOnlyStage.DETAIL_BACK_PENDING
-                            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-                            resetSayHiDetailBackReturnTracking()
-                            sayHiDetailBackSourceWindow = submittedWindow
-                            onLog(
-                                "收到招呼点击反馈超时恢复：聊天详情指纹已独立确认，但来源事件缺失；" +
-                                    "已通过精确窗口/弹层检查安全返回；本用户记为待恢复，不读取消息、不计入成功；等待列表确认"
-                            )
-                            return true
-                        }
+                    if (unverifiedGreetingDetailIsolationNeeded()) {
+                        return returnFromUnverifiedSayHiDetailNavigation(
+                            currentActivity, "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL"
+                        )
                     }
                     onLog(
                         "收到招呼详情页指纹确认暂未满足：Activity 虽为 ChatActivity，但点击来源或页面指纹尚未全部确认；" +
@@ -1591,25 +1570,34 @@ internal class MomoSocialAdapter(
                 }
 
                 if (sayHiDetailBackRecoveryWindowStartedAtUptimeMs > 0L &&
-                    !sayHiDetailBackRecoveryAttempted &&
-                    inspectCurrentChatDetailFingerprint() != null
+                    !sayHiDetailBackRecoveryAttempted
                 ) {
-                    // Mark before dispatch. A rejected/uncertain action must never become a loop.
-                    sayHiDetailBackRecoveryAttempted = true
                     val sourceWindow = sayHiDetailBackSourceWindow
-                    val accepted = sourceWindow?.let { expectedWindow ->
-                        requestChatActivityBack(
+                    val observedWindow = inspectCurrentChatDetailFingerprint()?.first
+                    val sourceKey = if (sourceWindow != null && observedWindow != null &&
+                        sameMomoWindowGeneration(observedWindow, sourceWindow)
+                    ) MomoWindowPageFingerprint.windowIdentity(
+                        observedWindow, targetPackage, "GREETING_DETAIL_BACK"
+                    ) else null
+                    if (sayHiDetailBackRetryGate.mayRetry(sourceKey, nowUptimeMs) && sourceWindow != null) {
+                        val receipt = requestChatActivityBack(
                             reason = "收到招呼详情页首次返回超时后的单次安全补救",
-                            expectedWindow = expectedWindow
+                            expectedWindow = sourceWindow
                         )
-                    } ?: false
-                    onLog(
-                        "收到招呼详情页返回补救：仍处于 ChatActivity；" +
-                            "原始窗口引用可用=${sourceWindow != null}；" +
-                            "已按原始 windowId/generation 复核当前页面并执行独立弹层安全检查；" +
-                            "platformAccepted=$accepted；仅提交本次补救，不把平台接受视作返回成功；" +
-                            "等待新的页面快照确认"
-                    )
+                        // A gate rejection is not an attempted BACK. Unknown platform outcomes
+                        // consume the bounded attempt and must await destination evidence.
+                        sayHiDetailBackRecoveryAttempted =
+                            NavigationTransactionPolicy.requiresDestinationVerification(receipt)
+                        if (sayHiDetailBackRecoveryAttempted) {
+                            sayHiDetailBackRetryGate.onSubmitted(SystemClock.uptimeMillis())
+                        } else {
+                            sayHiDetailBackRetryGate.invalidateSamples()
+                        }
+                        onLog(
+                            "收到招呼详情页返回补救：fact=${receipt.fact}；reason=${receipt.reason}；" +
+                                "attemptConsumed=$sayHiDetailBackRecoveryAttempted；等待独立页面确认"
+                        )
+                    }
                 }
 
                 val recoveryWindowElapsedMs = if (sayHiDetailBackRecoveryWindowStartedAtUptimeMs > 0L) {
@@ -1623,7 +1611,7 @@ internal class MomoSocialAdapter(
                             "补救 BACK 已尝试=${sayHiDetailBackRecoveryAttempted}；" +
                             "当前 Activity=$currentActivity；列表稳定快照数=" +
                             "${sayHiDetailBackReturnConfirmation.stableSampleCount}；" +
-                            "保留页面和采集数据，停止重复 BACK，继续等待页面事件或新鲜快照"
+                            "保留页面和采集数据；已派发或结果未知则不重复 BACK，未派发则等待新鲜来源复核"
                     )
                     return true
                 }
@@ -3098,8 +3086,8 @@ internal class MomoSocialAdapter(
         }.getOrElse { error ->
             sayHiNonSearchGestureInFlight = false
             val activityAfterFailure = activityClass()
-            if (activityAfterFailure.isNotBlank() &&
-                !isReceivedGreetingsListStructureVisible() && inspectCurrentChatDetailFingerprint() == null
+            if (!isReceivedGreetingsListStructureVisible() &&
+                (activityAfterFailure.isNotBlank() || inspectCurrentChatDetailFingerprint() != null)
             ) {
                 sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_DETAIL
                 sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
@@ -3127,8 +3115,8 @@ internal class MomoSocialAdapter(
         } else if (submission != GestureSubmission.ACCEPTED) {
             sayHiNonSearchGestureInFlight = false
             val activityAfterRejection = activityClass()
-            if (activityAfterRejection.isNotBlank() &&
-                !isReceivedGreetingsListStructureVisible() && inspectCurrentChatDetailFingerprint() == null
+            if (!isReceivedGreetingsListStructureVisible() &&
+                (activityAfterRejection.isNotBlank() || inspectCurrentChatDetailFingerprint() != null)
             ) {
                 sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_DETAIL
                 sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
@@ -3728,7 +3716,7 @@ internal class MomoSocialAdapter(
         expectedWindow: WindowRef? = null,
         targetActivityClass: String = MomoSayHiPageContract.LIST_ACTIVITY,
         onSubmitted: (WindowRef) -> Unit = {}
-    ): Boolean {
+    ): GlobalActionEvidence {
         val dialogObservation = latestDialogWindowObservation()
         val inspection = rootAccess.withTargetWindowRoots { windows ->
             if (windows.isEmpty()) return@withTargetWindowRoots null
@@ -3830,7 +3818,7 @@ internal class MomoSocialAdapter(
                 }
             }
             ChatActivityBackInspection(active.window)
-        } ?: return false
+        } ?: return NavigationTransactionPolicy.notDispatched("CHAT_BACK_SOURCE_UNVERIFIED")
 
         if (expectedWindow != null && (
                 inspection.window.packageName != expectedWindow.packageName ||
@@ -3843,7 +3831,7 @@ internal class MomoSocialAdapter(
                     "expected=${expectedWindow.windowId}/${expectedWindow.generation}；" +
                     "actual=${inspection.window.windowId}/${inspection.window.generation}；reason=$reason"
             )
-            return false
+            return NavigationTransactionPolicy.notDispatched("CHAT_BACK_WINDOW_CHANGED")
         }
         val stillSameDetail = rootAccess.withActiveTargetRoot { root, window ->
             sameMomoWindowGeneration(window, inspection.window) &&
@@ -3858,21 +3846,23 @@ internal class MomoSocialAdapter(
         } ?: false
         if (!stillSameDetail || !accessibilityGateway.isWindowCurrent(inspection.window)) {
             onLog("聊天详情结构安全 BACK 拒绝：弹层检查后页面指纹、窗口或页面代次发生变化；reason=$reason")
-            return false
+            return NavigationTransactionPolicy.notDispatched("CHAT_BACK_WINDOW_CHANGED")
         }
-        val receipt = accessibilityGateway.performVerifiedNavigationBack(
-            inspection.window,
-            inspection.window.activityClass,
-            targetActivityClass
-        )
+        val receipt = NavigationTransactionPolicy.submitBack {
+            accessibilityGateway.performVerifiedNavigationBack(
+                inspection.window,
+                inspection.window.activityClass,
+                targetActivityClass
+            )
+        }
         val accepted = receipt.accepted
         onLog(
             "ChatActivity 安全 BACK 派发：windowId=${inspection.window.windowId}；" +
                 "generation=${inspection.window.generation}；platformAccepted=$accepted；fact=${receipt.fact}；actionReason=${receipt.reason}；" +
-                "reason=$reason；path=${if (accepted) "VERIFIED_NAVIGATION_BACK" else "REJECTED"}"
+                "reason=$reason；path=${if (accepted) "VERIFIED_NAVIGATION_BACK" else if (NavigationTransactionPolicy.requiresDestinationVerification(receipt)) "AWAIT_DESTINATION" else "NOT_DISPATCHED"}"
         )
-        if (accepted) onSubmitted(inspection.window)
-        return accepted
+        if (NavigationTransactionPolicy.requiresDestinationVerification(receipt)) onSubmitted(inspection.window)
+        return receipt
     }
 
     /** Structural identity confirmation; Activity names and stale list-view events are not enough. */
@@ -3926,6 +3916,15 @@ internal class MomoSocialAdapter(
         sayHiDetailBackRecoveryAttempted = false
         sayHiDetailBackSourceWindow = null
         sayHiDetailBackReturnConfirmation.reset()
+        sayHiDetailBackRetryGate.reset()
+    }
+
+    private fun beginSayHiDetailBackPending(sourceWindow: WindowRef) {
+        sayHiReadOnlyStage = SayHiReadOnlyStage.DETAIL_BACK_PENDING
+        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+        resetSayHiDetailBackReturnTracking()
+        sayHiDetailBackSourceWindow = sourceWindow
+        sayHiDetailBackRetryGate.onSubmitted(SystemClock.uptimeMillis())
     }
 
     private data class SayHiProfileBackInspection(
@@ -4139,16 +4138,18 @@ internal class MomoSocialAdapter(
             onLog("PROFILE_BACK_RECOVERY_WAIT attempts=$backAttempts;freshSourceRequired=true;submitted=false")
             return null
         }
-        val receipt = accessibilityGateway.performVerifiedNavigationBack(
-            inspection.window,
-            inspection.window.activityClass,
-            targetActivityClass.takeUnless { inspection.dialogHPresent },
-            sourceIdentityVerified = inspection.profileIdVerified
-        )
+        val receipt = NavigationTransactionPolicy.submitBack {
+            accessibilityGateway.performVerifiedNavigationBack(
+                inspection.window,
+                inspection.window.activityClass,
+                targetActivityClass.takeUnless { inspection.dialogHPresent },
+                sourceIdentityVerified = inspection.profileIdVerified
+            )
+        }
         val accepted = receipt.accepted
         onLog("资料页 BACK 提交结果：accepted=$accepted；fact=${receipt.fact}；reason=${receipt.reason}；sourceEvidence=" +
             if (inspection.profileIdVerified) "PROFILE_ID" else "ACTIVITY")
-        if (!accepted) {
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
             retryGate.invalidateSamples()
             return null
         }
@@ -4187,13 +4188,53 @@ internal class MomoSocialAdapter(
         resetSayHiDetailBackReturnTracking()
     }
 
+    private fun unverifiedGreetingDetailIsolationNeeded(): Boolean {
+        if (sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
+            sayHiSelectedGreeting == null || pendingSayHiRowTapGestureCommandId == null ||
+            pendingSayHiRowTapTarget == null || pendingSayHiRowTapWindowId < 0
+        ) return false
+        val source = when (sayHiRowTapFeedbackState) {
+            SayHiRowTapFeedbackState.VERIFIED -> ActionTargetEvidence.VERIFIED
+            SayHiRowTapFeedbackState.REJECTED -> ActionTargetEvidence.CONFLICT
+            else -> ActionTargetEvidence.MISSING
+        }
+        val elapsed = (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs).coerceAtLeast(0L)
+        return NavigationTransactionPolicy.shouldIsolateUnverifiedDestination(
+            source, destinationConfirmed = true,
+            observationDeadlineReached = sayHiReadOnlyStageStartedAtMs > 0L &&
+                elapsed >= SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
+        )
+    }
+
     private fun returnFromUnverifiedSayHiDetailNavigation(
         currentActivity: String,
         reason: String = "CHAT_ACTIVITY_NOT_CONFIRMED"
     ): Boolean {
-        if (currentActivity.isBlank() || isReceivedGreetingsListStructureVisible() ||
-            inspectCurrentChatDetailFingerprint() != null
-        ) return false
+        // A confirmed original list must never be backed out of. Conversely, a
+        // confirmed chat structure permits the existing safe isolation BACK, not OCR.
+        if (isReceivedGreetingsListStructureVisible()) return false
+        val detail = inspectCurrentChatDetailFingerprint()
+        if (detail != null) {
+            if (!unverifiedGreetingDetailIsolationNeeded() || sayHiGestureInFlight ||
+                sayHiUnverifiedBackAttempted
+            ) return true
+            var pendingWindow: WindowRef? = null
+            val receipt = requestChatActivityBack(
+                reason = "收到招呼来源证据未核验后的单用户隔离回退；reason=$reason",
+                expectedWindow = detail.first,
+                onSubmitted = { pendingWindow = it }
+            )
+            if (NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+                val sourceWindow = checkNotNull(pendingWindow)
+                sayHiUnverifiedBackAttempted = true
+                sayHiUnverifiedDetailReturnPending = true
+                beginSayHiDetailBackPending(sourceWindow)
+            }
+            onLog("收到招呼单用户隔离[BACK_EVIDENCE]：fact=${receipt.fact}；reason=${receipt.reason}；" +
+                "attemptConsumed=$sayHiUnverifiedBackAttempted；不执行 OCR、不计成功；等待新鲜证据")
+            return true
+        }
+        if (currentActivity.isBlank()) return false
         val selected = sayHiSelectedGreeting
         if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
             selected?.let { if (!sayHiTraversalState.isDeferredRow(it.rowKey)) deferSayHiRow(it.rowKey, "DETAIL_NAVIGATION_UNVERIFIED") }
@@ -4264,17 +4305,14 @@ internal class MomoSocialAdapter(
         val confirmedDetail = inspectCurrentChatDetailFingerprint()
         if (confirmedDetail == null || sayHiGestureInFlight) return false
         var dispatchedBackWindow: WindowRef? = null
-        val accepted = requestChatActivityBack(
+        val receipt = requestChatActivityBack(
             reason = "收到招呼合法模型无发送终态后返回列表",
             expectedWindow = confirmedDetail.first,
             onSubmitted = { window -> dispatchedBackWindow = window }
         )
-        if (!accepted) return false
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) return false
         sayHiPendingNoSendReturnRow = sayHiSelectedGreeting?.rowKey
-        sayHiReadOnlyStage = SayHiReadOnlyStage.DETAIL_BACK_PENDING
-        sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-        resetSayHiDetailBackReturnTracking()
-        sayHiDetailBackSourceWindow = dispatchedBackWindow
+        beginSayHiDetailBackPending(checkNotNull(dispatchedBackWindow))
         onLog("收到招呼合法无发送终态：安全BACK已提交；等待列表双快照确认；不写发送收据、不计配额")
         return true
     }
@@ -4333,14 +4371,15 @@ internal class MomoSocialAdapter(
             return false
         }
         var dispatchedBackWindow: WindowRef? = null
-        val accepted = requestChatActivityBack(
+        val receipt = requestChatActivityBack(
             reason = if (success) "收到招呼发送确认后返回列表" else "收到招呼未发送延期后安全返回列表",
             expectedWindow = confirmedDetail.first,
             onSubmitted = { window -> dispatchedBackWindow = window }
         )
-        if (accepted) {
+        val awaitingDestination = NavigationTransactionPolicy.requiresDestinationVerification(receipt)
+        if (awaitingDestination) {
             if (success) {
-                // A gesture accepted by Android does not prove navigation completed.
+                // A possible dispatch does not prove navigation completed.
                 // The source row stays unprocessed until the list double snapshot succeeds.
                 sayHiTraversalState.sayHiPendingVerifiedReturnRow = selected.rowKey
             } else {
@@ -4348,10 +4387,7 @@ internal class MomoSocialAdapter(
                 // Retain the existing deferral behavior for incomplete transactions.
                 deferSayHiRow(selected.rowKey, failureReason)
             }
-            sayHiReadOnlyStage = SayHiReadOnlyStage.DETAIL_BACK_PENDING
-            sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
-            resetSayHiDetailBackReturnTracking()
-            sayHiDetailBackSourceWindow = dispatchedBackWindow
+            beginSayHiDetailBackPending(checkNotNull(dispatchedBackWindow))
             onLog(
                 "收到招呼安全 BACK 已提交：本次聊天记录=${if (success) "已保存，待列表验证后记为已处理" else "未发送完成，已延期且不标记成功"}；" +
                     "ChatActivity 已通过窗口/弹层安全检查派发 VERIFIED_NAVIGATION_BACK；" +
@@ -4360,7 +4396,7 @@ internal class MomoSocialAdapter(
         } else {
             onLog("收到招呼发送后返回暂未通过 ChatActivity 安全 BACK 检查；保持原会话等待复核")
         }
-        return accepted
+        return awaitingDestination
     }
 
     override fun hasPendingReceivedGreetingsIdentityNavigation(): Boolean =
@@ -4469,6 +4505,20 @@ internal class MomoSocialAdapter(
         }
         val elapsedMs = System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs
         return elapsedMs >= 0L && elapsedMs < timeoutMs
+    }
+
+    /** Read-only proof that an existing unverified row visit needs the safe isolation step.
+     * This does not bind the chat, authorize OCR, or acquire any UI write authority. */
+    override fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean {
+        if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.windowGeneration <= 0L || !unverifiedGreetingDetailIsolationNeeded()
+        ) return false
+        val current = inspectCurrentChatDetailFingerprint()?.first ?: return false
+        if (current.generation != snapshot.windowGeneration ||
+            current.activityClass != snapshot.activityClass
+        ) return false
+        val windows = listOfNotNull(snapshot.messageListTarget?.window, snapshot.inputFieldTarget?.window)
+        return windows.all { sameMomoWindowGeneration(it, current) }
     }
 
     override fun isReceivedGreetingsDetailReturnNavigationActive(source: ChatPageSnapshot): Boolean {
@@ -4625,10 +4675,11 @@ internal class MomoSocialAdapter(
         if (completionBackStage != CompletionBackStage.NONE && !forwardCardStep &&
             !completionBackRetryGate.mayRetry(sourceKey, SystemClock.uptimeMillis())
         ) return ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
-        val receipt = accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        val accepted = receipt.accepted
+        val receipt = NavigationTransactionPolicy.submitBack {
+            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        }
         onLog("收到招呼返回动作事实：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!accepted) {
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
             completionBackRetryGate.invalidateSamples()
             onLog("收到的招呼任务返回[REJECTED]：系统未受理BACK；保留遍历检查点")
             return ReceivedGreetingsBackResult.REJECTED
@@ -7791,7 +7842,7 @@ internal class MomoSocialAdapter(
         }
     }
 
-    override fun navigateBackToSessionList(): Boolean =
+    override fun navigateBackToSessionList(): GlobalActionEvidence =
         requestChatActivityBack("普通聊天消息采集完成", targetActivityClass = MomoAppDescriptor.MAIN_ACTIVITY_CLASS)
 
     override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot {

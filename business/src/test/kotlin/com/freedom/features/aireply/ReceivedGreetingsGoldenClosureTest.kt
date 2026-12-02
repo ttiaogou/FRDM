@@ -116,6 +116,7 @@ class ReceivedGreetingsGoldenClosureTest {
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
         GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
         GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
+        GoldenRuntimeFailureInjections.verifyUnverifiedGreetingDetailIsolationDoesNotReadOrReplaceVisit()
         // Both shared cases inject the same external window as the private/browse entrances.
         // The retained greeting visit and the segment journal must advance via their own owners.
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()

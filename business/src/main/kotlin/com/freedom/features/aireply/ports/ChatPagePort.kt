@@ -24,7 +24,7 @@ enum class ReceivedGreetingsTraversalStatus {
     UNKNOWN
 }
 
-/** One completed-list BACK step; acceptance is never evidence of inbox arrival. */
+/** One completed-list BACK step; a possible submission is never evidence of inbox arrival. */
 enum class ReceivedGreetingsBackResult {
     BACK_SUBMITTED,
     GESTURE_IN_FLIGHT,
@@ -176,9 +176,13 @@ interface ChatPagePort {
      */
     fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean = false
 
+    /** Read-only, current-window evidence of an existing unverified row visit requiring isolation.
+     * It grants neither OCR admission nor UI authority; the original adapter step revalidates both. */
+    fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean = false
+
     /**
      * Read-only evidence from the existing greeting-detail BACK transaction.
-     * The source must match the accepted BACK window. This does not confirm the destination
+     * The source must match the possibly dispatched BACK window. This does not confirm the destination
      * or advance the cursor; the original list fingerprint and double-snapshot gate do that.
      */
     fun isReceivedGreetingsDetailReturnNavigationActive(source: ChatPageSnapshot): Boolean = false

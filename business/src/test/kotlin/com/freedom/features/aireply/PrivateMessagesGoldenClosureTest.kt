@@ -39,6 +39,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.GlobalActionEvidence
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.events.AccessibilityContentChange
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.accessibility.events.AccessibilityEventType
@@ -1328,6 +1330,50 @@ internal object GoldenRuntimeFailureInjections {
             assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task), tasks, UiWriteScope.AI_COMPOSER)
         }
 
+        /** A confirmed chat with no verified row-click source must isolate, not bind/read/recover a different visit. */
+        fun verifyUnverifiedGreetingDetailIsolationDoesNotReadOrReplaceVisit() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort().apply {
+                receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
+                unverifiedGreetingDetailReturnReady = true
+                page = chatDetailSnapshot(windowGeneration = 6L).copy(windowGeneration = 6L)
+            }
+            val coordinator = PageObservationCoordinator(scheduler)
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = coordinator,
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = NoOpGestureApi, taskCoordinator = tasks, recoveryTransactionManager = manager,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            val flow = activateGreetingTestFlow(runtime)
+            val lease = requireNotNull(tasks.currentLease())
+            val featureCoordinator = AiReplyObservationRuntime::class.java
+                .getDeclaredField("pageObservationCoordinator\$delegate").apply { isAccessible = true }
+                .get(runtime).let { (it as Lazy<*>).value as MomoPageObservationCoordinator }
+            featureCoordinator.lastPageInspection = port.page.copy(
+                activityClass = "NewSayHiSessionListActivity", pageKind = ChatPageKind.NON_CHAT,
+                chatTitleText = null, messageListTarget = null, inputFieldTarget = null,
+                windowGeneration = 5L, editableInputCount = 0, messageListCount = 0,
+                sendActionCount = 0, messageRelatedViewIdCount = 0
+            )
+            observeRecovery(runtime)
+            runUntil(scheduler, 8) { logs.any { it.contains("UNVERIFIED_DETAIL_ISOLATION") } }
+            assertTrue(logs.any { it.contains("UNVERIFIED_DETAIL_ISOLATION") })
+            assertTrue(port.receivedGreetingsIdleSteps > 0)
+            assertTrue(flow.isActive)
+            assertEquals(lease, tasks.currentLease())
+            assertNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
+            assertNull(flow.greetingChatBinding)
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertEquals(0, port.greetingDetailSuccessfulCompletions)
+        }
+
         /** Greeting profile-scroll uncertainty must not replace its original navigation. */
         fun verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit() {
             val scheduler = FakeScheduler()
@@ -1736,6 +1782,7 @@ internal object GoldenRuntimeFailureInjections {
             var receivedGreetingsDisplayName: String? = null
             var receivedGreetingsIdentityProfileProof = false
             var receivedGreetingsNavigationEvidencePending = false
+            var unverifiedGreetingDetailReturnReady = false
             var greetingDetailReturnProof = false
             var receivedGreetingsCheckpointFingerprint: String? = null
             var receivedGreetingsRecoverySyncAccepted: Boolean = false
@@ -1821,11 +1868,12 @@ internal object GoldenRuntimeFailureInjections {
                 lastHeaderValidationDiagnostic = snapshot.chatHeaderDiagnostic
                 lastExpectedSessionCandidate = expectedCandidate
             }
-            override fun navigateBackToSessionList(): Boolean {
+            override fun navigateBackToSessionList(): GlobalActionEvidence {
                 navigateBackCalls++
-                if (navigateBackCalls <= rejectBackAttempts) return false
+                if (navigateBackCalls <= rejectBackAttempts)
+                    return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_PRE_DISPATCH_REJECTION")
                 if (navigateBackCalls > backNoOpAttempts) pageAfterBack?.let { page = it }
-                return true
+                return GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "TEST_PLATFORM_ACCEPTED")
             }
 
             override fun supportsTargetPackage(packageName: String): Boolean = packageName == "com.immomo.momo"
@@ -1902,6 +1950,9 @@ internal object GoldenRuntimeFailureInjections {
                 if (success) greetingDetailSuccessfulCompletions++
                 return true
             }
+            override fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean =
+                unverifiedGreetingDetailReturnReady && snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.packageName == page.packageName && snapshot.windowGeneration == page.windowGeneration
             override fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean =
                 receivedGreetingsNavigationEvidencePending &&
                     snapshot.packageName == "com.immomo.momo" &&
