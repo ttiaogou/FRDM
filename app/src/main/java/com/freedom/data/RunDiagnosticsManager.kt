@@ -370,9 +370,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         capturedAtEpochMs = snapshot.capturedAtEpochMs))
             }
         }
-        if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.size !in 1..480 ||
-            snapshot.window != source.window || snapshot.windowId != source.window.windowId ||
-            snapshot.capturedAtEpochMs <= 0L || !source.observationId.matches(Regex("[0-9a-f]{32}"))) {
+        if (!RunIncidentEvidencePolicy.isValidOcrSourceTree(source, snapshot)) {
             missing("SOURCE_NODE_SNAPSHOT_INVALID")
             return
         }
@@ -427,10 +425,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun matchingPageTrigger(state: ActiveRun, taskId: String, window: WindowRef?): RunDiagnosticEvent? {
         val event = state.pendingPageAnomaly ?: return null
         if (event.taskId != taskId ||
-            SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L) return null
-        if (window != null && (event.packageName != window.packageName ||
-            event.windowId != window.windowId || event.pageGeneration != window.generation ||
-            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return null
+            !matchesRecentPageTrigger(event, window, SystemClock.elapsedRealtime())) return null
         return event
     }
 
@@ -463,10 +458,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun pendingPageAnomaly(window: WindowRef, taskId: String): String? {
         val state = activeRun?.takeUnless { it.finishRequested } ?: return null
         val event = state.pendingPageAnomaly ?: return null
-        if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L ||
-            event.packageName != window.packageName || event.windowId != window.windowId ||
-            event.pageGeneration != window.generation ||
-            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass) ||
+        if (!matchesRecentPageTrigger(event, window, SystemClock.elapsedRealtime()) ||
             (event.taskId != "UNKNOWN" && event.taskId != state.runId && event.taskId != taskId)) return null
         val code = Regex("[A-Za-z0-9_.:-]{1,100}")
         val component = event.component.takeIf { code.matches(it) } ?: "PAGE"
@@ -1512,6 +1504,20 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
 
 /** Construction of the existing single diagnostic finalization scheduler. */
+/** Read-only trigger selection, not a verified incident link.
+ * A missing activity may select a capture candidate but cannot prove the final association.
+ * Callers keep their original strict/legacy task matching and optional-window policy.
+ */
+internal fun matchesRecentPageTrigger(
+    event: RunDiagnosticEvent, window: WindowRef?, nowElapsedMs: Long
+): Boolean {
+    if (nowElapsedMs - event.elapsedRealtimeMs !in 0L..5_000L) return false
+    if (window != null && (event.packageName != window.packageName ||
+            event.windowId != window.windowId || event.pageGeneration != window.generation ||
+            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return false
+    return true
+}
+
 internal fun createRunDiagnosticsFinishScheduler(): ScheduledThreadPoolExecutor =
     ScheduledThreadPoolExecutor(1) { runnable ->
         Thread(runnable, "Freedom-RunDiagnosticsFinish").apply { isDaemon = true }

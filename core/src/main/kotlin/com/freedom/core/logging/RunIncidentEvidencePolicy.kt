@@ -1,5 +1,8 @@
 package com.freedom.core.logging
 
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeTextCapture
+
 /** Evidence association only: never authorizes a business operation or establishes causality. */
 object RunIncidentEvidencePolicy {
     enum class Relation { SAME_TRACE, SAME_ACTION, SAME_TASK_PAGE, NEARBY_UNCORRELATED }
@@ -21,6 +24,15 @@ object RunIncidentEvidencePolicy {
             else -> null
         }
     }
+
+    /** Source admission is identical before queueing and at the writer boundary.
+     * It is not incident linkage: capture time and exact transaction are checked separately.
+     */
+    fun isValidOcrSourceTree(source: OcrObservationContext, snapshot: AccessibilityTreeSnapshot): Boolean =
+        snapshot.textCapture == NodeTextCapture.NONE && snapshot.nodes.size in 1..480 &&
+            snapshot.window == source.window && snapshot.windowId == source.window.windowId &&
+            snapshot.capturedAtEpochMs > 0L &&
+            source.observationId.matches(Regex("[0-9a-f]{32}"))
 
     private fun known(value: String?, runId: String): String? =
         value?.takeUnless { it.isBlank() || it == runId ||

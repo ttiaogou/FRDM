@@ -127,6 +127,21 @@ class RunDiagnosticsStabilityTest {
         store.finish()
     }
 
+    @Test fun captureCandidateMatchingRetainsWindowAndTimeBoundaries() {
+        val event = fault(1L)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        assertTrue(matchesRecentPageTrigger(event, window, 1L))
+        assertTrue(matchesRecentPageTrigger(event, window, 5_001L))
+        assertFalse(matchesRecentPageTrigger(event, window, 5_002L))
+        assertFalse(matchesRecentPageTrigger(event, window, 0L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(packageName = "other"), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(activityClass = "OtherActivity"), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(windowId = 2), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(generation = 3L), 1L))
+        assertTrue(matchesRecentPageTrigger(event.copy(activityClass = null), window, 1L))
+        assertTrue(matchesRecentPageTrigger(event, null, 1L))
+    }
+
     @Test fun sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot() {
         val directory = temporary.newFolder("correlation")
         val tasks = mutableListOf<Runnable>()
@@ -220,6 +235,12 @@ class RunDiagnosticsStabilityTest {
             selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
         val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
             window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 100L)
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.isValidOcrSourceTree(source, snapshot))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(nodes = emptyList())))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(capturedAtEpochMs = 0L)))
+        assertFalse(policy.isValidOcrSourceTree(source.copy(observationId = "invalid"), snapshot))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(window = window.copy(generation = 99L))))
         store.rememberOcrSourceTree(source, snapshot)
         store.rememberOcrSourceTree(source, snapshot.copy(window = window.copy(generation = 99L)))
         val fault = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",

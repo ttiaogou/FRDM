@@ -134,10 +134,7 @@ internal class RunIncidentEvidenceStore(
 
     fun rememberOcrSourceTree(context: com.freedom.core.logging.OcrObservationContext,
                               snapshot: AccessibilityTreeSnapshot) {
-        if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.size !in 1..480 ||
-            snapshot.window != context.window || snapshot.windowId != context.window.windowId ||
-            snapshot.windowId < 0 || snapshot.capturedAtEpochMs <= 0L ||
-            !context.observationId.matches(Regex("[0-9a-f]{32}"))) return
+        if (!RunIncidentEvidencePolicy.isValidOcrSourceTree(context, snapshot) || snapshot.windowId < 0) return
         ocrSourceTree = OcrSourceTree(context, snapshot)
     }
 
