@@ -94,7 +94,7 @@
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
-| BGP-AUD-001 | 业务覆盖/高 | 第四阶段基线 `13dfaa60d50d01222bce14615106b7a9ae6b47cd`；历史只读 `19ab9864023fe459537868f44668da3e59ae2f8e`；[基线 CI 46884564284](https://github.com/ttiaogou/FRDM/actions/runs/46884564284) 四项工程成功，CodeQL/verified APK 发布按规则跳过。第三阶段完整记录见[固定审计台账](https://github.com/ttiaogou/FRDM/blob/13dfaa60d50d01222bce14615106b7a9ae6b47cd/docs/audits/AUDIT_REGISTER.md)及[固定检查点](https://github.com/ttiaogou/FRDM/blob/13dfaa60d50d01222bce14615106b7a9ae6b47cd/docs/audits/AUDIT_CHECKPOINT.md)。 | OPEN | 4A 职责及主链路初筛，4B 核查重要候选；冻结 G4-01 分段身份和终态收据不可覆盖、G4-02 全组收据身份和唯一性校验，原协调器与仓库修复、原两测试文件新增四入口、现有能力映射；G4-01 隔离基线1/10、候选10/10，完整 CI/G4-02 组合测试 PENDING、Android NOT_RUN。三类遍历 checkpoint 异常及其余链路候选保留，4A/4B 全量语义审计未穷尽，第四阶段不提前验收、第五阶段未开始；详见当前检查点。 |
+| BGP-AUD-001 | 业务覆盖/高 | 历史全量核销：现行冻结 `4d7c339276838e246f1551f8479ebf5c6d218ffe`；历史只读 `19ab9864023fe459537868f44668da3e59ae2f8e`；[基线 CI 46899868157](https://github.com/ttiaogou/FRDM/actions/runs/46899868157) success；前次生产缺口审计与修复证据见[固定检查点](https://github.com/ttiaogou/FRDM/blob/4d7c339276838e246f1551f8479ebf5c6d218ffe/docs/audits/AUDIT_CHECKPOINT.md)。 | OPEN | 第三阶段连续迁移部分施工：历史2651，185现行等效，1004源码迁移待CI，1462其余待处理（含12冲突）；Core 11、A08 1授权文件，现有11测试文件扩充，仅同步现有准入/证据登记，生产及CI配置无改；完整Gradle、架构、APK PENDING、设备 NOT_RUN。第三阶段不得提前验收，第四阶段未开始；详见当前检查点。 |
 | BGP-AUD-002 | 测试维护/中 | 验证器按测试类短名及指定方法名匹配，重命名需同步映射；属于结果证据关联而非源码冻结。 | LIMITATION | 允许等价或更强测试及映射同步维护，不另设审批、哈希或固定实现门禁。 |
 | BGP-AUD-003 | 历史冗余/低 | R00/R01/R02/M04 四个历史测试文件共约 2317 行，含非发现历史方法及仍有效检查；尚未逐项证明可删。 | CANDIDATE | 如后续获授权，核对引用及现行安全/行为检查，区分历史代码与有效测试；不恢复历史冻结，不凭行数删除。 |
 

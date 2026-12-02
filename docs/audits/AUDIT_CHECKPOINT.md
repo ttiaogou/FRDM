@@ -2,18 +2,18 @@
 
 ## 已验收基线
 
-- 仓库 `ttiaogou/FRDM`；分支 `PP-DEV`；HEAD `4dddea282444646bb7a6df8b59f0b0353488b690`；tree `42ef2107e674631f7f455a958782caa3c7abce7e`。
-- [Freedom CI 46793127678](https://github.com/ttiaogou/FRDM/actions/runs/46793127678)：架构174/174（77.056s）、新准入3/3、架构硬检测、手势6项、业务13能力组/11份本轮报告、Freedom/OCR APK 构建及 CodeQL 全部通过；正式发布及固定签名步骤跳过，真机 NOT_RUN。
-- 现行职责与未结事项分别见[职责表](RESPONSIBILITY_MAP.md)、[审计台账](AUDIT_REGISTER.md)；本检查点不授权施工。
+- 仓库 `ttiaogou/FRDM`；仅授权 `PP-DEV`。本批施工前 HEAD `4d7c339276838e246f1551f8479ebf5c6d218ffe`、tree `9016d930954528945697f2a2ccc7a043df17eee3`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。
+- [CI 46899868157](https://github.com/ttiaogou/FRDM/actions/runs/46899868157) success：原 Kotlin 260/260、Python 176/176，Freedom/OCR debug APK 构建成功；CodeQL/verified APK 按原分支条件跳过。完整前次生产缺口修复、checkpoint 余项及未结证据见[固定原检查点](https://github.com/ttiaogou/FRDM/blob/4d7c339276838e246f1551f8479ebf5c6d218ffe/docs/audits/AUDIT_CHECKPOINT.md)。不回滚或改变前次生产修复。
 
 ## 当前任务
 
-- BGP-AUD-001（OPEN / VERIFY_PENDING）：第四阶段连续施工，基线 `13dfaa60d50d01222bce14615106b7a9ae6b47cd`、tree `cf51ba44b46e8e5aefcbbf5ff43c94584c4dd085`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。[基线 CI 46884564284](https://github.com/ttiaogou/FRDM/actions/runs/46884564284) 架构、行为、Freedom/OCR debug APK 均 success；CodeQL、verified APK 发布按既有规则 skipped。第三阶段完整历史及剩余限制：[固定检查点](https://github.com/ttiaogou/FRDM/blob/13dfaa60d50d01222bce14615106b7a9ae6b47cd/docs/audits/AUDIT_CHECKPOINT.md)。不以此代替新提交 CI。
-- 4A 按职责初筛：434 个 Kotlin 生产文件树；当前业务能力证据映射覆盖三黄金入口及支撑职责。私聊：PrivateMessagesTaskExecutor、AiReplyObservationRuntime、AiReplyDraftCoordinator → PrivateMessagesGoldenClosureTest、MomoIdentityProfileRecoveryTest、MomoPrivateFollowUpRecoveryTest；招呼：ReceivedGreetingsTaskExecutor、共享 AiReplyDraftCoordinator、ReceivedGreetingsSendReturnJournal → ReceivedGreetingsGoldenClosureTest、MomoReceivedGreetingsProtectionTest；浏览：AccountBrowseRuntime、AccountBrowseScheduler、恢复检查点 adapter → BrowseGoldenClosureTest；B04 GestureExecutionCoordinator → GestureRuntimeProtectionTest；B05 RunIncidentEvidenceStore → RunDiagnosticsStabilityTest；B06 两个回复账本 → ReplyLedgerPersistenceTest；B07 OcrBatchAdmissionGate、MomoChatMessageOcrProcessor → OcrProtectionTest/OcrPluginRuntimeProtectionTest。完成职责入口及重要候选的映射，非逐文件逐分支覆盖证明；剩余全链路语义审计继续 OPEN。
-- 4B：现行与历史重点对照 ReplyLedgerPersistenceTest、PrivateMessagesGoldenClosureTest 的 SegmentConfirmationFixture，以及旧 LocalReplyTaskRepositoryTest、ReplySegmentTaskTest、VisibleDraftFlowTest、AiReplyObservationRuntimeTest 和 ReceivedGreetingsSendReturnJournalTest。已有独立分段、单段发送证据、拒绝预发送/收据持久化、未知发送不重放、重复业务收据与会话隔离的保护；未发现对同一段任务的持久身份/终态字段被覆盖、全组收据数量相等但索引/请求/会话/收据重复或最终收据不一致的等效注入。历史同名测试不能作为等效证明。
-- 4C 冻结本批两个新缺口：G4-01（B06）：LocalReplySegmentTaskRepository.update 原只检查 requestId 与状态迁移；同一 taskId 可改变会话、段位、段数、正文/hash、创建时间，SENT→SENT 可覆盖最终证据。保持原迁移规则，拒绝身份变更和终态覆盖，完全相同的已确认收据重试无写入。G4-02（B01，关联 B02/B06）：AiReplyDraftCoordinator.verifyAllSegmentReceipts 原仅以数量及 SENT/非空证明判定，恢复组和续段还需统一校验身份、索引、段数及唯一收据；在原协调器内复用组校验，最终段读回匹配本次确认，异常保留原事务、禁止提前完成和重发。新增四个行为入口（原 PrivateMessagesGoldenClosureTest 与 ReplyLedgerPersistenceTest），复用现有夹具、三黄金入口及证据映射，无新增/删除文件、架构、状态迁移、手势、页面指纹或 CI 配置变化。
-- 4D 隔离 JVM 验证 G4-01：原 LocalReplySegmentTaskRepository Git blob 80946108b50c240d6e3a29346125c87b7b3b57a6、ReplySegmentTask 2cc0cf94e412f1951c877c70d7f1f3298e0046e9 与本地副本 SHA 一致；使用注入 JVM AES/GCM 与精简 envelope 夹具（非 Android Keystore/Gradle），10 个分项基线 1 pass/9 fail，候选源码 10/10 pass（含正常迁移、精确重放不改密文）。G4-02 新黄金组合注入及完整 Gradle/架构/构建 CI PENDING，Android 设备 NOT_RUN；不提前宣称第四阶段完整验收或滚动核销。
-- 保留候选：三条业务 checkpoint data store 的读取异常可能清除检查点，apply() 无持久化成功回执；同类缺口需审计全部调用方、异常/过期区分及既有持久化契约后处理，不能简单改同步 I/O 或抛异常（BP-007 等原未结事项）。B04/B05/B07 实际平台边界与其余生产分支没有穷尽；不新增保护文件、不把已有覆盖重复登记。第五阶段仍未开始。
+- BGP-AUD-001（OPEN / VERIFY_PENDING）：用户调整为历史全量核销路线，授权 Core 新测试落点及必要通信安全落点，历史分支只读。第三阶段 3A–3E 集中迁移尚未完成；本次提交可独立回读的部分源码迁移，不冒充完整阶段验收。
+- 冻结历史分母：Kotlin 2488、Python 163，共2651个方法；现行 260+176。逐用例交付台账 SHA-256 `0739328bf99139f461bba03c3371209a9d91420cc4fb7cb7ba00856e1061926c`。185 个已确认现行保护（含本轮 Core 17、OCR 13）；本次 1004 个 SOURCE_MIGRATED_CI_PENDING；1262 个默认迁移候选、152 个方法体匹配夹具待核、22 个同名改写待核、12 个历史映射待核、2 个相似候选、10 个明确及2个疑似契约冲突，共1462个尚未处理完。不得据此认定历史用例失效或删除。
+- Core：59个生产 Kotlin 文件及模块 build.gradle.kts 的冻结 Git blob 全部一致；保留原包、原类及夹具，47个含测试的旧文件归入11个授权职责文件（290个原方法）；17个已核对方法及必要夹具/帮助函数等效，保留现行落点。旧零方法兼容占位只保留历史追溯，不伪装测试。Core 原历史CI执行身份来自冻结源码相同的旧报告；合并后完整当前编译及运行仍 PENDING。
+- 其余本批：B04 原手势模块生产及构建文件全部一致，原4文件补90个方法；B07 原 OcrProtectionTest 增20个原方法；B03 原 BrowseGoldenClosureTest 增68；B02 app 原 MomoReceivedGreetingsProtectionTest 增184、business 原 ReceivedGreetingsGoldenClosureTest 增32；B01 app 原 MomoIdentityProfileRecoveryTest 增119、MomoPrivateFollowUpRecoveryTest 增54、business 原 PrivateMessagesGoldenClosureTest 增129；A08 同包通信传输18个方法集中在授权 AiTransportSecurityProtectionTest（原5个 A08 候选及13个传输相关 B01 候选，关联回复职责）。优先相同生产 owner blob、同模块同包、原类和夹具；非 Core 跨模块依赖/接口完整兼容仍需CI，不以 owner 同 SHA 证明全部行为。
+- 新增12个文件（Core 11、A08 1），修改11个既有 Kotlin 测试文件；原260个 Kotlin 方法预期保留，新增1004，预期1264（实际报告待核）。原3黄金入口、9份 Python 测试文件不变；现有 TEST_SOURCE_REGISTRY 仅增加12路径，原有检测规则不改；现有业务 evidence manifest 保留原映射并补齐1004个执行身份，拒绝未执行/失败/跳过的原门禁不变。无生产源码、架构边界、页面指纹、手势算法、默认配置、CI workflow、Gradle 配置、现行断言删减、测试文件删除。
+- 验证：原11个受改文件去除新增 import 和新测试段后，现有代码原文保留，方法增量与证据映射逐文件一致；Core/手势冻结生产 blob 比对；OCR 20 个隔离 Kotlin/JVM 1.9+JDK21 实际通过（JUnit-compatible adapter；部分 Android 类型编译占位未调用，非完整 Gradle）。当前完整 CI/架构硬检测/两APK PENDING、设备 NOT_RUN；本批新增984个其余方法未执行当前完整测试。剩余 B05/B06/B07、跨包夹具、架构与运行时区分、冲突及匹配验证继续 OPEN；不提前进入第四阶段验收或核销。
+- 契约冲突保持单独登记：旧 UNRECOGNIZED_STRUCTURE 禁止搜索 vs 现行一次有界只读搜索（不得准入业务）；旧空输出两次重试 vs 现行一次重试及发送确认门禁。不得因冲突删减其他有效断言或更改生产逻辑。旧第4阶段的新缺口及设备待验仍通过上述固定检查点追溯。
 
 ## 最近结项：测试体系重建
 

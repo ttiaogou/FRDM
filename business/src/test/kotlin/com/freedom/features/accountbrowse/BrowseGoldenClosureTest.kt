@@ -790,3 +790,1070 @@ class BrowseGoldenClosureTest {
         }
     }
 }
+
+class AccountBrowseInteractionEventClassifierTest {
+    private val classifier = AccountBrowseInteractionEventClassifier()
+
+    @Test
+    fun trackedInteractionEventsIncludeClickAndScrollButNotWindowContentChange() {
+        assertTrue(classifier.isTrackedInteractionEvent(AccessibilityEventType.VIEW_CLICKED))
+        assertTrue(classifier.isTrackedInteractionEvent(AccessibilityEventType.VIEW_SCROLLED))
+        assertFalse(classifier.isTrackedInteractionEvent(AccessibilityEventType.WINDOW_CONTENT_CHANGED))
+    }
+
+
+    @Test
+    fun dynamicTabStartupScrollIsSuppressedOnlyDuringGracePeriodWithoutTouchEvidence() {
+        val context = context(
+            phase = AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB,
+            isMainActivity = true,
+            dynamicTabWaitStartedAt = 1_000L
+        )
+        val scrollEvent = AccessibilityEventType.VIEW_SCROLLED
+        assertTrue(
+            classifier.startupScrollSuppressionLog(scrollEvent, 2_000L, true, context)
+                ?.contains("没有独立触摸证据") == true
+        )
+        assertEquals(null, classifier.startupScrollSuppressionLog(scrollEvent, 3_001L, true, context))
+        assertEquals(
+            null,
+            classifier.startupScrollSuppressionLog(
+                scrollEvent,
+                2_000L,
+                true,
+                context.copy(touchActive = true)
+            )
+        )
+    }
+
+
+    @Test
+    fun coordinateTapOnlySuppressesClicksInsideItsProgrammaticWindow() {
+        val context = context(
+            phase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN,
+            ignoreManualEventsUntil = 5_000L,
+            programmaticActionLabel = "Freedom COORDINATE_TAP 动态卡片"
+        )
+        assertTrue(
+            classifier.isProgrammaticInteractionEvent(
+                AccessibilityEventType.VIEW_CLICKED,
+                now = 4_999L,
+                context = context
+            )
+        )
+        assertFalse(
+            classifier.isProgrammaticInteractionEvent(
+                AccessibilityEventType.VIEW_CLICKED,
+                now = 5_000L,
+                context = context
+            )
+        )
+    }
+
+    @Test
+    fun coordinateDoubleTapOnlySuppressesClicksInsideItsProgrammaticWindow() {
+        val context = context(
+            phase = AccountBrowsePhase.VERIFY_DYNAMIC_FEED_REFRESH,
+            ignoreManualEventsUntil = 8_000L,
+            programmaticActionLabel = "Freedom COORDINATE_DOUBLE_TAP 首页刷新动态"
+        )
+        assertTrue(
+            classifier.isProgrammaticInteractionEvent(
+                AccessibilityEventType.VIEW_CLICKED,
+                now = 7_999L,
+                context = context
+            )
+        )
+        assertFalse(
+            classifier.isProgrammaticInteractionEvent(
+                AccessibilityEventType.VIEW_CLICKED,
+                now = 8_000L,
+                context = context
+            )
+        )
+    }
+
+    private fun context(
+        phase: AccountBrowsePhase = AccountBrowsePhase.IDLE,
+        isMainActivity: Boolean = false,
+        isDetailActivity: Boolean = false,
+        touchActive: Boolean = false,
+        lastGlobalTouchEventAt: Long = 0L,
+        lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
+        lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+        gestureInFlight: Boolean = false,
+        ignoreManualEventsUntil: Long = 0L,
+        programmaticActionLabel: String = "",
+        dynamicTabWaitStartedAt: Long = 0L,
+        feedRefreshRecoveryActive: Boolean = false,
+        detailDwellStartedAt: Long = 0L,
+        feedRefreshActionAt: Long = 0L
+    ) = AccountBrowseInteractionContext(
+        phase = phase,
+        isMainActivity = isMainActivity,
+        isDetailActivity = isDetailActivity,
+        touchActive = touchActive,
+        lastGlobalTouchEventAt = lastGlobalTouchEventAt,
+        lastGlobalTouchEventName = lastGlobalTouchEventName,
+        lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+        gestureInFlight = gestureInFlight,
+        ignoreManualEventsUntil = ignoreManualEventsUntil,
+        programmaticActionLabel = programmaticActionLabel,
+        dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
+        feedRefreshRecoveryActive = feedRefreshRecoveryActive,
+        detailDwellStartedAt = detailDwellStartedAt,
+        feedRefreshActionAt = feedRefreshActionAt
+    )
+}
+
+class AccountBrowseInteractionEvidenceClassifierTest {
+    private val classifier = AccountBrowseInteractionEvidenceClassifier()
+
+
+
+    @Test
+    fun startupListLayoutScrollIsLoggedAsStartupEvidenceNotManualCandidate() {
+        val result = classifier.classifyTargetEvent(
+            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            now = 2_000L,
+            isRecyclerView = true,
+            context = context(
+                phase = AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB,
+                dynamicTabWaitStartedAt = 1_000L
+            ),
+            lastProgrammaticScrollAt = 0L,
+            lastProgrammaticScrollLabel = ""
+        )
+
+        assertEquals("STARTUP_OR_LAYOUT_EVENT", result.category)
+        assertTrue(result.description.contains("不触发暂停"))
+    }
+
+    @Test
+    fun closeSemanticClickWithRecentTouchIsOnlyACorrelatedCloseCandidate() {
+        val result = classifier.classifyTargetEvent(
+            event = event(
+                type = AccessibilityEventType.VIEW_CLICKED,
+                source = source(viewId = "momo:id/btn_close", text = "关闭")
+            ),
+            now = 10_000L,
+            isRecyclerView = false,
+            context = context(lastGlobalTouchEventAt = 9_800L),
+            lastProgrammaticScrollAt = 0L,
+            lastProgrammaticScrollLabel = ""
+        )
+
+        assertEquals("TOUCH_CORRELATED_CLOSE_CONTROL_CLICK", result.category)
+        assertTrue(result.hasIndependentTouchEvidence)
+        assertTrue(result.isCloseControlCandidate)
+        assertTrue(result.description.contains("不能确认是否关闭了广告"))
+    }
+
+    @Test
+    fun closeSemanticClickWithoutTouchIsNotAssertedAsHumanOrAdClose() {
+        val result = classifier.classifyTargetEvent(
+            event = event(
+                type = AccessibilityEventType.VIEW_CLICKED,
+                source = source(viewId = "web_close_icon", description = "Close")
+            ),
+            now = 10_000L,
+            isRecyclerView = false,
+            context = context(),
+            lastProgrammaticScrollAt = 0L,
+            lastProgrammaticScrollLabel = ""
+        )
+
+        assertEquals("CLOSE_CONTROL_CLICK_UNCONFIRMED", result.category)
+        assertTrue(!result.hasIndependentTouchEvidence)
+        assertTrue(result.description.contains("不能确认是否关闭了广告"))
+    }
+
+    @Test
+    fun recyclerScrollWithRecentGlobalTouchIsTouchCorrelated() {
+        val result = classifier.classifyTargetEvent(
+            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            now = 10_000L,
+            isRecyclerView = true,
+            context = context(lastGlobalTouchEventAt = 9_500L),
+            lastProgrammaticScrollAt = 9_800L,
+            lastProgrammaticScrollLabel = "Freedom dispatchGesture 自动坐标滑动"
+        )
+
+        assertEquals("TOUCH_CORRELATED_SCROLL", result.category)
+        assertTrue(result.hasIndependentTouchEvidence)
+    }
+
+    @Test
+    fun touchSignalGeneratedDuringFreedomGestureIsNotIndependentTouchEvidence() {
+        val result = classifier.classifyTargetEvent(
+            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            now = 10_000L,
+            isRecyclerView = true,
+            context = context(
+                lastGlobalTouchEventAt = 9_900L,
+                lastGlobalTouchEventOrigin = "Freedom 自动滑动期间收到；具体来源待确认"
+            ),
+            lastProgrammaticScrollAt = 0L,
+            lastProgrammaticScrollLabel = ""
+        )
+
+        assertEquals("UNATTRIBUTED_TARGET_SCROLL", result.category)
+        assertTrue(!result.hasIndependentTouchEvidence)
+    }
+
+    @Test
+    fun scrollAfterProgrammaticDiagnosticWindowIsMarkedPossibleButNotSuppressed() {
+        val result = classifier.classifyTargetEvent(
+            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            now = 13_000L,
+            isRecyclerView = true,
+            context = context(
+                phase = AccountBrowsePhase.WAIT_FOR_FEED_STABLE,
+                ignoreManualEventsUntil = 11_000L,
+                programmaticActionLabel = "Freedom dispatchGesture 自动坐标滑动"
+            ),
+            lastProgrammaticScrollAt = 10_000L,
+            lastProgrammaticScrollLabel = "Freedom dispatchGesture 自动坐标滑动"
+        )
+
+        assertEquals("POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL", result.category)
+        assertTrue(result.description.contains("本诊断不改变原有人工接管判断"))
+    }
+
+    @Test
+    fun uncorrelatedRecyclerScrollRemainsUnknownCandidate() {
+        val result = classifier.classifyTargetEvent(
+            event = event(AccessibilityEventType.VIEW_SCROLLED),
+            now = 20_000L,
+            isRecyclerView = true,
+            context = context(),
+            lastProgrammaticScrollAt = 0L,
+            lastProgrammaticScrollLabel = ""
+        )
+
+        assertEquals("UNATTRIBUTED_TARGET_SCROLL", result.category)
+        assertTrue(result.description.contains("来源未知"))
+        assertTrue(result.description.contains("人工操作候选"))
+    }
+
+
+    @Test
+    fun pageTransitionAfterTouchOnlyReportsTemporalCorrelation() {
+        val result = classifier.describePageTransition(
+            now = 12_000L,
+            lastGlobalTouchEventAt = 11_700L,
+            lastGlobalTouchEventName = "TYPE_TOUCH_INTERACTION_END",
+            lastGlobalTouchEventOrigin = "全局触摸事件；系统未提供来源应用",
+            lastTargetInteractionAt = 0L,
+            lastTargetInteractionCategory = "",
+            lastTargetInteractionDescription = ""
+        )
+
+        assertTrue(result.contains("全局触摸事件"))
+        assertTrue(result.contains("无法定位具体按钮"))
+    }
+
+    @Test
+    fun pageTransitionWithoutRecentEvidenceIsUnknown() {
+        val result = classifier.describePageTransition(
+            now = 20_000L,
+            lastGlobalTouchEventAt = 0L,
+            lastGlobalTouchEventName = "",
+            lastGlobalTouchEventOrigin = "",
+            lastTargetInteractionAt = 0L,
+            lastTargetInteractionCategory = "",
+            lastTargetInteractionDescription = ""
+        )
+
+        assertTrue(result.contains("来源未知"))
+    }
+
+    private fun context(
+        phase: AccountBrowsePhase = AccountBrowsePhase.WAIT_FOR_FEED_STABLE,
+        touchActive: Boolean = false,
+        lastGlobalTouchEventAt: Long = 0L,
+        lastGlobalTouchEventName: String = "TYPE_TOUCH_INTERACTION_END",
+        lastGlobalTouchEventOrigin: String = "全局触摸事件；系统未提供来源应用",
+        gestureInFlight: Boolean = false,
+        ignoreManualEventsUntil: Long = 0L,
+        programmaticActionLabel: String = "",
+        dynamicTabWaitStartedAt: Long = 0L
+    ) = AccountBrowseInteractionContext(
+        phase = phase,
+        isMainActivity = true,
+        isDetailActivity = false,
+        touchActive = touchActive,
+        lastGlobalTouchEventAt = lastGlobalTouchEventAt,
+        lastGlobalTouchEventName = lastGlobalTouchEventName,
+        lastGlobalTouchEventOrigin = lastGlobalTouchEventOrigin,
+        gestureInFlight = gestureInFlight,
+        ignoreManualEventsUntil = ignoreManualEventsUntil,
+        programmaticActionLabel = programmaticActionLabel,
+        dynamicTabWaitStartedAt = dynamicTabWaitStartedAt,
+        feedRefreshRecoveryActive = false,
+        detailDwellStartedAt = 0L,
+        feedRefreshActionAt = 0L
+    )
+
+    private fun event(
+        type: AccessibilityEventType,
+        source: AccessibilitySourceSnapshot? = null
+    ) = AccessibilityEventEnvelope(
+        type = type,
+        packageName = "com.immomo.momo",
+        className = source?.className ?: "androidx.recyclerview.widget.RecyclerView",
+        contentChanges = emptySet(),
+        eventTimeMillis = 0L,
+        eventText = emptyList(),
+        contentDescription = null,
+        source = source
+    )
+
+    private fun source(
+        viewId: String = "",
+        text: String? = null,
+        description: String? = null
+    ) = AccessibilitySourceSnapshot(
+        className = "android.widget.ImageButton",
+        viewId = viewId,
+        text = text,
+        contentDescription = description,
+        bounds = null,
+        clickable = true,
+        longClickable = false,
+        scrollable = false,
+        editable = false
+    )
+}
+
+class AccountBrowseInteractionPolicyTest {
+    private val policy = AccountBrowseInteractionPolicy()
+
+    @Test
+    fun reservedTaskSlotNeverAuthorizesAutomaticStepsDuringRecovery() {
+        for (recoveryState in RecoveryTransactionState.values().filter {
+            it != RecoveryTransactionState.ACTIVE
+        }) {
+            assertFalse(
+                "Recovery state $recoveryState cannot authorize browsing actions",
+                policy.mayPerformAutomaticStep(
+                    sessionEnabled = true,
+                    touchActive = false,
+                    phase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL,
+                    recoveryState = recoveryState
+                )
+            )
+        }
+    }
+
+    @Test
+    fun preservesExistingAutomaticInteractionGate() {
+        assertTrue(
+            policy.mayPerformAutomaticStep(
+                sessionEnabled = true,
+                touchActive = false,
+                phase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL,
+                recoveryState = RecoveryTransactionState.ACTIVE
+            )
+        )
+        assertFalse(
+            policy.mayPerformAutomaticStep(
+                sessionEnabled = true,
+                touchActive = true,
+                phase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL,
+                recoveryState = RecoveryTransactionState.ACTIVE
+            )
+        )
+        assertFalse(
+            policy.mayPerformAutomaticStep(
+                sessionEnabled = true,
+                touchActive = false,
+                phase = AccountBrowsePhase.WAIT_FOR_FEED_STABLE,
+                recoveryState = RecoveryTransactionState.VERIFYING
+            )
+        )
+    }
+}
+
+class AccountBrowseSchedulerTest {
+    @Test
+    fun refusesToScheduleWhenTheEligibilityGateIsClosed() {
+        val scheduler = ManualTaskScheduler()
+        val browseScheduler = AccountBrowseScheduler(scheduler, canSchedule = { false }) {}
+
+        browseScheduler.schedule(100L)
+
+        assertEquals(0, scheduler.tasks.size)
+    }
+
+
+    @Test
+    fun clearsPendingBeforeRunningTheStepAndAllowsTheNextSchedule() {
+        val scheduler = ManualTaskScheduler()
+        var steps = 0
+        val browseScheduler = AccountBrowseScheduler(scheduler, canSchedule = { true }) { steps++ }
+
+        browseScheduler.schedule(100L)
+        scheduler.run(0)
+        browseScheduler.schedule(200L)
+
+        assertEquals(1, steps)
+        assertEquals(2, scheduler.tasks.size)
+    }
+
+
+
+    private class ManualTaskScheduler : TaskScheduler {
+        data class Entry(
+            val delayMillis: Long,
+            val callback: () -> Unit,
+            var cancelled: Boolean = false
+        )
+
+        val tasks = mutableListOf<Entry>()
+
+        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+            val entry = Entry(delayMillis, task)
+            tasks += entry
+            return ScheduledTask { entry.cancelled = true }
+        }
+
+        fun run(index: Int, evenIfCancelled: Boolean = false) {
+            val entry = tasks[index]
+            if (!entry.cancelled || evenIfCancelled) entry.callback()
+        }
+    }
+}
+
+class AccountBrowseStateMachineTest {
+    @Test
+    fun ownsPhaseTransitionsAndReset() {
+        val machine = AccountBrowseStateMachine()
+
+        assertEquals(AccountBrowsePhase.IDLE, machine.phase)
+        machine.transitionTo(AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB)
+        assertEquals(AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB, machine.phase)
+
+        machine.reset()
+        assertEquals(AccountBrowsePhase.IDLE, machine.phase)
+    }
+}
+
+class DetailDwellScrollPolicyTest {
+
+    @Test
+    fun ignoresRecyclerViewScrollImmediatelyAfterDetailDwellStarts() {
+        assertTrue(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 500L
+            )
+        )
+    }
+
+    @Test
+    fun ignoresScrollUntilGracePeriodBoundary() {
+        assertTrue(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 1_999L
+            )
+        )
+    }
+
+    @Test
+    fun doesNotIgnoreScrollAtOrAfterGracePeriodBoundary() {
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 2_000L
+            )
+        )
+    }
+
+    @Test
+    fun doesNotIgnoreScrollOutsideDetailDwell() {
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = false,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 500L
+            )
+        )
+    }
+
+    @Test
+    fun doesNotIgnoreNonRecyclerViewOrNonScrollEvents() {
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = false,
+                elapsedSinceDwellStartMs = 500L
+            )
+        )
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = false,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 500L
+            )
+        )
+    }
+
+    @Test
+    fun doesNotIgnoreEventsFromOtherActivitiesOrNegativeElapsedTime() {
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = false,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = 500L
+            )
+        )
+        assertFalse(
+            DetailDwellScrollPolicy.shouldIgnore(
+                isScrollEvent = true,
+                isDetailActivity = true,
+                isDetailDwell = true,
+                isRecyclerView = true,
+                elapsedSinceDwellStartMs = -1L
+            )
+        )
+    }
+}
+
+class DynamicFeedRecoveryStartupScrollPolicyTest {
+    private fun shouldIgnore(
+        isScrollEvent: Boolean = true,
+        isRecoveryActive: Boolean = true,
+        isWaitingForDynamicTab: Boolean = true,
+        isMainActivity: Boolean = true,
+        isRecyclerView: Boolean = true,
+        hasTouchEvidence: Boolean = false
+    ): Boolean = DynamicFeedRecoveryStartupScrollPolicy.shouldIgnore(
+        isScrollEvent = isScrollEvent,
+        isRecoveryActive = isRecoveryActive,
+        isWaitingForDynamicTab = isWaitingForDynamicTab,
+        isMainActivity = isMainActivity,
+        isRecyclerView = isRecyclerView,
+        hasTouchEvidence = hasTouchEvidence
+    )
+
+    @Test
+    fun ignoresRecyclerViewStartupScrollDuringActiveRecoveryWithoutTouchEvidence() {
+        assertTrue(shouldIgnore())
+    }
+
+    @Test
+    fun doesNotIgnoreWhenRecoveryIsNotActive() {
+        assertFalse(shouldIgnore(isRecoveryActive = false))
+    }
+
+    @Test
+    fun doesNotIgnoreOutsideDynamicTabWait() {
+        assertFalse(shouldIgnore(isWaitingForDynamicTab = false))
+    }
+
+    @Test
+    fun doesNotIgnoreOutsideMomoMainActivity() {
+        assertFalse(shouldIgnore(isMainActivity = false))
+    }
+
+    @Test
+    fun doesNotIgnoreNonRecyclerViewScrollEvents() {
+        assertFalse(shouldIgnore(isRecyclerView = false))
+    }
+
+    @Test
+    fun doesNotIgnoreNonScrollEvents() {
+        assertFalse(shouldIgnore(isScrollEvent = false))
+    }
+
+    @Test
+    fun doesNotIgnoreWhenIndependentTouchEvidenceExists() {
+        assertFalse(shouldIgnore(hasTouchEvidence = true))
+    }
+}
+
+class DynamicTabStartupScrollPolicyTest {
+    private fun shouldIgnore(
+        elapsedMs: Long = 500L,
+        isScrollEvent: Boolean = true,
+        isDynamicTabWait: Boolean = true,
+        isFeedRecoveryActive: Boolean = false,
+        isMainActivity: Boolean = true,
+        isRecyclerView: Boolean = true,
+        hasTouchEvidence: Boolean = false
+    ): Boolean = DynamicTabStartupScrollPolicy.shouldIgnore(
+        isScrollEvent = isScrollEvent,
+        isDynamicTabWait = isDynamicTabWait,
+        isFeedRecoveryActive = isFeedRecoveryActive,
+        isMainActivity = isMainActivity,
+        isRecyclerView = isRecyclerView,
+        elapsedSinceWaitStartedMs = elapsedMs,
+        hasTouchEvidence = hasTouchEvidence
+    )
+
+    @Test
+    fun ignoresStartupRecyclerViewScrollWithoutTouchEvidence() {
+        assertTrue(shouldIgnore())
+    }
+
+    @Test
+    fun ignoresScrollImmediatelyBeforeGracePeriodEnds() {
+        assertTrue(shouldIgnore(elapsedMs = 1_999L))
+    }
+
+    @Test
+    fun doesNotIgnoreScrollAtGracePeriodBoundary() {
+        assertFalse(shouldIgnore(elapsedMs = 2_000L))
+    }
+
+    @Test
+    fun doesNotIgnoreScrollAfterGracePeriod() {
+        assertFalse(shouldIgnore(elapsedMs = 2_001L))
+    }
+
+    @Test
+    fun doesNotIgnoreWhenGlobalTouchEvidenceExists() {
+        assertFalse(shouldIgnore(hasTouchEvidence = true))
+    }
+
+    @Test
+    fun doesNotIgnoreOutsideDynamicTabIdentificationPhase() {
+        assertFalse(shouldIgnore(isDynamicTabWait = false))
+    }
+
+    @Test
+    fun doesNotIgnoreOutsideMainActivity() {
+        assertFalse(shouldIgnore(isMainActivity = false))
+    }
+
+    @Test
+    fun doesNotIgnoreNonRecyclerViewEvents() {
+        assertFalse(shouldIgnore(isRecyclerView = false))
+    }
+
+    @Test
+    fun doesNotIgnoreNonScrollEvents() {
+        assertFalse(shouldIgnore(isScrollEvent = false))
+    }
+
+    @Test
+    fun doesNotIgnoreNegativeElapsedTime() {
+        assertFalse(shouldIgnore(elapsedMs = -1L))
+    }
+
+    @Test
+    fun activeFeedRecoveryUsesSharedStartupFilterBeyondGracePeriod() {
+        assertTrue(shouldIgnore(elapsedMs = 30_000L, isFeedRecoveryActive = true))
+    }
+}
+
+class FeedPositionMatcherTest {
+
+    private val expectedLines = listOf(
+        "TextView:动态内容一@0,300,400,420",
+        "TextView:动态内容二@0,430,400,550",
+        "TextView:动态内容三@0,560,400,680",
+        "TextView:动态内容四@0,690,400,810",
+        "TextView:动态内容五@0,820,400,940",
+        "TextView:动态内容六@0,950,400,1070",
+        "TextView:动态内容七@0,1080,400,1200",
+        "TextView:动态内容八@0,1210,400,1330"
+    )
+
+    @Test
+    fun threeMatchingRowsCannotRestoreAnEightRowSnapshot() {
+        val current = snapshot(expectedLines.take(3))
+
+        assertFalse(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = snapshot(expectedLines),
+                currentSnapshot = current,
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+    }
+
+
+
+    @Test
+    fun threeOfThreeMatchingRowsMeetMinimumAndRatioThresholds() {
+        val threeRows = snapshot(expectedLines.take(3))
+
+        assertTrue(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = threeRows,
+                currentSnapshot = threeRows,
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+    }
+
+    @Test
+    fun fewerThanMinimumOriginalRowsCannotRestorePosition() {
+        val twoRows = snapshot(expectedLines.take(2))
+
+        assertFalse(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = twoRows,
+                currentSnapshot = twoRows,
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+    }
+
+    @Test
+    fun blankSnapshotsNeverRestorePosition() {
+        val threeRows = snapshot(expectedLines.take(3))
+
+        assertFalse(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = "",
+                currentSnapshot = threeRows,
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+        assertFalse(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = threeRows,
+                currentSnapshot = "   ",
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+    }
+
+    @Test
+    fun additionalCurrentRowsDoNotReduceOriginalSnapshotThreshold() {
+        val current = snapshot(expectedLines.take(6) + listOf("TextView:新内容@0,1400,400,1520"))
+
+        assertTrue(
+            FeedPositionMatcher.isPositionRestored(
+                expectedSnapshot = snapshot(expectedLines),
+                currentSnapshot = current,
+                minimumMatches = 3,
+                matchRatio = 0.70
+            )
+        )
+    }
+
+    private fun snapshot(lines: List<String>): String = lines.joinToString(" | ")
+}
+
+class FeedRefreshVerificationPolicyTest {
+
+
+    @Test
+    fun changedVisibleSnapshotIsRefreshEvidence() {
+        assertTrue(
+            FeedRefreshVerificationPolicy.hasReloadEvidence(
+                snapshotChanged = true,
+                recyclerContentChangeEvents = 0
+            )
+        )
+    }
+
+
+
+    @Test
+    fun browsingCannotResumeBeforeTheListIsStable() {
+        assertFalse(
+            FeedRefreshVerificationPolicy.canResumeBrowsing(
+                isDynamicFeedPage = true,
+                snapshotChanged = true,
+                recyclerContentChangeEvents = 1,
+                stableSamples = 2,
+                requiredStableSamples = 3
+            )
+        )
+    }
+
+    @Test
+    fun browsingCannotResumeOnAnUnrecognizedPage() {
+        assertFalse(
+            FeedRefreshVerificationPolicy.canResumeBrowsing(
+                isDynamicFeedPage = false,
+                snapshotChanged = true,
+                recyclerContentChangeEvents = 3,
+                stableSamples = 3,
+                requiredStableSamples = 3
+            )
+        )
+    }
+
+    @Test
+    fun changedAndStableDynamicFeedCanBecomeTheNewBaseline() {
+        assertTrue(
+            FeedRefreshVerificationPolicy.canResumeBrowsing(
+                isDynamicFeedPage = true,
+                snapshotChanged = true,
+                recyclerContentChangeEvents = 1,
+                stableSamples = 3,
+                requiredStableSamples = 3
+            )
+        )
+    }
+
+    @Test
+    fun stableDynamicFeedWithRepeatedContentChangesCanBecomeTheNewBaseline() {
+        assertTrue(
+            FeedRefreshVerificationPolicy.canResumeBrowsing(
+                isDynamicFeedPage = true,
+                snapshotChanged = false,
+                recyclerContentChangeEvents = 2,
+                stableSamples = 3,
+                requiredStableSamples = 3
+            )
+        )
+    }
+
+
+
+    @Test
+    fun attemptCountBeyondLimitAlsoRequiresSafePause() {
+        assertEquals(
+            FeedRefreshVerificationPolicy.TimeoutAction.SAFE_PAUSE,
+            FeedRefreshVerificationPolicy.timeoutAction(
+                completedAttempts = 3,
+                maxAttempts = 2
+            )
+        )
+    }
+
+}
+
+class FeedReturnStabilityTest {
+
+    @Test
+    fun firstMatchingSnapshotIsNotEnough() {
+        val state = FeedReturnStability.update(
+            previousSnapshot = "",
+            previousSamples = 0,
+            currentSnapshot = "feed-A",
+            isFeedPage = true,
+            positionMatches = true,
+            requiredSamples = 2
+        )
+
+        assertEquals("feed-A", state.lastSnapshot)
+        assertEquals(1, state.stableSamples)
+        assertFalse(state.isStable)
+    }
+
+    @Test
+    fun sameMatchingSnapshotTwiceRestoresPosition() {
+        val state = FeedReturnStability.update(
+            previousSnapshot = "feed-A",
+            previousSamples = 1,
+            currentSnapshot = "feed-A",
+            isFeedPage = true,
+            positionMatches = true,
+            requiredSamples = 2
+        )
+
+        assertEquals(2, state.stableSamples)
+        assertTrue(state.isStable)
+    }
+
+
+
+    @Test
+    fun temporarilyUnreadableSnapshotResetsPreviousMatchingSample() {
+        val state = FeedReturnStability.update(
+            previousSnapshot = "feed-A",
+            previousSamples = 1,
+            currentSnapshot = "",
+            isFeedPage = true,
+            positionMatches = false,
+            requiredSamples = 2
+        )
+
+        assertEquals("", state.lastSnapshot)
+        assertEquals(0, state.stableSamples)
+        assertFalse(state.isStable)
+    }
+
+    @Test
+    fun mismatchedPositionCannotAccumulateStableSamples() {
+        val state = FeedReturnStability.update(
+            previousSnapshot = "feed-A",
+            previousSamples = 1,
+            currentSnapshot = "feed-A",
+            isFeedPage = true,
+            positionMatches = false,
+            requiredSamples = 2
+        )
+
+        assertEquals(0, state.stableSamples)
+        assertFalse(state.isStable)
+    }
+}
+
+class FeedReturnVerificationPolicyTest {
+
+    @Test
+    fun unavailableRootWaitsWhileReturnDeadlineIsPending() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.WAIT,
+            rootAvailable = false,
+            deadlineReached = false
+        )
+    }
+
+    @Test
+    fun unavailableRootPausesWhenReturnDeadlineExpires() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE,
+            rootAvailable = false,
+            deadlineReached = true
+        )
+    }
+
+    @Test
+    fun nonFeedPageWaitsBeforeDeadline() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.WAIT,
+            isFeedPage = false,
+            deadlineReached = false
+        )
+    }
+
+    @Test
+    fun nonFeedPagePausesAtDeadline() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
+            isFeedPage = false,
+            deadlineReached = true
+        )
+    }
+
+    @Test
+    fun feedPageWithUnmatchedOrEmptySnapshotWaitsBeforeDeadline() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.WAIT,
+            isFeedPage = true,
+            positionMatches = false,
+            positionStable = false,
+            deadlineReached = false
+        )
+    }
+
+    @Test
+    fun feedPageWithUnmatchedOrEmptySnapshotPausesAtDeadline() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED,
+            isFeedPage = true,
+            positionMatches = false,
+            positionStable = false,
+            deadlineReached = true
+        )
+    }
+
+    @Test
+    fun oneMatchingSampleWaitsUntilConsecutiveStabilityIsConfirmed() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.WAIT,
+            isFeedPage = true,
+            positionMatches = true,
+            positionStable = false,
+            deadlineReached = false
+        )
+    }
+
+    @Test
+    fun stableMatchingFeedPageIsAccepted() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.RESTORED,
+            isFeedPage = true,
+            positionMatches = true,
+            positionStable = true,
+            deadlineReached = false
+        )
+    }
+
+    @Test
+    fun stableMatchingFeedPageIsAcceptedAtDeadlineBeforeTimeoutPause() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.RESTORED,
+            isFeedPage = true,
+            positionMatches = true,
+            positionStable = true,
+            deadlineReached = true
+        )
+    }
+
+    @Test
+    fun wrongPageCanNeverBeAcceptedEvenIfOtherEvidenceIsMarkedStable() {
+        assertDecision(
+            expected = FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
+            isFeedPage = false,
+            positionMatches = true,
+            positionStable = true,
+            deadlineReached = true
+        )
+    }
+
+    private fun assertDecision(
+        expected: FeedReturnVerificationPolicy.Decision,
+        rootAvailable: Boolean = true,
+        isFeedPage: Boolean = true,
+        positionMatches: Boolean = false,
+        positionStable: Boolean = false,
+        deadlineReached: Boolean
+    ) {
+        assertEquals(
+            expected,
+            FeedReturnVerificationPolicy.decide(
+                rootAvailable = rootAvailable,
+                isFeedPage = isFeedPage,
+                positionMatches = positionMatches,
+                positionStable = positionStable,
+                deadlineReached = deadlineReached
+            )
+        )
+    }
+}
+
+class ImageIndexReadResultTest {
+    private val window = WindowRef("com.immomo.momo", "ImageBrowser", 7L, 2430)
+
+    @Test
+    fun acceptsOneBasedCountersIncludingSingleImageAndBothBoundaries() {
+        val examples = mapOf(
+            "8/9" to ImageSequencePosition(8, 9),
+            "3/5" to ImageSequencePosition(3, 5),
+            "1/1" to ImageSequencePosition(1, 1),
+            "1/9" to ImageSequencePosition(1, 9),
+            "9/9" to ImageSequencePosition(9, 9),
+            " 3 / 5 " to ImageSequencePosition(3, 5),
+            "2147483647/2147483647" to ImageSequencePosition(Int.MAX_VALUE, Int.MAX_VALUE)
+        )
+        examples.forEach { (text, expected) ->
+            assertEquals(text, expected, ImageSequencePosition.parse(text))
+        }
+    }
+
+
+}

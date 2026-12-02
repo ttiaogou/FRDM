@@ -25,6 +25,29 @@ import com.freedom.features.conversation.domain.message.StoredConversationMessag
 import org.junit.Assert.assertNotEquals
 import com.freedom.features.aireply.domain.message.*
 import org.junit.Assert.*
+import com.freedom.core.accessibility.api.NodePath
+import com.freedom.core.accessibility.api.NodeTarget
+import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+import com.freedom.features.aireply.ports.ChatListUnreadNodeEvidence
+import com.freedom.features.aireply.ports.ChatNodeTextSource
+import com.freedom.features.aireply.ports.ChatPageKind
+import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
+import com.freedom.features.aireply.domain.message.MessageReadStatus
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.core.accessibility.api.*
+import com.freedom.core.runtime.*
+import com.freedom.features.aireply.ai.*
+import com.freedom.features.aireply.application.message.*
+import com.freedom.features.aireply.ports.*
+import java.util.concurrent.Executor
+import com.freedom.features.aireply.policy.ConversationFilterEvidence
+import com.freedom.features.aireply.policy.ConversationFilterPolicy
+import com.freedom.features.aireply.policy.ConversationFilterSettings
+import com.freedom.features.aireply.policy.ConversationFilterResult
+import com.freedom.features.aireply.policy.ConversationFilterReason
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
@@ -458,5 +481,2314 @@ class MomoIdentityProfileRecoveryTest {
             assertEquals(ChatMessageDirection.UNKNOWN, conflicting.direction)
             assertEquals(DirectionEvidence.AMBIGUOUS, conflicting.directionEvidence)
         }
+    }
+}
+
+class MomoAvatarClickTransactionStateTest {
+    @Test
+    fun normalAvatarClickTransactionHasExplicitOrderedStates() {
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_PAGE_READING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_PAGE_READING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_LOCATING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_LOCATING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_CLICKING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_CLICKING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_COMPLETED
+            )
+        )
+    }
+
+    @Test
+    fun transientFailureCanWaitOrEnterUnknownWithoutBeingCompleted() {
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_CLICKING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING
+            )
+        )
+        assertTrue(
+            MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_UNKNOWN_RECOVERY
+            )
+        )
+        assertFalse(
+            MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING.canTransitionTo(
+                MomoAvatarClickTransactionState.AVATAR_COMPLETED
+            )
+        )
+    }
+}
+
+class MomoChatListSessionPolicyTest {
+    @Test
+    fun firePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence() {
+        assertEquals(
+            ChatFireStatus.FIRE_PRESENT,
+            classifyMomoFireStatus(true, ChatUnreadStatus.READ, 0)
+        )
+        assertEquals(
+            ChatFireStatus.FIRE_UNKNOWN,
+            classifyMomoFireStatus(true, ChatUnreadStatus.UNKNOWN, null)
+        )
+    }
+
+    @Test
+    fun fireRowWithReliableUnreadBadgeBecomesIndependentFireUnreadState() {
+        assertEquals(
+            ChatFireStatus.FIRE_UNREAD,
+            classifyMomoFireStatus(true, ChatUnreadStatus.UNREAD, 2)
+        )
+        assertEquals(ChatFireStatus.NONE, classifyMomoFireStatus(false, ChatUnreadStatus.UNREAD, 2))
+    }
+
+    @Test
+    fun fireFeatureNodeNeverCreatesOrdinaryUnreadEvidenceByItself() {
+        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/session_fire",
+            text = "1",
+            contentDescription = "1",
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = true
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
+    }
+    @Test
+    fun nodeTextTakesPrecedenceOverContentDescription() {
+        val result = MomoChatListSessionPolicy.selectText("Alice", "Alice online")
+        assertEquals("Alice", result.value)
+        assertEquals(MomoChatListTextSource.NODE_TEXT, result.source)
+    }
+
+    @Test
+    fun contentDescriptionIsFallbackWhenNodeTextIsBlank() {
+        val result = MomoChatListSessionPolicy.selectText("  ", "Preview content")
+        assertEquals("Preview content", result.value)
+        assertEquals(MomoChatListTextSource.CONTENT_DESCRIPTION, result.source)
+    }
+
+    @Test
+    fun missingTextIsExplicitlyUnavailable() {
+        val result = MomoChatListSessionPolicy.selectText(null, "  ")
+        assertNull(result.value)
+        assertEquals(MomoChatListTextSource.NONE, result.source)
+    }
+
+    @Test
+    fun partiallyIntersectingRowIsGeometricallyWithinViewport() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val row = ScreenRect(0, 1400, 720, 1510)
+        assertTrue(MomoChatListSessionPolicy.intersectsViewport(row, viewport))
+    }
+
+    @Test
+    fun nonIntersectingRowIsNotInViewport() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val row = ScreenRect(0, 1486, 720, 1600)
+        assertFalse(MomoChatListSessionPolicy.intersectsViewport(row, viewport))
+    }
+
+    @Test
+    fun emptyRowCannotBeCandidateWithoutAvatarOrText() {
+        val empty = MomoChatListTextValue(null, MomoChatListTextSource.NONE)
+        assertFalse(MomoChatListSessionPolicy.isSessionCandidate(false, empty, empty))
+        assertTrue(MomoChatListSessionPolicy.isSessionCandidate(true, empty, empty))
+        assertTrue(
+            MomoChatListSessionPolicy.isSessionCandidate(
+                false,
+                MomoChatListTextValue("Name", MomoChatListTextSource.NODE_TEXT),
+                empty
+            )
+        )
+    }
+
+
+    @Test
+    fun mainInboxSwipeBandExcludesNestedActiveCarousels() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val safeBand = MomoChatListSessionPolicy.largestVerticalBandExcluding(
+            bounds = viewport,
+            excludedBounds = listOf(
+                ScreenRect(0, 156, 720, 336),
+                ScreenRect(0, 575, 720, 832)
+            ),
+            minimumWidth = 240,
+            minimumHeight = 320
+        )
+
+        val resolvedSafeBand = requireNotNull(safeBand)
+        assertEquals(ScreenRect(0, 832, 720, 1486), resolvedSafeBand)
+        assertTrue(resolvedSafeBand.top >= 832)
+        assertFalse(resolvedSafeBand.top < 832 && resolvedSafeBand.bottom > 575)
+    }
+
+    @Test
+    fun avatarHashDifferenceOnlySignalsPotentialNameCollision() {
+        assertFalse(MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(null, 8))
+        assertFalse(MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(8, 8))
+        assertTrue(MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(9, 8))
+        assertFalse(MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(9, -1))
+        assertFalse(
+            MomoChatListSessionPolicy.isAvatarFingerprintConflictCandidate(
+                distance = 24, similarityThreshold = 8, platformIdVerified = true
+            )
+        )
+    }
+
+    @Test
+    fun nestedCarouselExclusionsThatLeaveNoSafeBandRejectMainListSwipe() {
+        assertNull(
+            MomoChatListSessionPolicy.largestVerticalBandExcluding(
+                bounds = ScreenRect(0, 156, 720, 800),
+                excludedBounds = listOf(ScreenRect(0, 156, 720, 800)),
+                minimumWidth = 240,
+                minimumHeight = 320
+            )
+        )
+    }
+
+    @Test
+    fun dynamicActiveCardsAndNoticeHoldersAreRecognizedByExactIds() {
+        assertTrue(MomoChatListSessionPolicy.isAuxiliaryRecyclerView("com.immomo.momo:id/active_rv"))
+        assertTrue(MomoChatListSessionPolicy.isKnownNonSessionHolder("com.immomo.momo:id/notice_layout_content_root"))
+        assertFalse(MomoChatListSessionPolicy.isAuxiliaryRecyclerView("com.immomo.momo:id/recyclerview"))
+        assertFalse(MomoChatListSessionPolicy.isKnownNonSessionHolder("com.immomo.momo:id/item_layout"))
+    }
+
+    @Test
+    fun aiFinderFloatingContainerIsMatchedByExactResourceIdOnly() {
+        assertTrue(MomoChatListSessionPolicy.isAiFinderFloatingView("com.immomo.momo:id/mf_view"))
+        assertTrue(MomoChatListSessionPolicy.isAiFinderFloatingView("mf_view"))
+        assertFalse(MomoChatListSessionPolicy.isAiFinderFloatingView("com.immomo.momo:id/iv_icon"))
+        assertFalse(MomoChatListSessionPolicy.isAiFinderFloatingView("com.immomo.momo:id/view_title"))
+        assertFalse(MomoChatListSessionPolicy.isAiFinderFloatingView("com.immomo.momo:id/mf_view_extra"))
+    }
+
+    @Test
+    fun safeRegionAvoidsTheLiveFloatingControlWithoutChangingTheListViewport() {
+        val viewport = ScreenRect(0, 200, 720, 1480)
+        val floatingControl = ScreenRect(380, 1120, 700, 1380)
+
+        val safe = MomoChatListSessionPolicy.largestSafeSubRect(
+            bounds = viewport,
+            excludedBounds = floatingControl,
+            minimumWidth = 240,
+            minimumHeight = 240
+        )
+
+        assertTrue(safe != null)
+        assertTrue(safe!!.left >= viewport.left && safe.top >= viewport.top)
+        assertTrue(safe.right <= viewport.right && safe.bottom <= viewport.bottom)
+        assertFalse(
+            safe.left < floatingControl.right && safe.right > floatingControl.left &&
+                safe.top < floatingControl.bottom && safe.bottom > floatingControl.top
+        )
+        // The source viewport remains the same object/value used by boundary confirmation.
+        assertEquals(ScreenRect(0, 200, 720, 1480), viewport)
+    }
+
+    @Test
+    fun safeRegionRejectsAnOverlayThatLeavesNoUsableGestureRectangle() {
+        val viewport = ScreenRect(0, 0, 300, 300)
+        val floatingControl = ScreenRect(100, 0, 300, 300)
+
+        assertNull(
+            MomoChatListSessionPolicy.largestSafeSubRect(
+                bounds = viewport,
+                excludedBounds = floatingControl,
+                minimumWidth = 240,
+                minimumHeight = 240
+            )
+        )
+    }
+
+    @Test
+    fun nonOverlappingFloatingControlDoesNotShrinkTheRequestedRegion() {
+        val viewport = ScreenRect(0, 200, 720, 1480)
+        val floatingControl = ScreenRect(720, 1120, 900, 1380)
+
+        assertEquals(
+            viewport,
+            MomoChatListSessionPolicy.largestSafeSubRect(
+                bounds = viewport,
+                excludedBounds = floatingControl,
+                minimumWidth = 240,
+                minimumHeight = 240
+            )
+        )
+    }
+
+    @Test
+    fun clippedRowPreviewCannotContributeToBoundaryConfirmation() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val candidate = boundaryCandidate(
+            row = ScreenRect(0, 1420, 720, 1486),
+            name = ScreenRect(157, 1440, 327, 1480),
+            preview = ScreenRect(157, 1501, 570, 1510),
+            previewFullyInside = false
+        )
+
+        assertFalse(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(candidate, viewport))
+    }
+
+    @Test
+    fun clippedRowAndNameCannotContributeToBoundaryConfirmation() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val clippedRow = boundaryCandidate(
+            row = ScreenRect(0, 1450, 720, 1510),
+            name = ScreenRect(157, 1455, 327, 1470),
+            preview = ScreenRect(157, 1475, 570, 1485),
+            previewFullyInside = true
+        )
+        val clippedName = boundaryCandidate(
+            row = ScreenRect(0, 1400, 720, 1486),
+            name = ScreenRect(157, 1460, 327, 1490),
+            preview = ScreenRect(157, 1430, 570, 1450),
+            previewFullyInside = true
+        )
+
+        assertFalse(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(clippedRow, viewport))
+        assertFalse(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(clippedName, viewport))
+    }
+
+    @Test
+    fun nonVisibleRowsCannotContributeToBoundaryConfirmation() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val candidate = boundaryCandidate(rowVisible = false)
+        assertFalse(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(candidate, viewport))
+    }
+
+    @Test
+    fun completeSystemRowsCanProveViewportStabilityWithoutBecomingClickEligible() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val candidate = boundaryCandidate(selectionClass = "SYSTEM_ENTRY")
+
+        assertTrue(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(candidate, viewport))
+        assertFalse(ChatSessionManagementPolicy.isEligible(candidate))
+    }
+
+    private fun boundaryCandidate(
+        row: ScreenRect = ScreenRect(0, 400, 720, 540),
+        name: ScreenRect = ScreenRect(157, 420, 300, 455),
+        preview: ScreenRect = ScreenRect(157, 460, 600, 500),
+        previewFullyInside: Boolean = true,
+        selectionClass: String = "PRIVATE_CHAT",
+        rowVisible: Boolean = true,
+        nameText: String = "Contact",
+        unreadStatus: ChatUnreadStatus = ChatUnreadStatus.UNKNOWN,
+        unreadCount: Int? = null,
+        statusNewNodePresent: Boolean = false,
+        statusNewNodeObservationCount: Int = 0
+    ) = ChatListCandidateSnapshot(
+        rowIndex = 0,
+        rowTarget = NodeTarget(WindowRef("com.immomo.momo", "MainActivity", 1), NodePath(listOf(1))),
+        rowBounds = row,
+        rowVisibleToUser = rowVisible,
+        intersectsViewport = true,
+        fullyInsideViewport = row.top >= 156 && row.bottom <= 1486,
+        rowBoundsValid = row.right > row.left && row.bottom > row.top,
+        avatarBounds = null,
+        avatarPath = null,
+        nameText = nameText,
+        nameSource = ChatNodeTextSource.NODE_TEXT,
+        nameNodePath = NodePath(listOf(1, 0)),
+        nameBounds = name,
+        nameNodeVisibleToUser = true,
+        nameBoundsIntersectViewport = true,
+        nameBoundsFullyInsideViewport = name.top >= 156 && name.bottom <= 1486,
+        nameBoundsValid = name.right > name.left && name.bottom > name.top,
+        previewText = "Preview",
+        previewSource = ChatNodeTextSource.NODE_TEXT,
+        previewNodePath = NodePath(listOf(1, 1)),
+        previewBounds = preview,
+        previewNodeVisibleToUser = true,
+        previewBoundsIntersectViewport = true,
+        previewBoundsFullyInsideViewport = previewFullyInside,
+        previewBoundsValid = preview.right > preview.left && preview.bottom > preview.top,
+        timestampText = null,
+        timestampSource = ChatNodeTextSource.NONE,
+        timestampNodePath = null,
+        timestampBounds = null,
+        timestampNodeVisibleToUser = false,
+        selectionClass = selectionClass,
+        unreadStatus = unreadStatus,
+        unreadCount = unreadCount,
+        statusNewNodePresent = statusNewNodePresent,
+        statusNewNodeObservationCount = statusNewNodeObservationCount
+    )
+
+    @Test
+    fun candidateToStringAndStructuralKeyDoNotExposeRawSessionText() {
+        val window = WindowRef("com.immomo.momo", "MainActivity", 4)
+        val candidate = ChatListCandidateSnapshot(
+            rowIndex = 2,
+            rowTarget = NodeTarget(window, NodePath(listOf(0, 2)), expectedClassName = "LinearLayout"),
+            rowBounds = ScreenRect(0, 400, 720, 540),
+            rowVisibleToUser = false,
+            intersectsViewport = true,
+            fullyInsideViewport = true,
+            rowBoundsValid = true,
+            avatarBounds = ScreenRect(20, 420, 100, 500),
+            avatarPath = NodePath(listOf(0, 2, 0)),
+            nameText = "Private Contact Name",
+            nameSource = ChatNodeTextSource.NODE_TEXT,
+            nameNodePath = NodePath(listOf(0, 2, 1, 0)),
+            nameBounds = ScreenRect(120, 420, 300, 455),
+            nameNodeVisibleToUser = false,
+            nameBoundsIntersectViewport = true,
+            nameBoundsFullyInsideViewport = true,
+            nameBoundsValid = true,
+            previewText = "Private message preview",
+            previewSource = ChatNodeTextSource.CONTENT_DESCRIPTION,
+            previewNodePath = NodePath(listOf(0, 2, 1, 1)),
+            previewBounds = ScreenRect(120, 460, 600, 500),
+            previewNodeVisibleToUser = false,
+            previewBoundsIntersectViewport = true,
+            previewBoundsFullyInsideViewport = true,
+            previewBoundsValid = true,
+            timestampText = "10:30",
+            timestampSource = ChatNodeTextSource.NODE_TEXT,
+            timestampNodePath = null,
+            timestampBounds = null,
+            timestampNodeVisibleToUser = false
+        )
+
+        assertFalse(candidate.toString().contains("Private Contact Name"))
+        assertFalse(candidate.toString().contains("Private message preview"))
+        assertFalse(candidate.structuralKey().contains("Private Contact Name"))
+        assertFalse(candidate.structuralKey().contains("Private message preview"))
+        assertTrue(candidate.hasReadableName)
+        assertTrue(candidate.hasReadablePreview)
+    }
+    @Test
+    fun invisiblePlatformFlagDoesNotEraseGeometryEvidence() {
+        // Some real-device nodes expose isVisibleToUser=false while their bounds still
+        // intersect the live RecyclerView. Preserve both signals instead of hard-filtering.
+        val row = ScreenRect(0, 475, 720, 585)
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val platformVisibleToUser = false
+
+        assertFalse(platformVisibleToUser)
+        assertTrue(MomoChatListSessionPolicy.intersectsViewport(row, viewport))
+    }
+
+    @Test
+    fun missingStatusNewNodeIsRecordedAsAbsenceAndDoesNotImplyRead() {
+        val candidate = createCandidate("Contact", "Preview")
+        assertFalse(candidate.statusNewNodePresent)
+        assertEquals(0, candidate.statusNewNodeObservationCount)
+        assertEquals(ChatUnreadStatus.UNKNOWN, candidate.unreadStatus)
+    }
+
+    @Test
+    fun statusNewNodePresenceParticipatesInStructuralKey() {
+        val absent = createCandidate("Contact", "Preview")
+        val present = createCandidate("Contact", "Preview", statusNewNodePresent = true)
+        assertFalse(absent.structuralKey() == present.structuralKey())
+    }
+
+
+    @Test
+    fun relativeMinuteTimestampObservedInMomoInboxIsAccepted() {
+        val chat = MomoChatListSessionPolicy.classifyRow(
+            "喵喵喵", "75.13km·？", "13分钟前", timestampBoundsValid = true,
+            timestampBoundsWithinRow = true
+        )
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, chat.selectionClass)
+        assertEquals("CHAT_ROW_MINIMUM_STRUCTURE_MATCHED", chat.reason)
+        assertTrue(chat.selectable)
+    }
+
+    @Test
+    fun confirmedFireFeatureRowMayOmitOrdinaryTimestamp() {
+        val fireRow = MomoChatListSessionPolicy.classifyRow(
+            "信天翁", "火花快消失了，快来聊天点亮", null,
+            timestampBoundsValid = false,
+            timestampBoundsWithinRow = false,
+            fireFeatureConfirmed = true
+        )
+        val ordinaryRow = MomoChatListSessionPolicy.classifyRow(
+            "普通联系人", "你好", null,
+            timestampBoundsValid = false,
+            timestampBoundsWithinRow = false,
+            fireFeatureConfirmed = false
+        )
+
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, fireRow.selectionClass)
+        assertEquals("FIRE_FEATURE_ROW_TIMESTAMP_OPTIONAL", fireRow.reason)
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, ordinaryRow.selectionClass)
+    }
+
+    @Test
+    fun relativeTimestampStillRequiresValidGeometryInsideItsRow() {
+        val outside = MomoChatListSessionPolicy.classifyRow(
+            "喵喵喵", "75.13km·？", "13分钟前", timestampBoundsValid = true,
+            timestampBoundsWithinRow = false
+        )
+        val invalid = MomoChatListSessionPolicy.classifyRow(
+            "喵喵喵", "75.13km·？", "13分钟前", timestampBoundsValid = false,
+            timestampBoundsWithinRow = false
+        )
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, outside.selectionClass)
+        assertEquals("TIMESTAMP_BOUNDS_OUTSIDE_ROW", outside.reason)
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, invalid.selectionClass)
+    }
+
+    @Test
+    fun statusPointDiagnosticsDoNotChangeUnreadState() {
+        val plain = createCandidate("Contact", "Preview")
+        val withPoint = createCandidate("Contact", "Preview").let {
+            ChatListCandidateSnapshot(
+                rowIndex = it.rowIndex, rowTarget = it.rowTarget, rowBounds = it.rowBounds,
+                rowVisibleToUser = it.rowVisibleToUser, intersectsViewport = it.intersectsViewport,
+                fullyInsideViewport = it.fullyInsideViewport, rowBoundsValid = it.rowBoundsValid,
+                avatarBounds = it.avatarBounds, avatarPath = it.avatarPath,
+                nameText = it.nameText, nameSource = it.nameSource, nameNodePath = it.nameNodePath,
+                nameBounds = it.nameBounds, nameNodeVisibleToUser = it.nameNodeVisibleToUser,
+                nameBoundsIntersectViewport = it.nameBoundsIntersectViewport,
+                nameBoundsFullyInsideViewport = it.nameBoundsFullyInsideViewport,
+                nameBoundsValid = it.nameBoundsValid, previewText = it.previewText,
+                previewSource = it.previewSource, previewNodePath = it.previewNodePath,
+                previewBounds = it.previewBounds, previewNodeVisibleToUser = it.previewNodeVisibleToUser,
+                previewBoundsIntersectViewport = it.previewBoundsIntersectViewport,
+                previewBoundsFullyInsideViewport = it.previewBoundsFullyInsideViewport,
+                previewBoundsValid = it.previewBoundsValid, timestampText = it.timestampText,
+                timestampSource = it.timestampSource, timestampNodePath = it.timestampNodePath,
+                timestampBounds = it.timestampBounds, timestampNodeVisibleToUser = it.timestampNodeVisibleToUser,
+                unreadStatus = ChatUnreadStatus.UNKNOWN, statusPointNodeObservationCount = 1,
+                statusPointVisibleNodeCount = 0, statusPointValidBoundsNodeCount = 1,
+                statusPointContainedInRowNodeCount = 1
+            )
+        }
+        assertEquals(ChatUnreadStatus.UNKNOWN, plain.unreadStatus)
+        assertEquals(ChatUnreadStatus.UNKNOWN, withPoint.unreadStatus)
+        assertFalse(plain.structuralKey() == withPoint.structuralKey())
+    }
+
+    @Test
+    fun candidateStructuralKeyChangesWhenNodeTextChangesWithoutExposingText() {
+        val first = createCandidate("Contact A", "Preview A")
+        val second = createCandidate("Contact B", "Preview B")
+
+        assertFalse(first.structuralKey() == second.structuralKey())
+        assertFalse(first.structuralKey().contains("Contact A"))
+        assertFalse(second.structuralKey().contains("Preview B"))
+    }
+
+
+    @Test
+    fun invertedBoundsAreRejectedInsteadOfCountedAsVisible() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val inverted = ScreenRect(157, 1508, 670, 1486)
+        assertFalse(MomoChatListSessionPolicy.hasValidBounds(inverted))
+        assertFalse(MomoChatListSessionPolicy.intersectsViewport(inverted, viewport))
+        assertFalse(MomoChatListSessionPolicy.fullyInsideViewport(inverted, viewport))
+    }
+
+    @Test
+    fun partialIntersectionIsNotFullViewportContainment() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val partial = ScreenRect(0, 1440, 720, 1510)
+        assertTrue(MomoChatListSessionPolicy.intersectsViewport(partial, viewport))
+        assertFalse(MomoChatListSessionPolicy.fullyInsideViewport(partial, viewport))
+    }
+
+    @Test
+    fun fullyContainedBoundsAreDistinguishedFromIntersection() {
+        val viewport = ScreenRect(0, 156, 720, 1486)
+        val contained = ScreenRect(20, 200, 700, 1400)
+        assertTrue(MomoChatListSessionPolicy.intersectsViewport(contained, viewport))
+        assertTrue(MomoChatListSessionPolicy.fullyInsideViewport(contained, viewport))
+    }
+
+
+    @Test
+    fun momoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread() {
+        val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "0", contentDescription = null,
+            boundsValid = false, intersectsRow = true, containedInRow = true
+        )
+        val crossesRow = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "2", contentDescription = null,
+            boundsValid = true, intersectsRow = true, containedInRow = false
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, invalidBounds.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, crossesRow.status)
+        assertEquals(MomoStatusNewDisposition.UNKNOWN_INVALID_BOUNDS, invalidBounds.statusNewDisposition)
+        assertEquals(MomoStatusNewDisposition.UNKNOWN_OUTSIDE_ROW, crossesRow.statusNewDisposition)
+    }
+
+    private fun createCandidate(
+        name: String,
+        preview: String,
+        statusNewNodePresent: Boolean = false
+    ) = ChatListCandidateSnapshot(
+        rowIndex = 1,
+        rowTarget = NodeTarget(
+            WindowRef("com.immomo.momo", "MainActivity", 1),
+            NodePath(listOf(0, 1)),
+            expectedClassName = "LinearLayout"
+        ),
+        rowBounds = ScreenRect(0, 400, 720, 540),
+        rowVisibleToUser = false,
+        intersectsViewport = true,
+        fullyInsideViewport = true,
+        rowBoundsValid = true,
+        avatarBounds = null,
+        avatarPath = null,
+        nameText = name,
+        nameSource = ChatNodeTextSource.NODE_TEXT,
+        nameNodePath = NodePath(listOf(0, 1, 0)),
+        nameBounds = ScreenRect(120, 420, 280, 455),
+        nameNodeVisibleToUser = false,
+        nameBoundsIntersectViewport = true,
+        nameBoundsFullyInsideViewport = true,
+        nameBoundsValid = true,
+        previewText = preview,
+        previewSource = ChatNodeTextSource.NODE_TEXT,
+        previewNodePath = NodePath(listOf(0, 1, 1)),
+        previewBounds = ScreenRect(120, 460, 600, 500),
+        previewNodeVisibleToUser = false,
+        previewBoundsIntersectViewport = true,
+        previewBoundsFullyInsideViewport = true,
+        previewBoundsValid = true,
+        timestampText = null,
+        timestampSource = ChatNodeTextSource.NONE,
+        timestampNodePath = null,
+        timestampBounds = null,
+        timestampNodeVisibleToUser = false,
+        statusNewNodePresent = statusNewNodePresent,
+        statusNewNodeObservationCount = if (statusNewNodePresent) 1 else 0
+    )
+
+    @Test
+    fun chatPageStableKeyTracksRowsWithoutEmbeddingRawNamesOrPreviews() {
+        val candidate = createCandidate("Sensitive Name", "Sensitive Preview")
+        val snapshot = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = "com.immomo.momo.maintab.MaintabActivity",
+            pageKind = ChatPageKind.CHAT_LIST,
+            scannedNodeCount = 380,
+            editableInputCount = 0,
+            messageListCount = 0,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 0,
+            hasChatTab = true,
+            messageListTarget = null,
+            inputFieldTarget = null,
+            chatListViewport = ScreenRect(0, 156, 720, 1486),
+            chatListCandidates = listOf(candidate)
+        )
+
+        val stableKey = snapshot.stableKey()
+        assertFalse(stableKey.contains("Sensitive Name"))
+        assertFalse(stableKey.contains("Sensitive Preview"))
+        assertTrue(stableKey.contains("NODE_TEXT"))
+        assertNotEquals(
+            "A changed row must produce a new observation key without exposing its text",
+            stableKey,
+            snapshot.copy(
+                chatListCandidates = listOf(createCandidate("Another Name", "Another Preview"))
+            ).stableKey()
+        )
+    }
+
+    @Test
+    fun knownSubscriptionAndGreetingEntriesAreNotPrivateChatTargets() {
+        val subscription = MomoChatListSessionPolicy.classifyRow(
+            "订阅内容", "动态预览内容", "10:35", timestampBoundsValid = true
+        )
+        val greetings = MomoChatListSessionPolicy.classifyRow(
+            "收到的招呼", "有未读招呼", null, timestampBoundsValid = false
+        )
+        assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, subscription.selectionClass)
+        assertEquals("KNOWN_SYSTEM_ENTRY_NAME", subscription.reason)
+        assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, greetings.selectionClass)
+        assertFalse(subscription.selectable)
+        assertFalse(greetings.selectable)
+    }
+
+    @Test
+    fun privateChatRequiresReadableNamePreviewAndValidTimestampEvidence() {
+        val chat = MomoChatListSessionPolicy.classifyRow(
+            "半颗糖", "2.82km·在想什么啊", "昨天 21:33", timestampBoundsValid = true
+        )
+        val uncertain = MomoChatListSessionPolicy.classifyRow(
+            "收到的招呼2", "有新消息", null, timestampBoundsValid = false
+        )
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, chat.selectionClass)
+        assertTrue(chat.selectable)
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, uncertain.selectionClass)
+        assertFalse(uncertain.selectable)
+    }
+
+
+    @Test
+    fun achievementNotificationPreviewIsNotClassifiedAsPrivateChat() {
+        val achievement = MomoChatListSessionPolicy.classifyRow(
+            "陌陌", "新成就：第一条招呼", "03:52", timestampBoundsValid = true
+        )
+        assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, achievement.selectionClass)
+        assertEquals("KNOWN_SYSTEM_NOTIFICATION_PREVIEW", achievement.reason)
+        assertFalse(achievement.selectable)
+    }
+
+
+    @Test
+    fun readsExplicitUnreadCountFromAccessibilityLabel() {
+        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/tv_new_message_hint",
+            text = null,
+            contentDescription = "3条未读消息",
+            boundsValid = true,
+            intersectsRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, evidence.status)
+        assertEquals(3, evidence.count)
+        assertEquals(ChatUnreadEvidenceSource.ACCESSIBILITY_LABEL, evidence.source)
+    }
+
+    @Test
+    fun greetingEntryUnreadSummaryIsRecognizedAndPlusCountsRemainInexact() {
+        val greetingSummary = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = "有未读招呼",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = false
+        )
+        val cappedCount = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/tv_unread_count",
+            text = "99+",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, greetingSummary.status)
+        assertEquals(ChatUnreadStatus.UNREAD, cappedCount.status)
+        assertNull(cappedCount.count)
+    }
+
+    @Test
+    fun semanticBadgeSupportsUnreadDotAndExactNumericCount() {
+        val dot = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/iv_unread_badge",
+            text = null,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, dot.status)
+        assertNull(dot.count)
+        assertEquals(ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID, dot.source)
+
+        val count = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/tv_unread_count",
+            text = "7",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, count.status)
+        assertEquals(7, count.count)
+    }
+
+    @Test
+    fun zeroCountAndExplicitNoUnreadAreRead() {
+        val zero = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/tv_unread_count",
+            text = "0",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true
+        )
+        val label = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "",
+            text = null,
+            contentDescription = "没有未读消息",
+            boundsValid = true,
+            intersectsRow = true
+        )
+        assertEquals(ChatUnreadStatus.READ, zero.status)
+        assertEquals(ChatUnreadStatus.READ, label.status)
+    }
+
+    @Test
+    fun unavailableBadgeEvidenceRemainsUnknownAndDoesNotTreatPreviewAsUnread() {
+        val noMarker = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_container",
+            text = null,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true
+        )
+        val preview = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = "我还没看这条消息",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = true
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, noMarker.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, preview.status)
+        assertEquals(ChatUnreadEvidenceSource.NONE, noMarker.source)
+    }
+
+    @Test
+    fun invalidOrOffRowBadgeGeometryIsIgnored() {
+        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/iv_unread_badge",
+            text = null,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = false
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
+    }
+
+    @Test
+    fun contradictoryUnreadEvidenceBecomesUnknown() {
+        val unread = MomoChatUnreadEvidence(
+            ChatUnreadStatus.UNREAD, 2, ChatUnreadEvidenceSource.ACCESSIBILITY_LABEL
+        )
+        val read = MomoChatUnreadEvidence(
+            ChatUnreadStatus.READ, 0, ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID
+        )
+        val merged = MomoChatListSessionPolicy.mergeUnreadEvidence(unread, read)
+        assertEquals(ChatUnreadStatus.UNKNOWN, merged.status)
+        assertEquals(ChatUnreadEvidenceSource.CONFLICTING, merged.source)
+    }
+
+    @Test
+    fun ordinaryPreviewWithGenericBrandNameIsNotAutomaticallyExcluded() {
+        val ordinary = MomoChatListSessionPolicy.classifyRow(
+            "陌陌", "你好，在吗？", "03:52", timestampBoundsValid = true
+        )
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, ordinary.selectionClass)
+        assertTrue(ordinary.selectable)
+    }
+
+
+    @Test
+    fun momoStatusNewBadgeParsesPositiveCountsAndCappedCount() {
+        listOf("1" to 1, "2" to 2).forEach { (value, expectedCount) ->
+            val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+                viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+                text = value,
+                contentDescription = null,
+                boundsValid = true,
+                intersectsRow = true,
+                containedInRow = true
+            )
+            assertEquals(ChatUnreadStatus.UNREAD, evidence.status)
+            assertEquals(expectedCount, evidence.count)
+            assertEquals(ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID, evidence.source)
+        }
+
+        val capped = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "99+",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, capped.status)
+        assertNull(capped.count)
+    }
+
+    @Test
+    fun momoStatusNewBadgeZeroAndEmptyTextAreReadButUnknownValueRemainsUnknown() {
+        val zero = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "0",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        val empty = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "",
+            contentDescription = "43分钟前",
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = true
+        )
+        val twoUnread = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "2",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        val unexpected = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "new",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        val hiddenEmpty = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = false
+        )
+        val invalidEmpty = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "",
+            contentDescription = null,
+            boundsValid = false,
+            intersectsRow = false,
+            containedInRow = false,
+            visibleToUser = false
+        )
+        assertEquals(ChatUnreadStatus.READ, zero.status)
+        assertEquals(ChatUnreadStatus.READ, empty.status)
+        assertEquals(ChatUnreadStatus.UNREAD, twoUnread.status)
+        assertEquals(2, twoUnread.count)
+        assertEquals(ChatUnreadStatus.UNKNOWN, unexpected.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, hiddenEmpty.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, invalidEmpty.status)
+        assertEquals(MomoStatusNewDisposition.UNKNOWN_NOT_VISIBLE, hiddenEmpty.statusNewDisposition)
+        assertEquals(MomoStatusNewDisposition.UNKNOWN_INVALID_BOUNDS, invalidEmpty.statusNewDisposition)
+        assertEquals(MomoStatusNewDisposition.READ, zero.statusNewDisposition)
+        assertEquals(MomoStatusNewDisposition.READ_EMPTY_VALUE, empty.statusNewDisposition)
+        assertEquals(ChatUnreadEvidenceSource.STATUS_BADGE_EMPTY, empty.source)
+        assertEquals(MomoStatusNewDisposition.UNKNOWN_NON_NUMERIC_VALUE, unexpected.statusNewDisposition)
+    }
+
+    @Test
+    fun ordinaryPreviewTextCannotBecomeUnreadEvidenceButGreetingSummaryCan() {
+        val ordinaryPreview = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = "你有未读消息吗？",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = true,
+            containedInRow = true,
+            visibleToUser = true
+        )
+        val greetingSummary = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = "有1个新招呼",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = false,
+            containedInRow = true,
+            visibleToUser = true
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, ordinaryPreview.status)
+        assertEquals(ChatUnreadStatus.UNREAD, greetingSummary.status)
+        assertEquals(1, greetingSummary.count)
+    }
+
+    @Test
+    fun hiddenSemanticUnreadNodeCannotMarkAChatUnread() {
+        val hiddenBadge = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/unread_badge",
+            text = "1",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = false
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, hiddenBadge.status)
+    }
+
+    @Test
+    fun ordinaryPrivateChatPreviewIsNotAnIndependentUnreadMarker() {
+        assertFalse(
+            MomoChatListSessionPolicy.isOtherUnreadMarker(
+                MomoChatListRowClassification.PRIVATE_CHAT,
+                "com.immomo.momo:id/chatlist_item_tv_content"
+            )
+        )
+        assertTrue(
+            MomoChatListSessionPolicy.isOtherUnreadMarker(
+                MomoChatListRowClassification.SYSTEM_ENTRY,
+                "com.immomo.momo:id/chatlist_item_tv_content"
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.isOtherUnreadMarker(
+                MomoChatListRowClassification.PRIVATE_CHAT,
+                "com.immomo.momo:id/chatlist_item_tv_status_new"
+            )
+        )
+    }
+
+
+    @Test
+    fun fireFeatureIconIsNotUnreadEvidenceOrAnotherUnreadMarker() {
+        val fireIcon = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/session_fire",
+            text = null,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = true
+        )
+
+        assertEquals(ChatUnreadStatus.UNKNOWN, fireIcon.status)
+        assertEquals(ChatUnreadEvidenceSource.NONE, fireIcon.source)
+        assertFalse(
+            MomoChatListSessionPolicy.isOtherUnreadMarker(
+                MomoChatListRowClassification.PRIVATE_CHAT,
+                "com.immomo.momo:id/session_fire"
+            )
+        )
+    }
+
+    @Test
+    fun absentStatusNewMeansReadOnlyOnlyForFullyVisibleCompletePrivateRow() {
+        val complete = mapOf(
+            "rowVisibleToUser" to true,
+            "rowFullyInsideViewport" to true,
+            "nameFullyVisible" to true,
+            "previewFullyVisible" to true,
+            "timestampFullyVisible" to true
+        )
+        assertTrue(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = complete.getValue("rowVisibleToUser"),
+                rowFullyInsideViewport = complete.getValue("rowFullyInsideViewport"),
+                nameFullyVisible = complete.getValue("nameFullyVisible"),
+                previewFullyVisible = complete.getValue("previewFullyVisible"),
+                timestampFullyVisible = complete.getValue("timestampFullyVisible")
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = false,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = true
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = false,
+                timestampFullyVisible = true
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = false
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = true,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = true
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.SYSTEM_ENTRY,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = true
+            )
+        )
+    }
+
+    @Test
+    fun fullyVisibleFireFeatureCanCompleteRowWithoutOrdinaryTimestamp() {
+        assertTrue(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = false,
+                fireFeatureFullyVisible = true
+            )
+        )
+        assertFalse(
+            MomoChatListSessionPolicy.missingStatusNewMeansRead(
+                selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+                statusNewNodeCount = 0,
+                scanTruncated = false,
+                otherUnreadMarkerObserved = false,
+                rowVisibleToUser = true,
+                rowFullyInsideViewport = true,
+                nameFullyVisible = true,
+                previewFullyVisible = true,
+                timestampFullyVisible = false,
+                fireFeatureFullyVisible = false
+            )
+        )
+    }
+
+    @Test
+    fun systemStatusPointOnlyMarksTheVerifiedSubscriptionEntryAndNeverPrivateChats() {
+        val confirmed = MomoChatListSessionPolicy.isConfirmedSubscriptionEntryStatusPointUnread(
+            selectionClass = MomoChatListRowClassification.SYSTEM_ENTRY,
+            normalizedRowName = "订阅内容",
+            rowFullyVisible = true,
+            statusPointNodeCount = 1,
+            statusPointBoundsValid = true,
+            statusPointContainedInVisibleContainer = true,
+            statusPointContainerVisible = true
+        )
+        val privateRow = MomoChatListSessionPolicy.isConfirmedSubscriptionEntryStatusPointUnread(
+            selectionClass = MomoChatListRowClassification.PRIVATE_CHAT,
+            normalizedRowName = "订阅内容",
+            rowFullyVisible = true,
+            statusPointNodeCount = 1,
+            statusPointBoundsValid = true,
+            statusPointContainedInVisibleContainer = true,
+            statusPointContainerVisible = true
+        )
+        val hiddenHolder = MomoChatListSessionPolicy.isConfirmedSubscriptionEntryStatusPointUnread(
+            selectionClass = MomoChatListRowClassification.SYSTEM_ENTRY,
+            normalizedRowName = "订阅内容",
+            rowFullyVisible = true,
+            statusPointNodeCount = 1,
+            statusPointBoundsValid = true,
+            statusPointContainedInVisibleContainer = true,
+            statusPointContainerVisible = false
+        )
+        assertTrue(confirmed)
+        assertFalse(privateRow)
+        assertFalse(hiddenHolder)
+        val pointOutsideVisibleParent = MomoChatListSessionPolicy.isConfirmedSubscriptionEntryStatusPointUnread(
+            selectionClass = MomoChatListRowClassification.SYSTEM_ENTRY,
+            normalizedRowName = "订阅内容",
+            rowFullyVisible = true,
+            statusPointNodeCount = 1,
+            statusPointBoundsValid = true,
+            statusPointContainedInVisibleContainer = false,
+            statusPointContainerVisible = true
+        )
+        assertFalse(pointOutsideVisibleParent)
+    }
+
+    @Test
+    fun hiddenOrCrossRowUnreadTextCannotMarkTheCurrentRowUnread() {
+        val hiddenText = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/unknown_child",
+            text = "有1条未读消息",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = false
+        )
+        val crossRowBadge = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/unread_badge",
+            text = "1",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = false,
+            visibleToUser = true
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, hiddenText.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, crossRowBadge.status)
+    }
+
+    @Test
+    fun receivedGreetingsPreviewSummaryWithCountIsRecognizedOnlyByExplicitGreetingPath() {
+        val summary = "有1个新招呼"
+        val greetingEvidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = summary,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = false,
+            containedInRow = true,
+            visibleToUser = true
+        )
+        val ordinaryPreview = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_content",
+            text = summary,
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            isKnownContentField = true,
+            containedInRow = true,
+            visibleToUser = true
+        )
+
+        assertEquals(ChatUnreadStatus.UNREAD, greetingEvidence.status)
+        assertEquals(1, greetingEvidence.count)
+        assertEquals(ChatUnreadStatus.UNKNOWN, ordinaryPreview.status)
+    }
+
+    @Test
+    fun momoStatusNewPrefersNodeTextCountOverNonNumericContentDescription() {
+        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "1",
+            contentDescription = "43分钟前",
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+
+        assertEquals(ChatUnreadStatus.UNREAD, evidence.status)
+        assertEquals(1, evidence.count)
+        assertEquals(MomoStatusNewDisposition.UNREAD, evidence.statusNewDisposition)
+    }
+
+
+    @Test
+    fun momoStatusNewNodeTextWinsOverContradictoryContentDescription() {
+        val unread = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "1",
+            contentDescription = "已读",
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        val read = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "0",
+            contentDescription = "未读",
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true
+        )
+
+        assertEquals(ChatUnreadStatus.UNREAD, unread.status)
+        assertEquals(ChatUnreadStatus.READ, read.status)
+    }
+
+    @Test
+    fun momoStatusNewTimeLikeTextRemainsUnknownRatherThanUnread() {
+        listOf("43分钟前", "17:31", "在线", "new").forEach { value ->
+            val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+                viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+                text = value,
+                contentDescription = null,
+                boundsValid = true,
+                intersectsRow = true,
+                containedInRow = true
+            )
+            assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
+            assertEquals(MomoStatusNewDisposition.UNKNOWN_NON_NUMERIC_VALUE, evidence.statusNewDisposition)
+        }
+    }
+
+    @Test
+    fun momoStatusNewBadgeMustBeFullyContainedByItsOwningRow() {
+        val crossingRow = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "1",
+            contentDescription = null,
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = false
+        )
+        val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
+            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            text = "1",
+            contentDescription = null,
+            boundsValid = false,
+            intersectsRow = true,
+            containedInRow = true
+        )
+        assertEquals(ChatUnreadStatus.UNKNOWN, crossingRow.status)
+        assertEquals(ChatUnreadStatus.UNKNOWN, invalidBounds.status)
+    }
+
+
+    @Test
+    fun knownMomoFeatureRowsAreSystemEntriesNotPrivateChats() {
+        listOf("谁看过我", "超级抢车位", "订阅内容", "猜你喜欢", "收到的招呼").forEach { name ->
+            val result = MomoChatListSessionPolicy.classifyRow(
+                name, "动态内容", "03:52", timestampBoundsValid = true
+            )
+            assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, result.selectionClass)
+            assertFalse(result.selectable)
+        }
+    }
+
+    @Test
+    fun dynamicHeatingBadgeIsSystemReadEvidenceWithoutChangingActualUnread() {
+        val classification = MomoChatListSessionPolicy.classifyRow(
+            "动态加热", "你的动态曝光太低啦，加热一下", null, timestampBoundsValid = false
+        )
+        assertEquals(MomoChatListRowClassification.SYSTEM_ENTRY, classification.selectionClass)
+        assertFalse(classification.selectable)
+        val row = boundaryCandidate(
+            selectionClass = classification.selectionClass,
+            nameText = "动态加热", unreadStatus = ChatUnreadStatus.UNREAD, unreadCount = 1,
+            statusNewNodePresent = true, statusNewNodeObservationCount = 1
+        )
+        assertEquals(ChatUnreadStatus.UNREAD, row.unreadStatus)
+        assertEquals(1, row.unreadCount)
+        assertFalse(ChatSessionManagementPolicy.isEligible(row))
+        assertEquals(ChatUnreadStatus.READ, ChatSessionManagementPolicy.privateBoundaryReadStatus(row))
+        assertTrue(ChatSessionManagementPolicy.isCompleteBoundaryEvidence(row, ScreenRect(0, 156, 720, 1486)))
+        val ordinary = MomoChatListSessionPolicy.classifyRow(
+            "动态加热爱好者", "你好", "03:52", timestampBoundsValid = true
+        )
+        assertEquals(MomoChatListRowClassification.PRIVATE_CHAT, ordinary.selectionClass)
+    }
+
+    @Test
+    fun arbitraryTextInTimestampSlotDoesNotQualifyAsPrivateChat() {
+        val result = MomoChatListSessionPolicy.classifyRow(
+            "普通联系人", "你好", "2.82km·在想什么啊", timestampBoundsValid = true
+        )
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, result.selectionClass)
+        assertEquals("TIMESTAMP_FORMAT_NOT_RECOGNIZED", result.reason)
+        assertFalse(result.selectable)
+    }
+
+    @Test
+    fun observedMomoTimestampFormatsRemainEligible() {
+        listOf("03:52", "昨天 21:02", "前天21:32", "11-09", "11月9日", "周一 12:30").forEach { time ->
+            val result = MomoChatListSessionPolicy.classifyRow(
+                "普通联系人", "你好", time, timestampBoundsValid = true
+            )
+            assertEquals("timestamp=$time", MomoChatListRowClassification.PRIVATE_CHAT, result.selectionClass)
+        }
+    }
+
+    @Test
+    fun avatarHashDistanceIsOnlyAVisualSimilarityMetric() {
+        assertEquals(0, MomoChatListSessionPolicy.avatarHashHammingDistance(
+            "260bca8e8cab6126", "260bca8e8cab6126"
+        ))
+        assertEquals(1, MomoChatListSessionPolicy.avatarHashHammingDistance(
+            "0000000000000000", "0000000000000001"
+        ))
+        assertNull(MomoChatListSessionPolicy.avatarHashHammingDistance("not-a-hash", "0000000000000000"))
+    }
+
+    @Test
+    fun timestampNodeMustBelongToItsSessionRow() {
+        val result = MomoChatListSessionPolicy.classifyRow(
+            "普通联系人", "你好", "03:52",
+            timestampBoundsValid = true,
+            timestampBoundsWithinRow = false
+        )
+        assertEquals(MomoChatListRowClassification.UNCLASSIFIED, result.selectionClass)
+        assertEquals("TIMESTAMP_BOUNDS_OUTSIDE_ROW", result.reason)
+        assertFalse(result.selectable)
+    }
+
+    @Test
+    fun readEvidenceCanBeAuditedWithoutPersistingRawBadgeText() {
+        val evidence = ChatListUnreadNodeEvidence(
+            viewIdResourceName = "com.immomo.momo:id/chatlist_item_tv_status_new",
+            status = ChatUnreadStatus.READ,
+            count = 0,
+            source = ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID,
+            bounds = ScreenRect(610, 420, 640, 450),
+            boundsValid = true,
+            intersectsRow = true,
+            containedInRow = true,
+            visibleToUser = true,
+            statusNewDisposition = "READ"
+        )
+
+        assertEquals(ChatUnreadStatus.READ, evidence.status)
+        assertEquals(0, evidence.count)
+        assertTrue(evidence.containedInRow)
+        assertTrue(evidence.boundsValid)
+        assertFalse(evidence.toString().contains("已读"))
+        assertFalse(evidence.toString().contains("未读"))
+    }
+
+}
+
+class MomoChatMessageDirectionPolicyTest {
+    @Test
+    fun observedIncomingAvatarContainerWinsAfterSameMessageRootValidation() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(1, 0),
+            bodyViewIdTrail = listOf(
+                "com.immomo.momo:id/message_root",
+                "com.immomo.momo:id/message_content_layout",
+                "com.immomo.momo:id/message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "com.immomo.momo:id/message_iv_avatar_container",
+                    path = listOf(0),
+                    trail = listOf(
+                        "com.immomo.momo:id/message_root",
+                        "com.immomo.momo:id/message_iv_avatar_container"
+                    )
+                )
+            )
+        )
+
+        assertEquals(ChatMessageDirection.INCOMING, direction)
+    }
+
+    @Test
+    fun observedOutgoingAvatarContainerWinsAfterSameMessageRootValidation() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(0, 0),
+            bodyViewIdTrail = listOf(
+                "com.immomo.momo:id/message_root",
+                "com.immomo.momo:id/message_content_layout",
+                "com.immomo.momo:id/message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "com.immomo.momo:id/message_layout_avatarcontainer",
+                    path = listOf(1),
+                    trail = listOf(
+                        "com.immomo.momo:id/message_root",
+                        "com.immomo.momo:id/message_layout_avatarcontainer"
+                    )
+                )
+            )
+        )
+
+        assertEquals(ChatMessageDirection.OUTGOING, direction)
+    }
+
+    @Test
+    fun avatarContainerIdOnUnexpectedNodeClassIsNotAccepted() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(1, 0),
+            bodyViewIdTrail = listOf(
+                "message_root", "message_content_layout", "message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "message_iv_avatar_container", listOf(0),
+                    listOf("message_root", "message_iv_avatar_container"),
+                    className = "TextView"
+                )
+            )
+        )
+
+        assertNull(direction)
+    }
+
+    @Test
+    fun avatarMarkerFromDifferentMessageRootIsRejected() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(1, 0),
+            bodyViewIdTrail = listOf(
+                "wrapper",
+                "com.immomo.momo:id/message_root",
+                "com.immomo.momo:id/message_content_layout",
+                "com.immomo.momo:id/message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "com.immomo.momo:id/message_iv_avatar_container",
+                    path = listOf(0, 0),
+                    trail = listOf(
+                        "wrapper",
+                        "com.immomo.momo:id/message_root",
+                        "com.immomo.momo:id/message_iv_avatar_container"
+                    )
+                )
+            )
+        )
+
+        assertNull(direction)
+        assertEquals(
+            false,
+            MomoChatMessageDirectionPolicy.hasConflictingAvatarContainerMarkers(
+                listOf(
+                    layoutNode(
+                        "message_iv_avatar_container", listOf(0, 0),
+                        listOf("conversation_row", "message_root", "message_iv_avatar_container")
+                    ),
+                    layoutNode(
+                        "message_layout_avatarcontainer", listOf(1, 0),
+                        listOf("conversation_row", "message_root", "message_layout_avatarcontainer")
+                    )
+                )
+            )
+        )
+    }
+
+    @Test
+    fun avatarMarkerWithoutMessageContentLayoutIsRejected() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(1),
+            bodyViewIdTrail = listOf(
+                "com.immomo.momo:id/message_root",
+                "com.immomo.momo:id/message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "com.immomo.momo:id/message_iv_avatar_container",
+                    path = listOf(0),
+                    trail = listOf(
+                        "com.immomo.momo:id/message_root",
+                        "com.immomo.momo:id/message_iv_avatar_container"
+                    )
+                )
+            )
+        )
+
+        assertNull(direction)
+    }
+
+    @Test
+    fun conflictingAvatarContainerIdsAreRejected() {
+        val direction = MomoChatMessageDirectionPolicy.fromObservedAvatarContainerLayout(
+            bodyPath = listOf(1, 0),
+            bodyViewIdTrail = listOf(
+                "message_root", "message_content_layout", "message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "message_iv_avatar_container", listOf(0),
+                    listOf("message_root", "message_iv_avatar_container")
+                ),
+                layoutNode(
+                    "message_layout_avatarcontainer", listOf(2),
+                    listOf("message_root", "message_layout_avatarcontainer")
+                )
+            )
+        )
+
+        assertNull(direction)
+    }
+
+
+    @Test
+    fun markerFromAdjacentMessageRootDoesNotContaminateThisBody() {
+        val result = MomoChatMessageDirectionPolicy.resolveForBody(
+            bodyPath = listOf(0, 1, 0),
+            bodyViewIdTrail = listOf(
+                "conversation_row", "message_root", "message_content_layout", "message_tv_layouttextview"
+            ),
+            rowNodes = listOf(
+                layoutNode(
+                    "message_layout_avatarcontainer", listOf(0, 0),
+                    listOf("conversation_row", "message_root", "message_layout_avatarcontainer")
+                ),
+                layoutNode(
+                    "message_iv_avatar_container", listOf(1, 0),
+                    listOf("conversation_row", "message_root", "message_iv_avatar_container")
+                ),
+                layoutNode(
+                    "message_root", listOf(0), listOf("conversation_row", "message_root")
+                ),
+                layoutNode(
+                    "message_root", listOf(1), listOf("conversation_row", "message_root")
+                )
+            )
+        )
+        assertEquals(ChatMessageDirection.OUTGOING, result.direction)
+        assertEquals("SAME_MESSAGE_ROOT_AVATAR_CONTAINER", result.reason)
+    }
+
+    @Test
+    fun ancestorDirectionOutsideCurrentMessageRootIsIgnored() {
+        val result = MomoChatMessageDirectionPolicy.resolveForBody(
+            bodyPath = listOf(0, 0, 0),
+            bodyViewIdTrail = listOf(
+                "message_layout_rightcontainer", "message_root", "message_content_layout", "message_tv_layouttextview"
+            ),
+            rowNodes = emptyList()
+        )
+        assertNull(result.direction)
+        assertEquals("NO_DIRECTION_LAYOUT_EVIDENCE", result.reason)
+    }
+
+
+    @Test
+    fun conflictingAncestorHintsInsideMessageRootRemainHardUnknown() {
+        val result = MomoChatMessageDirectionPolicy.resolveForBody(
+            bodyPath = listOf(0, 0, 0, 0),
+            bodyViewIdTrail = listOf(
+                "conversation_row", "message_root", "message_content_layout",
+                "message_layout_leftcontainer", "message_layout_rightcontainer"
+            ),
+            rowNodes = emptyList()
+        )
+        assertEquals(ChatMessageDirection.UNKNOWN, result.direction)
+        assertEquals("CONFLICTING_ANCESTOR_DIRECTION_HINTS", result.reason)
+    }
+
+    @Test
+    fun observedLeftContainerIsExplicitOutgoingEvidence() {
+        assertEquals(
+            ChatMessageDirection.OUTGOING,
+            MomoChatMessageDirectionPolicy.fromAncestorViewIds(
+                listOf("com.immomo.momo:id/message_root",
+                    "com.immomo.momo:id/message_layout_leftcontainer")
+            )
+        )
+    }
+
+    @Test
+    fun observedRightContainerIsExplicitIncomingEvidence() {
+        assertEquals(
+            ChatMessageDirection.INCOMING,
+            MomoChatMessageDirectionPolicy.fromAncestorViewIds(
+                listOf("com.immomo.momo:id/message_root",
+                    "com.immomo.momo:id/message_layout_rightcontainer")
+            )
+        )
+    }
+
+    @Test
+    fun conflictingLeftAndRightAncestorsRemainUnresolved() {
+        assertNull(
+            MomoChatMessageDirectionPolicy.fromAncestorViewIds(
+                listOf("message_layout_leftcontainer", "message_layout_rightcontainer")
+            )
+        )
+    }
+
+    @Test
+    fun unrelatedOrMissingLayoutIdsDoNotGuessDirection() {
+        assertNull(MomoChatMessageDirectionPolicy.fromAncestorViewIds(emptyList()))
+        assertNull(
+            MomoChatMessageDirectionPolicy.fromAncestorViewIds(
+                listOf("message_root", "message_content_layout")
+            )
+        )
+    }
+
+    private fun layoutNode(
+        id: String,
+        path: List<Int>,
+        trail: List<String>,
+        className: String = "RelativeLayout"
+    ) = MomoChatMessageLayoutNodeEvidence(
+        viewId = id,
+        className = className,
+        path = path,
+        viewIdTrail = trail
+    )
+}
+
+class MomoChatMessageReadStatusPolicyTest {
+    @Test
+    fun allFailedOcrTargetsDoNotLeaveBatchMarkedSuccessful() {
+        assertEquals(
+            MessageReadStatus.OCR_FAILED,
+            MomoChatMessageReadStatusPolicy.afterOcr(
+                fallbackStatus = MessageReadStatus.SUCCESS,
+                hasMessages = true,
+                allMessageDirectionsUnknown = false,
+                hasOcrTargets = true,
+                attemptedTargets = 5,
+                recognizedTargets = 0,
+                failedTargets = 5,
+            ),
+        )
+    }
+
+    @Test
+    fun mixedOcrSuccessAndFailureIsReportedAsPartial() {
+        assertEquals(
+            MessageReadStatus.OCR_PARTIAL,
+            MomoChatMessageReadStatusPolicy.afterOcr(
+                fallbackStatus = MessageReadStatus.SUCCESS,
+                hasMessages = true,
+                allMessageDirectionsUnknown = false,
+                hasOcrTargets = true,
+                attemptedTargets = 5,
+                recognizedTargets = 2,
+                failedTargets = 3,
+            ),
+        )
+    }
+
+    @Test
+    fun successfulOcrPreservesDirectionDiagnostics() {
+        assertEquals(
+            MessageReadStatus.DIRECTION_UNKNOWN,
+            MomoChatMessageReadStatusPolicy.afterOcr(
+                fallbackStatus = MessageReadStatus.SUCCESS,
+                hasMessages = true,
+                allMessageDirectionsUnknown = true,
+                hasOcrTargets = true,
+                attemptedTargets = 5,
+                recognizedTargets = 5,
+                failedTargets = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun ocrExceptionIsExplicitFailure() {
+        assertEquals(MessageReadStatus.OCR_FAILED, MomoChatMessageReadStatusPolicy.afterOcrException())
+    }
+}
+
+class MomoChatMessageTextEvidencePolicyTest {
+    @Test
+    fun dynamicCardIsSeparatedFromInteractiveCard() {
+        assertEquals(
+            ChatMessageType.DYNAMIC_CARD,
+            MomoChatMessageTextEvidencePolicy.inferMessageType(
+                listOf("message_root", "card_view", "layout_content"), "发布了动态"
+            )
+        )
+        assertEquals(
+            ChatMessageType.INTERACTIVE_CARD,
+            MomoChatMessageTextEvidencePolicy.inferMessageType(
+                listOf("message_root", "message_btn_ai_chat", "game_content")
+            )
+        )
+    }
+
+    @Test
+    fun standaloneEmojiIsSeparatedButEmojiInProseIsNotMisclassified() {
+        assertEquals(
+            ChatMessageType.EMOJI,
+            MomoChatMessageTextEvidencePolicy.inferMessageType(
+                listOf("message_root", "message_content_layout"), "😂"
+            )
+        )
+        assertEquals(
+            ChatMessageType.UNKNOWN,
+            MomoChatMessageTextEvidencePolicy.inferMessageType(
+                listOf("message_root", "message_content_layout"), "挺近的😂"
+            )
+        )
+    }
+
+    @Test
+    fun conflictingMediaSignalsAreNotGuessed() {
+        assertEquals(
+            ChatMessageType.UNKNOWN,
+            MomoChatMessageTextEvidencePolicy.inferMessageType(
+                listOf("message_root", "msg_image", "message_btn_ai_chat")
+            )
+        )
+    }
+    @Test
+    fun l08aMediaTypeRequiresExactScopedBodyRatherThanAvatarOrStatus() {
+        val policy = MomoChatMessageTextEvidencePolicy
+        val trail = listOf("message_root", "message_content_layout", "message_layout_messagecontainer")
+        assertEquals(ChatMessageType.IMAGE, policy.classifiedMediaBodyType("image_content", trail + "image_content"))
+        assertEquals(ChatMessageType.IMAGE, policy.classifiedMediaBodyType("message_gifview", trail + "message_gifview"))
+        assertEquals(null, policy.classifiedMediaBodyType("message_iv_userphoto", trail + "message_iv_userphoto"))
+        assertEquals(null, policy.classifiedMediaBodyType("image_content", listOf("message_root", "message_content_layout", "image_content")))
+        assertEquals(null, policy.classifiedMediaBodyType("iv_message_status", trail + "iv_message_status"))
+    }
+}
+
+class MomoChatTextContainerPolicyTest {
+    private val listBounds = ScreenRect(0, 293, 720, 1359)
+    private fun body(text: String, top: Int = 431, incoming: Boolean = true): MomoChatTextEvidence {
+        val side = if (incoming) "message_layout_rightcontainer" else "message_layout_leftcontainer"
+        return MomoChatTextEvidence(text, ScreenRect(140, top + 16, 480, top + 60), 3, 0,
+            "view", "com.immomo.momo:id/message_tv_layouttextview", emptyList(),
+            listOf("message_root", "message_content_layout", side, "message_tv_layouttextview"), listOf(1, 0, 0))
+    }
+    private fun direction(evidence: MomoChatTextEvidence, incoming: Boolean): MomoChatMessageDirectionResolution {
+        val avatar = if (incoming) "message_iv_avatar_container" else "message_layout_avatarcontainer"
+        return MomoChatMessageDirectionPolicy.resolveForBody(evidence.path, evidence.viewIdTrail, listOf(
+            MomoChatMessageLayoutNodeEvidence("message_root", "relativelayout", emptyList(), listOf("message_root")),
+            MomoChatMessageLayoutNodeEvidence(avatar, "relativelayout", listOf(0), listOf("message_root", avatar))
+        ))
+    }
+    private fun candidates(evidence: List<MomoChatTextEvidence>, top: Int, incoming: Boolean): List<ChatMessageCandidate> {
+        val selected = MomoChatTextContainerPolicy.selectBody(evidence, listBounds) ?: return emptyList()
+        val resolved = direction(selected, incoming)
+        return listOf(ChatMessageCandidate(0, ScreenRect(0, top, 720, top + 120), selected.bounds, listBounds,
+            selected.value, ChatMessageType.TEXT, resolved.direction, resolved.evidence))
+    }
+    private fun unknownCard(index: Int, top: Int = 600) = body("未知卡片内容".repeat(20), top).copy(
+        viewId = "component_$index", path = listOf(1, 0, 0),
+        viewIdTrail = listOf("message_root", "message_content_layout", "unknown_widget", "component_$index"))
+
+    @Test fun unknownCardsNeverBecomeBodyRegardlessOfTextOrNames() {
+        for (index in 0..100) {
+            assertNull(MomoChatTextContainerPolicy.selectBody(listOf(unknownCard(index)), listBounds))
+        }
+    }
+
+    @Test fun onlyFormalContainerWinsEvenWhenCardTextIsLonger() {
+        val formal = body("测试正文")
+        val evidence = (0..50).map { unknownCard(it) } + formal
+        assertEquals(formal, MomoChatTextContainerPolicy.selectBody(evidence, listBounds))
+        assertFalse(MomoChatRowCandidatePolicy.isFormalTextContainer("message_tv_layouttextview_banner"))
+    }
+
+    @Test fun bodyOwnershipUsesNearestMessageRootAndContentLayout() {
+        val formal = body("测试正文")
+        assertTrue(MomoChatTextContainerPolicy.isBodyText(formal.viewId, formal.viewIdTrail))
+        assertFalse(MomoChatTextContainerPolicy.isBodyText(formal.viewId, listOf("message_root", "message_tv_layouttextview")))
+        assertFalse(MomoChatTextContainerPolicy.isBodyText("label", listOf("message_root", "message_content_layout",
+            "message_tv_layouttextview", "message_root", "message_content_layout", "label")))
+        assertTrue(MomoChatTextContainerPolicy.isBodyText("label", formal.viewIdTrail + "label"))
+    }
+
+    @Test fun originalAvatarHierarchyStillResolvesBothDirections() {
+        assertEquals(ChatMessageDirection.INCOMING, direction(body("对方正文"), true).direction)
+        assertEquals(ChatMessageDirection.OUTGOING, direction(body("自己正文", incoming = false), false).direction)
+    }
+
+    @Test fun ocrForFormalBodyIsNotReclassifiedByUnrelatedCardNodes() {
+        val formal = body("")
+        val resolved = direction(formal, true)
+        val target = ChatMessageOcrTarget(0, ScreenRect(0, 431, 720, 551), formal.bounds, formal.bounds, null,
+            explicitDirectionHint = resolved.direction, explicitDirectionEvidence = resolved.evidence,
+            structureSignature = "root=message_root;nodes=message_tv_layouttextview,game_content,message_btn_game_together")
+        val messages = MomoChatOcrCandidateMapper.parse(listOf(target), mapOf(0 to "识别到的正式正文"),
+            listBounds, ChatMessageParser(), 10)
+        assertEquals(ChatMessageType.TEXT, messages.single().type)
+        assertEquals(ChatMessageDirection.INCOMING, messages.single().direction)
+        assertEquals("识别到的正式正文", messages.single().content)
+    }
+
+    private class Flow {
+        val scheduled = mutableListOf<() -> Unit>()
+        var text = ""
+        val logs = mutableListOf<String>()
+        var modelCalls = 0
+        var request: AiModelRequest? = null
+        val window = WindowRef("pkg", "activity", 1, 1)
+        val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
+            10, 1, 1, 0, 1, false, NodeTarget(window, NodePath(listOf(1))),
+            NodeTarget(window, NodePath(listOf(2))), chatTitleText = "与测试对话", windowGeneration = 1)
+        val coordinator = AiReplyDraftCoordinator(
+            configurationRepository = object : AiModelConfigurationRepository {
+                override fun load() = AiModelConfiguration(apiBaseUrl = "https://example.com/v1", modelName = "test", apiKey = "test")
+                override fun save(configuration: AiModelConfiguration) = Unit
+                override fun clearApiKey() = Unit
+            }, cloudConsent = AiModelCloudConsent { true },
+            personalizationRepository = object : AiReplyPersonalizationRepository {
+                override fun load() = AiReplyPersonalization()
+                override fun save(personalization: AiReplyPersonalization) = Unit
+            }, inputPort = MomoDraftInputController { operation -> operation(object : MomoDraftInputController.Field {
+                override fun readText() = text
+                override fun focus() = true
+                override fun setText(text: String): Boolean { this@Flow.text = text; return true }
+            }) }, scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                    scheduled += task; return ScheduledTask { scheduled.remove(task) }
+                }
+            }, isAiReplyActive = { true }, onLog = { logs.add(it) },
+            createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
+                override fun generate(request: AiModelRequest): AiModelResult {
+                    modelCalls++; this@Flow.request = request
+                    return AiModelResult("""{"action":"REPLY","reason":"OK","reasonDetail":"回复已确认的文字消息","draft":"测试回复内容"}""", "fake", "fake")
+                }
+            }, AiModelCloudConsent { true }) }, backgroundExecutor = Executor { it.run() }, chooseRandomInt = { minimum, _ -> minimum }
+        )
+        fun batch(messages: List<ChatMessage>) = ChatMessageBatch(MessageReadStatus.SUCCESS,
+            "pkg|1|1|conversation=${snapshot.conversationIdentityKey()}", messages, messages.size,
+            messages.size, false, 1L)
+        fun drain() { while (scheduled.isNotEmpty()) scheduled.removeAt(0).invoke() }
+    }
+
+    @Test fun genericUnknownCardsDoNotBlockTextToModelToDraftInput() {
+        val flow = Flow()
+        val parser = ChatMessageParser()
+        val own = candidates(listOf(body("自己之前说的话", 293, false)), 293, false)
+        val incoming = candidates(listOf(body("对方的问题", 431)), 431, true)
+        val cards = (0..50).flatMap { candidates(listOf(unknownCard(it)), 600, true) }
+        assertTrue(cards.isEmpty())
+        val messages = parser.parse(own + incoming + cards)
+        assertTrue(flow.coordinator.generateVisibleDraft(flow.batch(messages), flow.snapshot))
+        flow.drain()
+        assertEquals(1, flow.modelCalls)
+        assertEquals(listOf("自己之前说的话", "对方的问题"), flow.request!!.conversation.map { it.content })
+        assertEquals("测试回复内容", flow.text)
+    }
+
+    @Test fun noFormalTextProducesNoInventedReply() {
+        val flow = Flow()
+        val cardRows = (0..50).flatMap { candidates(listOf(unknownCard(it)), 600, true) }
+        assertFalse(flow.coordinator.generateVisibleDraft(flow.batch(ChatMessageParser().parse(cardRows)), flow.snapshot))
+        assertEquals(0, flow.modelCalls)
+        assertEquals("", flow.text)
+    }
+
+    @Test fun latestOutgoingFormalTextStillDoesNotTriggerAnotherReply() {
+        val flow = Flow()
+        val incoming = candidates(listOf(body("对方正文", 293)), 293, true)
+        val own = candidates(listOf(body("自己最新正文", 431, false)), 431, false)
+        val messages = ChatMessageParser().parse(incoming + own)
+        assertFalse(flow.coordinator.generateVisibleDraft(flow.batch(messages), flow.snapshot))
+        assertEquals(0, flow.modelCalls)
+    }
+
+    @Test fun ambiguousFormalTextDirectionIsNotGuessed() {
+        val flow = Flow()
+        val message = ChatMessage("unknown", ChatMessageDirection.UNKNOWN, ChatMessageType.TEXT,
+            "无法确认归属的正文", ScreenRect(0, 431, 720, 551), DirectionEvidence.AMBIGUOUS)
+        assertFalse(flow.coordinator.generateVisibleDraft(flow.batch(listOf(message)), flow.snapshot))
+        assertEquals(0, flow.modelCalls)
+    }
+}
+
+class MomoChatUiTextFilterTest {
+
+    @Test
+    fun filtersRandomMatchGreetingOriginNoticeWithPunctuationVariants() {
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("通过随机匹配向你打招呼。"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("通过随机匹配向你打招呼"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText(" 通过随机匹配向你打招呼！ "))
+    }
+
+    @Test
+    fun filtersScreenRecordedGreetingOriginNotice() {
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("通过敲敲向你打招呼"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("通过敲敲向你打招呼。"))
+    }
+
+    @Test
+    fun filtersKnownMomoPromptsAndStandaloneToolbarLabels() {
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("是否关注对方？"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("关注后可以订阅对方动态"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("来自在线推荐"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("发送"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("图片"))
+    }
+
+    @Test
+    fun preservesOrdinaryMessagesContainingUiWords() {
+        assertFalse(MomoChatUiTextFilter.isNonMessageUiText("我平时不太关注别人动态，也很少发送图片。"))
+        assertFalse(MomoChatUiTextFilter.isNonMessageUiText("如果你喜欢，可以给我发一张图片。"))
+        assertFalse(MomoChatUiTextFilter.isNonMessageUiText("hi，喜欢吃辣的嘛"))
+    }
+}
+
+class MomoConversationFilterEvidenceParserTest {
+    private fun node(path: List<Int>, id: String = "", text: String? = null,
+                     type: String = "TextView", visible: Boolean = true) = AccessibilityNodeSnapshot(
+        path = NodePath(path), className = "android.widget.$type",
+        viewId = if (id.isEmpty()) "" else "com.immomo.momo:id/$id",
+        text = text, contentDescription = null, bounds = ScreenRect(0, 0, 100, 40),
+        visible = visible, enabled = true, checkable = false, checked = false,
+        clickable = false, longClickable = false, scrollable = false, editable = false,
+        selected = false, focused = false, childCount = 0, packageName = "com.immomo.momo"
+    )
+
+    private fun profile(info: String, age: String, extra: List<AccessibilityNodeSnapshot> = emptyList(),
+                        truncated: Boolean = false): AccessibilityTreeSnapshot {
+        val nodes = listOf(
+            node(listOf(0), "ll_userinfo_container", type = "LinearLayout"),
+            node(listOf(0, 0), "badgeView", type = "LinearLayout"),
+            node(listOf(0, 0, 0), type = "LinearLayout"),
+            node(listOf(0, 0, 0, 0), type = "ImageView"),
+            node(listOf(0, 0, 0, 1), text = age),
+            node(listOf(0, 1), "tv_multi_info", info)
+        ) + extra
+        return AccessibilityTreeSnapshot(WindowRef("com.immomo.momo", "profile", 1),
+            nodes, nodes.size, truncated, textCapture = NodeTextCapture.EPHEMERAL)
+    }
+
+    @Test fun sixObservedProfileFormats() {
+        val cases = listOf(
+            Triple("7.98km · 在线 · 128获赞 · 13粉丝", "38", ConversationFilterEvidence(0, 7.98, 38)),
+            Triple("顺德区 · 15分钟前 · 54获赞 · 14粉丝", "80", ConversationFilterEvidence(15, null, 80)),
+            Triple("0.49km · 38分钟前 · 23获赞 · 7粉丝", "100", ConversationFilterEvidence(38, 0.49, 100)),
+            Triple("7.01km · 18分钟前 · 2036获赞 · 10粉丝\n使用 iPhone 14 Plus", "32", ConversationFilterEvidence(18, 7.01, 32)),
+            Triple("0.44km · 2小时前 · 24获赞 · 3粉丝", "33", ConversationFilterEvidence(120, 0.44, 33)),
+            Triple("广州市 · 9天前 · 434获赞 · 10粉丝", "33", ConversationFilterEvidence(12960, null, 33))
+        )
+        for ((info, age, expected) in cases) {
+            assertEquals(expected, MomoConversationFilterEvidenceParser.fromProfile(profile(info, age)))
+        }
+    }
+
+    @Test fun activityCompatibilityAndOverflow() {
+        for (text in listOf("在线", "刚刚", "刚刚在线")) {
+            assertEquals(0L, MomoConversationFilterEvidenceParser.parseActivityMinutes(text))
+        }
+        assertEquals(1L, MomoConversationFilterEvidenceParser.parseActivityMinutes("1分钟前"))
+        assertEquals(60L, MomoConversationFilterEvidenceParser.parseActivityMinutes("1小时前"))
+        assertNull(MomoConversationFilterEvidenceParser.parseActivityMinutes("你好，1分钟前"))
+        assertNull(MomoConversationFilterEvidenceParser.parseActivityMinutes("9223372036854775807天前"))
+    }
+
+    @Test fun listEvidenceUsesOnlyObservedMetadataAndBadge() {
+        val row = listOf(
+            node(listOf(0), "userlist_item_layout_badgeContainer", type = "LinearLayout"),
+            node(listOf(0, 0), "view_badge", type = "LinearLayout"),
+            node(listOf(0, 0, 0), type = "LinearLayout"),
+            node(listOf(0, 0, 0, 0), type = "ImageView"),
+            node(listOf(0, 0, 0, 1), text = "32"),
+            node(listOf(0, 0, 1), text = "财富等级2"),
+            node(listOf(1), "profile_container", type = "LinearLayout"),
+            node(listOf(1, 0), "hi_message_timestamp", "500m · 1分钟前"),
+            node(listOf(2), "hilist_tv_distance", "01:18"),
+            node(listOf(3), "hilist_tv_msgcontent", "在线 · 99岁 · 50km")
+        )
+        assertEquals(ConversationFilterEvidence(1, 0.5, 32),
+            MomoConversationFilterEvidenceParser.fromListRow(row))
+        assertEquals(ConversationFilterEvidence(null, null, 32),
+            MomoConversationFilterEvidenceParser.fromListRow(row + node(listOf(4), "hilist_tv_distance", "2km")))
+        assertEquals(ConversationFilterEvidence(),
+            MomoConversationFilterEvidenceParser.fromListRow(listOf(row.last())))
+    }
+
+    private fun listActivityRow(text: String, visible: Boolean = true) = listOf(
+        node(listOf(0), "profile_container", type = "LinearLayout"),
+        node(listOf(0, 0), "hi_message_timestamp", text, visible = visible),
+        node(listOf(1), "hi_message_msg_container", type = "LinearLayout"),
+        node(listOf(1, 0), "hilist_tv_distance", "05:49"),
+        node(listOf(1, 1), "hilist_tv_msgcontent", "20小时前 · 在线")
+    )
+
+    @Test fun observedGreetingRowsCanExcludeBeforeAvatarWithExistingPolicy() {
+        val examples = listOf(
+            Triple("0.60km · 7小时前", 420L, 0.60),
+            Triple("0.85km · 14小时前", 840L, 0.85),
+            Triple("64.80km · 12小时前", 720L, 64.80),
+            Triple("0.47km · 6小时前", 360L, 0.47),
+            Triple("5.40km · 15小时前", 900L, 5.40),
+            Triple("4.33km · 13小时前", 780L, 4.33),
+            Triple("37.82km · 3小时前", 180L, 37.82),
+            Triple("0.42km · 14小时前", 840L, 0.42),
+            Triple("2.18km · 20小时前", 1200L, 2.18),
+            Triple("10.05km · 1分钟前", 1L, 10.05)
+        )
+        val settings = ConversationFilterSettings(maxLastActiveMinutes = 60)
+        for ((text, minutes, distance) in examples) {
+            val evidence = MomoConversationFilterEvidenceParser.fromListRow(listActivityRow(text))
+            assertEquals(ConversationFilterEvidence(minutes, distance), evidence)
+            val decision = ConversationFilterPolicy.evaluate(settings, evidence)
+            assertEquals(if (minutes > 60L) ConversationFilterResult.EXCLUDE else ConversationFilterResult.ALLOW,
+                decision.result)
+            if (minutes > 60L) assertEquals(ConversationFilterReason.ACTIVE_TIME_EXCEEDED, decision.reason)
+        }
+    }
+
+    @Test fun listActivityIsScopedAndUnknownFormatsFallBackToProfile() {
+        val parser = MomoConversationFilterEvidenceParser
+        val settings = ConversationFilterSettings(maxLastActiveMinutes = 60)
+        val good = listActivityRow("0.60km · 7小时前")
+        val invalid = listOf(
+            listActivityRow("7小时前"),
+            listActivityRow("05:49"),
+            listActivityRow("0.60km · 05:49"),
+            listActivityRow("0.60km · · 7小时前"),
+            listActivityRow("0.60km · 7小时前 · 2小时前"),
+            listActivityRow("广州市 · 7小时前"),
+            listActivityRow("0.60km · 7小时前", visible = false),
+            good.filterNot { it.viewId.endsWith("/profile_container") },
+            good + node(listOf(2, 0), "hi_message_timestamp", "0.60km · 7小时前"),
+            good + node(listOf(2), "profile_container", type = "LinearLayout"),
+            good + node(listOf(2), "hilist_tv_distance", "2km")
+        )
+        for (row in invalid) {
+            val evidence = parser.fromListRow(row)
+            assertNull(evidence.lastActiveMinutes)
+            assertEquals(ConversationFilterResult.UNKNOWN, ConversationFilterPolicy.evaluate(settings, evidence).result)
+        }
+        for (token in listOf("在线", "刚刚", "刚刚在线", "1分钟前", "1小时前")) {
+            val evidence = parser.fromListRow(listActivityRow("0.60km · $token"))
+            assertEquals(parser.parseActivityMinutes(token), evidence.lastActiveMinutes)
+            assertEquals(ConversationFilterResult.ALLOW, ConversationFilterPolicy.evaluate(settings, evidence).result)
+        }
+    }
+
+    @Test fun profileMissingConflictAndTruncationAreUnknown() {
+        val parser = MomoConversationFilterEvidenceParser
+        assertEquals(ConversationFilterEvidence(null, null, null),
+            parser.fromProfile(profile("在线 · 2小时前 · 1km · 2km", "财富等级2")))
+        assertEquals(ConversationFilterEvidence(),
+            parser.fromProfile(profile("在线 · 1km", "33", truncated = true)))
+        assertEquals(ConversationFilterEvidence(null, null, 33),
+            parser.fromProfile(profile("在线 · 1km", "33",
+                listOf(node(listOf(0, 2), "tv_multi_info", "2小时前 · 2km")))))
+        assertEquals(ConversationFilterEvidence(null, null, 33),
+            parser.fromProfile(profile("广州市", "33",
+                listOf(node(listOf(1), "tv_multi_info", "在线 · 1km")))))
+    }
+}
+
+class MomoMessageTabAnchorResolverTest {
+    @Test
+    fun resolvesMessageBubbleByBottomNavigationParentRatherThanGlobalResourceIdUniqueness() {
+        val resolved = MomoMessageTabAnchorResolver.resolve(
+            nodes = listOf(
+                node("0/0/2", "com.immomo.momo:id/maintab_bottom_container"),
+                node("0/0/2/0", "com.immomo.momo:id/tabwidget", selected = false),
+                node("0/0/2/0/0", "com.immomo.momo:id/maintab_layout_nearby", clickable = true),
+                node("0/0/2/0/0/0/0", "com.immomo.momo:id/fl_bubble_container"),
+                node("0/0/2/0/1", "com.immomo.momo:id/maintab_layout_live", clickable = true),
+                node("0/0/2/0/1/0/0", "com.immomo.momo:id/fl_bubble_container"),
+                node("0/0/2/0/2", "com.immomo.momo:id/maintab_layout_chat", clickable = true, selected = true),
+                node("0/0/2/0/2/0/0", "com.immomo.momo:id/fl_bubble_container", selected = true),
+                node("0/0/2/0/4", "com.immomo.momo:id/maintab_layout_profile", clickable = true),
+                node("0/0/2/0/4/0/0", "com.immomo.momo:id/fl_bubble_container")
+            ),
+            targetPackage = PACKAGE
+        )
+
+        assertEquals(listOf(0, 0, 2, 0, 2), resolved?.clickableTab?.path?.childIndices)
+        assertEquals(listOf(0, 0, 2, 0, 2, 0, 0), resolved?.bubble?.path?.childIndices)
+        assertTrue(resolved?.isSelected == true)
+    }
+
+    @Test
+    fun resolvesUnselectedMessageTabAsTheNavigationTarget() {
+        val resolved = MomoMessageTabAnchorResolver.resolve(
+            nodes = listOf(
+                node("0/2", "com.immomo.momo:id/maintab_bottom_container"),
+                node("0/2/0", "com.immomo.momo:id/tabwidget"),
+                node("0/2/0/2", "com.immomo.momo:id/maintab_layout_chat", clickable = true),
+                node("0/2/0/2/0/0", "com.immomo.momo:id/fl_bubble_container")
+            ),
+            targetPackage = PACKAGE
+        )
+
+        assertFalse(resolved?.isSelected ?: true)
+    }
+
+    @Test
+    fun rejectsMultipleBubbleAnchorsUnderTheSameChatTab() {
+        val resolved = MomoMessageTabAnchorResolver.resolve(
+            nodes = listOf(
+                node("0/2", "com.immomo.momo:id/maintab_bottom_container"),
+                node("0/2/0", "com.immomo.momo:id/tabwidget"),
+                node("0/2/0/2", "com.immomo.momo:id/maintab_layout_chat", clickable = true),
+                node("0/2/0/2/0/0", "com.immomo.momo:id/fl_bubble_container"),
+                node("0/2/0/2/1/0", "com.immomo.momo:id/fl_bubble_container")
+            ),
+            targetPackage = PACKAGE
+        )
+
+        assertNull(resolved)
+    }
+
+    @Test
+    fun rejectsMismatchedSelectedStateBetweenBubbleAndClickableTab() {
+        val resolved = MomoMessageTabAnchorResolver.resolve(
+            nodes = listOf(
+                node("0/2", "com.immomo.momo:id/maintab_bottom_container"),
+                node("0/2/0", "com.immomo.momo:id/tabwidget"),
+                node("0/2/0/2", "com.immomo.momo:id/maintab_layout_chat", clickable = true, selected = true),
+                node("0/2/0/2/0/0", "com.immomo.momo:id/fl_bubble_container", selected = false)
+            ),
+            targetPackage = PACKAGE
+        )
+
+        assertNull(resolved)
+    }
+
+    @Test
+    fun confirmsPrivateMessageWorkAreaFromTopMessageTabAndSessionListRoute() {
+        val nodes = listOf(
+            workAreaNode("0", "appbar_id", className = "android.widget.RelativeLayout"),
+            workAreaNode("0/0", "tablayout_id", className = "android.widget.HorizontalScrollView"),
+            workAreaNode("0/0/0/0", "tab_title", text = "消息", selected = true, className = "android.widget.TextView"),
+            workAreaNode("0/1", "session_global_search", clickable = false),
+            workAreaNode("0/2", "action_jump_contact", clickable = false),
+            workAreaNode("1", "pagertabcontent", className = "androidx.viewpager.widget.ViewPager"),
+            workAreaNode("1/0", "session_list_page_layout"),
+            workAreaNode("1/0/0", "session_list_inner_container"),
+            workAreaNode("1/0/0/0", "recyclerview", scrollable = true, className = "androidx.recyclerview.widget.RecyclerView"),
+            workAreaNode("2", "maintab_bottom_container"),
+            workAreaNode("2/0", "tabwidget"),
+            workAreaNode("2/0/0", "maintab_layout_chat", clickable = true, selected = true),
+            workAreaNode("2/0/0/0/0", "fl_bubble_container", selected = true)
+        )
+
+        assertTrue(MomoMessageTabAnchorResolver.isMessageWorkArea(nodes, PACKAGE))
+    }
+
+    @Test
+    fun topMessageTabAndSessionListRemainSufficientWhenBottomNavigationIsObscured() {
+        val nodes = listOf(
+            workAreaNode("0", "appbar_id"),
+            workAreaNode("0/0", "tablayout_id"),
+            workAreaNode("0/0/0", "tab_title", text = "消息", selected = true,
+                className = "android.widget.TextView"),
+            workAreaNode("1", "pagertabcontent"),
+            workAreaNode("1/0", "session_list_page_layout"),
+            workAreaNode("1/0/0", "session_list_inner_container"),
+            workAreaNode("1/0/0/0", "recyclerview", scrollable = true,
+                className = "androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(MomoMessageTabAnchorResolver.isMessageWorkArea(nodes, PACKAGE))
+    }
+
+    @Test
+    fun rejectsMessageWorkAreaWhenAllIndependentRoutesFail() {
+        val nodes = listOf(
+            workAreaNode("0", "appbar_id", className = "android.widget.RelativeLayout"),
+            workAreaNode("0/0", "tablayout_id"),
+            workAreaNode("0/0/0/0", "tab_title", text = "消息", selected = false, className = "android.widget.TextView"),
+            workAreaNode("0/1", "session_global_search", clickable = false),
+            workAreaNode("0/2", "action_jump_contact", clickable = false),
+            workAreaNode("1", "pagertabcontent"),
+            workAreaNode("1/0", "session_list_page_layout"),
+            workAreaNode("1/0/0", "session_list_inner_container"),
+            workAreaNode("1/0/0/0", "recyclerview", scrollable = true, className = "androidx.recyclerview.widget.RecyclerView"),
+            workAreaNode("2", "maintab_bottom_container"),
+            workAreaNode("2/0", "tabwidget"),
+            workAreaNode("2/0/0", "maintab_layout_chat", clickable = true, selected = false),
+            workAreaNode("2/0/0/0/0", "fl_bubble_container", selected = false)
+        )
+
+        assertFalse(MomoMessageTabAnchorResolver.isMessageWorkArea(nodes, PACKAGE))
+    }
+
+    @Test
+    fun bottomMessageTabAndSessionListFallbackWhenTopTabIsMissing() {
+        val nodes = listOf(
+            workAreaNode("1", "pagertabcontent"),
+            workAreaNode("1/0", "session_list_page_layout"),
+            workAreaNode("1/0/0", "session_list_inner_container"),
+            workAreaNode("1/0/0/0", "recyclerview", scrollable = true,
+                className = "androidx.recyclerview.widget.RecyclerView"),
+            workAreaNode("2", "maintab_bottom_container"),
+            workAreaNode("2/0", "tabwidget"),
+            workAreaNode("2/0/0", "maintab_layout_chat", clickable = true, selected = true),
+            workAreaNode("2/0/0/0/0", "fl_bubble_container", selected = true)
+        )
+        assertTrue(MomoMessageTabAnchorResolver.isMessageWorkArea(nodes, PACKAGE))
+    }
+
+    @Test
+    fun appbarActionsAndSessionListFallbackWhenBothTabLabelsAreUnavailable() {
+        val nodes = listOf(
+            workAreaNode("0", "appbar_id"),
+            workAreaNode("0/1", "session_global_search", clickable = true),
+            workAreaNode("0/2", "action_jump_contact", clickable = true),
+            workAreaNode("1", "pagertabcontent"),
+            workAreaNode("1/0", "session_list_page_layout"),
+            workAreaNode("1/0/0", "session_list_inner_container"),
+            workAreaNode("1/0/0/0", "recyclerview", scrollable = true,
+                className = "androidx.recyclerview.widget.RecyclerView")
+        )
+        assertTrue(MomoMessageTabAnchorResolver.isMessageWorkArea(nodes, PACKAGE))
+    }
+
+    private fun workAreaNode(
+        path: String,
+        id: String,
+        text: String? = null,
+        clickable: Boolean = false,
+        selected: Boolean = false,
+        scrollable: Boolean = false,
+        className: String = "android.widget.FrameLayout"
+    ) = AccessibilityNodeSnapshot(
+        path = NodePath(path.split('/').map(String::toInt)),
+        className = className,
+        viewId = "com.immomo.momo:id/$id",
+        text = text,
+        contentDescription = null,
+        bounds = ScreenRect(0, 0, 720, 1600),
+        visible = true,
+        enabled = true,
+        checkable = false,
+        checked = false,
+        clickable = clickable,
+        longClickable = false,
+        scrollable = scrollable,
+        editable = false,
+        selected = selected,
+        focused = false,
+        childCount = 1,
+        packageName = PACKAGE
+    )
+
+    private fun node(
+        path: String,
+        viewId: String,
+        clickable: Boolean = false,
+        selected: Boolean = false
+    ) = AccessibilityNodeSnapshot(
+        path = NodePath(path.split('/').map(String::toInt)),
+        className = if (viewId.endsWith("fl_bubble_container")) "android.widget.RelativeLayout" else "android.widget.FrameLayout",
+        viewId = viewId,
+        text = null,
+        contentDescription = null,
+        bounds = ScreenRect(0, 100, 144, 214),
+        visible = true,
+        enabled = true,
+        checkable = false,
+        checked = false,
+        clickable = clickable,
+        longClickable = false,
+        scrollable = false,
+        editable = false,
+        selected = selected,
+        focused = false,
+        childCount = 1,
+        packageName = PACKAGE
+    )
+
+    private companion object {
+        const val PACKAGE = "com.immomo.momo"
     }
 }

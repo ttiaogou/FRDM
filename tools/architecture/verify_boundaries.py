@@ -159,12 +159,21 @@ TEST_SOURCE_REGISTRY = {
         "tools/architecture/test_responsibility_ownership.py",
     ),
     "A03": (
+        "core/src/test/kotlin/com/freedom/core/accessibility/api/AccessibilityEntryAuthorityTest.kt",
+        "core/src/test/kotlin/com/freedom/core/runtime/RuntimeAuthorizationProtectionTest.kt",
         "tools/architecture/test_entry_authorization.py",
     ),
     "A04": (
+        "core/src/test/kotlin/com/freedom/core/accessibility/event/AccessibilityEventObservationTest.kt",
+        "core/src/test/kotlin/com/freedom/core/accessibility/events/InputEventObservationTest.kt",
+        "core/src/test/kotlin/com/freedom/core/accessibility/inspector/NodeInspectionProtectionTest.kt",
+        "core/src/test/kotlin/com/freedom/core/accessibility/overlay/OverlayGeometryProtectionTest.kt",
+        "core/src/test/kotlin/com/freedom/core/accessibility/query/NodeQueryProtectionTest.kt",
+        "core/src/test/kotlin/com/freedom/core/runtime/RuntimePageObservationTest.kt",
         "tools/architecture/test_page_observation.py",
     ),
     "A05": (
+        "core/src/test/kotlin/com/freedom/core/runtime/RuntimeLifecycleProtectionTest.kt",
         "tools/architecture/test_lifecycle_recovery.py",
     ),
     "A06": (
@@ -173,7 +182,9 @@ TEST_SOURCE_REGISTRY = {
     "A07": (
         "tools/architecture/test_ai_boundaries.py",
     ),
-    "A08": (),
+    "A08": (
+        "app/src/test/java/com/freedom/adapters/ai/AiTransportSecurityProtectionTest.kt",
+    ),
     "A09": (
         "tools/architecture/test_observability.py",
     ),
@@ -199,6 +210,8 @@ TEST_SOURCE_REGISTRY = {
         "gesture/gesture-runtime/src/test/kotlin/com/freedom/application/gesture/GestureRuntimeProtectionTest.kt",
     ),
     "B05": (
+        "core/src/test/kotlin/com/freedom/core/accessibility/diagnostics/NodeDiagnosticProtectionTest.kt",
+        "core/src/test/kotlin/com/freedom/core/logging/DiagnosticPolicyProtectionTest.kt",
         "app/src/test/java/com/freedom/data/RunDiagnosticsStabilityTest.kt",
     ),
     "B06": (

@@ -31,6 +31,23 @@ import org.junit.Assert.assertNull
 import com.freedom.features.recovery.*
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
+import com.freedom.core.accessibility.api.NodePath
+import com.freedom.core.accessibility.api.NodeTarget
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.features.aireply.ports.ChatPageNodeEvidence
+import org.junit.Assert.assertNotNull
+import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
+import com.freedom.features.recovery.RecoveryCheckpointRestoreSource
+import com.freedom.features.recovery.RecoveryCheckpointVerificationResult
+import com.freedom.features.recovery.RecoveryScheduleRepository
+import com.freedom.features.recovery.RecoveryScheduleSnapshot
+import com.freedom.features.recovery.RecoveryEventDispatcher
+import com.freedom.features.recovery.RecoveryEventIdentity
+import com.freedom.features.recovery.RecoveryTransactionEvent
+import com.freedom.features.recovery.RecoveryTransactionState
+import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
+import com.freedom.features.recovery.UnifiedRecoveryTransactionStateMachine
 
 /** The single primary business entry for the received-greetings closure. */
 class ReceivedGreetingsGoldenClosureTest {
@@ -467,6 +484,802 @@ class ReceivedGreetingsGoldenClosureTest {
                 entry.cancelled = true
                 entry.task()
             }
+        }
+    }
+}
+
+class CrossTaskGreetingsHandoffRetryGateTest {
+    @Test fun identicalEvidenceWaitsForReadOnlyRetryAndUsesSharedBackoff() {
+        val gate = CrossTaskGreetingsHandoffRetryGate()
+        val first = gate.onAdmissionBlocked("run7|checkpoint|window12")
+        assertEquals(1, first.attempt)
+        assertEquals(500L, first.delayMs)
+        assertTrue(gate.isWaitingOn("run7|checkpoint|window12"))
+        assertFalse(gate.isWaitingOn("run7|checkpoint|window13"))
+        assertTrue(gate.onReadOnlyRetryDue("run7|checkpoint|window12"))
+        assertFalse(gate.isWaitingOn("run7|checkpoint|window12"))
+        assertEquals(1_000L, gate.onAdmissionBlocked("run7|checkpoint|window12").delayMs)
+    }
+
+    @Test fun retryCapRemainsLowFrequencyAndNeverStopsByAttemptCount() {
+        val gate = CrossTaskGreetingsHandoffRetryGate()
+        repeat(40) {
+            val retry = gate.onAdmissionBlocked("run7|checkpoint|same-window")
+            assertEquals(if (it >= 5) 30_000L else listOf(500L, 1_000L, 2_000L, 5_000L, 10_000L)[it], retry.delayMs)
+            assertTrue(gate.onReadOnlyRetryDue("run7|checkpoint|same-window"))
+        }
+        assertEquals(41, gate.onAdmissionBlocked("run7|checkpoint|same-window").attempt)
+    }
+
+    @Test fun newFingerprintOrRunRequiresFreshProofAndResetsBackoff() {
+        val gate = CrossTaskGreetingsHandoffRetryGate()
+        gate.onAdmissionBlocked("run7|checkpoint|window12")
+        assertTrue(gate.evidenceChanged("run7|checkpoint|window13"))
+        gate.reset()
+        assertFalse(gate.isWaitingOn("run7|checkpoint|window13"))
+        assertEquals(500L, gate.onAdmissionBlocked("run7|checkpoint|window13").delayMs)
+        assertTrue(gate.evidenceChanged("run8|checkpoint|window13"))
+        gate.reset()
+        assertEquals(500L, gate.onAdmissionBlocked("run8|checkpoint|window13").delayMs)
+    }
+
+    @Test fun staleCallbackNeverUnblocksChangedEvidence() {
+        val gate = CrossTaskGreetingsHandoffRetryGate()
+        gate.onAdmissionBlocked("old")
+        gate.reset()
+        gate.onAdmissionBlocked("new")
+        assertFalse(gate.onReadOnlyRetryDue("old"))
+        assertTrue(gate.isWaitingOn("new"))
+    }
+}
+
+class ReceivedGreetingsChatEvidenceTest {
+    private fun detail(
+        packageName: String = "com.immomo.momo",
+        pageKind: ChatPageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE,
+        title: String? = "与某人对话",
+        messageWindowId: Int = 21,
+        inputWindowId: Int = 21,
+        messageGeneration: Long = 7L,
+        inputGeneration: Long = 7L,
+        screenBounds: ScreenRect? = null,
+        structureEvidence: List<ChatPageNodeEvidence> = emptyList()
+    ): ChatPageSnapshot {
+        val messageWindow = WindowRef(packageName, "ChatActivity", messageGeneration, messageWindowId)
+        val inputWindow = WindowRef(packageName, "ChatActivity", inputGeneration, inputWindowId)
+        return ChatPageSnapshot(
+            packageName = packageName,
+            activityClass = "ChatActivity",
+            pageKind = pageKind,
+            scannedNodeCount = 80,
+            editableInputCount = 1,
+            messageListCount = 1,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 1,
+            hasChatTab = true,
+            messageListTarget = NodeTarget(messageWindow, NodePath(listOf(1, 2))),
+            inputFieldTarget = NodeTarget(inputWindow, NodePath(listOf(1, 3))),
+            screenBounds = screenBounds,
+            structureEvidence = structureEvidence,
+            chatTitleText = title,
+            windowGeneration = messageGeneration
+        )
+    }
+
+    private fun node(
+        path: String = "1/2",
+        left: Int = -20,
+        top: Int = 10,
+        right: Int = -1,
+        bottom: Int = 30,
+        boundsValid: Boolean = true
+    ) = ChatPageNodeEvidence(
+        path = path,
+        className = "android.widget.FrameLayout",
+        viewId = "message_list",
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        childCount = 0,
+        isEditable = false,
+        isScrollable = true,
+        isClickable = false,
+        hasText = false,
+        insideListCandidate = false,
+        boundsValid = boundsValid
+    )
+
+    @Test
+    fun headerComparisonKeepsTheExistingExactAndWrappedTitleRules() {
+        assertTrue(matchesReceivedGreetingsChatHeader(detail(), "某人"))
+        assertTrue(matchesReceivedGreetingsChatHeader(detail(title = "某人"), "某人"))
+        assertFalse(matchesReceivedGreetingsChatHeader(detail(title = "与另一个人对话"), "某人"))
+        assertFalse(matchesReceivedGreetingsChatHeader(detail(), null))
+    }
+
+    @Test
+    fun verifiedWindowEvidenceRequiresExpectedPackagePageKindAndSameSessionWindow() {
+        val snapshot = detail()
+        val observed = collectReceivedGreetingsChatWindowEvidence(snapshot)
+        val verified = verifyReceivedGreetingsChatWindowEvidence(snapshot, "com.immomo.momo", observed)
+
+        assertNotNull(verified)
+        assertEquals(snapshot.conversationIdentityKey(), verified?.chatTitleKey)
+        assertEquals(windowSessionKey(snapshot), verified?.windowSessionKey)
+        assertNull(
+            verifyReceivedGreetingsChatWindowEvidence(snapshot, "other.package", observed)
+        )
+        assertNull(
+            verifyReceivedGreetingsChatWindowEvidence(
+                snapshot.copy(pageKind = ChatPageKind.NON_CHAT), "com.immomo.momo", observed
+            )
+        )
+    }
+
+    @Test
+    fun mismatchedOrMissingWindowAndConversationEvidenceNeverVerifies() {
+        val mismatchedWindow = detail(inputGeneration = 8L)
+        val mismatchEvidence = collectReceivedGreetingsChatWindowEvidence(mismatchedWindow)
+        assertNull(
+            verifyReceivedGreetingsChatWindowEvidence(
+                mismatchedWindow, "com.immomo.momo", mismatchEvidence
+            )
+        )
+
+        val invalidWindow = detail(messageWindowId = -1, inputWindowId = -1)
+        val invalidEvidence = collectReceivedGreetingsChatWindowEvidence(invalidWindow)
+        assertNull(
+            verifyReceivedGreetingsChatWindowEvidence(invalidWindow, "com.immomo.momo", invalidEvidence)
+        )
+
+        val invalidTitle = detail(title = "陌陌首页")
+        val titleEvidence = collectReceivedGreetingsChatWindowEvidence(invalidTitle)
+        assertNull(
+            verifyReceivedGreetingsChatWindowEvidence(invalidTitle, "com.immomo.momo", titleEvidence)
+        )
+    }
+
+    @Test
+    fun offscreenDeferralRequiresAValidTargetPathAndExplicitOutsideDisplayBounds() {
+        val snapshot = detail(
+            screenBounds = ScreenRect(0, 0, 100, 100),
+            structureEvidence = listOf(node())
+        )
+        assertTrue(hasOffscreenGreetingChatLocators(snapshot))
+        assertFalse(hasOffscreenGreetingChatLocators(snapshot.copy(screenBounds = null)))
+        assertFalse(hasOffscreenGreetingChatLocators(snapshot.copy(structureEvidence = listOf(node(path = "9/9")))))
+        assertFalse(hasOffscreenGreetingChatLocators(snapshot.copy(structureEvidence = listOf(node(boundsValid = false)))))
+        assertFalse(
+            hasOffscreenGreetingChatLocators(
+                snapshot.copy(structureEvidence = listOf(node(left = 10, top = 10, right = 90, bottom = 30)))
+            )
+        )
+    }
+}
+
+class ReceivedGreetingsCheckpointVerificationTest {
+    private val checkpoint = MomoSayHiTraversalCheckpointRecord(
+        processedRowKeys = linkedSetOf("row-hash"),
+        processedContactIdHashes = setOf("contact-hash"),
+        deferredRows = mapOf(
+            "deferred-hash" to MomoSayHiDeferredRowCheckpointRecord(2, 9_000L)
+        ),
+        deferredReturnToTopActive = true,
+        deferredReplayStarted = false,
+        savedAtEpochMs = 123L
+    )
+
+    private fun page(
+        pageKind: ChatPageKind = ChatPageKind.NON_CHAT,
+        packageName: String = "com.immomo.momo"
+    ) = ChatPageSnapshot(
+        packageName = packageName,
+        activityClass = "NewSayHiSessionListActivity",
+        pageKind = pageKind,
+        scannedNodeCount = 38,
+        editableInputCount = 0,
+        messageListCount = 0,
+        sendActionCount = 0,
+        messageRelatedViewIdCount = 0,
+        hasChatTab = false,
+        messageListTarget = null,
+        inputFieldTarget = null
+    )
+
+    private fun fixture(
+        scheduleRepository: RecoveryScheduleRepository? = null,
+        recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null
+    ): Pair<ReceivedGreetingsCheckpointVerification, FakeScheduler> {
+        val scheduler = FakeScheduler()
+        return ReceivedGreetingsCheckpointVerification(
+            scheduler = scheduler,
+            targetPackage = { "com.immomo.momo" },
+            currentRunGeneration = { 8L },
+            onReadOnlyObservation = { scheduler.observations++ },
+            scheduleRepository = scheduleRepository,
+            recoveryTransactionManager = recoveryTransactionManager
+        ) to scheduler
+    }
+
+    private fun ReceivedGreetingsCheckpointVerification.sample(
+        generation: Long,
+        fingerprint: String = "verified-window-fingerprint",
+        source: RecoveryCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT,
+        kind: ChatPageKind = ChatPageKind.NON_CHAT,
+        packageName: String = "com.immomo.momo",
+        routeVerified: Boolean = true,
+        status: ReceivedGreetingsTraversalStatus = ReceivedGreetingsTraversalStatus.SCANNING
+    ): RecoveryCheckpointVerificationResult = observe(
+        checkpoint = checkpoint,
+        checkpointId = "AI_REPLY_RECEIVED_GREETINGS:SERVICE_RECONNECT_CHECKPOINT",
+        recoveryReason = "SERVICE_RECONNECT_CHECKPOINT",
+        restoreSource = source,
+        snapshot = page(kind, packageName),
+        pageFingerprint = fingerprint,
+        routeVerified = routeVerified,
+        executionStatus = status,
+        observationGeneration = generation
+    )
+
+
+    @Test
+    fun missingSnapshotBreaksGreetingsProofAndRequiresTwoNewFingerprints() {
+        val (verifier, _) = fixture()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertTrue(verifier.reject(2L) is RecoveryCheckpointVerificationResult.Recovering)
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(3L))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.SCANNING.name),
+            verifier.sample(4L)
+        )
+        assertEquals(setOf("row-hash"), checkpoint.processedRowKeys)
+    }
+
+
+    @Test
+    fun restoredGreetingsScheduleKeepsBackoffButRequiresTwoFreshObservations() {
+        var saved: RecoveryScheduleSnapshot? = RecoveryScheduleSnapshot(
+            taskId = "AI_REPLY_RECEIVED_GREETINGS", routeId = "AI_REPLY_RECEIVED_GREETINGS",
+            runGeneration = 2L, recoveryReason = "CHECKPOINT_LOADED",
+            checkpointId = "AI_REPLY_RECEIVED_GREETINGS:SERVICE_RECONNECT_CHECKPOINT",
+            observationCount = 5L, nextObservationAtEpochMs = Long.MAX_VALUE,
+            backoffStage = 3, touchActive = false
+        )
+        val repository = object : RecoveryScheduleRepository {
+            override fun load(): RecoveryScheduleSnapshot? = saved
+            override fun save(snapshot: RecoveryScheduleSnapshot) { saved = snapshot }
+            override fun clear() { saved = null }
+        }
+        val (verifier, scheduler) = fixture(repository)
+
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertEquals(5L, saved?.observationCount)
+        assertEquals(8L, saved?.runGeneration)
+        assertEquals(listOf(5_000L), scheduler.pendingDelays())
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady("SCANNING"),
+            verifier.sample(2L)
+        )
+        assertTrue(verifier.completeResume())
+        assertTrue(scheduler.pendingDelays().isEmpty())
+        assertEquals(null, repository.load())
+    }
+
+
+    @Test
+    fun unknownGreetingsPlanRestoresAcrossReconnectAndRestartButNotNewCheckpoint() {
+        val task = "AI_REPLY_RECEIVED_GREETINGS"
+        var stored: RecoveryScheduleSnapshot? = RecoveryScheduleSnapshot(
+            taskId = task, routeId = task, runGeneration = 2L, recoveryReason = "PAGE_ROUTE_CHANGED",
+            checkpointId = AiReplyObservationRuntime.durableRecoveryCheckpointId(
+                task, checkpoint.savedAtEpochMs, "PAGE_ROUTE_CHANGED"
+            ),
+            observationCount = 9L, nextObservationAtEpochMs = Long.MAX_VALUE,
+            backoffStage = 3, touchActive = false
+        )
+        val repository = object : RecoveryScheduleRepository {
+            override fun load(): RecoveryScheduleSnapshot? = stored
+            override fun save(snapshot: RecoveryScheduleSnapshot) { stored = snapshot }
+            override fun clear() { stored = null }
+        }
+        for (source in listOf(
+            RecoveryCheckpointRestoreSource.SERVICE_RECONNECT,
+            RecoveryCheckpointRestoreSource.PROCESS_RESTART
+        )) {
+            val (verifier, scheduler) = fixture(repository)
+            assertEquals(
+                RecoveryCheckpointVerificationResult.Verifying(1),
+                verifier.observe(
+                    checkpoint = checkpoint,
+                    checkpointId = AiReplyObservationRuntime.durableRecoveryCheckpointId(
+                        task, checkpoint.savedAtEpochMs, source.name
+                    ),
+                    recoveryReason = source.name, restoreSource = source,
+                    snapshot = page(), pageFingerprint = "fresh-window",
+                    routeVerified = true, executionStatus = ReceivedGreetingsTraversalStatus.SCANNING,
+                    observationGeneration = 1L
+                )
+            )
+            assertEquals(9L, stored?.observationCount)
+            assertEquals(3, stored?.backoffStage)
+            assertEquals(8L, stored?.runGeneration)
+            // Rebinding preserves the stage but its remaining delay decreases with wall time.
+            assertTrue(scheduler.pendingDelays().single() in 0L..5_000L)
+            verifier.reset()
+        }
+        val changedCheckpoint = checkpoint.copy(savedAtEpochMs = checkpoint.savedAtEpochMs + 1L)
+        val (verifier, scheduler) = fixture(repository)
+        assertEquals(
+            RecoveryCheckpointVerificationResult.Verifying(1),
+            verifier.observe(
+                checkpoint = changedCheckpoint,
+                checkpointId = AiReplyObservationRuntime.durableRecoveryCheckpointId(
+                    task, changedCheckpoint.savedAtEpochMs, "SERVICE_RECONNECT_CHECKPOINT"
+                ),
+                recoveryReason = "SERVICE_RECONNECT_CHECKPOINT",
+                restoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT,
+                snapshot = page(), pageFingerprint = "fresh-window",
+                routeVerified = true, executionStatus = ReceivedGreetingsTraversalStatus.SCANNING,
+                observationGeneration = 1L
+            )
+        )
+        assertEquals(0L, stored?.observationCount)
+        assertEquals(0, stored?.backoffStage)
+        assertEquals(listOf(500L), scheduler.pendingDelays())
+    }
+
+    @Test
+    fun twoFreshWindowFingerprintsRequiredBeforeRestoredGreetingsCanResume() {
+        val (verifier, scheduler) = fixture()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertEquals(listOf(500L), scheduler.pendingDelays())
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.SCANNING.name),
+            verifier.sample(2L)
+        )
+        assertTrue(verifier.completeResume())
+        assertFalse(verifier.hasActiveVerification())
+        assertTrue(scheduler.pendingDelays().isEmpty())
+        // The generic verification must not mutate the business checkpoint or retry queue.
+        assertEquals(setOf("row-hash"), checkpoint.processedRowKeys)
+        assertEquals(2, checkpoint.deferredRows.getValue("deferred-hash").attempts)
+        assertTrue(checkpoint.deferredReturnToTopActive)
+    }
+
+    @Test
+    fun missingRouteOrNonGreetingsPageCannotCountAsSecondSample() {
+        val (verifier, _) = fixture()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertTrue(verifier.sample(2L, routeVerified = false) is RecoveryCheckpointVerificationResult.Recovering)
+        assertTrue(verifier.sample(3L, kind = ChatPageKind.CHAT_LIST) is RecoveryCheckpointVerificationResult.Recovering)
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(4L))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.SCANNING.name),
+            verifier.sample(5L)
+        )
+    }
+
+
+    @Test
+    fun sharedManagerAllowsChangedWindowFingerprintAndStageReverification() {
+        val manager = UnifiedRecoveryTransactionManager({ 8L })
+        val (verifier, _) = fixture(recoveryTransactionManager = manager)
+        val task = ReceivedGreetingsTaskController.TASK_ID
+        val checkpointId = "AI_REPLY_RECEIVED_GREETINGS:SERVICE_RECONNECT_CHECKPOINT"
+        val primary = RecoveryEventDispatcher(
+            UnifiedRecoveryTransactionStateMachine(), sharedManager = manager
+        )
+        primary.activate(RecoveryEventIdentity(task, task, 8L, checkpointId, 0L))
+        primary.dispatch(RecoveryTransactionEvent.UnknownPage("PAGE_ROUTE_CHANGED"))
+
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L, fingerprint = "A"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L, fingerprint = "B"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(
+            3L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING
+        ))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.NAVIGATING.name),
+            verifier.sample(4L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING)
+        )
+        assertEquals(RecoveryTransactionState.RECOVERING, manager.snapshot(task)?.state)
+        assertTrue(verifier.completeResume())
+        assertEquals(null, manager.snapshot(task, "AI_REPLY_RECEIVED_GREETINGS_CHECKPOINT"))
+    }
+
+    @Test
+    fun sharedManagerDeferResumeDoesNotReusePriorSamples() {
+        val manager = UnifiedRecoveryTransactionManager({ 8L })
+        val (verifier, _) = fixture(recoveryTransactionManager = manager)
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertTrue(verifier.sample(2L) is RecoveryCheckpointVerificationResult.ResumeReady)
+        verifier.deferResume()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(3L))
+        assertTrue(verifier.sample(4L) is RecoveryCheckpointVerificationResult.ResumeReady)
+    }
+
+    @Test
+    fun changedWindowFingerprintOrExecutionStageMustRevalidate() {
+        val (verifier, _) = fixture()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L, fingerprint = "A"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L, fingerprint = "B"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(
+            3L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING
+        ))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.NAVIGATING.name),
+            verifier.sample(4L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING)
+        )
+    }
+
+    @Test
+    fun duplicateGenerationWrongPackageAndUnmatchedPageNeverAuthorizeResume() {
+        val (verifier, _) = fixture()
+        assertEquals(
+            RecoveryCheckpointVerificationResult.NoActiveCheckpoint,
+            verifier.sample(1L, routeVerified = false)
+        )
+        assertEquals(
+            RecoveryCheckpointVerificationResult.NoActiveCheckpoint,
+            verifier.sample(2L, packageName = "unrelated.package")
+        )
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(3L))
+        assertEquals(RecoveryCheckpointVerificationResult.StaleEvidence, verifier.sample(3L))
+        assertEquals(RecoveryCheckpointVerificationResult.StaleEvidence, verifier.reject(2L))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.SCANNING.name),
+            verifier.sample(4L)
+        )
+    }
+
+    @Test
+    fun adapterConfirmationOrOwnershipRejectionRequiresTwoNewSamples() {
+        val (verifier, _) = fixture()
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L))
+        assertTrue(verifier.sample(2L) is RecoveryCheckpointVerificationResult.ResumeReady)
+        verifier.deferResume()
+        assertFalse(verifier.hasActiveVerification())
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(3L))
+        assertTrue(verifier.sample(4L) is RecoveryCheckpointVerificationResult.ResumeReady)
+    }
+
+    @Test
+    fun serviceResetCancelsOldObservationAndRequiresFreshProof() {
+        val (verifier, scheduler) = fixture()
+        verifier.sample(1L)
+        assertEquals(listOf(500L), scheduler.pendingDelays())
+        verifier.reset()
+        assertTrue(scheduler.pendingDelays().isEmpty())
+        scheduler.runCancelled(500L)
+        assertEquals(0, scheduler.observations)
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L))
+    }
+
+    @Test
+    fun currentUnknownPageCheckpointUsesExistingPageObservationSource() {
+        val (verifier, _) = fixture()
+        assertEquals(
+            RecoveryCheckpointVerificationResult.Verifying(1),
+            verifier.sample(1L, source = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION)
+        )
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.SCANNING.name),
+            verifier.sample(2L, source = RecoveryCheckpointRestoreSource.PAGE_OBSERVATION)
+        )
+    }
+
+    private class FakeScheduler : TaskScheduler {
+        private data class Entry(val delay: Long, val callback: () -> Unit, var cancelled: Boolean = false)
+        private val entries = mutableListOf<Entry>()
+        var observations = 0
+
+        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+            val entry = Entry(delayMillis, task)
+            entries += entry
+            return ScheduledTask { entry.cancelled = true }
+        }
+
+        fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delay }
+
+        fun runCancelled(delay: Long) {
+            entries.first { it.cancelled && it.delay == delay }.callback()
+        }
+    }
+}
+
+class ReceivedGreetingsTaskControllerTest {
+    @Test
+    fun confirmedListTaskTransitionsToActiveReturnPending() {
+        val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 3L }, {})
+        ownership.beginRun(3L)
+        val controller = ReceivedGreetingsTaskController(ownership)
+
+        assertTrue(controller.claimOwnership("start"))
+        controller.markStarted()
+        assertTrue(controller.isActive)
+        assertFalse(controller.awaitingNormalInboxAfterReturn)
+
+        controller.requestExhaustedReturn()
+
+        assertTrue(controller.isActive)
+        assertTrue(controller.awaitingNormalInboxAfterReturn)
+        assertFalse(controller.returnRequested)
+        assertTrue(controller.ownsTask())
+    }
+
+    @Test
+    fun traversalReturnClearsOnlyItsOwnTaskState() {
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        controller.markStarted()
+        controller.requestExhaustedReturn()
+        controller.markReturnRequested()
+
+        // Submission is not destination confirmation.
+        assertFalse(controller.finishVerifiedHandoff())
+        assertTrue(controller.isActive)
+        controller.markInboxConfirmed()
+        assertTrue(controller.finishVerifiedHandoff())
+
+        assertFalse(controller.isActive)
+        assertTrue(controller.isSuspended)
+        assertFalse(controller.awaitingNormalInboxAfterReturn)
+        assertFalse(controller.returnRequested)
+    }
+
+    @Test
+    fun repeatedCompletionDoesNotEndTaskOrRestartTraversal() {
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        controller.markStarted()
+        controller.requestExhaustedReturn()
+        controller.markReturnRequested()
+
+        controller.requestExhaustedReturn()
+        controller.markStarted()
+
+        assertTrue(controller.isActive)
+        assertTrue(controller.awaitingNormalInboxAfterReturn)
+        assertTrue(controller.returnRequested)
+    }
+
+    @Test
+    fun suspensionAndReadmissionDoNotBehaveLikeRunReset() {
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        controller.markStarted()
+        controller.suspendForRecovery()
+        assertFalse(controller.isActive)
+        assertTrue(controller.isSuspended)
+        assertFalse(controller.requestReturn(AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY))
+        controller.markStarted()
+        assertTrue(controller.isActive)
+        assertFalse(controller.isSuspended)
+        controller.reset()
+        assertFalse(controller.isActive)
+        assertFalse(controller.isSuspended)
+    }
+
+    @Test
+    fun resetClearsLifecycleFlagsWithoutRestoringCompletedTask() {
+        val controller = ReceivedGreetingsTaskController(AiReplyTaskOwnership(null, { 1L }, {}))
+        controller.markStarted()
+        controller.requestExhaustedReturn()
+        controller.markReturnRequested()
+        assertTrue(controller.isActive)
+        assertTrue(controller.awaitingNormalInboxAfterReturn)
+        assertTrue(controller.returnRequested)
+        controller.reset()
+        controller.requestExhaustedReturn()
+        controller.markReturnRequested()
+        assertFalse(controller.isActive)
+        assertFalse(controller.awaitingNormalInboxAfterReturn)
+        assertFalse(controller.returnRequested)
+    }
+}
+
+class ReceivedGreetingsTaskExecutorTest {
+    @Test
+    fun mutatingTraversalStepIsRejectedWhenTaskDoesNotOwnUiOperations() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { false }
+
+        assertFalse(executor.performIdleStep())
+        assertEquals(ReceivedGreetingsTaskExecutor.StartResult.START_FAILED, executor.beginFromConfirmedList())
+        assertEquals(ReceivedGreetingsBackResult.OWNERSHIP_REJECTED, executor.returnForPriorityCheck())
+        assertFalse(executor.confirmCompletionReturn())
+        assertEquals(0, port.confirmedReturns)
+        assertFalse(executor.completeDetailInspection(success = true))
+        assertEquals(0, port.idleSteps)
+        assertEquals(0, port.currentListStarts)
+        assertEquals(0, port.priorityReturns)
+        assertEquals(0, port.detailCompletions)
+    }
+
+    @Test
+    fun currentLeaseAllowsExactlyTheRequestedAdapterOperations() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { true }
+
+        assertEquals(ReceivedGreetingsTaskExecutor.StartResult.STARTED, executor.beginNavigationTask())
+        assertTrue(executor.performIdleStep())
+        assertEquals(ReceivedGreetingsTaskExecutor.StartResult.STARTED, executor.beginFromConfirmedList())
+        assertEquals(ReceivedGreetingsBackResult.BACK_SUBMITTED, executor.returnForPriorityCheck())
+        assertEquals(0, port.confirmedReturns)
+        assertTrue(executor.confirmCompletionReturn())
+        assertEquals(1, port.confirmedReturns)
+        assertTrue(executor.completeDetailInspection(success = false))
+        assertEquals(1, port.navigationStarts)
+        assertEquals(1, port.idleSteps)
+        assertEquals(1, port.currentListStarts)
+        assertEquals(1, port.priorityReturns)
+        assertEquals(false, port.lastDetailSuccess)
+    }
+
+    @Test
+    fun deferredAndRejectedBackNeverBecomeSubmittedOrConfirmed() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { true }
+        for (result in listOf(
+            ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT,
+            ReceivedGreetingsBackResult.REJECTED,
+            ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION,
+            ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        )) {
+            port.backResult = result
+            assertEquals(result, executor.returnForPriorityCheck())
+            assertEquals(0, port.confirmedReturns)
+        }
+    }
+
+    @Test
+    fun pageProgressDecisionsSeparateDetailWaitFromSafeTraversalActions() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { false }
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
+        assertEquals(
+            ReceivedGreetingsTaskExecutor.PageDecision.ENTRY_NOT_FOUND,
+            executor.evaluatePageProgress(ChatPageKind.CHAT_LIST).decision
+        )
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.COMPLETE
+        assertEquals(
+            ReceivedGreetingsTaskExecutor.PageDecision.COMPLETE,
+            executor.evaluatePageProgress(ChatPageKind.NON_CHAT).decision
+        )
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.DETAIL_READY
+        assertEquals(
+            ReceivedGreetingsTaskExecutor.PageDecision.WAIT_FOR_DETAIL_PAGE,
+            executor.evaluatePageProgress(ChatPageKind.CHAT_LIST).decision
+        )
+        assertEquals(
+            ReceivedGreetingsTaskExecutor.PageDecision.DETAIL_READY,
+            executor.evaluatePageProgress(ChatPageKind.CHAT_DETAIL_CANDIDATE).decision
+        )
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        assertEquals(
+            ReceivedGreetingsTaskExecutor.PageDecision.ADVANCE_REQUIRED,
+            executor.evaluatePageProgress(ChatPageKind.NON_CHAT).decision
+        )
+    }
+
+    @Test
+    fun boundedIdleStepReturnsOneCapturedTraversalDecision() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { true }
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
+        var observation = executor.performIdleStepAndInspect()
+        assertTrue(observation.accepted)
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.LIST_CONTINUES, observation.decision)
+        assertEquals(1, port.statusReads)
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.COMPLETE
+        observation = executor.performIdleStepAndInspect()
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.COMPLETE, observation.decision)
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
+        observation = executor.performIdleStepAndInspect()
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.PROFILE_CARD_PENDING, observation.decision)
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
+        observation = executor.performIdleStepAndInspect()
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.ENTRY_NOT_FOUND_RECHECK, observation.decision)
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.ENTRY_NOT_FOUND
+        port.stepAccepted = false
+        observation = executor.performIdleStepAndInspect()
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.RETRY_REQUIRED, observation.decision)
+
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.UNKNOWN
+        observation = executor.performIdleStepAndInspect()
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.RETRY_REQUIRED, observation.decision)
+
+        val staleExecutor = ReceivedGreetingsTaskExecutor(port) { false }
+        val staleObservation = staleExecutor.performIdleStepAndInspect()
+        assertFalse(staleObservation.accepted)
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.RETRY_REQUIRED, staleObservation.decision)
+    }
+
+    @Test
+    fun deferredListStepRemainsRetryableAndContinuesAfterReadinessWithoutRestartingTask() {
+        val port = FakePagePort()
+        var ownsTask = true
+        val executor = ReceivedGreetingsTaskExecutor(port) { ownsTask }
+        port.traversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
+        port.stepAccepted = false
+
+        repeat(6) {
+            val observation = executor.performIdleStepAndInspect()
+            assertFalse(observation.accepted)
+            assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.RETRY_REQUIRED, observation.decision)
+        }
+        port.stepAccepted = true
+        val resumed = executor.performIdleStepAndInspect()
+        assertTrue(resumed.accepted)
+        assertEquals(ReceivedGreetingsTaskExecutor.StepDecision.LIST_CONTINUES, resumed.decision)
+        assertEquals(0, port.navigationStarts)
+        assertEquals(0, port.currentListStarts)
+        assertEquals(0, port.priorityReturns)
+
+        ownsTask = false
+        assertFalse(executor.performIdleStepAndInspect().accepted)
+        assertEquals(7, port.idleSteps)
+    }
+
+    @Test
+    fun readOnlyStatusAndManualPageObservationRemainAvailableWithoutUiLease() {
+        val port = FakePagePort()
+        val executor = ReceivedGreetingsTaskExecutor(port) { false }
+
+        assertTrue(executor.supportsWorkflow())
+        assertEquals(
+            ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED,
+            executor.observeManuallyOpenedPage()
+        )
+        assertTrue(executor.observePageReadOnly())
+        assertEquals(ReceivedGreetingsTraversalStatus.SCANNING, executor.traversalStatus())
+        assertEquals(1, port.manualObservations)
+        assertEquals(1, port.readOnlyObservations)
+    }
+
+    private class FakePagePort : ChatPagePort {
+        var navigationStarts = 0
+        var idleSteps = 0
+        var currentListStarts = 0
+        var priorityReturns = 0
+        var confirmedReturns = 0
+        var backResult = ReceivedGreetingsBackResult.BACK_SUBMITTED
+        var detailCompletions = 0
+        var manualObservations = 0
+        var readOnlyObservations = 0
+        var lastDetailSuccess: Boolean? = null
+        var traversalStatusValue: ReceivedGreetingsTraversalStatus = ReceivedGreetingsTraversalStatus.SCANNING
+        var stepAccepted: Boolean = true
+        var statusReads: Int = 0
+
+        override fun supportsTargetPackage(packageName: String): Boolean = true
+        override fun inspectChatPage(): ChatPageSnapshot = error("not used")
+        override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot = error("not used")
+        override fun supportsReceivedGreetingsIdleWorkflow(): Boolean = true
+        override fun beginReceivedGreetingsNavigationTask() { navigationStarts++ }
+        override fun performReceivedGreetingsIdleStep(): Boolean { idleSteps++; return stepAccepted }
+        override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean { currentListStarts++; return true }
+        override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
+            priorityReturns++
+            return backResult
+        }
+        override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean { confirmedReturns++; return true }
+        override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean {
+            detailCompletions++
+            lastDetailSuccess = success
+            return true
+        }
+        override fun observeManuallyOpenedReceivedGreetingsPage(): ReceivedGreetingsPageArrivalStatus {
+            manualObservations++
+            return ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED
+        }
+        override fun observeReceivedGreetingsPage(): Boolean { readOnlyObservations++; return true }
+        override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus {
+            statusReads++
+            return traversalStatusValue
         }
     }
 }

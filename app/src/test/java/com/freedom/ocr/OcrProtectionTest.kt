@@ -31,6 +31,241 @@ import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 
 class OcrProtectionTest {
 
+    // Historical B07 cases: original independent assertions retained.
+    @Test
+    fun recordsTheCompleteSuccessfulOcrLifecycleInOrder() {
+        var now = 100L
+        val transitions = mutableListOf<OcrLifecycleTransition>()
+        val machine = OcrLifecycleStateMachine({ now }) { transitions += it }
+
+        assertTrue(machine.transition(OcrLifecycleState.DISCOVERING, "request-1", reason = "discover"))
+        now += 10
+        assertTrue(machine.transition(OcrLifecycleState.BINDING, "request-1", reason = "bind"))
+        now += 10
+        assertTrue(machine.transition(OcrLifecycleState.SERVICE_READY, "request-1", packageName = "com.freedom.ocr.plugin", reason = "ready"))
+        now += 10
+        assertTrue(machine.transition(OcrLifecycleState.OCR_RUNNING, "request-1", packageName = "com.freedom.ocr.plugin", reason = "detect"))
+        now += 10
+        assertTrue(machine.transition(OcrLifecycleState.OCR_SUCCESS, "request-1", packageName = "com.freedom.ocr.plugin", reason = "result"))
+
+        assertEquals(
+            listOf(
+                OcrLifecycleState.DISCOVERING,
+                OcrLifecycleState.BINDING,
+                OcrLifecycleState.SERVICE_READY,
+                OcrLifecycleState.OCR_RUNNING,
+                OcrLifecycleState.OCR_SUCCESS,
+            ),
+            transitions.map { it.current },
+        )
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), transitions.map { it.sequence })
+        assertEquals(listOf(100L, 110L, 120L, 130L, 140L), transitions.map { it.atElapsedRealtimeMs })
+        assertEquals("com.freedom.ocr.plugin", transitions.last().packageName)
+        assertEquals(OcrLifecycleState.OCR_SUCCESS, machine.current())
+    }
+
+    @Test
+    fun timeoutCanEndARequestThatIsStillBinding() {
+        val machine = OcrLifecycleStateMachine()
+        machine.transition(OcrLifecycleState.DISCOVERING, "request-bind-timeout", reason = "discover")
+        machine.transition(OcrLifecycleState.BINDING, "request-bind-timeout", reason = "bind")
+        assertTrue(machine.transition(OcrLifecycleState.OCR_TIMEOUT, "request-bind-timeout", reason = "batch timeout"))
+        assertFalse(machine.transition(OcrLifecycleState.SERVICE_READY, "request-bind-timeout", reason = "late bind"))
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, machine.current())
+    }
+
+    @Test
+    fun imageTransferFailureHasItsOwnTerminalState() {
+        val machine = OcrLifecycleStateMachine()
+        machine.transition(OcrLifecycleState.DISCOVERING, "request-image", reason = "discover")
+        machine.transition(OcrLifecycleState.BINDING, "request-image", reason = "bind")
+        machine.transition(OcrLifecycleState.SERVICE_READY, "request-image", reason = "ready")
+        machine.transition(OcrLifecycleState.OCR_RUNNING, "request-image", reason = "detect")
+        assertTrue(machine.transition(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED, "request-image", reason = "pipe failed"))
+        assertEquals(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED, machine.current())
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+    }
+
+    @Test
+    fun retainedServiceCanServeMultipleSequentialOcrRequests() {
+        val machine = OcrLifecycleStateMachine()
+        machine.transition(OcrLifecycleState.DISCOVERING, "preflight", reason = "discover")
+        machine.transition(OcrLifecycleState.BINDING, "preflight", reason = "bind")
+        machine.transition(OcrLifecycleState.SERVICE_READY, "preflight", reason = "verified")
+        machine.transition(OcrLifecycleState.OCR_RUNNING, "ocr-1", reason = "first detect")
+        assertTrue(machine.transition(OcrLifecycleState.OCR_SUCCESS, "ocr-1", reason = "first result"))
+        assertTrue(machine.transition(OcrLifecycleState.SERVICE_READY, "ocr-2", reason = "reuse retained binder"))
+        assertTrue(machine.transition(OcrLifecycleState.OCR_RUNNING, "ocr-2", reason = "second detect"))
+        assertTrue(machine.transition(OcrLifecycleState.OCR_SUCCESS, "ocr-2", reason = "second result"))
+    }
+
+    @Test
+    fun imagePipelineFailureIsNotRetryableAsAPluginBindFailure() {
+        assertEquals(
+            OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState(),
+        )
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+    }
+
+    @Test
+    fun failureKindsMapToStableUiStatesAndRetryPolicy() {
+        assertEquals(OcrLifecycleState.PLUGIN_NOT_INSTALLED, OcrPluginFailureKind.PLUGIN_NOT_INSTALLED.toLifecycleState())
+        assertEquals(OcrLifecycleState.PERMISSION_DENIED, OcrPluginFailureKind.PERMISSION_DENIED.toLifecycleState())
+        assertEquals(OcrLifecycleState.BIND_FAILED, OcrPluginFailureKind.BIND_REJECTED.toLifecycleState())
+        assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
+        assertTrue(OcrPluginFailureKind.BIND_REJECTED.isRetryable())
+        assertTrue(OcrPluginFailureKind.BIND_TIMEOUT.isRetryable())
+        assertFalse(OcrPluginFailureKind.PERMISSION_DENIED.isRetryable())
+        assertFalse(OcrPluginFailureKind.PLUGIN_DISABLED.isRetryable())
+        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+    }
+
+    @Test
+    fun rejectsNewBatchUntilTheOriginalWorkerActuallyReleasesItsLease() {
+        val gate = OcrBatchAdmissionGate()
+        val active = gate.tryAcquire()
+
+        assertNotNull(active)
+        assertNull(gate.tryAcquire())
+
+        active!!.close()
+        assertNotNull(gate.tryAcquire())
+    }
+
+    @org.junit.Test
+    fun lostReadCannotResumeOldScreenshotEvenWhenPageReturns() {
+        var current = true
+        var calls = 0
+        val admission = retainOcrReadValidity { calls++; current }
+        org.junit.Assert.assertTrue(admission())
+        current = false
+        org.junit.Assert.assertFalse(admission())
+        current = true
+        org.junit.Assert.assertFalse(admission())
+        org.junit.Assert.assertEquals(2, calls)
+    }
+
+    @org.junit.Test
+    fun failedWindowCheckRetiresReadRatherThanAllowingFurtherRequests() {
+        val admission = retainOcrReadValidity { error("window unavailable") }
+        org.junit.Assert.assertFalse(admission())
+        org.junit.Assert.assertFalse(admission())
+    }
+
+    @Test
+    fun nonEmptyOcrTextIsAdmittedForModelInput() {
+        assertEquals(MessageContentQuality.VERIFIED, MomoOcrQualityPolicy.classify("睡不着呀"))
+    }
+
+    @Test
+    fun ordinarySingleEngineTextDoesNotRequireIndependentOcrProof() {
+        assertEquals(MessageContentQuality.VERIFIED, MomoOcrQualityPolicy.classify("你好，晚上好"))
+    }
+
+    @Test
+    fun recognizedTextWithVisualMarkerIsAmbiguous() {
+        assertEquals(
+            MessageContentQuality.AMBIGUOUS,
+            MomoOcrQualityPolicy.classify("在吗${MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL}")
+        )
+    }
+
+    @Test
+    fun recognizedTextWithPunctuationMarkerIsAmbiguous() {
+        assertEquals(
+            MessageContentQuality.AMBIGUOUS,
+            MomoOcrQualityPolicy.classify("你好${MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL}")
+        )
+    }
+
+    @Test
+    fun symbolOnlyRecognizedTextIsAmbiguous() {
+        assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(")("))
+    }
+
+    @Test
+    fun recognizedTextWithUncertainLineMarkerIsAmbiguous() {
+        assertEquals(
+            MessageContentQuality.AMBIGUOUS,
+            MomoOcrQualityPolicy.classify("${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a")
+        )
+    }
+
+    @Test
+    fun visualMarkersInTheMiddleOfReadableTextRemainAmbiguous() {
+        val markers = listOf(
+            MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
+            MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL,
+            MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY
+        )
+        markers.forEach { marker ->
+            assertEquals(
+                MessageContentQuality.AMBIGUOUS,
+                MomoOcrQualityPolicy.classify("你好${marker}还没睡吗")
+            )
+        }
+    }
+
+    @Test
+    fun defaultSelectionUsesUpstreamVariantBeforeRecommendedFlag() {
+        data class Candidate(val packageName: String, val info: PluginInfo)
+        val candidates = listOf(
+            Candidate("com.example.ocr.v5-recommended", PluginInfo().apply {
+                id = "recommended"
+                variant = "v5"
+            }),
+            Candidate("com.example.ocr.v6", PluginInfo().apply { variant = "v6" }),
+        )
+        assertEquals(
+            "com.example.ocr.v6",
+            OcrPluginSelection.selectDefault(
+                candidates,
+                { it.info },
+                { it.packageName },
+                recommendedDefaultOf = { it?.id == "recommended" },
+            )?.packageName,
+        )
+    }
+
+    @Test
+    fun recommendedFlagBreaksEqualVariantTieBeforePackageName() {
+        data class Candidate(val packageName: String, val info: PluginInfo)
+        val candidates = listOf(
+            Candidate("com.example.ocr.a", PluginInfo().apply { variant = "v6" }),
+            Candidate("com.example.ocr.z", PluginInfo().apply {
+                id = "recommended"
+                variant = "v6"
+            }),
+        )
+        assertEquals(
+            "com.example.ocr.z",
+            OcrPluginSelection.selectDefault(
+                candidates,
+                { it.info },
+                { it.packageName },
+                recommendedDefaultOf = { it?.id == "recommended" },
+            )?.packageName,
+        )
+    }
+
+    @Test
+    fun profileNormalizationMatchesAutoJs6Conventions() {
+        assertEquals("pp-ocr-v6-mobile", OcrPluginSelection.normalizeProfile(" PP_OCR V6 Mobile "))
+    }
+
+    @Test
+    fun screenCropBoundsMatchPaddedBubbleClampedOcrCrop() {
+        val bounds = MomoOcrCropGeometry.screenCropBounds(
+            rootBounds = ScreenRect(0, 0, 720, 1_600),
+            screenBounds = ScreenRect(140, 1_277, 268, 1_320),
+            paddingPx = 8,
+            clampTo = ScreenRect(140, 1_239, 268, 1_358)
+        )
+
+        assertEquals(ScreenRect(140, 1_269, 268, 1_328), bounds)
+    }
+
     @Test fun exactTypedSignalIsNonRetryableTimeout() {
         assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
         assertFalse(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
