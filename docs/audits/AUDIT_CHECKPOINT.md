@@ -20,9 +20,10 @@
   - CONTRACT_CONFLICT（3，候选待裁决）：VisibleDraftFlowTest#nonReplyDecisionLogsExplanationWithoutWritingOrLeakingPhoneNumber、#modelWaitWithTechnicalLookingReasonNeverSchedulesTechnicalRetry、#p3InvalidModelProtocolNeverLeaksDraftOrStartsSend。历史要求有效WAIT/无效协议不发起第二次模型提交（单次详情、调用次数=1）；现行 AiReplyDraftCoordinator 876–979、1035–1067 对无可用内容/有效无发送决策做一次再提交；CI实测单一匹配日志变多、调用次数2。是否授权现行行为需裁决，隐私断言不得放宽。
   - CONTRACT_CONFLICT（1）：VisibleDraftFlowTest#rejectedSegmentPersistenceNeverAdvancesNextMessage，历史拒绝SENT写入时 UNKNOWN，现行 AiReplyDraftCoordinator 2172–2259、2349 起保留同一收据、WAITING并禁止输入/发送/返回直到持久化确认；实测 WAITING，未证明后续安全性退化，需裁决恢复契约并保留禁止下一段断言。
   - CONTRACT_CONFLICT（1）：D02RIncidentExportTest#exportsTrueProducerReferencesAndDecisionsWithNoExtraImageCopy，历史 LAST_KNOWN 来源回调引用即 screenshot.status=SOURCE_CALLBACK_REFERENCED；现行 RunIncidentAiExport 127–177 要求现场截图文件与触发窗口匹配才认定 CAPTURED，无实际现场截图则 MISSING，引用仍保留。符合14分片现场证据原则，需裁决旧状态契约，禁止伪造截图。
-  - 生产隐私缺陷候选（2，独立待专项授权）：VisibleDraftFlowTest#modelOutputCategoriesCoverValidAndInvalidDecisionsWithoutRawExplanation、#p3LogsNeverExposeFreeModelReasonModelNameOrConversationIdentity；CI隐私 assertFalse失败；AiReplyDraftCoordinator 1024–1041、1055–1057 直接输出 rawReason/rawReasonDetail 或 reason/reasonDetail，违反12分片脱敏及最小必要原则的风险已定位，需专项审计实际日志接收/脱敏边界并修复生产根因，不修改测试预期。上述WAIT详情测试还关联该风险。
+  - 生产隐私缺陷（2，已提交日志修复、待CI验证）：VisibleDraftFlowTest#modelOutputCategoriesCoverValidAndInvalidDecisionsWithoutRawExplanation、#p3LogsNeverExposeFreeModelReasonModelNameOrConversationIdentity；CI隐私 assertFalse失败；AiReplyDraftCoordinator 1024–1041、1055–1057 直接输出 rawReason/rawReasonDetail 或 reason/reasonDetail，违反12分片脱敏及最小必要原则；已在 `9fdd5f9d6846f838dc91c17db98d911d96c32f01` 修复三处原文日志输出，未修改测试预期，待CI验证。上述WAIT详情测试还关联该风险。
 - 本次仅修复1个节点证据夹具测试，11个新运行时契约冲突候选及2个隐私缺陷候选仍为已提交未核销1080项的子集，不与原14个未迁移冲突重复相加；待裁决前保留执行，不删除/忽略/降低门禁。新CI待验证，预计仍有失败，禁止宣称全绿。
 - 后续CI修复基线 `38c5a05a2fa89ff90fca9536847627be1d8d2096`：用户要求优先处理CI阻塞，暂缓其余迁移。修复 AiReplyDraftCoordinator 三处诊断日志直接输出模型理由及详情的问题，沿现有 reasonHash、详情存在性/长度字段记录，保留现有调用链、重试、发送、安全断言及全部测试身份。涉及私聊和招呼共享模型决策链路；生产日志修复待CI，11项契约差异仍未裁决，不宣称全绿。
+- CI触发核验：`38c5a05a2fa89ff90fca9536847627be1d8d2096` 与 `9fdd5f9d6846f838dc91c17db98d911d96c32f01` 未查到对应 Actions 运行；现有 Freedom CI 已支持所有分支 push 和 workflow_dispatch，无需修改工作流。按用户授权仅在 PP-DEV 通过 Contents API 更新本检查点，重新尝试触发现有完整CI；不以旧 SHA 的重跑替代新 HEAD 验证，实际运行结果待核实。
 - 本轮最终工程验证 BLOCKED，真机 NOT_RUN。现有测试文件52份（架构29、行为23），17/17职责均有文件，辅助源码7份单列。
 
 ## 最近结项：测试体系重建
