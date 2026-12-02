@@ -797,14 +797,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             onLog = addLog,
             onDiagnosticLog = addDiagnosticLog,
             onVerifiedGreetingEntryRouteRecheck = {
-                val session = runSessionCoordinator.currentPageRuntimeSession()
-                if (session?.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
-                    session.lifecycle == com.freedom.core.runtime.PageRuntimeLifecycle.UNCLASSIFIED &&
-                    runSessionCoordinator.isPageObservationAllowed()
-                ) {
-                    requestIndependentPageObservation()
-                    true
-                } else false
+                runSessionCoordinator.requestHeldPageObservation("AI_REPLY_RECEIVED_GREETINGS")
             },
             fullInspectionDebounceMs = FreedomAccessibilityService.AI_CHAT_INSPECT_DEBOUNCE_MS,
             regionRefreshDebounceMs = FreedomAccessibilityService.AI_CHAT_REGION_DEBOUNCE_MS,

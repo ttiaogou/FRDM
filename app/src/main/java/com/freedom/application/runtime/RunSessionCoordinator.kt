@@ -223,6 +223,19 @@ class RunSessionCoordinator(
         }
     }
 
+    /** A business owner may request a new independent read of its held route.
+     * This does not classify the page, change lifecycle, or grant write authority. */
+    @Synchronized
+    fun requestHeldPageObservation(taskId: String): Boolean {
+        val current = pageRuntime ?: return false
+        if (!isPageObservationAllowed() || pageTransitionInProgress ||
+            current.runGeneration != runGeneration || current.taskId != taskId ||
+            current.lifecycle != PageRuntimeLifecycle.UNCLASSIFIED
+        ) return false
+        onObserveCurrentPage()
+        return true
+    }
+
     /** An unverified page retains observation, not write authority.
      * Returns true only for a continuing unclassified observation, for read-only diagnostics. */
     @Synchronized

@@ -63,12 +63,14 @@ class PageRecoveryHandoffTest {
         val browse = Owner(RunMode.ACCOUNT_BROWSE, tasks, clock)
         val notices = ArrayDeque<() -> Unit>()
         val diagnosticEvents = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        var observationRequests = 0
         val coordinator = RunSessionCoordinator(
             state = state,
             runtimes = mapOf(ai.mode to ai, browse.mode to browse),
             log = RuntimeLogSink { },
             generationClock = clock,
             taskCoordinator = tasks,
+            onObserveCurrentPage = { observationRequests++ },
             scheduleRecoveryNotification = { notices.addLast(it) },
             onDiagnosticLog = { diagnosticEvents += it }
         )
@@ -91,6 +93,37 @@ class PageRecoveryHandoffTest {
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
         }
+    }
+
+    @Test fun heldPageObservationRequestIsReadOnlyAndScopedToCurrentTask() {
+        val f = Fixture()
+        val task = "AI_REPLY_RECEIVED_GREETINGS"
+        val lease = f.start(task, RunMode.AI_REPLY)
+        val initialRequests = f.observationRequests
+        assertFalse(f.coordinator.requestHeldPageObservation(task))
+        assertEquals(initialRequests, f.observationRequests)
+        f.unknown()
+        val held = f.coordinator.currentPageRuntimeSession()
+        val before = f.observationRequests
+        assertFalse(f.coordinator.requestHeldPageObservation("AI_REPLY_PRIVATE_MESSAGES"))
+        assertFalse(f.coordinator.requestHeldPageObservation("ACCOUNT_BROWSE"))
+        assertEquals(before, f.observationRequests)
+        assertTrue(f.coordinator.requestHeldPageObservation(task))
+        assertEquals(before + 1, f.observationRequests)
+        assertEquals(held, f.coordinator.currentPageRuntimeSession())
+        assertNull(f.coordinator.currentWriteRoute())
+        assertTrue(f.tasks.isCurrent(lease))
+        assertTrue(f.notices.isEmpty())
+        f.verifiedNestedPage()
+        assertFalse(f.coordinator.requestHeldPageObservation(task))
+        f.drain()
+        assertEquals(listOf(task), f.ai.recovered)
+        f.unknown()
+        f.coordinator.stop("user stop")
+        val stoppedRequests = f.observationRequests
+        assertFalse(f.coordinator.requestHeldPageObservation(task))
+        assertEquals(stoppedRequests, f.observationRequests)
+        assertNull(f.coordinator.currentWriteRoute())
     }
 
     @Test fun recoveryDiagnosticsRetainSameTaskRouteAndActualNotificationOrder() {
