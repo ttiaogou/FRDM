@@ -117,6 +117,10 @@ import com.freedom.core.accessibility.query.*
 
 /** The single primary business entry for the private-message closure. */
 class PrivateMessagesGoldenClosureTest {
+    @Test
+    fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness() =
+        GoldenRuntimeFailureInjections.m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(::cardOnlySearchBatch, searchListBounds)
+
     private fun routingPage(
         semanticPage: String,
         packageName: String = "com.immomo.momo",
@@ -566,7 +570,82 @@ class PrivateMessagesGoldenClosureTest {
     @Test
     fun partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread() = UnreadBoundaryFixture().partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread()
 
+    @Test
+    fun unknownAdmissionCannotClearOnDifferentViewportOrTruncatedOrStillUnknown() = UnreadBoundaryFixture().unknownAdmissionCannotClearOnDifferentViewportOrTruncatedOrStillUnknown()
+
+    @Test
+    fun p5UnknownEvidenceResolvesIndividuallyAndNeverByMissingOrTruncatedRows() = UnreadBoundaryFixture().p5UnknownEvidenceResolvesIndividuallyAndNeverByMissingOrTruncatedRows()
+
+    @Test
+    fun f02InvisibleChildEvidenceIsTrackedUntilOriginalRowHasCompleteFreshProof() = UnreadBoundaryFixture().f02InvisibleChildEvidenceIsTrackedUntilOriginalRowHasCompleteFreshProof()
+
     private class UnreadBoundaryFixture {
+        private fun key(row: ChatListCandidateSnapshot) = ChatSessionManagementPolicy.stableSessionKey(row)
+
+        fun unknownAdmissionCannotClearOnDifferentViewportOrTruncatedOrStillUnknown() {
+            val executor = PrivateMessagesTraversalTaskExecutor().apply {
+                initialUnreadGateSwipeCompleted = true
+            }
+            val known = candidate(0, "Known", ChatUnreadStatus.UNREAD)
+            val unknown = candidate(1, "Unknown", ChatUnreadStatus.UNKNOWN)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                executor.evaluateListSnapshot(snapshot(known, unknown), false, 2).unreadAdmissionDecision)
+
+            val different = snapshot(candidate(0, "Other", ChatUnreadStatus.UNREAD))
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                executor.evaluateListSnapshot(different, false, 2).unreadAdmissionDecision)
+            assertTrue(executor.normalInboxUnreadStateUnknown)
+
+            val stillUnknown = snapshot(known, unknown)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                executor.evaluateListSnapshot(stillUnknown, false, 2).unreadAdmissionDecision)
+            val resolvedButIncomplete = snapshot(known, candidate(1, "Unknown", ChatUnreadStatus.READ))
+                .copy(chatListExtractionTruncated = true)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.UNKNOWN_BLOCKED,
+                executor.evaluateListSnapshot(resolvedButIncomplete, false, 2).unreadAdmissionDecision)
+            assertTrue(executor.normalInboxUnreadStateUnknown)
+        }
+
+        fun p5UnknownEvidenceResolvesIndividuallyAndNeverByMissingOrTruncatedRows() {
+            val executor = PrivateMessagesTraversalTaskExecutor()
+            val a = candidate(0, "Unknown A", ChatUnreadStatus.UNKNOWN)
+            val b = candidate(1, "Unknown B", ChatUnreadStatus.UNKNOWN)
+            assertTrue(executor.observeUnreadBlockers(snapshot(a, b)))
+            val movedA = candidate(3, "Unknown A", ChatUnreadStatus.READ, top = 700)
+            assertTrue(executor.observeUnreadBlockers(snapshot(movedA).copy(chatListExtractionTruncated = true)))
+            assertEquals(setOf(key(a), key(b)), executor.unresolvedUnknownUnreadKeys)
+            assertTrue(executor.observeUnreadBlockers(snapshot(movedA)))
+            assertEquals(setOf(key(b)), executor.unresolvedUnknownUnreadKeys)
+            val movedB = candidate(4, "Unknown B", ChatUnreadStatus.UNREAD, top = 850)
+            assertFalse(executor.observeUnreadBlockers(snapshot(movedB)))
+            assertTrue(executor.unresolvedUnknownUnreadKeys.isEmpty())
+        }
+
+        fun f02InvisibleChildEvidenceIsTrackedUntilOriginalRowHasCompleteFreshProof() {
+            val executor = PrivateMessagesTraversalTaskExecutor().apply {
+                initialUnreadGateSwipeCompleted = true
+                phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+                lockedUnreadSetFinalized = true
+            }
+            val healthy = candidate(0, "Independent", ChatUnreadStatus.UNREAD)
+            val damagedName = candidate(1, "Pending name", ChatUnreadStatus.UNREAD, nameNodeVisible = false)
+            val damagedPreview = candidate(2, "Pending preview", ChatUnreadStatus.UNREAD, previewNodeVisible = false)
+            val first = executor.evaluateListSnapshot(snapshot(healthy, damagedName, damagedPreview), false, 2)
+            assertTrue(first.incompleteUnreadEvidenceBlocked)
+            assertTrue(first.incompleteUnreadAllowsIndependentTraversal)
+            assertEquals(healthy, first.nextCandidate)
+            assertEquals(2, executor.unresolvedIncompleteUnreadKeys.size)
+            assertTrue(executor.attemptedSessionKeys.isEmpty())
+            val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(executor.checkpoint()) }
+            assertTrue(restored.observeIncompleteUnreadEvidence(snapshot(healthy)))
+            val repairedName = candidate(1, "Pending name", ChatUnreadStatus.UNREAD)
+            val repairedPreview = candidate(2, "Pending preview", ChatUnreadStatus.READ)
+            assertFalse(restored.observeIncompleteUnreadEvidence(snapshot(healthy, repairedName, repairedPreview)))
+            assertTrue(key(repairedName) in restored.pendingKnownUnreadKeys())
+            assertFalse(key(repairedPreview) in restored.attemptedSessionKeys)
+            assertTrue(restored.unresolvedIncompleteUnreadKeys.isEmpty())
+        }
+
         private fun viewport(first: Int, count: Int, total: Int, unread: Set<Int> = emptySet()) =
             snapshot(*(first until first + count).map { index ->
                 candidate(index, "Contact $index",
@@ -1340,7 +1419,121 @@ class PrivateMessagesGoldenClosureTest {
     @Test
     fun unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment() = SegmentConfirmationFixture().unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment()
 
+    @Test
+    fun emptyModelOutputRetriesExactlyOnceAfterValidatedDelayAndThenWritesDraft() = SegmentConfirmationFixture().emptyModelOutputRetriesExactlyOnceAfterValidatedDelayAndThenWritesDraft()
+
+    @Test
+    fun emptyOutputRetryDoesNotCallModelAfterComposerChangedOrReset() = SegmentConfirmationFixture().emptyOutputRetryDoesNotCallModelAfterComposerChangedOrReset()
+
+    @Test
+    fun modelTransportFailureClosesLedgerAsRetryableAndAllowsFreshClaim() = SegmentConfirmationFixture().modelTransportFailureClosesLedgerAsRetryableAndAllowsFreshClaim()
+
+    @Test
+    fun staleModelCallbackAfterRunResetNeverWritesOrCreatesRetryProof() = SegmentConfirmationFixture().staleModelCallbackAfterRunResetNeverWritesOrCreatesRetryProof()
+
+    @Test
+    fun exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence() = SegmentConfirmationFixture().exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence()
+
     private class SegmentConfirmationFixture {
+        fun emptyModelOutputRetriesExactlyOnceAfterValidatedDelayAndThenWritesDraft() {
+            val f = Fixture()
+            f.emptyFailuresRemaining = 1
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            assertEquals(1, f.calls)
+            assertTrue(f.coordinator.isPending)
+            assertTrue(f.coordinator.isConversationReturnBlocked)
+            assertEquals("", f.text)
+            assertTrue(f.inputWriteTargets.isEmpty())
+            assertFalse(f.coordinator.isSendConfirmationPending)
+            assertNull(f.coordinator.consumeConfirmedSendId())
+            assertTrue(f.logs.any { it.contains("delayMs=2500") })
+            assertTrue(f.requests.single().responseFormat is AiModelResponseFormat.JsonSchema)
+            f.drain()
+            assertEquals(2, f.calls)
+            assertEquals("你好呀", f.text)
+            assertTrue(f.coordinator.isConversationReturnBlocked)
+        }
+
+        fun emptyOutputRetryDoesNotCallModelAfterComposerChangedOrReset() {
+            for (reset in listOf(false, true)) {
+                val f = Fixture()
+                f.emptyFailuresRemaining = 1
+                assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+                if (reset) f.coordinator.resetForRuntimeReset() else f.text = "用户输入"
+                f.drain()
+                assertEquals(1, f.calls)
+                assertEquals(if (reset) "" else "用户输入", f.text)
+                assertTrue(f.inputWriteTargets.isEmpty())
+                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertNull(f.coordinator.consumeConfirmedSendId())
+            }
+        }
+
+        fun modelTransportFailureClosesLedgerAsRetryableAndAllowsFreshClaim() {
+            val ledger = TaskLedger()
+            val f = Fixture(taskRepository = ledger)
+            f.fail = true
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            f.drain()
+            assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, ledger.records.values.single().status)
+            assertFalse(f.coordinator.isConversationReturnBlocked)
+            assertEquals("？？？", f.text)
+            f.text = ""
+            f.now = 30_000L
+            f.fail = false
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(capturedAtMillis = 2L), f.snapshot))
+            f.drain()
+            assertEquals(2, f.calls)
+            assertEquals("你好呀", f.text)
+        }
+
+        fun staleModelCallbackAfterRunResetNeverWritesOrCreatesRetryProof() {
+            val f = Fixture(taskRepository = TaskLedger())
+            f.focusRejectionsRemaining = 1
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            f.coordinator.resetForRuntimeReset()
+            f.drain()
+            assertEquals("", f.text)
+            assertFalse(f.logs.any { it.contains("DRAFT_INPUT_CONFIRMED_EMPTY_RETRYABLE") })
+        }
+
+        fun exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence() {
+            val submissions = mutableListOf<String>()
+            val ledger = TaskLedger()
+            val segments = SegmentLedger()
+            lateinit var f: Fixture
+            f = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    submissions += expectedText
+                    f.text = ""
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, segments, ledger)
+            f.emptyFailuresRemaining = 2
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            assertEquals(1, f.calls)
+            assertTrue(f.coordinator.isConversationReturnBlocked)
+            assertTrue(f.inputWriteTargets.isEmpty())
+            assertTrue(submissions.isEmpty())
+            assertNull(f.coordinator.consumeConfirmedSendId())
+            f.drain()
+            // Current contract: one retry, then the existing verified local fallback.
+            assertEquals(2, f.calls)
+            assertEquals(listOf("？？？"), submissions)
+            assertTrue(f.coordinator.isConversationReturnBlocked)
+            assertNull(f.coordinator.consumeConfirmedSendId())
+            assertTrue(f.noSendTerminals.isEmpty())
+            assertEquals(0, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+            val outgoing = ChatMessage("confirmed-fallback", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
+                "？？？", ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.VERIFIED)
+            assertEquals(SendConfirmationResult.CONFIRMED,
+                f.coordinator.confirmSendResult(f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L), f.snapshot))
+            assertNotNull(f.coordinator.consumeConfirmedSendId())
+            assertNull(f.coordinator.consumeConfirmedSendId())
+            assertEquals(1, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+        }
+
         private class Fixture(
             private val sendPort: ChatDraftSendPort? = null,
             private val segmentRepository: ReplySegmentTaskRepository? = null,
@@ -1801,6 +1994,361 @@ class PrivateMessagesGoldenClosureTest {
 }
 
 internal object GoldenRuntimeFailureInjections {
+        private data class PreScrollPageRecoveryFixture(
+            val scheduler: FakeScheduler,
+            val runtime: AiReplyObservationRuntime,
+            val port: FakeChatPort,
+            val listPage: ChatPageSnapshot,
+            val logs: MutableList<String>,
+            val ownership: TaskCoordinator,
+            val checkpoint: () -> PrivateMessagesTraversalCheckpoint?,
+            val dispatchedGestures: () -> Int
+        )
+
+        private fun preScrollPageRecoveryFixture(
+            sendControlRecoveryPending: () -> Boolean = { false },
+            greetingCheckpointRepository: MomoSayHiTraversalCheckpointRepository? = null,
+            checkpointSaveAllowed: () -> Boolean = { true },
+            foregroundQuietRemainingMs: () -> Long = { 0L }
+        ): PreScrollPageRecoveryFixture {
+            val scheduler = FakeScheduler()
+            val listPage = ChatPageSnapshot(
+                packageName = "com.immomo.momo",
+                activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                pageKind = ChatPageKind.CHAT_LIST,
+                scannedNodeCount = 80,
+                editableInputCount = 0,
+                messageListCount = 0,
+                sendActionCount = 0,
+                messageRelatedViewIdCount = 0,
+                hasChatTab = true,
+                messageListTarget = null,
+                inputFieldTarget = null,
+                chatListViewport = ScreenRect(0, 120, 720, 1480),
+                chatListCandidates = listOf(sessionCandidate(
+                    completeBoundaryEvidence = true, unreadStatus = ChatUnreadStatus.READ
+                )),
+                windowGeneration = 1L
+            )
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                page = listPage
+            }
+            var saved: PrivateMessagesTraversalCheckpoint? = null
+            val repository = object : PrivateMessagesTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long): PrivateMessagesTraversalCheckpoint? = saved
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) {
+                    check(checkpointSaveAllowed()) { "injected checkpoint save failure" }
+                    saved = checkpoint
+                }
+                override fun clear() = Unit
+            }
+            val logs = mutableListOf<String>()
+            val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
+            var gestures = 0
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler,
+                sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port,
+                chatMessagePort = port,
+                chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun execute(
+                        command: GestureIntentRequest, callback: GestureExecutionListener
+                    ): GestureSubmission {
+                        gestures++
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                targetPackage = { "com.immomo.momo" },
+                isAiReplyActive = { true },
+                onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L,
+                regionRefreshDebounceMs = 500L,
+                taskCoordinator = ownership,
+                currentRunGeneration = { 6L },
+                privateMessagesCheckpointRepository = repository,
+                receivedGreetingsCheckpointRepository = greetingCheckpointRepository,
+                isSendControlRecoveryPending = sendControlRecoveryPending,
+                foregroundQuietRemainingMs = foregroundQuietRemainingMs
+            )
+            runtime.scheduleInitialObservation()
+            assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
+            return PreScrollPageRecoveryFixture(
+                scheduler, runtime, port, listPage, logs, ownership, { saved }, { gestures }
+            )
+        }
+
+        private fun awaitPreScrollRecovery(fixture: PreScrollPageRecoveryFixture) {
+            var steps = 0
+            while (fixture.logs.none { it.contains("RECOVERY_EXECUTION_READY") } &&
+                steps < 80 && fixture.scheduler.pendingCount() > 0
+            ) {
+                // A 0ms page read must run before the recurring 500ms+ recovery timer.
+                fixture.scheduler.runNextShortestDelay()
+                steps++
+            }
+            assertTrue(
+                "Recovery not reached after $steps steps; pending=${fixture.scheduler.pendingCount()}; " +
+                    "recentLogs=${fixture.logs.takeLast(45)}",
+                fixture.logs.any { it.contains("RECOVERY_EXECUTION_READY") }
+            )
+        }
+
+        private fun pairedOwner(fixture: PreScrollPageRecoveryFixture): AiReplyTaskOwnership =
+            fixture.runtime.javaClass.getDeclaredField("taskOwnership").apply { isAccessible = true }
+                .get(fixture.runtime) as AiReplyTaskOwnership
+
+        private fun privateQuotaBoundary(fixture: PreScrollPageRecoveryFixture): Boolean =
+            fixture.runtime.javaClass.getDeclaredMethod("handlePrivateQuotaBoundary", ChatPageSnapshot::class.java)
+                .apply { isAccessible = true }.invoke(fixture.runtime, fixture.listPage) as Boolean
+
+        private fun pageObservationOwner(runtime: AiReplyObservationRuntime): MomoPageObservationCoordinator {
+            val field = runtime.javaClass.getDeclaredField("pageObservationCoordinator\$delegate")
+                .apply { isAccessible = true }
+            return (field.get(runtime) as Lazy<*>).value as MomoPageObservationCoordinator
+        }
+
+        private fun cancelFixtureStartupObservation(fixture: PreScrollPageRecoveryFixture) {
+            val owner = pageObservationOwner(fixture.runtime)
+            owner.cancelExplicitInspectionHandle()
+            owner.clearExplicitInspectionHandle()
+        }
+
+        private data class CapturedScrollRecoveryFixture(
+            val scheduler: FakeScheduler,
+            val runtime: AiReplyObservationRuntime,
+            val logs: MutableList<String>,
+            val request: GestureIntentRequest,
+            val listener: GestureExecutionListener,
+            val savedCheckpoint: () -> PrivateMessagesTraversalCheckpoint?,
+            val dispatchedGestures: () -> Int,
+            val cancelledRequests: List<String>,
+            val latestRequest: () -> GestureIntentRequest?,
+            val latestListener: () -> GestureExecutionListener?,
+            val port: FakeChatPort,
+            val recoveryManager: UnifiedRecoveryTransactionManager?
+        )
+
+        private fun capturedScrollRecoveryFixture(observedDetail: Boolean = false): CapturedScrollRecoveryFixture {
+            val scheduler = FakeScheduler()
+            val viewport = ScreenRect(0, 120, 720, 1480)
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                observedDetailIdentityEnabled = observedDetail
+                page = ChatPageSnapshot(
+                    packageName = "com.immomo.momo",
+                    activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                    pageKind = ChatPageKind.CHAT_LIST,
+                    scannedNodeCount = 80,
+                    editableInputCount = 0,
+                    messageListCount = 0,
+                    sendActionCount = 0,
+                    messageRelatedViewIdCount = 0,
+                    hasChatTab = true,
+                    messageListTarget = null,
+                    inputFieldTarget = null,
+                    chatListViewport = viewport,
+                    chatListCandidates = listOf(sessionCandidate(unreadStatus = ChatUnreadStatus.READ))
+                )
+            }
+            val logs = mutableListOf<String>()
+            val recoveryManager = if (observedDetail) UnifiedRecoveryTransactionManager({ 6L }, logs::add) else null
+            var request: GestureIntentRequest? = null
+            var listener: GestureExecutionListener? = null
+            var dispatchCount = 0
+            val cancelledRequests = mutableListOf<String>()
+            var saved: PrivateMessagesTraversalCheckpoint? = null
+            val repo = object : PrivateMessagesTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long): PrivateMessagesTraversalCheckpoint? = saved
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) { saved = checkpoint }
+                override fun clear() = Unit
+            }
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler,
+                sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port,
+                chatMessagePort = port,
+                chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun cancelActive(commandId: String, reason: String): Boolean {
+                        cancelledRequests += commandId
+                        return true
+                    }
+
+                    override fun execute(
+                        command: GestureIntentRequest,
+                        callback: GestureExecutionListener
+                    ): GestureSubmission {
+                        dispatchCount++
+                        request = command
+                        listener = callback
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                targetPackage = { "com.immomo.momo" },
+                isAiReplyActive = { true },
+                onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L,
+                regionRefreshDebounceMs = 500L,
+                taskCoordinator = TaskCoordinator(UiOperationOwnershipCoordinator()),
+                currentRunGeneration = { 6L },
+                privateMessagesCheckpointRepository = repo,
+                recoveryTransactionManager = recoveryManager
+            )
+            runtime.scheduleInitialObservation()
+            runUntil(scheduler, 60) { request?.intent is GestureIntent.VerticalSwipe && listener != null }
+            return CapturedScrollRecoveryFixture(
+                scheduler, runtime, logs, requireNotNull(request), requireNotNull(listener),
+                { saved }, { dispatchCount }, cancelledRequests, { request }, { listener }, port, recoveryManager
+            )
+        }
+
+        private fun runUntilLog(scheduler: FakeScheduler, logs: List<String>, marker: String) {
+            var steps = 0
+            while (logs.none { it.contains(marker) } && steps < 40 && scheduler.pendingCount() > 0) {
+                scheduler.runNext()
+                steps++
+            }
+            assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
+        }
+
+        private fun runUntilShortestDelay(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+            var steps = 0
+            while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
+                scheduler.runNextShortestDelay()
+                steps++
+            }
+            assertTrue("Condition not reached after $steps delay-ordered scheduler steps", condition())
+        }
+
+        private fun event(
+            type: AccessibilityEventType,
+            vararg signals: AccessibilityUiSignal
+        ) = AccessibilityEventEnvelope(
+            type = type,
+            packageName = "com.immomo.momo",
+            className = "",
+            contentChanges = if (type == AccessibilityEventType.WINDOW_CONTENT_CHANGED) {
+                setOf(AccessibilityContentChange.SUBTREE)
+            } else emptySet(),
+            eventTimeMillis = 1L,
+            eventText = emptyList(),
+            contentDescription = null,
+            source = null,
+            signals = signals.toSet()
+        )
+
+        fun l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts() {
+            val fixture = preScrollPageRecoveryFixture()
+            cancelFixtureStartupObservation(fixture)
+            val port = fixture.port
+            port.receivedGreetingsWorkflowEnabled = true
+            port.provideMessageTabPositionEvidence = true
+            port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
+            port.pageAfterReceivedGreetingsReturn = fixture.listPage
+            val owner = pairedOwner(fixture)
+            val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
+                .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+            executor.lockedUnreadSessionKeys += "retained-offscreen"
+            executor.checkpointNextCursorKey = "retained-offscreen"
+            fun credit(receipt: String, participant: String): Boolean {
+                owner.retainPrivateQuotaReceipt(receipt, participant)
+                owner.markPrivateQuotaReturnReady(receipt)
+                return privateQuotaBoundary(fixture)
+            }
+            assertFalse(credit("private-a", "a"))
+            assertTrue(credit("private-b", "b"))
+            assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+            port.page = fixture.listPage.copy(
+                activityClass = "com.immomo.momo.newsayhi.NewSayHiListActivity",
+                pageKind = ChatPageKind.NON_CHAT, hasChatTab = false, chatListCandidates = emptyList()
+            )
+            // 150454-430: one confirmed greeting, then a visual-only visit with no
+            // receipt, then the second successful reply. Neither observation nor a
+            // duplicate receipt can use the remaining user quota.
+            port.greetingVerifiedReturnReceipts = listOf("greeting-a")
+            runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2")
+            assertEquals(1, owner.greetingSliceQuota.completed)
+            assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+            assertEquals(0, port.receivedGreetingsPriorityReturns)
+            val idleStepsBefore = port.receivedGreetingsIdleSteps
+            runUntilShortestDelay(fixture.scheduler, 40) { port.receivedGreetingsIdleSteps > idleStepsBefore }
+            assertEquals(1, owner.greetingSliceQuota.completed)
+            assertEquals(0, port.receivedGreetingsPriorityReturns)
+            port.greetingVerifiedReturnReceipts = listOf("greeting-a", "greeting-b")
+            runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+            assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
+            assertEquals(0, owner.greetingSliceQuota.completed)
+            assertEquals(0, owner.privateSliceQuota.completed)
+            assertEquals(setOf("retained-offscreen"), executor.lockedUnreadSessionKeys)
+            assertEquals("retained-offscreen", executor.checkpointNextCursorKey)
+            // The real scheduler immediately starts verified recovery of the retained inbox.
+            // Wait for its existing gate, not a new lease or a synthetic quota reset.
+            awaitPreScrollRecovery(fixture)
+            assertFalse(credit("private-a", "a"))
+            assertEquals(0, owner.privateSliceQuota.completed)
+            assertFalse(credit("private-c", "c"))
+            assertTrue(credit("private-d", "d"))
+            assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+            assertEquals(2, port.receivedGreetingsNavigationTaskStarts)
+            val quotaTrace = fixture.logs.filter { it.contains("PAIRED_QUOTA[COUNT]") || it.contains("PAIRED_QUOTA[SLICE_TRANSFERRED]") }
+            assertEquals(listOf(
+                "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=1/2",
+                "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=2/2",
+                "PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=2/2;reason=SAFE_SESSION_BOUNDARY",
+                "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2",
+                "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=2/2",
+                "PAIRED_QUOTA[SLICE_TRANSFERRED] task=GREETINGS;completed=2/2",
+                "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=1/2",
+                "PAIRED_QUOTA[COUNT] task=PRIVATE;completed=2/2",
+                "PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=2/2;reason=SAFE_SESSION_BOUNDARY"
+            ), quotaTrace)
+            assertEquals(1, port.receivedGreetingsConfirmedReturns)
+            assertTrue(port.lastGreetingsReturnPreservedTraversal)
+            fixture.runtime.reset("test stop")
+        }
+
+        fun m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness(cardBatch: (String) -> ChatMessageBatch, listBounds: ScreenRect) {
+            val fixture = capturedScrollRecoveryFixture(observedDetail = true)
+            fixture.listener.onResult(GestureExecutionResult(fixture.request.id, GestureExecutionStatus.CANCELLED))
+            runUntilShortestDelay(fixture.scheduler, 40) {
+                fixture.logs.any { it.contains("PAUSED_CHECKPOINT_SAVED") && it.contains("GESTURE_SCROLL_CANCELLED") }
+            }
+            fixture.port.detailSearchViewport = listBounds
+            fixture.port.detailSearchBatchOverride = { snapshot ->
+                val window = requireNotNull(snapshot.messageListTarget).window
+                val key = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${snapshot.conversationIdentityKey()}"
+                cardBatch(key)
+            }
+            fixture.port.page = chatDetailSnapshot()
+            fixture.runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
+            runUntilShortestDelay(fixture.scheduler, 80) {
+                fixture.latestRequest()?.id?.startsWith("private-detail-search-") == true
+            }
+            val search = requireNotNull(fixture.latestRequest())
+            assertEquals(2, fixture.dispatchedGestures())
+            assertEquals(VerticalSwipeDirection.DOWN, (search.intent as GestureIntent.VerticalSwipe).direction)
+            assertNull(fixture.port.observedDetailTarget)
+            assertEquals(0, fixture.port.identityCaptureRequests)
+            assertEquals(0, fixture.port.ocrAsyncReadRequests)
+            assertEquals(0, fixture.port.persistedChatSamples)
+            val original = requireNotNull(fixture.savedCheckpoint())
+            fixture.port.detailSearchBatchOverride = null
+            requireNotNull(fixture.latestListener()).onResult(
+                GestureExecutionResult(search.id, GestureExecutionStatus.COMPLETED)
+            )
+            runUntilShortestDelay(fixture.scheduler, 80) { fixture.port.observedDetailTarget != null }
+            assertEquals(original, fixture.savedCheckpoint())
+            assertEquals(2, fixture.dispatchedGestures())
+            assertEquals(0, fixture.port.ocrAsyncReadRequests)
+            assertEquals(0, fixture.port.persistedChatSamples)
+            assertFalse(fixture.logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
+            fixture.runtime.reset("test stop")
+        }
+
     private interface TestGestureApi : GestureApi {
         override fun cancelActive(commandId: String, reason: String): Boolean = false
 

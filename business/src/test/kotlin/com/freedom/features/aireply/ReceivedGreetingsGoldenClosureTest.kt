@@ -35,6 +35,10 @@ import com.freedom.core.runtime.TaskScheduler
 /** The single primary business entry for the received-greetings closure. */
 class ReceivedGreetingsGoldenClosureTest {
     @Test
+    fun l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts() =
+        GoldenRuntimeFailureInjections.l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts()
+
+    @Test
     fun handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting() {
         val port = GoldenPagePort()
         val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
