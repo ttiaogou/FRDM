@@ -2,7 +2,7 @@
   "repository": "ttiaogou/FRDM",
   "branch": "PP",
   "baseline_commit": "db7550358df90ced82dbdaa8e256b397784122fe",
-  "method": "active manual is generated verbatim by concatenating parts 01–14; global rules are owned by root AGENTS.md; original archives preserved",
+  "method": "active manual is generated verbatim by concatenating parts 01–15; global rules are owned by root AGENTS.md; original archives preserved",
   "originals": [
     {
       "path": "docs/agent/source/Freedom_按需执行索引.original.md",
@@ -82,37 +82,44 @@
     {
       "path": "docs/agent/parts/10-AI回复去重与工程验证.md",
       "start_line": 84,
-      "end_line": 91,
-      "sha256": "1811cde39b340e0e7c838738c01171a69522f4ebfee5434850d4e37a560ea265",
-      "bytes": 1541
+      "end_line": 89,
+      "sha256": "54e2a3fa8aa98196923162687783e6be7bfa29c0a9bff08f4d865859c78c4fda",
+      "bytes": 1308
     },
     {
       "path": "docs/agent/parts/11-并发与资源生命周期.md",
-      "start_line": 92,
-      "end_line": 102,
+      "start_line": 90,
+      "end_line": 100,
       "sha256": "ff7169a254397281712ba89a53f246f8adba3d97e658540245147e3d6f24a2cc",
       "bytes": 776
     },
     {
       "path": "docs/agent/parts/12-数据与通信安全.md",
-      "start_line": 103,
-      "end_line": 113,
+      "start_line": 101,
+      "end_line": 111,
       "sha256": "89718260c94e691d8743a3c5a3cd9638cd575fbdc49a92464191fa5cd0f056e6",
       "bytes": 1071
     },
     {
       "path": "docs/agent/parts/13-异常与运行稳定性.md",
-      "start_line": 114,
-      "end_line": 123,
+      "start_line": 112,
+      "end_line": 121,
       "sha256": "48977259fa36ec9d7813b2940f01e6c53e853384f478af30f9583d309cc5ec7f",
       "bytes": 836
     },
     {
       "path": "docs/agent/parts/14-统一观测与故障证据.md",
-      "start_line": 124,
-      "end_line": 134,
+      "start_line": 122,
+      "end_line": 132,
       "sha256": "25ce14c3016da27a7496dc24e44c626935b2f65b53b84f410470de34d57bca8b",
       "bytes": 1096
+    },
+    {
+      "path": "docs/agent/parts/15-测试体系与工程验证.md",
+      "start_line": 133,
+      "end_line": 160,
+      "sha256": "c4d1c5091f92bb5964d494cbd7a0a5fc1645089bafe74c6a11d6f4c912255ea1",
+      "bytes": 3118
     }
   ],
   "root_index_original_prefix_sha256": "0d38fbac0a0a18cd8f29aea9b53ed848684a2c8811985ff4f21c30c573c53e28",
@@ -130,8 +137,8 @@
   "old_root_agents_action": "create new AGENTS.md (baseline commit deleted old root file)",
   "active_manual": {
     "path": "docs/agent/source/Android_无障碍落地开发手册.current.md",
-    "sha256": "2d81aba83a302434cd49a9ecd78d4285d601650df9d135a3234ac56abbd202a4",
-    "bytes": 16949
+    "sha256": "d8aa96c784e81a29b9449353c2c8a8385418e5867d34a34a80310849f5af846f",
+    "bytes": 19834
   },
   "approved_changes": [
     "删除媒体消息一概禁止自动回复的片语（保留其它安全边界）",
@@ -139,6 +146,7 @@
     "手势可视化权限、性能和异常闭环补充",
     "PP 新增第 0 节九条架构强制约束，修订 01、02、10 中七处架构职责表述；03–09 与原退避参数逐字不变；导航明确历史目标目录不构成施工授权",
     "2026-12-01 PP-authorized normative ownership convergence: verbatim transfer of global section 0, equivalent references in 03/09, and synchronized active manual and integrity manifest",
-    "2026-12-01 PP: integrate approved bottom-level protection parts 11–14; resynchronize current manual and metadata to the existing 01–10 bytes, preserving original archives and prior rules"
+    "2026-12-01 PP: integrate approved bottom-level protection parts 11–14; resynchronize current manual and metadata to the existing 01–10 bytes, preserving original archives and prior rules",
+    "PP-DEV: authorized phase 7 test governance consolidation, transfer of general test rules and part 10 testability, add part 15; original archives and parts 01–09/11–14 unchanged"
   ]
 }

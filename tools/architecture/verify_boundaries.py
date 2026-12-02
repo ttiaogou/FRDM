@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from collections import Counter
@@ -92,13 +94,13 @@ def agents_integrity_violations(root: Path) -> list[str]:
         issues.append("AGENTS integrity: active manual path differs from the approved source")
 
     part_names = [entry.get("path") for entry in parts]
-    expected_prefixes = [f"{number:02d}-" for number in range(1, 15)]
-    if (len(part_names) != 14 or
+    expected_prefixes = [f"{number:02d}-" for number in range(1, 16)]
+    if (len(part_names) != 15 or
             any(not isinstance(name, str) or
                 not name.startswith(f"docs/agent/parts/{prefix}") or
                 not name.endswith(".md")
                 for name, prefix in zip(part_names, expected_prefixes))):
-        issues.append("AGENTS integrity: expected exactly fourteen ordered parts 01-14")
+        issues.append("AGENTS integrity: expected exactly fifteen ordered parts 01-15")
 
     parts_dir = agent_dir / "parts"
     actual_names = sorted(path.relative_to(root).as_posix()
@@ -146,6 +148,136 @@ def agents_integrity_violations(root: Path) -> list[str]:
     if originals_data and originals_data[0] is not None:
         if manifest.get("root_index_original_prefix_sha256") != hashlib.sha256(originals_data[0]).hexdigest():
             issues.append("AGENTS integrity: index prefix SHA-256 does not match the archive")
+    return issues
+
+
+TEST_SOURCE_REGISTRY = {
+    "A01": (
+        "tools/architecture/test_module_boundaries.py",
+    ),
+    "A02": (
+        "tools/architecture/test_responsibility_ownership.py",
+    ),
+    "A03": (
+        "tools/architecture/test_entry_authorization.py",
+    ),
+    "A04": (
+        "tools/architecture/test_page_observation.py",
+    ),
+    "A05": (
+        "tools/architecture/test_lifecycle_recovery.py",
+    ),
+    "A06": (
+        "tools/architecture/test_gesture_safety.py",
+    ),
+    "A07": (
+        "tools/architecture/test_ai_boundaries.py",
+    ),
+    "A08": (),
+    "A09": (
+        "tools/architecture/test_observability.py",
+    ),
+    "A10": (
+        "tools/architecture/test_engineering_delivery.py",
+    ),
+    "B01": (
+        "business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesGoldenClosureTest.kt",
+        "app/src/test/java/com/freedom/adapters/social/momo/MomoIdentityProfileRecoveryTest.kt",
+        "app/src/test/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpRecoveryTest.kt",
+    ),
+    "B02": (
+        "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",
+    ),
+    "B03": (
+        "business/src/test/kotlin/com/freedom/features/accountbrowse/BrowseGoldenClosureTest.kt",
+    ),
+    "B04": (
+        "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicyTest.kt",
+        "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicyTest.kt",
+        "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicyTest.kt",
+    ),
+    "B05": (
+        "app/src/test/java/com/freedom/data/RunDiagnosticsStabilityTest.kt",
+    ),
+    "B06": (
+        "app/src/test/java/com/freedom/data/database/ReplyLedgerPersistenceTest.kt",
+    ),
+    "B07": (
+        "app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt",
+    ),
+    "support": (
+        "app/src/test/java/com/freedom/architecture/TestSourceResolver.kt",
+        "tools/architecture/__init__.py",
+        "tools/architecture/normalize_agent_parts.py",
+        "tools/architecture/run_live_checks.py",
+        "tools/architecture/verify_boundaries.py",
+        "tools/architecture/verify_business_results.py",
+        "tools/architecture/verify_gesture_behavior_results.py",
+    ),
+}
+
+
+def is_governed_test_source(path: str) -> bool:
+    parts = Path(path).parts
+    name = Path(path).name
+    suffix = Path(path).suffix.lower()
+    if suffix == ".py":
+        return path.startswith("tools/architecture/") or name.startswith("test_") or name.endswith("_test.py")
+    if suffix not in {".kt", ".java", ".groovy", ".scala"}:
+        return False
+    return (any(part == "src" and re.fullmatch(r"(?:test.*|androidtest.*|.*test)", parts[i + 1].lower())
+                for i, part in enumerate(parts[:-1]))
+            or name.endswith(("Test.kt", "Tests.kt", "Test.java", "Tests.java")))
+
+
+def test_source_inventory_violations(paths: Iterable[str]) -> list[str]:
+    """Compare actual test-source paths with approved responsibility ownership."""
+    registered = [path for paths in TEST_SOURCE_REGISTRY.values() for path in paths]
+    required = set(registered)
+    actual = {path for path in paths if is_governed_test_source(path)}
+    issues = [f"Test governance: duplicate ownership: {path}"
+              for path, count in sorted(Counter(registered).items()) if count != 1]
+    issues.extend(f"Test governance: required source missing: {path}" for path in sorted(required - actual))
+    issues.extend(f"Test governance: unregistered source: {path}" for path in sorted(actual - required))
+    return issues
+
+
+def test_source_inventory(root: Path) -> list[str]:
+    # Include tracked and nonignored local sources. Tracked ignored paths cannot evade the gate.
+    if (root / ".git").exists():
+        data = subprocess.check_output(
+            ["git", "-C", str(root.resolve()), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        )
+        return [path for raw in data.split(b"\0") if raw
+                for path in [os.fsdecode(raw)] if (root / path).is_file()]
+    # Exported source trees have no Git index; exclude only generated/tool-cache directories.
+    ignored = {".git", ".gradle", ".idea", ".kotlin", "__pycache__", "build", ".venv", "venv", "node_modules"}
+    return [(Path(folder) / name).relative_to(root).as_posix()
+            for folder, dirs, names in os.walk(root)
+            if not (dirs.__setitem__(slice(None), [d for d in dirs if d not in ignored]))
+            for name in names]
+
+
+def test_execution_entry_violations(source: str) -> list[str]:
+    """Require the existing unconditional test/guard steps and unfiltered discovery."""
+    jobs = re.split(r"(?m)^  ([\w-]+):[ \t]*$", source.split("jobs:\n", 1)[-1])
+    bodies = dict(zip(jobs[1::2], jobs[2::2]))
+    issues = []
+    for job, command in (
+        ("arch-guard", "python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v"),
+        ("arch-guard", "python3 tools/architecture/verify_boundaries.py --root . --show-advisories"),
+        ("test", "python3 tools/architecture/verify_gesture_behavior_results.py"),
+        ("test", "python3 tools/architecture/verify_business_results.py"),
+    ):
+        steps = re.split(r"(?m)^      - name: ", bodies.get(job, ""))
+        matches = [step for step in steps[1:] if re.search(r"(?m)^        run: " + re.escape(command) + r"$", step)]
+        if len(matches) != 1 or re.search(r"(?m)^        (?:if|continue-on-error):", matches[0]):
+            issues.append("Test governance: required unconditional entry: " + command)
+    steps = re.split(r"(?m)^      - name: ", bodies.get("test", ""))
+    gradle = [step for step in steps[1:] if "gradle --no-daemon --build-cache --stacktrace --info --continue" in step]
+    if (len(gradle) != 1 or re.search(r"(?m)^        (?:if|continue-on-error):", gradle[0])
+            or re.search(r"(?:^|\s)(?:--tests|--exclude-task|-x)(?:[=\s]|$)", gradle[0])):
+        issues.append("Test governance: shared Gradle test entry must be unconditional and unfiltered")
     return issues
 
 
@@ -2277,6 +2409,12 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     issues = agents_integrity_violations(args.root) + inspect_project(args.root)
+    issues += test_source_inventory_violations(test_source_inventory(args.root))
+    workflow = args.root / ".github/workflows/android-build.yml"
+    if workflow.is_file():
+        issues += test_execution_entry_violations(workflow.read_text(encoding="utf-8"))
+    else:
+        issues.append("Test governance: missing existing CI workflow")
     if args.show_advisories:
         advisories = architecture_advisories(args.root)
         print(f"ARCHITECTURE ADVISORIES ({len(advisories)})")
@@ -2310,6 +2448,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(" - OCR runtime/models: confined to the separately installed :ocr-plugin APK")
     print(" - Host/plugin AIDL contract: identical; host does not package ONNX Runtime or OpenCV")
     print(" - Feature/Adapter/Data/UI ownership boundaries: valid")
+    print(" - Test governance: registered source inventory and existing execution entries valid")
     return 0
 
 

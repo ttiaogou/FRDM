@@ -728,3 +728,49 @@ class EngineeringVerifierTest(unittest.TestCase):
             self.assertTrue(any("SHA-256 mismatch" in item for item in
                                 guard.agents_integrity_violations(root)))
 
+
+class TestGovernanceAdmissionTest(unittest.TestCase):
+    def test_registered_source_inventory_matches_current_tree(self):
+        self.assertEqual([], guard.test_source_inventory_violations(guard.test_source_inventory(ROOT)))
+
+    def test_unregistered_retired_or_missing_test_sources_are_rejected(self):
+        registered = {path for paths in guard.TEST_SOURCE_REGISTRY.values() for path in paths}
+        self.assertEqual([], guard.test_source_inventory_violations(registered))
+        for path in (
+            "tools/architecture/test_pp_r00_freeze.py",
+            "tools/architecture/test_data_security.py",
+            "tools/architecture/renamed_legacy.py",
+            "business/src/test/kotlin/UnexpectedTest.kt",
+            "app/src/androidTest/java/Unexpected.java",
+            "tools/other/test_unregistered.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("Test governance: unregistered source: " + path,
+                              guard.test_source_inventory_violations(registered | {path}))
+        for path in (
+            "tools/architecture/test_lifecycle_recovery.py",
+            "business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesGoldenClosureTest.kt",
+            "app/src/test/java/com/freedom/architecture/TestSourceResolver.kt",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("Test governance: required source missing: " + path,
+                              guard.test_source_inventory_violations(registered - {path}))
+        self.assertEqual([], guard.test_source_inventory_violations(
+            registered | {"app/src/main/java/Normal.kt", "app/src/test/resources/device.txt"}))
+
+    def test_existing_execution_entries_reject_filters_and_conditional_skips(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual([], guard.test_execution_entry_violations(source))
+        for old, new in (
+            ("-p 'test_*.py'", "-p 'test_ai_*.py'"),
+            ("        run: python3 tools/architecture/verify_boundaries.py",
+             "        if: false\n        run: python3 tools/architecture/verify_boundaries.py"),
+            ("--stacktrace --info --continue", "--stacktrace --info --continue --tests OnlyOneTest"),
+            (":business:test \\", ":business:test -x :core:test \\"),
+            ("        run: python3 tools/architecture/verify_business_results.py",
+             "        if: false\n        run: python3 tools/architecture/verify_business_results.py"),
+        ):
+            self.assertIn(old, source)
+            with self.subTest(old=old):
+                self.assertTrue(guard.test_execution_entry_violations(source.replace(old, new, 1)))
+
