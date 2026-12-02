@@ -162,6 +162,8 @@ TEST_SOURCE_REGISTRY = {
         "core/src/test/kotlin/com/freedom/core/accessibility/api/AccessibilityEntryAuthorityTest.kt",
         "core/src/test/kotlin/com/freedom/core/runtime/RuntimeAuthorizationProtectionTest.kt",
         "tools/architecture/test_entry_authorization.py",
+        "app/src/test/java/com/freedom/application/runtime/AppEntryAuthorityProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/BusinessTaskAuthorityProtectionTest.kt",
     ),
     "A04": (
         "core/src/test/kotlin/com/freedom/core/accessibility/event/AccessibilityEventObservationTest.kt",
@@ -171,10 +173,18 @@ TEST_SOURCE_REGISTRY = {
         "core/src/test/kotlin/com/freedom/core/accessibility/query/NodeQueryProtectionTest.kt",
         "core/src/test/kotlin/com/freedom/core/runtime/RuntimePageObservationTest.kt",
         "tools/architecture/test_page_observation.py",
+        "app/src/test/java/com/freedom/adapters/accessibility/android/AndroidPageObservationProtectionTest.kt",
+        "app/src/test/java/com/freedom/application/monitor/AppMonitorObservationProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/BusinessPageObservationProtectionTest.kt",
+        "app/src/test/java/com/freedom/adapters/social/momo/MomoPageObservationProtectionTest.kt",
     ),
     "A05": (
         "core/src/test/kotlin/com/freedom/core/runtime/RuntimeLifecycleProtectionTest.kt",
         "tools/architecture/test_lifecycle_recovery.py",
+        "business/src/test/kotlin/com/freedom/features/recovery/BusinessRecoveryProtectionTest.kt",
+        "app/src/test/java/com/freedom/adapters/accessibility/android/AndroidServiceLifecycleProtectionTest.kt",
+        "app/src/test/java/com/freedom/application/runtime/RunSessionLifecycleProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/BusinessRecoveryAdmissionProtectionTest.kt",
     ),
     "A06": (
         "tools/architecture/test_gesture_safety.py",
@@ -195,6 +205,8 @@ TEST_SOURCE_REGISTRY = {
         "business/src/test/kotlin/com/freedom/features/aireply/PrivateMessagesGoldenClosureTest.kt",
         "app/src/test/java/com/freedom/adapters/social/momo/MomoIdentityProfileRecoveryTest.kt",
         "app/src/test/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpRecoveryTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionAndDraftProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/BusinessMessageSessionProtectionTest.kt",
     ),
     "B02": (
         "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",
@@ -202,12 +214,14 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B03": (
         "business/src/test/kotlin/com/freedom/features/accountbrowse/BrowseGoldenClosureTest.kt",
+        "app/src/test/java/com/freedom/adapters/social/momo/MomoBrowsePageEvidenceProtectionTest.kt",
     ),
     "B04": (
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicyTest.kt",
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicyTest.kt",
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicyTest.kt",
         "gesture/gesture-runtime/src/test/kotlin/com/freedom/application/gesture/GestureRuntimeProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/gesture/BusinessGestureChoreographyProtectionTest.kt",
     ),
     "B05": (
         "core/src/test/kotlin/com/freedom/core/accessibility/diagnostics/NodeDiagnosticProtectionTest.kt",
@@ -216,10 +230,13 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B06": (
         "app/src/test/java/com/freedom/data/database/ReplyLedgerPersistenceTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/ai/BusinessReplyLedgerProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/domain/contact/BusinessContactLedgerProtectionTest.kt",
     ),
     "B07": (
         "app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt",
         "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/ai/BusinessOcrContextProtectionTest.kt",
     ),
     "support": (
         "app/src/test/java/com/freedom/architecture/TestSourceResolver.kt",

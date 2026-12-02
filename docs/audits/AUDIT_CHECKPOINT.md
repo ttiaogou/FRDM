@@ -2,18 +2,19 @@
 
 ## 已验收基线
 
-- 仓库 `ttiaogou/FRDM`；仅授权 `PP-DEV`。本批施工前 HEAD `ce76a4950b861533a3813b0016afdd99416ab3ff`、tree `1667a3b2d55b5228d20e04f5b9abcdfea216432a`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。
-- [CI 46923809071](https://github.com/ttiaogou/FRDM/actions/runs/46923809071) success：全模块 Kotlin 1264/1264（原260+前批1004），Python 176/176，Freedom/OCR debug APK 构建通过；CodeQL及正式发布依原条件跳过、真机 NOT_RUN。逐用例核对该次原始 XML；[前批固定检查点](https://github.com/ttiaogou/FRDM/blob/ce76a4950b861533a3813b0016afdd99416ab3ff/docs/audits/AUDIT_CHECKPOINT.md)。
+- 仓库 `ttiaogou/FRDM`；仅授权 `PP-DEV`。本轮提交前 HEAD `0d41b0920c630dbc22b734ef6b6abfe87f6e1265`、tree `f9127d01407b2aaa29f3accefc56ba0ed02c05dd`；历史只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。
+- [CI 46929542388](https://github.com/ttiaogou/FRDM/actions/runs/46929542388) success；原始 Gradle XML 核实 1331/1331 唯一测试身份全部通过，前轮67个迁移项67/67。架构检测及 Freedom/OCR APK 构建通过，真机 NOT_RUN。[前轮固定检查点](https://github.com/ttiaogou/FRDM/blob/0d41b0920c630dbc22b734ef6b6abfe87f6e1265/docs/audits/AUDIT_CHECKPOINT.md)。
 
 ## 当前任务
 
-- BGP-AUD-001（OPEN / VERIFY_PENDING）：本批仅第三阶段第一次剩余有效测试集中迁移，按用户六阶段路线执行；阶段四集中处理失败及契约冲突，阶段五去重收敛，阶段六全量核销。原第四阶段扩展性生产审计暂停。本批为部分施工，不宣称第一次或第三阶段完成。
-- 原用户提供的冻结台账 SHA-256 `0739328bf99139f461bba03c3371209a9d91420cc4fb7cb7ba00856e1061926c` 对应2651条记录、前批写入前状态：2242默认候选中950个原类同名执行、30个手势类改名执行；再核对4个相似候选及20个准备中的OCR，前批1004源码迁移均有实际CI执行身份。原168确认等效+17个前批Core确认等效=185。故本轮默认候选精确1262，不重复迁移。更新后的逐用例交付台账（会话附件）SHA-256 `09a3e3a9012c9856747b312cd43c5575002c3c47474e8148f80220ad022bf630`。
-- 本批实际源迁移67个（B01 17、B02 16、B03 7、B05 5、B06 7、B07 15），19个原测试类归入8个既有同包职责文件。保留原方法、断言及必要夹具，原文件正文去除新增import及尾部迁移段后完全一致；没有新文件、生产代码、CI/Gradle/检测逻辑变更或测试删除。业务证据manifest仅增加67执行身份及相应能力关联，原门禁不变。全量Gradle/架构/APK验证 PENDING，真机 NOT_RUN；预计 Kotlin 1331，实际以本批CI报告为准。
-- 等效合并2个：LocalReplyTaskRepositoryTest#claimIsAtomicAcrossRepositoryInstancesAndStatusIsOwnerChecked → ReplyLedgerPersistenceTest#crossInstanceClaimAndStateUpdatesRequireTheExactOwner（同一账本跨实例claim、拒绝非owner、允许正确owner、状态恢复，额外断言owner未变）；#modelOnlyRetryableFailureCanBeReclaimedAfterRepositoryReopen → #retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish（相同失败及重开后claim、旧owner拒绝和新owner完成断言，现行加密JVM夹具），两目标在CI 46923809071实际PASS。
-- 新增2个契约冲突，保留原测试：MomoSayHiProfileDeferredRetryGateTest#secondDeferralSuspendsRepeatedRequestsUntilWindowEvidenceChanges；MomoSayHiP4RegressionTest#deferralDoesNotConsumeSwipeAndNewRunCannotInheritPreviousRetryHold。旧同窗口二次延期后要求直到窗口变化才允许再次尝试（120000/100000ms仍false）；现行 MomoSayHiProfileDeferredRetryGate.mayAttempt() 对连续延期使用RecoveryScheduler有界退避并在新鲜完整当前窗口证据时允许探测，保留单次真实滑动机会。现行02/03分片要求外层持续有界恢复，不允许静默永久阻塞。建议阶段四裁决旧禁止重试断言，保留其余代次、预算、重置保护；未经授权不改生产、不改旧断言、不退役。原10明确+2疑似冲突保留原样。
-- 冻结分母2651：185 ALREADY_MIGRATED，1004 MIGRATED（前批CI PASS），2 EQUIVALENT_MERGED，67 SOURCE_MIGRATED_CI_PENDING，1191 MIGRATION_CANDIDATE，152方法体匹配夹具待核、22同名改写待核、12历史映射待核、2相似候选、12明确冲突、2疑似冲突。未处理/冲突/本批待CI合计1460，不能核销第三阶段。现行超大职责文件和跨包/旧接口落点需逐一核实，不机械添加新文件或恢复历史冻结测试。后续从1191默认候选继续，不重新盘点、不重复迁移；188等效候选及14冲突仍未完成。
-- 本轮未做生产缺陷修复；前次生产修复、设备待验及原治理记录见[固定历史检查点](https://github.com/ttiaogou/FRDM/blob/ce76a4950b861533a3813b0016afdd99416ab3ff/docs/audits/AUDIT_CHECKPOINT.md)。
+- BGP-AUD-001（OPEN / VERIFY_PENDING）：第三阶段第一次剩余有效测试集中迁移。本轮用户明确授权提交已暂存的1080个运行时/组件测试，保留原有职责体系、三条黄金入口、原始测试断言及夹具；不提前开展后续静态检测、等效候选、契约裁决或结构收敛。
+- 基线冻结台账2651项；本轮输入逐用例暂存台账 SHA-256 `35a1c77640f0ed90cf82dca939a4c7bc7ab79d162116d77e1e4d2b9ee0f2619c`。前轮原始执行报告已核对，67项由待CI转为MIGRATED；本轮1080项仅源码迁移提交，CI待验，不标记保护核销。
+- 1080个唯一历史身份：A03=14、A04=97、A05=168、B01=512、B02=84、B03=39、B04=12、B05=67、B06=19、B07=68。修改9个现有测试文件，新增17个职责文件，均在原模块内。将混入私聊目标的62个纯架构/浏览用例整类归回A03/A04/A05/B03；59个B02关联用例保留在共享B01夹具测试类中，逐用例主职责仍为B02、文件归属B01并登记greetings能力关联，不拆断共享复合场景。
+- 新文件仅为模块内缺少对应包/职责落点的历史保护提供承载，现行准入登记仅追加17条路径；证据manifest仅新增1080个执行身份及能力关联，保留原有检测、门禁、黄金闭环和已验收映射；不修改生产源码、CI、Gradle、算法、配置、断言预期，不退役或忽略测试。
+- 迁移后的源码尚未编译/运行，跨包导入、旧接口/夹具兼容性以实际CI为准，不能将源迁移等同保护恢复。超大共享运行时类留待第五阶段按证据收敛；编译及真实测试失败按第四阶段规则处置，不放宽断言。
+- 冻结分母2651：185 ALREADY_MIGRATED，1071 MIGRATED（前轮CI PASS），2 EQUIVALENT_MERGED，1080 SOURCE_MIGRATED_CI_PENDING，111 静态及混合检测默认候选，152方法体匹配夹具待核、22同名改写待核、12历史映射待核、2相似候选，12明确冲突、2疑似冲突。原契约冲突证据见[前轮固定检查点](https://github.com/ttiaogou/FRDM/blob/0d41b0920c630dbc22b734ef6b6abfe87f6e1265/docs/audits/AUDIT_CHECKPOINT.md)。
+- 第三阶段第一次尚剩111条静态/混合检测；随后第二次188条等效候选，第三次14条冲突候选及阶段总复核。不得提前核销，不重复迁移已提交用例。
+- 本轮全量工程验证 PENDING，真机 NOT_RUN；预计Kotlin用例总数2411，以本次实际执行报告为准。
 
 ## 最近结项：测试体系重建
 

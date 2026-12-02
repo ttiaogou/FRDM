@@ -1,0 +1,433 @@
+package com.freedom.adapters.social.momo
+
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.contact.ContactIdentityManager
+import com.freedom.features.conversation.domain.contact.ContactProfile
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.conversation.domain.message.ConversationMessageInput
+import com.freedom.features.conversation.domain.message.MessageStoreResult
+import com.freedom.features.conversation.ports.ConversationRepository
+import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import com.freedom.features.aireply.ports.ChatUnreadStatus
+import com.freedom.features.aireply.ports.ChatUnreadEvidenceSource
+import com.freedom.features.aireply.ports.ChatFireStatus
+import com.freedom.features.conversation.domain.contact.ContactIdentityObservation
+import com.freedom.features.conversation.domain.message.StoredConversationMessage
+import org.junit.Assert.assertNotEquals
+import com.freedom.features.aireply.domain.message.*
+import org.junit.Assert.*
+import com.freedom.core.accessibility.api.NodePath
+import com.freedom.core.accessibility.api.NodeTarget
+import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+import com.freedom.features.aireply.ports.ChatListUnreadNodeEvidence
+import com.freedom.features.aireply.ports.ChatNodeTextSource
+import com.freedom.features.aireply.ports.ChatPageKind
+import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
+import com.freedom.features.aireply.domain.message.MessageReadStatus
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.core.accessibility.api.*
+import com.freedom.core.runtime.*
+import com.freedom.features.aireply.ai.*
+import com.freedom.features.aireply.application.message.*
+import com.freedom.features.aireply.ports.*
+import java.util.concurrent.Executor
+import com.freedom.features.aireply.policy.ConversationFilterEvidence
+import com.freedom.features.aireply.policy.ConversationFilterPolicy
+import com.freedom.features.aireply.policy.ConversationFilterSettings
+import com.freedom.features.aireply.policy.ConversationFilterResult
+import com.freedom.features.aireply.policy.ConversationFilterReason
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
+import com.freedom.core.logging.NodeTreeCapturePriority
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeTextCapture
+import com.freedom.core.runtime.TaskCoordinator
+import com.freedom.core.runtime.UiOperationOwnershipCoordinator
+import com.freedom.features.aireply.ports.ChatDraftInputTarget
+import com.freedom.features.aireply.ports.PrivateChatFollowUpProgress
+import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Action
+import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Page
+import java.lang.reflect.Proxy
+import org.junit.Assert.assertNotNull
+import com.freedom.core.runtime.RunMode
+import com.freedom.core.runtime.PageRuntimeLifecycle
+import com.freedom.core.runtime.PageRuntimeSessionState
+import com.freedom.core.runtime.UiWriteAuthorization
+import com.freedom.core.runtime.UiWriteScope
+import com.freedom.features.aireply.application.message.ChatMessageCandidate
+
+class MomoAlternativeFingerprintPolicyTest {
+    @Test fun routesAreOredButConditionsInsideEachRouteAreAnded() {
+        val paths = listOf(
+            MomoFingerprintPath("primary", listOf(true, false)),
+            MomoFingerprintPath("fallback", listOf(true, true))
+        )
+        assertEquals("fallback", MomoAlternativeFingerprintPolicy.firstMatch(paths))
+        assertTrue(MomoAlternativeFingerprintPolicy.matchesAny(paths))
+    }
+
+    @Test fun incompleteRoutesDoNotMatchAndDifferentPagesMustBeEvaluatedSeparately() {
+        assertFalse(MomoFingerprintPath("empty", emptyList()).matched)
+        assertFalse(MomoAlternativeFingerprintPolicy.matchesAny(listOf(
+            MomoFingerprintPath("primary", listOf(true, false)),
+            MomoFingerprintPath("fallback", listOf(false, true))
+        )))
+    }
+}
+
+class MomoPageIdentityMemoryTest {
+    @Test fun retainsOnlySameUnderlyingWindowAndGenerationWhileDialogWindowExists() {
+        val window = WindowRef("com.immomo.momo", "Main", 4L, 12)
+        val memory = MomoPageIdentityMemory()
+        memory.remember(window, "DYNAMIC_FEED", "feed-v2", 1_000L)
+        assertEquals("DYNAMIC_FEED", memory.retainForDialog(window, 13, 2_000L)?.pageKind)
+        assertNull(memory.retainForDialog(window, 12, 2_000L))
+        assertNull(memory.retainForDialog(window.copy(windowId = 15), 13, 2_000L))
+        assertNull(memory.retainForDialog(window.copy(generation = 5L), 13, 2_000L))
+    }
+
+    @Test fun sameWindowOverlayCanRetainRecentIdentityButNeverAcrossGeneration() {
+        val window = WindowRef("com.immomo.momo", "Main", 4L, 12)
+        val memory = MomoPageIdentityMemory()
+        memory.remember(window, "DYNAMIC_FEED", "feed-v2", 1_000L)
+        assertEquals("feed-v2", memory.retainForObstruction(window, 1_500L)?.fingerprint)
+        assertNull(memory.retainForObstruction(window.copy(generation = 5L), 1_500L))
+    }
+
+    @Test fun doesNotRetainAfterExpiryOrWhenTimeMovesBackwards() {
+        val window = WindowRef("com.immomo.momo", "Main", 4L, 12)
+        val memory = MomoPageIdentityMemory(maxRetentionMs = 2_000L)
+        memory.remember(window, "MESSAGE_WORKSPACE", "msg-v2", 1_000L)
+        assertNull(memory.retainForDialog(window, 13, 3_001L))
+        assertNull(memory.retainForDialog(window, 13, 900L))
+    }
+}
+
+class MomoWindowPageFingerprintTest {
+    @Test fun activityClassIsDiagnosticAndNotPartOfPageIdentity() {
+        val first = WindowRef("com.immomo.momo", "com.immomo.momo.FirstActivity", 7L, 21)
+        val second = WindowRef("com.immomo.momo", "com.immomo.momo.SecondActivity", 7L, 21)
+        assertEquals(
+            MomoWindowPageFingerprint.create(first, "com.immomo.momo", "DYNAMIC_FEED", "stable-shell-v1"),
+            MomoWindowPageFingerprint.create(second, "com.immomo.momo", "DYNAMIC_FEED", "stable-shell-v1")
+        )
+    }
+
+    @Test fun windowIdGenerationPageKindAndStructureRemainIdentityBound() {
+        val window = WindowRef("com.immomo.momo", "A", 7L, 21)
+        val key = MomoWindowPageFingerprint.create(window, "com.immomo.momo", "DYNAMIC_FEED", "shell-v1")
+        assertNotEquals(key, MomoWindowPageFingerprint.create(window.copy(windowId = 22), "com.immomo.momo", "DYNAMIC_FEED", "shell-v1"))
+        assertNotEquals(key, MomoWindowPageFingerprint.create(window.copy(generation = 8L), "com.immomo.momo", "DYNAMIC_FEED", "shell-v1"))
+        assertNotEquals(key, MomoWindowPageFingerprint.create(window, "com.immomo.momo", "RECEIVED_GREETINGS_LIST", "shell-v1"))
+        assertNotEquals(key, MomoWindowPageFingerprint.create(window, "com.immomo.momo", "DYNAMIC_FEED", "shell-v2"))
+    }
+
+    @Test fun wrongPackageOrMissingWindowIdCannotCreateActionablePageKey() {
+        val window = WindowRef("com.immomo.momo", "A", 7L, 21)
+        assertNull(MomoWindowPageFingerprint.create(window, "com.example", "DYNAMIC_FEED", "shell-v1"))
+        assertNull(MomoWindowPageFingerprint.create(window.copy(windowId = -1), "com.immomo.momo", "DYNAMIC_FEED", "shell-v1"))
+        assertNull(MomoWindowPageFingerprint.create(window, "com.immomo.momo", "", "shell-v1"))
+        assertNull(MomoWindowPageFingerprint.create(window, "com.immomo.momo", "DYNAMIC_FEED", ""))
+    }
+}
+
+class MomoChatPageClassifierTest {
+    private fun stableDetailSignals(
+        activityClass: String = MomoChatPageContract.CHAT_DETAIL_ACTIVITY
+    ) = MomoChatPageSignals(
+        packageMatches = true,
+        activityClass = activityClass,
+        // A changing/empty message RecyclerView must not affect page identity.
+        messageListCount = 0,
+        hasCanonicalMessageList = false,
+        hasChatTitleAnchor = true,
+        hasMessageComposerAnchor = true,
+        hasMessageEmotesAnchor = true
+    )
+
+    @Test
+    fun rejectsWindowFromAnotherPackage() {
+        assertEquals(
+            MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(packageMatches = false)
+            )
+        )
+    }
+
+    @Test
+    fun incompleteMainActivityInspectionIsUnknownRatherThanNonChat() {
+        assertEquals(
+            MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    inspectionIncomplete = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun incompleteInboxInspectionCannotConfirmEvenWhenAllVisibleAnchorsMatch() {
+        assertEquals(
+            MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasChatTab = true,
+                    messageTabSelected = true,
+                    hasInboxRecyclerView = true,
+                    hasMessageTopTab = true,
+                    messageTopTabSelected = true,
+                    hasSessionListHierarchy = true,
+                    hasMessageSearchAndContactActions = true,
+                    inspectionIncomplete = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun recognizesInboxThroughTopMessageTabSelectedAndCompleteListShell() {
+        assertEquals(
+            MomoChatPageType.CHAT_LIST,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasMessageTopTab = true,
+                    messageTopTabSelected = true,
+                    hasSessionListHierarchy = true,
+                    hasInboxRecyclerView = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun recognizesInboxThroughBottomChatTabSelectedAndCompleteListShell() {
+        assertEquals(
+            MomoChatPageType.CHAT_LIST,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasChatTab = true,
+                    messageTabSelected = true,
+                    hasSessionListHierarchy = true,
+                    hasInboxRecyclerView = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun appBarSearchAndContactActionsAreNotAThirdListFingerprint() {
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasSessionListHierarchy = true,
+                    hasInboxRecyclerView = true,
+                    hasMessageSearchAndContactActions = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun selectedTabWithoutUniqueUsableInboxRecyclerViewCannotConfirmList() {
+        val topTab = MomoChatPageSignals(
+            packageMatches = true,
+            activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+            hasMessageTopTab = true,
+            messageTopTabSelected = true,
+            hasSessionListHierarchy = true,
+            hasInboxRecyclerView = false
+        )
+        assertEquals(MomoChatPageType.NON_CHAT, MomoChatPageClassifier.classify(topTab))
+    }
+
+    @Test
+    fun selectedBottomChatTabWithoutCompleteSessionHierarchyCannotConfirmList() {
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasChatTab = true,
+                    messageTabSelected = true,
+                    hasInboxRecyclerView = true,
+                    hasSessionListHierarchy = false
+                )
+            )
+        )
+    }
+
+    @Test
+    fun recognizesStableFingerprintWithoutRequiringMessageListOrMessageStructureCounts() {
+        assertEquals(
+            MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            MomoChatPageClassifier.classify(stableDetailSignals())
+        )
+    }
+
+    @Test
+    fun eachStableAnchorIsRequired() {
+        val valid = stableDetailSignals()
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(valid.copy(hasChatTitleAnchor = false))
+        )
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(valid.copy(hasMessageComposerAnchor = false))
+        )
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(valid.copy(hasMessageEmotesAnchor = false))
+        )
+    }
+
+
+    @Test
+    fun avatarAndMessageListCannotReplaceTheThreeNodeFingerprint() {
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(
+                    hasChatTitleAnchor = false,
+                    hasMessageComposerAnchor = false,
+                    hasPeerMessageAvatarAnchor = true,
+                    hasCanonicalMessageList = true,
+                    hasToolbarBackButton = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun incompleteDetailInspectionCannotMatchTheThreeNodeFingerprint() {
+        assertEquals(
+            MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(
+                    hasChatTitleAnchor = false,
+                    hasMessageComposerAnchor = false,
+                    hasCanonicalMessageList = true,
+                    hasToolbarBackButton = true,
+                    inspectionIncomplete = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun toolbarBackButtonIsNotRequiredForPageIdentity() {
+        assertEquals(
+            MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(hasToolbarBackButton = false)
+            )
+        )
+    }
+
+    @Test
+    fun alternateTitleComposerAndMessageRegionPathSurvivesTemporarilyHiddenAvatar() {
+        assertEquals(
+            MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(
+                    hasPeerMessageAvatarAnchor = false,
+                    hasCanonicalMessageList = true,
+                    hasToolbarBackButton = false
+                )
+            )
+        )
+    }
+
+    @Test
+    fun mainActivityDetailOverlayUsesTheSameStableFingerprint() {
+        assertEquals(
+            MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals(MomoChatPageContract.MAIN_ACTIVITY)
+            )
+        )
+    }
+
+    @Test
+    fun activityNameCannotVetoACompleteStructuralChatFingerprint() {
+        val activities = listOf(
+            "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiCardActivity",
+            "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity",
+            "com.immomo.momo.mk.MomoMKWebActivity",
+            "com.immomo.momo.luaview.LuaViewActivity",
+            "com.immomo.momo.ContainerActivity"
+        )
+        activities.forEach { activity ->
+            assertEquals(
+                activity,
+                MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+                MomoChatPageClassifier.classify(stableDetailSignals(activity))
+            )
+        }
+    }
+
+    @Test
+    fun incompleteInspectionWithoutAllFingerprintAnchorsRemainsUnknown() {
+        assertEquals(
+            MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(
+                stableDetailSignals().copy(
+                    hasMessageEmotesAnchor = false,
+                    inspectionIncomplete = true
+                )
+            )
+        )
+    }
+
+    @Test
+    fun activityNameAloneIsNeverSufficientToIdentifyChatDetail() {
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.CHAT_DETAIL_ACTIVITY
+                )
+            )
+        )
+    }
+
+    @Test
+    fun oldToolbarAvatarAndCloseButtonSignalsNoLongerDefineChatDetail() {
+        assertEquals(
+            MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(
+                MomoChatPageSignals(
+                    packageMatches = true,
+                    activityClass = MomoChatPageContract.MAIN_ACTIVITY,
+                    hasCanonicalMessageList = true,
+                    messageListCount = 1
+                )
+            )
+        )
+    }
+}

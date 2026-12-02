@@ -37,6 +37,7 @@ import org.junit.Assert.assertNull
 import java.nio.charset.StandardCharsets
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import com.freedom.data.ai.*
 
 /** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 class ReplyLedgerPersistenceTest {
@@ -850,4 +851,165 @@ class LocalConversationRepositoryTest {
     private companion object {
         const val DAY_MILLIS = 24L * 60L * 60L * 1000L
     }
+}
+
+
+class LocalReplyTaskRepositoryTest {
+    private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
+        private val key = SecretKeySpec(ByteArray(32) { keyByte }, "AES")
+        override fun encrypt(plaintext: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            cipher.updateAAD(aad.toByteArray())
+            return cipher.iv + cipher.doFinal(plaintext)
+        }
+        override fun decrypt(ciphertext: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, ciphertext.copyOfRange(0, 12)))
+            cipher.updateAAD(aad.toByteArray())
+            return cipher.doFinal(ciphertext.copyOfRange(12, ciphertext.size))
+        }
+    }
+    private val segmentCipher = JvmCipher(2, "segment")
+
+
+
+
+
+
+
+
+
+
+
+
+    @Test
+    fun sendEvidenceSurvivesSegmentLedgerReopenAndUnknownTransition() {
+        val file = File.createTempFile("reply-segments", ".tsv")
+        file.delete()
+        try {
+            val repository = LocalReplySegmentTaskRepository(file, segmentCipher)
+            val created = com.freedom.features.aireply.ai.ReplySegmentTaskRecord(
+                taskId = "request:segment:0", requestId = "request",
+                conversationKey = "conversation", segmentIndex = 0, segmentCount = 1,
+                segmentContentHash = "content-hash", segmentContent = "你好",
+                status = com.freedom.features.aireply.ai.ReplySegmentTaskStatus.CREATED,
+                createdAt = 1L
+            )
+            repository.save(created)
+            assertTrue(repository.update(created.copy(
+                status = com.freedom.features.aireply.ai.ReplySegmentTaskStatus.DRAFT_APPLIED)))
+            assertTrue(repository.update(created.copy(
+                status = com.freedom.features.aireply.ai.ReplySegmentTaskStatus.PENDING_SEND)))
+            val proof = created.copy(
+                status = com.freedom.features.aireply.ai.ReplySegmentTaskStatus.SENDING,
+                sendAttemptStartedAt = 2L, sendWindowSessionKey = "pkg|21|7|conversation=conversation",
+                sendChatTitleHash = "title-hash", preSendOutgoingKeyHashes = setOf("one", "two"),
+                sendRequestKey = "request-key"
+            )
+            assertTrue(repository.update(proof))
+            val reopened = LocalReplySegmentTaskRepository(file, segmentCipher)
+            assertEquals(proof, reopened.find(proof.taskId))
+            assertTrue(reopened.update(proof.copy(
+                status = com.freedom.features.aireply.ai.ReplySegmentTaskStatus.UNKNOWN)))
+            assertEquals(com.freedom.features.aireply.ai.ReplySegmentTaskStatus.UNKNOWN,
+                LocalReplySegmentTaskRepository(file, segmentCipher).find(proof.taskId)?.status)
+            assertEquals(setOf("one", "two"),
+                LocalReplySegmentTaskRepository(file, segmentCipher).find(proof.taskId)?.preSendOutgoingKeyHashes)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun legacySegmentRowsWithoutSendProofRemainReadableAndUnproven() {
+        val file = File.createTempFile("reply-segments-legacy", ".tsv")
+        try {
+            fun encoded(value: String) = java.util.Base64.getUrlEncoder().encodeToString(value.toByteArray())
+            file.writeText(listOf(encoded("old:segment:0"), encoded("old"), encoded("conversation"),
+                "0", "1", "content-hash", "UNKNOWN", "1", "", encoded(""),
+                encoded("你好"), "v2").joinToString("\t"))
+            val original = LocalReplySegmentTaskRepository(file, segmentCipher).find("old:segment:0")
+            assertEquals(com.freedom.features.aireply.ai.ReplySegmentTaskStatus.UNKNOWN, original?.status)
+            assertNull(original?.sendAttemptStartedAt)
+            assertNull(original?.sendWindowSessionKey)
+            assertTrue(original?.preSendOutgoingKeyHashes?.isEmpty() == true)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun record(key: String, requestId: String, updatedAt: Long) = ReplyTaskRecord(
+        requestKey = key,
+        conversationKey = "conversation",
+        logicalMessageId = "logical-message",
+        contentRevision = "revision",
+        status = ReplyTaskStatus.REQUESTED,
+        requestId = requestId,
+        updatedAtMillis = updatedAt
+    )
+}
+
+class AiModelConfigurationCodecTest {
+    @Test fun roundTripsCompleteConfiguration() {
+        val expected = AiModelConfiguration(
+            apiBaseUrl = "https://api.example.com/v1",
+            modelName = "example-model",
+            apiKey = "secret-configuration-key",
+            temperature = 0.7,
+            maxOutputTokens = 1_024,
+            requestTimeoutMillis = 45_000L
+        )
+        val decoded = AiModelConfigurationCodec.decode(AiModelConfigurationCodec.encode(expected))
+        assertEquals(expected, decoded)
+    }
+
+    @Test fun roundTripsEmptyInitialConfiguration() {
+        val expected = AiModelConfiguration()
+        assertEquals(expected, AiModelConfigurationCodec.decode(AiModelConfigurationCodec.encode(expected)))
+    }
+
+
+
+
+
+
+
+
+
+
+
+    @Test fun preservesLegacyCustomCompatibleEndpoint() {
+        val legacy = encodeLegacyV1(
+            baseUrl = "https://gateway.example.com/v1",
+            modelName = "company-model",
+            apiKey = "legacy-custom-key"
+        )
+        val migrated = AiModelConfigurationCodec.decode(legacy)
+        assertEquals(AiModelServiceProvider.CUSTOM_OPENAI_COMPAT, migrated.provider)
+        assertEquals("https://gateway.example.com/v1", migrated.apiBaseUrl)
+        assertEquals("company-model", migrated.modelName)
+        assertEquals("legacy-custom-key", migrated.apiKey)
+    }
+
+    private fun encodeLegacyV1(
+        baseUrl: String,
+        modelName: String,
+        apiKey: String
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        DataOutputStream(output).use { data ->
+            data.writeInt(0x46524149)
+            data.writeInt(1)
+            data.writeUTF(baseUrl)
+            data.writeUTF(modelName)
+            data.writeUTF(apiKey)
+            data.writeDouble(AiModelConfiguration.DEFAULT_TEMPERATURE)
+            data.writeInt(AiModelConfiguration.DEFAULT_MAX_OUTPUT_TOKENS)
+            data.writeLong(AiModelConfiguration.DEFAULT_REQUEST_TIMEOUT_MILLIS)
+        }
+        return output.toByteArray()
+    }
+
+
 }

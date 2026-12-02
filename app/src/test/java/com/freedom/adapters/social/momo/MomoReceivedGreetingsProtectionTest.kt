@@ -34,6 +34,12 @@ import com.freedom.features.aireply.policy.ConversationFilterReason
 import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 import com.freedom.features.aireply.ports.MomoSayHiDeferredRowCheckpointRecord
+import com.freedom.core.runtime.PageRuntimeLifecycle
+import com.freedom.core.runtime.PageRuntimeSessionState
+import com.freedom.core.runtime.TaskCoordinator
+import com.freedom.core.runtime.UiOperationOwnershipCoordinator
+import com.freedom.core.runtime.UiWriteAuthorization
+import com.freedom.core.runtime.UiWriteScope
 
 /** Platform-specific support for B02; not another business golden entry. */
 class MomoReceivedGreetingsProtectionTest {
@@ -5167,5 +5173,241 @@ class R05GreetingsStateTest {
         assertTrue(nav.markCardListTapSubmitted())
         assertFalse(nav.observeStableReceivedList("list-window", "list", 2_000L))
         assertTrue(nav.observeStableReceivedList("list-window", "list", 2_250L))
+    }
+}
+
+
+/** Regression of the 03:33:36-38 device trace using the real navigation and write-gate owners.
+ * Fake clock/route samples represent the recorded sequence; no Android gesture is claimed. */
+class L09BEntryNavigationRegressionTest {
+    @Test fun unknownRouteThenRejectedTapRecoversWithoutRetiringNavigation() {
+        val nav = MomoSayHiNavigationFlowController()
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val generation = 41L
+        val lease = requireNotNull(tasks.tryAcquire("AI_REPLY_RECEIVED_GREETINGS", generation))
+        var route = PageRuntimeSessionState(generation, lease.taskId, RunMode.AI_REPLY,
+            PageRuntimeLifecycle.UNCLASSIFIED, 1L)
+        val gate = UiWriteAuthorization(tasks, { generation }, { RunMode.AI_REPLY }, { route })
+        var platformWrites = 0
+        nav.beginEntrySearch()
+        assertTrue(nav.isEntryNavigationPending())
+        // 03:33:36.445: UNKNOWN before the entry observation; no submission allowed.
+        assertFalse(gate.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease))
+        assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, lease) { ++platformWrites })
+        assertFalse(nav.reserveEntryTap("premature"))
+        route = route.copy(lifecycle = PageRuntimeLifecycle.READY, routeRevision = 2L)
+        assertTrue(gate.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@100", 1_000L))
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@110", 1_250L))
+        assertFalse(nav.reserveEntryTap("moving"))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("window", "entry@110", 1_500L))
+        assertTrue(nav.reserveEntryTap("attempt-1"))
+        // During the operation delay the source loses write authorization.
+        route = route.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED, routeRevision = 3L)
+        assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, lease) { ++platformWrites })
+        assertTrue(nav.finishEntryTap("attempt-1", false, 1_900L))
+        assertTrue(nav.isEntryNavigationPending())
+        assertEquals(0L, nav.lastReceivedGreetingsEntryTapAtMs)
+        assertTrue(tasks.isCurrent(lease))
+        assertEquals(0, platformWrites)
+
+        route = route.copy(lifecycle = PageRuntimeLifecycle.READY, routeRevision = 4L)
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("window", "entry@120", 2_000L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("window", "entry@120", 2_250L))
+        assertTrue(nav.reserveEntryTap("attempt-2"))
+        assertFalse(nav.finishEntryTap("attempt-1", false, 2_300L))
+        assertEquals(1, gate.withBoundAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, lease) {
+            assertTrue(nav.recordEntryDispatch("attempt-2", 2_400L))
+            ++platformWrites
+        })
+        assertTrue(nav.finishEntryTap("attempt-2", true, 2_500L))
+        assertTrue(nav.isEntryNavigationPending())
+        assertTrue(nav.receivedGreetingsEntryTapPending)
+        assertEquals(2_500L, nav.receivedGreetingsEntryTapAtMs)
+        assertFalse(nav.reserveEntryTap("duplicate"))
+        assertTrue(nav.isWaitingForCard())
+        assertFalse(nav.observeStableCardTarget("card", "list", 2_600L))
+        assertTrue(nav.observeStableCardTarget("card", "list", 2_850L))
+        assertTrue(nav.markCardListTapSubmitted())
+        assertFalse(nav.isEntryNavigationPending())
+        assertFalse(nav.observeStableReceivedList("list", "container", 3_000L))
+        assertTrue(nav.observeStableReceivedList("list", "container", 3_250L))
+        assertEquals(1, platformWrites)
+    }
+
+    @Test fun repeatedUndispatchedFailuresNeverConsumeCooldownOrReuseSamples() {
+        val nav = MomoSayHiNavigationFlowController()
+        nav.beginEntrySearch()
+        repeat(5) { index ->
+            val now = 1_000L + index * 1_000L
+            val id = "entry-$index"
+            assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", now))
+            assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", now + 250L))
+            assertTrue(nav.reserveEntryTap(id))
+            assertTrue(nav.finishEntryTap(id, false, now + 500L))
+            assertFalse(nav.finishEntryTap(id, true, now + 501L))
+            assertTrue(nav.isEntryNavigationPending())
+            assertEquals(0L, nav.lastReceivedGreetingsEntryTapAtMs)
+            assertFalse(nav.reserveEntryTap("stale"))
+        }
+        nav.reset()
+        assertFalse(nav.isEntryNavigationPending())
+        assertFalse(nav.recordEntryDispatch("entry-4", 9_000L))
+    }
+
+    @Test fun dispatchedButUnconfirmedAttemptRetainsCooldownAndNeedsFreshSamples() {
+        val nav = MomoSayHiNavigationFlowController()
+        nav.beginEntrySearch()
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", 1_000L))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", 1_250L))
+        assertTrue(nav.reserveEntryTap("tap"))
+        assertTrue(nav.recordEntryDispatch("tap", 1_500L))
+        assertTrue(nav.finishEntryTap("tap", true, 1_600L))
+        assertFalse(nav.reserveEntryTap("second"))
+        nav.beginEntrySearch(preserveDispatchedCooldown = true)
+        assertEquals(1_500L, nav.lastReceivedGreetingsEntryTapAtMs)
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE, nav.observeStableEntryTarget("w", "target", 5_800L))
+        assertFalse(nav.reserveEntryTap("old-samples"))
+        assertEquals(EntryTargetStabilityResult.STABLE, nav.observeStableEntryTarget("w", "target", 6_050L))
+        assertTrue(nav.isEntryNavigationPending())
+    }
+}
+
+class MomoSayHiProfileParserTest {
+    @Test fun parsesExplicitProfileEvidence() {
+        val profile = MomoSayHiProfileParser.parse(
+            listOf("萧荧", "在线 · 0.59km", "女", "30岁", "他月收入1万元，身高165cm，旅游四方")
+        )
+        assertEquals(EvidenceStatus.CONFIRMED, profile.age.status)
+        assertEquals(30, profile.age.value)
+        assertEquals(EvidenceStatus.CONFIRMED, profile.distanceKm.status)
+        assertEquals(0.59, profile.distanceKm.value!!, 0.0001)
+        assertEquals(true, profile.online.value)
+        assertEquals(Gender.FEMALE, profile.gender.value)
+        assertTrue(profile.biography.value!!.contains("月收入"))
+    }
+
+    @Test fun parsesExplicitListMetadataAndConvertsMetersToKilometers() {
+        val metadata = MomoSayHiProfileParser.parseListMetadata(
+            listOf("♀28", "500m", "在线")
+        )
+
+        assertEquals(28, metadata.age.value)
+        assertEquals(Gender.FEMALE, metadata.gender.value)
+        assertEquals(0.5, metadata.distanceKm.value!!, 0.0001)
+        assertEquals(true, metadata.online.value)
+    }
+
+    @Test fun reportsConflictingOnlineEvidenceInsteadOfChoosingOneState() {
+        val metadata = MomoSayHiProfileParser.parseListMetadata(listOf("在线", "离线"))
+
+        assertEquals(EvidenceStatus.CONFLICT, metadata.online.status)
+        assertNull(metadata.online.value)
+    }
+
+    @Test fun doesNotGuessMissingGenderOrOnlineState() {
+        val profile = MomoSayHiProfileParser.parse(listOf("某用户", "30岁", "0.59km"))
+        assertEquals(EvidenceStatus.UNKNOWN, profile.gender.status)
+        assertEquals(EvidenceStatus.UNKNOWN, profile.online.status)
+    }
+
+    @Test fun conflictingAgesAreNotSilentlyResolved() {
+        val profile = MomoSayHiProfileParser.parse(listOf("30岁", "31岁"))
+        assertEquals(EvidenceStatus.CONFLICT, profile.age.status)
+        assertNull(profile.age.value)
+    }
+
+    @Test fun classifiesOnlyObservedActivitiesAndViewIds() {
+        assertEquals(
+            MomoSayHiPageKind.UNKNOWN,
+            MomoSayHiPageContract.classify(
+                MomoSayHiPageContract.LIST_ACTIVITY,
+                setOf(MomoSayHiPageContract.LIST_VIEW_ID)
+            )
+        )
+        assertEquals(
+            MomoSayHiPageKind.RECEIVED_GREETINGS_LIST,
+            MomoSayHiPageContract.classify(
+                MomoSayHiPageContract.LIST_ACTIVITY,
+                setOf(MomoSayHiPageContract.LIST_VIEW_ID),
+                receivedGreetingsListFingerprintConfirmed = true
+            )
+        )
+        assertEquals(
+            MomoSayHiPageKind.GREETING_PROFILE_CARD,
+            MomoSayHiPageContract.classify(
+                MomoSayHiPageContract.CARD_ACTIVITY,
+                setOf(MomoSayHiPageContract.CARD_CONTENT_VIEW_ID)
+            )
+        )
+        assertEquals(
+            MomoSayHiPageKind.UNKNOWN,
+            MomoSayHiPageContract.classify("unknown", emptySet())
+        )
+    }
+}
+
+class R02GreetingsTraceTest {
+    @Test
+    fun visitFilterNeverErasesRecoveryOrConfirmedWorkAcrossReentry() {
+        val repository = InMemoryRepository()
+        val state = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repository))
+        val settings = ConversationFilterSettings(maxLastActiveMinutes = 60)
+        val evidence = ConversationFilterEvidence(lastActiveMinutes = 240)
+        val decision = ConversationFilterDecision(ConversationFilterResult.EXCLUDE, ConversationFilterReason.ACTIVE_TIME_EXCEEDED)
+        val keys = listOf("a".repeat(64), "b".repeat(64))
+        val trace = mutableListOf<String>()
+        state.markProcessedRow("sent")
+        val deferred = state.deferRow("recover", "DRAFT_MODEL_FAILURE", 1_000L)
+        trace += "retry:${deferred.delayMs}"
+        state.observeVerifiedViewport(keys)
+        state.updateFilterSettings(settings)
+        val checkpoint = repository.value
+        trace += "filter:${state.recordListFilterDecision("excluded", evidence, decision)}:${state.isFilterSkipped("excluded", evidence)}"
+        trace += "durable-unchanged:${checkpoint == repository.value}"
+        state.suspendTraversal(preserveTraversal = true)
+        state.updateFilterSettings(settings)
+        trace += "reentry:${state.isFilterSkipped("excluded", evidence)}:${state.observeVerifiedViewport(keys)}"
+        trace += "retained:${state.isProcessedRow("sent")}:${state.isDeferredRow("recover")}"
+        trace += "due:${state.isDeferredRetryDue("recover", 2_499L)}:${state.isDeferredRetryDue("recover", 2_500L)}"
+        assertEquals(listOf("retry:1500", "filter:true:true", "durable-unchanged:true",
+            "reentry:false:CONTINUE", "retained:true:true", "due:false:true"), trace)
+    }
+
+    private class InMemoryRepository : MomoSayHiTraversalCheckpointRepository {
+        var value: MomoSayHiTraversalCheckpointRecord? = null
+        override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
+        override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
+            value = checkpoint
+        }
+        override fun clear() {
+            value = null
+        }
+    }
+}
+
+
+class MomoSayHiSafeTargetValidationRetryPolicyTest {
+    @Test
+    fun permitsInitialAttemptAndTwoRetriesThenStops() {
+        var failures = 0
+
+        assertTrue(MomoSayHiSafeTargetValidationRetryPolicy.shouldRetry(failures))
+        failures = MomoSayHiSafeTargetValidationRetryPolicy.recordFailure(failures)
+        assertTrue(MomoSayHiSafeTargetValidationRetryPolicy.shouldRetry(failures))
+        failures = MomoSayHiSafeTargetValidationRetryPolicy.recordFailure(failures)
+        assertTrue(MomoSayHiSafeTargetValidationRetryPolicy.shouldRetry(failures))
+        failures = MomoSayHiSafeTargetValidationRetryPolicy.recordFailure(failures)
+
+        assertEquals(3, failures)
+        assertFalse(MomoSayHiSafeTargetValidationRetryPolicy.shouldRetry(failures))
+    }
+
+    @Test
+    fun failureCountIsCappedAndCannotReopenRetryBudget() {
+        val failures = MomoSayHiSafeTargetValidationRetryPolicy.recordFailure(100)
+
+        assertEquals(MomoSayHiSafeTargetValidationRetryPolicy.MAX_FAILURES, failures)
+        assertFalse(MomoSayHiSafeTargetValidationRetryPolicy.shouldRetry(failures))
     }
 }

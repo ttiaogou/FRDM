@@ -48,6 +48,9 @@ import com.freedom.features.aireply.policy.ConversationFilterSettings
 import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterReason
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
+import com.freedom.core.logging.NodeTreeCapturePriority
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeTextCapture
 
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
@@ -2792,3 +2795,314 @@ class MomoMessageTabAnchorResolverTest {
         const val PACKAGE = "com.immomo.momo"
     }
 }
+
+
+class MomoIdentityVerificationResultTest {
+    @Test
+    fun verified_requires_platform_confidence_and_contact_id() {
+        assertEquals(
+            MomoIdentityVerificationResult.IDENTITY_VERIFIED,
+            classifyMomoIdentityVerification(
+                ContactIdentityConfidence.PLATFORM_ID_VERIFIED,
+                "contact-1"
+            )
+        )
+    }
+
+    @Test
+    fun non_verified_confidence_is_retryable_without_explicit_conflict() {
+        assertEquals(
+            MomoIdentityVerificationResult.IDENTITY_RETRYABLE,
+            classifyMomoIdentityVerification(
+                ContactIdentityConfidence.UNRESOLVED,
+                null
+            )
+        )
+    }
+
+    @Test
+    fun explicit_terminal_categories_have_priority() {
+        assertEquals(
+            MomoIdentityVerificationResult.IDENTITY_CONFLICT,
+            classifyMomoIdentityVerification(null, null, explicitIdentityConflict = true)
+        )
+        assertEquals(
+            MomoIdentityVerificationResult.IDENTITY_USER_STOPPED,
+            classifyMomoIdentityVerification(null, null, userStopped = true)
+        )
+        assertEquals(false, MomoIdentityVerificationResult.IDENTITY_RETRYABLE.isTerminalFailure())
+        assertEquals(true, MomoIdentityVerificationResult.IDENTITY_CONFLICT.isTerminalFailure())
+        assertEquals(true, MomoIdentityVerificationResult.IDENTITY_USER_STOPPED.isTerminalFailure())
+    }
+}
+
+class MomoNodeTreeCapturePriorityPolicyTest {
+    @Test
+    fun receivedGreetingsListAndCardAreKeyPages() {
+        assertEquals(
+            NodeTreeCapturePriority.KEY_PAGE,
+            MomoNodeTreeCapturePriorityPolicy.classify(MomoSayHiPageContract.LIST_ACTIVITY)
+        )
+        assertEquals(
+            NodeTreeCapturePriority.KEY_PAGE,
+            MomoNodeTreeCapturePriorityPolicy.classify(MomoSayHiPageContract.CARD_ACTIVITY)
+        )
+    }
+
+    @Test
+    fun profileAndChatDetailAreKeyPages() {
+        assertEquals(
+            NodeTreeCapturePriority.KEY_PAGE,
+            MomoNodeTreeCapturePriorityPolicy.classify(
+                "com.immomo.momo.personalprofile.presentation.activity.PersonalProfileActivityK"
+            )
+        )
+        assertEquals(
+            NodeTreeCapturePriority.KEY_PAGE,
+            MomoNodeTreeCapturePriorityPolicy.classify(MomoChatPageContract.CHAT_DETAIL_ACTIVITY)
+        )
+        assertEquals(
+            NodeTreeCapturePriority.KEY_PAGE,
+            MomoNodeTreeCapturePriorityPolicy.classify(
+                MomoChatPageContract.MAIN_ACTIVITY,
+                MomoChatPageType.CHAT_DETAIL_CANDIDATE
+            )
+        )
+    }
+
+    @Test
+    fun ordinaryMainActivityListUsesStandardQuota() {
+        assertEquals(
+            NodeTreeCapturePriority.STANDARD,
+            MomoNodeTreeCapturePriorityPolicy.classify(MomoChatPageContract.MAIN_ACTIVITY, MomoChatPageType.CHAT_LIST)
+        )
+    }
+}
+
+class R05AvatarTransactionMigrationTest {
+    private class Repository : ConversationRepository {
+        val contacts = LinkedHashMap<String, ContactProfile>()
+        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
+            contacts.values.filter { it.identityKeyHash == identityKeyHash }
+        override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
+        override fun persistMessages(contactId: String, conversationId: String,
+            identityConfidence: String, capturedAtMillis: Long, messages: List<ConversationMessageInput>) =
+            MessageStoreResult()
+        override fun contactsSnapshot() = contacts.values.toList()
+        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
+    }
+
+    @Test fun callbackIsNotProfileProofAndLateResultsCannotReleaseNewCapture() {
+        val repo = Repository()
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repo) { "fixture" })
+        val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
+        val key = row.opaqueKey()
+        val log: (String) -> Unit = {}
+        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 100L)
+        assertNull(state.checkCaptureAdmission(key, log))
+        assertNull(state.registerCapture(key, first, log))
+        assertEquals(ContactIdentityCaptureRequestResult.IN_PROGRESS, state.checkCaptureAdmission(key, log))
+        state.transitionAvatarClickState(first, MomoAvatarClickTransactionState.AVATAR_COMPLETED, "illegal", log)
+        assertEquals(MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING, first.avatarClickState)
+        listOf(MomoAvatarClickTransactionState.AVATAR_PAGE_READING,
+            MomoAvatarClickTransactionState.AVATAR_LOCATING,
+            MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
+            MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
+            state.transitionAvatarClickState(first, it, "fixture", log)
+        }
+        state.applyAvatarGestureResult(first, GestureExecutionStatus.COMPLETED, log)
+        assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, first.stage)
+        assertEquals(MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING, first.avatarClickState)
+        assertFalse(first.profileEntryVerified)
+        assertFalse(first.profileReadCompleted)
+        assertNull(first.platformUserId)
+        state.releaseAvatarCaptureAfterProfileMiss(first, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED, log)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertFalse(key in state.failedInboxIdentityCaptureKeys)
+        val second = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 200L)
+        assertNull(state.registerCapture(key, second, log))
+        state.applyAvatarGestureResult(first, GestureExecutionStatus.REJECTED, log)
+        state.releaseIfCurrent(first)
+        assertSame(second, state.pendingInboxIdentityCapture)
+        state.applyAvatarGestureResult(second, GestureExecutionStatus.DEFERRED, log)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertEquals(MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING, second.avatarClickState)
+        assertNull(state.checkCaptureAdmission(key, log))
+        assertEquals(0, repo.contacts.size)
+    }
+
+    @Test fun cacheAdmissionAndReturnSignalsStayIndependentOfProfileGesture() {
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(Repository()) { "fixture" })
+        val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
+        val key = row.opaqueKey()
+        val log: (String) -> Unit = {}
+        state.invalidateCachedIdentity(key, MomoIdentityVerificationResult.IDENTITY_RETRYABLE, log)
+        assertNull(state.checkCaptureAdmission(key, log))
+        state.invalidateCachedIdentity(key, MomoIdentityVerificationResult.IDENTITY_CONFLICT, log)
+        assertEquals(ContactIdentityCaptureRequestResult.REJECTED, state.checkCaptureAdmission(key, log))
+        state.cancelObservedCapture(key)
+        assertNull(state.checkCaptureAdmission(key, log))
+        val target = ObservedDetailIdentityAnchor("Fixture", WindowRef("fixture", "Chat", 7L, 21), 8L, "visit")
+        val pending = PendingInboxIdentityCapture(target, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L)
+        val targetKey = target.opaqueKey()
+        assertNull(state.registerCapture(targetKey, pending, log))
+        assertTrue(state.hasObservedCapture(targetKey))
+        state.publishVerifiedReturn(pending)
+        assertFalse(state.hasObservedReturn(targetKey))
+        pending.platformUserId = "fixture-platform"
+        state.completePendingInboxIdentityBinding(pending, true, log)
+        state.publishVerifiedReturn(pending)
+        assertFalse(state.hasReturnReinspection())
+        assertTrue(state.consumeObservedReturn(targetKey))
+        assertFalse(state.consumeObservedReturn(targetKey))
+    }
+}
+
+class R05InboxIdentityStateTest {
+    private class Repository : ConversationRepository {
+        val contacts = LinkedHashMap<String, ContactProfile>()
+        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
+            contacts.values.filter { it.identityKeyHash == identityKeyHash }
+        override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
+        override fun persistMessages(contactId: String, conversationId: String,
+            identityConfidence: String, capturedAtMillis: Long, messages: List<ConversationMessageInput>) =
+            MessageStoreResult()
+        override fun contactsSnapshot() = contacts.values.toList()
+        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
+    }
+
+    @Test fun rowIdentityAndObservedDetailHaveSeparateCacheScopeAndLateCompletionIsIgnored() {
+        val repository = Repository()
+        var next = 0
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "fixture-${++next}" })
+        val logs = mutableListOf<String>()
+        val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
+        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L)
+        first.platformUserId = "fixture-platform-1"
+        state.pendingInboxIdentityCapture = first
+        state.completePendingInboxIdentityBinding(first, true, logs::add)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertEquals("fixture-platform-1", state.verifiedInboxIdentityByAnchor[row.opaqueKey()])
+        assertNotNull(state.completedInboxIdentityOutcomes[row.opaqueKey()]?.verifiedIdentity)
+        val observed = ObservedDetailIdentityAnchor("Fixture", WindowRef("fixture", "Chat", 7L, 21), 8L, "visit")
+        val second = PendingInboxIdentityCapture(observed, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 200L)
+        second.platformUserId = "fixture-platform-2"
+        state.pendingInboxIdentityCapture = second
+        state.completePendingInboxIdentityBinding(first, true, logs::add)
+        assertSame(second, state.pendingInboxIdentityCapture)
+        assertEquals(1, logs.size)
+        state.completePendingInboxIdentityBinding(second, true, logs::add)
+        assertNotNull(state.completedInboxIdentityOutcomes[observed.opaqueKey()]?.verifiedIdentity)
+        assertEquals(setOf(row.opaqueKey()), state.verifiedInboxIdentityByAnchor.keys)
+        assertEquals(2, repository.contacts.size)
+        assertTrue(logs.none { it.contains("fixture-platform-") })
+        state.resetForRun()
+        assertTrue(state.verifiedInboxIdentityByAnchor.isEmpty())
+        assertTrue(state.completedInboxIdentityOutcomes.isEmpty())
+        assertEquals(2, repository.contacts.size)
+    }
+
+    @Test fun missingIdRemainsRetryableAndRunResetClearsOnlyTransientState() {
+        val repo = Repository()
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repo) { "fixture" })
+        val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
+        val key = row.opaqueKey()
+        val pending = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_PROFILE, 100L)
+        state.pendingInboxIdentityCapture = pending
+        state.completePendingInboxIdentityBinding(pending, false) {}
+        assertNull(state.pendingInboxIdentityCapture)
+        assertFalse(key in state.failedInboxIdentityCaptureKeys)
+        assertFalse(key in state.completedInboxIdentityOutcomes)
+        assertFalse(key in state.verifiedInboxIdentityByAnchor)
+        assertEquals(0, repo.contacts.size)
+        state.identityReturnReinspectionPending = true
+        assertTrue(state.consumeIdentityReturnReinspectionRequest())
+        assertFalse(state.consumeIdentityReturnReinspectionRequest())
+        state.identityReturnReinspectionPending = true
+        state.observedDetailIdentityReturnKey = key
+        state.pendingInboxIdentityCapture = pending
+        state.loggedInboxIdentityFailureKeys.add("fixture")
+        state.resetForRun()
+        assertFalse(state.consumeIdentityReturnReinspectionRequest())
+        assertNull(state.observedDetailIdentityReturnKey)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertTrue(state.loggedInboxIdentityFailureKeys.isEmpty())
+        state.completePendingInboxIdentityBinding(pending, true) { error("late result delivered") }
+        assertTrue(state.completedInboxIdentityOutcomes.isEmpty())
+    }
+}
+
+class MomoFreedomAlbumInspectorTest {
+    private val pkg = "com.immomo.momo"
+    private val window = WindowRef(pkg, "AlbumActivity", 10L, 3)
+    private val selectBounds = ScreenRect(400, 280, 450, 330)
+    private val finishBounds = ScreenRect(500, 170, 680, 240)
+    private val gridBounds = ScreenRect(0, 260, 720, 1550)
+    private val itemBounds = ScreenRect(240, 265, 480, 500)
+    private val nodes = listOf(
+        node("tv_navigation", "android.widget.TextView", listOf(0)),
+        node("tab_title", "android.widget.TextView", listOf(1), text = "Freedom"),
+        node("finish", "android.widget.TextView", listOf(2), finishBounds, "发送", true),
+        node("rl_recycler", "androidx.recyclerview.widget.RecyclerView", listOf(3), gridBounds),
+        node("item_layout", "android.widget.FrameLayout", listOf(3, 0), ScreenRect(3, 265, 237, 500), clickable = true),
+        node("take_photo", "android.widget.ImageView", listOf(3, 0, 0), ScreenRect(3, 265, 237, 500), clickable = true),
+        node("item_layout", "android.widget.FrameLayout", listOf(3, 1), itemBounds),
+        node("iv_item_image", "android.widget.ImageView", listOf(3, 1, 0), itemBounds, clickable = true),
+        node("iv_item_select", "android.view.View", listOf(3, 1, 1), selectBounds, clickable = true)
+    )
+
+    @Test
+    fun resolvesOnlyPhotoSelectControlAndExactFinishBounds() {
+        val result = MomoFreedomAlbumInspector.inspect(snapshot(nodes), pkg)!!
+        assertEquals(0, result.selectionCount)
+        assertTrue(result.entireGridVisible)
+        assertEquals(selectBounds, result.images.single().selectBounds)
+        assertEquals(finishBounds, result.finish.bounds)
+        val after = nodes.map { if (it.viewId.endsWith(":id/finish")) it.copy(text = "发送（1)") else it }
+        assertEquals(1, MomoFreedomAlbumInspector.inspect(snapshot(after), pkg)?.selectionCount)
+    }
+
+    @Test
+    fun rejectsOtherAlbumsIncompleteTreesAndUnprovenMediaItems() {
+        assertNull(MomoFreedomAlbumInspector.inspect(snapshot(nodes.map {
+            if (it.viewId.endsWith(":id/tab_title")) it.copy(text = "相册") else it
+        }), pkg))
+        assertNull(MomoFreedomAlbumInspector.inspect(snapshot(nodes).copy(truncated = true), pkg))
+        assertNull(MomoFreedomAlbumInspector.inspect(snapshot(nodes.dropLast(2) + nodes.last()), pkg))
+        assertNull(MomoFreedomAlbumInspector.selectionCount("发送(1)其他"))
+        assertEquals(2, MomoFreedomAlbumInspector.selectionCount("发送(2)"))
+    }
+
+    @Test
+    fun ownedStepsRequireOnlyCurrentActionTargetNotGridOrOtherControls() {
+        val title = nodes[1]
+        val select = nodes.last()
+        val finish = nodes[2].copy(text = "发送(1)")
+        assertEquals(selectBounds, MomoFreedomAlbumInspector.ownedSelectionTarget(
+            snapshot(listOf(title, select)), pkg)?.second)
+        assertEquals(finishBounds, MomoFreedomAlbumInspector.ownedSendTarget(
+            snapshot(listOf(title, finish)), pkg)?.bounds)
+        assertNull(MomoFreedomAlbumInspector.ownedSelectionTarget(
+            snapshot(listOf(title, select, select.copy(path = NodePath(listOf(9))))), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedSendTarget(snapshot(listOf(title, finish.copy(text = "发送(2)"))), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedSendTarget(snapshot(listOf(title.copy(text = "相册"), finish)), pkg))
+        assertNull(MomoFreedomAlbumInspector.ownedSelectionTarget(snapshot(listOf(title, select.copy(clickable = false))), pkg))
+    }
+
+    private fun snapshot(nodes: List<AccessibilityNodeSnapshot>) =
+        AccessibilityTreeSnapshot(window, nodes, nodes.size, false, textCapture = NodeTextCapture.EPHEMERAL)
+
+    private fun node(id: String, cls: String, path: List<Int>, bounds: ScreenRect = ScreenRect(10, 10, 150, 100),
+                     text: String? = null, clickable: Boolean = false) = AccessibilityNodeSnapshot(
+        path = NodePath(path), className = cls, viewId = "$pkg:id/$id", text = text, contentDescription = null,
+        bounds = bounds, visible = true, enabled = true, checkable = false, checked = false,
+        clickable = clickable, longClickable = false, scrollable = false, editable = false,
+        selected = false, focused = false, childCount = 0, packageName = pkg, windowId = window.windowId
+    )
+}
+
+
+
+
+
+
