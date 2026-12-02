@@ -53,3 +53,11 @@
 - A08 数据与通信安全覆盖、既有9个失效职责链接、历史恢复证据不确定性及其他原问题，继续在审计台账原位跟踪，不随本次核销。
 - BP-007 同步 I/O、BP-010 长期运行压力、截图实际时效/设备取证、签名/安装及 R09-F 设备清单等尚未全部验收；不以工程 CI 替代真机证据。设备矩阵及历史授权见固定历史检查点；[真机行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)不变。
 
+## 第三阶段滚动核销与第二批复核（2026-12-02）
+
+- 复核基线：仓库 `ttiaogou/FRDM`，仅分支 `PP-DEV`，基线 HEAD `0ee6ab7a348dbeae2836a60507adff014053ee4e`。CI [#1379 / 46963090127](https://github.com/ttiaogou/FRDM/actions/runs/46963090127) 对该 HEAD 由 push 触发并成功：架构硬检测、动作安全/业务闭环、Freedom debug APK 与 OCR 插件 debug APK 均 PASS；签名密钥未配置，签名检查及候选 APK 上传按工作流条件 SKIPPED，CodeQL 与发布工作亦 SKIPPED。真机 NOT_RUN。
+- 第三阶段第一次 111 项滚动核销：六份历史边界测试 56 项及历史 `ArchitectureBoundaryTest` 55 项均已迁入对应现行职责检测/用例；现有检查点保留了职责分布、历史身份映射和输入边界。CI #1377 在修正后的源码上核验 2413/2413 唯一 Kotlin 测试及 285/285 架构检测通过，#1379 再次完整执行相关门禁并通过。状态更新为 111 `MIGRATED`，不退役、不减少有效断言、不修改生产行为。会话交付的静态暂存 TSV 仍保留迁移前的 `STATIC_CONTRACT_REVIEW_PENDING`，该旧字段不是本次核销依据；本检查点按已提交源码映射及真实 CI 更新。
+- 第三阶段第二批 188 项等效/重复保护复核：184 项已有逐项源码等效证据及 CI #1377；两项共享 Runtime 委托测试（`m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness`、`l10cTwoCompleteSlicesCanAlternateAgainWithoutReplayingOldReceipts`）的原始有效断言此前已逐条核对，本轮继续核查其 `capturedScrollRecoveryFixture`、`preScrollPageRecoveryFixture`、恢复就绪探针、会话候选、观察取消和配额边界等传递依赖。历史固定源与 PP-DEV 现行定义去除缩进后相同；M01E2 卡片行的矩形输入及行分类相同。结合 CI #1377 中两个目标身份实际执行 PASS，2 项更新为等效证据成立。
+- 原 121000ms 临界年龄保护已在现有 `ReplyLedgerPersistenceTest` 身份中恢复，并保留 299000ms 场景；CI #1379 通过。该项等效复核完成。
+- 第二批 188 项最终滚动为 187 `EQUIVALENT_MERGED`、1 `CONTRACT_CONFLICT`。冲突项为历史 `readsConfirmsCountsReturnsAndContinuesToNextPrivateUser`：历史夹具仅设置 `imageThreshold` 却期待图片后触发拦截，而现行 `defaultInterceptionThreshold=0` 时图片不产生待办；不得改生产默认值或删改原条件。保留测试身份及现行显式阈值覆盖，提交契约裁决。
+- 冲突待处理数量因此从原 14 项候选调整为 15 项（原 12 项明确冲突、2 项疑似冲突仍待总复核；另加本次识别的 1 项前置条件冲突）。登记冲突不等于保护核销，未裁决前不得宣称历史保护全部恢复。冻结历史分母仍为 2651；本次状态增量为 111 MIGRATED、187 EQUIVALENT_MERGED，1 CONTRACT_CONFLICT；没有退役项。
