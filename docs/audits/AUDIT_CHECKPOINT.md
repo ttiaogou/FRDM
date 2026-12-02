@@ -77,7 +77,7 @@
 
 - 范围：仓库 `ttiaogou/FRDM`，只操作授权分支 `PP-DEV`。核对基线 HEAD `485070766321820675f87f63cd674c5ac1f6d385`；历史身份来源仍为固定只读提交 `19ab9864023fe459537868f44668da3e59ae2f8e`。
 - 当前 CI：[#1388 / 46976383724](https://github.com/ttiaogou/FRDM/actions/runs/46976383724)，push 于上述 HEAD，结论 success。架构边界、动作安全与业务闭环、Freedom debug APK、OCR 插件 debug APK 均通过；CodeQL 和签名发布按 workflow 条件 skipped。真机 NOT_RUN。
-- 滚动更正了主迁移台账的旧状态，按 2,651 个历史唯一身份逐行核对，不再按过期的 `MIGRATION_CANDIDATE` 等中间状态推算：
+- 对主迁移台账快照按 2,651 个历史唯一身份逐行复算，形成更正工作副本（持久化情况见本节末补充更正）；当前统计不再按过期的 `MIGRATION_CANDIDATE` 等中间状态推算：
   | 最终状态 | 数量 | 含义 |
   |---|---:|---|
   | ALREADY_MIGRATED | 185 | 原有现行保护已覆盖 |
@@ -90,7 +90,7 @@
 - 因此，历史身份归类已完成，但历史保护尚未全部核销：24项契约冲突等待用户裁决。未更改生产代码、测试预期、默认配置或安全门禁。
 - 24项的逐项原要求、现行实际行为、生产依据、规范依据和建议处置见 [第四阶段契约冲突清单](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md)。原14项中12项冲突、2项等效合并；后续11项模型/持久化/截图冲突和1项黄金闭环默认阈值冲突共同补入独立清单。
 - 阶段失败台账见 [第四阶段生产缺陷清单](PP-DEV-PHASE4-PRODUCTION-DEFECTS.md)：两项历史日志隐私缺陷已在 `9fdd5f9d6846f838dc91c17db98d911d96c32f01` 修复，#1377/#1379/#1388 验证；当前 OPEN 生产缺陷为0。退役候选为0，依据见 [第四阶段退役候选清单](PP-DEV-PHASE4-RETIREMENT-CANDIDATES.md)。
-- 原来主台账的中间状态字段已按身份更新；更新后分布必须严格为 185 ALREADY_MIGRATED、2,251 MIGRATED、191 EQUIVALENT_MERGED、24 CONTRACT_CONFLICT，合计2,651；没有 PENDING。最新 TSV SHA-256 `1029eb4825328f38b0f53edee64aa53f433fda01ae21b58d1d40864c9e65b221`。
+- 更正工作副本中的中间状态字段已按身份更新；复算分布为 185 ALREADY_MIGRATED、2,251 MIGRATED、191 EQUIVALENT_MERGED、24 CONTRACT_CONFLICT，合计2,651；没有 PENDING。工作副本 TSV SHA-256 `1029eb4825328f38b0f53edee64aa53f433fda01ae21b58d1d40864c9e65b221`。
 - 本轮使用已完成的 PP-DEV 全量 CI #1388 作为统一工程验证，不为重复获得绿灯而重跑。CI 未替代真机业务验收；本次未做设备验收，历史保护是否完全恢复仍受24项裁决阻塞。
 
 ## 台账持久化状态补充更正（2026-12-02）
