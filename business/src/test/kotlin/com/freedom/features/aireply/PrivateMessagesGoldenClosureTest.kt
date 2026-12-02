@@ -1480,11 +1480,47 @@ internal object GoldenRuntimeFailureInjections {
                     assertFalse(runtime.requestPageRouteObservation())
                     return
                 }
+                val resumedLogStart = logs.size
                 requireSilentRecovery(runtime, scheduler, "PRIVATE_OCR_RETRY") {
                     port.messageReads > readsBeforePopup
                 }
                 assertEquals(original.messageListTarget?.window, port.lastMessagePage?.messageListTarget?.window)
                 assertEquals(0, port.navigateBackCalls)
+                // The invalidated retry itself can already have emitted a generic
+                // READ_ONLY_RECHECK_SCHEDULED event. It is not proof that the resumed
+                // OCR read exhausted its fast retries and scheduled its own successor.
+                fun freshOcrRecheck(): String? = logs.drop(resumedLogStart).firstOrNull {
+                    it.contains("READ_ONLY_RECHECK_SCHEDULED") &&
+                        it.contains("reason=OCR_READ_NOT_CONFIRMED")
+                }
+                GoldenExternalWindowInterference.requireProgressAfterReady(
+                    "PRIVATE_OCR_RETRY_EXHAUSTED_AFTER_POPUP",
+                    scheduler::shortestPendingDelay, scheduler::runNextShortestDelay
+                ) { freshOcrRecheck() != null }
+                assertTrue(logs.drop(resumedLogStart).any { it.contains("OCR_READ_NOT_CONFIRMED") })
+                assertEquals(0, port.persistedChatSamples)
+                assertEquals(0, port.navigateBackCalls)
+                val recheck = requireNotNull(freshOcrRecheck())
+                val attempt = requireNotNull(Regex("attempt=(\\d+)").find(recheck)).groupValues[1].toInt()
+                val reportedDelay = requireNotNull(Regex("delayMs=(\\d+)").find(recheck)).groupValues[1].toLong()
+                // The popup can have advanced the existing retry stage. Verify the
+                // actual stage's unchanged cadence, not the clean-run first delay.
+                val expectedDelay = com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(attempt)
+                assertEquals(expectedDelay, reportedDelay)
+                assertTrue(expectedDelay in 500L..30_000L)
+                assertTrue("Resumed OCR has no pending recheck for delay=$expectedDelay",
+                    scheduler.hasPendingDelay(expectedDelay))
+                val readsBeforeRecheck = port.messageReads
+                scheduler.runNextWithDelay(expectedDelay)
+                GoldenExternalWindowInterference.requireProgressAfterReady(
+                    "PRIVATE_OCR_RECHECK_CALLBACK_AFTER_POPUP",
+                    scheduler::shortestPendingDelay, scheduler::runNextShortestDelay
+                ) { port.messageReads > readsBeforeRecheck }
+                assertEquals(original.messageListTarget?.window, port.lastMessagePage?.messageListTarget?.window)
+                assertEquals(0, port.navigateBackCalls)
+                assertEquals(0, port.persistedChatSamples)
+                assertTrue(logs.none { it.contains("AI 发送成功记录") })
+                return
             }
             runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
             assertEquals(0, port.navigateBackCalls)
