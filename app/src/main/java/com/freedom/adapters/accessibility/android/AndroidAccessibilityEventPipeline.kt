@@ -160,7 +160,9 @@ internal class AndroidAccessibilityEventPipeline(
         // through the existing unified entry exactly once, even if its log is suppressed.
         val deliverBeforeLogDedup = runMode == RunMode.ACCOUNT_BROWSE ||
             (runMode == RunMode.AI_REPLY && routedTargetEvent.type == AccessibilityEventType.VIEW_CLICKED)
-        if (deliverBeforeLogDedup) {
+        if (runMode == RunMode.ACCOUNT_BROWSE) {
+            unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))
+        } else if (deliverBeforeLogDedup) {
             unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(routedTargetEvent))
         }
 
