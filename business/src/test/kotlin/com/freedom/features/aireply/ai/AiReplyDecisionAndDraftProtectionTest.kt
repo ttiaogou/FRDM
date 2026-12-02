@@ -2626,16 +2626,27 @@ class VisibleDraftFlowTest {
         f.modelOutput = """{"action":"WAIT","reason":"FINANCIAL_TRANSACTION_REVIEW","reasonDetail":"涉及转账等高后果事项；停止自动发送。","draft":null}"""
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
-        val log = f.logs.single { it.startsWith("AI 模型决策详情：") }
-        assertTrue(log.contains("action=WAIT"))
-        assertTrue(log.contains("reasonHash="))
-        assertFalse(log.contains("reason=FINANCIAL_TRANSACTION_REVIEW"))
-        assertTrue(log.contains("reasonDetailPresent=true"))
-        assertFalse(log.contains("涉及转账等高后果事项"))
-        assertTrue(log.contains("provider=fake"))
-        assertTrue(log.contains("finishReason=stop"))
-        assertTrue(log.contains("outputTokens=20"))
-        assertFalse(log.contains("13800138000"))
+        val details = f.logs.filter { it.startsWith("AI 模型决策详情：") }
+        // Each actual model attempt must produce exactly one decision detail.
+        // Validate every attempt, not only the first or last decision.
+        assertTrue(details.isNotEmpty())
+        assertEquals(f.calls, details.size)
+        assertEquals(f.requests.map { it.requestId }, details.map { lifecycleField(it, "requestId") })
+        for (log in details) {
+            assertTrue(log.contains("action=WAIT"))
+            assertTrue(log.contains("reasonHash="))
+            assertFalse(log.contains("reason=FINANCIAL_TRANSACTION_REVIEW"))
+            assertTrue(log.contains("reasonDetailPresent=true"))
+            assertFalse(log.contains("涉及转账等高后果事项"))
+            assertTrue(log.contains("provider=fake"))
+            assertTrue(log.contains("finishReason=stop"))
+            assertTrue(log.contains("outputTokens=20"))
+            assertFalse(log.contains("13800138000"))
+        }
+        val allLogs = f.logs.joinToString("\n")
+        assertFalse(allLogs.contains("FINANCIAL_TRANSACTION_REVIEW"))
+        assertFalse(allLogs.contains("涉及转账等高后果事项"))
+        assertFalse(allLogs.contains("13800138000"))
         assertEquals("？？？", f.text)
     }
 
@@ -2654,14 +2665,24 @@ class VisibleDraftFlowTest {
             f.modelOutput = output
             assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
             f.drain()
-            val classification = f.logs.single { it.startsWith("AI 模型结果分类：") }
-            assertTrue(classification.contains("outcomeCategory=$category"))
-            assertTrue(classification.contains("taskId=${AiDecisionTaskIds.PRIVATE_MESSAGES}"))
-            assertTrue(classification.contains("requestId="))
+            val classifications = f.logs.filter { it.startsWith("AI 模型结果分类：") }
+            val details = f.logs.filter { it.startsWith("AI 模型决策详情：") }
+            assertTrue(classifications.isNotEmpty())
+            assertEquals(f.calls, classifications.size)
+            assertEquals(f.requests.map { it.requestId }, classifications.map { lifecycleField(it, "requestId") })
+            for (classification in classifications) {
+                assertTrue(classification.contains("outcomeCategory=$category"))
+                assertTrue(classification.contains("taskId=${AiDecisionTaskIds.PRIVATE_MESSAGES}"))
+                assertTrue(classification.contains("requestId="))
+                if (action.isNotEmpty()) {
+                    assertTrue(classification.contains("action=$action"))
+                } else assertTrue(classification.contains("safeCode=JSON_DRAFT_INVALID"))
+            }
             if (action.isNotEmpty()) {
-                assertTrue(classification.contains("action=$action"))
-                assertTrue(f.logs.single { it.startsWith("AI 模型决策详情：") }.contains("action=$action"))
-            } else assertTrue(classification.contains("safeCode=JSON_DRAFT_INVALID"))
+                assertEquals(f.calls, details.size)
+                assertEquals(f.requests.map { it.requestId }, details.map { lifecycleField(it, "requestId") })
+                for (detail in details) assertTrue(detail.contains("action=$action"))
+            } else assertTrue(details.isEmpty())
             assertFalse(f.logs.joinToString("\n").contains("私人解释"))
             assertFalse(f.logs.joinToString("\n").contains("13800138000"))
         }

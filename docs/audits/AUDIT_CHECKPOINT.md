@@ -24,6 +24,7 @@
 - 本次仅修复1个节点证据夹具测试，11个新运行时契约冲突候选及2个隐私缺陷候选仍为已提交未核销1080项的子集，不与原14个未迁移冲突重复相加；待裁决前保留执行，不删除/忽略/降低门禁。新CI待验证，预计仍有失败，禁止宣称全绿。
 - 后续CI修复基线 `38c5a05a2fa89ff90fca9536847627be1d8d2096`：用户要求优先处理CI阻塞，暂缓其余迁移。修复 AiReplyDraftCoordinator 三处诊断日志直接输出模型理由及详情的问题，沿现有 reasonHash、详情存在性/长度字段记录，保留现有调用链、重试、发送、安全断言及全部测试身份。涉及私聊和招呼共享模型决策链路；生产日志修复待CI，11项契约差异仍未裁决，不宣称全绿。
 - CI触发核验：`38c5a05a2fa89ff90fca9536847627be1d8d2096` 与 `9fdd5f9d6846f838dc91c17db98d911d96c32f01` 未查到对应 Actions 运行；现有 Freedom CI 已支持所有分支 push 和 workflow_dispatch，无需修改工作流。按用户授权仅在 PP-DEV 通过 Contents API 更新本检查点，重新尝试触发现有完整CI；不以旧 SHA 的重跑替代新 HEAD 验证，实际运行结果待核实。
+- [CI 46942196628 / #1358](https://github.com/ttiaogou/FRDM/actions/runs/46942196628)，HEAD `9c6bde085a3e4bbe405e77f9371d977e248bad57`：架构、编译、双APK PASS；business 1040/8失败，app 943/4失败。此前节点关联夹具及 p3LogsNeverExposeFreeModelReasonModelNameOrConversationIdentity 不再失败；modelOutputCategoriesCoverValidAndInvalidDecisionsWithoutRawExplanation 及 nonReplyDecisionLogsExplanationWithoutWritingOrLeakingPhoneNumber 现均因 single 匹配多次模型调用抛异常。本轮仅适配这两个诊断测试的事件粒度：真实模型调用数与对应分类/详情日志数量及请求ID逐项一致、遍历每条日志保留原字段断言、补全日志脱敏及无效协议不得产生有效详情断言，原草稿预期不变；不裁决或修改模型调用次数、持久化、截图契约，剩余10项冲突仍BLOCKED，新增修复待CI。不重复迁移历史测试。
 - 本轮最终工程验证 BLOCKED，真机 NOT_RUN。现有测试文件52份（架构29、行为23），17/17职责均有文件，辅助源码7份单列。
 
 ## 最近结项：测试体系重建
