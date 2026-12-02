@@ -1,5 +1,14 @@
 package com.freedom.adapters.social.momo
 
+import android.view.accessibility.AccessibilityEvent
+import com.freedom.adapters.accessibility.android.AndroidAccessibilityEventPipeline
+import com.freedom.core.accessibility.api.UnifiedAccessibilityEntry
+import com.freedom.core.accessibility.api.UnifiedAccessibilityEvent
+import com.freedom.core.accessibility.events.AccessibilityContentChange
+import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.accessibility.events.AccessibilityEventType
+import com.freedom.core.accessibility.events.AccessibilitySourceSnapshot
+import com.freedom.core.runtime.RunMode
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.ActionTargetEvidence
@@ -204,6 +213,77 @@ class MomoIdentityProfileRecoveryTest {
             policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, true))
         assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, true))
+    }
+
+    @Test
+    fun equalAiClickLogSignaturesCannotDiscardRealNavigationSourceEvidence() {
+        val events = mutableListOf<AccessibilityEventEnvelope>()
+        val logs = mutableListOf<String>()
+        val suppressed = mutableListOf<AccessibilityEventEnvelope>()
+        val row = ScreenRect(10, 10, 100, 100)
+        val pipeline = AndroidAccessibilityEventPipeline(
+            targetPackage = { "com.immomo.momo" },
+            freedomPackage = "com.freedom",
+            resolveAppLabel = { "Target" },
+            unifiedAccessibilityEntry = UnifiedAccessibilityEntry { event ->
+                if (event is UnifiedAccessibilityEvent.TargetApplication) events += event.event
+            },
+            interactionDiagnostics = { _, _ -> emptyList() },
+            handleManualInteractionFallback = {},
+            updateAppPage = { _, _ -> },
+            appendLog = { logs += it },
+            currentActivityClass = { "ListActivity" },
+            observeWindowStateEvent = { _, _, _ -> },
+            onBrowseEventLogged = {},
+            currentWindowGeneration = { 17L },
+            onDuplicateSuppressed = { suppressed += it }
+        )
+        val missing = AccessibilityEventEnvelope(
+            type = AccessibilityEventType.VIEW_CLICKED,
+            packageName = "com.immomo.momo",
+            className = "android.widget.RelativeLayout",
+            contentChanges = setOf(AccessibilityContentChange.OTHER),
+            eventTimeMillis = 1_000L,
+            eventText = emptyList(),
+            contentDescription = null,
+            source = null,
+            windowId = 41
+        )
+        val verified = missing.copy(eventTimeMillis = 1_050L, source = AccessibilitySourceSnapshot(
+            className = missing.className, viewId = "row", text = null, contentDescription = null,
+            bounds = row, clickable = true, longClickable = false, scrollable = false, editable = false
+        ))
+        val conflict = verified.copy(eventTimeMillis = 1_100L, source = verified.source!!.copy(
+            viewId = "vip_badge"
+        ))
+        for (event in listOf(missing, verified, conflict)) {
+            pipeline.processNormalized(event, AccessibilityEvent.TYPE_VIEW_CLICKED,
+                RunMode.AI_REPLY, now = event.eventTimeMillis)
+        }
+        // Same visible-log signature, different actual evidence. Both later clicks
+        // are delivered exactly once, with unchanged window/time/source metadata.
+        assertEquals(1, logs.size)
+        assertEquals(listOf(verified, conflict).map { it.copy(pageGeneration = 17L) }, suppressed)
+        assertEquals(listOf(missing, verified, conflict).map { it.copy(pageGeneration = 17L) }, events)
+        val evidence = events.map {
+            MomoSayHiRowClickHitPolicy.evaluate(row, it.source?.viewId,
+                it.source?.contentDescription, it.source?.bounds, it.source?.clickable == true).evidence
+        }
+        assertEquals(listOf(ActionTargetEvidence.MISSING, ActionTargetEvidence.VERIFIED,
+            ActionTargetEvidence.CONFLICT), evidence)
+
+        // Ordinary duplicate observations still coalesce; the click repair is not
+        // permission to flood the AI observation scheduler with every event type.
+        val change = missing.copy(type = AccessibilityEventType.WINDOW_CONTENT_CHANGED,
+            eventTimeMillis = 2_000L)
+        pipeline.processNormalized(change, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            RunMode.AI_REPLY, now = 2_000L)
+        pipeline.processNormalized(change.copy(eventTimeMillis = 2_050L),
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, RunMode.AI_REPLY, now = 2_050L)
+        assertEquals(4, events.size)
+        assertEquals(2, logs.size)
+        assertEquals(3, suppressed.size)
+        assertEquals(AccessibilityEventType.WINDOW_CONTENT_CHANGED, events.last().type)
     }
 
     @Test

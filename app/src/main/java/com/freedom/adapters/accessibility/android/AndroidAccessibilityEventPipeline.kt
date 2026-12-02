@@ -18,7 +18,8 @@ import com.freedom.core.runtime.PageObservationCoordinator
  *
  * The service remains responsible for Android lifecycle, run/permission gates and the
  * pre-normalization window-transition notification. AccountBrowse retains its existing
- * pre-deduplication event delivery; AI Reply receives ordinary page-observation events only.
+ * pre-deduplication event delivery. AI Reply click-source evidence also reaches the
+ * same unified entry before log deduplication; other AI observations are unchanged.
  */
 internal class AndroidAccessibilityEventPipeline(
     private val routePolicy: AccessibilityEventRoutePolicy = DefaultAccessibilityEventRoutePolicy(),
@@ -153,11 +154,14 @@ internal class AndroidAccessibilityEventPipeline(
         }
         pageObservationCoordinator?.signal(routedTargetEvent.type)
 
-        // AccountBrowse consumes target events before visible-log de-duplication. This updates
-        // scroll counters and refresh verification even when the matching log line is suppressed.
-        if (runMode == RunMode.ACCOUNT_BROWSE) {
-            // AccountBrowse must receive this before the visible-log dedup gate.
-            unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))
+        // AccountBrowse consumes all target events before log deduplication. AI click
+        // events also carry short-lived navigation source evidence: equal log signatures
+        // do not establish equal source nodes, windows, or bounds. Deliver each click
+        // through the existing unified entry exactly once, even if its log is suppressed.
+        val deliverBeforeLogDedup = runMode == RunMode.ACCOUNT_BROWSE ||
+            (runMode == RunMode.AI_REPLY && routedTargetEvent.type == AccessibilityEventType.VIEW_CLICKED)
+        if (deliverBeforeLogDedup) {
+            unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(routedTargetEvent))
         }
 
         // Report activity clue classification before visible-log deduplication. This callback
@@ -181,8 +185,8 @@ internal class AndroidAccessibilityEventPipeline(
             normalizedEvent.contentDescription?.take(180).orEmpty()
         val signature = "$eventPackage|$rawEventName|$className|$content|$description"
 
-        // Duplicate suppression affects only visible logs and post-log actions, not the
-        // AccountBrowse preflight event dispatch above.
+        // Duplicate suppression never retires a click-source observation already
+        // delivered to the unified entry; ordinary observation coalescing is unchanged.
         if (routePolicy.shouldSuppressDuplicate(signature, eventNow)) {
             // Keep the high-volume source event suppressed, but retain a compact signal so the
             // run diagnostic engine can quantify event bursts instead of treating them as absent.
@@ -244,8 +248,8 @@ internal class AndroidAccessibilityEventPipeline(
         if (runMode == RunMode.ACCOUNT_BROWSE) {
             handleManualInteractionFallback(browseInteractionEvent)
             onBrowseEventLogged()
-        } else if (runMode != null) {
-            // AI event delivery intentionally follows visible-event de-duplication and logging.
+        } else if (runMode != null && !deliverBeforeLogDedup) {
+            // Non-click AI observations retain their existing post-log delivery.
             unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(routedTargetEvent))
         }
     }
