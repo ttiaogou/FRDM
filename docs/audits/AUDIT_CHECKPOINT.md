@@ -9,6 +9,16 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第四阶段：覆盖对照与独立运行验证（2026-12-01）
+
+- reviewedHead: `7b3c2aa4b667c159faac6753ccc308c4ddc1fd04`；reviewedTree: `8271df5e7b90dd3367cea3e62a58e4460518a6d1`；PP-DEV。冻结备份 `1c8674fecf14b68ba09c9783f2201a03e156477d`（tree f8864c7229e1695a07a2c18709a462fbc144ef62）复核通过。完整 Git Tree 对照证明原 55 个旧 test_*.py blob 全部不变；冻结后仅新增 9 个职责测试文件、修改现有检查点。前一完整 [CI 46785849697](https://github.com/ttiaogou/FRDM/actions/runs/46785849697/job/143135449130) 实际发现 342 个用例、342 PASS、0 failure/error/skip（177.867s），171 原 ID 与 171 新 ID 均与检查点映射一致；原架构硬检测、行为门禁、两 APK 构建和 CodeQL 全部通过；发布跳过。此为并存执行证据，不等同独立运行证明。
+- 新 9 个文件已回读，未发现直接导入旧测试模块；现有 run_live_checks.py 为通用 discovery 入口；pp_r01_contracts.json 中 contracts / protected_gate_files 仍有历史路径，治理文档亦有旧链接。不能仅以无导入认定全部引用已解决。现行冻结清单及历史文档本轮不改。
+- 为实际证明切换前的独立性，授权范围内在现有 android-build.yml 的 arch-guard 中加入一次性 PP-DEV 第四阶段取证步骤（不新增 workflow/job/常驻测试文件，不改变原 discovery、硬检测、业务门禁、APK 或签名条件）。在现有 checkout 上逐对比对 171 组 AST（含断言、参数、子测试、必要 fixture、递归全局 binding/helper；显式可逆重命名，R10B 仅等效路径键），扫描全 Git tracked UTF-8 文件对 55 个旧模块的引用并分类报告；非文本单列，历史文档、清单、保留文件引用须人工复核，不以纯文本命中自动删除。原 55 个文件作为完整候选退役清单输出。随后在临时 detached Git worktree 中仅从临时索引及目录移除这 55 个文件，核验 9 个新文件独立 discovery 的 171 个精确 PASS ID 及原硬检测，最后清理临时工作树；PP-DEV 实际提交仍保留全部旧文件、旧检测和历史备份。该临时步骤仅为本阶段证据收集，第五阶段获授权切换时移除，不作为第二套长期门禁。
+- 本轮未发现已证实的迁移断言缺口；需以新 CI 的 MIGRATION_AST_ISSUE、MIGRATION_REF、MIGRATION_ISOLATED_RESULT、MIGRATION_ISOLATED_HARD_CHECK 与最终状态核验后再定结论，若发现迁移差异须修根因并重验，不放宽断言。A08 等原体系新增契约覆盖需求与迁移缺口分开登记；本轮未宣称全量安全或真机取证覆盖。
+- 本提交只修改既有 workflow 和本检查点，不修改生产、行为测试、架构硬检测器、新旧测试源码及历史分支。第四阶段真实独立运行、完整引用报告及最终退役批准仍 PENDING；第五阶段不提前施工。首次临时取证结果以实际新 CI 为准。
+
+
 ## PP-DEV 架构测试体系重建第三阶段第六批：A10（2026-12-01）
 
 - reviewedHead: `92035a56d8a1497ab3202455fe44c9ab713b6107`；reviewedTree: `704c7b9fd0ad4118e8824b4a3be93795547bce7f`；PP-DEV。历史备份仍为 `1c8674fecf14b68ba09c9783f2201a03e156477d`。上一提交 [Freedom CI 46784403630](https://github.com/ttiaogou/FRDM/actions/runs/46784403630) 实际发现 320 个用例、全部通过（197.149s），前 5 批 149 个新 ID 全部执行通过；架构硬检测、行为门禁、两 APK 构建通过；CodeQL 通过。

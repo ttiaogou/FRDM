@@ -47,6 +47,228 @@ jobs:
       - name: "Groups 1–2 — Enforce architecture and action-safety boundaries"
         run: python3 tools/architecture/verify_boundaries.py --root . --show-advisories
 
+      # Temporary PP-DEV migration evidence; remove at the authorized cutover.
+      - name: "Phase 4 migration isolation audit"
+        if: ${{ github.ref == 'refs/heads/PP-DEV' }}
+        run: |
+          python3 - <<'PY'
+          import ast
+          import copy
+          import os
+          import re
+          import subprocess
+          import symtable
+          import sys
+          import tempfile
+          from pathlib import Path
+          
+          root = Path.cwd().resolve()
+          directory = root / "tools/architecture"
+          checkpoint = (root / "docs/audits/AUDIT_CHECKPOINT.md").read_text(encoding="utf-8")
+          pairs = re.findall(r"^\| \x60(test_\w+\.\w+\.test_\w+)\x60 \| \x60(test_\w+\.\w+\.test_\w+)\x60 \|$", checkpoint, re.M)
+          assert len(pairs) == len({a for a, _ in pairs}) == len({b for _, b in pairs}) == 171
+          targets = {b.split(".")[0] for _, b in pairs}
+          legacy = sorted(p for p in directory.glob("test_*.py") if p.stem not in targets)
+          assert len(targets) == 9 and len(legacy) == 55
+          assert {a.split(".")[0] for a, _ in pairs} <= {p.stem for p in legacy}
+          aliases = {
+              ("test_pp_r09a_repository_acceptance", "test_responsibility_ownership"): {"OWNERS": "DOMAIN_OWNERS"},
+              ("test_pp_r05_integration_acceptance", "test_responsibility_ownership"): {"integration_violations": "platform_ownership_violations"},
+              ("test_pp_r06_integration_acceptance", "test_responsibility_ownership"): {"integration_violations": "evidence_ownership_violations", "OWNERS": "EVIDENCE_OWNERS"},
+              ("test_pp_r07_integration_acceptance", "test_responsibility_ownership"): {"RUNTIME": "STATE_RUNTIME", "WIRING": "STATE_WIRING"},
+              ("test_pp_m01c_draft_read_boundary", "test_ai_boundaries"): {"AI": "DRAFT_AI_ROOT"},
+              ("test_pp_m01d2c_positive_message_boundary", "test_ai_boundaries"): {"POLICY": "ROW_CANDIDATE_POLICY"},
+              ("test_pp_d01d1_batch_packager_retirement", "test_observability"): {"MANAGER": "ARCHIVE_MANAGER"},
+              ("test_pp_d01d2_legacy_inspector_retirement", "test_observability"): {"RETIRED": "RETIRED_INSPECTOR_FILES"},
+              ("test_pp_d01f_single_export_entry", "test_observability"): {"RETIRED": "RETIRED_EXPORT_ENTRY"},
+              ("test_pp_r10b_anomaly_node_evidence", "test_observability"): {"EDITS": "ANOMALY_SOURCE_PATHS"},
+              ("test_pp_r11_incident_screenshot_coverage", "test_observability"): {"STORE": "SCREENSHOT_STORE", "MANAGER": "SCREENSHOT_MANAGER", "COMPOSITION": "SCREENSHOT_COMPOSITION", "EXPORT": "SCREENSHOT_EXPORT"},
+              ("test_business_results", "test_engineering_delivery"): {"violations": "business_result_violations"},
+              ("test_pp_g01a_document_inventory", "test_engineering_delivery"): {"inventory": "document_inventory"},
+              ("test_pp_r09b_legacy_inventory", "test_engineering_delivery"): {"inventory": "source_inventory"},
+              ("test_pp_r09f_apk_delivery", "test_engineering_delivery"): {"violations": "apk_delivery_violations"},
+          }
+          parsed = {p.stem: ast.parse(p.read_text(encoding="utf-8"), filename=str(p)) for p in directory.glob("test_*.py")}
+          def bindings(module):
+              result = {}
+              for n in parsed[module].body:
+                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      result[n.name] = n
+                  elif isinstance(n, ast.Assign):
+                      for target in n.targets:
+                          if isinstance(target, ast.Name):
+                              result[target.id] = n
+                  elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                      result[n.target.id] = n
+                  elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                      for a in n.names:
+                          key = a.asname or (a.name.split(".")[0] if isinstance(n, ast.Import) else a.name)
+                          result[key] = ("import", getattr(n, "module", None), getattr(n, "level", 0), a.name)
+              return result
+          globals_by_module = {m: bindings(m) for m in parsed}
+          def methods(module, cls):
+              node = globals_by_module[module][cls]
+              return {n.name: n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+          class Rename(ast.NodeTransformer):
+              def __init__(self, names):
+                  self.names = names
+              def visit_Name(self, node):
+                  node.id = self.names.get(node.id, node.id)
+                  return node
+              def visit_FunctionDef(self, node):
+                  node.name = self.names.get(node.name, node.name)
+                  return self.generic_visit(node)
+              visit_AsyncFunctionDef = visit_FunctionDef
+          def shape(node, names=None):
+              if isinstance(node, tuple) or node is None:
+                  return node
+              return ast.dump(Rename(names or {}).visit(copy.deepcopy(node)), include_attributes=False)
+          def global_names(node):
+              if not isinstance(node, ast.AST):
+                  return set()
+              table = symtable.symtable(ast.unparse(node), "<migration-audit>", "exec")
+              def collect(t):
+                  names = {s.get_name() for s in t.get_symbols() if s.is_global() and s.is_referenced()}
+                  for child in t.get_children():
+                      names.update(collect(child))
+                  return names
+              return collect(table)
+          issues = []
+          seen = set()
+          fixture_count = 0
+          dependency_count = 0
+          checked_classes = set()
+          def compare_dependency(om, nm, name, rename, context):
+              global dependency_count
+              nn = rename.get(name, name)
+              key = (om, nm, name, nn)
+              if key in seen:
+                  return
+              seen.add(key)
+              old = globals_by_module[om].get(name)
+              new = globals_by_module[nm].get(nn)
+              if old is None and new is None:
+                  return
+              dependency_count += 1
+              reverse = {v: k for k, v in rename.items()}
+              if om == "test_pp_r10b_anomaly_node_evidence" and name == "EDITS":
+                  try:
+                      expected = list(ast.literal_eval(old.value))
+                      actual = list(ast.literal_eval(new.value))
+                      if expected != actual:
+                          issues.append((context, "anomaly source paths changed"))
+                  except (AttributeError, ValueError, TypeError) as e:
+                      issues.append((context, "anomaly fixture: " + str(e)))
+                  return
+              if shape(old) != shape(new, reverse):
+                  issues.append((context, "global binding differs: " + name + " -> " + nn))
+                  return
+              if isinstance(old, ast.AST):
+                  for dep in sorted(global_names(old)):
+                      compare_dependency(om, nm, dep, rename, context)
+          def compare_method(om, nm, old, new, rename, context):
+              reverse = {v: k for k, v in rename.items()}
+              if shape(old) != shape(new, reverse):
+                  issues.append((context, "method/fixture AST differs"))
+              for name in sorted(global_names(old)):
+                  compare_dependency(om, nm, name, rename, context)
+          for source, target in pairs:
+              om, oc, of = source.split(".")
+              nm, nc, nf = target.split(".")
+              rename = aliases.get((om, nm), {})
+              old_methods, new_methods = methods(om, oc), methods(nm, nc)
+              start = len(issues)
+              compare_method(om, nm, old_methods[of], new_methods[nf], rename, source)
+              class_key = (om, oc, nm, nc)
+              if class_key not in checked_classes:
+                  checked_classes.add(class_key)
+                  for name, old in old_methods.items():
+                      if name.startswith(("test_", "historical_")):
+                          continue
+                      if name in new_methods:
+                          fixture_count += 1
+                          compare_method(om, nm, old, new_methods[name], rename, source + ":" + name)
+                      elif name in {"setUp", "setUpClass", "tearDown", "tearDownClass", "__init__"} or any(
+                          isinstance(n, ast.Attribute) and n.attr == name
+                          for method in new_methods.values() for n in ast.walk(method)
+                      ):
+                          issues.append((source, "missing fixture/helper: " + name))
+              print("MIGRATION_METHOD", "PASS" if len(issues) == start else "REVIEW", source, "->", target)
+          print("MIGRATION_AST_SUMMARY", "methods", len(pairs), "fixtures", fixture_count, "global_bindings", dependency_count, "issues", len(issues), flush=True)
+          for context, issue in issues:
+              print("MIGRATION_AST_ISSUE", context, issue)
+          
+          # Inventory every tracked UTF-8 file; a textual mention is not a runtime dependency.
+          old_names = {p.stem for p in legacy}
+          pattern = re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(re.escape(n) for n in sorted(old_names, key=lambda x: (-len(x), x))) + r")(?![A-Za-z0-9_])")
+          legacy_paths = {p.relative_to(root).as_posix() for p in legacy}
+          tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
+          scanned = skipped = 0
+          retained_code_refs = []
+          for raw in tracked:
+              if not raw:
+                  continue
+              path = os.fsdecode(raw)
+              data = (root / path).read_bytes()
+              try:
+                  if b"\0" in data:
+                      raise UnicodeError("binary")
+                  text = data.decode("utf-8")
+              except UnicodeError:
+                  skipped += 1
+                  print("MIGRATION_REF_NON_TEXT", path)
+                  continue
+              scanned += 1
+              counts = {}
+              for lineno, line in enumerate(text.splitlines(), 1):
+                  for name in {m.group() for m in pattern.finditer(line)}:
+                      counts.setdefault(name, []).append(lineno)
+              if not counts:
+                  continue
+              if path in legacy_paths:
+                  kind = "LEGACY_INTERNAL"
+              elif path.endswith(".md") or path.startswith("docs/"):
+                  kind = "DOCUMENT_REVIEW"
+              elif path == "tools/architecture/pp_r01_contracts.json":
+                  kind = "HISTORICAL_MANIFEST_REVIEW"
+              elif path == ".github/workflows/android-build.yml":
+                  kind = "WORKFLOW_REVIEW"
+              else:
+                  kind = "RETAINED_REFERENCE_REVIEW"
+                  retained_code_refs.append(path)
+              for name, lines in sorted(counts.items()):
+                  print("MIGRATION_REF", kind, path, name, "count=" + str(len(lines)), "lines=" + ",".join(map(str, lines[:12])))
+          print("MIGRATION_REF_SUMMARY", "tracked_text", scanned, "non_text", skipped, "retained_review", len(set(retained_code_refs)), flush=True)
+          for p in legacy:
+              print("MIGRATION_RETIRE_CANDIDATE", p.relative_to(root).as_posix())
+          
+          # Independent run in a disposable Git worktree. The real checkout/index stays untouched.
+          with tempfile.TemporaryDirectory(prefix="frdm-migration-") as temp:
+              isolated = Path(temp) / "checkout"
+              subprocess.run(["git", "worktree", "add", "--detach", str(isolated), "HEAD"], cwd=root, check=True)
+              try:
+                  subprocess.run(["git", "rm", "--", *sorted(legacy_paths)], cwd=isolated, check=True, stdout=subprocess.DEVNULL)
+                  actual_files = {p.stem for p in (isolated / "tools/architecture").glob("test_*.py")}
+                  assert actual_files == targets
+                  assert all(not (isolated / p).exists() for p in legacy_paths)
+                  print("MIGRATION_ISOLATED_FILES", len(actual_files), "legacy_absent", len(legacy_paths), flush=True)
+                  result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tools/architecture", "-p", "test_*.py", "-v"], cwd=isolated, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  print(result.stdout, flush=True)
+                  actual_ids = re.findall(r"\btest_\w+ \((test_\w+\.\w+\.test_\w+)\) \.\.\. ok", result.stdout)
+                  expected_ids = {b for _, b in pairs}
+                  missing = expected_ids - set(actual_ids)
+                  extra = set(actual_ids) - expected_ids
+                  print("MIGRATION_ISOLATED_RESULT", "passed", len(actual_ids), "missing", sorted(missing), "extra", sorted(extra), "returncode", result.returncode, flush=True)
+                  hard = subprocess.run([sys.executable, "tools/architecture/verify_boundaries.py", "--root", ".", "--show-advisories"], cwd=isolated)
+                  print("MIGRATION_ISOLATED_HARD_CHECK", hard.returncode, flush=True)
+                  assert result.returncode == 0 and len(actual_ids) == 171 and not missing and not extra and hard.returncode == 0
+              finally:
+                  subprocess.run(["git", "worktree", "remove", "--force", str(isolated)], cwd=root, check=True)
+          assert not issues, "Migration AST/binding review required; no legacy retirement authorized"
+          assert not retained_code_refs, "Retained-file references require review before retirement"
+          print("MIGRATION_PHASE4_VERIFIED", flush=True)
+          PY
+
       - name: "Group 4 — Validate Android resources"
         run: |
           python3 - <<'PY'
