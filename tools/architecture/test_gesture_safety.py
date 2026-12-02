@@ -4,6 +4,7 @@ Migrated active tests from the frozen PP-DEV baseline.
 The original geometry checks are retained; runtime report evidence is independently required.
 """
 import re
+from tools.architecture.verify_boundaries import mask_kotlin_non_code
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,3 +102,322 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
         self.assertTrue(("invalidateBrowseCallbacks()" in exit))
         self.assertTrue(("accountBrowseTask.suspendForPageExit()" in exit))
         self.assertFalse(("resetAccountBrowseSession()" in exit))
+
+
+class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#gestureCalibrationControllerDependsOnHostContractNotConcreteAccessibilityService
+    def test_gestureCalibrationControllerDependsOnHostContractNotConcreteAccessibilityService(self):
+        controller = (ROOT / "app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt")
+        controllerSource = controller.read_text(encoding="utf-8")
+        self.assertFalse(("FreedomAccessibilityService" in controllerSource) or ("import com.freedom.accessibility.FreedomAccessibilityService" in controllerSource), "GestureCalibrationController must not depend on FreedomAccessibilityService")
+        self.assertTrue(("host: GestureCalibrationHost" in controllerSource), "Controller must consume the host contract")
+        hostContract = (ROOT / "app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationHost.kt")
+        self.assertTrue(hostContract.is_file(), "Narrow gesture calibration host contract is required")
+        hostAdapter = (ROOT / "app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationHost.kt")
+        hostAdapterSource = hostAdapter.read_text(encoding="utf-8")
+        self.assertTrue((": GestureCalibrationHost" in hostAdapterSource), "Android adapter must implement the host contract")
+        self.assertTrue(("service.rootInActiveWindow" in hostAdapterSource), "Android adapter must own active-window access")
+        self.assertTrue(("gesturePolicy.execute(request, listener)" in hostAdapterSource), "Android adapter must delegate to the shared Gesture Policy Pipeline")
+        self.assertFalse(("service.dispatchGesture" in hostAdapterSource), "Calibration adapter must not bypass the shared Gesture Policy Pipeline")
+        self.assertTrue(("service.sendBroadcast" in hostAdapterSource), "Android adapter must own broadcast dispatch")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt")
+        serviceSource = service.read_text(encoding="utf-8")
+        compositionRoot = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        self.assertTrue(("AndroidGestureCalibrationHost(" in compositionRoot), "Accessibility composition root must create the Android calibration host")
+        self.assertTrue(("gesturePolicy = gesturePolicy" in compositionRoot), "Composition root must inject the unified Gesture Policy Pipeline")
+        self.assertTrue(("serviceReceiverRegistry.register(gestureCalibrationController.receiver" in serviceSource), "Service must register the calibration receiver through its registry")
+        self.assertTrue(("serviceReceiverRegistry.unregisterAll()" in serviceSource), "Service must unregister owned receivers through the registry")
+        self.assertTrue(("gestureCalibrationController.onServiceDestroyed()" in serviceSource), "Service must retain controller destruction lifecycle")
+
+    # ArchitectureBoundaryTest#gestureExecutorAndVisualizerShareOneValidatedCommandBoundary
+    def test_gestureExecutorAndVisualizerShareOneValidatedCommandBoundary(self):
+        coordinator = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt")
+        coordinatorSource = coordinator.read_text(encoding="utf-8")
+        self.assertTrue(coordinatorSource.find("visualizer.show(command)") < coordinatorSource.find("dispatcher.dispatchGesture(command.gesture"), "Gesture coordinator must show the command before dispatch")
+        self.assertTrue(("gesture_visualization_unavailable" in coordinatorSource), "Gesture coordinator must reject when visualization is unavailable")
+        validatorSource = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt").read_text(encoding="utf-8")
+        self.assertTrue(("coordinate_outside_display" in validatorSource), "Shared gesture validator must validate display coordinates")
+        pathFactory = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt")
+        self.assertTrue(pathFactory.is_file(), "Android path factory is required")
+        dispatcher = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt").read_text(encoding="utf-8")
+        overlay = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt").read_text(encoding="utf-8")
+        self.assertTrue(("AndroidGesturePathFactory.create(stroke.commands)" in dispatcher), "Dispatch must use the shared Android path factory")
+        self.assertTrue(("AndroidGesturePathFactory.create(commands)" in overlay), "Visualization must use the shared Android path factory")
+        self.assertTrue(("TYPE_ACCESSIBILITY_OVERLAY" in overlay), "Gesture visualization must use accessibility overlay windows")
+        self.assertFalse(("canDrawOverlays" in overlay), "Gesture visualization must not require SYSTEM_ALERT_WINDOW directly")
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        self.assertTrue(("gesturePolicy.execute(gestureRequest)" in workflow), "AccountBrowse coordinate gestures must use the shared Gesture Policy Pipeline")
+        self.assertFalse(("accessibilityGateway.dispatchGesture(" in workflow), "AccountBrowse workflow must not dispatch raw Android gestures")
+        self.assertFalse(("GestureDescription.Builder" in (ROOT / "app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt").read_text(encoding="utf-8")), "Calibration must not dispatch raw Android gestures")
+
+    # ArchitectureBoundaryTest#momoSocialAdapterRoutesEveryScreenGestureThroughTheUnifiedExecutor
+    def test_momoSocialAdapterRoutesEveryScreenGestureThroughTheUnifiedExecutor(self):
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        source = adapter.read_text(encoding="utf-8")
+        self.assertTrue(("private val gesturePolicy: GestureApi" in source), "Momo adapter must receive the shared Gesture Policy Pipeline")
+        self.assertTrue(("gesturePolicy.execute(tapRequest" in source), "Received-greetings entry tap must use the unified executor")
+        self.assertTrue(("gesturePolicy.execute(request" in source), "Received-greetings list swipe must use the unified executor")
+        self.assertFalse(("accessibilityGateway.dispatchGesture(" in source), "Momo adapter must not bypass serialization and visualization")
+        self.assertFalse(("GestureResultListener" in source), "Momo adapter must not retain a raw platform gesture callback")
+        compositionRoot = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        self.assertTrue(("MomoSocialAdapter(" in compositionRoot) and ("gesturePolicy = gesturePolicy" in compositionRoot), "Composition root must create Momo adapter and inject the single shared Gesture API")
+
+    # ArchitectureBoundaryTest#gestureCoordinatorOwnsOneBoundedFifoExecutionQueue
+    def test_gestureCoordinatorOwnsOneBoundedFifoExecutionQueue(self):
+        coordinator = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt").read_text(encoding="utf-8")
+        self.assertTrue(("ArrayDeque<ActiveExecution>" in coordinator), "Gesture coordinator must own a FIFO pending queue")
+        self.assertTrue(("pendingExecutions.size >= maxPendingCommands" in coordinator), "Gesture coordinator must bound pending queue admission")
+        self.assertTrue(("pendingExecutions.removeFirst()" in coordinator), "Gesture coordinator must promote only the queue head")
+        self.assertTrue(("queued_or_delayed_execution_context_invalid" in coordinator), "Queued commands must be revalidated before execution")
+        self.assertTrue(("cancelled_while_queued" in coordinator), "Queued commands must be cancellable by command ID")
+        self.assertTrue(("queued_command_invalidated" in coordinator), "Old-page queued commands must be invalidated")
+        self.assertTrue(("等待迟到的平台终态回调；禁止提交新手势" in coordinator), "A timeout must not release the Android platform slot")
+        self.assertTrue(("DEFER_CANCEL_UNTIL_VISUALIZATION_RETURNS" in coordinator), "Cancellation during visualization must wait for show() to return")
+        self.assertTrue(("visualizationInProgress" in coordinator), "Visualization lifecycle must be tracked while owning the active slot")
+        self.assertTrue(("DeferredSettlement" in coordinator), "Dispatcher deferral must settle a racing cancellation explicitly")
+
+    # ArchitectureBoundaryTest#businessFeedSwipeIntentDoesNotExposeTrajectoryTuning
+    def test_businessFeedSwipeIntentDoesNotExposeTrajectoryTuning(self):
+        intentSource = (ROOT / "gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureIntent.kt").read_text(encoding="utf-8")
+        feedSwipe = intentSource.split("data class FeedSwipe(", 1)[-1].split(") : GestureIntent", 1)[0]
+        for parameter in ["curveOffsetRatio","microPerturbationFrequencyHz","density","maxCurveOffsetRatio","enableMicroPerturbation","microPerturbationAmplitudePx","gesturePathSteps","microPerturbationPathSteps"]:
+            self.assertNotIn(parameter, feedSwipe, "Business FeedSwipe must not expose " + parameter)
+        manager = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyManager.kt").read_text(encoding="utf-8")
+        pipeline = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt").read_text(encoding="utf-8")
+        self.assertTrue(("random.nextBoolean()" in manager), "Runtime must own per-request algorithm selection")
+        self.assertTrue(("policyManager.select(validatedIntentRequest)" in pipeline), "Pipeline must resolve a strategy before geometry compilation")
+        compiler = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt").read_text(encoding="utf-8")
+        self.assertTrue(("executionContext.coordinateContext.density" in compiler), "Feed density must come from the captured coordinate context")
+
+    # ArchitectureBoundaryTest#stageTwoGeometryPolicyIsCompiledAndValidatedBeforeAndroidDispatch
+    def test_stageTwoGeometryPolicyIsCompiledAndValidatedBeforeAndroidDispatch(self):
+        geometry = (ROOT / "gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt").read_text(encoding="utf-8")
+        compiler = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt").read_text(encoding="utf-8")
+        validator = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt").read_text(encoding="utf-8")
+        dispatcher = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt").read_text(encoding="utf-8")
+        self.assertTrue(("safeDisplayBounds(" in geometry), "Click and movement geometry must reserve the system-edge safety band")
+        self.assertTrue(("DEFAULT_TAP_INSET_RATIO = 0.15f" in geometry), "Click sampling must use an inward safe region")
+        self.assertTrue(("sampleTruncatedGaussianOffset(" in geometry), "Slide starts must use bounded normal-distribution sampling")
+        self.assertTrue(("GAUSSIAN_TRUNCATION_SIGMAS = 3f" in geometry), "Normal sampling must be truncated at a fixed sigma bound")
+        self.assertTrue(("SWIPE_DISTANCE_VARIATION_RATIO = 0.075f" in geometry), "Base swipe distance must have bounded +/-7.5% variation")
+        self.assertTrue(("SPEED_PHASE_DURATION_FRACTIONS = listOf(0.15, 0.20, 0.30, 0.20, 0.15)" in geometry), "Movement geometry must have an explicit five-phase time profile")
+        self.assertTrue(("GestureGeometryPolicy.safeDisplayBounds(" in compiler), "The command compiler must apply system-edge bounds before compiling clicks")
+        self.assertTrue(("movement_gesture_requires_three_to_eight_motion_segments" in validator), "Validator must require a bounded multi-segment motion profile")
+        self.assertTrue(("movement_gesture_speed_profile_invalid" in validator) and ("movement_gesture_speed_exceeds_limit" in validator), "Validator must reject invalid or excessive segment speeds")
+        dynamics = (ROOT / "gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt").read_text(encoding="utf-8")
+        self.assertTrue(("GestureMotionMode.KINEMATIC_LIMITED" in dynamics) and ("accelerationPxPerSecondSquared" in dynamics) and ("decelerationPxPerSecondSquared" in dynamics), "Dynamics policy must support explicit kinematic acceleration/deceleration")
+        self.assertTrue(("coordinate_outside_validated_safe_region" in validator), "Validator must constrain every control point to the approved region")
+        self.assertTrue(("previous.continueStroke(paths[index], 0L, stroke.durationMs, stroke.willContinue)" in dispatcher), "Android dispatcher must link the same pointer with continueStroke")
+        self.assertTrue(("dispatchSegment(index + 1, androidStroke)" in dispatcher), "All continuation segments must be owned by the centralized Android dispatcher")
+        self.assertTrue(("if (terminalDelivered) return" in dispatcher), "One logical continued gesture must settle the registered input action once")
+
+class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
+    _roots = ("app/src/main/java", "business/src/main/kotlin", "core/src/main/kotlin",
+              "gesture/gesture-api/src/main/kotlin", "gesture/gesture-core/src/main/kotlin",
+              "gesture/gesture-runtime/src/main/kotlin", "gesture/gesture-android/src/main/kotlin")
+    _runtime = "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/"
+    _android = "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/"
+    _app = "app/src/main/java/com/freedom/"
+    _gateway = "core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityGateway.kt"
+    _api = "gesture/gesture-api/src/main/kotlin/com/freedom/gesture/api/GestureApi.kt"
+    _command = "gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt"
+    _touch = re.compile(r"(?:AccessibilityNodeInfo\.)?ACTION_(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)")
+    _projection = re.compile("(?m)^[ \\t]*val scrollCapabilities = runCatching \\{\\s*listNode\\.actionList\\.let \\{ actions ->\\s*Pair\\(\\s*actions\\.any \\{ it\\.id == AccessibilityNodeInfo\\.ACTION_SCROLL_FORWARD \\},\\s*actions\\.any \\{ it\\.id == AccessibilityNodeInfo\\.ACTION_SCROLL_BACKWARD \\}\\s*\\)\\s*\\}\\s*\\}\\.getOrNull\\(\\)[ \\t]*$")
+    _node = re.compile(r"NodeAction\.(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)")
+    _raw = tuple(re.compile(p) for p in (r"\bGestureCommand\b", r"\bGesturePoint\b", r"\bGesturePathCommand\b",
+        r"\bGestureStrokeSpec\b", r"\bGestureSpec\b", r"\bGestureDispatchPurpose\b", r"\bGestureExecutor\b",
+        r"\bInterruptibleGestureExecutor\b", r"\bGestureGeometryPolicy\b", r"\.dispatchGesture\s*\("))
+    _trusted = set(["app/src/main/java/com/freedom/application/gesture/GestureExecutionCoordinator.kt","app/src/main/java/com/freedom/application/gesture/GesturePolicyPipeline.kt","app/src/main/java/com/freedom/application/gesture/GestureCommandCompiler.kt","app/src/main/java/com/freedom/application/gesture/GesturePolicyValidator.kt","app/src/main/java/com/freedom/application/gesture/GestureValidationTypes.kt","app/src/main/java/com/freedom/core/accessibility/api/AccessibilityGateway.kt","app/src/main/java/com/freedom/core/accessibility/api/GestureExecutionPort.kt","app/src/main/java/com/freedom/core/accessibility/events/InputOriginClassifier.kt","app/src/main/java/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt","app/src/main/java/com/freedom/core/accessibility/gesture/GestureCommand.kt","app/src/main/java/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt","app/src/main/java/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt","app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt","app/src/main/java/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt","app/src/main/java/com/freedom/adapters/accessibility/android/AndroidGestureVisualizer.kt","app/src/main/java/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt","app/src/main/java/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt","core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt","core/src/main/kotlin/com/freedom/core/accessibility/events/InputOriginClassifier.kt","core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityGateway.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt","gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt","gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt","gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt","gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureValidationTypes.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityGateway.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/api/GestureExecutionPort.kt","gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/events/InputOriginClassifier.kt","gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt","gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureVisualizer.kt","gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt","gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt"])
+
+    def source(self, path):
+        return (ROOT / path).read_text(encoding="utf-8")
+
+    def files(self, relative=""):
+        paths = sorted({p.relative_to(ROOT).as_posix() for base in self._roots
+                        for p in (ROOT / base / "com/freedom" / relative).rglob("*.kt") if p.is_file()})
+        self.assertTrue(paths, "Empty source scope: " + relative)
+        return paths
+
+    def contains_all(self, source, tokens):
+        for token in tokens:
+            self.assertIn(token, source)
+
+    def contains_none(self, source, tokens):
+        for token in tokens:
+            self.assertNotIn(token, source)
+
+    def has_touch_action(self, source):
+        return self._touch.search(self._projection.sub("", source)) is not None
+
+    # ArchitectureBoundaryTest#touchActionGuardDistinguishesOnlyBooleanScrollCapabilityReadFromActionUse
+    def test_touchActionGuardDistinguishesOnlyBooleanScrollCapabilityReadFromActionUse(self):
+        projection = "\n".join((
+            "val scrollCapabilities = runCatching {",
+            "    listNode.actionList.let { actions ->",
+            "        Pair(",
+            "            actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },",
+            "            actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }",
+            "        )",
+            "    }",
+            "}.getOrNull()",
+        ))
+        self.assertFalse(self.has_touch_action(projection))
+        for source in ("val id = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD",
+                       "import android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD",
+                       projection + "\nnode.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)",
+                       projection.replace("actions.any", "actions.first"),
+                       projection.replace("ACTION_SCROLL_FORWARD", "ACTION_CLICK")):
+            self.assertTrue(self.has_touch_action(source))
+
+    # ArchitectureBoundaryTest#allAutomatedScreenTapsAndScrollsUseCoordinateGesturesOnly
+    def test_allAutomatedScreenTapsAndScrollsUseCoordinateGesturesOnly(self):
+        files = self.files()
+        violations = []
+        for path in files:
+            source = self.source(path)
+            if self.has_touch_action(source):
+                violations.append((path, "Android touch Action"))
+            if self._node.search(source):
+                violations.append((path, "NodeAction touch enum"))
+            if re.search(r"performAction\s*\(\s*(?:AccessibilityNodeInfo\.)?ACTION_(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)", source):
+                violations.append((path, "performAction touch call"))
+            if "performClickAndRecycle" in source:
+                violations.append((path, "legacy node click helper"))
+            if ".performAction(" in source and not path.endswith("/AndroidAccessibilityGateway.kt"):
+                violations.append((path, "raw AccessibilityNodeInfo.performAction bypass"))
+        self.assertFalse(violations)
+        contract = self.source(self._gateway)
+        self.assertIn("enum class NodeAction {", contract)
+        actions = contract.split("enum class NodeAction {", 1)[1].split("}", 1)[0]
+        self.contains_all(actions, ("FOCUS", "SET_TEXT", "DISMISS"))
+        self.assertIsNone(self._node.search(actions))
+        self.assertIsNone(re.search(r"\b(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)\b", actions))
+        workflow = self.source(self._app + "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt")
+        nav = self.source(self._app + "adapters/accessibility/android/AccountBrowseNavigationExecutor.kt")
+        self.contains_all(workflow, ("gesturePolicy.execute(", "NodeAction.DISMISS", "navigationExecutor.createCoordinateTap(",
+                                     "preferredBounds = closeBounds", "clickableBounds = closeTargetBounds"))
+        self.assertIsNone(self._node.search(workflow))
+        self.contains_all(nav, ("preferredBounds: ScreenRect?", "clickableBounds: ScreenRect?",
+            "intersectScreenRects(preferred, clickable, displayBounds) == null", "preferredBounds = preferred", "targetBounds = clickable"))
+        self.assertIn("GestureGeometryPolicy.createTapCommands(point, targetRegion, random)", self.source(self._runtime + "GestureCommandCompiler.kt"))
+        gateway = self.source(self._app + "adapters/accessibility/android/AndroidAccessibilityGateway.kt")
+        self.assertIn("gestureDispatcher.dispatchGesture(spec, listener)", gateway)
+        self.assertNotIn("service.dispatchGesture(", gateway)
+        self.assertEqual(1, len(re.findall(r"\.performAction\(", gateway)))
+        self.assertEqual([self._android + "AndroidGestureDispatcher.kt"], [p for p in files if "service.dispatchGesture(" in self.source(p)])
+        self.assertNotIn("accessibilityGateway.dispatchGesture(", workflow)
+        overlay = self.source(self._android + "GestureTrailOverlay.kt")
+        self.assertIn("showCommand(command, renderedStrokes)", overlay)
+        self.contains_none(overlay, ("showClick(", "showLegacyNodeBounds", "fun showSwipe(", "fun finishSwipe("))
+
+    # ArchitectureBoundaryTest#kotlinNonCodeMaskingPreservesLinesAndStillFindsExecutableForbiddenSymbols
+    def test_kotlinNonCodeMaskingPreservesLinesAndStillFindsExecutableForbiddenSymbols(self):
+        source = "\n".join(("// GesturePoint() is documentation, not executable code",
+            "/* GestureSpec() is also documentation */", 'val ordinary = "GestureExecutor()"',
+            'val raw = """ GestureGeometryPolicy """', "GestureCommand()"))
+        masked = mask_kotlin_non_code(source)
+        self.assertEqual(source.count("\n"), masked.count("\n"))
+        self.assertIsNone(re.search(r"Gesture(Point|Spec|Executor|GeometryPolicy)\b", masked))
+        self.assertIsNotNone(re.search(r"\bGestureCommand\b", masked))
+
+    # ArchitectureBoundaryTest#businessModulesCanOnlySubmitGestureIntentThroughThePolicyPipeline
+    def test_businessModulesCanOnlySubmitGestureIntentThroughThePolicyPipeline(self):
+        business = self.files("features") + [self._app + p for p in (
+            "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt",
+            "accessibility/gesture/GestureCalibrationController.kt", "adapters/android/gestures/AndroidGestureCalibrationHost.kt")]
+        self.assertFalse([(path, p.pattern) for path in business for p in self._raw if p.search(mask_kotlin_non_code(self.source(path)))])
+        pipeline = self.source(self._runtime + "GesturePolicyPipeline.kt")
+        compiler_path = self._runtime + "GestureCommandCompiler.kt"
+        compiler = self.source(compiler_path)
+        stages = ("validator.validateRequest(request)", "validateExecutionContext(validatedIntentRequest.executionContext)",
+                  "policyManager.select(validatedIntentRequest)", "commandCompiler.compile(validatedRequest, policyDecision)",
+                  "validator.validateAndApprove(command)", "executor.execute(approvedCommand, listener)")
+        positions = [pipeline.find(stage) for stage in stages]
+        self.assertTrue(all(i >= 0 for i in positions))
+        self.assertTrue(all(a < b for a, b in zip(positions, positions[1:])))
+        self.contains_all(compiler, ("validatedRequest: ValidatedGestureRequest", "GestureCommand("))
+        self.assertNotIn("GestureSpec(", pipeline)
+        self.assertIn("GestureCommandCompiler.kt", self.source("gesture/gesture-runtime/build.gradle.kts"))
+        self.assertFalse(list((ROOT / "app/src/main/java").rglob("GestureCommandCompiler.kt")))
+        horizontal = "gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicy.kt"
+        horizontal_types = {r"\bGesturePoint\b", r"\bGesturePathCommand\b", r"\bGestureStrokeSpec\b"}
+        codes = {path: mask_kotlin_non_code(self.source(path)) for path in self.files()}
+        self.assertFalse([(path, p.pattern) for path, code in codes.items() if path not in self._trusted
+                          for p in self._raw if p.search(code) and not (path == horizontal and p.pattern in horizontal_types)])
+        self.assertFalse([p for p, c in codes.items() if p != horizontal and p not in self._trusted and re.search(r"\bHorizontalSwipePolicy\b", c)])
+        self.assertFalse([p for p, c in codes.items() if p not in (compiler_path, self._command) and re.search(r"\bGestureCommand\s*\(", c)])
+        self.assertFalse([p for p, c in codes.items() if p not in (compiler_path, self._gateway) and re.search(r"\bGestureSpec\s*\(", c)])
+        self.assertFalse([p for p, c in codes.items() if p != self._android + "AndroidGestureDispatcher.kt" and re.search(r"service\.dispatchGesture\s*\(", c)])
+        contract = self.source(self._gateway)
+        self.assertIn("interface AccessibilityGateway :", contract)
+        self.assertNotIn("GestureExecutionPort", contract.split("interface AccessibilityGateway :", 1)[1].split("\n}", 1)[0])
+
+    # ArchitectureBoundaryTest#gestureExecutionRequiresRuntimeOnlyValidatedAndApprovedTypes
+    def test_gestureExecutionRequiresRuntimeOnlyValidatedAndApprovedTypes(self):
+        self.contains_all(self.source(self._runtime + "GestureValidationTypes.kt"),
+            ("internal class ValidatedGestureRequest private constructor", "internal class ApprovedGestureCommand private constructor"))
+        command = self.source(self._command)
+        self.assertIn("class GestureCommand internal constructor", command)
+        self.assertNotIn("data class GestureCommand", command)
+        self.contains_all(self.source(self._runtime + "GesturePolicyValidator.kt"),
+            ("ValidatedGestureRequest.issueAfterValidation(request)", "ApprovedGestureCommand.issueAfterValidation(command)"))
+        self.assertIn("approvedCommand: ApprovedGestureCommand", self.source(self._runtime + "GestureExecutionCoordinator.kt"))
+        self.assertIn("GestureValidationTypes.kt", self.source("gesture/gesture-runtime/build.gradle.kts"))
+        self.assertFalse([p for p in self.files() if p != self._runtime + "GesturePolicyValidator.kt"
+                          and any(x in mask_kotlin_non_code(self.source(p)) for x in ("ValidatedGestureRequest.issueAfterValidation(", "ApprovedGestureCommand.issueAfterValidation("))])
+        self.assertFalse([p for p in self.files("features") + self.files("adapters")
+                          if re.search(r"\b(ValidatedGestureRequest|ApprovedGestureCommand)\b", mask_kotlin_non_code(self.source(p)))])
+
+    # ArchitectureBoundaryTest#gestureApiIsTheOnlyPublicGestureEntryPoint
+    def test_gestureApiIsTheOnlyPublicGestureEntryPoint(self):
+        files = self.files()
+        self.assertEqual([self._api], [p for p in files if re.search(r"\binterface\s+GestureApi\b", self.source(p))])
+        self.assertFalse([p for p in files if re.search(r"\binterface\s+(?:GesturePolicyPort|InterruptibleGesturePolicyPort)\b", self.source(p))])
+        self.assertFalse([p for p in self.files("features") if re.search(r"\b(?:GestureCommand|GestureSpec|GestureExecutor|ValidatedGestureRequest|ApprovedGestureCommand|GestureGeometryPolicy)\b", self.source(p))])
+
+    # ArchitectureBoundaryTest#androidPlatformGestureDispatchIsConfinedToOneAdapter
+    def test_androidPlatformGestureDispatchIsConfinedToOneAdapter(self):
+        files = self.files()
+        self.assertEqual([self._android + "AndroidGestureDispatcher.kt"],
+            [p for p in files if re.search(r"\bservice\s*\.\s*dispatchGesture\s*\(", self.source(p))])
+        self.assertFalse([p for p in files if p not in (self._runtime + "GestureCommandCompiler.kt", self._command)
+                          and re.search(r"\bGestureCommand\s*\(", self.source(p))])
+
+    # ArchitectureBoundaryTest#gestureApiIsTheOnlyPublicBusinessFacingGestureContract
+    def test_gestureApiIsTheOnlyPublicBusinessFacingGestureContract(self):
+        self.assertTrue((ROOT / self._api).is_file())
+        api = self.source(self._api)
+        self.contains_all(api, ("fun execute(", "fun captureContext("))
+        self.assertIsNotNone(re.search(r"fun cancelActive\s*\(\s*commandId: String", api))
+        self.contains_none(api, ("GestureCommand", "GestureSpec", "GesturePathCommand", "GestureGeometryPolicy",
+            "GestureExecutionPort", "GestureDescription", "AccessibilityService"))
+        build = self.source("gesture/gesture-api/build.gradle.kts")
+        self.assertIn("com/freedom/gesture/api/GestureApi.kt", build)
+        self.assertNotIn("GesturePolicyPort.kt", build)
+        legacy = self.source("core/src/main/kotlin/com/freedom/core/accessibility/gesture/GesturePolicyPort.kt")
+        self.assertIsNone(re.search(r"interface\s+GesturePolicyPort\b", legacy))
+        self.assertIsNone(re.search(r"interface\s+InterruptibleGesturePolicyPort\b", legacy))
+
+    # ArchitectureBoundaryTest#businessAndGestureConsumersUseOnlyTheCanonicalGestureApi
+    def test_businessAndGestureConsumersUseOnlyTheCanonicalGestureApi(self):
+        build = self.source("business/build.gradle.kts")
+        self.assertIn('api(project(":gesture-api"))', build)
+        for module in (":gesture-core", ":gesture-runtime", ":gesture-android"):
+            self.assertNotIn('project("' + module + '")', build)
+        consumers = self.files("features") + self.files("adapters/social") + [self._app + p for p in (
+            "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt", "adapters/android/gestures/AndroidGestureCalibrationHost.kt")]
+        violations = []
+        for p in consumers:
+            source = self.source(p)
+            if "GesturePolicyPort" in source or "InterruptibleGesturePolicyPort" in source:
+                violations.append((p, "legacy public port"))
+            if re.search(r"import\s+com\.freedom\.application\.gesture\.", source):
+                violations.append((p, "runtime implementation import"))
+            if "GestureIntentRequest" in source and not re.search(r"import\s+com\.freedom\.gesture\.api\.GestureApi", source) and not re.search(r"import\s+com\.freedom\.features\.accountbrowse\.ports\.AccountBrowseGesturePort", source):
+                violations.append((p, "gesture consumer missing GestureApi dependency"))
+        self.assertFalse(violations)
+        composition = self.source(self._app + "app/AppCompositionRoot.kt")
+        self.contains_all(composition, ("GestureRuntimeFactory.create(", "val gesturePolicy: PublicGestureApi get() = gestureRuntime"))
+        ai = self.source("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt")
+        self.assertIn("gesturePolicy.cancelActive(interruptedGestureRequestId,", ai)
+        self.assertIsNone(re.search(r"gesturePolicy\s+as\s+", ai))

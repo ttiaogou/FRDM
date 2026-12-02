@@ -1131,3 +1131,52 @@ class DataAdapterAccessBoundaryTest(unittest.TestCase):
                       if any(token in file.read_text(encoding="utf-8") for token in
                              ("getSharedPreferences(", "SharedPreferences.Editor", "android.content.SharedPreferences"))]
         self.assertFalse(violations, "SharedPreferences access must be confined to Data:\n" + "\n".join(violations))
+
+
+class HistoricalAdapterA02BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#momoPageConfigurationIsOwnedByTheMomoSocialAdapter
+    def test_momoPageConfigurationIsOwnedByTheMomoSocialAdapter(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt")
+        serviceSource = service.read_text(encoding="utf-8")
+        forbiddenServiceSymbols = [ "MomoSocialAdapter.Config", "MomoPageInspector.Config", "MomoNavigationController.Config", "MomoFeedGestureController.Config", "MOMO_HOME_NAV_LABELS", "MOMO_DYNAMIC_TAB_LABEL", "PAGE_FINGERPRINT_MAX_NODES", "MIN_DETAIL_NODE_COUNT" ]
+        leakedSymbols = [item for item in forbiddenServiceSymbols if item in serviceSource]
+        self.assertTrue(not leakedSymbols, "Momo page configuration must not be assembled by FreedomAccessibilityService:")
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        adapterSource = adapter.read_text(encoding="utf-8")
+        self.assertTrue(("createDefaultConfig()" in adapterSource), "Momo adapter must own its default page configuration")
+        self.assertTrue(("private val config: Config = createDefaultConfig()" in adapterSource), "Momo adapter must retain an instance config initialized from its default factory")
+        self.assertTrue(("MOMO_DYNAMIC_TAB_LABEL = \"动态\"" in adapterSource), "Momo adapter must own the dynamic-tab labels")
+
+class RetiredDuplicateBoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#removedLegacyDuplicateImplementationsStayAbsent
+    def test_removedLegacyDuplicateImplementationsStayAbsent(self):
+        removed_paths = [
+            "app/src/main/java/com/freedom/accessibility/chat/momo/MomoChatPageInspector.kt",
+            "app/src/main/java/com/freedom/accessibility/chat/momo/MomoChatPageModels.kt",
+            "app/src/main/java/com/freedom/data/MonitorActions.kt",
+            "app/src/main/java/com/freedom/core/accessibility/AccessibilityEventRouter.kt",
+            "app/src/main/java/com/freedom/core/runtime/RunCoordinator.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyMessageObservationCoordinator.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/AiReplyReceivedGreetingsCoordinator.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalListener.kt",
+            "business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRetrySchedule.kt",
+            "app/src/test/java/com/freedom/accessibility/chat/momo/MomoChatPageClassifierTest.kt",
+            "app/src/test/java/com/freedom/runtime/RunModeTest.kt",
+            "app/src/test/java/com/freedom/core/accessibility/AccessibilityEventRouterTest.kt",
+            "app/src/test/java/com/freedom/core/runtime/RunCoordinatorTest.kt",
+        ]
+        roots = ("core/src/main/kotlin", "business/src/main/kotlin",
+                 "gesture/gesture-api/src/main/kotlin", "gesture/gesture-core/src/main/kotlin",
+                 "gesture/gesture-runtime/src/main/kotlin", "gesture/gesture-android/src/main/kotlin")
+        candidates = set(removed_paths)
+        for path in removed_paths:
+            if path.startswith("app/src/main/java/"):
+                candidates.update(root + "/" + path.removeprefix("app/src/main/java/") for root in roots)
+        self.assertFalse([p for p in sorted(candidates) if (ROOT / p).exists()],
+                         "Legacy duplicate implementations must remain absent")
+        base = ROOT / "business/src/main/kotlin/com/freedom/features/aireply"
+        lifecycle = (base / "ReceivedGreetingsTaskController.kt").read_text(encoding="utf-8")
+        flow = (base / "ReceivedGreetingsTaskFlowController.kt").read_text(encoding="utf-8")
+        self.assertNotIn("recoveryRetryCount", lifecycle)
+        self.assertNotIn("nextRecoveryRetryPlan", flow)
+        self.assertNotIn("ReceivedGreetingsRetrySchedule", flow)

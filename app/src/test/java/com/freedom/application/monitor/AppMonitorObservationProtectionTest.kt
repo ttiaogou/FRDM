@@ -1,5 +1,9 @@
 package com.freedom.application.monitor
 
+import com.freedom.core.runtime.PageRecoveryRouteAdapter
+import com.freedom.core.runtime.PageObservationCoordinator
+import com.freedom.core.runtime.PageFingerprint
+import com.freedom.app.registerEntryPageRoutes
 import com.freedom.application.ports.AppLabelResolver
 import com.freedom.application.ports.MonitorPresentationSnapshot
 import com.freedom.application.ports.MonitorSnapshotRepository
@@ -426,5 +430,46 @@ class EntryPageObservationRetryTest {
         retry.update(true)
         assertEquals(0, reads)
         assertEquals(2, scheduler.entries.size)
+    }
+}
+
+/** Original router contract exercises real registered routes and never mutates recovery state. */
+class VerifiedTopLevelRouteBoundaryTest {
+    // ArchitectureBoundaryTest#originalObservationRouterSelectsOnlyVerifiedTopLevelEntryAndNeverSavesCheckpoint
+    @Test
+    fun originalObservationRouterSelectsOnlyVerifiedTopLevelEntryAndNeverSavesCheckpoint() {
+        var scheduled = 0
+        var saved = 0
+        var targetPackage = "com.immomo.momo"
+        val coordinator = PageObservationCoordinator(object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                scheduled++
+                return ScheduledTask { }
+            }
+        })
+        coordinator.registerEntryPageRoutes { targetPackage }
+        coordinator.registerRecoveryAdapter(object : PageRecoveryRouteAdapter {
+            override val routeId = "AI_REPLY_RECEIVED_GREETINGS"
+            override fun matches(fingerprint: PageFingerprint) = !fingerprint.adapterFingerprint.isNullOrBlank()
+            override fun saveCheckpoint() { saved++ }
+        })
+        fun page(kind: String, evidence: String? = null, pkg: String = "com.immomo.momo") =
+            PageFingerprint(pkg, "Activity", kind, evidence)
+
+        assertEquals("ENTRY:AI_REPLY_PRIVATE_MESSAGES", coordinator.matchFingerprint(page("CHAT_LIST")))
+        assertEquals("ENTRY:AI_REPLY_RECEIVED_GREETINGS",
+            coordinator.matchFingerprint(page("NON_CHAT", "window|page=RECEIVED_GREETINGS_LIST|identity")))
+        assertEquals("ENTRY:ACCOUNT_BROWSE", coordinator.matchFingerprint(page("DYNAMIC_FEED", "fresh-feed")))
+        assertNull(coordinator.matchFingerprint(page("UNKNOWN", "fresh-feed")))
+        assertNull(coordinator.matchFingerprint(page("CHAT_DETAIL_CANDIDATE", "fresh-chat")))
+        assertNull(coordinator.matchFingerprint(page("NON_CHAT", "unrelated")))
+        assertNull(coordinator.matchFingerprint(page("DYNAMIC_FEED")))
+        assertNull(coordinator.matchFingerprint(page("CHAT_LIST", pkg = "another.app")))
+        assertNull(coordinator.matchFingerprint(page("CHAT_LIST", "other-evidence")))
+        targetPackage = "another.app"
+        assertNull(coordinator.matchFingerprint(page("CHAT_LIST")))
+        assertEquals(0, scheduled)
+        assertEquals(0, saved)
+        assertEquals(setOf("AI_REPLY_RECEIVED_GREETINGS"), coordinator.registeredRecoveryAdapterIds())
     }
 }

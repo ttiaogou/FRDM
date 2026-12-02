@@ -519,3 +519,176 @@ class FloatingMenuEntryBoundaryTest(unittest.TestCase):
         self.assertTrue(("startMonitoringAfterPermissionChecks()" in toggle))
         self.assertFalse(("hasNotificationPermission()" in start))
         self.assertFalse(("isNotificationEnabled()" in start))
+
+
+class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#readOnlyReadinessAndActualDispatchShareLiveEvaluationWithoutFalseRejectionLogs
+    def test_readOnlyReadinessAndActualDispatchShareLiveEvaluationWithoutFalseRejectionLogs(self):
+        source = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
+        readOnly = source.split("fun inspectRecoveryReadiness()", 1)[-1].split("private fun inspectAutonomousDispatchReadiness()", 1)[0]
+        dispatch = source.split("private fun inspectAutonomousDispatchReadiness()", 1)[-1].split("private fun evaluateCurrentReadiness()", 1)[0]
+        evaluation = source.split("private fun evaluateCurrentReadiness()", 1)[-1].split("private fun currentActiveWindowPackage()", 1)[0]
+        self.assertTrue(("evaluateCurrentReadiness()" in readOnly))
+        self.assertFalse(("emitReadinessRejection" in readOnly))
+        self.assertTrue(("evaluateCurrentReadiness()" in dispatch))
+        self.assertTrue(("emitReadinessRejection(" in dispatch))
+        self.assertTrue(("targetAppReadinessController.evaluate(" in evaluation))
+        self.assertTrue(("inspectPageReadiness(root, currentActivity, mode)" in evaluation))
+        self.assertFalse(("emitReadinessRejection" in evaluation))
+
+    # ArchitectureBoundaryTest#privateFollowUpRouteProofDoesNotAuthorizeUnboundDispatch
+    def test_privateFollowUpRouteProofDoesNotAuthorizeUnboundDispatch(self):
+        gateway = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
+        recovery = gateway.split("fun inspectRecoveryReadiness()", 1)[-1].split("private fun inspectAutonomousDispatchReadiness()", 1)[0]
+        dispatch = gateway.split("private fun inspectAutonomousDispatchReadiness()", 1)[-1].split("private fun evaluateCurrentReadiness()", 1)[0]
+        self.assertTrue(("observeChildPage = true" in recovery))
+        self.assertFalse(("observeChildPage = true" in dispatch))
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        proof = adapter.split("private fun inspectPrivateFollowUpOwnedPage(", 1)[-1].split("override fun beginPrivateFollowUp(", 1)[0]
+        self.assertTrue(("interceptionSettingsPage(root, child)" in proof))
+        self.assertTrue(("MomoAlbumArrivalInspector.isConfirmed" in proof))
+        self.assertTrue(("accessibilityGateway.currentGestureWindow() == live" in proof))
+        self.assertTrue(("observedOwnedChildPage = true" in proof))
+        dispatchReadiness = adapter.split("fun inspectGesturePageReadiness(", 1)[-1].split("private val activeAlbumSelectorPermit", 1)[0]
+        self.assertFalse(("observedOwnedChildPage" in dispatchReadiness))
+
+    # ArchitectureBoundaryTest#privateFollowUpSurvivesTemporaryWriteVetoWithoutRemovingTheVeto
+    def test_privateFollowUpSurvivesTemporaryWriteVetoWithoutRemovingTheVeto(self):
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
+        ownership = runtime.split("private fun ownsPrivateFollowUp(", 1)[-1].split("fun isPrivateFollowUpWriteBlocked()", 1)[0]
+        self.assertTrue(("taskCoordinator?.isCurrent(it)" in ownership))
+        self.assertFalse(("canPerformPrivateMessagesUiAction()" in ownership))
+        begin = runtime.split("private fun startPrivateFollowUp(", 1)[-1].split("private fun privateFollowUpReturnedSnapshot(", 1)[0]
+        self.assertTrue(("!ownsPrivateFollowUp(child) || !canPerformPrivateMessagesUiAction()" in begin))
+        root = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        self.assertTrue(("aiReplyObservationRuntime.isPrivateFollowUpWriteBlocked()" in root))
+
+    # ArchitectureBoundaryTest#greetingFilterIsNewAdmissionOnlyAndReusesIdentityObservation
+    def test_greetingFilterIsNewAdmissionOnlyAndReusesIdentityObservation(self):
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        composition = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        processing = adapter.split("private fun processReceivedGreetingRows(", 1)[-1].split("private fun readSayHiFilterSettings(", 1)[0]
+        profileReturn = processing.split("if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true", 1)[0]
+        finalDecision = profileReturn.find("ConversationFilterPolicy.evaluate(settings, evidence)")
+        self.assertTrue((finalDecision > profileReturn.find("val resolvedContactId = sayHiSelectedContactIdentity")))
+        self.assertTrue((finalDecision > profileReturn.find("val priorSend = priorSendRecords.firstOrNull")))
+        self.assertTrue((profileReturn.find("return dispatchSayHiReadOnlyRowTap(tree, row, target)") > finalDecision))
+        rejection = profileReturn.split("if (decision.result != ConversationFilterResult.ALLOW) {", 1)[-1].split("if (settings.hasEnabledConditions)", 1)[0]
+        self.assertTrue(("markFilterSkipped" in rejection))
+        self.assertTrue(("clearSayHiSelectedGreeting()" in rejection))
+        self.assertTrue(("return true" in rejection))
+        self.assertFalse(("deferSayHiRow(" in rejection))
+        self.assertFalse(("markProcessedRow(" in rejection))
+        self.assertFalse(("persistSayHiTraversalCheckpoint(" in rejection))
+        newCandidates = processing.split("val unprocessedCandidates =", 1)[-1].split("val deferredRetryCandidates =", 1)[0]
+        self.assertTrue(("passesSayHiListFilter" in newCandidates))
+        recoveryCandidates = processing.split("val deferredRetryCandidates =", 1)[-1].split("val candidate =", 1)[0]
+        self.assertTrue(("isDeferredRetryDue" in recoveryCandidates))
+        self.assertFalse(("passesSayHiListFilter" in recoveryCandidates))
+        self.assertTrue((processing.find("val pendingReturns =") < processing.find("val unprocessedCandidates =")))
+        profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private fun dispatchSayHiProfileIdentityScroll(", 1)[0]
+        self.assertEqual(1, len(list(re.compile("accessibilityGateway.inspectActiveWindow").finditer(profile))))
+        evidence = profile.find("MomoConversationFilterEvidenceParser.fromProfile(tree)")
+        self.assertTrue((evidence > profile.find("if (isReceivedGreetingsListConfirmed())")))
+        self.assertTrue((evidence < profile.find("return dispatchSayHiProfileIdentityScroll(tree)")))
+        self.assertTrue(("root.taskLaunchParametersRepository.read().conversationFilterSettings()" in composition))
+
+    # ArchitectureBoundaryTest#presentationRefreshCannotWakeTheBusinessRuntime
+    def test_presentationRefreshCannotWakeTheBusinessRuntime(self):
+        root = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        main = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        actions = (ROOT / "app/src/main/java/com/freedom/adapters/android/MonitorActions.kt").read_text(encoding="utf-8")
+        presenterWiring = root.split("val monitorLogPresenter by lazy", 1)[-1].split("val targetAppReadinessController", 1)[0]
+        runtimeReceiver = service.split("private val refreshReceiver", 1)[-1].split("private val bootRecoveryReceiver", 1)[0]
+        self.assertTrue(("ACTION_PRESENTATION_REFRESH = \"com.freedom.ACTION_PRESENTATION_REFRESH\"" in actions))
+        self.assertTrue(("ACTION_REFRESH = \"com.freedom.ACTION_REFRESH\"" in actions))
+        self.assertTrue(("Intent(MonitorActions.ACTION_PRESENTATION_REFRESH)" in presenterWiring))
+        self.assertFalse(("Intent(MonitorActions.ACTION_REFRESH)" in presenterWiring))
+        self.assertTrue(("MonitorOverlay.update(service)" in presenterWiring))
+        self.assertTrue(("IntentFilter(MonitorActions.ACTION_REFRESH)" in service))
+        self.assertFalse(("MonitorActions.ACTION_PRESENTATION_REFRESH" in service))
+        actionGuard = runtimeReceiver.find("if (intent?.action != MonitorActions.ACTION_REFRESH) return")
+        runtimeRefresh = runtimeReceiver.find("runSessionCoordinator.onExternalRefresh()")
+        self.assertTrue(((actionGuard >= 0) and (runtimeRefresh > actionGuard)))
+        self.assertTrue(("IntentFilter(MonitorActions.ACTION_REFRESH)" in main))
+        self.assertTrue(("addAction(MonitorActions.ACTION_PRESENTATION_REFRESH)" in main))
+        self.assertTrue(("sendBroadcast(Intent(MonitorActions.ACTION_REFRESH).setPackage(packageName))" in main))
+
+
+class HistoricalAdapterA03BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#serviceIsOnlyTheAndroidEventCallbackForwarder
+    def test_serviceIsOnlyTheAndroidEventCallbackForwarder(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt")
+        activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt")
+        pipeline = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt")
+        forwarder = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt")
+        serviceText = service.read_text(encoding="utf-8")
+        compositionRootText = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        activityText = activity.read_text(encoding="utf-8")
+        pipelineText = pipeline.read_text(encoding="utf-8")
+        self.assertTrue(("RunSessionCoordinator(" in compositionRootText), "Application composition root must own the runtime coordinator")
+        self.assertTrue(("accessibilityEventForwarder.accept(event)" in serviceText), "Service must forward raw Android events to the Android entry adapter")
+        self.assertFalse(("accessibilityEventPipeline.process(event, runMode)" in serviceText), "Service must not call the event pipeline directly")
+        self.assertTrue(("AndroidAccessibilitySubscriptionPolicy.acceptsCallbackEvent" in forwarder.read_text(encoding="utf-8")), "The Android event entry must own callback filtering")
+        pipelinePort = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventPipelinePort.kt")
+        self.assertTrue(("AccessibilityEventPipelinePort" in forwarder.read_text(encoding="utf-8")), "The Android event entry must depend on the named pipeline port")
+        self.assertTrue((": AccessibilityEventPipelinePort" in pipelineText), "The Android pipeline must implement the named pipeline port")
+        self.assertTrue(("pageObservationCoordinator?.signal(routedTargetEvent.type)" in pipelineText), "The Android pipeline must signal the shared page observation coordinator")
+        self.assertTrue(("pipeline.process(event, runMode)" in forwarder.read_text(encoding="utf-8")), "The Android event entry must own pipeline forwarding")
+        self.assertTrue(("fun process(event: AccessibilityEvent, runMode: RunMode)" in pipelinePort.read_text(encoding="utf-8")), "The pipeline port must expose normalized event processing")
+        self.assertFalse(("AndroidAccessibilityEventNormalizer" in serviceText), "Service must not normalize Android events directly")
+        self.assertFalse(("DefaultAccessibilityEventRoutePolicy" in serviceText) or ("shouldSuppressDuplicate" in serviceText), "Service must not apply event routing or log de-duplication directly")
+        self.assertTrue(pipelineText.find("AndroidAccessibilityEventNormalizer.normalize(") < pipelineText.find("routePolicy.route("), "Android pipeline must normalize before routing")
+        self.assertTrue(("normalizedEvent.copy(pageGeneration = currentWindowGeneration())" in pipelineText), "AI Reply routing must stamp the current page generation before source classification")
+        self.assertTrue(("unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))" in pipelineText), "Android pipeline must dispatch target events exclusively through the unified entry")
+        self.assertTrue(("eventForRouting.copy(inputOriginDecision = originDecision)" in pipelineText), "Android pipeline must attach the classified origin to global-touch events before dispatch")
+        self.assertTrue(("unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.GlobalTouch(routedTouchEvent))" in pipelineText), "Android pipeline must own global-touch dispatch of the routed event")
+        self.assertTrue(("private val unifiedAccessibilityEntry: UnifiedAccessibilityEntry," in pipelineText), "Unified business event entry must be a non-null mandatory constructor dependency")
+        self.assertFalse(any(item in pipelineText for item in ["dispatchTargetApplicationEvent", "dispatchGlobalTouchEvent", "dispatchActivityTransition"]), "No legacy direct business dispatch callback may coexist with the unified entry")
+        self.assertTrue(("routePolicy.route(" in pipelineText), "Android pipeline must own route policy decisions")
+        self.assertTrue(("RunSessionCommandUseCase(" in compositionRootText), "Composition root must construct the application run-command use case")
+        self.assertTrue(("runSessionCommands.requestStart(" in activityText) and ("runSessionCommands.requestStop()" in activityText), "Activity must submit commands through its injected application use case")
+        self.assertFalse(("RunSessionCoordinator" in activityText), "Activity must not create a runtime coordinator")
+        self.assertFalse(("accountBrowseWorkflow." in serviceText), "Service must not call the Android workflow directly")
+
+    # ArchitectureBoundaryTest#floatingLogIsOptionalAndOverlayPermissionIsOnlyRequestedFromItsManualSwitch
+    def test_floatingLogIsOptionalAndOverlayPermissionIsOnlyRequestedFromItsManualSwitch(self):
+        mainActivity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        configPanel = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
+        monitorStore = (ROOT / "app/src/main/java/com/freedom/data/MonitorStore.kt").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        toggleStart = mainActivity.find("private fun toggleMonitoring()")
+        toggleEnd = mainActivity.find("private fun showTargetEditor()", toggleStart)
+        self.assertTrue(toggleStart >= 0 and toggleEnd > toggleStart, "Monitoring start/stop handler must exist")
+        toggleSource = mainActivity[toggleStart:toggleEnd]
+        self.assertTrue(("isAccessibilityEnabled()" in toggleSource), "Monitoring must keep the accessibility authorization check")
+        self.assertFalse(("canDrawOverlays" in toggleSource), "Monitoring must not require SYSTEM_ALERT_WINDOW")
+        self.assertTrue(("getBoolean(KEY_FLOATING_LOG, false)" in monitorStore), "Floating-log preference must default to off")
+        self.assertTrue(("if (enabled && !Settings.canDrawOverlays(activity))" in configPanel), "Floating-log switch must request overlay access only when manually enabled")
+        self.assertTrue(("repository.setFloatingLogEnabled(enabled)" in configPanel), "Floating-log switch must persist its own enabled state")
+        self.assertFalse(("悬浮窗权限设置" in mainActivity), "Permission settings must not expose a separate overlay permission row")
+        self.assertFalse(("if (!Settings.canDrawOverlays(this))" in service), "Accessibility event monitoring must not stop when overlay permission is absent")
+
+    # ArchitectureBoundaryTest#independentEntryKeepsObservingAndFilteredWindowMetadataNeverDispatchesBusiness
+    def test_independentEntryKeepsObservingAndFilteredWindowMetadataNeverDispatchesBusiness(self):
+        root = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        forwarder = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt").read_text(encoding="utf-8")
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        filtered = forwarder.split("if (!accepted) {", 1)[-1].split("if (isGlobalTouch) onLog(\"全局触摸链路[SERVICE_ACCEPTED]", 1)[0]
+        self.assertTrue(("if (isWindowEvent && isRunRequested() && !eventPackage.isNullOrBlank())" in filtered))
+        self.assertTrue(("onFilteredWindowObservation(eventPackage)" in filtered))
+        self.assertTrue(("return" in filtered))
+        self.assertFalse(("pipeline.process" in filtered))
+        self.assertTrue(("onFilteredWindowObservation = { sourcePackage ->" in service))
+        self.assertTrue(("if (sourcePackage != packageName) dependencies.requestIndependentPageObservation()" in service))
+        self.assertTrue(("entryPageRetry.update(shouldRetry, keepObserving = true)" in root))
+        self.assertTrue(("routeIndependentPageTask(mode, targetTask, generation)" in root))
+        self.assertTrue(("pageObservationCoordinator.matchFingerprint(fingerprint)" in root))
+        self.assertTrue(("registerEntryPageRoutes(monitorRepository::targetPackage)" in root))
+        self.assertTrue(("scheduleReadOnlyObservation = pageObservationCoordinator::scheduleReadOnlyObservation" in root))
+        self.assertFalse(("UnifiedPageObservationBus(" in root))
+        self.assertFalse(("pageObservationSnapshotSource =" in root))
+        request = root.split("fun requestIndependentPageObservation()", 1)[-1].split("val activityEvidenceReader", 1)[0]
+        self.assertTrue(("if (runSessionCoordinator.isPageObservationAllowed()) entryPageObservation.requestSnapshot()" in request))
+        self.assertFalse(("routePageTask(" in request))

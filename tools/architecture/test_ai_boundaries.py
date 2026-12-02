@@ -256,3 +256,45 @@ class PositiveMessageBoundaryTest(unittest.TestCase):
         self.assertIn("rows.filter { it.kind == ChatMessageRowKind.CHAT_MESSAGE }", model)
         self.assertIn("fun hasConfirmedChatRow(", model)
 
+
+class HistoricalAdapterA07BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#aiReplyMessageReadingRespectsFeatureAdapterBoundaryAndRedactsMessageBodies
+    def test_aiReplyMessageReadingRespectsFeatureAdapterBoundaryAndRedactsMessageBodies(self):
+        messageFeatureFiles = sorted((ROOT / "business/src/main/kotlin/com/freedom/features/aireply").rglob("*.kt"))
+        self.assertTrue(messageFeatureFiles)
+        violations = [str(file.relative_to(ROOT)) for file in messageFeatureFiles if any(item in file.read_text(encoding="utf-8") for item in ["import android.", "import androidx.", "com.freedom.adapters.social.momo", "com.immomo.momo", "AccessibilityNodeInfo"])]
+        self.assertTrue(not violations, "AI Reply message feature must remain platform/app neutral:")
+        messageModel = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt").read_text(encoding="utf-8")
+        self.assertTrue(("content=[REDACTED]" in messageModel), "Message content must be redacted from diagnostic toString")
+        self.assertTrue(("currently visible messages" in messageModel), "Visible-message batches must be explicitly bounded/in-memory")
+        messagePort = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/ports/ChatMessagePort.kt").read_text(encoding="utf-8")
+        self.assertTrue(("interface ChatMessagePort" in messagePort), "Feature message reading must use a narrow port")
+        self.assertFalse(("AccessibilityNodeInfo" in messagePort), "Message port must not expose Android nodes")
+        momoAdapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        self.assertTrue(("ChatMessagePort" in momoAdapter), "Momo social adapter must implement the message port")
+        self.assertTrue(("messageComponents.reader.readRecentMessages" in momoAdapter), "Momo reader must be called through the adapter's extracted message component")
+        self.assertTrue(("chatMessagePort = momoSocialAdapter" in (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")), "Runtime must receive the message port through application composition")
+
+    # ArchitectureBoundaryTest#aiReplyObservationReadsMessagesOnlyForKnownChatDetailsAndNeverLogsBodies
+    def test_aiReplyObservationReadsMessagesOnlyForKnownChatDetailsAndNeverLogsBodies(self):
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt").read_text(encoding="utf-8")
+        self.assertTrue(("ChatPageKind.CHAT_DETAIL_CANDIDATE ->" in runtime), "Message reading must be limited to chat detail candidates")
+        self.assertTrue(("MAX_VISIBLE_MESSAGES = 20" in runtime), "Message reading must have a fixed upper bound")
+        self.assertTrue(("batch.summary()" in runtime), "Runtime logs must use redacted batch summaries")
+        self.assertTrue(not ("message.content" in runtime), "Runtime must not log message content")
+        self.assertTrue(not ("saveMessage" in runtime) and not ("persistMessage" in runtime), "Runtime must not persist message content")
+
+    # ArchitectureBoundaryTest#greetingFilterDoesNotEnterPrivateMessagesOrSharedDraftRuntime
+    def test_greetingFilterDoesNotEnterPrivateMessagesOrSharedDraftRuntime(self):
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        processing = adapter.split("private fun processReceivedGreetingRows(", 1)[-1].split("private fun readSayHiFilterSettings(", 1)[0]
+        listFilter = adapter.split("private fun passesSayHiListFilter(", 1)[-1].split("private fun logSayHiFilterDecision(", 1)[0]
+        self.assertEqual(2, len(re.findall("ConversationFilterPolicy\\.evaluate\\(", adapter)))
+        self.assertTrue(("ConversationFilterPolicy.evaluate(settings, evidence)" in processing))
+        self.assertTrue(("ConversationFilterPolicy.evaluate(settings, evidence)" in listFilter))
+        self.assertTrue(("isFilterSkipped(rowKey, evidence)" in listFilter))
+        runtimePaths = [ "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt", "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt", "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt" ]
+        for path in runtimePaths:
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertNotIn("ConversationFilterPolicy", source, "Greeting filter must not enter " + path)
+            self.assertNotIn("MomoSayHiTraversalState", source, "Greeting filter state must not enter " + path)

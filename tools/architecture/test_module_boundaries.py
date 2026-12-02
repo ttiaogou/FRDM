@@ -307,3 +307,105 @@ class PackageDependencyBoundaryTest(unittest.TestCase):
         present = [str(path.relative_to(ROOT)) for base in self._source_roots for relative in old_paths
                    if (path := ROOT / base / "com/freedom" / relative).exists()]
         self.assertFalse(present, "Android implementations remain inside Core/Feature: " + ", ".join(present))
+
+class HistoricalGestureModuleBoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#gestureGradleModulesRespectTheDeclaredDependencyDirection
+    def test_gestureGradleModulesRespectTheDeclaredDependencyDirection(self):
+        expected = {
+            "business/build.gradle.kts": {":core", ":gesture-api"},
+            "core/build.gradle.kts": set(),
+            "gesture/gesture-api/build.gradle.kts": {":core"},
+            "gesture/gesture-core/build.gradle.kts": {":core"},
+            "gesture/gesture-runtime/build.gradle.kts": {":core", ":gesture-api", ":gesture-core"},
+            "gesture/gesture-android/build.gradle.kts": {":core", ":gesture-runtime"},
+        }
+        for path, dependencies in expected.items():
+            source = (ROOT / path).read_text(encoding="utf-8")
+            self.assertEqual(dependencies, set(re.findall(r'project\(\s*"(:[^"]+)"\s*\)', source)), path)
+        runtime = (ROOT / "gesture/gesture-runtime/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('implementation(project(":gesture-core"))', runtime)
+        self.assertNotIn('api(project(":gesture-core"))', runtime)
+        settings = (ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
+        for module in (":app", ":business", ":core", ":gesture-api", ":gesture-core", ":gesture-runtime", ":gesture-android"):
+            self.assertIn('"' + module + '"', settings)
+
+    # ArchitectureBoundaryTest#projectDeclaresBusinessGestureAndCoreGradleModules
+    def test_projectDeclaresBusinessGestureAndCoreGradleModules(self):
+        settings = (ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
+        modules = (":app", ":business", ":core", ":gesture-api", ":gesture-core", ":gesture-runtime", ":gesture-android")
+        for module in modules:
+            self.assertIn('"' + module + '"', settings)
+        for module in modules[1:]:
+            name = module[1:]
+            folder = "gesture/" + name if name.startswith("gesture-") else name
+            self.assertTrue((ROOT / folder / "build.gradle.kts").is_file(), module)
+        core = (ROOT / "core/build.gradle.kts").read_text(encoding="utf-8")
+        geometry = (ROOT / "gesture/gesture-core/build.gradle.kts").read_text(encoding="utf-8")
+        for name in ("GestureDynamicsPolicy.kt", "GestureDynamicsPolicyTest.kt"):
+            # Core names these files in its exclusion list, not its compilation inputs.
+            self.assertIn(name, core)
+            self.assertIn(name, geometry)
+        for name in ("HorizontalSwipeConfig.kt", "HorizontalSwipePolicy.kt", "HorizontalSwipePolicyTest.kt"):
+            self.assertIn(name, geometry)
+
+    # ArchitectureBoundaryTest#gestureGradleDependenciesFollowTheApprovedDirection
+    def test_gestureGradleDependenciesFollowTheApprovedDirection(self):
+        business = (ROOT / "business/build.gradle.kts").read_text(encoding="utf-8")
+        api = (ROOT / "gesture/gesture-api/build.gradle.kts").read_text(encoding="utf-8")
+        geometry = (ROOT / "gesture/gesture-core/build.gradle.kts").read_text(encoding="utf-8")
+        runtime = (ROOT / "gesture/gesture-runtime/build.gradle.kts").read_text(encoding="utf-8")
+        android = (ROOT / "gesture/gesture-android/build.gradle.kts").read_text(encoding="utf-8")
+        app = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("com/freedom/features/**", business)
+        self.assertIn('api(project(":gesture-api"))', business)
+        self.assertIn('api(project(":core"))', business)
+        self.assertFalse(any('project("' + m + '")' in business for m in (":gesture-core", ":gesture-runtime", ":gesture-android")))
+        self.assertIn('implementation(project(":business"))', app)
+        self.assertIn('api(project(":core"))', api)
+        self.assertIn('api(project(":core"))', geometry)
+        self.assertTrue('api(project(":gesture-api")' in runtime and 'implementation(project(":gesture-core"))' in runtime)
+        self.assertNotIn('api(project(":gesture-core"))', runtime)
+        self.assertNotIn('project(":gesture-android")', runtime)
+        self.assertIn('project(":gesture-runtime")', android)
+        self.assertNotIn('project(":gesture-core")', android)
+        self.assertTrue('project(":gesture-runtime")' in app and 'project(":gesture-android")' in app)
+        self.assertFalse("src/main/java/com/freedom/features" in app or "src/main/kotlin/com/freedom/features" in app)
+        self.assertNotIn('project(":gesture-core")', app)
+
+    # ArchitectureBoundaryTest#accountBrowseFeatureNeverExposesAndroidNodeHandlesOrServiceWorkflow
+    def test_accountBrowseFeatureNeverExposesAndroidNodeHandlesOrServiceWorkflow(self):
+        feature = ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse"
+        files = sorted(feature.rglob("*.kt"))
+        self.assertTrue(files)
+        forbidden = ("AccessibilityNodeInfo", "android.graphics.Rect", "android.os.Handler", "import android.", "import androidx.")
+        self.assertFalse([str(p.relative_to(ROOT)) for p in files if any(x in p.read_text(encoding="utf-8") for x in forbidden)])
+        base = ROOT / "app/src/main/java/com/freedom"
+        self.assertFalse((base / "features/accountbrowse/android/AndroidAccountBrowseWorkflow.kt").exists())
+        self.assertFalse((feature / "android/AndroidAccountBrowseWorkflow.kt").exists())
+        self.assertFalse((base / "adapters/social/momo/AccountBrowseAndroidPort.kt").exists())
+        workflow = (base / "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        self.assertIn("private val socialBrowsePort: SocialBrowsePort", workflow)
+        self.assertIn("private val accessibilityGateway: AccessibilityGateway", workflow)
+        for token in ("AccessibilityNodeInfo", "AccessibilityService", "rootInActiveWindow"):
+            self.assertNotIn(token, workflow)
+        adapter = (base / "adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        self.assertNotIn("AccountBrowseAndroidPort", adapter)
+        start = "override fun inspectPage(): BrowsePageEvidence ="
+        end = "override fun inspectDynamicTab():"
+        self.assertIn(start, adapter)
+        page = adapter.split(start, 1)[1].split(end, 1)[0]
+        for token in ("withActiveTargetRoot", "accessibilityGateway.isWindowCurrent(window)", "packageName != targetPackage", "windowAvailable = false"):
+            self.assertIn(token, page)
+        start = "override fun inspectExternalPopup(): PopupEvidence? ="
+        self.assertIn(start, adapter)
+        popup = adapter.split(start, 1)[1].split("override fun inspectFeed():", 1)[0]
+        for token in ("dismissable = false", "dismissTarget = null", "closeBounds = null", "closeTargetBounds = null"):
+            self.assertIn(token, popup)
+        self.assertIn("inspectExternalPopup()", workflow)
+        for token in ("captureVisibleFeedSnapshot(listOnly: Boolean)", "sourceFingerprint = sourceFingerprint", "sourceSnapshot = sourceSnapshot"):
+            self.assertIn(token, adapter)
+        gateway = (base / "adapters/accessibility/android/AndroidAccessibilityGateway.kt").read_text(encoding="utf-8")
+        dispatcher = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt").read_text(encoding="utf-8")
+        self.assertIn("NodeAction.DISMISS -> AccessibilityNodeInfo.ACTION_DISMISS", gateway)
+        self.assertIn("addAll(spec.additionalStrokes)", dispatcher)
+        self.assertIn("override fun <T> withActiveWindowRoot", gateway)

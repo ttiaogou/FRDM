@@ -822,3 +822,77 @@ class TestGovernanceAdmissionTest(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertTrue(guard.test_execution_entry_violations(source.replace(old, new, 1)))
 
+class HistoricalWorkflowDeliveryBoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#ciRunsTheArchitectureGateBeforeAndroidBuild
+    def test_ciRunsTheArchitectureGateBeforeAndroidBuild(self):
+        workflow = (ROOT / ".github/workflows/android-build.yml").read_text(encoding="utf-8")
+        self.assertIn("jobs:", workflow)
+        jobs_section = workflow.split("jobs:", 1)[1]
+        self.assertTrue(jobs_section.strip())
+        markers = list(re.finditer(r"(?m)^  ([A-Za-z0-9_-]+):\s*$", jobs_section))
+        ids = ["arch-guard", "test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql", "publish-apks"]
+        self.assertEqual(ids, [marker.group(1) for marker in markers])
+        jobs = {marker.group(1): jobs_section[marker.end():markers[i+1].start() if i+1 < len(markers) else len(jobs_section)]
+                for i, marker in enumerate(markers)}
+
+        def dependencies(body):
+            match = re.search(r"(?m)^    needs:[ \t]*(.+)$", body)
+            return {part.strip() for part in (match.group(1).strip().strip("[]").split(",") if match else []) if part.strip()}
+
+        arch = jobs["arch-guard"]
+        unit = arch.find("python3 -m unittest discover -s tools/architecture")
+        gate = arch.find("python3 tools/architecture/verify_boundaries.py")
+        self.assertGreaterEqual(unit, 0)
+        self.assertGreaterEqual(gate, 0)
+        self.assertLess(unit, gate)
+        self.assertNotIn("gradle --no-daemon", arch)
+        self.assertIn("ET.parse(path)", arch)
+        for job_id in ("test", "build-freedom-apk", "build-ocr-plugin-apk"):
+            body = jobs[job_id]
+            if job_id != "test":
+                self.assertIn("arch-guard", dependencies(body))
+            self.assertIn("gradle --no-daemon", body)
+
+        test = jobs["test"]
+        for task in (":core:test", ":business:test", ":gesture-core:test", ":gesture-runtime:test",
+                     ":app:testDebugUnitTest", ":ocr-plugin:testDebugUnitTest"):
+            self.assertIn(task, test)
+        self.assertIn("if: always()", test)
+        self.assertIn("python3 tools/architecture/verify_business_results.py", test)
+        freedom, ocr = jobs["build-freedom-apk"], jobs["build-ocr-plugin-apk"]
+        self.assertEqual({"arch-guard"}, dependencies(freedom))
+        self.assertEqual({"arch-guard"}, dependencies(ocr))
+        self.assertIn(":app:assembleDebug", freedom)
+        self.assertIn(":ocr-plugin:assembleDebug", ocr)
+        for task in (":app:assembleDebug", ":ocr-plugin:assembleDebug", ":ocr-plugin:testDebugUnitTest"):
+            self.assertEqual(1, len(re.findall(re.escape(task), workflow)), task)
+        self.assertNotIn("freedomShrinkDebug", workflow)
+        self.assertNotIn("Freedom-slim-debug-apk", workflow)
+        for body, upload, artifact in (
+            (freedom, "Upload Freedom candidate APK", "Freedom-debug-apk-candidate"),
+            (ocr, "Upload OCR plugin candidate APK", "Freedom-OCR-plugin-debug-apk-candidate"),
+        ):
+            key = body.find("- name: Restore optional development signing key")
+            signature = body.find("- name: Verify APK signature (fixed certificate when configured)")
+            upload_index = body.find("- name: " + upload)
+            self.assertGreaterEqual(key, 0)
+            self.assertIn("secrets.FREEDOM_DEV_KEYSTORE_BASE64", body)
+            self.assertTrue(key < signature < upload_index)
+            self.assertIn("tools/ci/development-signing.sh verify", body)
+            self.assertIn(artifact, body)
+        self.assertNotIn("- name: Run OCR plugin unit tests", ocr)
+        publish = jobs["publish-apks"]
+        self.assertEqual({"test", "build-freedom-apk", "build-ocr-plugin-apk", "codeql"}, dependencies(publish))
+        self.assertEqual(2, publish.count("actions/download-artifact@v4"))
+        self.assertIn("Freedom-verified-apks", publish)
+        self.assertIsNone(re.search(r"(?m)^\s*continue-on-error:", workflow))
+        codeql = jobs["codeql"]
+        self.assertIsNotNone(re.search(r"(?m)^    needs: arch-guard\s*$", codeql))
+        for token in ("languages: java-kotlin", "build-mode: manual", "security-extended,security-and-quality",
+                      ":app:compileDebugKotlin", ":app:compileDebugJavaWithJavac", ":ocr-plugin:compileDebugKotlin",
+                      ":ocr-plugin:compileDebugJavaWithJavac", ":app:compileDebugUnitTestKotlin",
+                      ":app:compileDebugUnitTestJavaWithJavac", ":core:testClasses", ":business:testClasses",
+                      ":gesture-core:testClasses", ":gesture-runtime:testClasses"):
+            self.assertIn(token, codeql)
+        self.assertNotIn(":app:assembleDebug", codeql)
+        self.assertNotIn(":ocr-plugin:assembleDebug", codeql)

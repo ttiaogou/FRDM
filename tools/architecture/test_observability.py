@@ -622,3 +622,46 @@ class FloatingCollectionIntentBoundaryTest(unittest.TestCase):
         self.assertTrue("enqueueFloatingAction(intent)" in main)
         self.assertTrue("MonitorActions.ACTION_OPEN_CAPTURE_EXPORT -> showCollectionExportActions()" in main)
         self.assertTrue("const val ACTION_OPEN_CAPTURE_EXPORT" in actions)
+
+
+class HistoricalAdapterA09BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#avatarScreenshotDiagnosticsCannotWriteIdentityBlockCache
+    def test_avatarScreenshotDiagnosticsCannotWriteIdentityBlockCache(self):
+        imageStore = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleImageStore.kt").read_text(encoding="utf-8")
+        self.assertTrue(("visualConflictCandidate" in imageStore), "Avatar difference evidence must remain observable")
+        self.assertFalse(("blockSessionIdentityKey" in imageStore), "Screenshot diagnostics cannot quarantine a business identity")
+        self.assertFalse(("BLOCKED_NAME_ONLY_IDENTITY" in imageStore), "A visual warning is not a confirmed identity conflict")
+
+    # ArchitectureBoundaryTest#serviceDelegatesWindowPreviewAndLogResponsibilitiesToAndroidAdapters
+    def test_serviceDelegatesWindowPreviewAndLogResponsibilitiesToAndroidAdapters(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt")
+        source = service.read_text(encoding="utf-8")
+        compositionRootSource = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        formatter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventFormatter.kt")
+        formatterSource = formatter.read_text(encoding="utf-8")
+        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt")
+        workflowSource = workflow.read_text(encoding="utf-8")
+        runtimeAdapter = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt")
+        runtimeAdapterSource = runtimeAdapter.read_text(encoding="utf-8")
+        previewScheduler = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorPreviewScheduler.kt")
+        previewSchedulerSource = previewScheduler.read_text(encoding="utf-8")
+        logPresenter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorLogPresenter.kt")
+        logPresenterSource = logPresenter.read_text(encoding="utf-8")
+        self.assertFalse(("currentTargetActivityClass" in source), "Service must not own current target Activity state")
+        self.assertFalse(("scanQueued" in source) or ("scanRunnable" in source), "Service must not own the scan Runnable or queue state")
+        self.assertFalse(("private fun scheduleBrowseScan" in source), "Service must not own the scan scheduling implementation")
+        self.assertFalse(("packageManager.getApplicationInfo" in source), "Service must not duplicate PackageManager app-label resolution")
+        self.assertTrue(("AndroidWindowContextTracker()" in compositionRootSource), "Accessibility composition root must create the shared Activity context tracker")
+        self.assertTrue(len(re.findall("windowContextTracker\\.clearActivityClass\\(\\)", source + compositionRootSource)) == 3, "Activity context must be cleared at the same three established lifecycle boundaries across service and composition adapters")
+        self.assertTrue(("AndroidMonitorPreviewScheduler(" in compositionRootSource), "Composition root must create the monitor preview scheduler")
+        self.assertTrue(("AndroidMonitorLogPresenter(" in compositionRootSource), "Composition root must create the log/presentation bridge")
+        self.assertTrue(("resolveAppLabel = appLabelResolver::resolve" in compositionRootSource) and ("appLabelResolver = appLabelResolver" in compositionRootSource), "Event pipeline and tree preview must share one app-label resolver")
+        self.assertTrue(("DEFAULT_DEBOUNCE_MS = 350L" in previewSchedulerSource), "Preview scheduler must retain the 350ms debounce")
+        self.assertTrue(("if (isBrowseRunActive()) scanActiveWindow()" in previewSchedulerSource), "Preview scheduler must recheck the browse-run gate at execution time")
+        self.assertTrue(logPresenterSource.find("persistLog(") < logPresenterSource.find("refreshPresentation()"), "Log presenter must refresh after persisting a log")
+        self.assertTrue(("HH:mm:ss.SSS" in logPresenterSource), "Log presenter must preserve the existing millisecond timestamp format")
+        self.assertTrue(("fun sourceDetails(source: AccessibilitySourceSnapshot?)" in formatterSource), "Central formatter must own immutable source details")
+        self.assertFalse(("private fun accessibilitySourceDetails" in (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt").read_text(encoding="utf-8")), "Pipeline must not contain a second source-details formatter")
+        self.assertFalse(("accessibilitySourceDetails(" in workflowSource), "AccountBrowse workflow must not contain a second source-details formatter")
+        self.assertTrue(("AccessibilityEventFormatter.sourceDetails(event.source)" in workflowSource), "Workflow must use the shared source-details formatter")
+        self.assertTrue(("AccessibilityEventFormatter.sourceDetails(event.source)" in runtimeAdapterSource), "Runtime adapter must use the shared source-details formatter")

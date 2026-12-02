@@ -1062,3 +1062,80 @@ class FloatingLauncherOwnerBoundaryTest(unittest.TestCase):
         self.assertTrue("Failed to show radial action menu" in overlay)
         self.assertTrue("WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS" in overlay)
         self.assertTrue("view.animate()" in overlay)
+
+
+class HistoricalArchitectureA05BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#pageSelectedBrowseStartupDoesNotPublishPreparationWhileWorkflowIsIdle
+    def test_pageSelectedBrowseStartupDoesNotPublishPreparationWhileWorkflowIsIdle(self):
+        source = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt").read_text(encoding="utf-8")
+        start = source.split("override fun onRunStarted(taskId: String, retry: Boolean): Boolean", 1)[-1].split("override fun saveProgressBeforeExit(", 1)[0]
+        retry = start.split("if (retry) {", 1)[-1].split("taskExecutionController.beginRun(", 1)[0]
+        self.assertTrue(("require(taskId == TASK_ID)" in start))
+        self.assertTrue(("ensureTaskOwnership(" in retry))
+        self.assertTrue(("if (workflow().phase == AccountBrowsePhase.IDLE) workflow().startIfIdle()" in retry))
+        self.assertTrue(("return workflow().phase != AccountBrowsePhase.IDLE" in retry))
+        self.assertFalse(("restoreRecoveryAfterServiceReconnect()" in retry))
+        self.assertFalse(("beginRun(" in retry))
+        self.assertTrue(("return workflow().phase != AccountBrowsePhase.IDLE" in start.split("taskExecutionController.beginRun(", 1)[-1]))
+        self.assertFalse(("override fun onPageRuntimeStarted(" in source))
+        self.assertFalse(("override fun onPageRuntimePreparationRetry(" in source))
+
+    # ArchitectureBoundaryTest#ordinaryPagePauseDoesNotInvokeServiceInterruptionOrUserStop
+    def test_ordinaryPagePauseDoesNotInvokeServiceInterruptionOrUserStop(self):
+        browse = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt").read_text(encoding="utf-8")
+        ai = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt").read_text(encoding="utf-8")
+        for source in [browse, ai]:
+            pause = source.split("override fun onRunPaused(", 1)[-1].split("override fun onRunStopped(", 1)[0]
+            self.assertFalse(("onAccessibilityServiceDisconnected(" in pause))
+            self.assertFalse(("persistCheckpointBeforeServiceInterruption(" in pause))
+            self.assertFalse(("clearRecoverySchedulesAfterRunStop(" in pause))
+            self.assertTrue(("awaitingServiceReconnect = false" in pause))
+        self.assertTrue(("workflow().suspendForPageExit()" in browse.split("override fun onRunPaused(", 1)[-1].split("override fun onRunStopped(", 1)[0]))
+        self.assertTrue(("preservePendingRecovery = false" in ai.split("override fun onRunPaused(", 1)[-1].split("override fun onRunStopped(", 1)[0]))
+
+
+class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#serviceDelegatesConnectionRecoveryAndReceiverRegistrationLifecycle
+    def test_serviceDelegatesConnectionRecoveryAndReceiverRegistrationLifecycle(self):
+        service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        recovery = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityServiceRecoveryCoordinator.kt")
+        receiverRegistry = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidServiceReceiverRegistry.kt")
+        self.assertTrue(recovery.is_file(), "A dedicated service recovery coordinator is required")
+        self.assertTrue(receiverRegistry.is_file(), "A dedicated Service receiver registry is required")
+        self.assertTrue(("serviceRecoveryCoordinator.onServiceConnected()" in service), "Service must invoke recovery from the system connection callback")
+        self.assertTrue(("serviceReceiverRegistry.register(\n            targetChangedReceiver" in service), "Service must register its target receiver through the registry")
+        self.assertTrue(("serviceReceiverRegistry.register(gestureCalibrationController.receiver" in service), "Service must register calibration receiver through the registry")
+        self.assertTrue(("serviceReceiverRegistry.unregisterAll()" in service), "Service must unregister all owned receivers during destruction")
+        self.assertFalse(any(item in service for item in [ "targetReceiverRegistered", "refreshReceiverRegistered", "gestureCalibrationReceiverRegistered" ]), "Per-receiver registration booleans must be removed")
+        self.assertFalse(("postDelayed({" in service), "Service must not retain the 500ms recovery callback implementation")
+        recoverySource = recovery.read_text(encoding="utf-8")
+        self.assertTrue(("KEEP_ALIVE_START_DELAY_MS = 500L" in recoverySource), "Recovery delay must remain 500ms")
+        self.assertTrue(("fun onServiceDestroyed()" in recoverySource) and ("cancelPendingKeepAliveStart()" in recoverySource), "Recovery must cancel pending work on Service destruction")
+        self.assertTrue(("host.isRunRequested() && host.isKeepAliveEnabled()" in recoverySource), "Delayed recovery must recheck the run request")
+        self.assertTrue(("host.isOverlayEnabled() && host.isFloatingLogEnabled() && host.canDrawOverlays()" in recoverySource), "Overlay permission must guard only the optional overlay display")
+        self.assertFalse(("host.isFloatingLogEnabled() &&\n                host.canDrawOverlays()" in recoverySource), "Delayed keep-alive must not depend on optional overlay permission")
+        registrySource = receiverRegistry.read_text(encoding="utf-8")
+        self.assertTrue(("it === receiver" in registrySource), "Registry must prevent duplicate receiver registration by identity")
+        self.assertTrue(("runCatching { unregisterReceiver(receiver) }" in registrySource), "Registry must isolate unregister failures")
+
+class PageDrivenRunAuthorizationBoundaryTest(unittest.TestCase):
+    # ArchitectureBoundaryTest#pageDrivenRuntimeNeverReadsOrWritesLegacyModePreferences
+    def test_pageDrivenRuntimeNeverReadsOrWritesLegacyModePreferences(self):
+        base = ROOT / "app/src/main/java/com/freedom"
+        command = (base / "application/runtime/RunSessionCommandUseCase.kt").read_text(encoding="utf-8")
+        coordinator = (base / "application/runtime/RunSessionCoordinator.kt").read_text(encoding="utf-8")
+        repository = (base / "data/MonitorStoreRepository.kt").read_text(encoding="utf-8")
+        store = (base / "data/MonitorStore.kt").read_text(encoding="utf-8")
+        migration = (base / "data/RunModePreferences.kt").read_text(encoding="utf-8")
+        runState = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/RunStatePorts.kt").read_text(encoding="utf-8")
+        recovery = (base / "adapters/accessibility/android/AndroidAccessibilityServiceRecoveryCoordinator.kt").read_text(encoding="utf-8")
+        self.assertTrue("fun requestStart(): Boolean" in command and "state.setRunRequested(true)" in command)
+        self.assertFalse(any(x in runState for x in ("activeMode(", "setActiveMode(", "RunModeSelectionSource")))
+        self.assertFalse(any(x in coordinator for x in ("state.activeMode(", "observedMode", "pageRoutedMode", "resolveActiveModeForRestore", "onObserveCurrentPage == null")))
+        self.assertNotIn("fun markPageRuntimeReady(runGeneration: Long)", coordinator)
+        self.assertFalse(any(x in recovery for x in ("resolveActiveModeForRestore", "pageDriven: Boolean", "restoredRunMode")))
+        self.assertTrue("LegacyRunModeMigration.removeObsoleteSelection(appContext)" in repository and "MonitorStore.removeObsoleteRunMode(appContext)" in repository)
+        self.assertTrue('.remove("keep_account_mode_enabled")' in migration and '.remove("ai_reply_mode_enabled")' in migration)
+        self.assertFalse(".getBoolean(" in migration or ".putBoolean(" in migration)
+        self.assertTrue(".remove(LEGACY_ACTIVE_RUN_MODE)" in store and "getString(LEGACY_ACTIVE_RUN_MODE" not in store and "putString(LEGACY_ACTIVE_RUN_MODE" not in store)
+        self.assertTrue('KEY_RUNNING = "monitor_running"' in store and "putBoolean(KEY_RUNNING, running)" in store)
