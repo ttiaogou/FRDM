@@ -2,6 +2,17 @@
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
+## 故障根因审计第四阶段 4H：旧执行路径与公共职责复查（2026-12-02）
+
+- 仓库 ttiaogou/FRDM，唯一授权分支 PP；reviewedHead `8aab5a1f2683fd527510c5e866e113d022fa410a`，reviewedTree `b3e7c10112342c8965739275c24d0ef38161a4e5`。通过 GitHub 接口施工，无本地工作区。4G Freedom CI [46951030952](https://github.com/ttiaogou/FRDM/actions/runs/46951030952) 自动 push，最终 success；架构日志 173 tests OK，动作日志 GESTURE_BEHAVIOR_PASSED（6 项）、BUSINESS_CAPABILITY_EVIDENCE_PASSED（12 份当前报告、13 能力组）；Freedom/OCR APK 构建与发布 success，CodeQL skipped。此为被审查生产基线的 CI，不是本次文档提交的 CI。
+- 第四阶段累计比较起点 `5eec0c3d858f3911c5fccaa24a1a684f1483a1e1` 至 reviewedHead：9 个提交（4A f38ec862、4B 92f13446、4C b0a340ac、4D cb584b9b / 修复 2eebe431、4E 86c111c6、4F 9f4be3c9 / 修复 8c65367d、4G 8aab5a1f），31 个修改路径（26 生产、5 测试），无增删文件；原有架构检测、CI 配置不在差异中。
+- OWN-25/26/27、OWN-07：4A 的 ActionDispatchFact 及 GestureSubmission/GestureExecutionStatus 映射仍在生产调用；运行时入队接受、平台尝试、完成与 UNKNOWN 分离。4B 的 NavigationTransactionPolicy.submitBack/requiresDestinationVerification 被 MomoSocialAdapter、AiReplyObservationRuntime、AndroidAccountBrowseWorkflow 使用；receipt.accepted 可用于事实/日志，不等于业务到达证明。旧 enum 分支仍有调用，不能仅凭枚举比较认定为旁路或删除候选；第五阶段逐一检查 UNKNOWN 后是否等待独立目标证据。
+- OWN-13：4C 的 MomoInboxIdentityCaptureState.ProfileCapture 持有独立私聊/招呼实例；MomoSocialAdapter 共用 reserveProfileScroll、settleProfileScroll、retireProfileScroll、recordProfileBackSubmission 和身份解析；保留 visit/源任务/窗口与原返回验证。尚未证明全部暂态失败缓存及旧回调缺陷已经消除；不关闭 R09G-G06。
+- OWN-14/16/18/24：4D 的 AiReplyPageEvidence 提供 collectChatWindowEvidence、verifyChatWindowEvidence 等公共证据；ReceivedGreetingsChatEvidence 中三条原门禁入口仍是薄委托，独立屏幕外定位器检查保留，不视为第二状态所有者。4E 的 ChatMessageReadEvidence.outgoingSendEvidenceKeys/sendMessageEvidenceKey、AiReplyDraftCoordinator.refreshPreSendOutgoingBaseline 及 ReplySegmentTaskStatus.requiresReadOnlySendVerification 已接入，原收据、媒体、持久化和发送准入保持独立。真正窗口重建后正向续接、消息和 OCR 结果新鲜度仍待验证（FULL-03、AIOBS-013）。
+- OWN-06/08/09/10/12：4F 普通招呼返回与挂起私聊检查点 re-arm 共用 isConfirmedPrivateInboxRoute / hasPendingGreetingsReturnIntent；verifyGreetingsToPrivateHandoff、tryRearmSuspendedPrivateRecovery 明示源租约，正常续接与异常恢复分别保有原检查点和门禁。仍有 schedulePairedContinuation 调用 recoverRetryablePrivateList("PRIVATE_RESUME_AFTER_GREETINGS")、observePairWake 调用同一方法的 PRIVATE_RESUME_AFTER_PAIR_IDLE；这些确实进入恢复链路，但尚无本轮真机证据判定为误触发或证明招呼二轮回顶根因。保留契约，归第五阶段沿实际状态与检查点证据审计（REC-ISOLATION-001）。
+- OWN-30/31/32：4G RunDiagnosticsManager 两个查询复用 matchesRecentPageTrigger，OCR 来源树管理器和 writer 共用 RunIncidentEvidencePolicy.isValidOcrSourceTree，writer 额外拒绝负窗口 ID；RunIncidentEvidenceStore 继续独立验证 trigger sequence、窗口、代次、时序；AppCompositionRoot 仍注册现有截图提供者及统一观察的 captureAnomalyPage，未另建导出入口。候选允许缺 activity 与最终证据严格匹配不同，不合并。单 worker 忙、超时、窗口失效、容量拒绝仍可能导致现场缺失；OCR LAST_KNOWN 不得冒充故障现场（OBS-CLOSURE-001、AIOBS-013、BP-011/013）。
+- 本次 4H 仅记录复查检查点，不修改生产、测试、配置、规范或既有历史记录；无可直接删除旧生产路径的充分证据。核对累计差异及上述关键入口/调用者，未穷尽全仓动态调用图、全部状态读写、Android 真机和故障 ZIP。阶段四已完成已授权范围收敛与复查；缺陷候选仍 VERIFY_PENDING，不将 CI 通过等同于故障根因清除或真机验收。下一阶段在既有唯一公共实现中结合真实故障证据集中修复，按三条黄金闭环验证，禁止将本记录作为扩展架构或删减门禁授权。
+
 ## 底层保护第六阶段：最终验收与工程收口（2026-12-01）
 
 - reviewedHead: `32e726fbc99566b9f9b8feb0dc5c9001cf669fc1`；reviewedTree: `e023288290eb03696515e7127e25d8a9e7268846`；仓库 ttiaogou/FRDM，分支 PP。实际完整 Freedom CI [46740518728](https://github.com/ttiaogou/FRDM/actions/runs/46740518728) success，源码导出 46740518712 success。六个 job（架构、动作/业务、两个 APK、CodeQL、发布）均 success；两 APK 签名检查与 verified APK artifact 上传通过，不代表不同批次 debug 签名一致或正式设备验收。
