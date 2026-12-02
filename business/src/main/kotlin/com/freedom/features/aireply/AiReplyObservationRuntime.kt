@@ -1985,7 +1985,8 @@ class AiReplyObservationRuntime(
         }
         // A list BACK may first reveal its verified entry-card surface. Only this
         // transaction-scoped adapter proof can admit that normal intermediate transition.
-        val verifiedGreetingsReturnIntermediate = hasPendingGreetingsReturnHandoff() &&
+        val verifiedGreetingsReturnIntermediate = hasPendingGreetingsReturnIntent() &&
+            ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
             !isSendConfirmationPending() && !isConversationDraftPending() &&
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
             inspection.packageName == targetPackage() && inspection.pageKind == ChatPageKind.NON_CHAT &&
@@ -3488,11 +3489,11 @@ class AiReplyObservationRuntime(
     }
 
     /** A return intent is not a recovery transaction or a completed lease transfer.
-     * Both return branches must retain the source task and its pending return.
+     * Only shared lifecycle facts belong here; each admission entry checks its source lease explicitly.
      */
-    private fun hasPendingGreetingsReturnHandoff(): Boolean =
+    private fun hasPendingGreetingsReturnIntent(): Boolean =
         sessionRunStarted && !recoveryContext.pending && receivedGreetingsTaskActive &&
-            awaitingNormalInboxAfterGreetingsReturn && ownsTask(RECEIVED_GREETINGS_TASK_ID)
+            awaitingNormalInboxAfterGreetingsReturn
 
     /** Verify the common destination before selecting normal continuation or checkpoint re-arm.
      * The route proof never completes recovery and never transfers a lease by itself.
@@ -3505,7 +3506,7 @@ class AiReplyObservationRuntime(
         val gate = GREETINGS_TO_PRIVATE_HANDOFF_GATE
         val key = inspection.messageTabPositionKey()
         if (!sessionRunStarted || !isAiReplyActive() || userInteractionActive ||
-            !hasPendingGreetingsReturnHandoff() ||
+            !hasPendingGreetingsReturnIntent() || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
             isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() ||
             !isConfirmedPrivateInboxRoute(
@@ -3559,7 +3560,7 @@ class AiReplyObservationRuntime(
         matchedRouteId: String?
     ): Boolean {
         val suspended = suspendedPrivateRecovery ?: return false
-        if (!hasPendingGreetingsReturnHandoff() ||
+        if (!hasPendingGreetingsReturnIntent() || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
             isSendConfirmationPending() || isConversationDraftPending() ||
             !isConfirmedPrivateInboxRoute(
                 observation, inspection, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
