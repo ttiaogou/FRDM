@@ -222,13 +222,16 @@ class OcrManager(context: android.content.Context) : Closeable {
                 }
                 // Observe the existing call only: no extra worker, Binder call, cancellation or retry.
                 idleHandler.postDelayed(slowWarning, OcrPerformanceDiagnostics.SLOW_REQUEST_MS)
-                val diagnosticChannel = diagnosticRunId?.let { runId ->
-                    runCatching {
-                        OcrPluginDiagnosticChannel.open(diagnostics, runId, requestId, attempt,
-                            plugin.descriptor.info.capabilities?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true,
-                            observation)
-                    }.getOrNull()
-                }
+                val diagnosticChannel = runCatching {
+                    val supported = plugin.descriptor.info.capabilities?.getBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE) == true
+                    if (diagnosticRunId != null) {
+                        OcrPluginDiagnosticChannel.open(diagnostics, diagnosticRunId, requestId, attempt, supported, observation)
+                    } else if (diagnosticListeners.isNotEmpty()) {
+                        OcrPluginDiagnosticChannel.open(supported) { level, message ->
+                            emitDiagnostic("OCR_PLUGIN_DIAGNOSTIC requestId=$requestId;attempt=$attempt;level=${level.name};$message")
+                        }
+                    } else null
+                }.getOrNull()
                 val result = try {
                     requireCurrentRead()
                     diagnosticChannel?.let {

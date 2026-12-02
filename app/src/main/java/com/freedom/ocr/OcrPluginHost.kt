@@ -824,7 +824,9 @@ internal class OcrPluginBinding(
         val appInfo = serviceInfo.applicationInfo
         val serviceFacts = "component=${component.flattenToShortString()};exported=${serviceInfo.exported};" +
             "serviceEnabled=${serviceInfo.enabled};packageEnabled=${appInfo.enabled};" +
-            "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"}"
+            "permission=${serviceInfo.permission ?: "NONE"};uid=${appInfo.uid};process=${serviceInfo.processName ?: "DEFAULT"};" +
+            "stopped=${appInfo.flags and ApplicationInfo.FLAG_STOPPED != 0};" +
+            "versionCode=${packageRevision.versionCode};lastUpdateTime=${packageRevision.lastUpdateTime}"
         onDiagnostic("OCR_BIND_ATTEMPT $serviceFacts")
         registration.initialize(::close) {
             val accepted = try {

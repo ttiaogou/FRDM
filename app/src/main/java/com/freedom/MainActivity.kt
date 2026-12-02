@@ -86,7 +86,19 @@ class MainActivity : Activity() {
     private var pendingOcrPluginApk: com.freedom.ocr.DownloadedOcrPluginApk? = null
     private var awaitingOcrInstallPermission = false
     private val ocrPreflightLock = Any()
-    @Volatile private var ocrPreflightRunning = false
+    private var ocrPreflight: OcrForegroundProbe? = null
+
+    /** UI-scoped readiness only: OCR connection state stays in the shared OcrManager. */
+    internal class OcrForegroundProbe {
+        val completion = java.util.concurrent.CountDownLatch(1)
+        private val activationPermit = java.util.concurrent.atomic.AtomicReference<Any?>(null)
+
+        fun authorize(permit: Any) { activationPermit.set(permit) }
+        fun revoke(permit: Any) { activationPermit.compareAndSet(permit, null) }
+        fun cancelActivation() { activationPermit.set(null) }
+        fun canActivate(foregroundAllowed: () -> Boolean): Boolean =
+            activationPermit.get() != null && foregroundAllowed()
+    }
     private var lastOcrPreflightStartedAtMillis = 0L
     private var suppressFloatingButtonOnPause = false
     private var pendingFloatingAction: String? = null
@@ -156,15 +168,21 @@ class MainActivity : Activity() {
      * service and reads PluginInfo, so it verifies more than the APK package's mere presence.
      * The short cooldown avoids duplicate probes from the initial onCreate/onResume pair.
      */
-    private fun maybeStartOcrPluginPreflight() {
+    private fun maybeStartOcrPluginPreflight(explicitStartPermit: Any? = null): OcrForegroundProbe? {
         val now = android.os.SystemClock.elapsedRealtime()
-        synchronized(ocrPreflightLock) {
-            if (ocrPreflightRunning || (lastOcrPreflightStartedAtMillis > 0L &&
-                    now - lastOcrPreflightStartedAtMillis < OCR_PREFLIGHT_COOLDOWN_MS)) {
-                return
+        val probe = synchronized(ocrPreflightLock) {
+            ocrPreflight?.let { current ->
+                explicitStartPermit?.let(current::authorize)
+                return current
             }
-            ocrPreflightRunning = true
+            if (explicitStartPermit == null && lastOcrPreflightStartedAtMillis > 0L &&
+                now - lastOcrPreflightStartedAtMillis < OCR_PREFLIGHT_COOLDOWN_MS
+            ) return null
             lastOcrPreflightStartedAtMillis = now
+            OcrForegroundProbe().also {
+                explicitStartPermit?.let(it::authorize)
+                ocrPreflight = it
+            }
         }
         val appContext = applicationContext
         val ocrManager = OcrManager.shared(appContext)
@@ -175,25 +193,47 @@ class MainActivity : Activity() {
                 }
             }
         }
-        Thread({
-            // 预检和正式 OCR 使用同一个进程级 OcrManager；成功连接会保留，不在预检结束时解绑。
-            val result = runCatching { ocrManager.preflight() }
-            runOnUiThread {
-                diagnosticSubscription.close()
-                synchronized(ocrPreflightLock) { ocrPreflightRunning = false }
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val message = result.fold(
-                    onSuccess = { plugin ->
-                        "OCR 插件启动预检：${plugin.info.name.ifBlank { plugin.packageName }} 已通过 Binder 连接与 PluginInfo 验证；连接保留供正式 OCR 复用"
-                    },
-                    onFailure = { failure ->
-                        val kind = (failure as? com.freedom.ocr.OcrPluginException)?.failureKind
-                        "OCR 插件启动预检失败${kind?.let { "[$it]" }.orEmpty()}：${failure.message ?: failure.javaClass.simpleName}"
-                    }
-                )
-                monitorRepository.addLog(timestamp() + "  " + message)
+        fun finishProbe() {
+            diagnosticSubscription.close()
+            probe.cancelActivation()
+            synchronized(ocrPreflightLock) {
+                if (ocrPreflight === probe) ocrPreflight = null
             }
-        }, "Freedom-OCR-Startup-Preflight").apply { isDaemon = true }.start()
+            probe.completion.countDown()
+        }
+        val worker = Thread({
+            try {
+                // The opportunistic startup probe stays service-only unless a live user start
+                // command explicitly authorizes the existing foreground activation fallback.
+                val result = runCatching {
+                    ocrManager.preflight(allowActivityWake = {
+                        probe.canActivate(::canExplicitlyActivateOcrPlugin)
+                    })
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val message = result.fold(
+                        onSuccess = { plugin ->
+                            "OCR 插件启动预检：${plugin.info.name.ifBlank { plugin.packageName }} 已通过 Binder 连接与 PluginInfo 验证；连接保留供正式 OCR 复用"
+                        },
+                        onFailure = { failure ->
+                            val kind = (failure as? com.freedom.ocr.OcrPluginException)?.failureKind
+                            "OCR 插件启动预检失败${kind?.let { "[$it]" }.orEmpty()}：${failure.message ?: failure.javaClass.simpleName}"
+                        }
+                    )
+                    monitorRepository.addLog(timestamp() + "  " + message)
+                }
+            } finally {
+                finishProbe()
+            }
+        }, "Freedom-OCR-Startup-Preflight").apply { isDaemon = true }
+        try {
+            worker.start()
+        } catch (failure: Exception) {
+            finishProbe()
+            monitorRepository.addLog(timestamp() + "  OCR 启动预检线程不可用：${failure.javaClass.simpleName}")
+        }
+        return probe
     }
 
     /** Recover abandoned AI sample runs off the UI thread after an earlier process exit. */
@@ -411,7 +451,7 @@ class MainActivity : Activity() {
         val discoveryStatus: String?,
     )
 
-    // Only the existing user-initiated OCR screens may request explicit plugin activation.
+    // Only explicit user OCR actions or the live foreground run-start command may activate.
     // STOPPED is not an authorization condition; the live foreground and run intent remain authoritative.
     private fun canExplicitlyActivateOcrPlugin(): Boolean =
         activityResumed && !isFinishing && !isDestroyed && !monitorRepository.isRunRequested()
@@ -1173,7 +1213,14 @@ class MainActivity : Activity() {
                             append(failure.javaClass.simpleName).append(": ")
                                 .append(failure.message ?: "无详细错误信息")
                             append("\n当前状态：").append(manager.currentState().name)
-                            val recent = synchronized(diagnostics) { diagnostics.takeLast(8) }
+                            val (stages, recent) = synchronized(diagnostics) {
+                                diagnostics.filter { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(24) to
+                                    diagnostics.filterNot { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(8)
+                            }
+                            if (stages.isNotEmpty()) {
+                                append("\n\n插件阶段诊断：\n")
+                                append(stages.joinToString("\n"))
+                            }
                             if (recent.isNotEmpty()) {
                                 append("\n\n状态机诊断：\n")
                                 append(recent.joinToString("\n"))
@@ -1697,19 +1744,35 @@ class MainActivity : Activity() {
     }
 
     private fun cancelPendingRunStart() {
+        synchronized(ocrPreflightLock) { ocrPreflight?.cancelActivation() }
         runStartWaitWorker?.interrupt()
         runStartWaitWorker = null
     }
 
-    /** Wait only for diagnostics, without changing user intent or holding MonitorStore. */
-    private fun prepareRunStart(): Boolean {
+    /** Preserve diagnostic sealing; allow a bounded, best-effort OCR probe before leaving
+     * the foreground. Plugin absence/failure must not gate non-OCR business or run intent. */
+    private fun prepareRunStart(ocrPreflightAttempted: Boolean): Boolean {
         val port = diagnostics
-        if (port.isReadyForRunStart()) return true
+        if (ocrPreflightAttempted && port.isReadyForRunStart()) return true
         if (runStartWaitWorker != null) return false
         val expectedTarget = monitorRepository.targetPackage()
+        val activationPermit = Any()
+        val probe = if (ocrPreflightAttempted) null else maybeStartOcrPluginPreflight(activationPermit)
+        if (probe == null && port.isReadyForRunStart()) return true
         val worker = Thread({
             val currentWorker = Thread.currentThread()
             val ready = runCatching { port.awaitReadyForRunStart() }.getOrDefault(false)
+            val probeCompleted = try {
+                ready && (probe == null || probe.completion.await(
+                    OCR_RUN_START_PREFLIGHT_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS
+                ))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            } finally {
+                // A cancelled/expired start must not revoke a newer explicit start's permit.
+                probe?.revoke(activationPermit)
+            }
             runOnUiThread {
                 if (runStartWaitWorker !== currentWorker) return@runOnUiThread
                 runStartWaitWorker = null
@@ -1718,8 +1781,11 @@ class MainActivity : Activity() {
                     monitorRepository.targetPackage() != expectedTarget
                 ) return@runOnUiThread
                 if (ready && port.isReadyForRunStart()) {
+                    if (!probeCompleted) {
+                        monitorRepository.addLog(timestamp() + "  OCR_START_PREFLIGHT_WAIT_EXPIRED：不阻断统一观察；后续仅通过服务连接恢复")
+                    }
                     // Recheck target and required permission in the original UI command.
-                    startMonitoringAfterPermissionChecks()
+                    startMonitoringAfterPermissionChecks(ocrPreflightAttempted = true)
                 } else {
                     monitorRepository.addLog(timestamp() + "  运行启动等待：上一轮诊断尚未封存；未改变运行授权")
                     Toast.makeText(this, "上一次运行仍在封存，请稍后重新启动", Toast.LENGTH_LONG).show()
@@ -1732,13 +1798,14 @@ class MainActivity : Activity() {
             worker.start()
         } catch (failure: Exception) {
             runStartWaitWorker = null
+            probe?.revoke(activationPermit)
             monitorRepository.addLog(timestamp() + "  运行启动等待线程不可用：${failure.javaClass.simpleName}；未改变运行授权")
             Toast.makeText(this, "无法准备运行启动", Toast.LENGTH_LONG).show()
         }
         return false
     }
 
-    private fun startMonitoringAfterPermissionChecks() {
+    private fun startMonitoringAfterPermissionChecks(ocrPreflightAttempted: Boolean = false) {
         // Recheck the required accessibility authorization immediately before committing the
         // run intent. Floating-window permission is deliberately not part of this gate.
         if (!isAccessibilityEnabled()) {
@@ -1754,7 +1821,7 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        if (!prepareRunStart()) return
+        if (!prepareRunStart(ocrPreflightAttempted)) return
         val targetIntent = resolveTargetLaunchIntent(showError = true) ?: return
         // A run authorizes observation; only a fresh page can select a business runtime.
         val started = runCatching { runSessionCommands.requestStart() }.getOrElse { failure ->
@@ -2346,6 +2413,8 @@ class MainActivity : Activity() {
         private const val ARCHIVE_SEAL_WAIT_TIMEOUT_MS = 45_000L
         private const val ARCHIVE_SEAL_POLL_INTERVAL_MS = 350L
         private const val OCR_PREFLIGHT_COOLDOWN_MS = 10_000L
+        // Bounded UI wait only; neither the plugin's connect nor inference deadline is changed.
+        private const val OCR_RUN_START_PREFLIGHT_WAIT_MS = 8_000L
         private val PACKAGE_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     }
 }

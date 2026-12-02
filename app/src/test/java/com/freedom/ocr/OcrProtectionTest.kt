@@ -35,6 +35,45 @@ class OcrProtectionTest {
         assertEquals("WAKE_SKIPPED_STOPPED_STATE_UNKNOWN", ocrActivityWakeRejection(true, true, true, null))
     }
 
+    @Test fun foregroundStartPermitCanAuthorizeExistingProbeAndCannotLeakToLaterRun() {
+        val probe = com.freedom.MainActivity.OcrForegroundProbe()
+        val first = Any()
+        val next = Any()
+        assertFalse(probe.canActivate { true })
+        probe.authorize(first)
+        assertTrue(probe.canActivate { true })
+        assertFalse(probe.canActivate { false })
+        probe.authorize(next)
+        probe.revoke(first)
+        assertTrue(probe.canActivate { true })
+        probe.revoke(next)
+        assertFalse(probe.canActivate { true })
+        probe.authorize(next)
+        probe.cancelActivation()
+        assertFalse(probe.canActivate { true })
+    }
+
+    @Test fun standaloneDiagnosticDrainPreservesNativeStageAndTerminalFrame() {
+        val records = mutableListOf<Pair<com.freedom.core.logging.RunLogLevel, String>>()
+        val drain = OcrPluginDiagnosticDrain { level, message -> records += level to message }
+        val wire = org.autojs.plugin.paddle.ocr.api.OcrPluginDiagnosticWire
+        fun frame(level: String, elapsed: Long, message: String) =
+            requireNotNull(wire.encode(level, elapsed, message)).toString(Charsets.UTF_8).trimEnd('\n')
+        drain.read(sequenceOf(
+            frame("INFO", 10L, "OCR_NATIVE_RUN requestId=ocr-1;model=detection;phase=START"),
+            frame("WARN", 5_010L, "OCR_INFERENCE_DEADLINE requestId=ocr-1;phase=TERMINATION_REQUESTED"),
+            frame("INFO", 5_100L, "OCR_PLUGIN_DIAGNOSTIC_END dropped=0"),
+            frame("INFO", 5_101L, "OCR_NATIVE_RUN requestId=other;phase=START")
+        ))
+        drain.finish(false)
+        assertEquals(3, drain.received)
+        assertEquals(4, records.size)
+        assertTrue(records[0].second.contains("model=detection;phase=START"))
+        assertEquals(com.freedom.core.logging.RunLogLevel.WARN, records[1].first)
+        assertTrue(records.last().second.contains("status=PLUGIN_END"))
+        assertFalse(records.any { it.second.contains("requestId=other") })
+    }
+
     @Test fun cachedInstallationMustMatchEvenForSameVersionReinstall() {
         val bound = OcrPackageRevision(42L, 1000L)
         assertTrue(ocrPackageRevisionMatches(bound, OcrPackageRevision(42L, 1000L)))

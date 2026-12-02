@@ -303,3 +303,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | BP-007/010/011 / AIOBS-002/006 | BP-007 部分整改：启动封存等待、归档扫描、AI 配置及 PNG 编码移出主线程；MonitorStore.setRunning 同步 commit、RunDiagnosticsManager 初始化/恢复/marker 写入、LocalReplyTaskRepository/LocalReplySegmentTaskRepository 同步事务及 MomoChatSessionSampleStore 同步归档/节点写入仍有源码缺口，禁止冒充完全消除。BP-010：取消任务/滚动容量测试；BP-011：单截图 worker、FIFO 写入及封存后拒绝迟到，CI 46740518728 RunDiagnosticsStabilityTest 5/5 通过。BP-007 源码未结，BP-010/011 Android 实测未执行 | VERIFY_PENDING |
 | BP-008 / AIOBS-007/010 | OcrReviewStore 256 MiB/8192节点准入、原子更新、超限拒绝且旧证据保留；CI 46740518728 OcrProtectionTest 5/5 通过（签名与4项存储组件场景）。设备外部存储原子移动、历史超限和吞吐/保留周期仍待验，不自动删除旧样本 | VERIFY_PENDING |
 | BP-013 / R10-003 | 节点采集缺失原因与精确触发序列关联，封存 node_tree_status.json，AI 导出区分有效关联与缺失；CI 46740518728 RunDiagnosticsStabilityTest 5/5（含缺失状态）与架构门禁通过。真实窗口/节点权限及各种故障路径完整性未验 | VERIFY_PENDING |
+
+## OCR-REG-001：覆盖更新后绑定拒绝与独立推理超时（第五阶段 OCR 专项）
+
+- PP 审计基线 `05011b5e90b43fae770dc5f0791d6fd55d5ebfaf`；11 月 29 日末源码对照 `47d2bccbbfc2848bf958d342c25bba57aa6ff58a`，用户确认 11 月 30 日之前运行正常，具体设备 APK SHA 未取得。11 月 27 日五秒期限已存在；11 月 30 日后 `616ff8f` 增加批次预检，`caedf90` 有界传输与信任保护，`faf18bd` 新增默认 service-only 激活门禁及期限/连接隔离，`2baab3b` 恢复显式前台 OCR 激活。不得以源码时点代替实际设备安装身份。
+- 最新原始 ZIP SHA-256 `5eca8bf53350353b32c3559c78cd8c4dde1a55fab2884ee3cb5c085afa4058dc`：seq791–803 首次两次 bindService false、seq795 WAKE_SKIPPED_SERVICE_ONLY；6 批、12 次绑定拒绝，无推理；用户主动停止。较早 ZIP `49619ac994dc1959b8164691b2fc903ab1290d1df1d98612cd3110b61b8ed8c7` 存在真实成功 Binder 调用。独立测试截图 720x1600，SERVICE_READY 后 Binder 调用 5718ms，FREEDOM_OCR_INFERENCE_TIMEOUT；不证明 Native 死锁、不证明两次故障同因。
+- 源码退化：启动及业务 preflight 默认禁用原激活路径；独立 OCR 无运行 ID 时未开已有插件诊断管道。复用 MainActivity 原有预检及运行启动等待入口：显式用户启动可授权同一在途预检进行前台插件激活，取消/离开/等待结束撤销；最多等待 8s OCR 预检（不作为非 OCR 业务成功门禁），运行中仍 service-only，不修改签名、传输、期限、恢复/操作权、手势、指纹及持久化。NoDisplay 激活如触发 Activity pause，原 UI 取消语义仍生效。独立测试复用同一有界管道及解码器显示阶段诊断；绑定诊断增加 stopped、versionCode、lastUpdateTime。未修改插件引擎，推理耗时根因待完整阶段证据。
+- OcrProtectionTest 增加显式许可/撤销代次和独立诊断终止帧保护。旧 CI 与真机成功不替代本次验证，状态 VERIFY_PENDING；完整 CI、同设备覆盖更新后独立测试及两轮业务验证待执行。原始 ZIP、截图、消息正文不入仓。
