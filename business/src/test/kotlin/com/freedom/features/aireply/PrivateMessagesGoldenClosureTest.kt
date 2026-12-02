@@ -258,6 +258,8 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
+        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true)
+        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true, stopDuringRecovery = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
     }
 
@@ -321,6 +323,44 @@ class PrivateMessagesGoldenClosureTest {
             selectionClass = "PRIVATE_CHAT",
             rowClippedAtViewportEdge = false
         )
+}
+
+/** One synthetic foreign-window disturbance for all three golden entrances. The
+ * platform evidence is injected; production owners must run their own callbacks.
+ * A READY flag, a queued handle, or a recovery log alone can never satisfy progress. */
+internal object GoldenExternalWindowInterference {
+    const val REASON = "EXTERNAL_WINDOW_OBSCURED"
+    const val PACKAGE = "com.android.systemui"
+
+    fun obscured(page: ChatPageSnapshot): ChatPageSnapshot = page.copy(
+        packageName = PACKAGE, activityClass = "ExternalWindow",
+        pageKind = ChatPageKind.UNKNOWN, scannedNodeCount = 0,
+        messageListCount = 0, editableInputCount = 0, sendActionCount = 0,
+        messageRelatedViewIdCount = 0, chatTitleText = null,
+        messageListTarget = null, inputFieldTarget = null,
+        sessionListNavigationTarget = null, chatListCandidates = emptyList(),
+        windowGeneration = page.windowGeneration + 1L
+    )
+
+    fun requireProgressAfterReady(
+        owner: String, nextDelay: () -> Long?, runNext: () -> Unit, progressed: () -> Boolean
+    ) {
+        var elapsed = 0L
+        var callbacks = 0
+        while (!progressed()) {
+            val delay = nextDelay()
+            assertTrue("$owner: READY but original business has no scheduled successor",
+                delay != null)
+            val boundedDelay = requireNotNull(delay)
+            assertTrue("$owner: invalid/unbounded recovery delay=$boundedDelay",
+                boundedDelay in 0L..30_000L)
+            elapsed += boundedDelay
+            assertTrue("$owner: READY but original business did not resume within test budget",
+                elapsed <= 120_000L && ++callbacks <= 128)
+            runNext()
+        }
+        assertTrue("$owner: no actual original-business progress", progressed())
+    }
 }
 
 internal object GoldenRuntimeFailureInjections {
@@ -428,6 +468,17 @@ internal object GoldenRuntimeFailureInjections {
                 steps++
             }
             assertTrue("Condition not reached after $steps scheduler steps", condition())
+        }
+
+        private fun requireSilentRecovery(
+            runtime: AiReplyObservationRuntime, scheduler: FakeScheduler, owner: String,
+            progressed: () -> Boolean
+        ) {
+            // Simulate delivery of the production ModeRuntimePort recovery notice.
+            // No target accessibility event or direct full inspection after READY.
+            assertTrue("$owner did not accept recovered-route observation", runtime.requestPageRouteObservation())
+            GoldenExternalWindowInterference.requireProgressAfterReady(
+                owner, scheduler::shortestPendingDelay, scheduler::runNextShortestDelay, progressed)
         }
 
         private fun greetingDraftTestPort(): FakeChatPort {
@@ -648,8 +699,8 @@ internal object GoldenRuntimeFailureInjections {
             val secondAnswer = "明天再聊呀"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
                     "MODEL_READY_LOST", "RUNTIME_READY_LOST", "SEND_CONTROL_READY_LOST",
-                    "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST")) {
-                val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST")
+                    "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")) {
+                val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
                 val scheduler = FakeScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -868,20 +919,37 @@ internal object GoldenRuntimeFailureInjections {
                     val resumed = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 5L), snapshot)
                     assertEquals(SendConfirmationResult.WAITING, resumed.status)
                     assertNull(resumed.finalSendConfirmationId)
-                    if (scenario == "NEXT_SEGMENT_READY_LOST") {
+                    if (scenario in setOf("NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")) {
+                        val obscured = GoldenExternalWindowInterference.obscured(snapshot)
+                        assertEquals(ChatPageKind.UNKNOWN, obscured.pageKind)
                         runtimeReady = false
+                        ready = false
                         scheduler.runNext()
                         assertEquals(checkpoint, coordinator.nextSegmentConfirmedObservationId)
                         assertEquals(first, segments[first.taskId])
                         assertEquals(second, segments[second.taskId])
                         assertEquals(previousWrites, writes)
                         assertEquals(2, sendCalls)
+                        if (scenario == "NEXT_SEGMENT_USER_STOPPED") {
+                            val retired = scheduler.pendingCallbacks()
+                            coordinator.resetForRuntimeReset()
+                            assertTrue(tasks.release(lease))
+                            retired.forEach { it() }
+                            assertEquals(first, segments[first.taskId])
+                            assertEquals(previousWrites, writes)
+                            assertEquals(2, sendCalls)
+                            assertEquals(1, modelCalls)
+                            continue
+                        }
                         runtimeReady = true
+                        ready = true
                         val again = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 6L), snapshot)
                         assertEquals(SendConfirmationResult.WAITING, again.status)
                         assertNull(again.finalSendConfirmationId)
                     }
-                    runUntil(scheduler, 30) { sendCalls == 3 && coordinator.isSendConfirmationPending }
+                    GoldenExternalWindowInterference.requireProgressAfterReady(
+                        "$taskId/$scenario", scheduler::shortestPendingDelay, scheduler::runNextShortestDelay
+                    ) { sendCalls == 3 && coordinator.isSendConfirmationPending }
                     assertEquals(secondAnswer, composer)
                     assertEquals(1, modelCalls)
                     val oldOnly = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 6L), snapshot)
@@ -1084,6 +1152,7 @@ internal object GoldenRuntimeFailureInjections {
             requireNotNull(flow.confirmedGreetingSend).sendJournalSaved = true
             val gate = recoveryWriteGate(runtime, coordinator, ReceivedGreetingsTaskController.TASK_ID)
             assertTrue(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
+            port.page = GoldenExternalWindowInterference.obscured(original)
             assertTrue(requestRecovery(runtime, ReceivedGreetingsTaskController.TASK_ID, "PAGE_ROUTE_CHANGED"))
             assertReplyWritesBlocked(gate, coordinator, UiWriteScope.VERIFIED_GREETING_COMPOSER)
             val pending = requireNotNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
@@ -1136,7 +1205,9 @@ internal object GoldenRuntimeFailureInjections {
             // Keep delivery deferred so the assertions observe rebind, not a later send-return callback.
             assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" })
             port.deferNextStructureRead = true
-            observeRecovery(runtime)
+            requireSilentRecovery(runtime, scheduler, "GREETING_ORIGINAL_VISIT") {
+                flow.isActive && port.hasDeferredStructureRead()
+            }
             assertTrue(flow.isActive)
             assertNull(manager.snapshot(ReceivedGreetingsTaskController.TASK_ID))
             assertTrue(gate.permits(UiWriteScope.VERIFIED_GREETING_COMPOSER))
@@ -1218,6 +1289,7 @@ internal object GoldenRuntimeFailureInjections {
             val lease = requireNotNull(tasks.currentLease())
             assertEquals(task, lease.taskId)
             val reads = port.messageReads
+            port.page = GoldenExternalWindowInterference.obscured(detail)
             observeRecovery(runtime)
             port.page = unknown.copy(packageName = "com.immomo.momo", scannedNodeCount = 8, windowGeneration = 3L)
             observeRecovery(runtime)
@@ -1240,7 +1312,9 @@ internal object GoldenRuntimeFailureInjections {
                 contactId = "verified-private-contact", confidence = ContactIdentityConfidence.PLATFORM_ID_VERIFIED
             ))
             port.page = chatDetailSnapshot(windowGeneration = 2L).copy(windowGeneration = 2L)
-            observeRecovery(runtime)
+            requireSilentRecovery(runtime, scheduler, "PRIVATE_IDENTITY_RETURN") {
+                !port.pendingIdentityReturnReinspection && port.messageReads > reads
+            }
             assertNull(manager.snapshot(task))
             assertFalse(port.pendingIdentityReturnReinspection)
             assertTrue(port.messageReads > reads)
@@ -1283,7 +1357,7 @@ internal object GoldenRuntimeFailureInjections {
             val unknown = profile.copy(packageName = "", pageKind = ChatPageKind.UNKNOWN,
                 scannedNodeCount = 0, messageListCount = 0, editableInputCount = 0,
                 sendActionCount = 0, messageRelatedViewIdCount = 0)
-            port.page = unknown
+            port.page = GoldenExternalWindowInterference.obscured(profile)
             observeRecovery(runtime)
             port.page = unknown.copy(packageName = "com.immomo.momo", scannedNodeCount = 8, windowGeneration = 6L)
             observeRecovery(runtime)
@@ -1301,7 +1375,9 @@ internal object GoldenRuntimeFailureInjections {
                 tasks, UiWriteScope.VERIFIED_GREETING_COMPOSER)
             port.receivedGreetingsIdentityProfileProof = true
             port.page = profile
-            observeRecovery(runtime)
+            requireSilentRecovery(runtime, scheduler, "GREETING_IDENTITY_PROFILE") {
+                port.receivedGreetingsIdleSteps > 0
+            }
             assertNull(manager.snapshot(task))
             assertTrue(port.receivedGreetingsIdleSteps > 0)
             assertEquals(0, port.messageReads)
@@ -1325,8 +1401,11 @@ internal object GoldenRuntimeFailureInjections {
             assertReplyWritesBlocked(recoveryWriteGate(runtime, tasks, task), tasks, UiWriteScope.VERIFIED_GREETING_COMPOSER)
         }
 
-        fun verifyPrivateOcrFailureDoesNotReturnOrCount() {
+        fun verifyPrivateOcrFailureDoesNotReturnOrCount(
+            externalInterference: Boolean = false, stopDuringRecovery: Boolean = false
+        ) {
             val scheduler = FakeScheduler()
+            var observing = true
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -1365,13 +1444,48 @@ internal object GoldenRuntimeFailureInjections {
                     }
                 },
                 targetPackage = { "com.immomo.momo" },
-                isAiReplyActive = { true },
+                isAiReplyActive = { observing },
                 onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
             )
             runtime.scheduleInitialObservation()
+            if (externalInterference) {
+                runUntil(scheduler, 180) { scheduler.hasPendingDelay(700L) &&
+                    logs.any { it.contains("AI 消息复读：") } }
+                val original = port.page
+                val readsBeforePopup = port.messageReads
+                val retiredRetry = scheduler.pendingCallback(700L)
+                port.page = GoldenExternalWindowInterference.obscured(original)
+                scheduler.runNextWithDelay(700L)
+                assertEquals(readsBeforePopup, port.messageReads)
+                assertEquals(0, port.navigateBackCalls)
+                assertEquals(0, port.persistedChatSamples)
+                // Window restoration is only a change of platform evidence. A target
+                // event is never delivered; the existing owner must schedule the read.
+                port.page = original
+                if (stopDuringRecovery) {
+                    assertTrue(runtime.requestPageRouteObservation())
+                    val pendingBeforeStop = scheduler.pendingCallbacks()
+                    observing = false
+                    runtime.reset("user stopped during external-window recovery", preservePendingRecovery = false)
+                    // Also deliver retired callbacks to model a callback already dequeued
+                    // by Handler when cancellation occurred.
+                    retiredRetry()
+                    pendingBeforeStop.forEach { it() }
+                    assertEquals(readsBeforePopup, port.messageReads)
+                    assertEquals(0, port.navigateBackCalls)
+                    assertEquals(0, port.persistedChatSamples)
+                    assertFalse(runtime.requestPageRouteObservation())
+                    return
+                }
+                requireSilentRecovery(runtime, scheduler, "PRIVATE_OCR_RETRY") {
+                    port.messageReads > readsBeforePopup
+                }
+                assertEquals(original.messageListTarget?.window, port.lastMessagePage?.messageListTarget?.window)
+                assertEquals(0, port.navigateBackCalls)
+            }
             runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
             assertEquals(0, port.navigateBackCalls)
             assertEquals(0, port.persistedChatSamples)
@@ -1957,6 +2071,10 @@ internal object GoldenRuntimeFailureInjections {
             }
 
             fun pendingCount(): Int = entries.count { !it.cancelled }
+            fun shortestPendingDelay(): Long? = entries.filterNot { it.cancelled }.minOfOrNull { it.delay }
+            fun pendingCallback(delayMillis: Long): () -> Unit =
+                entries.first { !it.cancelled && it.delay == delayMillis }.block
+            fun pendingCallbacks(): List<() -> Unit> = entries.filterNot { it.cancelled }.map { it.block }
             fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
             fun hasPendingDelay(delayMillis: Long): Boolean =
                 entries.any { !it.cancelled && it.delay == delayMillis }

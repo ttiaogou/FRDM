@@ -110,6 +110,63 @@ class PageRecoveryHandoffTest {
         assertTrue(events.all { it.inputOriginEvidence?.contains("businessCompletion=false") == true })
     }
 
+    private fun verifySilentEntryPollAndStop(task: String, mode: RunMode) {
+        val f = Fixture()
+        val owner = if (mode == RunMode.AI_REPLY) f.ai else f.browse
+        val lease = f.start(task, mode)
+        data class Tick(val delay: Long, val callback: () -> Unit, var cancelled: Boolean = false)
+        val ticks = ArrayDeque<Tick>()
+        var externalWindowPresent = true
+        lateinit var retry: EntryPageObservationRetry
+        retry = EntryPageObservationRetry(
+            scheduleReadOnlyObservation = { delay, callback ->
+                val tick = Tick(delay, callback)
+                ticks.addLast(tick)
+                com.freedom.core.runtime.ScheduledTask { tick.cancelled = true }
+            },
+            currentRunGeneration = f.clock::current,
+            isObservationAllowed = f.coordinator::isPageObservationAllowed,
+            onRetry = {
+                f.coordinator.reconcileUnclassifiedPage(f.clock.current(), !externalWindowPresent)
+                retry.update(externalWindowPresent, keepObserving = true)
+            }
+        )
+        fun tick() {
+            val current = ticks.firstOrNull { !it.cancelled } ?: error("No independent page retry")
+            ticks.remove(current)
+            assertTrue(current.delay in 1L..30_000L)
+            current.callback()
+        }
+        f.unknown()
+        retry.update(true, keepObserving = true)
+        tick()
+        assertTrue(owner.recovered.isEmpty())
+        assertNull(f.coordinator.currentWriteRoute())
+        // Only platform evidence changes: no target application event is delivered.
+        externalWindowPresent = false
+        tick()
+        assertEquals(PageRuntimeLifecycle.READY, f.coordinator.currentWriteRoute()?.lifecycle)
+        assertEquals(1, f.notices.size)
+        f.drain()
+        assertEquals(listOf(task), owner.recovered)
+        assertTrue(f.tasks.isCurrent(lease))
+        externalWindowPresent = true
+        tick()
+        externalWindowPresent = false
+        tick()
+        assertEquals(1, f.notices.size)
+        val retired = ticks.firstOrNull { !it.cancelled }?.callback
+        assertNotNull(retired)
+        f.coordinator.stop("user stop while recovery notification queued")
+        retry.cancel()
+        f.drain()
+        retired?.invoke()
+        assertEquals(listOf(task), owner.recovered)
+        assertEquals(1, owner.starts)
+        assertNull(f.coordinator.currentWriteRoute())
+        assertNull(f.tasks.currentLease())
+    }
+
     @Test fun sameTaskRecoveryWakesEachBusinessExactlyOncePerEpisodeWithoutRestart() {
         for ((taskId, mode) in listOf(
             "AI_REPLY_PRIVATE_MESSAGES" to RunMode.AI_REPLY,
@@ -143,6 +200,7 @@ class PageRecoveryHandoffTest {
             assertEquals(0, owner.stops)
             assertTrue(f.tasks.isCurrent(lease))
             assertTrue((if (mode == RunMode.AI_REPLY) f.browse else f.ai).recovered.isEmpty())
+            verifySilentEntryPollAndStop(taskId, mode)
         }
     }
 

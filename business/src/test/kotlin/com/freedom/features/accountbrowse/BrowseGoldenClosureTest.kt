@@ -1,6 +1,7 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.features.aireply.GoldenExternalWindowInterference
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
@@ -83,6 +84,147 @@ class BrowseGoldenClosureTest {
             trace
         )
         verifyInterruptedImageAndFinalWriteRecovery()
+        verifySilentExternalWindowRecovery()
+    }
+
+    /** Exercise real recovery and phase schedulers, with synthetic platform observations.
+     * The fixture performs the adapter's read-only observation callback, never a gesture. */
+    private fun verifySilentExternalWindowRecovery() {
+        data class Pending(val delay: Long, val callback: () -> Unit, var cancelled: Boolean = false)
+        val queue = mutableListOf<Pending>()
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                val pending = Pending(delayMillis, task)
+                queue += pending
+                return ScheduledTask { pending.cancelled = true }
+            }
+        }
+        fun next(): Pending? = queue.filterNot { it.cancelled }.minByOrNull { it.delay }
+        fun runNext() {
+            val pending = requireNotNull(next())
+            pending.cancelled = true
+            pending.callback()
+        }
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
+        var route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
+        var enabled = true
+        val image = BrowsePageEvidence("pkg", "ImageActivity", BrowsePageKind.IMAGE_VIEWER,
+            "original-image-window", 100, "verified", windowId = 21)
+        val feed = image.copy(pageKind = BrowsePageKind.DYNAMIC_FEED, fingerprint = "source-feed")
+        val external = image.copy(packageName = GoldenExternalWindowInterference.PACKAGE,
+            activityClass = "ExternalWindow", pageKind = BrowsePageKind.UNKNOWN, confidence = 0,
+            fingerprint = "", reason = GoldenExternalWindowInterference.REASON)
+        var page = image
+        var imagePhaseExecutions = 0
+        var returnPhaseExecutions = 0
+        var nextObjectExecutions = 0
+        var positionMatches = false
+        lateinit var runtime: AccountBrowseRuntime
+        val noAction: () -> Unit = { error("Unexpected browse phase") }
+        val manager = UnifiedRecoveryTransactionManager({ 1L })
+        runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { enabled }, isSessionEnabled = { enabled },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = { nextObjectExecutions++ }, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = { imagePhaseExecutions++ },
+                waitForImageBrowserReturn = noAction, waitForDetailRestabilize = noAction,
+                checkFeedListReturned = {
+                    returnPhaseExecutions++
+                    if (runtime.observeFeedReturn("original-position", true, positionMatches, 2) ==
+                        FeedReturnVerificationPolicy.Decision.RESTORED
+                    ) {
+                        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+                        runtime.scheduleStep(500L)
+                    } else runtime.scheduleStep(500L)
+                }
+            ), currentRunGeneration = { 1L }, recoveryTransactionManager = manager,
+            onReadOnlyRecoveryObservation = {
+                runtime.observeRecoveryPage(page)
+                val recovered = when (page.pageKind) {
+                    BrowsePageKind.IMAGE_VIEWER -> runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L)
+                    BrowsePageKind.DYNAMIC_FEED -> runtime.observeDynamicFeedFingerprintReadOnly("stable-feed", page, true)
+                    else -> false
+                }
+                // Same adapter boundary as AndroidAccountBrowseWorkflow: recovery
+                // evidence may wake the original phase, not skip its verification.
+                if (recovered && enabled) runtime.scheduleStep(500L)
+            }
+        )
+        val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
+            route.takeUnless { runtime.isRecoveryWriteBlocked() }
+        }
+        runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+        runtime.session.sourceFingerprint = feed.fingerprint
+        runtime.session.detailFingerprint = image.fingerprint
+        val originalProgress = ImagePagingProgress(image.fingerprint,
+            ImageBrowsePlan(ImageSequencePosition(5, 9), ImageSwipeDirection.LEFT, 2),
+            awaitingVerification = true, deadlineAt = 100L)
+        runtime.session.imagePagingProgress = originalProgress
+
+        fun interrupt() {
+            page = external
+            route = route.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED)
+            runtime.observeRecoveryPage(page)
+            assertFalse(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+            assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        }
+        fun awaitProgress(owner: String, condition: () -> Boolean) =
+            GoldenExternalWindowInterference.requireProgressAfterReady(owner, { next()?.delay }, ::runNext, condition)
+
+        interrupt()
+        runNext() // actual recovery timer observes the still-present external window
+        assertEquals(0, imagePhaseExecutions)
+        assertEquals(originalProgress, runtime.session.imagePagingProgress)
+        page = image
+        route = route.copy(lifecycle = PageRuntimeLifecycle.READY)
+        // No target event, no direct runtime.performStep() and no manual verification sample.
+        awaitProgress("BROWSE_IMAGE_ORIGINAL_PHASE") { imagePhaseExecutions == 1 }
+        assertEquals(lease, tasks.currentLease())
+        val resumed = requireNotNull(runtime.session.imagePagingProgress)
+        assertEquals(originalProgress.fingerprint, resumed.fingerprint)
+        assertEquals(0, resumed.confirmedSwipes)
+        assertTrue(resumed.awaitingVerification)
+        assertEquals(ImagePagingProgress.Decision.VERIFIED, resumed.observe(ImageSequencePosition(6, 9), 1002L))
+        val confirmed = runtime.markImagePagingVerified(resumed, 1200L)
+        assertEquals(1, confirmed.confirmedSwipes)
+
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        runtime.session.deadlineAt = Long.MAX_VALUE
+        interrupt()
+        runNext()
+        assertEquals(0, returnPhaseExecutions)
+        assertEquals(0, nextObjectExecutions)
+        page = feed
+        route = route.copy(lifecycle = PageRuntimeLifecycle.READY)
+        awaitProgress("BROWSE_BACK_ORIGINAL_PHASE") { returnPhaseExecutions == 1 }
+        assertEquals(0, nextObjectExecutions)
+        positionMatches = true
+        awaitProgress("BROWSE_BACK_FIRST_POSITION_SAMPLE") { returnPhaseExecutions == 2 }
+        assertEquals(0, nextObjectExecutions)
+        awaitProgress("BROWSE_BACK_VERIFIED_CONTINUATION") { nextObjectExecutions == 1 }
+        assertEquals(1, nextObjectExecutions)
+        assertEquals(lease, tasks.currentLease())
+
+        // Stop with a real recovery callback queued; even a dequeued old callback
+        // must not restart the business or execute the next phase.
+        interrupt()
+        val retired = queue.filterNot { it.cancelled }.map { it.callback }
+        assertTrue(retired.isNotEmpty())
+        enabled = false
+        route = route.copy(lifecycle = PageRuntimeLifecycle.STOPPING)
+        runtime.resetSession(beforeReset = {}, afterReset = {})
+        assertTrue(tasks.release(lease))
+        retired.forEach { it() }
+        assertFalse(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+        assertEquals(1, nextObjectExecutions)
+        assertEquals(1, imagePhaseExecutions)
+        assertNull(tasks.currentLease())
     }
 
     /** Real Runtime and final authorization barrier; only platform evidence is synthetic. */
