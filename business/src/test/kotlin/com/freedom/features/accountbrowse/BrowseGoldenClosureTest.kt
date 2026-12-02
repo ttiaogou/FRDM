@@ -72,6 +72,23 @@ class BrowseGoldenClosureTest {
         val nextObjectBeforeReturn = if (wrongPositionDecision == FeedReturnVerificationPolicy.Decision.RESTORED)
             "next-object" else null
         assertEquals(null, nextObjectBeforeReturn)
+        // Fresh position and page identity must independently veto stale stability evidence.
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            FeedReturnVerificationPolicy.decide(true, true, false, true, false))
+        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED,
+            FeedReturnVerificationPolicy.decide(true, true, false, true, true))
+        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED,
+            FeedReturnVerificationPolicy.decide(true, true, false, false, true))
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            FeedReturnVerificationPolicy.decide(true, false, true, true, false))
+        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
+            FeedReturnVerificationPolicy.decide(true, false, true, true, true))
+        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+            FeedReturnVerificationPolicy.decide(false, true, true, true, false))
+        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE,
+            FeedReturnVerificationPolicy.decide(false, true, true, true, true))
+        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
+            FeedReturnVerificationPolicy.decide(true, true, true, true, true))
         val firstFeedSample = FeedReturnStability.update("", 0, "feed-a", true, true, 2)
         val unstableReturnDecision = FeedReturnVerificationPolicy.decide(
             true, true, true, firstFeedSample.isStable, false
