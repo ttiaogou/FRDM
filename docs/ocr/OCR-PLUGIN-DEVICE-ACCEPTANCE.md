@@ -4,9 +4,9 @@
 
 ## 1. APK 分离与主包体积
 
-- [ ] 单独下载并安装当前 CI 的 `Freedom-debug-apk`（精简版单独回归），不下载 OCR 插件 Artifact。正式版仅在独立签名发布存在时验收。
+- [ ] 从当前 CI 的 `Freedom-verified-apks` 单独提取并安装 `app-debug.apk`，不安装 OCR 插件 APK。正式版仅在独立签名发布存在时验收。
 - [ ] 检查 Freedom 主 APK 中不存在 `libonnxruntime.so`、`libonnxruntime4j_jni.so`、`libopencv_java4.so` 和 `.onnx` 模型文件。
-- [ ] 检查插件 APK 包含内置 PP-OCRv6 Small 固定模型及引擎，且与主 APK 来自同一签名配套交付。
+- [ ] 检查插件 APK 包含内置 PP-OCRv6 Small 固定模型及引擎，且与主 APK 使用同一长期签名证书（不要求同批构建）。
 - [ ] 记录主 APK 实际文件大小；与 OCR 插件 APK 分开统计，不使用两个 APK 的 Artifact ZIP 总大小代替主 APK 大小。
 
 可用 `apkanalyzer files list Freedom.apk` 或解压 APK 检查 `lib/`、`assets/` 内容。
@@ -14,7 +14,7 @@
 ## 2. 独立安装、发现和唤醒
 
 - [ ] 仅安装 Freedom 时，OCR 插件管理页显示无已安装插件；非 OCR 业务和原有窗口/手势流程正常。
-- [ ] 通过管理页安装同一发布批次的 OCR 插件 APK；系统安装器要求用户确认安装。
+- [ ] 通过管理页安装同一长期签名且协议兼容的 OCR 插件 APK；系统安装器要求用户确认安装。
 - [ ] 安装完成后重新打开管理页，插件按 `org.autojs.plugin.PADDLE_OCR` + `paddle-ocr` 被发现，显示名称、版本、engine 和 variant。
 - [ ] 首次绑定时覆盖插件包处于 stopped 状态的场景；确认无界面 Wake Activity 能启动插件进程并成功完成 Binder 绑定。
 - [ ] 检查服务只允许 Freedom 签名权限访问；不同签名的非可信服务不能通过 OCR Host 校验。
@@ -43,7 +43,15 @@
 - [ ] 从系统安装界面卸载 OCR 插件后，Freedom 主 APK 仍可启动；OCR 请求提示需要安装插件。
 - [ ] 再次安装插件后无需重装或覆盖安装 Freedom 主 APK。
 
-## 6. Freedom 回归
+## 6. 跨版本独立更新（阶段五真机验收）
+
+- [ ] 记录长期证书 SHA-256、两个 APK 各自构建来源、versionCode/versionName、协议声明及 Android 版本。首次从其他签名迁移前安全备份；迁移与后续独立覆盖安装分开记录。
+- [ ] 仅覆盖更新主程序，保留既有同签名且未声明协议键的 v1 插件：发现、预检、真实 OCR、草稿生成正常；确认插件未被重装。
+- [ ] 保留旧主程序，仅覆盖更新声明 v1 的兼容插件：原有 AIDL 读取、识别正常；确认主程序未被重装。
+- [ ] 不同 CI 批次及不同 APK 版本组合可识别；明确不兼容协议、最低主程序版本过高、必要能力缺失、不同签名均拒绝，并核对诊断原因。
+- [ ] 独立更新插件导致旧 Binder 失效时，下次请求重新验证并绑定，不重装主程序；可选诊断/raw 能力缺失不阻断编码图像识别。
+
+## 7. Freedom 回归
 
 - [ ] 陌陌聊天消息截图、正文裁剪、目标区域坐标映射、质量分类、样本归档结果与迁移前一致。
 - [ ] 监控窗口、配置页面、抽屉/菜单、悬浮窗显示/隐藏、返回行为和手势执行无回归。

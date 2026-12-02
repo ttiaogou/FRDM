@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.BadParcelableException
 import android.os.Build
 import android.os.DeadObjectException
 import android.os.IBinder
@@ -17,6 +18,7 @@ import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.common.api.PluginInfo
 import org.autojs.plugin.paddle.ocr.api.IOcrPlugin
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
+import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
 import java.io.Closeable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -130,6 +132,7 @@ class OcrPluginHost(context: Context) {
                 if (issue != null) {
                     failureKind = issue.kind
                     failures += "${serviceInfo.packageName}/${serviceInfo.name}：${issue.message}"
+                    onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=${issue.kind} component=${serviceInfo.packageName}/${serviceInfo.name};detail=${issue.message}")
                     continue
                 }
                 try {
@@ -140,9 +143,10 @@ class OcrPluginHost(context: Context) {
                         onDiagnostic = onDiagnostic,
                     ).use { binding ->
                         val info = binding.service.getInfo()
-                        if (!isHostVersionCompatible(info)) {
+                        val incompatibility = inspectPluginCompatibility(serviceInfo, info, onDiagnostic)
+                        if (incompatibility != null) {
                             failureKind = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE
-                            failures += "${serviceInfo.packageName}/${serviceInfo.name}：插件要求的 Freedom 主程序版本过高"
+                            failures += "${serviceInfo.packageName}/${serviceInfo.name}：${incompatibility.description} [${incompatibility.name}]"
                         } else {
                             verified += InstalledOcrPlugin(
                                 serviceInfo = serviceInfo,
@@ -156,6 +160,7 @@ class OcrPluginHost(context: Context) {
                     failureKind = kind
                     retryableFailure = retryableFailure || kind.isRetryable()
                     failures += "${serviceInfo.packageName}/${serviceInfo.name}：服务连接/信息验证失败[$kind]（${error.message ?: error.javaClass.simpleName}）"
+                    onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=$kind component=${serviceInfo.packageName}/${serviceInfo.name};reason=GET_INFO_OR_BIND_FAILED;type=${error.javaClass.simpleName}")
                 }
             }
 
@@ -306,20 +311,12 @@ class OcrPluginHost(context: Context) {
                         )
                     )
                     val info = binding.service.getInfo()
-                    if (!isHostVersionCompatible(info)) {
+                    val incompatibility = inspectPluginCompatibility(serviceInfo, info, onDiagnostic)
+                    if (incompatibility != null) {
                         strongestFailure = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE
-                        failures += "${serviceInfo.packageName}/${serviceInfo.name}：插件要求的 Freedom 主程序版本过高"
+                        failures += "${serviceInfo.packageName}/${serviceInfo.name}：${incompatibility.description} [${incompatibility.name}]"
                         binding.close()
                         binding = null
-                        onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=PROTOCOL_INCOMPATIBLE component=${serviceInfo.packageName}/${serviceInfo.name};reason=HOST_VERSION")
-                        continue
-                    }
-                    if (info.engine !in SUPPORTED_ENGINES) {
-                        strongestFailure = OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE
-                        failures += "${serviceInfo.packageName}/${serviceInfo.name}：不支持的 OCR 引擎 ${info.engine}"
-                        binding.close()
-                        binding = null
-                        onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=PROTOCOL_INCOMPATIBLE component=${serviceInfo.packageName}/${serviceInfo.name};reason=UNSUPPORTED_ENGINE;engine=${info.engine}")
                         continue
                     }
                     sawCompatibleEngine = true
@@ -503,12 +500,29 @@ class OcrPluginHost(context: Context) {
         }
     }
 
-    private fun isHostVersionCompatible(info: PluginInfo): Boolean {
-        val required = when (val value = info.capabilities?.get(PluginCapabilityKeys.REQUIRES_HOST_VERSION)) {
-            is Number -> value.toLong()
-            else -> 0L
+    /** Shared discovery and live-connection admission. Signature checks precede this metadata read. */
+    @Suppress("DEPRECATION")
+    private fun inspectPluginCompatibility(
+        serviceInfo: ServiceInfo,
+        info: PluginInfo,
+        onDiagnostic: (String) -> Unit,
+    ): OcrCompatibilityIssue? {
+        val capabilities = info.capabilities
+        val metadata = buildMap<String, Any?> {
+            for (key in OCR_COMPATIBILITY_KEYS) {
+                if (capabilities?.containsKey(key) == true) put(key, capabilities.get(key))
+            }
         }
-        return required <= BuildConfig.VERSION_CODE.toLong()
+        val issue = evaluateOcrCompatibility(info.engine, BuildConfig.VERSION_CODE.toLong(), metadata)
+        val component = ComponentName(serviceInfo.packageName, serviceInfo.name).flattenToShortString()
+        val declared = metadata.containsKey(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION)
+        if (issue != null) {
+            onDiagnostic("OCR_SERVICE_CANDIDATE_REJECTED kind=PROTOCOL_INCOMPATIBLE component=$component;reason=${issue.name};protocolDeclared=$declared;hostVersionCode=${BuildConfig.VERSION_CODE};pluginVersionCode=${info.versionCode}")
+        } else {
+            val source = if (declared) "DECLARED" else "LEGACY_V1_BASELINE"
+            onDiagnostic("OCR_PLUGIN_COMPATIBILITY_VERIFIED component=$component;source=$source;hostVersionCode=${BuildConfig.VERSION_CODE};pluginVersionCode=${info.versionCode}")
+        }
+        return issue
     }
 
     companion object {
@@ -517,10 +531,66 @@ class OcrPluginHost(context: Context) {
         private const val SELECT_DEFAULT_ATTEMPTS = 2
         private const val DISCOVERY_CONNECT_TIMEOUT_SECONDS = 8L
         private const val DISCOVERY_RETRY_DELAY_MS = 400L
-        private val SUPPORTED_ENGINES = setOf("paddle-ocr", "rapid-ocr")
     }
 }
 
+internal enum class OcrCompatibilityIssue(val description: String) {
+    INVALID_PROTOCOL_VERSION("插件通信协议版本字段无效"),
+    UNSUPPORTED_PROTOCOL_VERSION("插件通信协议版本不受支持"),
+    INVALID_HOST_VERSION_REQUIREMENT("插件最低主程序版本字段无效"),
+    HOST_VERSION("插件要求的 Freedom 主程序版本过高"),
+    UNSUPPORTED_ENGINE("不支持的 OCR 引擎"),
+    MISSING_TEXT_DETECTION("插件缺少必要文字检测能力"),
+    MISSING_TEXT_RECOGNITION("插件缺少必要文字识别能力"),
+}
+
+private val OCR_COMPATIBILITY_KEYS = listOf(
+    OcrPluginContract.CAPABILITY_PROTOCOL_VERSION,
+    PluginCapabilityKeys.REQUIRES_HOST_VERSION,
+    PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION,
+    PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION,
+)
+
+/** Pure admission policy; does not grant trust or change the Binder wire contract.
+ * Unmarked plugins speaking the existing action/getInfo contract use v1 only
+ * when they declare the necessary OCR capabilities. Optional diagnostic/raw
+ * image capabilities are not required for encoded-image detect().
+ */
+internal fun evaluateOcrCompatibility(
+    engine: String?,
+    hostVersionCode: Long,
+    capabilities: Map<String, Any?>,
+): OcrCompatibilityIssue? {
+    fun integral(value: Any?): Long? = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        is Short -> value.toLong()
+        is Byte -> value.toLong()
+        else -> null
+    }
+    val protocolKey = OcrPluginContract.CAPABILITY_PROTOCOL_VERSION
+    val protocol = if (capabilities.containsKey(protocolKey)) {
+        integral(capabilities[protocolKey])?.takeIf { it > 0L }
+            ?: return OcrCompatibilityIssue.INVALID_PROTOCOL_VERSION
+    } else 1L
+    if (protocol !in OcrPluginContract.MIN_SUPPORTED_PROTOCOL_VERSION.toLong()..OcrPluginContract.MAX_SUPPORTED_PROTOCOL_VERSION.toLong()) {
+        return OcrCompatibilityIssue.UNSUPPORTED_PROTOCOL_VERSION
+    }
+    val hostKey = PluginCapabilityKeys.REQUIRES_HOST_VERSION
+    val requiredHost = if (capabilities.containsKey(hostKey)) {
+        integral(capabilities[hostKey])?.takeIf { it >= 0L }
+            ?: return OcrCompatibilityIssue.INVALID_HOST_VERSION_REQUIREMENT
+    } else 0L
+    if (requiredHost > hostVersionCode) return OcrCompatibilityIssue.HOST_VERSION
+    if (engine !in setOf(OcrPluginContract.ENGINE_PADDLE, "rapid-ocr")) return OcrCompatibilityIssue.UNSUPPORTED_ENGINE
+    if (capabilities[PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION] != true) {
+        return OcrCompatibilityIssue.MISSING_TEXT_DETECTION
+    }
+    if (capabilities[PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION] != true) {
+        return OcrCompatibilityIssue.MISSING_TEXT_RECOGNITION
+    }
+    return null
+}
 
 /** The installed host's signer is the existing companion-plugin trust anchor. */
 internal fun hasTrustedOcrSignature(context: Context, packageName: String): Boolean =
@@ -531,6 +601,7 @@ internal fun hasTrustedOcrSignature(context: Context, packageName: String): Bool
 private fun Exception.toOcrPluginFailureKind(): OcrPluginFailureKind = when (this) {
     is OcrPluginException -> failureKind
     is DeadObjectException -> OcrPluginFailureKind.BINDER_DIED
+    is BadParcelableException -> OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE
     is RemoteException -> OcrPluginFailureKind.REMOTE_CALL_FAILED
     is SecurityException -> OcrPluginFailureKind.PERMISSION_DENIED
     else -> OcrPluginFailureKind.UNKNOWN

@@ -1,6 +1,9 @@
 package com.freedom.ocr
 
 import com.freedom.data.OcrReviewStore
+import org.autojs.plugin.common.api.PluginCapabilityKeys
+import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
+import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -15,6 +18,57 @@ class OcrProtectionTest {
         assertFalse(sameOcrSignerSet(emptySet(), emptySet()))
         assertFalse(sameOcrSignerSet(setOf("a", "b"), setOf("a")))
         assertFalse(sameOcrSignerSet(setOf("a"), setOf("c")))
+    }
+
+    private val baselineCapabilities = mapOf<String, Any?>(
+        PluginCapabilityKeys.REQUIRES_HOST_VERSION to 1L,
+        PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION to true,
+        PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION to true,
+    )
+
+    @Test fun existingUnmarkedAndDeclaredV1PluginsAcceptIndependentHostVersions() {
+        val protocol = OcrPluginContract.CAPABILITY_PROTOCOL_VERSION
+        for (hostVersion in listOf(1L, 2L, 1000L)) {
+            assertNull(evaluateOcrCompatibility("paddle-ocr", hostVersion, baselineCapabilities))
+            assertNull(evaluateOcrCompatibility("paddle-ocr", hostVersion, baselineCapabilities + (protocol to 1)))
+            assertNull(evaluateOcrCompatibility("paddle-ocr", hostVersion, baselineCapabilities + (protocol to 1L)))
+        }
+        assertNull(evaluateOcrCompatibility("rapid-ocr", 2L, baselineCapabilities))
+        // Optional diagnostic/raw/orientation features are not required.
+        assertNull(evaluateOcrCompatibility("paddle-ocr", 2L, baselineCapabilities +
+            (OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE to false)))
+    }
+
+    @Test fun rejectsExplicitIncompatibleOrMalformedProtocolInsteadOfFallingBack() {
+        val key = OcrPluginContract.CAPABILITY_PROTOCOL_VERSION
+        assertEquals(OcrCompatibilityIssue.UNSUPPORTED_PROTOCOL_VERSION,
+            evaluateOcrCompatibility("paddle-ocr", 1000, baselineCapabilities + (key to 2)))
+        for (value in listOf(null, "1", 0, -1, 1.5, true)) {
+            assertEquals(OcrCompatibilityIssue.INVALID_PROTOCOL_VERSION,
+                evaluateOcrCompatibility("paddle-ocr", 1000, baselineCapabilities + (key to value)))
+        }
+    }
+
+    @Test fun rejectsUnsatisfiedHostVersionAndMissingRequiredCapabilities() {
+        val host = PluginCapabilityKeys.REQUIRES_HOST_VERSION
+        val detection = PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_DETECTION
+        val recognition = PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION
+        assertEquals(OcrCompatibilityIssue.HOST_VERSION,
+            evaluateOcrCompatibility("paddle-ocr", 1, baselineCapabilities + (host to 2L)))
+        for (value in listOf(null, "1", -1, 1.5)) {
+            assertEquals(OcrCompatibilityIssue.INVALID_HOST_VERSION_REQUIREMENT,
+                evaluateOcrCompatibility("paddle-ocr", 1, baselineCapabilities + (host to value)))
+        }
+        assertEquals(OcrCompatibilityIssue.UNSUPPORTED_ENGINE,
+            evaluateOcrCompatibility("unknown", 1, baselineCapabilities))
+        for (metadata in listOf(baselineCapabilities - detection, baselineCapabilities + (detection to false))) {
+            assertEquals(OcrCompatibilityIssue.MISSING_TEXT_DETECTION,
+                evaluateOcrCompatibility("paddle-ocr", 1, metadata))
+        }
+        for (metadata in listOf(baselineCapabilities - recognition, baselineCapabilities + (recognition to "true"))) {
+            assertEquals(OcrCompatibilityIssue.MISSING_TEXT_RECOGNITION,
+                evaluateOcrCompatibility("paddle-ocr", 1, metadata))
+        }
     }
 
     @Test fun byteBudgetRejectsNewEvidenceWithoutEvictingExistingReview() {

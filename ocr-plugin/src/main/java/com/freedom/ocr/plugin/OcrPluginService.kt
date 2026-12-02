@@ -223,6 +223,7 @@ class OcrPluginService : Service() {
             supportedAbis = Build.SUPPORTED_ABIS
             capabilities = Bundle().apply {
                 putLong(PluginCapabilityKeys.REQUIRES_HOST_VERSION, 1L)
+                putInt(OcrPluginContract.CAPABILITY_PROTOCOL_VERSION, OcrPluginContract.PROTOCOL_VERSION)
                 putBoolean(OcrPluginContract.CAPABILITY_DIAGNOSTIC_PIPE, true)
                 putBoolean(PaddleOcrPluginCapabilityKeys.SUPPORTS_RAW_IMAGE, true)
                 putString(PaddleOcrPluginCapabilityKeys.MODEL_PROFILE, "PP-OCRv6 Small")

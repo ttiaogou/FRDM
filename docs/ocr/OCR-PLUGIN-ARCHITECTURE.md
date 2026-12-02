@@ -46,7 +46,14 @@ Freedom OCR plugin.apk (independent installation)
 - Category：`paddle-ocr`
 - Binder API：`org.autojs.plugin.paddle.ocr.api.IOcrPlugin`
 
-主机通过 `PackageManager.queryIntentServices()` 查找服务，不再把某一个插件包名或 Service 类名作为发现条件。绑定后调用 `getInfo()`，读取插件名称、版本、engine、variant、能力和最低主机版本要求；选择时优先适配的 engine，再按 AutoJs6 的 variant / recommended-default / 包名规则选择默认实现。
+主机通过 `PackageManager.queryIntentServices()` 查找服务，不再把某一个插件包名或 Service 类名作为发现条件。绑定后调用 `getInfo()`，读取插件名称、版本、engine、variant、能力和最低主机版本要求；发现与正式连接共用 `OcrPluginHost` 的兼容性门禁，再按 AutoJs6 的 variant / recommended-default / 包名规则选择默认实现。
+
+### 独立版本与 IPC 兼容契约
+
+- APK versionCode/versionName、Git SHA、CI 批次独立，不作为协议相等条件。`requiresHostVersion` 仅表示确实需要的最低主程序版本，不随插件版本机械增加。
+- `PluginInfo.capabilities` 新增 `com.freedom.ocr.capability.PROTOCOL_VERSION` 整数键；当前主程序支持 v1，当前插件声明 v1。保留现有 AIDL 方法顺序及 Parcelable 布局，不改变旧主程序解析。
+- 已有未声明协议键的插件在签名、AIDL getInfo、引擎、最低主版本及必要检测/识别能力均满足时按 v1 基线处理；显式非法或不支持的协议值不得降级。可选诊断管道、raw 图像、方向分类不作为编码图像识别前置条件。
+- 发现和正式连接统一拒绝不兼容元数据，沿现有诊断链记录 `PROTOCOL_INCOMPATIBLE` 及具体原因，不以版本同步替代协议检查。新旧主机/插件混装仍须真机验收；未来不兼容的 wire 改动需保留旧接口或另行批准新协议迁移，不能仅修改 Bundle 数字。
 
 图片使用 `ParcelFileDescriptor` 传输，避免将 Bitmap 或图像字节数组直接放进 Binder transaction。插件负责在自己的进程解码图像、初始化/复用 OCR 引擎和返回识别结果。
 
@@ -72,9 +79,9 @@ Freedom 与 AutoJs6 的唯一重要安全协议适配是 Service 权限：
 
 ### 使用与当前交付
 
-单独安装 Freedom 主 APK，打开配置页 OCR 插件管理；需要 OCR 时安装并启用同批签名匹配的插件。目录安装由系统安装器确认；也可从同一 CI run 下载配套 APK。禁用或卸载插件不等于卸载主程序；非 OCR 业务仍由主程序提供，实际设备行为须验收。
+单独安装 Freedom 主 APK，打开配置页 OCR 插件管理；需要 OCR 时安装并启用同一长期签名且协议兼容的插件。目录安装由系统安装器确认；不同 CI run 的 APK 可以独立更新，无需同批安装。首次迁移到新长期证书若与已安装证书不同，须安全备份数据并按 Android 安装规则迁移。禁用或卸载插件不等于卸载主程序；非 OCR 业务仍由主程序提供，实际设备行为须验收。
 
-当前 PP 的 [android-build.yml](../../.github/workflows/android-build.yml) 在同一个 build-freedom-apk job 构建普通、shrink-only 主 APK 和配套 OCR APK，使用 apksigner 验证三者签名一致后分别上传 Freedom-debug-apk、Freedom-slim-debug-apk、Freedom-OCR-plugin-debug-apk。独立 OCR job 负责插件测试/构建，不是正式配套工件的另一来源。不同 run 的 debug 签名不保证一致，不要混装或盲目卸载旧版本。正式升级需一致的长期签名。
+当前 PP 的 [android-build.yml](../../.github/workflows/android-build.yml) 使用独立 Runner 构建主 APK 与 OCR APK，复用同一仓库长期开发签名 Secret，分别验证固定证书，并在原有测试、CodeQL 及两个构建通过后复核两个候选 APK 的固定证书，发布 `Freedom-verified-apks`。缺少固定签名或证书错误时禁止交付。不同 CI run 可复用同一长期开发证书；正式 Release 使用独立长期发布证书。当前仍同时构建两个 APK，选择性构建/交付另阶段处理。
 
 历史说明中 tag Release 自动发布主/插件 APK、目录和兼容性清单的流程，在当前 PP 工作流树中未发现对应发布 job；仅保留为历史信息，不承诺现有 tag 自动发布。目录示例见 [release-manifest.example.json](release-manifest.example.json)。
 
@@ -99,6 +106,6 @@ gradle :app:assembleDebug
 gradle :ocr-plugin:assembleDebug
 ```
 
-正式版要求 Freedom 主 APK 和 OCR 插件 APK 使用同一份长期 keystore。两个模块支持 releaseStoreFile、releaseStorePassword、releaseKeyAlias、releaseKeyPassword Gradle 属性；当前 PP CI 验收为 debug 配套签名，不宣称已配置正式发布或长期升级签名。
+正式版要求 Freedom 主 APK 和 OCR 插件 APK 使用同一份长期 keystore。两个模块支持 releaseStoreFile、releaseStorePassword、releaseKeyAlias、releaseKeyPassword Gradle 属性；PP 长期开发签名已经配置并经 CI 验证（46784670343、46786259956）；不宣称已配置正式 Release 签名。
 
-静态边界验证确保：主 APK 不依赖 `:ocr-plugin`，不声明 ONNX Runtime/OpenCV，不包含 ONNX 模型；主 APK 与插件 APK 只共享 `:ocr-plugin-api`。G01-A CI 已通过两应用 Gradle 构建、自动测试及三份 debug APK 签名配套检查；实际设备上的服务绑定、安装、权限和模型推理仍未验收。具体设备验收步骤见 [`OCR-PLUGIN-DEVICE-ACCEPTANCE.md`](OCR-PLUGIN-DEVICE-ACCEPTANCE.md)。静态脚本通过不等同于 Gradle 编译或真机验收。
+静态边界验证确保：主 APK 不依赖 `:ocr-plugin`，不声明 ONNX Runtime/OpenCV，不包含 ONNX 模型；主 APK 与插件 APK 只共享 `:ocr-plugin-api`。当前 PP 已通过两应用 Gradle 构建、自动测试及长期签名检查（阶段二 CI 46786259956）；本阶段跨版本设备验收仍未完成。具体设备验收步骤见 [`OCR-PLUGIN-DEVICE-ACCEPTANCE.md`](OCR-PLUGIN-DEVICE-ACCEPTANCE.md)。静态脚本通过不等同于 Gradle 编译或真机验收。
