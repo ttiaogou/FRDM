@@ -340,6 +340,1243 @@ class PrivateMessagesGoldenClosureTest {
             selectionClass = "PRIVATE_CHAT",
             rowClippedAtViewportEdge = false
         )
+
+    // Focused component protection; the existing golden closure and its assertions remain intact.
+    @Test
+    fun partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread() = UnreadBoundaryFixture().partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread()
+
+    private class UnreadBoundaryFixture {
+        private fun viewport(first: Int, count: Int, total: Int, unread: Set<Int> = emptySet()) =
+            snapshot(*(first until first + count).map { index ->
+                candidate(index, "Contact $index",
+                    if (index in unread) ChatUnreadStatus.UNREAD else ChatUnreadStatus.READ,
+                    top = 100 + (index - first) * 150)
+            }.toTypedArray()).copy(
+                windowGeneration = 1L,
+                chatListCollectionRowCount = total,
+                chatListVisibleCollectionRows = (first until first + count).toList(),
+                chatListCanScrollForward = first + count < total,
+                chatListCanScrollBackward = first > 0
+            )
+
+        fun partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread() {
+            val executor = PrivateMessagesTraversalTaskExecutor()
+            val top = viewport(0, 2, 8)
+            val middle = viewport(2, 2, 8)
+            val hiddenUnread = viewport(4, 2, 8, setOf(5))
+            val suffix = viewport(6, 2, 8)
+            assertEquals(true, executor.collectionBoundaryEvidence(top, toTop = true))
+            assertEquals(false, executor.collectionBoundaryEvidence(top, toTop = false))
+            repeat(2) {
+                val result = executor.evaluateListSnapshot(top, false, 2)
+                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING, result.unreadAdmissionDecision)
+                assertFalse(executor.lockedUnreadSetFinalized)
+                assertEquals(null, result.nextCandidate)
+            }
+            repeat(2) {
+                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                    executor.evaluateListSnapshot(middle, false, 2).unreadAdmissionDecision)
+                assertFalse(executor.lockedUnreadSetFinalized)
+            }
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                executor.evaluateListSnapshot(hiddenUnread, false, 2).unreadAdmissionDecision)
+            assertTrue(executor.normalInboxHadUnread)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+                executor.evaluateListSnapshot(suffix, false, 2).unreadAdmissionDecision)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
+                executor.evaluateListSnapshot(suffix, false, 2).unreadAdmissionDecision)
+            executor.pendingScrollBaseline = executor.scrollPositionKeys(suffix)
+            executor.pendingScrollToTop = true
+            assertEquals("Contact 5", executor.evaluateListSnapshot(hiddenUnread, false, 2).nextCandidate?.nameText)
+        }
+
+        private fun snapshot(vararg candidates: ChatListCandidateSnapshot) = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = "MaintabActivity",
+            pageKind = com.freedom.features.aireply.ports.ChatPageKind.CHAT_LIST,
+            scannedNodeCount = candidates.size,
+            editableInputCount = 0,
+            messageListCount = 0,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 0,
+            hasChatTab = true,
+            messageListTarget = null,
+            inputFieldTarget = null,
+            chatListViewport = ScreenRect(0, 0, 720, 1600),
+            chatListCandidates = candidates.toList()
+        )
+
+        private fun candidate(
+            rowIndex: Int,
+            name: String,
+            unread: ChatUnreadStatus,
+            top: Int = 100 + rowIndex * 150,
+            previewBoundsValid: Boolean = true,
+            badgePresent: Boolean = false,
+            rowHeight: Int = 140,
+            clippedAtEdge: Boolean = false,
+            selectionClass: String = "PRIVATE_CHAT",
+            previewBounds: ScreenRect = ScreenRect(150, top + 50, 620, top + 90),
+            previewBoundsIntersectViewport: Boolean = true,
+            previewBoundsFullyInsideViewport: Boolean = true,
+            rowVisible: Boolean = true,
+            inViewport: Boolean = true,
+            windowGeneration: Long = 1L,
+            nameNodeVisible: Boolean = true,
+            previewNodeVisible: Boolean = true
+        ): ChatListCandidateSnapshot {
+            val row = ScreenRect(0, top, 720, top + rowHeight)
+            val nameBounds = ScreenRect(150, top + 10, 380, top + 40)
+            return ChatListCandidateSnapshot(
+                rowIndex = rowIndex,
+                rowTarget = NodeTarget(
+                    WindowRef("com.immomo.momo", "MaintabActivity", windowGeneration, 1),
+                    NodePath(listOf(0, rowIndex)),
+                    expectedClassName = "android.widget.RelativeLayout"
+                ),
+                rowBounds = row,
+                rowVisibleToUser = rowVisible,
+                intersectsViewport = inViewport,
+                fullyInsideViewport = inViewport,
+                rowBoundsValid = true,
+                avatarBounds = ScreenRect(20, top + 10, 110, top + 100),
+                avatarPath = NodePath(listOf(0, rowIndex, 0)),
+                nameText = name,
+                nameSource = ChatNodeTextSource.NODE_TEXT,
+                nameNodePath = NodePath(listOf(0, rowIndex, 1)),
+                nameBounds = nameBounds,
+                nameNodeVisibleToUser = nameNodeVisible,
+                nameBoundsIntersectViewport = true,
+                nameBoundsFullyInsideViewport = true,
+                nameBoundsValid = true,
+                previewText = "Preview $rowIndex",
+                previewSource = ChatNodeTextSource.NODE_TEXT,
+                previewNodePath = NodePath(listOf(0, rowIndex, 2)),
+                previewBounds = previewBounds,
+                previewNodeVisibleToUser = previewNodeVisible,
+                previewBoundsIntersectViewport = previewBoundsIntersectViewport,
+                previewBoundsFullyInsideViewport = previewBoundsFullyInsideViewport,
+                previewBoundsValid = previewBoundsValid,
+                timestampText = "10:20",
+                timestampSource = ChatNodeTextSource.NODE_TEXT,
+                timestampNodePath = null,
+                timestampBounds = null,
+                timestampNodeVisibleToUser = false,
+                statusNewNodePresent = badgePresent,
+                unreadStatus = unread,
+                selectionClass = selectionClass,
+                rowClippedAtViewportEdge = clippedAtEdge
+            )
+        }
+    }
+
+    @Test
+    fun refusesWhenFreshCandidateIsNoLongerExplicitlyUnread() = FreshSessionFixture().refusesWhenFreshCandidateIsNoLongerExplicitlyUnread()
+
+    @Test
+    fun reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange() = FreshSessionFixture().reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange()
+
+    @Test
+    fun delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow() = FreshSessionFixture().delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow()
+
+    private class FreshSessionFixture {
+        fun refusesWhenFreshCandidateIsNoLongerExplicitlyUnread() {
+            var dispatches = 0
+            val changedCandidate = candidate(unreadStatus = ChatUnreadStatus.UNKNOWN)
+            val executor = executor(
+                snapshotProvider = { validSnapshot(changedCandidate) },
+                onDispatch = { dispatches++ }
+            )
+
+            val result = executor.openSession(key(candidate()), candidate().rowTarget.window, emptySet()) { _, _, _, _ -> }
+
+            assertTrue(result is PrivateMessagesTaskExecutor.Attempt.Rejected)
+            assertEquals(
+                PrivateMessagesTaskExecutor.RejectionReason.UNREAD_ADMISSION_CHANGED,
+                (result as PrivateMessagesTaskExecutor.Attempt.Rejected).reason
+            )
+            assertEquals(ChatUnreadStatus.UNKNOWN, result.unreadStatus)
+            assertEquals(0, dispatches)
+        }
+
+        fun reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange() {
+            val selected = candidate()
+            val moved = candidate(rowIndex = 3, top = 650)
+            val other = candidate(rowIndex = 0, top = 200, name = "Other")
+            var dispatched: GestureIntentRequest? = null
+            val executor = executor(
+                snapshotProvider = { validSnapshot().copy(chatListCandidates = listOf(other, moved)) },
+                onDispatch = { dispatched = it }
+            )
+            val result = executor.openSession(key(selected), selected.rowTarget.window, emptySet()) { _, _, _, _ -> }
+            assertTrue(result is PrivateMessagesTaskExecutor.Attempt.Submitted)
+            assertEquals(moved, (result as PrivateMessagesTaskExecutor.Attempt.Submitted).candidate)
+            val tap = requireNotNull(dispatched).intent as GestureIntent.Tap
+            assertEquals(moved.rowBounds, tap.targetBounds)
+            assertEquals(ScreenRect(100, 670, 300, 750), tap.preferredBounds)
+            assertTrue(requireNotNull(dispatched).description.contains("会话行 4"))
+        }
+
+        fun delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow() {
+            val selected = candidate()
+            var current = validSnapshot(selected)
+            var listener: GestureExecutionListener? = null
+            val executor = executor(snapshotProvider = { current },
+                onListener = { listener = it }, onDispatch = {})
+            val attempt = executor.openSession(key(selected), selected.rowTarget.window, emptySet()) { _, _, _, _ -> }
+            val result = attempt as PrivateMessagesTaskExecutor.Attempt.Submitted
+            val guard = requireNotNull(listener)
+            assertTrue(guard.isDispatchTargetCurrent(result.requestId))
+            current = validSnapshot(candidate(rowIndex = 3, top = 650))
+            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
+            current = validSnapshot(candidate(unreadStatus = ChatUnreadStatus.READ))
+            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
+            current = validSnapshot().copy(chatListCandidates = listOf(selected, candidate(rowIndex = 1, top = 500)))
+            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
+            current = validSnapshot().copy(chatListCandidates = listOf(candidate(name = "Other")))
+            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
+            current = validSnapshot(selected)
+            assertTrue(guard.isDispatchTargetCurrent(result.requestId))
+        }
+
+        private fun key(candidate: ChatListCandidateSnapshot) = ChatSessionManagementPolicy.stableSessionKey(candidate)
+
+        private fun executor(
+            snapshotProvider: () -> ChatPageSnapshot?,
+            ownsTask: () -> Boolean = { true },
+            blocked: (String) -> Boolean = { false },
+            onListener: (GestureExecutionListener) -> Unit = {},
+            onDispatch: (GestureIntentRequest) -> Unit
+        ) = PrivateMessagesTaskExecutor(
+            sessionPort = object : ChatSessionManagementPort {
+                override fun beginSessionManagement(): String? = null
+                override fun finishSessionManagement(): String? = null
+                override fun captureSessionListSample(snapshot: ChatPageSnapshot, onComplete: (String?) -> Unit) =
+                    onComplete(null)
+                override fun isSessionIdentityBlocked(sessionKey: String): Boolean = blocked(sessionKey)
+                override fun resolveSessionTapBounds(
+                    snapshot: ChatPageSnapshot,
+                    candidate: ChatListCandidateSnapshot
+                ): ScreenRect = ScreenRect(100, candidate.rowBounds.top + 20, 300, candidate.rowBounds.top + 100)
+                override fun persistChatSample(
+                    snapshot: ChatPageSnapshot,
+                    batch: com.freedom.features.aireply.domain.message.ChatMessageBatch,
+                    sessionName: String?
+                ): Int = 0
+                override fun navigateBackToSessionList(): Boolean = false
+            },
+            gesturePolicy = object : GestureApi {
+                override fun captureContext(
+                    expectedWindow: WindowRef?,
+                    expectedCoordinates: GestureCoordinateContext?
+                ) = GestureExecutionContext(
+                    runGeneration = 3L,
+                    targetWindow = requireNotNull(expectedWindow),
+                    coordinateContext = expectedCoordinates ?: GestureCoordinateContext(
+                        displayId = 0,
+                        widthPixels = 720,
+                        heightPixels = 1600,
+                        density = 2f,
+                        rotationDegrees = 0
+                    )
+                )
+
+                override fun execute(
+                    request: GestureIntentRequest,
+                    listener: GestureExecutionListener
+                ): GestureSubmission {
+                    onListener(listener)
+                    onDispatch(request)
+                    listener.onResult(GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
+                    return GestureSubmission.ACCEPTED
+                }
+
+                override fun cancelActive(commandId: String, reason: String): Boolean = false
+            },
+            inspectFreshPageSnapshot = snapshotProvider,
+            targetPackage = { "com.immomo.momo" },
+            ownsTask = ownsTask,
+            nowMillis = { 123L }
+        )
+
+        private fun validSnapshot(
+            candidate: ChatListCandidateSnapshot = candidate()
+        ) = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = "MaintabActivity",
+            pageKind = ChatPageKind.CHAT_LIST,
+            scannedNodeCount = 30,
+            editableInputCount = 0,
+            messageListCount = 1,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 0,
+            hasChatTab = true,
+            messageListTarget = null,
+            inputFieldTarget = null,
+            chatListViewport = ScreenRect(0, 100, 720, 1400),
+            screenBounds = ScreenRect(0, 0, 720, 1600),
+            chatListCandidates = listOf(candidate),
+            windowGeneration = 1L
+        )
+
+        private fun candidate(
+            unreadStatus: ChatUnreadStatus = ChatUnreadStatus.UNREAD,
+            rowIndex: Int = 0,
+            top: Int = 200,
+            name: String = "Sample Contact",
+            windowGeneration: Long = 1L,
+            previewValid: Boolean = true
+        ): ChatListCandidateSnapshot {
+            val row = ScreenRect(0, top, 720, top + 150)
+            return ChatListCandidateSnapshot(
+                rowIndex = rowIndex,
+                rowTarget = NodeTarget(
+                    window = WindowRef("com.immomo.momo", "MaintabActivity", windowGeneration, 1),
+                    path = NodePath(listOf(0, rowIndex)),
+                    expectedClassName = "android.widget.RelativeLayout"
+                ),
+                rowBounds = row,
+                rowVisibleToUser = true,
+                intersectsViewport = true,
+                fullyInsideViewport = true,
+                rowBoundsValid = true,
+                avatarBounds = ScreenRect(10, top + 10, 90, top + 130),
+                avatarPath = NodePath(listOf(0, rowIndex, 0)),
+                nameText = name,
+                nameSource = ChatNodeTextSource.NODE_TEXT,
+                nameNodePath = NodePath(listOf(0, rowIndex, 1)),
+                nameBounds = ScreenRect(120, top + 15, 360, top + 50),
+                nameNodeVisibleToUser = true,
+                nameBoundsIntersectViewport = true,
+                nameBoundsFullyInsideViewport = true,
+                nameBoundsValid = true,
+                previewText = "Preview",
+                previewSource = ChatNodeTextSource.NODE_TEXT,
+                previewNodePath = NodePath(listOf(0, rowIndex, 2)),
+                previewBounds = ScreenRect(120, top + 60, 620, top + 100),
+                previewNodeVisibleToUser = true,
+                previewBoundsIntersectViewport = true,
+                previewBoundsFullyInsideViewport = true,
+                previewBoundsValid = previewValid,
+                timestampText = "10:20",
+                timestampSource = ChatNodeTextSource.NODE_TEXT,
+                timestampNodePath = null,
+                timestampBounds = null,
+                timestampNodeVisibleToUser = false,
+                unreadStatus = unreadStatus
+            )
+        }
+    }
+
+    @Test
+    fun explicitUnknownDirectionBlocksGeometricGuessing() = MessageIdentityFixture().explicitUnknownDirectionBlocksGeometricGuessing()
+
+    @Test
+    fun identicalVisibleMessagesReceiveDistinctStableOccurrenceIds() = MessageIdentityFixture().identicalVisibleMessagesReceiveDistinctStableOccurrenceIds()
+
+    @Test
+    fun appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts() = MessageIdentityFixture().appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts()
+
+    private class MessageIdentityFixture {
+        private val parser = ChatMessageParser()
+
+        private val listBounds = ScreenRect(0, 100, 1_000, 1_800)
+
+        fun explicitUnknownDirectionBlocksGeometricGuessing() {
+            val result = parser.parse(
+                listOf(
+                    candidate(
+                        rowIndex = 0,
+                        bubble = ScreenRect(40, 200, 340, 280),
+                        text = "结构线索冲突",
+                        explicit = ChatMessageDirection.UNKNOWN
+                    )
+                )
+            ).single()
+
+            assertEquals(ChatMessageDirection.UNKNOWN, result.direction)
+            assertEquals(DirectionEvidence.AMBIGUOUS, result.directionEvidence)
+        }
+
+        fun identicalVisibleMessagesReceiveDistinctStableOccurrenceIds() {
+            val rows = listOf(
+                candidate(0, ScreenRect(40, 200, 340, 270), "重复内容", time = "10:20"),
+                candidate(1, ScreenRect(40, 300, 340, 370), "重复内容", time = "10:20")
+            )
+
+            val first = parser.parse(rows)
+            val second = parser.parse(rows)
+
+            assertEquals(first.map { it.id }, second.map { it.id })
+            assertNotEquals(first[0].id, first[1].id)
+        }
+
+        fun appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts() {
+            val incoming = listOf(
+                candidate(0, ScreenRect(40, 200, 340, 270), "你好"),
+                candidate(1, ScreenRect(40, 300, 340, 370), "你好")
+            )
+            val reply = candidate(2, ScreenRect(660, 400, 960, 470), "你好")
+            // Exercise both the parser fallback and the adapter-supplied complete-row signature.
+            for (adapterSupplied in listOf(false, true)) {
+                fun parse(rows: List<ChatMessageCandidate>) = parser.parse(
+                    if (adapterSupplied) {
+                        val bounds = rows.map { it.rowBounds }
+                        rows.mapIndexed { index, row ->
+                            row.copy(neighborSignature = ChatMessageIdentity.neighborSignature(bounds, index))
+                        }
+                    } else rows
+                )
+                val before = parse(incoming)
+                val after = parse(incoming + reply)
+                assertEquals(before.map { it.stableLogicalMessageId },
+                    after.take(2).map { it.stableLogicalMessageId })
+                assertEquals(3, after.map { it.stableLogicalMessageId }.distinct().size)
+                val batch = ChatMessageBatch(
+                    status = MessageReadStatus.SUCCESS,
+                    windowSessionKey = "verified-chat-window",
+                    messages = before,
+                    scannedRowCount = before.size,
+                    candidateRowCount = before.size,
+                    truncated = false,
+                    capturedAtMillis = 100L
+                )
+                val index = ChatMessageObservationIndex()
+                index.observe("contact-a", batch)
+                val result = index.observe("contact-a", batch.copy(
+                    messages = after, scannedRowCount = after.size,
+                    candidateRowCount = after.size, capturedAtMillis = 200L
+                ))
+                assertEquals(3, result?.uniqueMessageFingerprintCount)
+                assertEquals(2, result?.repeatedObservationCount)
+                assertEquals(listOf(2, 2, 1), index.snapshot().map { it.observationCount })
+            }
+        }
+
+        private fun candidate(
+            rowIndex: Int,
+            bubble: ScreenRect,
+            text: String?,
+            type: ChatMessageType = ChatMessageType.UNKNOWN,
+            explicit: ChatMessageDirection? = null,
+            time: String? = null,
+            avatar: ScreenRect? = null
+        ) = ChatMessageCandidate(
+            rowIndex = rowIndex,
+            rowBounds = ScreenRect(0, bubble.top - 10, 1_000, bubble.bottom + 10),
+            bubbleBounds = bubble,
+            listBounds = listBounds,
+            text = text,
+            typeHint = type,
+            explicitDirectionHint = explicit,
+            timeHint = time,
+            avatarBounds = avatar
+        )
+    }
+
+    @Test
+    fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() = ReadArbitrationFixture().ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff()
+
+    @Test
+    fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() = ReadArbitrationFixture().duplicateAdapterCallbacksDeliverOnlyTheFirstBatch()
+
+    @Test
+    fun onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes() = ReadArbitrationFixture().onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes()
+
+    private class ReadArbitrationFixture {
+        fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() {
+            val coordinator = coordinator(FakeScheduler(), TestMessagePort(), inspect = { snapshot("chat") })
+            coordinator.deferredSendProofRetryAttempt = 3
+            coordinator.renewVisit()
+            coordinator.invalidateMessageReadTransaction()
+            coordinator.cancelMessageReadRetry()
+            assertEquals(3, coordinator.deferredSendProofRetryAttempt)
+        }
+
+        fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() {
+            val snapshot = snapshot("duplicate")
+            val scheduler = FakeScheduler()
+            val port = TestMessagePort()
+            var deliveredIds = mutableListOf<Long>()
+            val coordinator = coordinator(
+                scheduler = scheduler,
+                port = port,
+                inspect = { snapshot },
+                onResult = { _, result, _ -> deliveredIds += result.capturedAtMillis }
+            )
+
+            coordinator.request(snapshot)
+            val callback = requireNotNull(port.pendingCallback)
+            callback(batch(capturedAt = 1L))
+            callback(batch(capturedAt = 2L))
+            scheduler.runNext(0L)
+
+            assertEquals(listOf(1L), deliveredIds)
+        }
+
+        fun onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes() {
+            val first = snapshot("first")
+            val stalePending = snapshot("stale-pending")
+            val newestPending = snapshot("newest-pending")
+            val scheduler = FakeScheduler()
+            val port = TestMessagePort()
+            val coordinator = coordinator(
+                scheduler = scheduler,
+                port = port,
+                inspect = { null },
+                current = { _, _, _ -> true }
+            )
+
+            coordinator.request(first)
+            coordinator.request(stalePending)
+            coordinator.request(newestPending)
+            requireNotNull(port.pendingCallback)(batch())
+            scheduler.runNext(0L)
+
+            assertEquals(2, port.requestedSnapshots.size)
+            assertEquals(first, port.requestedSnapshots[0])
+            assertEquals(newestPending, port.requestedSnapshots[1])
+            assertTrue(coordinator.isInFlight)
+        }
+
+        private fun coordinator(
+            scheduler: FakeScheduler = FakeScheduler(),
+            port: TestMessagePort,
+            inspect: () -> ChatPageSnapshot?,
+            allowed: () -> Boolean = { true },
+            current: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = { _, _, _ -> true },
+            shouldDrain: () -> Boolean = { true },
+            onResult: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Unit = { _, _, _ -> },
+            onTimeout: (Long) -> Unit = {},
+            onFailure: () -> Unit = {},
+            onRejected: () -> Boolean = { false }
+        ) = ChatMessageReadCoordinator(
+            scheduler = scheduler,
+            messagePort = port,
+            isReadRequestAllowed = allowed,
+            inspectActivePage = inspect,
+            isResultCurrent = current,
+            shouldDrainPendingSnapshot = shouldDrain,
+            onValidatedResult = onResult,
+            onTimeout = onTimeout,
+            onAdapterFailure = onFailure,
+            onRejectedResult = onRejected
+        )
+
+        private fun snapshot(activity: String) = ChatPageSnapshot(
+            packageName = "com.immomo.momo",
+            activityClass = activity,
+            pageKind = ChatPageKind.UNKNOWN,
+            scannedNodeCount = 0,
+            editableInputCount = 0,
+            messageListCount = 0,
+            sendActionCount = 0,
+            messageRelatedViewIdCount = 0,
+            hasChatTab = false,
+            messageListTarget = null,
+            inputFieldTarget = null
+        )
+
+        private fun batch(capturedAt: Long = 10L) = ChatMessageBatch(
+            status = MessageReadStatus.EMPTY_CONFIRMED,
+            windowSessionKey = null,
+            messages = emptyList(),
+            scannedRowCount = 0,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = capturedAt
+        )
+
+        private class TestMessagePort : ChatMessagePort {
+            var ocrReuseInvalidations = 0
+            override fun invalidateOcrRecognitionReuse() {
+                ocrReuseInvalidations++
+            }
+
+            var sendProofReads = 0
+            var workerAdmission: (() -> Boolean)? = null
+            var confirmedBaselineObservationId: String? = null
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
+            ) {
+                this.confirmedBaselineObservationId = confirmedBaselineObservationId
+                readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
+            }
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                workerAdmission = isRequestCurrent
+                readRecentMessagesAsync(page, limit, onResult)
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                workerAdmission = isRequestCurrent
+                readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
+            ) {
+                sendProofReads++
+                readRecentMessagesAsync(page, limit, onResult)
+            }
+
+            var synchronousResult: ChatMessageBatch? = null
+            var throwOnRead = false
+            var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
+            val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
+
+            override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
+                synchronousResult ?: ChatMessageBatch(
+                    status = MessageReadStatus.EMPTY_CONFIRMED,
+                    windowSessionKey = null,
+                    messages = emptyList(),
+                    scannedRowCount = 0,
+                    candidateRowCount = 0,
+                    truncated = false,
+                    capturedAtMillis = 0L
+                )
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                requestedSnapshots += page
+                if (throwOnRead) throw IllegalStateException("test adapter failure")
+                val immediate = synchronousResult
+                if (immediate != null) onResult(immediate) else pendingCallback = onResult
+            }
+        }
+
+        private class FakeScheduler : TaskScheduler {
+            private data class Entry(
+                val delayMillis: Long,
+                val callback: () -> Unit,
+                var cancelled: Boolean = false
+            )
+
+            private val entries = mutableListOf<Entry>()
+
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                val entry = Entry(delayMillis, task)
+                entries += entry
+                return ScheduledTask { entry.cancelled = true }
+            }
+
+            fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
+
+            fun runNext(delayMillis: Long) {
+                val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
+                    ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
+                entry.cancelled = true
+                entry.callback()
+            }
+        }
+    }
+
+    @Test
+    fun abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle() = HistoryIsolationFixture().abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle()
+
+    @Test
+    fun mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails() = HistoryIsolationFixture().mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails()
+
+    private class HistoryIsolationFixture {
+        private fun identity(id: String) =
+            ContactRowIdentity("snapshot", "temporary", id, ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
+
+        private fun history(id: String) =
+            VerifiedDraftHistory("", id, "momo-direct-$id", emptyList(), "LOCAL_PLATFORM_CONTACT")
+
+        fun abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle() {
+            val a = identity("contact-a")
+            val b = identity("contact-b")
+            val historyA = history("contact-a")
+            val historyB = history("contact-b")
+            val reads = mutableListOf<String?>()
+            val logs = mutableListOf<String>()
+            val preload = ContactHistoryResolver.DraftHistoryPreload(
+                { id, _ -> reads.add(id.contactId); if (id.contactId == a.contactId) historyA else historyB },
+                { logs.add(it) }
+            )
+            preload.prepare(a, "same-title")
+            assertSame(historyB, preload.consume(b, "same-title"))
+            assertEquals(listOf(a.contactId, b.contactId), reads)
+            assertSame(historyA, preload.consume(a, "same-title"))
+            assertEquals(listOf(a.contactId, b.contactId, a.contactId), reads)
+            assertTrue(logs.any { it.contains("预加载联系人已变化") })
+            assertTrue(logs.none { it.contains("contact-a") || it.contains("contact-b") })
+        }
+
+        fun mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails() {
+            val a = identity("contact-a")
+            val b = identity("contact-b")
+            val historyA = history("contact-a")
+            var reads = 0
+            val preload = ContactHistoryResolver.DraftHistoryPreload(
+                { id, _ ->
+                    reads++
+                    if (id.contactId == b.contactId) throw IllegalStateException("repository unavailable")
+                    historyA
+                }, {}
+            )
+            preload.prepare(a, null)
+            assertNull(preload.consume(b, null))
+            assertEquals(2, reads)
+            assertSame(historyA, preload.consume(a, null))
+            assertEquals(3, reads)
+        }
+    }
+
+    @Test
+    fun unverifiedIdentityCannotRequestModel() = ModelAdmissionFixture().unverifiedIdentityRequiresHumanReview()
+
+    @Test
+    fun cloudProcessingIsDeniedUntilUserConsentIsGranted() = ModelAdmissionFixture().cloudProcessingIsDeniedUntilUserConsentIsGranted()
+
+    @Test
+    fun unknownOrDuplicateJsonPropertiesAreRejected() = ModelAdmissionFixture().unknownOrDuplicateJsonPropertiesAreRejected()
+
+    @Test
+    fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() = ModelAdmissionFixture().finalOutboundGateRefusesContextWithOnlyVisualPlaceholders()
+
+    private class ModelAdmissionFixture {
+        private class FakeProvider(private val output: String) : AiModelProvider {
+            var callCount = 0
+            var lastRequest: AiModelRequest? = null
+
+            override fun generate(request: AiModelRequest): AiModelResult {
+                callCount++
+                lastRequest = request
+                return AiModelResult(output, "fake", "test")
+            }
+        }
+
+        private val grantedConsent = AiModelCloudConsent { true }
+
+        private fun context(content: String = "你好") = ConversationContext(
+            contactId = "c1", conversationId = "v1",
+            messages = listOf(AiModelMessage(AiModelMessage.Role.USER, content)),
+            insertedCount = 1, duplicateCount = 0, rejectedCount = 0, hasVerifiedIncoming = true
+        )
+
+        fun unverifiedIdentityRequiresHumanReview() {
+            val provider = FakeProvider(replyJson("你好"))
+            val engine = AiReplyDecisionEngine(provider, grantedConsent)
+            val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = false, requestId = "r1"))
+            assertEquals(AiReplyExecutionStatus.IDENTITY_RETRYABLE, execution(result).status)
+            assertEquals(0, provider.callCount)
+        }
+
+        fun cloudProcessingIsDeniedUntilUserConsentIsGranted() {
+            val provider = FakeProvider(replyJson("你好"))
+            val engine = AiReplyDecisionEngine(provider)
+            val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r2"))
+            assertEquals(AiReplyExecutionStatus.CLOUD_CONSENT_REQUIRED, execution(result).status)
+            assertEquals("CLOUD_PROCESSING_CONSENT_REQUIRED", execution(result).status.reasonCode)
+            assertEquals(0, provider.callCount)
+        }
+
+        fun unknownOrDuplicateJsonPropertiesAreRejected() {
+            val unknown = """{"action":"REPLY","reason":"OK","draft":"hi","extra":true}"""
+            val duplicate = """{"action":"REPLY","action":"WAIT","reason":"OK","draft":null}"""
+            listOf(unknown, duplicate).forEachIndexed { index, output ->
+                val result = AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
+                    AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r6-$index")
+                )
+                assertEquals(AiReplyExecutionStatus.MODEL_OUTPUT_INVALID, execution(result).status)
+                assertEquals("MODEL_OUTPUT_SCHEMA_INVALID", execution(result).status.reasonCode)
+            }
+        }
+
+        private fun execution(result: AiReplyEvaluation): AiReplyEvaluation.Execution =
+            result as AiReplyEvaluation.Execution
+
+        private fun replyJson(draft: String) =
+            """{"action":"REPLY","reason":"GREETING","draft":"${draft.replace("\\", "\\\\").replace("\"", "\\\"")}"}"""
+
+        fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() {
+            val provider = FakeProvider(replyJson("你好"))
+            val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
+                AiReplyDecisionInput(context("[图形/符号内容待确认] 在吗a"),
+                    true, requestId = "p3-no-unverified")
+            )
+            assertEquals(AiReplyExecutionStatus.EMPTY_CONTEXT, execution(result).status)
+            assertEquals(0, provider.callCount)
+        }
+    }
+
+    @Test
+    fun multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed() = SegmentConfirmationFixture().multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed()
+
+    @Test
+    fun unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment() = SegmentConfirmationFixture().unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment()
+
+    private class SegmentConfirmationFixture {
+        private class Fixture(
+            private val sendPort: ChatDraftSendPort? = null,
+            private val segmentRepository: ReplySegmentTaskRepository? = null,
+            private val taskRepository: ReplyTaskRepository? = null,
+            private val policyRegistry: PolicyRegistry = AiReplyPolicyRegistry
+        ) {
+            val tasks = mutableListOf<() -> Unit>()
+            val scheduledDelays = mutableListOf<Long>()
+            val requests = mutableListOf<AiModelRequest>()
+            val decisionRequests = mutableListOf<ModelDecisionRequest>()
+            var configuredProvider = AiModelServiceProvider.DEEPSEEK
+            var active = true
+            var consent = true
+            var text = ""
+            val inputWriteTargets = mutableListOf<ChatDraftInputTarget>()
+            val logs = mutableListOf<String>()
+            val preSendFailures = mutableListOf<AiReplyPreSendModelFailure>()
+            val noSendTerminals = mutableListOf<AiReplyModelNoSendTerminal>()
+            var completionObservationRequests = 0
+            var capturedPrivateOutgoingKeys: Set<String>? = null
+            var configuredModelName = "test"
+            var modelOutput = """{"action":"REPLY","reason":"OK","draft":"你好呀"}"""
+            var calls = 0
+            var fail = false
+            var focusRejectionsRemaining = 0
+            var emptyFailuresRemaining = 0
+            var emptyFinishReason: String? = "stop"
+            var now = 0L
+            val window = WindowRef("pkg", "activity", 7, 21)
+            val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
+                10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
+                NodeTarget(window, NodePath(listOf(2))), chatTitleText = "与测试对话", windowGeneration = 7)
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS,
+                "pkg|21|7|conversation=${snapshot.conversationIdentityKey()}",
+                listOf(ChatMessage("id", ChatMessageDirection.INCOMING, ChatMessageType.TEXT, "你好",
+                    ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    MessageContentQuality.VERIFIED)), 1, 1, false, 1L,
+                completeTailRowBounds = ScreenRect(0, 10, 100, 30))
+            val coordinator = AiReplyDraftCoordinator(
+                configurationRepository = object : AiModelConfigurationRepository {
+                    override fun load() = AiModelConfiguration(apiBaseUrl = "https://example.com/v1", modelName = configuredModelName,
+                        apiKey = "test", provider = configuredProvider)
+                    override fun save(configuration: AiModelConfiguration) = Unit
+                    override fun clearApiKey() = Unit
+                },
+                cloudConsent = AiModelCloudConsent { consent },
+                personalizationRepository = object : AiReplyPersonalizationRepository {
+                    override fun load() = AiReplyPersonalization()
+                    override fun save(personalization: AiReplyPersonalization) = Unit
+                },
+                inputPort = object : ChatDraftInputPort {
+                    override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
+                        if (this@Fixture.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
+                        if (focusRejectionsRemaining > 0) {
+                            focusRejectionsRemaining--
+                            return ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED, "INPUT_FOCUS_REJECTED")
+                        }
+                        this@Fixture.inputWriteTargets.add(target)
+                        this@Fixture.text = text
+                        return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
+                    }
+                    override fun verifyDraft(target: ChatDraftInputTarget, text: String) = ChatDraftInputResult(
+                        if (this@Fixture.text == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
+                },
+                scheduler = object : TaskScheduler {
+                    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                        scheduledDelays.add(delayMillis)
+                        tasks.add(task)
+                        return ScheduledTask { tasks.remove(task) }
+                    }
+                },
+                isAiReplyActive = { active }, onLog = { logs.add(it) },
+                createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
+                    override fun generate(request: AiModelRequest): AiModelResult {
+                        calls++
+                        requests.add(request)
+                        if (fail) error("simulated transport failure")
+                        if (emptyFailuresRemaining > 0) {
+                            emptyFailuresRemaining--
+                            throw AiModelEmptyOutputException("BLANK", emptyFinishReason, 10, 0)
+                        }
+                        return AiModelResult(modelOutput, "fake", "fake", TokenUsage(10, 20), "stop")
+                    }
+                }, AiModelCloudConsent { consent }).let { gateway ->
+                    object : AiDecisionGateway {
+                        override fun decide(request: ModelDecisionRequest): ModelDecisionOutcome {
+                            decisionRequests.add(request)
+                            return gateway.decide(request)
+                        }
+                    }
+                } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now }, chooseRandomInt = { min, _ -> min },
+                sendPort = sendPort,
+                replySegmentTaskRepository = segmentRepository,
+                replyTaskRepository = taskRepository,
+                onPreSendModelFailure = { preSendFailures.add(it) },
+                onModelNoSendTerminal = { noSendTerminals.add(it) },
+                policyRegistry = policyRegistry,
+                onSendConfirmationObservationRequested = { completionObservationRequests++ },
+                capturePrivatePreSendOutgoingKeys = { capturedPrivateOutgoingKeys })
+            fun drain() { while (tasks.isNotEmpty()) tasks.removeAt(0).invoke() }
+            fun step() { assertTrue("Expected a scheduled task", tasks.isNotEmpty()); tasks.removeAt(0).invoke() }
+        }
+
+        private class SegmentLedger : ReplySegmentTaskRepository {
+            val records = linkedMapOf<String, ReplySegmentTaskRecord>()
+            var failUnknownUpdate = false
+            override fun find(taskId: String) = records[taskId]
+            override fun findByRequest(requestId: String) = records.values.filter { it.requestId == requestId }
+            override fun findByConversation(conversationKey: String) = records.values.filter { it.conversationKey == conversationKey }
+            override fun save(record: ReplySegmentTaskRecord) { records[record.taskId] = record }
+            override fun update(record: ReplySegmentTaskRecord): Boolean {
+                if (failUnknownUpdate && record.status == ReplySegmentTaskStatus.UNKNOWN) error("journal temporarily unavailable")
+                val before = records[record.taskId] ?: return false
+                if (!ReplySegmentTaskTransitions.isAllowed(before.status, record.status)) return false
+                records[record.taskId] = record
+                return true
+            }
+        }
+
+        private class TaskLedger : ReplyTaskRepository {
+            val records = linkedMapOf<String, ReplyTaskRecord>()
+            override fun find(requestKey: String) = records[requestKey]
+            override fun save(record: ReplyTaskRecord) { records[record.requestKey] = record }
+            override fun tryClaim(record: ReplyTaskRecord, requestTimeoutMillis: Long): Boolean {
+                val previous = records[record.requestKey]
+                if (previous != null && previous.status != ReplyTaskStatus.FAILED_RETRYABLE) return false
+                records[record.requestKey] = record
+                return true
+            }
+            override fun updateStatus(requestKey: String, requestId: String, status: ReplyTaskStatus, updatedAtMillis: Long): Boolean {
+                val before = records[requestKey] ?: return false
+                if (before.requestId != requestId || !ReplyTaskStatusTransitions.isAllowed(before.status, status)) return false
+                records[requestKey] = before.copy(status = status, updatedAtMillis = updatedAtMillis)
+                return true
+            }
+        }
+
+        private fun traceField(log: String, field: String): String =
+            log.substringAfter("$field=").substringBefore("；")
+
+        fun multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed() {
+            val segments = SegmentLedger()
+            lateinit var f: Fixture
+            f = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    f.text = ""
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, segments, TaskLedger())
+            f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"第一\n第二"}"""
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            f.drain()
+            val first = ChatMessage("first-out", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
+                "第一", ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.VERIFIED)
+            assertEquals(SendConfirmationResult.WAITING,
+                f.coordinator.confirmSendResult(f.batch.copy(messages = listOf(first), capturedAtMillis = 2L), f.snapshot))
+            assertEquals(0, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+            assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(
+                f.batch.copy(messages = listOf(first), capturedAtMillis = 3L), f.snapshot))
+            f.drain()
+            val second = first.copy(id = "second-out", content = "第二")
+            assertEquals(SendConfirmationResult.CONFIRMED, f.coordinator.confirmSendResult(
+                f.batch.copy(messages = listOf(first, second), capturedAtMillis = 4L), f.snapshot))
+            val events = f.logs.filter { it.startsWith("AI 消息发送链路：") }
+            val submitted = events.filter { traceField(it, "eventType") == "MESSAGE_SEND_SUBMITTED" }
+            val confirmed = events.filter { traceField(it, "eventType") == "MESSAGE_SEND_CONFIRMED" }
+            assertEquals(listOf("0", "1"), submitted.map { traceField(it, "segmentIndex") })
+            assertEquals(listOf("0", "1"), confirmed.map { traceField(it, "segmentIndex") })
+            assertEquals(1, events.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
+            assertEquals(1, events.map { traceField(it, "requestId") }.distinct().size)
+            assertTrue(events.all { traceField(it, "segmentCount") == "2" })
+            assertEquals(listOf(ReplySegmentTaskStatus.SENT, ReplySegmentTaskStatus.SENT),
+                segments.records.values.map { it.status })
+        }
+
+        fun unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment() {
+            val sent = mutableListOf<String>()
+            lateinit var f: Fixture
+            f = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    sent += expectedText
+                    f.text = ""
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, SegmentLedger(), TaskLedger())
+            f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"先发\n再发"}"""
+            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+            f.drain()
+            val noBubble = f.batch.copy(capturedAtMillis = 2L)
+            assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(noBubble, f.snapshot))
+            assertEquals(SendConfirmationResult.UNKNOWN, f.coordinator.confirmSendResult(noBubble, f.snapshot))
+            // Rechecking UNKNOWN must not invent a second send receipt or silently advance.
+            assertEquals(SendConfirmationResult.UNKNOWN, f.coordinator.confirmSendResult(noBubble, f.snapshot))
+            val events = f.logs.filter { it.startsWith("AI 消息发送链路：") }
+            assertEquals(1, events.count { traceField(it, "eventType") == "MESSAGE_SEND_UNCERTAIN" })
+            assertEquals(0, events.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
+            assertEquals(0, events.count { traceField(it, "eventType") == "MESSAGE_SEND_CONFIRMED" })
+            assertEquals("UNKNOWN", traceField(events.last(), "sendStatus"))
+            assertTrue(f.logs.any { it.contains("eventType=MODEL_REQUEST_FINISHED") &&
+                it.contains("finalState=SUCCEEDED") })
+            assertEquals(listOf("先发"), sent)
+        }
+    }
+
+    @Test
+    fun checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact() = LedgerCommitFixture().checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact()
+
+    @Test
+    fun failedSaveDoesNotPublishCountOrCheckpointProgress() = LedgerCommitFixture().failedSaveDoesNotPublishCountOrCheckpointProgress()
+
+    private class LedgerCommitFixture {
+        fun checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact() {
+            val repository = InMemoryContactMessageLedgerRepository()
+            val ledger = ContactMessageLedger(repository)
+            ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1)
+            ledger.recordSuccessfulSend("Contact B", "event-1", 1, 1)
+            val initial = requireNotNull(ledger.followUpCheckpoint("Contact A"))
+            assertEquals(ContactFollowUpStep.IMAGE_OPEN_ALBUM, initial.step)
+            assertFalse(ledger.updateFollowUpCheckpoint("Contact B", initial, ContactFollowUpStep.IMAGE_SEND, true))
+            assertFalse(ledger.updateFollowUpCheckpoint("Contact A", initial, ContactFollowUpStep.INTERCEPTION_SWITCH, true))
+            assertTrue(ledger.updateFollowUpCheckpoint("Contact A", initial, ContactFollowUpStep.IMAGE_SEND, true))
+
+            val restored = ContactMessageLedger(repository)
+            val unresolved = requireNotNull(restored.followUpCheckpoint("Contact A"))
+            assertEquals(ContactFollowUpStep.IMAGE_SEND, unresolved.step)
+            assertTrue(unresolved.reconciliationRequired)
+            assertEquals(initial.revision + 1, unresolved.revision)
+            assertFalse(restored.confirmImageSent("Contact A", initial))
+            assertFalse(restored.confirmImageSent("Contact B", unresolved))
+            assertTrue(restored.confirmImageSent("Contact A", unresolved))
+            val next = requireNotNull(restored.followUpCheckpoint("Contact A"))
+            assertEquals(ContactFollowUpStep.INTERCEPTION_OPEN_SETTINGS, next.step)
+            assertFalse(restored.confirmInterceptionEnabled("Contact A", unresolved))
+            assertTrue(restored.confirmInterceptionEnabled("Contact A", next))
+            assertEquals(ContactPendingRecoveryAction.SEND_IMAGE, restored.pendingRecoveryAction("Contact B"))
+        }
+
+        fun failedSaveDoesNotPublishCountOrCheckpointProgress() {
+            val delegate = InMemoryContactMessageLedgerRepository()
+            var fail = true
+            val repository = object : ContactMessageLedgerRepository by delegate {
+                override fun save(entry: ContactMessageLedgerEntry) {
+                    check(!fail)
+                    delegate.save(entry)
+                }
+            }
+            val ledger = ContactMessageLedger(repository)
+            assertEquals(ContactSendRecordStatus.PERSISTENCE_FAILED,
+                ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
+            assertEquals(0, ledger.successfulSendCount("Contact A"))
+            assertEquals(null, ledger.followUpCheckpoint("Contact A"))
+            fail = false
+            assertEquals(ContactSendRecordStatus.RECORDED,
+                ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
+            val checkpoint = requireNotNull(ledger.followUpCheckpoint("Contact A"))
+            fail = true
+            assertFalse(ledger.updateFollowUpCheckpoint("Contact A", checkpoint, ContactFollowUpStep.IMAGE_SEND, true))
+            assertFalse(ledger.confirmImageSent("Contact A", checkpoint))
+            assertEquals(checkpoint, ledger.followUpCheckpoint("Contact A"))
+            assertEquals(checkpoint, ContactMessageLedger(repository).followUpCheckpoint("Contact A"))
+        }
+    }
+
+    // Shared ownership and recovery boundaries are tested in their primary behavior responsibility.
+    @Test
+    fun staleTaskLeaseCannotTransferOrReleaseTheCurrentTask() = TaskLeaseFixture().staleTaskLeaseCannotTransferOrReleaseTheCurrentTask()
+
+    @Test
+    fun runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim() = TaskLeaseFixture().runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim()
+
+    private class TaskLeaseFixture {
+        fun staleTaskLeaseCannotTransferOrReleaseTheCurrentTask() {
+            val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val first = requireNotNull(coordinator.tryAcquire("account_browse", 2L))
+            val second = requireNotNull(coordinator.transfer(first, "ai.private_messages"))
+
+            assertNull(coordinator.transfer(first, "ai.received_greetings"))
+            assertFalse(coordinator.release(first))
+            assertTrue(coordinator.isCurrent(second))
+            assertEquals("ai.private_messages", coordinator.activeTaskId())
+        }
+
+        fun runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim() {
+            val uiOwnership = UiOperationOwnershipCoordinator()
+            val coordinator = TaskCoordinator(uiOwnership)
+            val old = requireNotNull(coordinator.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 4L))
+
+            coordinator.advanceRunGeneration(5L)
+
+            assertNull(coordinator.activeTaskId())
+            assertNull(coordinator.currentLease())
+            assertNull(uiOwnership.currentOwnerId())
+            assertFalse(coordinator.isCurrent(old))
+            assertFalse(coordinator.release(old))
+            assertNull(coordinator.tryAcquire("ACCOUNT_BROWSE", 4L))
+
+            val fresh = requireNotNull(coordinator.tryAcquire("ACCOUNT_BROWSE", 5L))
+            assertTrue(coordinator.isCurrent(fresh))
+            assertEquals("ACCOUNT_BROWSE", uiOwnership.currentOwnerId())
+        }
+    }
+
+    @Test
+    fun directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation() = FinalWriteAuthorizationFixture().directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation()
+
+    @Test
+    fun oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized() = FinalWriteAuthorizationFixture().oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized()
+
+    private class FinalWriteAuthorizationFixture {
+        fun directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation() {
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val generation = 41L
+            val lease = requireNotNull(tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", generation))
+            val ready = PageRuntimeSessionState(generation, lease.taskId, RunMode.AI_REPLY,
+                PageRuntimeLifecycle.READY, 1L)
+            var reads = 0
+            var writes = 0
+            val gate = UiWriteAuthorization(tasks, { generation }, { RunMode.AI_REPLY }, {
+                if (++reads == 1) ready else ready.copy(routeRevision = 2L)
+            })
+            assertNull(gate.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { ++writes })
+            reads = 0
+            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, lease) { ++writes })
+            assertEquals(0, writes)
+
+            val held = UiWriteAuthorization(tasks, { generation }, { RunMode.AI_REPLY }, {
+                ready.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED)
+            })
+            assertFalse(held.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+            assertFalse(held.permitsBound(UiWriteScope.AI_COMPOSER, lease))
+            assertNull(held.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { ++writes })
+            assertNull(held.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, lease) { ++writes })
+            assertEquals(0, writes)
+        }
+
+        fun oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized() {
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val gate = UiWriteAuthorization(tasks, { 30L }, { RunMode.AI_REPLY })
+            val privateLease = requireNotNull(tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 30L))
+            val firstGreetingLease = requireNotNull(tasks.transfer(privateLease, "AI_REPLY_RECEIVED_GREETINGS"))
+            var actions = 0
+            assertEquals(1, gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
+            val nextPrivateLease = requireNotNull(tasks.transfer(firstGreetingLease, "AI_REPLY_PRIVATE_MESSAGES"))
+            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, firstGreetingLease) { ++actions })
+            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
+            assertTrue(gate.permitsBound(UiWriteScope.AI_COMPOSER, nextPrivateLease))
+            val laterGreetingLease = requireNotNull(tasks.transfer(nextPrivateLease, "AI_REPLY_RECEIVED_GREETINGS"))
+            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
+            assertEquals(2, gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, laterGreetingLease) { ++actions })
+            assertEquals(2, actions)
+        }
+    }
+
+    @Test
+    fun refusesAmbiguousDuplicateTargets() = FreshNodeFixture().refusesAmbiguousDuplicateTargets()
+
+    @Test
+    fun refusesRelocationWhenTheFreshSnapshotIsTruncated() = FreshNodeFixture().refusesRelocationWhenTheFreshSnapshotIsTruncated()
+
+    @Test
+    fun neverRelocatesAcrossWindowGenerations() = FreshNodeFixture().neverRelocatesAcrossWindowGenerations()
+
+    private class FreshNodeFixture {
+        private val window = WindowRef("com.example", "MainActivity", 12)
+
+        fun refusesAmbiguousDuplicateTargets() {
+            val original = tree(
+                node(emptyList(), "Root", "root", childCount = 1),
+                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
+            )
+            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
+            val refreshed = tree(
+                node(emptyList(), "Root", "root", childCount = 2),
+                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0),
+                node(listOf(1), "Button", "dismiss", text = "Close", childCount = 0)
+            )
+
+            val result = NodeTargetResolver.resolve(target, refreshed)
+            assertEquals(NodeTargetResolutionStatus.AMBIGUOUS, result.status)
+            assertNull(result.resolvedPath)
+            assertEquals(2, result.candidatePaths.size)
+        }
+
+        fun refusesRelocationWhenTheFreshSnapshotIsTruncated() {
+            val original = tree(
+                node(emptyList(), "Root", "root", childCount = 1),
+                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
+            )
+            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
+            val refreshed = tree(
+                node(emptyList(), "Root", "root", childCount = 2),
+                node(listOf(0), "Button", "other", text = "Open", childCount = 0),
+                node(listOf(1), "Button", "dismiss", text = "Close", childCount = 0),
+                truncated = true
+            )
+
+            assertEquals(
+                NodeTargetResolutionStatus.SNAPSHOT_TRUNCATED,
+                NodeTargetResolver.resolve(target, refreshed).status
+            )
+        }
+
+        fun neverRelocatesAcrossWindowGenerations() {
+            val original = tree(
+                node(emptyList(), "Root", "root", childCount = 1),
+                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
+            )
+            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
+            val otherGeneration = AccessibilityTreeSnapshot(
+                window = window.copy(generation = window.generation + 1),
+                nodes = original.nodes,
+                visitedNodeCount = original.visitedNodeCount,
+                truncated = false
+            )
+            assertEquals(
+                NodeTargetResolutionStatus.WINDOW_STALE,
+                NodeTargetResolver.resolve(target, otherGeneration).status
+            )
+        }
+
+        private fun tree(vararg nodes: AccessibilityNodeSnapshot, truncated: Boolean = false) =
+            AccessibilityTreeSnapshot(
+                window = window,
+                nodes = nodes.toList(),
+                visitedNodeCount = nodes.size,
+                truncated = truncated,
+                walkTruncated = truncated
+            )
+
+        private fun node(
+            path: List<Int>,
+            className: String,
+            viewId: String,
+            text: String? = null,
+            childCount: Int
+        ) = AccessibilityNodeSnapshot(
+            path = NodePath(path),
+            className = className,
+            viewId = viewId,
+            text = text,
+            contentDescription = null,
+            bounds = ScreenRect(0, 0, 20, 20),
+            visible = true,
+            enabled = true,
+            checkable = false,
+            checked = false,
+            clickable = true,
+            longClickable = false,
+            scrollable = false,
+            editable = false,
+            selected = false,
+            focused = false,
+            childCount = childCount,
+            windowId = 4
+        )
+    }
 }
 
 internal object GoldenRuntimeFailureInjections {
@@ -2067,1240 +3304,4 @@ internal object GoldenRuntimeFailureInjections {
             }
         }
 
-    // Focused component protection; the existing golden closure and its assertions remain intact.
-    @Test
-    fun partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread() = UnreadBoundaryFixture().partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread()
-
-    private class UnreadBoundaryFixture {
-        private fun viewport(first: Int, count: Int, total: Int, unread: Set<Int> = emptySet()) =
-            snapshot(*(first until first + count).map { index ->
-                candidate(index, "Contact $index",
-                    if (index in unread) ChatUnreadStatus.UNREAD else ChatUnreadStatus.READ,
-                    top = 100 + (index - first) * 150)
-            }.toTypedArray()).copy(
-                windowGeneration = 1L,
-                chatListCollectionRowCount = total,
-                chatListVisibleCollectionRows = (first until first + count).toList(),
-                chatListCanScrollForward = first + count < total,
-                chatListCanScrollBackward = first > 0
-            )
-
-        fun partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread() {
-            val executor = PrivateMessagesTraversalTaskExecutor()
-            val top = viewport(0, 2, 8)
-            val middle = viewport(2, 2, 8)
-            val hiddenUnread = viewport(4, 2, 8, setOf(5))
-            val suffix = viewport(6, 2, 8)
-            assertEquals(true, executor.collectionBoundaryEvidence(top, toTop = true))
-            assertEquals(false, executor.collectionBoundaryEvidence(top, toTop = false))
-            repeat(2) {
-                val result = executor.evaluateListSnapshot(top, false, 2)
-                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING, result.unreadAdmissionDecision)
-                assertFalse(executor.lockedUnreadSetFinalized)
-                assertEquals(null, result.nextCandidate)
-            }
-            repeat(2) {
-                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
-                    executor.evaluateListSnapshot(middle, false, 2).unreadAdmissionDecision)
-                assertFalse(executor.lockedUnreadSetFinalized)
-            }
-            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
-                executor.evaluateListSnapshot(hiddenUnread, false, 2).unreadAdmissionDecision)
-            assertTrue(executor.normalInboxHadUnread)
-            assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
-                executor.evaluateListSnapshot(suffix, false, 2).unreadAdmissionDecision)
-            assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
-                executor.evaluateListSnapshot(suffix, false, 2).unreadAdmissionDecision)
-            executor.pendingScrollBaseline = executor.scrollPositionKeys(suffix)
-            executor.pendingScrollToTop = true
-            assertEquals("Contact 5", executor.evaluateListSnapshot(hiddenUnread, false, 2).nextCandidate?.nameText)
-        }
-
-        private fun snapshot(vararg candidates: ChatListCandidateSnapshot) = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "MaintabActivity",
-            pageKind = com.freedom.features.aireply.ports.ChatPageKind.CHAT_LIST,
-            scannedNodeCount = candidates.size,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 0, 720, 1600),
-            chatListCandidates = candidates.toList()
-        )
-
-        private fun candidate(
-            rowIndex: Int,
-            name: String,
-            unread: ChatUnreadStatus,
-            top: Int = 100 + rowIndex * 150,
-            previewBoundsValid: Boolean = true,
-            badgePresent: Boolean = false,
-            rowHeight: Int = 140,
-            clippedAtEdge: Boolean = false,
-            selectionClass: String = "PRIVATE_CHAT",
-            previewBounds: ScreenRect = ScreenRect(150, top + 50, 620, top + 90),
-            previewBoundsIntersectViewport: Boolean = true,
-            previewBoundsFullyInsideViewport: Boolean = true,
-            rowVisible: Boolean = true,
-            inViewport: Boolean = true,
-            windowGeneration: Long = 1L,
-            nameNodeVisible: Boolean = true,
-            previewNodeVisible: Boolean = true
-        ): ChatListCandidateSnapshot {
-            val row = ScreenRect(0, top, 720, top + rowHeight)
-            val nameBounds = ScreenRect(150, top + 10, 380, top + 40)
-            return ChatListCandidateSnapshot(
-                rowIndex = rowIndex,
-                rowTarget = NodeTarget(
-                    WindowRef("com.immomo.momo", "MaintabActivity", windowGeneration, 1),
-                    NodePath(listOf(0, rowIndex)),
-                    expectedClassName = "android.widget.RelativeLayout"
-                ),
-                rowBounds = row,
-                rowVisibleToUser = rowVisible,
-                intersectsViewport = inViewport,
-                fullyInsideViewport = inViewport,
-                rowBoundsValid = true,
-                avatarBounds = ScreenRect(20, top + 10, 110, top + 100),
-                avatarPath = NodePath(listOf(0, rowIndex, 0)),
-                nameText = name,
-                nameSource = ChatNodeTextSource.NODE_TEXT,
-                nameNodePath = NodePath(listOf(0, rowIndex, 1)),
-                nameBounds = nameBounds,
-                nameNodeVisibleToUser = nameNodeVisible,
-                nameBoundsIntersectViewport = true,
-                nameBoundsFullyInsideViewport = true,
-                nameBoundsValid = true,
-                previewText = "Preview $rowIndex",
-                previewSource = ChatNodeTextSource.NODE_TEXT,
-                previewNodePath = NodePath(listOf(0, rowIndex, 2)),
-                previewBounds = previewBounds,
-                previewNodeVisibleToUser = previewNodeVisible,
-                previewBoundsIntersectViewport = previewBoundsIntersectViewport,
-                previewBoundsFullyInsideViewport = previewBoundsFullyInsideViewport,
-                previewBoundsValid = previewBoundsValid,
-                timestampText = "10:20",
-                timestampSource = ChatNodeTextSource.NODE_TEXT,
-                timestampNodePath = null,
-                timestampBounds = null,
-                timestampNodeVisibleToUser = false,
-                statusNewNodePresent = badgePresent,
-                unreadStatus = unread,
-                selectionClass = selectionClass,
-                rowClippedAtViewportEdge = clippedAtEdge
-            )
-        }
-    }
-
-    @Test
-    fun refusesWhenFreshCandidateIsNoLongerExplicitlyUnread() = FreshSessionFixture().refusesWhenFreshCandidateIsNoLongerExplicitlyUnread()
-
-    @Test
-    fun reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange() = FreshSessionFixture().reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange()
-
-    @Test
-    fun delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow() = FreshSessionFixture().delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow()
-
-    private class FreshSessionFixture {
-        fun refusesWhenFreshCandidateIsNoLongerExplicitlyUnread() {
-            var dispatches = 0
-            val changedCandidate = candidate(unreadStatus = ChatUnreadStatus.UNKNOWN)
-            val executor = executor(
-                snapshotProvider = { validSnapshot(changedCandidate) },
-                onDispatch = { dispatches++ }
-            )
-
-            val result = executor.openSession(key(candidate()), candidate().rowTarget.window, emptySet()) { _, _, _, _ -> }
-
-            assertTrue(result is PrivateMessagesTaskExecutor.Attempt.Rejected)
-            assertEquals(
-                PrivateMessagesTaskExecutor.RejectionReason.UNREAD_ADMISSION_CHANGED,
-                (result as PrivateMessagesTaskExecutor.Attempt.Rejected).reason
-            )
-            assertEquals(ChatUnreadStatus.UNKNOWN, result.unreadStatus)
-            assertEquals(0, dispatches)
-        }
-
-        fun reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange() {
-            val selected = candidate()
-            val moved = candidate(rowIndex = 3, top = 650)
-            val other = candidate(rowIndex = 0, top = 200, name = "Other")
-            var dispatched: GestureIntentRequest? = null
-            val executor = executor(
-                snapshotProvider = { validSnapshot().copy(chatListCandidates = listOf(other, moved)) },
-                onDispatch = { dispatched = it }
-            )
-            val result = executor.openSession(key(selected), selected.rowTarget.window, emptySet()) { _, _, _, _ -> }
-            assertTrue(result is PrivateMessagesTaskExecutor.Attempt.Submitted)
-            assertEquals(moved, (result as PrivateMessagesTaskExecutor.Attempt.Submitted).candidate)
-            val tap = requireNotNull(dispatched).intent as GestureIntent.Tap
-            assertEquals(moved.rowBounds, tap.targetBounds)
-            assertEquals(ScreenRect(100, 670, 300, 750), tap.preferredBounds)
-            assertTrue(requireNotNull(dispatched).description.contains("会话行 4"))
-        }
-
-        fun delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow() {
-            val selected = candidate()
-            var current = validSnapshot(selected)
-            var listener: GestureExecutionListener? = null
-            val executor = executor(snapshotProvider = { current },
-                onListener = { listener = it }, onDispatch = {})
-            val attempt = executor.openSession(key(selected), selected.rowTarget.window, emptySet()) { _, _, _, _ -> }
-            val result = attempt as PrivateMessagesTaskExecutor.Attempt.Submitted
-            val guard = requireNotNull(listener)
-            assertTrue(guard.isDispatchTargetCurrent(result.requestId))
-            current = validSnapshot(candidate(rowIndex = 3, top = 650))
-            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
-            current = validSnapshot(candidate(unreadStatus = ChatUnreadStatus.READ))
-            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
-            current = validSnapshot().copy(chatListCandidates = listOf(selected, candidate(rowIndex = 1, top = 500)))
-            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
-            current = validSnapshot().copy(chatListCandidates = listOf(candidate(name = "Other")))
-            assertFalse(guard.isDispatchTargetCurrent(result.requestId))
-            current = validSnapshot(selected)
-            assertTrue(guard.isDispatchTargetCurrent(result.requestId))
-        }
-
-        private fun key(candidate: ChatListCandidateSnapshot) = ChatSessionManagementPolicy.stableSessionKey(candidate)
-
-        private fun executor(
-            snapshotProvider: () -> ChatPageSnapshot?,
-            ownsTask: () -> Boolean = { true },
-            blocked: (String) -> Boolean = { false },
-            onListener: (GestureExecutionListener) -> Unit = {},
-            onDispatch: (GestureIntentRequest) -> Unit
-        ) = PrivateMessagesTaskExecutor(
-            sessionPort = object : ChatSessionManagementPort {
-                override fun beginSessionManagement(): String? = null
-                override fun finishSessionManagement(): String? = null
-                override fun captureSessionListSample(snapshot: ChatPageSnapshot, onComplete: (String?) -> Unit) =
-                    onComplete(null)
-                override fun isSessionIdentityBlocked(sessionKey: String): Boolean = blocked(sessionKey)
-                override fun resolveSessionTapBounds(
-                    snapshot: ChatPageSnapshot,
-                    candidate: ChatListCandidateSnapshot
-                ): ScreenRect = ScreenRect(100, candidate.rowBounds.top + 20, 300, candidate.rowBounds.top + 100)
-                override fun persistChatSample(
-                    snapshot: ChatPageSnapshot,
-                    batch: com.freedom.features.aireply.domain.message.ChatMessageBatch,
-                    sessionName: String?
-                ): Int = 0
-                override fun navigateBackToSessionList(): Boolean = false
-            },
-            gesturePolicy = object : GestureApi {
-                override fun captureContext(
-                    expectedWindow: WindowRef?,
-                    expectedCoordinates: GestureCoordinateContext?
-                ) = GestureExecutionContext(
-                    runGeneration = 3L,
-                    targetWindow = requireNotNull(expectedWindow),
-                    coordinateContext = expectedCoordinates ?: GestureCoordinateContext(
-                        displayId = 0,
-                        widthPixels = 720,
-                        heightPixels = 1600,
-                        density = 2f,
-                        rotationDegrees = 0
-                    )
-                )
-
-                override fun execute(
-                    request: GestureIntentRequest,
-                    listener: GestureExecutionListener
-                ): GestureSubmission {
-                    onListener(listener)
-                    onDispatch(request)
-                    listener.onResult(GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
-                    return GestureSubmission.ACCEPTED
-                }
-
-                override fun cancelActive(commandId: String, reason: String): Boolean = false
-            },
-            inspectFreshPageSnapshot = snapshotProvider,
-            targetPackage = { "com.immomo.momo" },
-            ownsTask = ownsTask,
-            nowMillis = { 123L }
-        )
-
-        private fun validSnapshot(
-            candidate: ChatListCandidateSnapshot = candidate()
-        ) = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 30,
-            editableInputCount = 0,
-            messageListCount = 1,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 100, 720, 1400),
-            screenBounds = ScreenRect(0, 0, 720, 1600),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
-
-        private fun candidate(
-            unreadStatus: ChatUnreadStatus = ChatUnreadStatus.UNREAD,
-            rowIndex: Int = 0,
-            top: Int = 200,
-            name: String = "Sample Contact",
-            windowGeneration: Long = 1L,
-            previewValid: Boolean = true
-        ): ChatListCandidateSnapshot {
-            val row = ScreenRect(0, top, 720, top + 150)
-            return ChatListCandidateSnapshot(
-                rowIndex = rowIndex,
-                rowTarget = NodeTarget(
-                    window = WindowRef("com.immomo.momo", "MaintabActivity", windowGeneration, 1),
-                    path = NodePath(listOf(0, rowIndex)),
-                    expectedClassName = "android.widget.RelativeLayout"
-                ),
-                rowBounds = row,
-                rowVisibleToUser = true,
-                intersectsViewport = true,
-                fullyInsideViewport = true,
-                rowBoundsValid = true,
-                avatarBounds = ScreenRect(10, top + 10, 90, top + 130),
-                avatarPath = NodePath(listOf(0, rowIndex, 0)),
-                nameText = name,
-                nameSource = ChatNodeTextSource.NODE_TEXT,
-                nameNodePath = NodePath(listOf(0, rowIndex, 1)),
-                nameBounds = ScreenRect(120, top + 15, 360, top + 50),
-                nameNodeVisibleToUser = true,
-                nameBoundsIntersectViewport = true,
-                nameBoundsFullyInsideViewport = true,
-                nameBoundsValid = true,
-                previewText = "Preview",
-                previewSource = ChatNodeTextSource.NODE_TEXT,
-                previewNodePath = NodePath(listOf(0, rowIndex, 2)),
-                previewBounds = ScreenRect(120, top + 60, 620, top + 100),
-                previewNodeVisibleToUser = true,
-                previewBoundsIntersectViewport = true,
-                previewBoundsFullyInsideViewport = true,
-                previewBoundsValid = previewValid,
-                timestampText = "10:20",
-                timestampSource = ChatNodeTextSource.NODE_TEXT,
-                timestampNodePath = null,
-                timestampBounds = null,
-                timestampNodeVisibleToUser = false,
-                unreadStatus = unreadStatus
-            )
-        }
-    }
-
-    @Test
-    fun explicitUnknownDirectionBlocksGeometricGuessing() = MessageIdentityFixture().explicitUnknownDirectionBlocksGeometricGuessing()
-
-    @Test
-    fun identicalVisibleMessagesReceiveDistinctStableOccurrenceIds() = MessageIdentityFixture().identicalVisibleMessagesReceiveDistinctStableOccurrenceIds()
-
-    @Test
-    fun appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts() = MessageIdentityFixture().appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts()
-
-    private class MessageIdentityFixture {
-        private val parser = ChatMessageParser()
-
-        private val listBounds = ScreenRect(0, 100, 1_000, 1_800)
-
-        fun explicitUnknownDirectionBlocksGeometricGuessing() {
-            val result = parser.parse(
-                listOf(
-                    candidate(
-                        rowIndex = 0,
-                        bubble = ScreenRect(40, 200, 340, 280),
-                        text = "结构线索冲突",
-                        explicit = ChatMessageDirection.UNKNOWN
-                    )
-                )
-            ).single()
-
-            assertEquals(ChatMessageDirection.UNKNOWN, result.direction)
-            assertEquals(DirectionEvidence.AMBIGUOUS, result.directionEvidence)
-        }
-
-        fun identicalVisibleMessagesReceiveDistinctStableOccurrenceIds() {
-            val rows = listOf(
-                candidate(0, ScreenRect(40, 200, 340, 270), "重复内容", time = "10:20"),
-                candidate(1, ScreenRect(40, 300, 340, 370), "重复内容", time = "10:20")
-            )
-
-            val first = parser.parse(rows)
-            val second = parser.parse(rows)
-
-            assertEquals(first.map { it.id }, second.map { it.id })
-            assertNotEquals(first[0].id, first[1].id)
-        }
-
-        fun appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts() {
-            val incoming = listOf(
-                candidate(0, ScreenRect(40, 200, 340, 270), "你好"),
-                candidate(1, ScreenRect(40, 300, 340, 370), "你好")
-            )
-            val reply = candidate(2, ScreenRect(660, 400, 960, 470), "你好")
-            // Exercise both the parser fallback and the adapter-supplied complete-row signature.
-            for (adapterSupplied in listOf(false, true)) {
-                fun parse(rows: List<ChatMessageCandidate>) = parser.parse(
-                    if (adapterSupplied) {
-                        val bounds = rows.map { it.rowBounds }
-                        rows.mapIndexed { index, row ->
-                            row.copy(neighborSignature = ChatMessageIdentity.neighborSignature(bounds, index))
-                        }
-                    } else rows
-                )
-                val before = parse(incoming)
-                val after = parse(incoming + reply)
-                assertEquals(before.map { it.stableLogicalMessageId },
-                    after.take(2).map { it.stableLogicalMessageId })
-                assertEquals(3, after.map { it.stableLogicalMessageId }.distinct().size)
-                val batch = ChatMessageBatch(
-                    status = MessageReadStatus.SUCCESS,
-                    windowSessionKey = "verified-chat-window",
-                    messages = before,
-                    scannedRowCount = before.size,
-                    candidateRowCount = before.size,
-                    truncated = false,
-                    capturedAtMillis = 100L
-                )
-                val index = ChatMessageObservationIndex()
-                index.observe("contact-a", batch)
-                val result = index.observe("contact-a", batch.copy(
-                    messages = after, scannedRowCount = after.size,
-                    candidateRowCount = after.size, capturedAtMillis = 200L
-                ))
-                assertEquals(3, result?.uniqueMessageFingerprintCount)
-                assertEquals(2, result?.repeatedObservationCount)
-                assertEquals(listOf(2, 2, 1), index.snapshot().map { it.observationCount })
-            }
-        }
-
-        private fun candidate(
-            rowIndex: Int,
-            bubble: ScreenRect,
-            text: String?,
-            type: ChatMessageType = ChatMessageType.UNKNOWN,
-            explicit: ChatMessageDirection? = null,
-            time: String? = null,
-            avatar: ScreenRect? = null
-        ) = ChatMessageCandidate(
-            rowIndex = rowIndex,
-            rowBounds = ScreenRect(0, bubble.top - 10, 1_000, bubble.bottom + 10),
-            bubbleBounds = bubble,
-            listBounds = listBounds,
-            text = text,
-            typeHint = type,
-            explicitDirectionHint = explicit,
-            timeHint = time,
-            avatarBounds = avatar
-        )
-    }
-
-    @Test
-    fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() = ReadArbitrationFixture().ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff()
-
-    @Test
-    fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() = ReadArbitrationFixture().duplicateAdapterCallbacksDeliverOnlyTheFirstBatch()
-
-    @Test
-    fun onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes() = ReadArbitrationFixture().onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes()
-
-    private class ReadArbitrationFixture {
-        fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() {
-            val coordinator = coordinator(FakeScheduler(), TestMessagePort(), inspect = { snapshot("chat") })
-            coordinator.deferredSendProofRetryAttempt = 3
-            coordinator.renewVisit()
-            coordinator.invalidateMessageReadTransaction()
-            coordinator.cancelMessageReadRetry()
-            assertEquals(3, coordinator.deferredSendProofRetryAttempt)
-        }
-
-        fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() {
-            val snapshot = snapshot("duplicate")
-            val scheduler = FakeScheduler()
-            val port = TestMessagePort()
-            var deliveredIds = mutableListOf<Long>()
-            val coordinator = coordinator(
-                scheduler = scheduler,
-                port = port,
-                inspect = { snapshot },
-                onResult = { _, result, _ -> deliveredIds += result.capturedAtMillis }
-            )
-
-            coordinator.request(snapshot)
-            val callback = requireNotNull(port.pendingCallback)
-            callback(batch(capturedAt = 1L))
-            callback(batch(capturedAt = 2L))
-            scheduler.runNext(0L)
-
-            assertEquals(listOf(1L), deliveredIds)
-        }
-
-        fun onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes() {
-            val first = snapshot("first")
-            val stalePending = snapshot("stale-pending")
-            val newestPending = snapshot("newest-pending")
-            val scheduler = FakeScheduler()
-            val port = TestMessagePort()
-            val coordinator = coordinator(
-                scheduler = scheduler,
-                port = port,
-                inspect = { null },
-                current = { _, _, _ -> true }
-            )
-
-            coordinator.request(first)
-            coordinator.request(stalePending)
-            coordinator.request(newestPending)
-            requireNotNull(port.pendingCallback)(batch())
-            scheduler.runNext(0L)
-
-            assertEquals(2, port.requestedSnapshots.size)
-            assertEquals(first, port.requestedSnapshots[0])
-            assertEquals(newestPending, port.requestedSnapshots[1])
-            assertTrue(coordinator.isInFlight)
-        }
-
-        private fun coordinator(
-            scheduler: FakeScheduler = FakeScheduler(),
-            port: TestMessagePort,
-            inspect: () -> ChatPageSnapshot?,
-            allowed: () -> Boolean = { true },
-            current: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = { _, _, _ -> true },
-            shouldDrain: () -> Boolean = { true },
-            onResult: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Unit = { _, _, _ -> },
-            onTimeout: (Long) -> Unit = {},
-            onFailure: () -> Unit = {},
-            onRejected: () -> Boolean = { false }
-        ) = ChatMessageReadCoordinator(
-            scheduler = scheduler,
-            messagePort = port,
-            isReadRequestAllowed = allowed,
-            inspectActivePage = inspect,
-            isResultCurrent = current,
-            shouldDrainPendingSnapshot = shouldDrain,
-            onValidatedResult = onResult,
-            onTimeout = onTimeout,
-            onAdapterFailure = onFailure,
-            onRejectedResult = onRejected
-        )
-
-        private fun snapshot(activity: String) = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = activity,
-            pageKind = ChatPageKind.UNKNOWN,
-            scannedNodeCount = 0,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = false,
-            messageListTarget = null,
-            inputFieldTarget = null
-        )
-
-        private fun batch(capturedAt: Long = 10L) = ChatMessageBatch(
-            status = MessageReadStatus.EMPTY_CONFIRMED,
-            windowSessionKey = null,
-            messages = emptyList(),
-            scannedRowCount = 0,
-            candidateRowCount = 0,
-            truncated = false,
-            capturedAtMillis = capturedAt
-        )
-
-        private class TestMessagePort : ChatMessagePort {
-            var ocrReuseInvalidations = 0
-            override fun invalidateOcrRecognitionReuse() {
-                ocrReuseInvalidations++
-            }
-
-            var sendProofReads = 0
-            var workerAdmission: (() -> Boolean)? = null
-            var confirmedBaselineObservationId: String? = null
-
-            override fun readRecentMessagesForSendConfirmationAsync(
-                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-                confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
-            ) {
-                this.confirmedBaselineObservationId = confirmedBaselineObservationId
-                readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
-            }
-
-            override fun readRecentMessagesAsync(
-                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-                onResult: (ChatMessageBatch) -> Unit
-            ) {
-                workerAdmission = isRequestCurrent
-                readRecentMessagesAsync(page, limit, onResult)
-            }
-
-            override fun readRecentMessagesForSendConfirmationAsync(
-                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-                onResult: (ChatMessageBatch) -> Unit
-            ) {
-                workerAdmission = isRequestCurrent
-                readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
-            }
-
-            override fun readRecentMessagesForSendConfirmationAsync(
-                page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
-            ) {
-                sendProofReads++
-                readRecentMessagesAsync(page, limit, onResult)
-            }
-
-            var synchronousResult: ChatMessageBatch? = null
-            var throwOnRead = false
-            var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
-            val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
-
-            override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
-                synchronousResult ?: ChatMessageBatch(
-                    status = MessageReadStatus.EMPTY_CONFIRMED,
-                    windowSessionKey = null,
-                    messages = emptyList(),
-                    scannedRowCount = 0,
-                    candidateRowCount = 0,
-                    truncated = false,
-                    capturedAtMillis = 0L
-                )
-
-            override fun readRecentMessagesAsync(
-                page: ChatPageSnapshot,
-                limit: Int,
-                onResult: (ChatMessageBatch) -> Unit
-            ) {
-                requestedSnapshots += page
-                if (throwOnRead) throw IllegalStateException("test adapter failure")
-                val immediate = synchronousResult
-                if (immediate != null) onResult(immediate) else pendingCallback = onResult
-            }
-        }
-
-        private class FakeScheduler : TaskScheduler {
-            private data class Entry(
-                val delayMillis: Long,
-                val callback: () -> Unit,
-                var cancelled: Boolean = false
-            )
-
-            private val entries = mutableListOf<Entry>()
-
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                val entry = Entry(delayMillis, task)
-                entries += entry
-                return ScheduledTask { entry.cancelled = true }
-            }
-
-            fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
-
-            fun runNext(delayMillis: Long) {
-                val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
-                    ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
-                entry.cancelled = true
-                entry.callback()
-            }
-        }
-    }
-
-    @Test
-    fun abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle() = HistoryIsolationFixture().abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle()
-
-    @Test
-    fun mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails() = HistoryIsolationFixture().mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails()
-
-    private class HistoryIsolationFixture {
-        private fun identity(id: String) =
-            ContactRowIdentity("snapshot", "temporary", id, ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
-
-        private fun history(id: String) =
-            VerifiedDraftHistory("", id, "momo-direct-$id", emptyList(), "LOCAL_PLATFORM_CONTACT")
-
-        fun abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle() {
-            val a = identity("contact-a")
-            val b = identity("contact-b")
-            val historyA = history("contact-a")
-            val historyB = history("contact-b")
-            val reads = mutableListOf<String?>()
-            val logs = mutableListOf<String>()
-            val preload = ContactHistoryResolver.DraftHistoryPreload(
-                { id, _ -> reads.add(id.contactId); if (id.contactId == a.contactId) historyA else historyB },
-                { logs.add(it) }
-            )
-            preload.prepare(a, "same-title")
-            assertSame(historyB, preload.consume(b, "same-title"))
-            assertEquals(listOf(a.contactId, b.contactId), reads)
-            assertSame(historyA, preload.consume(a, "same-title"))
-            assertEquals(listOf(a.contactId, b.contactId, a.contactId), reads)
-            assertTrue(logs.any { it.contains("预加载联系人已变化") })
-            assertTrue(logs.none { it.contains("contact-a") || it.contains("contact-b") })
-        }
-
-        fun mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails() {
-            val a = identity("contact-a")
-            val b = identity("contact-b")
-            val historyA = history("contact-a")
-            var reads = 0
-            val preload = ContactHistoryResolver.DraftHistoryPreload(
-                { id, _ ->
-                    reads++
-                    if (id.contactId == b.contactId) throw IllegalStateException("repository unavailable")
-                    historyA
-                }, {}
-            )
-            preload.prepare(a, null)
-            assertNull(preload.consume(b, null))
-            assertEquals(2, reads)
-            assertSame(historyA, preload.consume(a, null))
-            assertEquals(3, reads)
-        }
-    }
-
-    @Test
-    fun unverifiedIdentityCannotRequestModel() = ModelAdmissionFixture().unverifiedIdentityRequiresHumanReview()
-
-    @Test
-    fun cloudProcessingIsDeniedUntilUserConsentIsGranted() = ModelAdmissionFixture().cloudProcessingIsDeniedUntilUserConsentIsGranted()
-
-    @Test
-    fun unknownOrDuplicateJsonPropertiesAreRejected() = ModelAdmissionFixture().unknownOrDuplicateJsonPropertiesAreRejected()
-
-    @Test
-    fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() = ModelAdmissionFixture().finalOutboundGateRefusesContextWithOnlyVisualPlaceholders()
-
-    private class ModelAdmissionFixture {
-        private class FakeProvider(private val output: String) : AiModelProvider {
-            var callCount = 0
-            var lastRequest: AiModelRequest? = null
-
-            override fun generate(request: AiModelRequest): AiModelResult {
-                callCount++
-                lastRequest = request
-                return AiModelResult(output, "fake", "test")
-            }
-        }
-
-        private val grantedConsent = AiModelCloudConsent { true }
-
-        private fun context(content: String = "你好") = ConversationContext(
-            contactId = "c1", conversationId = "v1",
-            messages = listOf(AiModelMessage(AiModelMessage.Role.USER, content)),
-            insertedCount = 1, duplicateCount = 0, rejectedCount = 0, hasVerifiedIncoming = true
-        )
-
-        fun unverifiedIdentityRequiresHumanReview() {
-            val provider = FakeProvider(replyJson("你好"))
-            val engine = AiReplyDecisionEngine(provider, grantedConsent)
-            val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = false, requestId = "r1"))
-            assertEquals(AiReplyExecutionStatus.IDENTITY_RETRYABLE, execution(result).status)
-            assertEquals(0, provider.callCount)
-        }
-
-        fun cloudProcessingIsDeniedUntilUserConsentIsGranted() {
-            val provider = FakeProvider(replyJson("你好"))
-            val engine = AiReplyDecisionEngine(provider)
-            val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r2"))
-            assertEquals(AiReplyExecutionStatus.CLOUD_CONSENT_REQUIRED, execution(result).status)
-            assertEquals("CLOUD_PROCESSING_CONSENT_REQUIRED", execution(result).status.reasonCode)
-            assertEquals(0, provider.callCount)
-        }
-
-        fun unknownOrDuplicateJsonPropertiesAreRejected() {
-            val unknown = """{"action":"REPLY","reason":"OK","draft":"hi","extra":true}"""
-            val duplicate = """{"action":"REPLY","action":"WAIT","reason":"OK","draft":null}"""
-            listOf(unknown, duplicate).forEachIndexed { index, output ->
-                val result = AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
-                    AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r6-$index")
-                )
-                assertEquals(AiReplyExecutionStatus.MODEL_OUTPUT_INVALID, execution(result).status)
-                assertEquals("MODEL_OUTPUT_SCHEMA_INVALID", execution(result).status.reasonCode)
-            }
-        }
-
-        private fun execution(result: AiReplyEvaluation): AiReplyEvaluation.Execution =
-            result as AiReplyEvaluation.Execution
-
-        private fun replyJson(draft: String) =
-            """{"action":"REPLY","reason":"GREETING","draft":"${draft.replace("\\", "\\\\").replace("\"", "\\\"")}"}"""
-
-        fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() {
-            val provider = FakeProvider(replyJson("你好"))
-            val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
-                AiReplyDecisionInput(context("[图形/符号内容待确认] 在吗a"),
-                    true, requestId = "p3-no-unverified")
-            )
-            assertEquals(AiReplyExecutionStatus.EMPTY_CONTEXT, execution(result).status)
-            assertEquals(0, provider.callCount)
-        }
-    }
-
-    @Test
-    fun multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed() = SegmentConfirmationFixture().multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed()
-
-    @Test
-    fun unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment() = SegmentConfirmationFixture().unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment()
-
-    private class SegmentConfirmationFixture {
-        private class Fixture(
-            private val sendPort: ChatDraftSendPort? = null,
-            private val segmentRepository: ReplySegmentTaskRepository? = null,
-            private val taskRepository: ReplyTaskRepository? = null,
-            private val policyRegistry: PolicyRegistry = AiReplyPolicyRegistry
-        ) {
-            val tasks = mutableListOf<() -> Unit>()
-            val scheduledDelays = mutableListOf<Long>()
-            val requests = mutableListOf<AiModelRequest>()
-            val decisionRequests = mutableListOf<ModelDecisionRequest>()
-            var configuredProvider = AiModelServiceProvider.DEEPSEEK
-            var active = true
-            var consent = true
-            var text = ""
-            val inputWriteTargets = mutableListOf<ChatDraftInputTarget>()
-            val logs = mutableListOf<String>()
-            val preSendFailures = mutableListOf<AiReplyPreSendModelFailure>()
-            val noSendTerminals = mutableListOf<AiReplyModelNoSendTerminal>()
-            var completionObservationRequests = 0
-            var capturedPrivateOutgoingKeys: Set<String>? = null
-            var configuredModelName = "test"
-            var modelOutput = """{"action":"REPLY","reason":"OK","draft":"你好呀"}"""
-            var calls = 0
-            var fail = false
-            var focusRejectionsRemaining = 0
-            var emptyFailuresRemaining = 0
-            var emptyFinishReason: String? = "stop"
-            var now = 0L
-            val window = WindowRef("pkg", "activity", 7, 21)
-            val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
-                10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
-                NodeTarget(window, NodePath(listOf(2))), chatTitleText = "与测试对话", windowGeneration = 7)
-            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS,
-                "pkg|21|7|conversation=${snapshot.conversationIdentityKey()}",
-                listOf(ChatMessage("id", ChatMessageDirection.INCOMING, ChatMessageType.TEXT, "你好",
-                    ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
-                    MessageContentQuality.VERIFIED)), 1, 1, false, 1L,
-                completeTailRowBounds = ScreenRect(0, 10, 100, 30))
-            val coordinator = AiReplyDraftCoordinator(
-                configurationRepository = object : AiModelConfigurationRepository {
-                    override fun load() = AiModelConfiguration(apiBaseUrl = "https://example.com/v1", modelName = configuredModelName,
-                        apiKey = "test", provider = configuredProvider)
-                    override fun save(configuration: AiModelConfiguration) = Unit
-                    override fun clearApiKey() = Unit
-                },
-                cloudConsent = AiModelCloudConsent { consent },
-                personalizationRepository = object : AiReplyPersonalizationRepository {
-                    override fun load() = AiReplyPersonalization()
-                    override fun save(personalization: AiReplyPersonalization) = Unit
-                },
-                inputPort = object : ChatDraftInputPort {
-                    override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
-                        if (this@Fixture.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
-                        if (focusRejectionsRemaining > 0) {
-                            focusRejectionsRemaining--
-                            return ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED, "INPUT_FOCUS_REJECTED")
-                        }
-                        this@Fixture.inputWriteTargets.add(target)
-                        this@Fixture.text = text
-                        return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
-                    }
-                    override fun verifyDraft(target: ChatDraftInputTarget, text: String) = ChatDraftInputResult(
-                        if (this@Fixture.text == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
-                },
-                scheduler = object : TaskScheduler {
-                    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                        scheduledDelays.add(delayMillis)
-                        tasks.add(task)
-                        return ScheduledTask { tasks.remove(task) }
-                    }
-                },
-                isAiReplyActive = { active }, onLog = { logs.add(it) },
-                createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
-                    override fun generate(request: AiModelRequest): AiModelResult {
-                        calls++
-                        requests.add(request)
-                        if (fail) error("simulated transport failure")
-                        if (emptyFailuresRemaining > 0) {
-                            emptyFailuresRemaining--
-                            throw AiModelEmptyOutputException("BLANK", emptyFinishReason, 10, 0)
-                        }
-                        return AiModelResult(modelOutput, "fake", "fake", TokenUsage(10, 20), "stop")
-                    }
-                }, AiModelCloudConsent { consent }).let { gateway ->
-                    object : AiDecisionGateway {
-                        override fun decide(request: ModelDecisionRequest): ModelDecisionOutcome {
-                            decisionRequests.add(request)
-                            return gateway.decide(request)
-                        }
-                    }
-                } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now }, chooseRandomInt = { min, _ -> min },
-                sendPort = sendPort,
-                replySegmentTaskRepository = segmentRepository,
-                replyTaskRepository = taskRepository,
-                onPreSendModelFailure = { preSendFailures.add(it) },
-                onModelNoSendTerminal = { noSendTerminals.add(it) },
-                policyRegistry = policyRegistry,
-                onSendConfirmationObservationRequested = { completionObservationRequests++ },
-                capturePrivatePreSendOutgoingKeys = { capturedPrivateOutgoingKeys })
-            fun drain() { while (tasks.isNotEmpty()) tasks.removeAt(0).invoke() }
-            fun step() { assertTrue("Expected a scheduled task", tasks.isNotEmpty()); tasks.removeAt(0).invoke() }
-        }
-
-        private class SegmentLedger : ReplySegmentTaskRepository {
-            val records = linkedMapOf<String, ReplySegmentTaskRecord>()
-            var failUnknownUpdate = false
-            override fun find(taskId: String) = records[taskId]
-            override fun findByRequest(requestId: String) = records.values.filter { it.requestId == requestId }
-            override fun findByConversation(conversationKey: String) = records.values.filter { it.conversationKey == conversationKey }
-            override fun save(record: ReplySegmentTaskRecord) { records[record.taskId] = record }
-            override fun update(record: ReplySegmentTaskRecord): Boolean {
-                if (failUnknownUpdate && record.status == ReplySegmentTaskStatus.UNKNOWN) error("journal temporarily unavailable")
-                val before = records[record.taskId] ?: return false
-                if (!ReplySegmentTaskTransitions.isAllowed(before.status, record.status)) return false
-                records[record.taskId] = record
-                return true
-            }
-        }
-
-        private class TaskLedger : ReplyTaskRepository {
-            val records = linkedMapOf<String, ReplyTaskRecord>()
-            override fun find(requestKey: String) = records[requestKey]
-            override fun save(record: ReplyTaskRecord) { records[record.requestKey] = record }
-            override fun tryClaim(record: ReplyTaskRecord, requestTimeoutMillis: Long): Boolean {
-                val previous = records[record.requestKey]
-                if (previous != null && previous.status != ReplyTaskStatus.FAILED_RETRYABLE) return false
-                records[record.requestKey] = record
-                return true
-            }
-            override fun updateStatus(requestKey: String, requestId: String, status: ReplyTaskStatus, updatedAtMillis: Long): Boolean {
-                val before = records[requestKey] ?: return false
-                if (before.requestId != requestId || !ReplyTaskStatusTransitions.isAllowed(before.status, status)) return false
-                records[requestKey] = before.copy(status = status, updatedAtMillis = updatedAtMillis)
-                return true
-            }
-        }
-
-        private fun traceField(log: String, field: String): String =
-            log.substringAfter("$field=").substringBefore("；")
-
-        fun multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed() {
-            val segments = SegmentLedger()
-            lateinit var f: Fixture
-            f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                    f.text = ""
-                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-                }
-            }, segments, TaskLedger())
-            f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"第一\n第二"}"""
-            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-            f.drain()
-            val first = ChatMessage("first-out", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
-                "第一", ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
-                MessageContentQuality.VERIFIED)
-            assertEquals(SendConfirmationResult.WAITING,
-                f.coordinator.confirmSendResult(f.batch.copy(messages = listOf(first), capturedAtMillis = 2L), f.snapshot))
-            assertEquals(0, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
-            assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(
-                f.batch.copy(messages = listOf(first), capturedAtMillis = 3L), f.snapshot))
-            f.drain()
-            val second = first.copy(id = "second-out", content = "第二")
-            assertEquals(SendConfirmationResult.CONFIRMED, f.coordinator.confirmSendResult(
-                f.batch.copy(messages = listOf(first, second), capturedAtMillis = 4L), f.snapshot))
-            val events = f.logs.filter { it.startsWith("AI 消息发送链路：") }
-            val submitted = events.filter { traceField(it, "eventType") == "MESSAGE_SEND_SUBMITTED" }
-            val confirmed = events.filter { traceField(it, "eventType") == "MESSAGE_SEND_CONFIRMED" }
-            assertEquals(listOf("0", "1"), submitted.map { traceField(it, "segmentIndex") })
-            assertEquals(listOf("0", "1"), confirmed.map { traceField(it, "segmentIndex") })
-            assertEquals(1, events.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
-            assertEquals(1, events.map { traceField(it, "requestId") }.distinct().size)
-            assertTrue(events.all { traceField(it, "segmentCount") == "2" })
-            assertEquals(listOf(ReplySegmentTaskStatus.SENT, ReplySegmentTaskStatus.SENT),
-                segments.records.values.map { it.status })
-        }
-
-        fun unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment() {
-            val sent = mutableListOf<String>()
-            lateinit var f: Fixture
-            f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                    sent += expectedText
-                    f.text = ""
-                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-                }
-            }, SegmentLedger(), TaskLedger())
-            f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"先发\n再发"}"""
-            assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-            f.drain()
-            val noBubble = f.batch.copy(capturedAtMillis = 2L)
-            assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(noBubble, f.snapshot))
-            assertEquals(SendConfirmationResult.UNKNOWN, f.coordinator.confirmSendResult(noBubble, f.snapshot))
-            // Rechecking UNKNOWN must not invent a second send receipt or silently advance.
-            assertEquals(SendConfirmationResult.UNKNOWN, f.coordinator.confirmSendResult(noBubble, f.snapshot))
-            val events = f.logs.filter { it.startsWith("AI 消息发送链路：") }
-            assertEquals(1, events.count { traceField(it, "eventType") == "MESSAGE_SEND_UNCERTAIN" })
-            assertEquals(0, events.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
-            assertEquals(0, events.count { traceField(it, "eventType") == "MESSAGE_SEND_CONFIRMED" })
-            assertEquals("UNKNOWN", traceField(events.last(), "sendStatus"))
-            assertTrue(f.logs.any { it.contains("eventType=MODEL_REQUEST_FINISHED") &&
-                it.contains("finalState=SUCCEEDED") })
-            assertEquals(listOf("先发"), sent)
-        }
-    }
-
-    @Test
-    fun checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact() = LedgerCommitFixture().checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact()
-
-    @Test
-    fun failedSaveDoesNotPublishCountOrCheckpointProgress() = LedgerCommitFixture().failedSaveDoesNotPublishCountOrCheckpointProgress()
-
-    private class LedgerCommitFixture {
-        fun checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact() {
-            val repository = InMemoryContactMessageLedgerRepository()
-            val ledger = ContactMessageLedger(repository)
-            ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1)
-            ledger.recordSuccessfulSend("Contact B", "event-1", 1, 1)
-            val initial = requireNotNull(ledger.followUpCheckpoint("Contact A"))
-            assertEquals(ContactFollowUpStep.IMAGE_OPEN_ALBUM, initial.step)
-            assertFalse(ledger.updateFollowUpCheckpoint("Contact B", initial, ContactFollowUpStep.IMAGE_SEND, true))
-            assertFalse(ledger.updateFollowUpCheckpoint("Contact A", initial, ContactFollowUpStep.INTERCEPTION_SWITCH, true))
-            assertTrue(ledger.updateFollowUpCheckpoint("Contact A", initial, ContactFollowUpStep.IMAGE_SEND, true))
-
-            val restored = ContactMessageLedger(repository)
-            val unresolved = requireNotNull(restored.followUpCheckpoint("Contact A"))
-            assertEquals(ContactFollowUpStep.IMAGE_SEND, unresolved.step)
-            assertTrue(unresolved.reconciliationRequired)
-            assertEquals(initial.revision + 1, unresolved.revision)
-            assertFalse(restored.confirmImageSent("Contact A", initial))
-            assertFalse(restored.confirmImageSent("Contact B", unresolved))
-            assertTrue(restored.confirmImageSent("Contact A", unresolved))
-            val next = requireNotNull(restored.followUpCheckpoint("Contact A"))
-            assertEquals(ContactFollowUpStep.INTERCEPTION_OPEN_SETTINGS, next.step)
-            assertFalse(restored.confirmInterceptionEnabled("Contact A", unresolved))
-            assertTrue(restored.confirmInterceptionEnabled("Contact A", next))
-            assertEquals(ContactPendingRecoveryAction.SEND_IMAGE, restored.pendingRecoveryAction("Contact B"))
-        }
-
-        fun failedSaveDoesNotPublishCountOrCheckpointProgress() {
-            val delegate = InMemoryContactMessageLedgerRepository()
-            var fail = true
-            val repository = object : ContactMessageLedgerRepository by delegate {
-                override fun save(entry: ContactMessageLedgerEntry) {
-                    check(!fail)
-                    delegate.save(entry)
-                }
-            }
-            val ledger = ContactMessageLedger(repository)
-            assertEquals(ContactSendRecordStatus.PERSISTENCE_FAILED,
-                ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
-            assertEquals(0, ledger.successfulSendCount("Contact A"))
-            assertEquals(null, ledger.followUpCheckpoint("Contact A"))
-            fail = false
-            assertEquals(ContactSendRecordStatus.RECORDED,
-                ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
-            val checkpoint = requireNotNull(ledger.followUpCheckpoint("Contact A"))
-            fail = true
-            assertFalse(ledger.updateFollowUpCheckpoint("Contact A", checkpoint, ContactFollowUpStep.IMAGE_SEND, true))
-            assertFalse(ledger.confirmImageSent("Contact A", checkpoint))
-            assertEquals(checkpoint, ledger.followUpCheckpoint("Contact A"))
-            assertEquals(checkpoint, ContactMessageLedger(repository).followUpCheckpoint("Contact A"))
-        }
-    }
-
-    // Shared ownership and recovery boundaries are tested in their primary behavior responsibility.
-    @Test
-    fun staleTaskLeaseCannotTransferOrReleaseTheCurrentTask() = TaskLeaseFixture().staleTaskLeaseCannotTransferOrReleaseTheCurrentTask()
-
-    @Test
-    fun runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim() = TaskLeaseFixture().runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim()
-
-    private class TaskLeaseFixture {
-        fun staleTaskLeaseCannotTransferOrReleaseTheCurrentTask() {
-            val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val first = requireNotNull(coordinator.tryAcquire("account_browse", 2L))
-            val second = requireNotNull(coordinator.transfer(first, "ai.private_messages"))
-
-            assertNull(coordinator.transfer(first, "ai.received_greetings"))
-            assertFalse(coordinator.release(first))
-            assertTrue(coordinator.isCurrent(second))
-            assertEquals("ai.private_messages", coordinator.activeTaskId())
-        }
-
-        fun runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim() {
-            val uiOwnership = UiOperationOwnershipCoordinator()
-            val coordinator = TaskCoordinator(uiOwnership)
-            val old = requireNotNull(coordinator.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 4L))
-
-            coordinator.advanceRunGeneration(5L)
-
-            assertNull(coordinator.activeTaskId())
-            assertNull(coordinator.currentLease())
-            assertNull(uiOwnership.currentOwnerId())
-            assertFalse(coordinator.isCurrent(old))
-            assertFalse(coordinator.release(old))
-            assertNull(coordinator.tryAcquire("ACCOUNT_BROWSE", 4L))
-
-            val fresh = requireNotNull(coordinator.tryAcquire("ACCOUNT_BROWSE", 5L))
-            assertTrue(coordinator.isCurrent(fresh))
-            assertEquals("ACCOUNT_BROWSE", uiOwnership.currentOwnerId())
-        }
-    }
-
-    @Test
-    fun directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation() = FinalWriteAuthorizationFixture().directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation()
-
-    @Test
-    fun oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized() = FinalWriteAuthorizationFixture().oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized()
-
-    private class FinalWriteAuthorizationFixture {
-        fun directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation() {
-            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val generation = 41L
-            val lease = requireNotNull(tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", generation))
-            val ready = PageRuntimeSessionState(generation, lease.taskId, RunMode.AI_REPLY,
-                PageRuntimeLifecycle.READY, 1L)
-            var reads = 0
-            var writes = 0
-            val gate = UiWriteAuthorization(tasks, { generation }, { RunMode.AI_REPLY }, {
-                if (++reads == 1) ready else ready.copy(routeRevision = 2L)
-            })
-            assertNull(gate.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { ++writes })
-            reads = 0
-            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, lease) { ++writes })
-            assertEquals(0, writes)
-
-            val held = UiWriteAuthorization(tasks, { generation }, { RunMode.AI_REPLY }, {
-                ready.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED)
-            })
-            assertFalse(held.permits(UiWriteScope.AUTONOMOUS_GESTURE))
-            assertFalse(held.permitsBound(UiWriteScope.AI_COMPOSER, lease))
-            assertNull(held.withAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE) { ++writes })
-            assertNull(held.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, lease) { ++writes })
-            assertEquals(0, writes)
-        }
-
-        fun oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized() {
-            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val gate = UiWriteAuthorization(tasks, { 30L }, { RunMode.AI_REPLY })
-            val privateLease = requireNotNull(tasks.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 30L))
-            val firstGreetingLease = requireNotNull(tasks.transfer(privateLease, "AI_REPLY_RECEIVED_GREETINGS"))
-            var actions = 0
-            assertEquals(1, gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
-            val nextPrivateLease = requireNotNull(tasks.transfer(firstGreetingLease, "AI_REPLY_PRIVATE_MESSAGES"))
-            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AI_COMPOSER, firstGreetingLease) { ++actions })
-            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
-            assertTrue(gate.permitsBound(UiWriteScope.AI_COMPOSER, nextPrivateLease))
-            val laterGreetingLease = requireNotNull(tasks.transfer(nextPrivateLease, "AI_REPLY_RECEIVED_GREETINGS"))
-            assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, firstGreetingLease) { ++actions })
-            assertEquals(2, gate.withBoundAuthorizedWrite(UiWriteScope.VERIFIED_GREETING_COMPOSER, laterGreetingLease) { ++actions })
-            assertEquals(2, actions)
-        }
-    }
-
-    @Test
-    fun refusesAmbiguousDuplicateTargets() = FreshNodeFixture().refusesAmbiguousDuplicateTargets()
-
-    @Test
-    fun refusesRelocationWhenTheFreshSnapshotIsTruncated() = FreshNodeFixture().refusesRelocationWhenTheFreshSnapshotIsTruncated()
-
-    @Test
-    fun neverRelocatesAcrossWindowGenerations() = FreshNodeFixture().neverRelocatesAcrossWindowGenerations()
-
-    private class FreshNodeFixture {
-        private val window = WindowRef("com.example", "MainActivity", 12)
-
-        fun refusesAmbiguousDuplicateTargets() {
-            val original = tree(
-                node(emptyList(), "Root", "root", childCount = 1),
-                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-            )
-            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
-            val refreshed = tree(
-                node(emptyList(), "Root", "root", childCount = 2),
-                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0),
-                node(listOf(1), "Button", "dismiss", text = "Close", childCount = 0)
-            )
-
-            val result = NodeTargetResolver.resolve(target, refreshed)
-            assertEquals(NodeTargetResolutionStatus.AMBIGUOUS, result.status)
-            assertNull(result.resolvedPath)
-            assertEquals(2, result.candidatePaths.size)
-        }
-
-        fun refusesRelocationWhenTheFreshSnapshotIsTruncated() {
-            val original = tree(
-                node(emptyList(), "Root", "root", childCount = 1),
-                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-            )
-            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
-            val refreshed = tree(
-                node(emptyList(), "Root", "root", childCount = 2),
-                node(listOf(0), "Button", "other", text = "Open", childCount = 0),
-                node(listOf(1), "Button", "dismiss", text = "Close", childCount = 0),
-                truncated = true
-            )
-
-            assertEquals(
-                NodeTargetResolutionStatus.SNAPSHOT_TRUNCATED,
-                NodeTargetResolver.resolve(target, refreshed).status
-            )
-        }
-
-        fun neverRelocatesAcrossWindowGenerations() {
-            val original = tree(
-                node(emptyList(), "Root", "root", childCount = 1),
-                node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-            )
-            val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
-            val otherGeneration = AccessibilityTreeSnapshot(
-                window = window.copy(generation = window.generation + 1),
-                nodes = original.nodes,
-                visitedNodeCount = original.visitedNodeCount,
-                truncated = false
-            )
-            assertEquals(
-                NodeTargetResolutionStatus.WINDOW_STALE,
-                NodeTargetResolver.resolve(target, otherGeneration).status
-            )
-        }
-
-        private fun tree(vararg nodes: AccessibilityNodeSnapshot, truncated: Boolean = false) =
-            AccessibilityTreeSnapshot(
-                window = window,
-                nodes = nodes.toList(),
-                visitedNodeCount = nodes.size,
-                truncated = truncated,
-                walkTruncated = truncated
-            )
-
-        private fun node(
-            path: List<Int>,
-            className: String,
-            viewId: String,
-            text: String? = null,
-            childCount: Int
-        ) = AccessibilityNodeSnapshot(
-            path = NodePath(path),
-            className = className,
-            viewId = viewId,
-            text = text,
-            contentDescription = null,
-            bounds = ScreenRect(0, 0, 20, 20),
-            visible = true,
-            enabled = true,
-            checkable = false,
-            checked = false,
-            clickable = true,
-            longClickable = false,
-            scrollable = false,
-            editable = false,
-            selected = false,
-            focused = false,
-            childCount = childCount,
-            windowId = 4
-        )
-    }
 }

@@ -9,7 +9,7 @@
 ## 当前任务
 
 - BGP-AUD-001（OPEN）：旧行为保护复核第三阶段；施工基线 `a38c17f7cfb941f3c63e73351dfac08d5878825a`（[CI 46795650608](https://github.com/ttiaogou/FRDM/actions/runs/46795650608) success），旧测试只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。原有38个行为方法保留，按35个锁定施工单元选取独立边界新增176个方法；行为文件11→14、架构文件9不变，三条黄金入口不变。
-- 新准入：MomoReceivedGreetingsProtectionTest、GestureRuntimeProtectionTest、OcrPluginRuntimeProtectionTest；原准入检测器及业务/手势XML结果门禁同步更新。13能力组、3个黄金场景、186个非黄金组件场景、25个手势场景共214个行为方法。仅源码及映射核查，新增代码的 Gradle/CI 执行、真实退化注入、真机验证和全部旧断言等效性尚未完成；不提前宣称通过或关闭。
+- 新准入：MomoReceivedGreetingsProtectionTest、GestureRuntimeProtectionTest、OcrPluginRuntimeProtectionTest；原准入检测器及业务/手势XML结果门禁同步更新。13能力组、3个黄金场景、186个非黄金组件场景、25个手势场景共214个行为方法。[CI 46805187097](https://github.com/ttiaogou/FRDM/actions/runs/46805187097)（`9e4ed45610266158f59b26b934e8e68cf0b0d6e4`）架构和双 APK 构建通过；JUnit 单例初始化、app 测试孤立注解阻断回归与 CodeQL。修复仅调整两个测试源码容器/注解，214 个方法及原断言、结果门禁保持；修复后 CI、真实退化注入、真机验证和全部旧断言等效性待核验，不提前宣称通过或关闭。
 - [GOV-TEST-001 测试体系重建](AUDIT_CLOSED_INDEX.md)保持 CLOSED；本轮只跟踪 BGP-AUD-001，不重新打开历史治理任务。后续执行结果依实际 Git/Actions 核验，不反复提交自引用状态。
 
 

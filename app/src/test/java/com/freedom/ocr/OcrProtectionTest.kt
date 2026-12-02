@@ -445,8 +445,6 @@ class OcrProtectionTest {
             leases.forEach { it.close() }
         }
 
-
-        @org.junit.Test
     }
 
     @Test
