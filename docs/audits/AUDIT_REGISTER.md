@@ -1,10 +1,8 @@
 # AUDIT_REGISTER — PP 持续审计台账
 
-初始核查 SHA：`7000ed094517d7ae1236d836ecae0f34e2c1fdd2`。本台账不制定规则、不授予施工或删除权限。[AGENTS.md](../../AGENTS.md) 为唯一施工入口。来源 [R09-G](FRDM-PP-R09-G-FINAL-ENGINEERING-ACCEPTANCE.md) §6、[G01-A](FRDM-PP-G01-A-DOCUMENT-INTEGRITY-AUDIT.md)、[G01-B](FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md)、[G01-C](FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md)。R09G-G01～G09 保留原报告编号并加前缀防混淆。
+仅维护尚未核销的问题、候选、限制与待验事项；规则见[持续架构治理规范](ARCHITECTURE-GOVERNANCE-POLICY.md)。本表不授权施工。原始核查基线 `7000ed094517d7ae1236d836ecae0f34e2c1fdd2`；收敛前全部记录、历次修复证据及既有核销依据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)（固定 SHA `4dddea282444646bb7a6df8b59f0b0353488b690`）。复发沿用原编号。
 
-## 状态与维护口径
-
-CANDIDATE 待证实；OPEN 已确认待处理；RETAINED 已分类保留；LIMITATION 已知限制；DEFERRED 延期未执行；IN_PROGRESS 已授权处理中；VERIFY_PENDING 实施待验；CLOSED 有证据已解决；REOPENED 复发。等级为治理排序建议，不是新增安全断言。每行初始最近证据 SHA 为上述基线；后续追加实际文件/方法、调用证据、影响、关联 OWN、状态、证据 SHA、验证 run/关闭证据。问题重复出现时复用原编号，历史保留项不计为确认冗余。禁止虚构验证或以绿 CI 证明所有语义无重复。无新证据不无意义改写。
+状态：CANDIDATE 待证实；OPEN 待处理；RETAINED 已分类保留；LIMITATION 已知限制；DEFERRED 延期；IN_PROGRESS 处理中；VERIFY_PENDING 待验；REOPENED 复发；CLOSED 已核销并退出当前台账。旧事项的证据和状态原样保留，不因本次 CI 自动关闭。证据基线及完整历史叙述见上述固定版本。
 
 ## 遗留及文档事项
 
@@ -19,21 +17,9 @@ CANDIDATE 待证实；OPEN 已确认待处理；RETAINED 已分类保留；LIMIT
 | R09G-G07 | APK 体积/中 | R09-G 普通 5595612 / 精简 5593806 bytes，差 1806 bytes；DEX 变化不等于 APK 变化 | OPEN | 独立打包分析，记录实际 APK 内各项大小；不得用外层 ZIP 比较 |
 | R09G-G08 | 签名与隐私/高 | debug 签名只保证同 run 配套；debug 日志可能含聊天正文 | LIMITATION | 使用授权会话、脱敏日志；正式签名/隐私专项另行授权，勿视 debug 为正式发布 |
 | R09G-G09 | 真机/高 | F01–F12 均 DEFERRED/NOT_RUN；用户独立验收 | DEFERRED | 按 R09-F 原场景记录设备、版本、配套 APK、行为和脱敏证据；通过后才关闭 |
-| DOC-001 | 文档/高 | 架构说明落后于 R09-G；G01-B 更新、C 移出历史正文 | CLOSED | G01-C 架构 gate success；现行 ARCHITECTURE.md、G01-B/C 报告 |
-| DOC-002 | 文档/高 | 旧单模块/共享源码目标误导；G01-B/C 区分现行与历史 | CLOSED | G01-C gate 通过；ARCHITECTURE-CONTRACTS-3.0.md、模块边界、归档索引 |
-| DOC-003 | 文档/高 | 旧草稿及 OCR 准入描述冲突；G01-C 归档旧修复 | CLOSED | 文档冲突隔离，非宣称 AI 行为已全部验证；G01-C gate |
-| DOC-004 | 文档/中 | 历史报告混杂现行目录；53 份历史资料已归档 | CLOSED | G01-C gate，原 blob/历史链接及索引核查 |
-| DOC-005 | 文档/中 | OCR 说明重复、旧下载描述与异常文件名；G01-B 整合、C 移除重复入口 | CLOSED | G01-C gate；现行 OCR 说明与原文归档；设备离线仍待验收 |
-| DOC-006 | 文档/中 | README 缺少导航；G01-B/C 补全 | CLOSED | G01-C gate，现行 README 链接 |
-| DOC-007 | 治理/高 | 三份治理文档已建、AGENTS 接入维护流程；G01-F 复核 32 个职责、18 个台账编号、检查点及链接 | CLOSED | G01-E 完整 CI 46137618668 success，216 Python tests；G01-F 对 4ecfc4cab2968b8a34b18bb92873c9c7b26c745d 实际复审通过；仅关闭治理基础设施建设，不代表语义覆盖或 AI 合规已穷尽 |
-| DOC-008 | 冻结保护/高 | G01-E 仅追加经授权的 AGENTS 导航；旧全文及精确新 blob 验证接入原 R01 | CLOSED | G01-E 架构 job 140956354191 三项新增测试及原检测全部通过；G01-F 复核十份正文、原清单与精确迁移，证据 SHA 4ecfc4cab2968b8a34b18bb92873c9c7b26c745d |
 | GOV-001 | 职责覆盖/中 | OWN-13/21/31/32 部分建档；全仓方法、状态字段及语义重复未穷尽 | CANDIDATE | 后续按职责、调用链、读写者与生命周期补证，禁止把未核查标已验证 |
 
-DOC-001～006 的关闭仅针对文档问题，证据为 G01-C HEAD 的 [架构与资源 gate](https://github.com/ttiaogou/FRDM/actions/runs/46136302512/job/140952260570)：213 Python tests、0 链接异常候选、硬检测通过。G01-C 完整 CI 查询时仍在运行，不作为关闭依据。DOC-007/008 关闭依据为 [G01-E 实际完整 CI](https://github.com/ttiaogou/FRDM/actions/runs/46137618668) 及 G01-F 对该 SHA 的累计差异、原冻结、归档、结构及链接复核；结项记录提交的 CI 仍须实际检查。R09G-G05 的 11 个具体文件及 G03 分类详见 R09-G；不另复制完整历史报告。
-
 ## D01 专项事项
-
-证据基线：285c3d123d533e26aa68f3d2fab5d5b968329504（G01-F，完整 CI 46139876328 success）。D01-B 仅完成独立节点 ZIP 退役；原 S0 清单、Service、采集、监控、归档和现有可视化代码不变。D01-B 首次 CI 46140766984：架构、APK、OCR、CodeQL 通过，App 单测 961 项中 1 项失败；旧 FloatingWindowLifecycleBoundaryTest 仍要求已退役入口存在。修复只迁移该过期断言及截取边界，R01 保留原证据及新增精确逆向，修复提交 c8859f33eef335a523401aa586d6d6ca48716107 完整 CI 46142186044 success；真机仍待验，不关闭待验事项。R09G-G01/G04 保留原编号。
 
 | ID | 分类/等级 | 证据与影响 | 状态 | 后续处置及关闭/复核依据 |
 | --- | --- | --- | --- | --- |
@@ -49,21 +35,8 @@ DOC-001～006 的关闭仅针对文档问题，证据为 G01-C HEAD 的 [架构�
 | D01-010 | 遗留/中 | D01-D1：同一基线分批扫描 App 239 个 main 源码及资源，createBatchArchive 仅见定义；旧两项单测已迁移到唯一 createExportBundle，生产仅删旧方法 61 行 | VERIFY_PENDING | 新提交全模块引用检测、单元测试及完整 CI；不宣称动态可达性穷尽 |
 | D01-011 | 交互/中 | D01-F：综合导出唯一入口保留隐私提示、确认、活动采集封存选择、取消及失败保留、回读校验后清理；移除旧归档选择专属提示 | VERIFY_PENDING | 新 CI；真机导出、取消及失败验证 |
 | D01-012 | 导出/中 | 原节点 ZIP 默认优先手动缓存而非时间最新；相关方法已移除，CI 46142186044 success | VERIFY_PENDING | 随 D01-001 真机验收 |
-
-D01-C 证据基线 c8859f33eef335a523401aa586d6d6ca48716107（完整 CI 46142186044 success）。本阶段不修改节点缓存、旧广播、S0 或持久化归档格式。D01-C 完整 CI 46143262439 success（HEAD 2f5a7a4aa0325cf14cc1163ffc280f56d8d2122a）；真机待验。活动目录最终复制校验仍严格执行；旧关联诊断无删除清单时仍保留源目录。
-
-D01-D1 证据基线 2f5a7a4aa0325cf14cc1163ffc280f56d8d2122a。D01-C 完整 CI 已通过。旧批量 writer 退役，原三范围打包、封存、回读及清理实现字节不变；全仓源码/测试/资源引用门禁新增，D01-D1 完整 CI 46144656958 success；D01-D3 未施工。
-
-D01-D2 证据基线 080fcd17a43f919898435a720806b1d9b8440cb4，完整 CI 46144656958 success。四个专属 S1 文件明确退役，保留历史 SHA、原冻结清单、测试逆向证据；现行悬浮两界面、搜索、布局导出、旧 Service 广播与缓存均不修改。旧 Activity 专属异步过滤测试迁移为现有同步快照搜索及清理验证，不宣称线程/防抖等价；真机性能待独立评估。新 CI 待验。
-
-D01-D3 证据基线 880aed8170612c9947caeca18e94301c9c8c089f；D01-D2 完整 CI 46145903809 success。经用户专项授权，S0 Service 仅删除旧节点广播、两个专属处理器、旧缓存引用及专属 imports/getter；原 R00/R01 manifest 不动，原 S0 旧 blob 与新 blob 均精确核验并逆向恢复，其他 S0 保持原 pin。旧缓存文件退役，四个 S1 文件仅收敛专属常量/回调/手动分支；当前全局可视化、自动监控调度、正式归档、手势和任务入口不改。原旧缓存及旧测试仅作为历史证据保留在 Python 逆向检测中。新 CI 待验，真机待验；共享 NodeCaptureSource 等候选不在本轮额外删除范围。
-
-D01-D4 基线 8b51829fd256af52559bfba5c0549dc80a05c028，完整 CI 46147357411 success：233 项 Python 测试（D01-B/C/D1/D2/D3 专项 16 项）及全模块单元测试、Freedom/OCR APK、CodeQL 全部通过。459 个 main 源码及文本资源纳入现有全模块门禁；新增全仓 Git tracked 运行源码/配置、原始广播字面量及测试 import 复核，结果待新 CI。D01-001～012 保持 VERIFY_PENDING，真机尚未验收。
-
 | D01-013 | 生命周期/中 | GlobalNodeLayoutVisualizationUseCase.show 在 visibleNodeCount == 0 或 overlay attach 失败时 latestSnapshots 已赋值；层级入口仍可读取。可能是允许独立查看层级的有意行为，需明确契约及真机复核 | CANDIDATE | 独立评估失败后层级可用性、窗口及临时文本生命周期；不在 D01-D4 改生产行为 |
 | D01-014 | 遗留/低 | D01-D4 CI 46148339153：NodeCaptureSource 仍供 NodeInspectorValidationReport 使用并有测试；NodeBoundsHighlightPlanner 仅见自身及单测。Gateway 实际调用 NodeTargetResolver.resolve；NodeTreeIndex 有 Momo、归档、定位等生产引用，后二者保留 | CANDIDATE | 前两组需独立语义、API 契约审计及删除授权；不扩大 D01-E 范围 |
-
-D01-E 工程验收基线 de167db5ca40c4b12dd12b541229b88434a52586；[CI 46148339153](https://github.com/ttiaogou/FRDM/actions/runs/46148339153) 五项全部 success，237 Python tests，20 项 D01 专项全部通过，Git tracked 938、runtime/config 476、test-source 279。原冻结清单与规则不改，R00/R01 实际通过；普通/精简/配套 OCR APK 成功，签名配对门禁 R09F_APK_SIGNING_PAIR_VERIFIED。D01-001～012 工程检测通过、仍 VERIFY_PENDING（真机）；D01-013/014 CANDIDATE，不宣称全部动态可达性、设备或性能验收完成。D01-E 仅更新治理记录，不修改生产、测试或构建配置。
 
 ## R10-A 真机故障与子事务审计
 
@@ -72,32 +45,8 @@ D01-E 工程验收基线 de167db5ca40c4b12dd12b541229b88434a52586；[CI 46148339
 | R10-001 | 拦截/高 | 2026-11-28 用户诊断：进入 ChatSettingActivity 后持续 INTERCEPTION_SETTINGS_IDENTITY_UNCONFIRMED，UNCLASSIFIED；OWN-20/04/07。基线 c0d3f2cb8f98160fe5d394a131025936fa53b8c5，控制器在 setting_layout_harass 已匹配后仍要求 tv_user_name 与原标题一致 | VERIFY_PENDING | R10-A 移除设置页用户名要求；现有行/开关证据复用到父路由，开关确认和返回原会话保留；新 CI、F08/F09 真机验证后关闭 |
 | R10-002 | 图片/高 | OWN-19/04：基线 c0d3f2cb8f98160fe5d394a131025936fa53b8c5，选图/发送已经使用 ownedSelectionTarget/ownedSendTarget，子页面归属却可能只接受完整相册壳/selector；遮挡后的 chat detail 分类可先于子证据 | VERIFY_PENDING | 复用原有按阶段目标证据及当前窗口检查；无真机复现证据，属于源码确认的潜在阻塞路径，不改图片选择、发送、失败重试或计数算法 |
 | R10-003 | 诊断/中 | 用户故障采集没有设置页节点证据；AI 普通节点样本和全局运行诊断生命周期不同。OWN-30/32，基线 aa68a9894146bab0d83a5cc6b7ff19ade398ed23 | VERIFY_PENDING | R10-B 复用现有统一观察/子事务失败通知和诊断 FIFO writer；异常结构 JSON 独立 16 份、每份 128 KiB，去重与原封存/保留/综合导出复用；完整 CI 和真实设备故障取证待验 |
-
-本次前置 CI 46149485099 的主 APK job 下载 OpenCV/ONNX Runtime 时 Maven Central 返回 HTTP 429，架构、单测、独立 OCR 和 CodeQL 均成功；外部依赖限流，不在 R10-A 修改构建配置。
-
 | R11-001 | 私聊边界/中 | 用户照片显示动态加热系统入口带红色 1 徽标，无普通时间戳；22:24:23 日志 seq1431 私人未读=0、未分类=2、全体未读=1；随后向下滑动，seq1477/1481 才出现已读边界候选。照片时间不同，原行无文本证据，不能唯一关联。fa6c3b76d23e237d4c79eb1d2ccfef8776f18b68 分类器确实缺少该系统名称；OWN-09/23 | VERIFY_PENDING | R11-A 仅补系统精确名称；复用既有 SYSTEM_ENTRY 边界 READ 投影，原徽标、未读账本、其他未分类保护及两次稳定确认不变；CI/设备复测后关闭 |
-
 | R11-002 | 诊断/高 | 22:22–22:24 真机诊断 WARN=169、incidentCaptured=16、incidentRejected=153；64 条正常滚动误被固定 UNKNOWN 说明触发；正常窗口就绪、入口观察及未匹配导航也占槽。OWN-30，基线 a8dbf9f0e62f34db9819868db9fabc77b657d3c4 | VERIFY_PENDING | R11-B 精确识别正常 legacy 生产者记录，保留真实 WARN/ERROR/FATAL、显式声明级别及原始日志；原事故预算、节点证据及存储不改，新 CI/真机待验 |
-
-D01-F 证据基线 04d704ef6137465f23c46768fe1fb5d4274e850a（R11-B；CI 46155874225 初查运行中，最近确认全绿为 R10-B 46153406059）。用户真机截图确认三按钮仍存在，用户授权只保留综合导出 ZIP。仅 MainActivity/LogRecordsDialog 退役两条独立入口及专属 picker/confirmation，保留综合导出确认、活动封存两种安全操作及底层事务；新增单入口和精确历史逆向回归。提交前 PP 前进 R11-A/B 两提交，保留其源码、测试、历史 pin 及治理证据，不覆盖。新 CI、真机待验；D01-013/014 独立候选不扩大，其他台账状态保留。
-
-## 持续扫描范围
-
-代码相似、语义职责、正反调用链、状态/缓存、监听器/回调生命周期、不可达及依赖/资源。当前现有架构检测与 G01-A 文档扫描继续使用；AI 发现的问题必须区分候选与确认。删除生产代码需独立任务授权及行为保护，不因本台账自动执行。
-
-[职责归属表](RESPONSIBILITY_MAP.md) · [当前检查点](AUDIT_CHECKPOINT.md) · [R09-F 真机清单](FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md) · [历史归档](../archive/README.md)。
-
-R10-A 基线 aa68a9894146bab0d83a5cc6b7ff19ade398ed23 完整 CI 46151140749 success；F08/F09 真机修复效果仍待复测。R10-B 不因上一轮 CI 通过而关闭真机事项。
-
-R10-003 追加 CI 证据：基线 0839659c0824bf77bc0c0136ca550090f0ae4f84，CI 46152556918 三项 PP reduction 测试同因失败（AppCompositionRoot PageRuntimeLifecycle 4 > 2），其他任务跳过；本次将持续未确认的观察结果归还现有 RunSessionCoordinator，组装层不重复判定，原阈值不变，新增回归断言。状态仍 VERIFY_PENDING，新 CI 及真机取证待验。
-
-R10-003 取证复核：上传的 22:24:31 综合 ZIP 包含 incidents/page_nodes/page-1.json；对应运行目录 diagnostic_manifest.json 的相对路径、35138 字节及 SHA256 80340e9ab49778cd2e11638b75209751f7c752b186999e1ff8f51f79cd060d43 均与实际文件一致。此前误认为缺少清单项，现纠正；不修改清单格式。R10-B 完整 CI 46153406059 success；本次拦截及异常节点真机通过，容量等场景未穷尽。
-
-R11-001/002 CI 修复：PP 17358ab84e595eb89467e69d6d1b5757ab326bf3（包含 D01-F）CI 46156120864 架构、Freedom APK、OCR APK success；单测和 CodeQL 失败。测试 fixture 对普通 ChatListCandidateSnapshot 调用不存在的 copy()，改为现有构造器参数，所有原断言保留；core 287 项中 1 项失败，启动样本预期 INFO 实际 WARN，改为固定启动前缀与独立路径字符校验，保留真实异常后缀负向断言并补充单独测试。未改变业务边界、日志取证预算或 D01-F UI。精确 pin/逆向，新 CI 待验；未穷尽启动旧正则在 CI 中未匹配的内部原因。
-
-R11-002 第二次 CI 修复：1ece9c3cc23f5537260202655f751528cf340c93，CI 46157001787 core 288 项中 2 项失败（同一启动记录 INFO/WARN、直接 isRoutineLegacyObservation 断言），架构与两 APK job success，CodeQL 复核时未结束；旧 app fixture copy 编译错误未再出现。固定成功句和受限目录匹配从通用整行关键词筛选后移至筛选前，非法目录/后缀仍返回 false 走原分级。路径内关键词按元数据处理，实际异常后缀保护新增测试，旧断言不删。仅独立 Kotlin 启动匹配片段验证，不冒充完整 core/Gradle 测试；新 CI 待验。精确逆向恢复前一 blob 与历史 pin。
-
-L09-B 补证（VERIFY_PENDING）：PP d40505ec658f1fd1f63ee18a181f61828b252c06 上述 03:33:36–38 入口点击拒绝及导航状态退役造成错误任务接管，关联现有入口、租约、手势及业务恢复职责。复用原导航 owner 增加入口定位/尝试事务和派发前复核，保护真实写入门禁及原双向边界搜索；新增基于故障时序的联合组件测试，非实际 Android 设备回放。新 CI 和真机待验，未唯一定位 Android 底层拒绝原因。
 
 ## L10-A 私聊已读边界与遍历耗尽
 
@@ -105,19 +54,11 @@ L09-B 补证（VERIFY_PENDING）：PP d40505ec658f1fd1f63ee18a181f61828b252c06 �
 | --- | --- | --- | --- | --- |
 | L10-001 | 私聊边界/高 | OWN-09；PP 17a443a049af28f3f0ac1056b1cf966d72fc99c8。044721-403 真机 seq879/886/888/892/902：仅一个列表视口、4 个 READ 私聊、末尾裁剪系统行，未经向下搜索直接确认已读边界和顶部，零人 TRAVERSAL_EXHAUSTED。实际集合行数/滚动方向未写入导出，不能据此证明下方确有未读。 | VERIFY_PENDING | 现有 executor 对已知非完整顶部增加下方证据准入；未观察未读时沿用原向下定位/物理边界复核，遇到明确未读继续原 READ suffix；旧空扫描在已知部分顶部须重证起点，原未完成记录保留。新 CI、真机多轮待验。 |
 
-仅修改现有私聊遍历 owner。页面指纹、平台未读分类、手势及参数、操作权、检查点格式、招呼任务、配额和原交接门禁未改。历史 inverse 保留，新增六项组件回归。没有删除/放宽任何旧断言。后续独立任务：招呼卡片路由提前返回及私聊发送计数异常（本批不施工）。
-
-L10-001 复核：PP 8684459c186310d154ee89900b3c0312f89e3238 完整 CI 46191671752 completed/success；标准、精简及配套 OCR APK 已上传。真机多视口复测仍待验，保留 VERIFY_PENDING。
-
 ## L10-B 收到招呼入口卡片导航恢复
 
 | ID | 分类/等级 | 证据与影响 | 状态 | 后续处置及关闭/复核依据 |
 | --- | --- | --- | --- | --- |
 | L10-002 | 招呼导航/高 | OWN-04/05/07/08/10/23；PP 8684459c186310d154ee89900b3c0312f89e3238。044609-018 seq1121、1138、1146、1163/1164/1166：入口派发后列表宿主、卡片出现，非直接 CHAT_LIST→NON_CHAT 导致 PAGE_ROUTE_CHANGED，已有点击被 ROUTE_WAIT 阻断；044721-403 seq970/971 再现。手动退出后列表可接管。 | VERIFY_PENDING | 复用原入口导航阶段和限定期限；精确卡片控件/窗口证据仅作为同任务卡片过渡及已有招呼恢复的业务证据，原列表指纹不变。统一双快照、Android READY、租约、恢复确认及新鲜卡片复核通过后续接原导航，不重置列表账本。新增宿主→卡片→列表、暂缺证据、同卡片双样本及确认时变化的 runtime 回归；CI/真机待验。 |
-
-仅修改 ChatPagePort 只读证据投影、现有 adapter 和 runtime 接线，原卡片目标策略、点击方法、阶段 owner、统一入口、页面指纹算法、UI 写入授权、手势参数、第一批私聊遍历及配额不变。既有 L09-B 历史逆向及全部断言保留。冷启动/进程重建且原入口导航阶段已丢失的卡片不作为本次授权恢复证据，保持原安全等待；不扩大到其他卡片或头像资料页。私聊计数异常另批处理。
-
-L10-002 工程复核：PP 8f838c9a828ef38353167fb78b2e3da70c650a91 完整 CI 46231850118 completed/success，架构、全量单测、主/精简/配套 OCR APK 和 CodeQL 均通过。真机仍待验，保留 VERIFY_PENDING。
 
 ## L10-C 两人配额与跨任务循环保护
 
@@ -125,18 +66,7 @@ L10-002 工程复核：PP 8f838c9a828ef38353167fb78b2e3da70c650a91 完整 CI 462
 | --- | --- | --- | --- | --- |
 | L10-003 | 配对任务/高 | OWN-09/10/12；PP 8f838c9a828ef38353167fb78b2e3da70c650a91。044609-018 seq251/955/1058：详情身份准入、发送确认、列表恢复完成，却无 PRIVATE COUNT；源码仅接纳未读来源行，明确排除 observedBusinessAdmitted。044721-403 seq520/815/817 招呼两次配额正常，seq847 private=null，seq902 私聊报告耗尽；单视口不证明全局无未读。 | VERIFY_PENDING | 真实 AI 确认发送且独立详情身份/当前租约/窗口/未完成访问证据通过时复用同一收据；原检查点落盘、列表验证、配额回调及唯一租约仍必须通过。私聊同一稳定联系人在同 slice 内不重复占用，发送收据全 run 去重；满额后成功接管才退休 slice，失败保留；异常交接/未决发送控制不得跳过配额或放行回调。新增四项组合/owner 测试，强化原详情发送回归。CI、真机待验。 |
 
-无新增 owner、持久化字段、路由/指纹、手势、发送算法、未读边界、招呼卡片改动。招呼联系人去重沿用原 adapter 账本；私聊无平台 ID 的已准入行沿用当前稳定会话键（极端缺失仅原唯一收据），不以昵称跨会话推断真实身份。未完成的子事务、进程重启丢失的 run-local 配额不从旧持久化发送账本猜测；若需跨进程继续同一配额，需单独持久化契约授权。手动接管未满额保留已获得信用；已满且真实接管成功才退休旧私聊 slice，防止返回即重复交接。原 L10-A/B 真机待验不关闭。
-
-L10-003 CI 接续：PP 722d4401a7f1d06b0497f9f6456b4e28404be27c 的 CI 46233519568 架构与资源门禁、独立 OCR APK 成功，business 1022 项中 1 项失败（r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation，行 4142，配额预期 1 实际 0）。新增模拟返回 snapshot 的短 Activity 与真实行 WindowRef 完整 Activity 不同、snapshot 代次 3 与行代次 1 不同，违反原 Android READY/当前窗口一致性门禁；仅将 fixture Activity/行代次与同一返回窗口对齐并补失败日志，原计数、收据、去重断言保留。精确逆向及 R01 登记，生产代码与其他断言不变；新 CI/真机待验。
-
-L10-003 第二次 CI 接续：PP 66aa463c06f9a8f3c1f2b5716fdca9d58c07a41d CI 46234163628 架构、Freedom/OCR APK、CodeQL success；business 1022 项中 1 项失败，r04c 同一断言。日志明确显示 RECEIPT_RETAINED、INBOX_RECOVERY_VERIFIED、Android READY/双快照/UI操作权通过，随后原启动工作区 RECOVERY_REVERIFY、INBOX_ALREADY_VISIBLE，测试仅直接调用 runFullInspection，没有执行 AiReplyStartupReadinessCoordinator 所有的两次 300ms 新鲜稳定采样任务。修正测试驱动为实际执行既有 FakeScheduler 回调，新增恢复后仍 0/收据 ready、第二份稳定证据后仍 0、三份确认先于计数的断言；原计数及去重断言均保留，生产源码、门禁、参数不变。新 CI/真机待验；L10-003 VERIFY_PENDING。
-
-L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基线 61e8908b13c85ba21094568ba6033fb0084f292f，CI 46235033517 完整 success。用户确认两份正常运行：150454-430（私聊 2→招呼 2→私聊 2→再进入招呼列表；含一次视觉延期不计配额），150757-156（文本发送→消息拦截，拒绝/取消后自主恢复→开关 ON→原聊天→列表→1/2）。建立 [永久行为基线](DEVICE-ACCEPTED-BEHAVIOR-20261129.md)，按真实事件序号和测试映射固化，强化真实 runtime 多轮计数/转交轨迹，新增拦截 policy/操作权与拦截-only runtime/账本/返回配额组合测试；全部旧断言、生产源码、CI 及规则原文保留。原始 ZIP 不入库。设备 APK SHA 未记录，未覆盖实际 Android 完整重放或历史所有异常分支；保留各原问题 VERIFY_PENDING 的其余待验边界，不能以本次成功抹除历史限制。新测试 CI 待验。
-
-
 ## AI-First Runtime Observability — 新 D01-A 专项静态审计（2026-11-29）
-
-与上方旧「节点导出/检查器 D01-A～F」同名但**不属于其重施工**。源码审计基线 PP `24fdac0ea63f5b4d1790c167cb1c1c62f91b60a4`，tree `a989f838a26506e2a4fe081618cfceb9317e7073`。完整链路、行号、事实/风险边界及 D01-B～E 迁移清单见 [AI 运行观测 D01-A 专项报告](FRDM-PP-AI-OBS-D01-A-ENTRY-AUDIT.md)。仅治理文档，不变动生产/测试/阈值；CI 与真机另核验。
 
 | ID | 分类/等级 | 事实证据、已有实现及缺口 | 状态 | 后续处理（独立授权） |
 | --- | --- | --- | --- | --- |
@@ -153,8 +83,6 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 | AIOBS-011 | 读取目的/中 | 监控 preview 350ms 去抖与业务新鲜观察同时存在；是否真正可复用未证 | CANDIDATE | D01-D 量化后保留合法新鲜读取 |
 | AIOBS-012 | 诊断开销/中 | 日志文件异步写，但 caller 做字段提取/限额编码/同步锁；延迟分布未测 | CANDIDATE | D01-E StrictMode、线程追踪、P95/P99 |
 
-旧 R09G-G03 代码相似组、D01-013/014 展示及旧缓存候选维持原状态；**本轮无新增可直接删除的生产旧代码证据**。现有 OWN 状态不变；本次未穷尽动态调用图或真机性能。
-
 ## BGP-02 冻结与施工文档复核（2026-11-29）
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
@@ -162,23 +90,7 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 | FRZ-001 | 冻结/高 | BGP-04 将全部已审计历史字节/逆向测试移出正常发现与阻断链，取消历史工作树门禁，保留业务、安全及架构检测 | VERIFY_PENDING | 核验本次 CI 与业务报告；实际设备验收不足单列，不恢复机械冻结 |
 | FRZ-002 | 文档/中 | BGP-04 替换前序冻结解释，历史记录及原件完整性不设施工阻断 | VERIFY_PENDING | 核验现行施工入口及 CI |
 
-复核基线 f7bed00179aef8091e6794c9d40ca65507cd6fc1；完整 Android CI 46255846854 五项成功，源码导出 CI 46255846859 成功。当前业务实现与安全门禁不改；未复测真机。尚无足以认定可直接删除旧生产代码的新证据。
-
-BGP-03 基线 97e1c043961db60d8638ae3b1d4b677092cbedac（完整 CI 46259778074 success）；生产及 Kotlin 测试不变。当前 CI 新门禁和构建依赖待验，不宣称全部机械冻结退役。FRZ-002 维持待验。
-
-BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 架构及 OCR 通过、单元测试失败（CI needs 逐字匹配），本轮按真实依赖集合更新该测试；账本实际类名为 ContactMessageLedgerTest。生产代码未改，本轮 CI 待验。
-
-## AI 运行观测三批闭环验收 — 2026-11-29
-
-| ID | 类型 | 当前证据 | 状态 | 边界 |
-| --- | --- | --- | --- | --- |
-| AIOBS-THREE-BATCH | 观测系统核心验收 | PP `fe8a580f3f2ef00bd73de915fc8ef15b84ac8894`；Freedom CI `46275570577` success；Source TXT `46275570550` success；156 项架构回归通过；最新 PP 真机 ZIP 的 v2 AI 导出协议、16 条 incident 索引、manifest 哈希和资源证据通过核验 | CLOSED | 仅关闭施工文档定义的 AI 运行观测与异常证据三批核心目标；其他业务专项、R09-F 独立设备清单和长期压力测试不随之关闭 |
-
 ## BGP-04 业务能力保护复审（2026-11-29）
-
-用户确认：保护所有真机验收正常的业务能力、关键步骤、异常恢复及续接；允许在现有架构和安全边界内改变实现；以行为结果而非源码一致性判断退化，真实回归阻断交付。此记录不新增规则、冻结、审批或施工授权。
-
-审计基线 PP `e8baa0d1421a0152d73061bb758ba1876f6d0b68`，完整 tree `532a453c47db48b416878a6d907c0658a43f14cb` 未截断。复核 AGENTS BGP-04、业务保护规范、R00/R01/R02/M04 历史测试及 CI、业务结果验证器。FRZ-001/002 复用原编号，主要历史精确比对已改 historical_，正常 unittest 不发现；M04 仍有退役手动入口的现行检查。全仓其余架构检查未逐项穷尽，不能宣称所有残余实现约束均已清除。主 APK 已依赖 arch-guard、test、build-ocr-plugin-apk、codeql。源码导出 46279145470 success；Freedom CI 46279145478 查询时 in_progress，FRZ-001/002 保持 VERIFY_PENDING，不恢复冻结。
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
@@ -186,40 +98,24 @@ BGP-04：PP 96f7c87b5aa6b963798a17339b20ca17fed1d0ef 上一轮 CI 46262272694 �
 | BGP-AUD-002 | 测试维护/中 | 验证器按测试类短名及指定方法名匹配，重命名需同步映射；属于结果证据关联而非源码冻结。 | LIMITATION | 允许等价或更强测试及映射同步维护，不另设审批、哈希或固定实现门禁。 |
 | BGP-AUD-003 | 历史冗余/低 | R00/R01/R02/M04 四个历史测试文件共约 2317 行，含非发现历史方法及仍有效检查；尚未逐项证明可删。 | CANDIDATE | 如后续获授权，核对引用及现行安全/行为检查，区分历史代码与有效测试；不恢复历史冻结，不凭行数删除。 |
 
-本轮未运行本地 Gradle、真机或全量故障注入，未逐项审计全部业务测试；不将 CI 成功等同于设备能力验收。原真机基线及其他专项状态不变。
-
-
-## 招呼聊天首次绑定与导航续接（第一批，2026-11-29）
+## 招呼聊天首次绑定与导航续接
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | GREET-BIND-001 | 招呼活性/高 | OWN-05/07/10/23；PP `1bcc7795ebb8202799b1ff0e159e363f51c7046b`。真机 231347-653，seq2943、2946、2951–2954、2962、2977–2992：行点击及导航证据已确认，屏幕外节点正确延期绑定；区域刷新清空路径，后续路由比较失去屏幕外证明，等待耗尽后 PAGE_ROUTE_CHANGED。原判定至少自 660efd431521 存在。 | VERIFY_PENDING | 复用原只读导航来源保留逻辑，屏幕外详情不替代来源；首次绑定仅全量新鲜观察准入。保留原身份、窗口、租约、指纹、读写门禁及恢复期限；补真实 runtime/fake port 正负向组合回归，CI 与真机待验。 |
 
-原始 ZIP SHA-256 `7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85`；安装 APK Git SHA 未确认，原 ZIP 不入库。正常证据沿用 DEVICE-ACCEPTED-BEHAVIOR-20261129.md A 与本包第一位招呼完成 seq2853。新增测试：`AiReplyObservationRuntimeTest.unboundGreetingRegionRefreshKeepsNavigationSourceUntilFreshBinding`、`unboundGreetingRegionRefreshCannotAdmitDifferentChat`，纳入现行结果证据映射，保留既有首次绑定、绑定后刷新、不同窗口拒绝、回调等待、期限耗尽等全部断言。组件回放非 Android 真机端到端；本地 checkout/Gradle 不可用，未执行修复前失败/修复后通过的实测，不预报 CI 结果。旧私人任务恢复标识与取证预算问题另列第二、三批，不在本批改动。无新职责 owner，不变更职责表。
-
-
-## 跨任务恢复上下文隔离（第二批，2026-11-29）
+## 跨任务恢复上下文隔离
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | REC-ISOLATION-001 | 恢复身份/高 | OWN-04/05/07/08/09/10；PP `d137be6efa663f3a8a129d865349a608628d55fd`；231347-653 原始 ZIP SHA-256 7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85。seq743–744 私聊恢复已完成；1752–1754 新检查点 UnknownPage/VerificationStarted accepted=true 但 ACTIVE→ACTIVE；1777–1784 同；2291/2307/2953 招呼重试沿用旧私聊身份；2988–2990 新招呼恢复仍 ACTIVE→ACTIVE。Dispatcher 与 reducer 在 ResumeCompleted 后未同步退役本地身份，后续 reducer 拒绝新 checkpoint 而 manager 仍记录 accepted。 | VERIFY_PENDING | 仅真实 RESUMING→ACTIVE 成功后同步 reset 本地 reducer/dispatcher；无 active identity 的显式旧生产回调拒绝；普通业务重试按 task/run/context 匹配派发，旧私聊列表回调按原 run/action generation 隔离。保留挂起 private manager lane、持久游标和原操作权门禁。 |
 
-三项新增回归：UnifiedRecoveryTransactionManagerTest.completedRecoveryRetiresBothIdentitiesBeforeNextPrivateAndGreetingRecovery、suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks；AiReplyObservationRuntimeTest.greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery。现有业务证据映射加入这三项，不删减历史用例。原始 APK SHA 未核验；组件与 fake port 非 Android 真机重放；未运行本地 Gradle，CI 及设备待验。第一批原 CI 46280912903 cancelled，包含第一批的施工基线 Freedom CI 46286011693 五个 job success；GREET-BIND-001 仍待设备验证。未改观测预算、诊断分类和导出；第三批另行处理。无新 owner、无已证明可删旧代码。
-
-REC-ISOLATION-001 CI 接续：PP `aa004ab557a3818fac875fb8639a71ea4307cdda`，Freedom CI 46286911275 失败于架构测试 job 141421522726，160 项中 1 项失败；P6 检查要求 accepted 后赋值 activeIdentity 的原表达式，第二批新增完成清理时改为嵌套条件，造成静态检测不匹配。保留原 accepted 身份写入，随后仅在已接受且 RESUMING→ACTIVE 的 ResumeCompleted 时 reset，两分支最终状态与第二批等价；全部检测、安全断言、测试与 CI 不改，单元测试及 APK 在上一轮未执行。本轮 CI 与设备待验。
-
-
-## 异常取证与恢复结果闭环（第三批，2026-11-29）
+## 异常取证与恢复结果闭环
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | OBS-CLOSURE-001 | 观测/高 | OWN-30/31/08；PP `8127168f0512c7b8710d1ca06e881aa3cfd552ee`；231347-653 原 ZIP SHA-256 7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85：2989 主事件无丢失，111 WARN、16 captured、95 rejected、12 postLimited、1 resolved、15 unresolved。seq34–186 用尽 16 WARN 名额，15 条无精确事务键；seq709 真实 recovery OPENED 未独立取证。seq34/2527/2735/2824/2946 的正常生产者文本误分类。 | VERIFY_PENDING | 精确正常文本归 INFO，不影响显式生产者 WARN 或真实失败；无事务键 WARN 最多12/16、后置窗口最多3/4，保留总32、WARN16、非FATAL28及原字节和窗口时限。拒绝计数仍如实保留。 |
 | OBS-CLOSURE-002 | 导出关联/中 | incident-123 latest_evidence seq148 为精确终态；单 incident 导出原来只从 timeline 收集序号，窗口后终态可能遗漏。原导出使用 occurrences 而非 consecutiveFailures 分类；未关联的 15 条不是业务恢复失败证明。 | VERIFY_PENDING | 复用 transactionKey/outcome 验证终态身份、序号、状态；导出明确证据路径/序号/状态，选定 incident 引入可证终态引用且仍遵循时间/任务筛选；分类用连续失败数，资源指标显式报告原有缺口。缺失或错代次不推定恢复，旧存储状态原样展示。 |
-
-新增三项回归及现有结果映射。未改变业务任务、手势、页面指纹、恢复 reducer、统一入口、ZIP 打包接口或协议版本；无新增 owner。无本地 Gradle 或完整 checkout，真机回归待验。分配保留只保护显式键免受无键 WARN 竞争，不能保证无限或任意多的已关联 WARN 全部取证；原始日志继续有界留存，不把所有 WARN 或预算拒绝当成业务失败。其他误分类候选（未读审计聚合字段、结构探针、legacy recovery 重复记录）仍待精确生产者证据审计，不进行宽泛降级或猜测合并。
-
-OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，Freedom CI 46288373019 job 141426688791，core 307 项中 1 项失败（正常 CHAT_DETAIL_VERIFIED 仍为 WARN），app 1010 项中 1 项失败（Only a sealed run can be selectively indexed）。精确正常里程碑匹配移至通用关键词判断前，保持完整匹配、真实异常后缀及显式 producer WARN 原断言；具体分类运行分支未本地复现。新增晚到终态测试补原有 diagnostic_manifest.json 封存 fixture，不修改生产封存门禁、期望值或删减断言。架构、Freedom APK、OCR APK 及源码导出已通过，上一轮单测失败；本轮完整 CI 待验。
-
 
 ## FULL-01/02/04/06：正向消息与读取准入闭环（2026-11-29）
 
@@ -230,9 +126,6 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | FULL-04 | 诊断/中 | 原 6134–6169 拒绝早退导致 6401–6407 结构摘要无法输出；拒绝时新增有界只读行索引/枚举/有效末行诊断，复用原 onLog，不扫描节点、不记录正文/身份。 | VERIFY_PENDING | 检查导出及日志容量 |
 | FULL-06 | 活性/高 | 原 6324–6332 普通列表私聊 callback=false 后无显式重检；招呼同类。仅已准入但没有草稿占用/成功终态走原有低频重检，不把未启动当成功；private recovery attempt 在草稿实际占用时复位。 | VERIFY_PENDING | 普通私聊 callback 首次拒绝后再次准入组合测试；招呼待真机 |
 
-基线 PP `1522f74d020efd08296bbae9758d9991fc22c9c9`，Freedom CI 46289072893 五 job success。FULL-03/05/07/08 及整条真实业务组合 FULL-09 保留待后续阶段；没有证明可删的旧代码。原始 Android 节点/原生插件与模型服务未执行；组合测试使用脱敏结构及 fake port，不能宣称真机等价。保持原架构、原门禁、手势、页面指纹、发送、配额、持久化、CI 不变。
-
-
 ## FULL-03/05/07：OCR恢复续接、用户停止与异步代次隔离（2026-11-29）
 
 | 编号 | 分类 | 源码证据与本轮修复 | 状态 | 验证与遗留 |
@@ -241,16 +134,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | FULL-05 | 停止终态/高 | `RunSessionCoordinator` 已在清理旧业务运行时前推进运行代次；`AppCompositionRoot.onUserRunEnded` 原仅清理恢复调度与检查点，进程 `UnifiedRecoveryTransactionManager` 可能仍保留旧代次未决事务。增加显式用户运行结束通知，对现有全部未决 lane 记录 `RECOVERY_TRANSACTION_INTERRUPTED` / `STOPPED_BY_USER` 并退休；不记录虚假的 `RESOLVED`，不用于普通 Service 重连或跨任务交接。 | VERIFY_PENDING | 增加跨代次未决事务被用户停止收尾的回归；真实停止/归档关联待真机复核。 |
 | FULL-07 | 回调隔离/高 | `AiReplyObservationRuntime` 的部分重试任务曾在检查旧代次/旧 visit 之前清空共享句柄。现有单一 sessionTransition 句柄通过调度令牌与现有 run/action 代次隔离；消息读取、草稿、模型恢复、准备重试先校验代次再清句柄，取消时推进代次，原定时参数与原租约/指纹/发送保护不变。 | VERIFY_PENDING | 需核实 CI 现有全量 Kotlin 回归与真机跨任务切换；不宣称已穷尽全部异步回调。 |
 
-保留 FULL-08（发送成功证据边界）与 FULL-09（生产完整链路组合回归）为后续独立任务。本轮不改手势算法、UI 写授权、安全断言、页面指纹、重试间隔、配额或持久数据契约；不删除测试及文件。观测系统复用现有诊断事件与日志入口，不新增 owner、导出接口或采集预算。尚无证据证明可删除旧代码。
-
-
 ## FULL-10：合法模型终态完整交接（2026-11-29）
 
 | ID | 当前实现/源码根因 | 本次修复 | 状态/验证 |
 | --- | --- | --- | --- |
 | FULL-10 | PP 审计基线 `ab9bbecd15b6c25c77a41c4646534e7bfffe8aa3`；`AiReplyDraftCoordinator.finish()` 对 `MODEL_BUSINESS_WAIT/DO_NOT_REPLY` 清除草稿等待，但仅对 PRIVATE 记录 visit/window 成功终态；招呼缺少同等合法无发送事实与异步通知。 | 保持唯一状态 owner；对私聊及招呼记录原 visit/window 的合法无发送终态，并通过包含 task/request/visit/window/lease/reason 的不可变事件通知现有 Runtime。Runtime 仅对当前任务和会话校验后请求原有只读页面观察；不执行 BACK、发送或配额动作。结构化日志不包含原始消息/用户 ID/会话键。复用原 VisibleDraftFlowTest 验证两业务 WAIT/DO_NOT_REPLY 与技术失败隔离。 | VERIFY_PENDING：CI/业务实际续接及真机待核；原 FULL-12（招呼从终态安全返回的消费者处理）独立保留，不因本次事件补齐宣称已修复停滞。 |
-
-无新增状态机/协调器/观察系统；未改手势、提示词、OCR、页面指纹、发送安全断言、恢复参数、任务配额、原文档规范及现有测试门禁。无已证实可删旧代码。
 
 ## FULL-12：收到招呼合法无发送终态消费者闭环（2026-11-29）
 
@@ -264,15 +152,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | --- | --- | --- | --- | --- |
 | AIOBS-SCREENSHOT-COVERAGE | 观测缺口修复 | 原故障 ZIP 的 incident 目录仅有事件/节点树，manifest 明确 `screenshots: not_captured`；PP 当前施工加入 incident 统一截图触发、`screenshot.png`/状态文件、AI 导出引用及 3 项新增架构回归；166 项本地架构回归通过 | VERIFY_PENDING | Android 编译、CI 和真机故障包仍需确认截图实际落盘；不改变业务运行逻辑、手势、页面指纹、安全断言或导出入口 |
 
-本次未修改手势算法、页面指纹、发送安全断言、模型决策、配额计数规则或原有失败延期路径；无新增文件、无删除文件。未发现与 FULL-12 直接相关且已有证据证明可删除的冗余或旧代码。
-
 ## R12-001：收到的招呼返回后私聊租约恢复被过渡门闩阻断（2026-11-30）
 
 | ID | 分类/等级 | 证据与根因 | 修复与状态 | 边界/待验 |
 | --- | --- | --- | --- | --- |
 | R12-001 | 双任务交接/高 | 用户上传运行包的 canonical `events.jsonl`（seq 1094–1098）：招呼任务保留租约时，普通消息列表双快照验证成功（`INBOX_CONFIRMED`），随后私聊租约恢复记录 `OWNERSHIP_REJECTED` 并循环重试，直至用户主动停止。生产链 `AiReplyObservationRuntime` 已验证返回事务后调用 `claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID)`，但 `receivedGreetingsOwnershipRecheckPending` 仍作为私聊 claim 前置否决；该特定已验证返回路径未解除过渡门闩。 | 仅在招呼返回事实和普通消息列表双快照均确认后，先解除该过渡门闩，再通过原私聊任务租约转交与 `RunSessionCoordinator` 页面准入；增加无敏感用户信息的仲裁日志。将门闩阻断→已验证交接可申请并取得唯一租约的断言并入现有私聊黄金闭环支撑阶段。状态：VERIFY_PENDING。 | 保留 Android READY、独立双快照、适配器返回事实、唯一 UI 租约、页面准入、原私聊遍历游标及配额；不放宽未验证页面、手势、写授权或安全断言。已加入本地测试，完整 Gradle/CI 与真机交替运行待核验。 |
-
-诊断补正：该故障包包含 canonical 诊断事件日志及 incident 证据；`runtimeLogCount=0` 是样本级镜像计数，不能据此判定全局运行日志缺失。本次修复针对运行链路中的交接活性缺口，不改日志导出协议或 incident 截图机制。施工基线 PP `97197b2cf6f6a009841e5e2aca926796b56b8a80`。
 
 ## 第五步：CI 入口按四组整理与验收
 
@@ -280,18 +164,13 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | --- | --- | --- | --- |
 | PP `f397c76b42d4fed2c2df67e063d7ae87260cd873` | 主工作流 `android-build.yml` 显示四组责任；所有 Gradle module tests 合并为一次 `--continue` 调用；Gesture Core 三个既有 Gradle include 的测试文件补入六个算法行为用例；新报告门禁要求六个指定用例实际执行、通过且未跳过；R09-F workflow 检查覆盖分组、测试入口和最终发布依赖 | Python 架构套件 168 项、边界扫描、XML/YAML 解析与 diff 检查通过。推送前 CI：PENDING；真机：NOT_RUN。最终 CI 状态应在交付记录中按实际 run 读取，不由此处预写 PASS。 | 未改手势生产实现、算法参数、写授权、无障碍入口、安全断言或页面指纹。候选 APK 仍可并行构建；最终 verified APK 仍等待完整 Gradle tests、两 APK builds 与 CodeQL。缺失/空白/跳过/失败的 Gesture Core 必需行为报告均阻断发布。 |
 
-备注：治理检查点 `AUDIT_CHECKPOINT.md` 当前含 NUL 字节且不是有效 UTF-8，本步骤不覆盖该未知二进制内容；本次阶段记录放在可读审计台账及交付简报中。CI 成功也不能替代真机验收。
-
-
 ## AIOBS-013：私聊首会话消息读取与 OCR 证据链（2026-12-01）
 
 | ID | 根因证据 | 修复 | 状态与边界 |
 | --- | --- | --- | --- |
 | AIOBS-013 | 故障运行中未形成消息批次/模型输入事件；同一页面的节点树含标准消息列表及消息行结构，但缺少“结构读取是否调用、正式正文候选数、OCR 是否触发、回调是否过期、运行时为何无模型输入”的持久化诊断事件，无法确认零消息发生在哪一阶段。旧 incident 截图回调失败也未保留调度提交失败的具体原因。 | 沿现有 MomoSocialAdapter、AiReplyObservationRuntime 与 RunDiagnosticsPort 记录结构读取、OCR 回调及消息批次结果；仅保存状态、计数、窗口/代次和原因，不记录正文；继续执行原窗口/任务租约复核和过期结果拒绝。Android 截图协调器在主线程 post、超时 runnable 或回调 executor 无法提交时完成失败回调并释放截图可见性租约，避免等待方永久悬挂。 | VERIFY_PENDING：本提交后的 Android 编译、CI 与真机故障复验待运行。此改动补齐归因证据与截图回调失败闭环，只在唯一 message_root/正式行锚点、完整可见层级、可靠列表坐标、唯一叶级 TextView 和明确方向同时成立时补充 OCR 目标；OCR 结果仍须通过原批次与页面/任务租约复核后才能进入模型，不将节点文本单独提升为正文，也不放宽安全门禁。 |
 
-## 底层保护规范符合性整改（第五阶段第一批，2026-12-01）
-
-基线 `7ccccc0e5030e842c2043cdaea8718050a9563eb`，原 CI 46720596407 success。以下是上一轮 BP 编号与已有事项的对应记录，未完成或未验证不得关闭。
+## 底层保护规范符合性整改
 
 | 关联事项 | 本批实现与剩余缺口 | 状态 |
 |---|---|---|
@@ -303,3 +182,21 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | BP-007/010/011 / AIOBS-002/006 | BP-007 部分整改：启动封存等待、归档扫描、AI 配置及 PNG 编码移出主线程；MonitorStore.setRunning 同步 commit、RunDiagnosticsManager 初始化/恢复/marker 写入、LocalReplyTaskRepository/LocalReplySegmentTaskRepository 同步事务及 MomoChatSessionSampleStore 同步归档/节点写入仍有源码缺口，禁止冒充完全消除。BP-010：取消任务/滚动容量测试；BP-011：单截图 worker、FIFO 写入及封存后拒绝迟到，CI 46740518728 RunDiagnosticsStabilityTest 5/5 通过。BP-007 源码未结，BP-010/011 Android 实测未执行 | VERIFY_PENDING |
 | BP-008 / AIOBS-007/010 | OcrReviewStore 256 MiB/8192节点准入、原子更新、超限拒绝且旧证据保留；CI 46740518728 OcrProtectionTest 5/5 通过（签名与4项存储组件场景）。设备外部存储原子移动、历史超限和吞吐/保留周期仍待验，不自动删除旧样本 | VERIFY_PENDING |
 | BP-013 / R10-003 | 节点采集缺失原因与精确触发序列关联，封存 node_tree_status.json，AI 导出区分有效关联与缺失；CI 46740518728 RunDiagnosticsStabilityTest 5/5（含缺失状态）与架构门禁通过。真实窗口/节点权限及各种故障路径完整性未验 | VERIFY_PENDING |
+
+## 独立未结事项与待核证据
+
+| ID | 证据与剩余事项 | 状态 | 下一步 |
+| --- | --- | --- | --- |
+| M01-E2 | 详情头像不可见时身份前只读搜索及恢复准入已有专项回归，历史检查点未登记设备验收 | VERIFY_PENDING | 对照历史检查点 M01-E2，核查实际设备搜索、头像及身份采集续接 |
+| L09 | 招呼入口方向连续性修复，弱观察不抹除最近确认侧；原记录未完成设备复核 | VERIFY_PENDING | 核查实际方向、边界及点击门禁；关联 L09-B |
+| L09-B | 原入口点击 REJECTED 后旧导航被接管；已实施新鲜目标复核及恢复，底层拒绝原因未唯一确认 | VERIFY_PENDING | 核对真机入口点击、代次及续接；历史台账原 L09-B 补证 |
+| FULL-08 | 原台账保留发送成功证据边界为独立任务 | OPEN | 审计发送确认、收据及计数；不以本轮测试迁移证明覆盖 |
+| FULL-09 | 原台账保留生产完整链路组合回归为独立任务 | CANDIDATE | 对照现行三黄金闭环的实际生产路径及覆盖，确认剩余缺口 |
+| GOV-TEST-A08 | 数据与通信安全分类已登记，无独立架构测试文件；网络、证书、密钥、IPC等尚未完整审计 | CANDIDATE | 按12/15分片核查现有保护及独立缺口，未经授权不建空文件 |
+| GOV-DOC-LINKS | 第五阶段发现职责表9个在重建前已失效的不同测试路径；不是本次退役新增 | OPEN | 独立核对链接与现行/历史证据，不凭文件名推断保护 |
+| GOV-DOC-HISTORY | 历史检查点 528a4c7 曾无法按 UTF-8 读取；已从父提交恢复，损坏版本独有内容及根因未确证 | CANDIDATE | 有需要时对照历史 Git 对象；不将恢复宣称为独有记录完整性证明 |
+
+补充已知证据（不改变上述旧事项状态）：R10-003 实际异常节点附件、路径、大小、SHA 已核验，其他容量/设备路径未穷尽；L10-001/002/003 及拦截已有部分真机正向证据，历史未覆盖分支保留待验；D01-001～012 曾通过工程门禁，仍有设备边界待验；BP-007 同步 I/O 仍有源码缺口，BP-010/011 Android 实测未完成。具体证据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)及[收敛前完整检查点](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_CHECKPOINT.md)；本次不重新裁定其他历史问题。
+
+[当前检查点](AUDIT_CHECKPOINT.md) · [职责归属表](RESPONSIBILITY_MAP.md) · [R09-F 真机清单](FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md)
+
