@@ -119,9 +119,9 @@ internal fun isChatDetailForPackage(snapshot: ChatPageSnapshot, expectedPackage:
 /** Shared strict window gate. A selected private visit may still perform its existing
  * preparation before this proof exists; that is not a bound chat or OCR admission. */
 internal fun verifyChatWindowEvidence(
-    snapshot: ChatPageSnapshot, expectedPackage: String
-): ChatWindowEvidence? = if (isChatDetailForPackage(snapshot, expectedPackage))
-    collectChatWindowEvidence(snapshot) else null
+    snapshot: ChatPageSnapshot, expectedPackage: String,
+    evidence: ChatWindowEvidence? = collectChatWindowEvidence(snapshot)
+): ChatWindowEvidence? = if (isChatDetailForPackage(snapshot, expectedPackage)) evidence else null
 
 internal fun chatHeaderMatchMode(snapshot: ChatPageSnapshot, expectedDisplayName: String?): ChatHeaderMatchMode? =
     ChatSessionManagementPolicy.matchChatHeader(expectedDisplayName, snapshot.chatTitleText)

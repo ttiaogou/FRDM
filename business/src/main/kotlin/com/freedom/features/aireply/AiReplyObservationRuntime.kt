@@ -1000,11 +1000,13 @@ class AiReplyObservationRuntime(
         val contactId = verifiedPlatformContactId(receivedGreetingsTaskFlow.currentContactIdentity())
             ?: return GreetingChatAdmission.Rejected("PLATFORM_ID_NOT_VERIFIED")
         val displayName = receivedGreetingsTaskFlow.currentDisplayName()
-        if (chatHeaderMatchMode(snapshot, displayName) == null) {
+        if (!matchesReceivedGreetingsChatHeader(snapshot, displayName)) {
             return GreetingChatAdmission.Rejected("CHAT_HEADER_MISMATCH")
         }
-        val verifiedWindowEvidence = verifyChatWindowEvidence(snapshot, targetPackage())
-            ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
+        val observedWindowEvidence = collectReceivedGreetingsChatWindowEvidence(snapshot)
+        val verifiedWindowEvidence = verifyReceivedGreetingsChatWindowEvidence(
+            snapshot, targetPackage(), observedWindowEvidence
+        ) ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
 
         val lease = taskCoordinator?.currentLease()
         if (taskCoordinator != null &&
@@ -6240,7 +6242,7 @@ class AiReplyObservationRuntime(
     ): Boolean = batch.status != MessageReadStatus.WINDOW_STALE &&
         privateDetailSearchReady(snapshot) && privateDetailSearchReady(active) &&
         matchesPrivateMessageReadPageEvidence(snapshot, active) &&
-        matchesMessageReadBatchWindowEvidence(batch, windowSessionKey(snapshot))
+        matchesMessageReadWindowEvidence(snapshot, batch, active, windowSessionKey(snapshot))
 
     private fun schedulePrivateDetailSearchRecheck(reason: String) {
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
