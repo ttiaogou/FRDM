@@ -97,6 +97,7 @@ import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.UnifiedRecoveryTransactionManager
 import com.freedom.gesture.api.GestureApi
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 
 /** The single primary business entry for the private-message closure. */
 class PrivateMessagesGoldenClosureTest {
