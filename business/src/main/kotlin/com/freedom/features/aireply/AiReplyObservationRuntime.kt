@@ -6227,7 +6227,11 @@ class AiReplyObservationRuntime(
         }
         if (isPrivateFollowUpActive() || isPrivateDetailSearchInFlight()) return
         if (batch.status == MessageReadStatus.WINDOW_STALE) {
-            scheduleOcrReadRecheck("OCR_READ_INVALIDATED")
+            if (isSendConfirmationPending()) {
+                scheduleDeferredSendProofRecheck("OCR_READ_INVALIDATED")
+            } else {
+                scheduleOcrReadRecheck("OCR_READ_INVALIDATED")
+            }
             return
         }
         // A busy adapter did not perform recognition. It is never a draft/send/sample batch.
