@@ -9,6 +9,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertFalse
 
 class GestureDynamicsPolicyTest {
     @Test
@@ -77,4 +78,101 @@ class GestureDynamicsPolicyTest {
     private fun GesturePoint.isInside(bounds: ScreenRect): Boolean =
         x >= bounds.left && x <= bounds.right - 1 &&
             y >= bounds.top && y <= bounds.bottom - 1
+
+    // Independent behavior boundaries, retaining the existing regression entry.
+    @Test
+    fun axisConstraintRejectsIncompatibleDirection() = MotionSafetyFixture().axisConstraintRejectsIncompatibleDirection()
+
+    @Test
+    fun kinematicModeHonorsStartPeakReleaseAndAccelerationConstraints() = MotionSafetyFixture().kinematicModeHonorsStartPeakReleaseAndAccelerationConstraints()
+
+    @Test
+    fun failedPauseDistributionRejectsTheSwipeInsteadOfFallingBackToFixedDuration() = MotionSafetyFixture().failedPauseDistributionRejectsTheSwipeInsteadOfFallingBackToFixedDuration()
+
+    @Test
+    fun touchProfileIsValidatedButAccessibilityCapabilityRemainsExplicitlyUnsupported() = MotionSafetyFixture().touchProfileIsValidatedButAccessibilityCapabilityRemainsExplicitlyUnsupported()
+
+    private class MotionSafetyFixture {
+        private val bounds = ScreenRect(0, 0, 1080, 1920)
+
+        private val duration = 620L
+
+        fun axisConstraintRejectsIncompatibleDirection() {
+            val plan = GestureDynamicsPolicy.createSwipe(
+                bounds = bounds,
+                baseAngleDegrees = 45f,
+                durationMs = 620L,
+                trajectory = GestureTrajectoryKind.FIXED_CUBIC_BEZIER,
+                direction = GestureDirectionProfile(axis = GestureAxis.HORIZONTAL, baseAngleDegrees = 45f),
+                motion = GestureMotionProfile(maximumVelocityPxPerSecond = 8_000f),
+                random = Random(8)
+            )
+            assertEquals(null, plan)
+        }
+
+        fun kinematicModeHonorsStartPeakReleaseAndAccelerationConstraints() {
+            val plan = GestureDynamicsPolicy.createSwipe(
+                bounds = bounds,
+                baseAngleDegrees = -90f,
+                durationMs = 620L,
+                trajectory = GestureTrajectoryKind.RANDOMIZED_CUBIC_BEZIER,
+                direction = GestureDirectionProfile(),
+                motion = GestureMotionProfile(
+                    mode = GestureMotionMode.KINEMATIC_LIMITED,
+                    initialVelocityPxPerSecond = 100f,
+                    maximumVelocityPxPerSecond = 4_000f,
+                    releaseVelocityPxPerSecond = 80f,
+                    accelerationPxPerSecondSquared = 20_000f,
+                    decelerationPxPerSecondSquared = 18_000f
+                ),
+                randomization = GestureSwipeRandomizationProfile.DETERMINISTIC,
+                random = Random(13)
+            )
+            assertNotNull(plan)
+            assertEquals(100f, plan!!.motion.initialVelocityPxPerSecond, 0.01f)
+            assertEquals(80f, plan.motion.releaseVelocityPxPerSecond, 0.01f)
+            assertTrue(plan.motion.maximumVelocityPxPerSecond in 100f..4_000f)
+            assertEquals(20_000f, plan.motion.accelerationPxPerSecondSquared, 0.01f)
+            assertEquals(18_000f, plan.motion.decelerationPxPerSecondSquared, 0.01f)
+        }
+
+        fun failedPauseDistributionRejectsTheSwipeInsteadOfFallingBackToFixedDuration() {
+            val profile = GestureTimeDistributionProfile(
+                kind = GestureTimeDistributionKind.TRUNCATED_NORMAL,
+                centerMs = 100.0,
+                standardDeviationMs = 1_000_000_000.0,
+                minimumMs = 90L,
+                maximumMs = 110L
+            )
+            assertTrue(profile.isValid())
+            val plan = GestureDynamicsPolicy.createSwipe(
+                bounds = bounds,
+                baseAngleDegrees = -90f,
+                durationMs = duration,
+                trajectory = GestureTrajectoryKind.FIXED_CUBIC_BEZIER,
+                direction = GestureDirectionProfile(),
+                motion = GestureMotionProfile(maximumVelocityPxPerSecond = 8_000f),
+                pause = GesturePauseProfile(
+                    enabled = true,
+                    probability = 1f,
+                    durationMs = 80L,
+                    durationDistribution = profile
+                ),
+                randomization = GestureSwipeRandomizationProfile.DETERMINISTIC,
+                random = Random(4)
+            )
+            assertEquals(null, plan)
+        }
+
+        fun touchProfileIsValidatedButAccessibilityCapabilityRemainsExplicitlyUnsupported() {
+            assertTrue(GestureTouchProfile(pressure = 0.7f, contactWidthPx = 10f, contactHeightPx = 15f).isValid())
+            assertFalse(GestureTouchProfile(pressure = 1.5f).isValid())
+            val report = GesturePlatformCapabilityReport.ACCESSIBILITY_SERVICE
+            assertFalse(report.pressureInjectionSupported)
+            assertFalse(report.contactAreaInjectionSupported)
+            assertFalse(report.toolTypeInjectionSupported)
+            assertFalse(report.postReleaseInertiaControllable)
+            assertTrue(report.continuedStrokeSupported)
+        }
+    }
 }

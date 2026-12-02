@@ -6,6 +6,27 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import com.freedom.core.accessibility.api.ScreenRect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import com.freedom.adapters.social.momo.*
+import com.freedom.features.aireply.domain.message.MessageContentQuality
+import com.freedom.features.aireply.domain.message.OcrContentRect
+import com.freedom.features.aireply.domain.message.OcrContentKind
+import com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence
+import com.freedom.features.aireply.domain.message.OcrTextProjection
+import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
+import org.junit.Assert.assertTrue
+import com.freedom.features.aireply.application.message.ChatMessageParser
+import com.freedom.features.aireply.domain.message.*
+import org.junit.Assert.assertNotNull
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertSame
+import org.junit.Assert.fail
+import org.junit.Assert.assertFalse
+import org.autojs.plugin.common.api.PluginInfo
 
 class OcrProtectionTest {
     @get:Rule val temporary = TemporaryFolder()
@@ -61,5 +82,509 @@ class OcrProtectionTest {
         assertTrue(store.saveEntry(batch, 0, ByteArray(16), null, "first", null, 0))
         assertFalse(store.saveEntry(batch, 0, ByteArray(16), null, "second", null, 0))
         assertEquals("first", store.listEntries().single().recognizedText)
+    }
+
+    // Behavior cases run through the production OCR guards and policy components.
+    @Test
+    fun mapsScreenCoordinatesToScaledScreenshotAndClampsToBubble() = CropBoundsFixture().mapsScreenCoordinatesToScaledScreenshotAndClampsToBubble()
+
+    @Test
+    fun returnsNullWhenBodyIsOutsideVisibleRoot() = CropBoundsFixture().returnsNullWhenBodyIsOutsideVisibleRoot()
+
+    private class CropBoundsFixture {
+        fun mapsScreenCoordinatesToScaledScreenshotAndClampsToBubble() {
+            val mapped = MomoOcrCropGeometry.mapToBitmapRect(
+                rootBounds = ScreenRect(0, 0, 720, 1_600),
+                screenBounds = ScreenRect(140, 472, 455, 595),
+                bitmapWidth = 1_440,
+                bitmapHeight = 3_200,
+                paddingPx = 8,
+                clampTo = ScreenRect(140, 434, 455, 633)
+            )
+
+            assertEquals(ScreenRect(280, 928, 910, 1_206), mapped)
+        }
+
+        fun returnsNullWhenBodyIsOutsideVisibleRoot() {
+            val mapped = MomoOcrCropGeometry.mapToBitmapRect(
+                rootBounds = ScreenRect(0, 0, 720, 1_600),
+                screenBounds = ScreenRect(100, 1_700, 300, 1_800),
+                bitmapWidth = 720,
+                bitmapHeight = 1_600
+            )
+
+            assertNull(mapped)
+        }
+    }
+
+    @Test
+    fun emptyResultIsFailed() = RecognitionQualityFixture().emptyResultIsFailed()
+
+    @Test
+    fun standaloneEmojiKeycapsAndPunctuationDoNotBecomeVerifiedText() = RecognitionQualityFixture().standaloneEmojiKeycapsAndPunctuationDoNotBecomeVerifiedText()
+
+    @Test
+    fun normalTextWithPunctuationAndNumbersStaysVerified() = RecognitionQualityFixture().normalTextWithPunctuationAndNumbersStaysVerified()
+
+    private class RecognitionQualityFixture {
+        fun emptyResultIsFailed() {
+            assertEquals(MessageContentQuality.FAILED, MomoOcrQualityPolicy.classify(" \n\t"))
+        }
+
+        fun standaloneEmojiKeycapsAndPunctuationDoNotBecomeVerifiedText() {
+            listOf("😊", "❤️", "1️⃣", "?!", "....").forEach { symbol ->
+                assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(symbol))
+            }
+        }
+
+        fun normalTextWithPunctuationAndNumbersStaysVerified() {
+            listOf("晚上好😊", "Hi :)", "8点见？", "666").forEach { text ->
+                assertEquals(MessageContentQuality.VERIFIED, MomoOcrQualityPolicy.classify(text))
+            }
+        }
+    }
+
+    @Test
+    fun uncertaintyWithinSameLineIsNeverStrippedToAdmitNeighborText() = TextProjectionFixture().uncertaintyWithinSameLineIsNeverStrippedToAdmitNeighborText()
+
+    @Test
+    fun independentlyRecognizedLinesSurviveASeparateUncertainVisualLine() = TextProjectionFixture().independentlyRecognizedLinesSurviveASeparateUncertainVisualLine()
+
+    @Test
+    fun edgeVisualRegionNeedsSeparateMatchingOcrEvidence() = TextProjectionFixture().edgeVisualRegionNeedsSeparateMatchingOcrEvidence()
+
+    @Test
+    fun mismatchedOrReorderedTokensMustFailClosed() = TextProjectionFixture().mismatchedOrReorderedTokensMustFailClosed()
+
+    private class TextProjectionFixture {
+        private fun line(text: String, top: Int = 0): OcrVisualLine =
+            OcrVisualLine(text, OcrVisualRect(0, top, 150, top + 24), emptyList())
+
+        fun uncertaintyWithinSameLineIsNeverStrippedToAdmitNeighborText() {
+            val region = OcrVisualRect(22, 2, 44, 23)
+            val rendered = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+                listOf(line("在吗a")), listOf(region)
+            )
+            assertEquals("${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a", rendered.text)
+            assertNull(MomoOcrTextProjector.extract(rendered.text, rendered.tokens))
+        }
+
+        fun edgeVisualRegionNeedsSeparateMatchingOcrEvidence() {
+            val line = OcrVisualLine("哈哈，我也是，牛马生活", OcrVisualRect(0, 0, 392, 59), emptyList())
+            val region = OcrVisualRect(355, 14, 391, 48)
+            val rendered = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), listOf(region))
+            assertNull(MomoOcrTextProjector.extract(rendered.text, rendered.tokens))
+            val bounds = OcrTextProjection.isolatedCropBounds(OcrContentRect(0, 0, 392, 59),
+                OcrContentRect(355, 14, 391, 48), 392, 59)!!
+            assertEquals(OcrContentRect(0, 0, 353, 59), bounds)
+            val proof = OcrIsolatedTextEvidence(bounds, OcrContentRect(1, 16, 350, 47), line.text, 0.95f)
+            val tokens = rendered.tokens.map {
+                if (it.kind == OcrContentKind.TEXT) it.copy(isolatedTextEvidence = proof) else it
+            }
+            val projection = MomoOcrTextProjector.extract(rendered.text, tokens)!!
+            assertEquals(line.text, projection.text)
+            assertEquals(OcrTextProjectionStatus.PARTIAL, projection.status)
+            assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(rendered.text))
+            assertNull(OcrTextProjection.isolatedCropBounds(OcrContentRect(0, 0, 392, 59),
+                OcrContentRect(180, 14, 214, 48), 392, 59))
+            assertEquals(OcrContentRect(38, 0, 392, 59),
+                OcrTextProjection.isolatedCropBounds(OcrContentRect(0, 0, 392, 59),
+                    OcrContentRect(0, 14, 36, 48), 392, 59))
+        }
+
+        fun independentlyRecognizedLinesSurviveASeparateUncertainVisualLine() {
+            val region = OcrVisualRect(20, 42, 46, 61)
+            val rendered = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+                listOf(line("今晚有空吗"), line("在吗a", 40), line("明天也可以", 90)),
+                listOf(region)
+            )
+            val projection = MomoOcrTextProjector.extract(rendered.text, rendered.tokens)!!
+            assertEquals("今晚有空吗\n明天也可以", projection.text)
+            assertEquals(OcrTextProjectionStatus.PARTIAL, projection.status)
+            assertEquals(listOf(0, 2), projection.includedLineIndices)
+            assertEquals(listOf(1), projection.excludedLineIndices)
+            assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(rendered.text))
+        }
+
+        fun mismatchedOrReorderedTokensMustFailClosed() {
+            val rendered = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+                listOf(line("第一行"), line("第二行", 80)), emptyList()
+            )
+            assertNull(MomoOcrTextProjector.extract(rendered.text + "尾部", rendered.tokens))
+            assertNull(MomoOcrTextProjector.extract(rendered.text, rendered.tokens.reversed()))
+            assertNull(MomoOcrTextProjector.extract(rendered.text, rendered.tokens.dropLast(1)))
+        }
+    }
+
+    @Test
+    fun coloredEmojiMisreadAsAsciiLetterIsReplacedByExplicitUnknownMarker() = VisualEvidenceFixture().coloredEmojiMisreadAsAsciiLetterIsReplacedByExplicitUnknownMarker()
+
+    @Test
+    fun visualSymbolWithoutCharacterGeometryMakesWholeLineUncertain() = VisualEvidenceFixture().visualSymbolWithoutCharacterGeometryMakesWholeLineUncertain()
+
+    @Test
+    fun lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain() = VisualEvidenceFixture().lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain()
+
+    private class VisualEvidenceFixture {
+        fun coloredEmojiMisreadAsAsciiLetterIsReplacedByExplicitUnknownMarker() {
+            val line = OcrVisualLine(
+                text = "嗨打个招呼e你这么晚也没睡",
+                bounds = OcrVisualRect(0, 0, 160, 24),
+                symbols = listOf(
+                    OcrVisualSymbol("e", OcrVisualRect(58, 3, 70, 19), 0.91f)
+                )
+            )
+
+            val result = MomoOcrVisualSymbolGuard.reconcile(
+                lines = listOf(line),
+                colorRegions = listOf(OcrVisualRect(57, 2, 71, 20))
+            )
+
+            assertEquals("嗨打个招呼${MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL}你这么晚也没睡", result)
+            assertTrue(result.contains(MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL))
+            assertTrue(!result.contains("招呼e你"))
+        }
+
+        fun lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain() {
+            val line = OcrVisualLine(
+                text = "你好？真的！",
+                bounds = OcrVisualRect(0, 0, 100, 24),
+                symbols = listOf(OcrVisualSymbol("？", OcrVisualRect(32, 2, 44, 22), 0.21f))
+            )
+            assertEquals(
+                "你好${MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL}真的！",
+                MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList())
+            )
+        }
+
+        fun visualSymbolWithoutCharacterGeometryMakesWholeLineUncertain() {
+            val line = OcrVisualLine(
+                text = "在吗a",
+                bounds = OcrVisualRect(0, 0, 80, 24),
+                symbols = emptyList()
+            )
+            assertEquals(
+                "${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a",
+                MomoOcrVisualSymbolGuard.reconcile(
+                    listOf(line),
+                    listOf(OcrVisualRect(30, 2, 50, 22))
+                )
+            )
+        }
+    }
+
+    @Test
+    fun recognitionReuseSlotRetiresPreviousBatchAndLatePublications() = RecognitionReuseFixture().recognitionReuseSlotRetiresPreviousBatchAndLatePublications()
+
+    @Test
+    fun previousRecognitionBatchRequiresCurrentCompleteSameWindowAndBoundedAge() = RecognitionReuseFixture().previousRecognitionBatchRequiresCurrentCompleteSameWindowAndBoundedAge()
+
+    @Test
+    fun outgoingBaselineReuseRequiresConfirmedBatchAndExactPixelsAndStructure() = RecognitionReuseFixture().outgoingBaselineReuseRequiresConfirmedBatchAndExactPixelsAndStructure()
+
+    @Test
+    fun mismatchedOrMissingOcrEvidenceCannotBeUsedForPartialAdmission() = RecognitionReuseFixture().mismatchedOrMissingOcrEvidenceCannotBeUsedForPartialAdmission()
+
+    private class RecognitionReuseFixture {
+        private val listBounds = ScreenRect(0, 0, 720, 900)
+
+        private fun target(row: Int = 3) = ChatMessageOcrTarget(
+            rowIndex = row,
+            rowBounds = ScreenRect(0, 200, 720, 335),
+            bodyBounds = ScreenRect(140, 215, 450, 300),
+            bubbleBounds = ScreenRect(125, 202, 470, 318),
+            avatarBounds = ScreenRect(12, 205, 85, 280)
+        )
+
+        private fun line(text: String, top: Int = 0, symbols: List<OcrVisualSymbol> = emptyList()) =
+            OcrVisualLine(text, OcrVisualRect(0, top, 200, top + 28), symbols)
+
+        fun recognitionReuseSlotRetiresPreviousBatchAndLatePublications() {
+            val slot = MomoChatMessageOcrProcessor.RecognitionReuseSlot<String>()
+            val first = slot.begin()
+            assertNull(first.previous)
+            assertTrue(slot.publish(first, "first"))
+            val second = slot.begin()
+            assertEquals("first", second.previous)
+            assertFalse(slot.publish(first, "stale-first"))
+            // A failed/timed-out batch never publishes, and its consumed predecessor stays retired.
+            val third = slot.begin()
+            assertNull(third.previous)
+            assertFalse(slot.publish(second, "late-second"))
+            assertTrue(slot.publish(third, "third"))
+            slot.invalidate()
+            assertFalse(slot.publish(third, "late-third"))
+            val fourth = slot.begin()
+            assertNull(fourth.previous)
+            slot.close()
+            assertFalse(slot.publish(fourth, "after-close"))
+            val afterClose = slot.begin()
+            assertNull(afterClose.previous)
+            assertFalse(slot.publish(afterClose, "closed"))
+        }
+
+        fun previousRecognitionBatchRequiresCurrentCompleteSameWindowAndBoundedAge() {
+            val session = "momo|1|13|conversation=42"
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS, session, emptyList(), 1, 1, false,
+                61_000L, ocrTargets = listOf(target()))
+            fun eligible(current: ChatMessageBatch, previousSession: String = session, previousAt: Long = 1_000L) =
+                MomoChatMessageOcrProcessor.canReusePreviousRecognitionBatch(current, previousSession, previousAt)
+            assertTrue(eligible(batch))
+            assertFalse(eligible(batch.copy(capturedAtMillis = 61_001L)))
+            assertFalse(eligible(batch.copy(capturedAtMillis = 999L)))
+            assertFalse(eligible(batch, previousSession = "momo|1|14|conversation=42"))
+            assertFalse(eligible(batch, previousSession = "momo|1|13|conversation=99"))
+            assertFalse(eligible(batch.copy(windowSessionKey = null)))
+            assertFalse(eligible(batch.copy(windowSessionKey = "momo|1|13|conversation=unknown"),
+                previousSession = "momo|1|13|conversation=unknown"))
+            assertFalse(eligible(batch.copy(truncated = true)))
+            assertFalse(eligible(batch.copy(coordinateSpaceReliable = false)))
+            assertFalse(eligible(batch.copy(ocrTargets = emptyList())))
+            assertFalse(eligible(batch.copy(ocrTargets = List(21) { target(it) })))
+            assertTrue(MomoChatMessageOcrProcessor.canRetainRecognitionBatch(batch))
+        }
+
+        fun outgoingBaselineReuseRequiresConfirmedBatchAndExactPixelsAndStructure() {
+            val outgoing = target().copy(
+                explicitDirectionHint = ChatMessageDirection.OUTGOING,
+                identityDirectionHint = ChatMessageDirection.OUTGOING,
+                structureSignature = "verified-row",
+                neighborSignature = "previous-row"
+            )
+            val batch = ChatMessageBatch(
+                MessageReadStatus.SUCCESS, "momo|1|13|conversation=42",
+                emptyList(), 1, 1, false, 1L,
+                windowSnapshotSignature = "structure-one"
+            )
+            val png = byteArrayOf(1, 2, 3)
+            val key = MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(batch, outgoing, png)
+            assertNotNull(key)
+            assertEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(batch, outgoing, png.copyOf()))
+            assertNotEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch, outgoing.copy(rowIndex = outgoing.rowIndex + 1), png))
+            assertNotEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(batch, outgoing, byteArrayOf(1, 2, 4)))
+            assertNotEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch, outgoing.copy(neighborSignature = "changed-neighbor"), png))
+            assertNotEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch, outgoing.copy(bodyBounds = ScreenRect(140, 216, 450, 301)), png))
+            assertNotEquals(key, MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch.copy(windowSessionKey = "momo|1|14|conversation=42"), outgoing, png))
+            assertNull(MomoChatMessageOcrProcessor.incomingCropReuseKey(batch, outgoing, png))
+            assertNull(MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch.copy(truncated = true), outgoing, png))
+            assertNull(MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch.copy(windowSnapshotSignature = ""), outgoing, png))
+            assertNull(MomoChatMessageOcrProcessor.outgoingBaselineCropReuseKey(
+                batch, outgoing.copy(identityDirectionHint = null), png))
+            assertTrue(MomoChatMessageOcrProcessor.canReuseConfirmedOutgoingBaseline(
+                "confirmed", "confirmed", "structure-one", "structure-one"))
+            // Actual send proof always has a null authorization, even with identical pixels.
+            assertFalse(MomoChatMessageOcrProcessor.canReuseConfirmedOutgoingBaseline(
+                null, "confirmed", "structure-one", "structure-one"))
+            assertFalse(MomoChatMessageOcrProcessor.canReuseConfirmedOutgoingBaseline(
+                "confirmed", "another-batch", "structure-one", "structure-one"))
+            assertFalse(MomoChatMessageOcrProcessor.canReuseConfirmedOutgoingBaseline(
+                "confirmed", "confirmed", "structure-two", "structure-one"))
+            assertFalse(MomoChatMessageOcrProcessor.canReuseConfirmedOutgoingBaseline(
+                "confirmed", "confirmed", "", ""))
+        }
+
+        fun mismatchedOrMissingOcrEvidenceCannotBeUsedForPartialAdmission() {
+            val result = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+                listOf(line("你好😊还没睡")), emptyList()
+            )
+            assertNull(MomoOcrTextProjector.extract(result.text + "篡改", result.tokens))
+            assertNull(MomoOcrTextProjector.extract(result.text, result.tokens.dropLast(1)))
+            assertNull(MomoOcrTextProjector.extract(result.text, result.tokens.reversed()))
+            val onlyClassification = target().copy(classificationOnly = true)
+            assertTrue(MomoChatOcrCandidateMapper.parse(
+                listOf(onlyClassification), mapOf(3 to "个人资料"), listBounds,
+                ChatMessageParser(), 10
+            ).isEmpty())
+        }
+    }
+
+    @Test
+    fun timeoutDoesNotImplicitlyReleaseTheWorkerLease() = WorkerAdmissionFixture().timeoutDoesNotImplicitlyReleaseTheWorkerLease()
+
+    @Test
+    fun concurrentAttemptsAdmitOnlyOneBatch() = WorkerAdmissionFixture().concurrentAttemptsAdmitOnlyOneBatch()
+
+    private class WorkerAdmissionFixture {
+        fun timeoutDoesNotImplicitlyReleaseTheWorkerLease() {
+            val gate = OcrBatchAdmissionGate()
+            val lease = gate.tryAcquire()!!
+
+            // The caller may have timed out, but only the worker's finally block releases the lease.
+            assertNull(gate.tryAcquire())
+            lease.close()
+            assertNotNull(gate.tryAcquire())
+        }
+
+        fun concurrentAttemptsAdmitOnlyOneBatch() {
+            val gate = OcrBatchAdmissionGate()
+            val start = CountDownLatch(1)
+            val completed = CountDownLatch(8)
+            val admitted = AtomicInteger(0)
+            val leases = java.util.Collections.synchronizedList(mutableListOf<OcrBatchAdmissionGate.Lease>())
+
+            repeat(8) {
+                Thread {
+                    start.await()
+                    gate.tryAcquire()?.let {
+                        admitted.incrementAndGet()
+                        leases += it
+                    }
+                    completed.countDown()
+                }.start()
+            }
+            start.countDown()
+
+            assertTrue(completed.await(2, TimeUnit.SECONDS))
+            org.junit.Assert.assertEquals(1, admitted.get())
+            leases.forEach { it.close() }
+        }
+
+
+        @org.junit.Test
+    }
+
+    @Test
+    fun rejectedBindingReleasesBeforeNextAttempt() = BindingLifetimeFixture().rejectedBindingReleasesBeforeNextAttempt()
+
+    @Test
+    fun exceptionalBindingAndInterruptedWaitReleaseExactlyOnce() = BindingLifetimeFixture().exceptionalBindingAndInterruptedWaitReleaseExactlyOnce()
+
+    @Test
+    fun successfulBindingRemainsOwnedUntilExplicitClose() = BindingLifetimeFixture().successfulBindingRemainsOwnedUntilExplicitClose()
+
+    private class BindingLifetimeFixture {
+        fun rejectedBindingReleasesBeforeNextAttempt() {
+            val events = mutableListOf<String>()
+            repeat(2) {
+                val registration = OcrBindingRegistration { events += "unbind" }
+                val expected = IllegalStateException("bindService returned false")
+                try {
+                    registration.initialize(registration::close) {
+                        events += "bind"
+                        throw expected
+                    }
+                    fail("Rejected binding must not succeed")
+                } catch (actual: IllegalStateException) {
+                    assertSame(expected, actual)
+                }
+                registration.close()
+            }
+            assertEquals(listOf("bind", "unbind", "bind", "unbind"), events)
+        }
+
+        fun exceptionalBindingAndInterruptedWaitReleaseExactlyOnce() {
+            listOf(SecurityException("denied"), InterruptedException("cancelled")).forEach { expected ->
+                var releases = 0
+                val registration = OcrBindingRegistration { releases++ }
+                try {
+                    registration.initialize(registration::close) { throw expected }
+                    fail("Binding initialization must fail")
+                } catch (actual: Exception) {
+                    assertSame(expected, actual)
+                }
+                registration.close()
+                assertEquals(1, releases)
+            }
+        }
+
+        fun successfulBindingRemainsOwnedUntilExplicitClose() {
+            var releases = 0
+            val registration = OcrBindingRegistration { releases++ }
+            assertEquals("verified", registration.initialize(registration::close) { "verified" })
+            assertEquals(0, releases)
+            registration.close()
+            registration.close()
+            assertEquals(1, releases)
+        }
+    }
+
+    @Test
+    fun emptyRecognitionIsDistinctFromPluginOrCallFailure() = HostLifecycleFixture().emptyRecognitionIsDistinctFromPluginOrCallFailure()
+
+    @Test
+    fun transientBindFailureCanRecoverThroughRediscovery() = HostLifecycleFixture().transientBindFailureCanRecoverThroughRediscovery()
+
+    @Test
+    fun runningRequestCanEndInAnExplicitTimeoutState() = HostLifecycleFixture().runningRequestCanEndInAnExplicitTimeoutState()
+
+    @Test
+    fun rejectsUnsafeTransitionAndDoesNotCorruptCurrentState() = HostLifecycleFixture().rejectsUnsafeTransitionAndDoesNotCorruptCurrentState()
+
+    private class HostLifecycleFixture {
+        fun emptyRecognitionIsDistinctFromPluginOrCallFailure() {
+            val machine = OcrLifecycleStateMachine()
+            machine.transition(OcrLifecycleState.DISCOVERING, "request-2", reason = "discover")
+            machine.transition(OcrLifecycleState.BINDING, "request-2", reason = "bind")
+            machine.transition(OcrLifecycleState.SERVICE_READY, "request-2", reason = "ready")
+            machine.transition(OcrLifecycleState.OCR_RUNNING, "request-2", reason = "detect")
+            assertTrue(machine.transition(OcrLifecycleState.OCR_EMPTY_RESULT, "request-2", reason = "no text lines"))
+            assertEquals(OcrLifecycleState.OCR_EMPTY_RESULT, machine.current())
+        }
+
+        fun transientBindFailureCanRecoverThroughRediscovery() {
+            val machine = OcrLifecycleStateMachine()
+            machine.transition(OcrLifecycleState.DISCOVERING, "request-3", reason = "discover")
+            machine.transition(OcrLifecycleState.BINDING, "request-3", reason = "bind")
+            assertTrue(machine.transition(OcrLifecycleState.BIND_FAILED, "request-3", reason = "bindService false"))
+            assertTrue(machine.transition(OcrLifecycleState.DISCOVERING, "request-3", attempt = 2, reason = "retry"))
+            assertTrue(machine.transition(OcrLifecycleState.BINDING, "request-3", attempt = 2, reason = "bind"))
+            assertTrue(machine.transition(OcrLifecycleState.SERVICE_READY, "request-3", attempt = 2, reason = "ready"))
+        }
+
+        fun runningRequestCanEndInAnExplicitTimeoutState() {
+            val machine = OcrLifecycleStateMachine()
+            machine.transition(OcrLifecycleState.DISCOVERING, "request-timeout", reason = "discover")
+            machine.transition(OcrLifecycleState.BINDING, "request-timeout", reason = "bind")
+            machine.transition(OcrLifecycleState.SERVICE_READY, "request-timeout", reason = "ready")
+            machine.transition(OcrLifecycleState.OCR_RUNNING, "request-timeout", reason = "detect")
+            assertTrue(machine.transition(OcrLifecycleState.OCR_TIMEOUT, "request-timeout", reason = "batch timeout"))
+            assertEquals(OcrLifecycleState.OCR_TIMEOUT, machine.current())
+            assertFalse(machine.transition(OcrLifecycleState.OCR_SUCCESS, "request-timeout", reason = "late result after timeout"))
+        }
+
+        fun rejectsUnsafeTransitionAndDoesNotCorruptCurrentState() {
+            val machine = OcrLifecycleStateMachine()
+            assertFalse(machine.transition(OcrLifecycleState.OCR_SUCCESS, "request-4", reason = "invalid without OCR"))
+            assertEquals(OcrLifecycleState.IDLE, machine.current())
+        }
+    }
+
+    @Test
+    fun defaultSelectionPrefersNewerVariantThenStablePackageName() = PluginSelectionFixture().defaultSelectionPrefersNewerVariantThenStablePackageName()
+
+    @Test
+    fun matchesEngineIdEngineVariantAndProfile() = PluginSelectionFixture().matchesEngineIdEngineVariantAndProfile()
+
+    private class PluginSelectionFixture {
+        fun matchesEngineIdEngineVariantAndProfile() {
+            val info = PluginInfo().apply {
+                id = "freedom-paddle-ocr-pp-ocrv6-small"
+                engine = "paddle-ocr"
+                variant = "v6-small"
+            }
+            assertTrue(OcrPluginSelection.matches(info, info.id, "paddle-ocr", "v6-small", null))
+            assertFalse(OcrPluginSelection.matches(info, null, "rapid-ocr", null, null))
+            assertFalse(OcrPluginSelection.matches(info, null, null, "v5", null))
+            assertFalse(OcrPluginSelection.matches(info, "another-plugin", null, null, null))
+        }
+
+        fun defaultSelectionPrefersNewerVariantThenStablePackageName() {
+            data class Candidate(val packageName: String, val info: PluginInfo)
+            val candidates = listOf(
+                Candidate("com.example.ocr.v5", PluginInfo().apply { variant = "v5" }),
+                Candidate("com.example.ocr.v6", PluginInfo().apply { variant = "v6-small" }),
+                Candidate("com.example.ocr.v6-alt", PluginInfo().apply { variant = "v6" }),
+            )
+            assertEquals(
+                "com.example.ocr.v6",
+                OcrPluginSelection.selectDefault(candidates, { it.info }, { it.packageName })?.packageName,
+            )
+        }
     }
 }

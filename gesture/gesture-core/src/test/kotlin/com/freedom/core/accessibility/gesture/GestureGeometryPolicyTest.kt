@@ -84,4 +84,34 @@ class GestureGeometryPolicyTest {
         is GesturePathCommand.LineTo -> point
         is GesturePathCommand.CubicTo -> end
     }
+
+    // Independent behavior boundaries, retaining the existing regression entry.
+    @Test
+    fun safeDisplayBoundsReserveConservativeSystemEdgeBands() = InwardBoundsFixture().safeDisplayBoundsReserveConservativeSystemEdgeBands()
+
+    @Test
+    fun tapStrokeRejectsPointsOutsideTheInwardSafeRegion() = InwardBoundsFixture().tapStrokeRejectsPointsOutsideTheInwardSafeRegion()
+
+    private class InwardBoundsFixture {
+        fun safeDisplayBoundsReserveConservativeSystemEdgeBands() {
+            val safe = GestureGeometryPolicy.safeDisplayBounds(
+                displayBounds = ScreenRect(0, 0, 1080, 2400),
+                density = 3f
+            )
+
+            assertEquals(ScreenRect(72, 72, 1008, 2328), safe)
+            assertNull(GestureGeometryPolicy.safeDisplayBounds(ScreenRect(0, 0, 80, 80), 3f))
+        }
+
+        fun tapStrokeRejectsPointsOutsideTheInwardSafeRegion() {
+            val bounds = ScreenRect(100, 200, 300, 280)
+            val nearEdge = GesturePoint(101f, 201f)
+
+            assertNull(GestureGeometryPolicy.createTapCommands(nearEdge, bounds, Random(9)))
+        }
+
+        private fun GesturePoint.isWithin(bounds: ScreenRect): Boolean =
+            x >= bounds.left && x <= bounds.right - 1 &&
+                y >= bounds.top && y <= bounds.bottom - 1
+    }
 }

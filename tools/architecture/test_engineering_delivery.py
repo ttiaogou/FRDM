@@ -333,6 +333,7 @@ class BusinessResultsTest(unittest.TestCase):
             "capabilities": {key: ["Trace"] for key in CONTRACT_IDS},
             "trace_suites": ["Trace"],
             "accepted_cases": {"Trace": ["normal", "recovery"]},
+            "component_cases": {"Trace": ["normal"]},
             "golden_closures": {
                 "private": {"suite": "PrivateTrace", "case": "private"},
                 "greetings": {"suite": "GreetingsTrace", "case": "greetings"},
@@ -394,6 +395,30 @@ class BusinessResultsTest(unittest.TestCase):
             "Golden closures must have one distinct suite/case entry per closure",
             self.check('<testsuite><testcase classname="Trace" name="normal"/></testsuite>'),
         )
+
+
+    def test_component_evidence_must_execute_and_cannot_replace_golden_closures(self):
+        self.manifest["component_cases"] = {"OcrPluginRuntimeProtectionTest": ["deadline", "release"]}
+        base = (
+            '<testcase classname="Trace" name="normal"/>'
+            '<testcase classname="Trace" name="recovery"/>'
+            '<testcase classname="PrivateTrace" name="private"/>'
+            '<testcase classname="GreetingsTrace" name="greetings"/>'
+            '<testcase classname="BrowseTrace" name="browse"/>'
+            '<testcase classname="OcrPluginRuntimeProtectionTest" name="deadline"/>'
+        )
+        self.assertIn("Required component scenario not passed: OcrPluginRuntimeProtectionTest.release",
+                      self.check(f"<testsuite>{base}</testsuite>"))
+        for state in ("<skipped/>", "<failure/>", "<error/>"):
+            with self.subTest(state=state):
+                case = ('<testcase classname="OcrPluginRuntimeProtectionTest" name="release">'
+                        + state + '</testcase>')
+                self.assertTrue(self.check(f"<testsuite>{base}{case}</testsuite>"))
+        complete = base + '<testcase classname="OcrPluginRuntimeProtectionTest" name="release"/>'
+        self.assertEqual([], self.check(f"<testsuite>{complete}</testsuite>"))
+        del self.manifest["component_cases"]
+        self.assertIn("No component behavior scenarios mapped",
+                      self.check(f"<testsuite>{complete}</testsuite>"))
 
 class NormalizeAgentPartsTest(unittest.TestCase):
     def make_root(self, fragments: list[bytes]) -> Path:

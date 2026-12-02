@@ -15,6 +15,19 @@ import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
+import com.freedom.features.conversation.domain.message.ConversationMessageInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import java.nio.file.Files
+import com.freedom.features.aireply.ai.AiModelConfiguration
+import com.freedom.features.aireply.ai.AiModelServiceProvider
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import org.junit.Assert.assertThrows
+import com.freedom.data.ai.AiModelConfigurationCodec
 
 /** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 class ReplyLedgerPersistenceTest {
@@ -197,5 +210,285 @@ class ReplyLedgerPersistenceTest {
         }
         assertEquals("keep", File(blockedTarget, "sentinel").readText())
         assertFalse(temporary.root.listFiles().orEmpty().any { it.name.endsWith(".tmp") })
+    }
+
+    // Durable ownership and independent message records use the existing authenticated cipher fixture.
+
+    @Test fun crossInstanceClaimAndStateUpdatesRequireTheExactOwner() {
+        val file = File(temporary.root, "owner-claim.tsv")
+        val first = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        val second = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "owner-1",
+            updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
+        assertTrue(first.tryClaim(pending, 120_000L))
+        assertFalse(second.tryClaim(pending.copy(requestId = "owner-2"), 120_000L))
+        assertFalse(second.updateStatus(pending.requestKey, "owner-2", ReplyTaskStatus.MODEL_COMPLETED, 2_000L))
+        assertTrue(second.updateStatus(pending.requestKey, "owner-1", ReplyTaskStatus.MODEL_COMPLETED, 2_000L))
+        assertEquals(ReplyTaskStatus.MODEL_COMPLETED, first.find(pending.requestKey)?.status)
+        assertEquals("owner-1", first.find(pending.requestKey)?.requestId)
+    }
+
+    @Test fun staleRequestedBecomesUnknownAndCannotBeReclaimedAfterReopen() {
+        val file = File(temporary.root, "stale-claim.tsv")
+        val now = 300_000L
+        val first = LocalReplyTaskRepository(file, requestCipher) { now }
+        val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "old-owner",
+            updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
+        first.save(pending)
+        assertEquals(ReplyTaskStatus.UNKNOWN, first.find(pending.requestKey)?.status)
+        val reopened = LocalReplyTaskRepository(file, requestCipher) { now }
+        assertFalse(reopened.tryClaim(pending.copy(requestId = "new-owner", updatedAtMillis = now), 120_000L))
+        assertEquals(ReplyTaskStatus.UNKNOWN, reopened.find(pending.requestKey)?.status)
+    }
+
+    @Test fun retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish() {
+        val file = File(temporary.root, "model-retry.tsv")
+        val first = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "first-owner",
+            updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
+        assertTrue(first.tryClaim(pending, 120_000L))
+        assertTrue(first.updateStatus(pending.requestKey, pending.requestId, ReplyTaskStatus.FAILED_RETRYABLE, 2_000L))
+        val reopened = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        assertTrue(reopened.tryClaim(pending.copy(requestId = "second-owner", updatedAtMillis = 3_000L), 120_000L))
+        assertEquals(ReplyTaskStatus.REQUESTED, first.find(pending.requestKey)?.status)
+        assertFalse(first.updateStatus(pending.requestKey, pending.requestId, ReplyTaskStatus.MODEL_COMPLETED, 4_000L))
+        assertTrue(reopened.updateStatus(pending.requestKey, "second-owner", ReplyTaskStatus.MODEL_COMPLETED, 4_000L))
+    }
+
+    @Test fun uncertainSendCannotBeReclaimedOrDowngradedByAnotherOwner() {
+        val file = File(temporary.root, "unknown-send.tsv")
+        val first = LocalReplyTaskRepository(file, requestCipher) { 10_000L }
+        val pending = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "original-owner",
+            updatedAtMillis = 1_000L, createdAtMillis = 1_000L)
+        assertTrue(first.tryClaim(pending, 120_000L))
+        val states = listOf(ReplyTaskStatus.MODEL_COMPLETED, ReplyTaskStatus.DRAFT_APPLIED,
+            ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING, ReplyTaskStatus.UNKNOWN)
+        states.forEachIndexed { index, status ->
+            assertTrue(first.updateStatus(pending.requestKey, pending.requestId, status, 1_100L + index * 100L))
+        }
+        val reopened = LocalReplyTaskRepository(file, requestCipher) { 300_000L }
+        assertEquals(ReplyTaskStatus.UNKNOWN, reopened.find(pending.requestKey)?.status)
+        assertFalse(reopened.tryClaim(pending.copy(requestId = "another-owner", updatedAtMillis = 300_000L), 120_000L))
+        assertFalse(reopened.updateStatus(pending.requestKey, "another-owner", ReplyTaskStatus.FAILED_RETRYABLE, 300_001L))
+        assertEquals(ReplyTaskStatus.UNKNOWN, first.find(pending.requestKey)?.status)
+    }
+
+    @Test fun encryptedSegmentRecordsKeepIndependentStateAndRejectUnconfirmedReplay() {
+        val file = File(temporary.root, "segment-state.tsv")
+        val records = ReplySegmentTaskFactory.create("request-2", "conversation-2", listOf("甲", "乙"), 200L)
+        assertEquals(listOf(0, 1), records.map { it.segmentIndex })
+        assertTrue(records.all { it.segmentCount == 2 && it.status == ReplySegmentTaskStatus.CREATED })
+        assertNotEquals(records[0].segmentContentHash, records[1].segmentContentHash)
+        val repository = LocalReplySegmentTaskRepository(file, segmentCipher)
+        records.forEach(repository::save)
+        val first = records.first().copy(status = ReplySegmentTaskStatus.DRAFT_APPLIED)
+        assertTrue(repository.update(first))
+        val pending = first.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
+        assertTrue(repository.update(pending))
+        val sending = pending.copy(status = ReplySegmentTaskStatus.SENDING)
+        assertTrue(repository.update(sending))
+        assertTrue(repository.update(pending))
+        assertTrue(repository.update(sending))
+        val uncertain = sending.copy(status = ReplySegmentTaskStatus.SENT_UNCONFIRMED)
+        assertTrue(repository.update(uncertain))
+        val reopened = LocalReplySegmentTaskRepository(file, segmentCipher)
+        assertFalse(reopened.update(pending))
+        assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, reopened.find(first.taskId)?.status)
+        assertEquals(ReplySegmentTaskStatus.CREATED, reopened.find(records[1].taskId)?.status)
+        assertEquals(2, reopened.findByRequest("request-2").size)
+    }
+
+    @Test
+    fun repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved() = ConversationPersistenceFixture().repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved()
+
+    @Test
+    fun ocrCorrectionUpdatesExistingLogicalMessageInsteadOfInsertingAnotherRecord() = ConversationPersistenceFixture().ocrCorrectionUpdatesExistingLogicalMessageInsteadOfInsertingAnotherRecord()
+
+    @Test
+    fun messagesForConversationFiltersExactSessionAndOrdersMessagesWithinObservationByScreenPosition() = ConversationPersistenceFixture().messagesForConversationFiltersExactSessionAndOrdersMessagesWithinObservationByScreenPosition()
+
+    private class ConversationPersistenceFixture {
+        fun repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved() {
+            val directory = Files.createTempDirectory("freedom-conversation-dedup").toFile()
+            try {
+                val repository = LocalConversationRepository(directory, JvmCipher(3, "conversation"), nowMillis = { 200L })
+                val first = sampleMessage("message-a", "一样的内容")
+                val second = sampleMessage("message-b", "一样的内容")
+                val initial = repository.persistMessages(
+                    "contact-1", "conversation-1", "DISPLAY_NAME_PROVISIONAL", 100L,
+                    listOf(first, second)
+                )
+                assertEquals(2, initial.insertedCount)
+
+                val repeated = repository.persistMessages(
+                    "contact-1", "conversation-1", "DISPLAY_NAME_PROVISIONAL", 200L,
+                    listOf(first, second)
+                )
+                assertEquals(0, repeated.insertedCount)
+                assertEquals(2, repeated.duplicateObservationCount)
+                val stored = repository.messagesForContact("contact-1")
+                assertEquals(2, stored.size)
+                assertEquals(setOf(2), stored.map { it.observationCount }.toSet())
+                assertEquals(setOf(200L), stored.map { it.lastObservedAtMillis }.toSet())
+                assertNotEquals(stored[0].recordId, stored[1].recordId)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
+        fun ocrCorrectionUpdatesExistingLogicalMessageInsteadOfInsertingAnotherRecord() {
+            val directory = Files.createTempDirectory("freedom-conversation-ocr-revision").toFile()
+            try {
+                val repository = LocalConversationRepository(directory, JvmCipher(3, "conversation"), nowMillis = { 300L })
+                val first = sampleMessage("logical-message", "初次 OCR").copy(contentRevision = "rev-1")
+                repository.persistMessages("contact-1", "conversation-1", "PLATFORM_ID_VERIFIED", 100L, listOf(first))
+
+                val corrected = first.copy(content = "修正后的 OCR", contentRevision = "rev-2")
+                val result = repository.persistMessages(
+                    "contact-1", "conversation-1", "PLATFORM_ID_VERIFIED", 200L, listOf(corrected)
+                )
+
+                assertEquals(0, result.insertedCount)
+                assertEquals(1, result.duplicateObservationCount)
+                val stored = repository.messagesForConversation("contact-1", "conversation-1").single()
+                assertEquals("修正后的 OCR", stored.content)
+                assertEquals("rev-2", stored.contentRevision)
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
+        fun messagesForConversationFiltersExactSessionAndOrdersMessagesWithinObservationByScreenPosition() {
+            val directory = Files.createTempDirectory("freedom-conversation-scope").toFile()
+            try {
+                val repository = LocalConversationRepository(
+                    directory, JvmCipher(3, "conversation"), nowMillis = { 500L }
+                )
+                repository.persistMessages(
+                    "contact-1",
+                    "momo-direct-contact-1",
+                    ContactIdentityConfidence.PLATFORM_ID_VERIFIED.name,
+                    100L,
+                    listOf(
+                        sampleMessage("lower", "第二条").copy(bounds = ScreenRect(0, 80, 100, 120)),
+                        sampleMessage("upper", "第一条").copy(bounds = ScreenRect(0, 20, 100, 60))
+                    )
+                )
+                repository.persistMessages(
+                    "contact-1", "another-conversation",
+                    ContactIdentityConfidence.PLATFORM_ID_VERIFIED.name, 90L,
+                    listOf(sampleMessage("other", "其他会话"))
+                )
+
+                val history = repository.messagesForConversation("contact-1", "momo-direct-contact-1")
+
+                assertEquals(listOf("第一条", "第二条"), history.mapNotNull { it.content })
+                assertTrue(history.all { it.conversationId == "momo-direct-contact-1" })
+            } finally {
+                directory.deleteRecursively()
+            }
+        }
+
+        private fun sampleMessage(fingerprint: String, content: String) = ConversationMessageInput(
+            messageFingerprint = fingerprint,
+            direction = "INCOMING",
+            type = "TEXT",
+            content = content,
+            contentQuality = "VERIFIED",
+            directionEvidence = "EXPLICIT_LAYOUT_HINT",
+            bounds = ScreenRect(10, 20, 110, 60)
+        )
+    }
+
+    @Test
+    fun roundTripsProviderSelectionInVersionTwo() = ConfigurationCodecFixture().roundTripsProviderSelectionInVersionTwo()
+
+    @Test
+    fun rejectsUnknownVersionAndCorruptedHeader() = ConfigurationCodecFixture().rejectsUnknownVersionAndCorruptedHeader()
+
+    @Test
+    fun rejectsTrailingPayloadBytes() = ConfigurationCodecFixture().rejectsTrailingPayloadBytes()
+
+    @Test
+    fun migratesLegacyOpenAiConfigurationWithoutLosingKeyOrParameters() = ConfigurationCodecFixture().migratesLegacyOpenAiConfigurationWithoutLosingKeyOrParameters()
+
+    @Test
+    fun migratesLegacyDeepSeekConfigurationToDeepSeekProvider() = ConfigurationCodecFixture().migratesLegacyDeepSeekConfigurationToDeepSeekProvider()
+
+    private class ConfigurationCodecFixture {
+        fun rejectsUnknownVersionAndCorruptedHeader() {
+            val encoded = AiModelConfigurationCodec.encode(AiModelConfiguration())
+            val invalidHeader = encoded.copyOf().apply { this[0] = 0 }
+            val invalidVersion = encoded.copyOf().apply { this[7] = 3 }
+            assertThrows(IllegalArgumentException::class.java) {
+                AiModelConfigurationCodec.decode(invalidHeader)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AiModelConfigurationCodec.decode(invalidVersion)
+            }
+        }
+
+        fun rejectsTrailingPayloadBytes() {
+            val encoded = AiModelConfigurationCodec.encode(AiModelConfiguration()) + byteArrayOf(1)
+            assertThrows(IllegalArgumentException::class.java) {
+                AiModelConfigurationCodec.decode(encoded)
+            }
+        }
+
+        fun roundTripsProviderSelectionInVersionTwo() {
+            val expected = AiModelConfiguration(
+                provider = AiModelServiceProvider.DEEPSEEK,
+                apiBaseUrl = "https://api.deepseek.com",
+                modelName = "deepseek-v4-pro",
+                apiKey = "deepseek-secret",
+                requestTimeoutMillis = 60_000L
+            )
+            assertEquals(expected, AiModelConfigurationCodec.decode(AiModelConfigurationCodec.encode(expected)))
+        }
+
+        fun migratesLegacyOpenAiConfigurationWithoutLosingKeyOrParameters() {
+            val legacy = encodeLegacyV1(
+                baseUrl = "https://api.openai.com/v1",
+                modelName = "gpt-4o-mini",
+                apiKey = "legacy-openai-key"
+            )
+            val migrated = AiModelConfigurationCodec.decode(legacy)
+            assertEquals(AiModelServiceProvider.OPENAI, migrated.provider)
+            assertEquals("https://api.openai.com/v1", migrated.apiBaseUrl)
+            assertEquals("gpt-4o-mini", migrated.modelName)
+            assertEquals("legacy-openai-key", migrated.apiKey)
+        }
+
+        fun migratesLegacyDeepSeekConfigurationToDeepSeekProvider() {
+            val legacy = encodeLegacyV1(
+                baseUrl = "https://api.deepseek.com",
+                modelName = "deepseek-chat",
+                apiKey = "legacy-deepseek-key"
+            )
+            val migrated = AiModelConfigurationCodec.decode(legacy)
+            assertEquals(AiModelServiceProvider.DEEPSEEK, migrated.provider)
+            assertEquals("https://api.deepseek.com", migrated.apiBaseUrl)
+            assertEquals("deepseek-chat", migrated.modelName)
+            assertEquals("legacy-deepseek-key", migrated.apiKey)
+        }
+
+        private fun encodeLegacyV1(
+            baseUrl: String,
+            modelName: String,
+            apiKey: String
+        ): ByteArray {
+            val output = ByteArrayOutputStream()
+            DataOutputStream(output).use { data ->
+                data.writeInt(0x46524149)
+                data.writeInt(1)
+                data.writeUTF(baseUrl)
+                data.writeUTF(modelName)
+                data.writeUTF(apiKey)
+                data.writeDouble(AiModelConfiguration.DEFAULT_TEMPERATURE)
+                data.writeInt(AiModelConfiguration.DEFAULT_MAX_OUTPUT_TOKENS)
+                data.writeLong(AiModelConfiguration.DEFAULT_REQUEST_TIMEOUT_MILLIS)
+            }
+            return output.toByteArray()
+        }
     }
 }

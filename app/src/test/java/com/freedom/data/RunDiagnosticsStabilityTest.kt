@@ -13,6 +13,23 @@ import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.logging.RunLogSeveritySource
 import org.json.JSONObject
 import java.io.File
+import org.junit.Assert.assertEquals
+import com.freedom.core.logging.*
+import org.junit.Assert.assertTrue
+import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodePath
+import com.freedom.core.accessibility.api.NodeTextCapture
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.data.samples.SessionSampleArchiveIntegrity
+import java.nio.file.Files
+import org.junit.Assert.assertFalse
+import com.freedom.adapters.social.momo.*
+import com.freedom.data.samples.SessionSampleArchiveRecovery
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import com.freedom.ui.logs.*
 
 /** Independent resource boundaries; this does not represent an Android ANR or heap measurement. */
 class RunDiagnosticsStabilityTest {
@@ -184,6 +201,553 @@ class RunDiagnosticsStabilityTest {
         } finally {
             release.countDown()
             worker.shutdownNow()
+        }
+    }
+
+    // Fault isolation, retention and verified export behavior; no new observation owner.
+    @Test
+    fun separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges() = IncidentClassificationFixture().separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges()
+
+    @Test
+    fun producerInfoWithErrorWordsIsNeverReinterpreted() = IncidentClassificationFixture().producerInfoWithErrorWordsIsNeverReinterpreted()
+
+    @Test
+    fun signatureIsStableForSameCauseAndChangesForDifferentCause() = IncidentClassificationFixture().signatureIsStableForSameCauseAndChangesForDifferentCause()
+
+    private class IncidentClassificationFixture {
+        private fun event(level: RunLogLevel, type: String, result: String? = null) =
+            RunDiagnosticInput(type, level, RunLogCategory.TASK, "Test", "literal text", result = result)
+                .toEvent("run", 1L, 10L, 10L)
+
+        fun separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges() {
+            val cases = listOf(
+                Triple(event(RunLogLevel.INFO, "SUCCESS"), 1L, RunIncidentKind.NORMAL),
+                Triple(event(RunLogLevel.WARN, "RETRY"), 1L, RunIncidentKind.RETRYABLE),
+                Triple(event(RunLogLevel.WARN, "RETRY"), 3L, RunIncidentKind.CONTINUOUS_FAILURE),
+                Triple(event(RunLogLevel.WARN, "PAGE_UNKNOWN"), 1L, RunIncidentKind.UNKNOWN),
+                Triple(event(RunLogLevel.ERROR, "FAILED"), 1L, RunIncidentKind.SEVERE),
+                Triple(event(RunLogLevel.FATAL, "FATAL"), 1L, RunIncidentKind.SEVERE),
+                Triple(event(RunLogLevel.WARN, "previous_run_recovered_uncleanly"), 1L, RunIncidentKind.CRASH)
+            )
+            for ((input, count, expected) in cases) {
+                assertEquals(expected, RunIncidentClassificationPolicy.classify(input, count).kind)
+                assertEquals("DIAGNOSTIC_ONLY",
+                    RunIncidentClassificationPolicy.classify(input, count).evidenceReason)
+            }
+        }
+
+        fun producerInfoWithErrorWordsIsNeverReinterpreted() {
+            val typed = RunDiagnosticInput("COMPLETED", RunLogLevel.INFO,
+                RunLogCategory.TASK, "Task", "错误=0，失败=0，完成")
+                .toEvent("run", 2L, 20L, 20L)
+            assertEquals(RunIncidentKind.NORMAL, RunIncidentClassificationPolicy.classify(typed).kind)
+            assertEquals(RunIncidentCaptureTier.NONE,
+                RunIncidentClassificationPolicy.classify(typed).captureTier)
+            assertEquals(RunIncidentCaptureTier.FULL,
+                RunIncidentClassificationPolicy.classify(event(RunLogLevel.ERROR, "FAILED")).captureTier)
+        }
+
+        fun signatureIsStableForSameCauseAndChangesForDifferentCause() {
+            val first = event(RunLogLevel.WARN, "RETRY")
+            val same = first.copy(sequence = 99L, timestampEpochMs = 999L, elapsedRealtimeMs = 999L)
+            val different = event(RunLogLevel.WARN, "RETRY", result = "DIFFERENT")
+            assertEquals(RunIncidentClassificationPolicy.signature(first),
+                RunIncidentClassificationPolicy.signature(same))
+            org.junit.Assert.assertNotEquals(RunIncidentClassificationPolicy.signature(first),
+                RunIncidentClassificationPolicy.signature(different))
+            assertEquals(64, RunIncidentClassificationPolicy.signature(first).value.length)
+        }
+    }
+
+    @Test
+    fun redactSensitivePayloadKeepsFieldNameButHidesBody() = LogSafetyFixture().redactSensitivePayloadKeepsFieldNameButHidesBody()
+
+    @Test
+    fun malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata() = LogSafetyFixture().malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata()
+
+    @Test
+    fun routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo() = LogSafetyFixture().routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo()
+
+    @Test
+    fun explicitErrorSeverityIsNotDowngradedWithObservationQualityText() = LogSafetyFixture().explicitErrorSeverityIsNotDowngradedWithObservationQualityText()
+
+    private class LogSafetyFixture {
+        fun redactSensitivePayloadKeepsFieldNameButHidesBody() {
+            val value = "消息正文=这是用户的私密消息；result=FAILED"
+            val result = RunLogBudgetPolicy.redactSensitivePayload(value)
+
+            assertTrue(result.contains("消息正文=<REDACTED>"))
+            assertTrue(!result.contains("这是用户的私密消息"))
+            assertTrue(result.contains("result=FAILED"))
+        }
+
+        fun malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata() {
+            val prefix = "AI 模型生命周期：component=MODEL；taskId=AI_REPLY_PRIVATE_MESSAGES；"
+            val duplicated = prefix + "requestId=first；requestId=second；eventType=MODEL_REQUEST_FINISHED"
+            val invalid = prefix + "requestId=secret@example.com；eventType=MODEL_REQUEST_FINISHED"
+            val wrongComponent = "AI 模型生命周期：component=SEND；requestId=forged；" +
+                "taskId=AI_REPLY_PRIVATE_MESSAGES；eventType=MODEL_REQUEST_FINISHED"
+            val wrongEvent = prefix + "requestId=valid-123；eventType=MESSAGE_SEND_COMPLETED"
+            for (log in listOf(duplicated, invalid)) {
+                val event = RunLogBudgetPolicy.toEvent(log, "RUN_GUARD", 1, 1, 1)
+                assertEquals("RUN_GUARD", event.traceId)
+                assertEquals("AI_REPLY_PRIVATE_MESSAGES", event.taskId)
+                assertEquals("MODEL_REQUEST_FINISHED", event.eventType)
+            }
+            val spoofed = RunLogBudgetPolicy.toEvent(wrongComponent, "RUN_GUARD", 2, 2, 2)
+            assertEquals("RUN_GUARD", spoofed.traceId)
+            assertEquals("RUN_GUARD", spoofed.taskId)
+            assertEquals("MODEL_REQUEST_FINISHED", spoofed.eventType)
+            val crossed = RunLogBudgetPolicy.toEvent(wrongEvent, "RUN_GUARD", 3, 3, 3)
+            assertEquals("valid-123", crossed.traceId)
+            assertEquals("MESSAGE_SEND_COMPLETED", crossed.eventType)
+        }
+
+        fun explicitErrorSeverityIsNotDowngradedWithObservationQualityText() {
+            val message = "[ERROR] AI 模式消息读取：状态=DIRECTION_UNKNOWN；OCR失败区域=0"
+            assertEquals(RunLogLevel.ERROR, RunLogBudgetPolicy.inferLevel(message))
+        }
+
+        fun routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo() {
+            val scroll = "22:24:24.795  列表滚动 操作区域：内容列表 说明：检测到内容列表的滚动位置或可见项目发生变化。" +
+                "\u001f原始事件名=TYPE_VIEW_SCROLLED；事件类型值=4096；来源应用=com.immomo.momo；" +
+                "原始控件类名=androidx.recyclerview.widget.RecyclerView；当前 Activity=com.immomo.momo.maintab.MaintabActivity；" +
+                "AI Reply 仅将目标事件用于页面结构观察；UNKNOWN 不参与任务调度；控件坐标范围=[0,156][720,1486]；" +
+                "控件 ViewId=com.immomo.momo:id/recyclerview；控件能力=可滚动；注意：这是控件边界，不是手指触摸坐标"
+            val routine = listOf(
+                scroll,
+                "22:22:48.941  导航事务[UNMATCHED]：未找到唯一来源点击；package=com.immomo.momo；targetActivity=com.immomo.momo.message.activity.ChatSettingActivity；sourcePageGeneration=5；targetPageGeneration=6；targetWindowId=97；transitionAtUptimeMs=37750670",
+                "22:22:57.540  统一页面恢复[UNMATCHED_OBSERVATION]：未登记导航；targetActivity=com.immomo.momo.message.activity.ChatActivity；等待目标页面指纹，不直接判定UNKNOWN或恢复",
+                "22:22:52.876  收到的招呼入口位置记忆[OBSERVED]：previous=UNKNOWN;position=UNKNOWN;reason=NO_CONFIRMED_BASELINE",
+                "22:22:51.822  AI Reply 完整模型链路已启动：普通聊天按底部至顶部扫描；进入会话读取消息、调用模型并自动发送；样本目录=/storage/emulated/0/Android/data/com.freedom/files/Documents/FreedomSamples/runs/20261128-222251-67581083",
+                "22:22:51.649  目标应用就绪状态[TRANSITION]：UNKNOWN->STARTING；mode=AI_REPLY；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=AI Reply 页面运行时启动；等待目标应用正式就绪",
+                "22:22:57.518  目标应用就绪状态[TRANSITION]：STARTING->UNKNOWN；mode=NONE；package=UNKNOWN；activity=UNKNOWN；windowId=-1；pageGeneration=-1；reason=检测到窗口或Activity变化；必须重新确认目标应用和业务页面就绪",
+                "22:23:26.494  目标应用就绪状态[TRANSITION]：UNKNOWN->READY；mode=AI_REPLY；package=com.immomo.momo；activity=com.immomo.momo.maintab.MaintabActivity；windowId=83；pageGeneration=10；reason=目标应用前台静默5000ms已完成，Activity、窗口及业务页面条件均已确认"
+            )
+            for ((index, message) in routine.withIndex()) {
+                val event = RunLogBudgetPolicy.toEvent(message, "run", index.toLong() + 1, 100L, 100L)
+                assertEquals(message, RunLogLevel.INFO, event.level)
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(event))
+                val legacyWarning = event.copy(level = RunLogLevel.WARN, result = "WARNING_OR_UNCERTAIN")
+                assertEquals(null, RunIncidentEvidencePolicy.triggerLevel(legacyWarning))
+                assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(
+                    legacyWarning.copy(severitySource = RunLogSeveritySource.PRODUCER_DECLARED)
+                ))
+                for (suffix in listOf("；TIMEOUT", "；读取失败")) {
+                    val failure = RunLogBudgetPolicy.toEvent(message + suffix, "run", 100L, 200L, 200L)
+                    assertTrue(failure.level != RunLogLevel.INFO)
+                    assertTrue(RunIncidentEvidencePolicy.triggerLevel(failure) != null)
+                }
+            }
+            val actualFailure = RunLogBudgetPolicy.toEvent(
+                "22:23:58.948  PRIVATE_INTERCEPTION WAIT stage=INTERCEPTION_TAP_SWITCH;reason=INTERCEPTION_SETTINGS_STATE_UNKNOWN",
+                "run", 101L, 200L, 200L
+            )
+            assertEquals(RunLogLevel.WARN, RunIncidentEvidencePolicy.triggerLevel(actualFailure))
+        }
+    }
+
+    @Test
+    fun interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak() = IncidentLifecycleFixture(temporary).interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak()
+
+    @Test
+    fun exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne() = IncidentLifecycleFixture(temporary).exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne()
+
+    private class IncidentLifecycleFixture(private val folder: TemporaryFolder) {
+        private fun event(seq: Long, level: RunLogLevel, kind: String = "RETRY",
+                          result: String? = null) = RunDiagnosticInput(
+            eventType = kind, level = level, category = RunLogCategory.TASK,
+            component = "State", message = "safe", taskId = "private",
+            traceId = "same_trace", reason = "SAME_CAUSE", result = result
+        ).toEvent("run", seq, 1_000L + seq * 100L, seq * 100L)
+
+        fun interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak() {
+            val dir = folder.newFolder()
+            val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+            store.observe(event(1, RunLogLevel.WARN), emptyList())
+            store.observe(event(2, RunLogLevel.WARN).copy(taskId = "other"), emptyList())
+            store.observe(event(3, RunLogLevel.INFO, result = "SUCCEEDED").copy(taskId = "other"), emptyList())
+            store.observe(event(4, RunLogLevel.WARN), emptyList())
+            store.observe(event(5, RunLogLevel.WARN), emptyList())
+            val change = File(dir, "incidents/incident-1/change_evidence.json")
+            assertTrue(change.isFile)
+            assertTrue(change.readText().contains("CONTINUOUS_FAILURE"))
+            assertFalse(File(dir, "incidents/incident-2/change_evidence.json").exists())
+        }
+
+        fun exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne() {
+            val dir = folder.newFolder()
+            val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+            fun recovery(seq: Long, type: String, result: String, level: RunLogLevel) =
+                event(seq, level, type, result).copy(component = "UnifiedRecovery", requestGeneration = 7L)
+            store.observe(recovery(1, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+            store.observe(recovery(2, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+            store.observe(recovery(3, "RECOVERY_TRANSACTION_RESOLVED", "ACTIVE", RunLogLevel.INFO), emptyList())
+            store.observe(recovery(4, "RECOVERY_TRANSACTION_PROGRESS", "RECOVERING", RunLogLevel.WARN), emptyList())
+            val next = File(dir, "incidents/incident-4/capture.json")
+            assertTrue(next.isFile)
+            assertTrue(next.readText().contains("\"consecutiveFailures\":1"))
+            assertFalse(File(dir, "incidents/incident-4/change_evidence.json").exists())
+        }
+    }
+
+    @Test
+    fun firstEvidencePreservedAndSameReasonStructureDeduplicated() = NodeReserveFixture(temporary).firstEvidencePreservedAndSameReasonStructureDeduplicated()
+
+    @Test
+    fun ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit() = NodeReserveFixture(temporary).ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit()
+
+    private class NodeReserveFixture(private val temp: TemporaryFolder) {
+        private fun snapshot(checked: Boolean = false, at: Long = 100L, generation: Long = 4L): AccessibilityTreeSnapshot {
+            val window = WindowRef("com.immomo.momo", "ChatSettingActivity", generation, 7)
+            val node = AccessibilityNodeSnapshot(
+                path = NodePath(emptyList()), className = "android.widget.CompoundButton",
+                viewId = "com.immomo.momo:id/btn_switch", text = "DO_NOT_EXPORT_MESSAGE",
+                contentDescription = "DO_NOT_EXPORT_CONTACT", bounds = ScreenRect(0, 0, 100, 100),
+                visible = true, enabled = true, checkable = true, checked = checked, clickable = true,
+                longClickable = false, scrollable = false, editable = false, selected = false,
+                focused = false, childCount = 0, packageName = window.packageName, windowId = window.windowId
+            )
+            return AccessibilityTreeSnapshot(window, listOf(node), 1, false,
+                capturedAtEpochMs = at, windowId = window.windowId, textCapture = NodeTextCapture.NONE)
+        }
+
+        private fun store(directory: File) = RunIncidentEvidenceStore(directory, encode = { "{}" })
+
+        fun firstEvidencePreservedAndSameReasonStructureDeduplicated() {
+            val directory = temp.newFolder()
+            val store = store(directory)
+            assertTrue(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "PRIVATE_INTERCEPTION:OPEN_CONTROL:UNKNOWN", snapshot()))
+            assertFalse(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "PRIVATE_INTERCEPTION:OPEN_CONTROL:UNKNOWN", snapshot(at = 200)))
+            assertTrue(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "PRIVATE_INTERCEPTION:OPEN_CONTROL:UNKNOWN", snapshot(checked = true)))
+            assertTrue(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "OTHER_REASON", snapshot()))
+            assertTrue(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "OTHER_REASON", snapshot(generation = 5)))
+            val files = RunIncidentEvidenceStore.pageEvidenceFiles(directory)
+            assertEquals(4, files.size)
+            assertEquals(files, RunIncidentEvidenceStore.files(directory))
+            val first = files.first().readText()
+            assertTrue(first.contains("ChatSettingActivity"))
+            assertTrue(first.contains("btn_switch"))
+            assertTrue(first.contains("\"capturePriority\":\"ANOMALY\""))
+            assertTrue(first.contains("\"runGeneration\":2"))
+            assertTrue(first.contains("\"capturedAtEpochMs\": 100"))
+            assertFalse(first.contains("DO_NOT_EXPORT"))
+            assertFalse(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "BAD_REASON", snapshot().copy(textCapture = NodeTextCapture.EPHEMERAL)))
+            assertFalse(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 2, "BAD_REASON", snapshot().copy(windowId = 8)))
+        }
+
+        fun ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit() {
+            val directory = temp.newFolder()
+            val store = store(directory)
+            for (i in 1L..40L) {
+                store.observe(RunDiagnosticEvent(
+                    sequence = i, eventId = "event-$i", runId = "run", taskId = "task", traceId = "trace-$i",
+                    timestampEpochMs = i, elapsedRealtimeMs = i, level = RunLogLevel.WARN,
+                    category = RunLogCategory.NAVIGATION, component = "Test", eventType = "failure", message = "bounded"
+                ), emptyList())
+            }
+            assertTrue(store.stats.rejected > 0)
+            for (i in 1..RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE) {
+                assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "REASON_$i", snapshot()))
+            }
+            val files = RunIncidentEvidenceStore.pageEvidenceFiles(directory)
+            val first = files.first().readBytes()
+            assertFalse(store.hasPageEvidenceCapacity)
+            assertFalse(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "OVER_LIMIT", snapshot()))
+            assertEquals(RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE, files.size)
+            assertArrayEquals(first, files.first().readBytes())
+            assertTrue(files.all { it.length() <= RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES })
+        }
+    }
+
+    @Test
+    fun failedManifestDoesNotPublishOrDeleteSourceAndMismatchRefusesReuse() = IncidentRetentionFixture(temporary).failedManifestDoesNotPublishOrDeleteSourceAndMismatchRefusesReuse()
+
+    @Test
+    fun independentLimitEvictsResolvedBeforeUnresolvedEvenWhenResolvedIsNewer() = IncidentRetentionFixture(temporary).independentLimitEvictsResolvedBeforeUnresolvedEvenWhenResolvedIsNewer()
+
+    private class IncidentRetentionFixture(private val temp: TemporaryFolder) {
+        private fun run(root: File, id: String, state: String): File {
+            val directory = File(root, id)
+            val incident = File(directory, "incidents/incident-1")
+            check(incident.mkdirs())
+            File(incident, "transaction.json").writeText("""{"state":"$state","occurrences":2}""")
+            File(incident, "timeline.jsonl").writeText("frozen")
+            File(directory, "events.jsonl").writeText("ordinary")
+            File(directory, "diagnostic_report.json").writeText("report")
+            return directory
+        }
+
+        private fun manifest(directory: File) {
+            File(directory, "diagnostic_manifest.json").writeText("test-manifest")
+        }
+
+        fun failedManifestDoesNotPublishOrDeleteSourceAndMismatchRefusesReuse() {
+            val source = run(temp.newFolder("runs"), "run-1", "UNRESOLVED")
+            val history = temp.newFolder("history")
+            val store = RunIncidentHistoryStore(history)
+            assertFalse(store.preserve(source) { error("simulated disk error") })
+            assertTrue(File(source, "incidents/incident-1/timeline.jsonl").isFile)
+            assertFalse(File(history, "run-1").exists())
+            assertTrue(store.preserve(source, ::manifest))
+            File(source, "incidents/incident-1/timeline.jsonl").writeText("changed")
+            assertFalse(store.preserve(source, ::manifest))
+        }
+
+        fun independentLimitEvictsResolvedBeforeUnresolvedEvenWhenResolvedIsNewer() {
+            val runs = temp.newFolder("runs")
+            val history = temp.newFolder("history")
+            val store = RunIncidentHistoryStore(history, maxRuns = 1, maxBytes = 1024 * 1024L)
+            assertTrue(store.preserve(run(runs, "older", "UNRESOLVED"), ::manifest))
+            assertTrue(store.preserve(run(runs, "newer", "RESOLVED"), ::manifest))
+            assertEquals(1, store.prune())
+            assertTrue(File(history, "older").isDirectory)
+            assertFalse(File(history, "newer").exists())
+        }
+    }
+
+    @Test
+    fun detectsChangedSourceFileAfterManifestCreation() = ArchiveIntegrityFixture().detectsChangedSourceFileAfterManifestCreation()
+
+    private class ArchiveIntegrityFixture {
+        fun detectsChangedSourceFileAfterManifestCreation() {
+            val root = Files.createTempDirectory("freedom-archive-tamper").toFile()
+            try {
+                val run = File(root, "run-2").apply { mkdirs() }
+                File(run, "run.jsonl").writeText("start")
+                File(run, "run_manifest.json").writeText("metadata")
+                val snapshot = SessionSampleArchiveIntegrity.writeManifest(run, "run-2", 5678L, emptyList())
+                File(run, "run.jsonl").writeText("changed")
+
+                val result = SessionSampleArchiveIntegrity.verifyDirectory(run, snapshot)
+                assertFalse(result.valid)
+                assertTrue(result.errors.any { it.contains("SHA-256") })
+
+                File(run, "run.jsonl").writeText("start")
+                File(run, SessionSampleArchiveIntegrity.MANIFEST_NAME).writeText("tampered manifest")
+                val manifestResult = SessionSampleArchiveIntegrity.verifyDirectory(run, snapshot)
+                assertFalse(manifestResult.valid)
+                assertTrue(manifestResult.errors.any { it.contains("完整性清单 SHA-256") })
+            } finally {
+                root.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun rejectsExistingZipWhoseEmbeddedFileHashWasTampered() = ArchiveRecoveryFixture().rejectsExistingZipWhoseEmbeddedFileHashWasTampered()
+
+    @Test
+    fun neverTouchesRunOwnedByCurrentProcess() = ArchiveRecoveryFixture().neverTouchesRunOwnedByCurrentProcess()
+
+    private class ArchiveRecoveryFixture {
+        fun neverTouchesRunOwnedByCurrentProcess() {
+            val runs = Files.createTempDirectory("freedom-recovery-active-process").toFile()
+            try {
+                val runId = "20261109-120001-124"
+                val run = createRun(runs, runId)
+                assertTrue(SessionSampleArchiveRecovery.writeOwnerMarker(runs, runId, 1L))
+
+                val report = SessionSampleArchiveRecovery.recoverPendingRuns(runs, nowEpochMs = 100_000L)
+
+                assertEquals(0, report.recoveredCount)
+                assertEquals(1, report.skippedActiveCount)
+                assertTrue(run.isDirectory)
+                assertFalse(File(runs, "$runId.zip").exists())
+            } finally {
+                runs.deleteRecursively()
+            }
+        }
+
+        fun rejectsExistingZipWhoseEmbeddedFileHashWasTampered() {
+            val runs = Files.createTempDirectory("freedom-recovery-tampered-existing-zip").toFile()
+            try {
+                val runId = "20261109-120005-128"
+                val run = createRun(runs, runId)
+                val snapshot = SessionSampleArchiveIntegrity.writeManifest(run, runId, 5_000L, emptyList())
+                val zip = File(runs, "$runId.zip")
+                java.util.zip.ZipOutputStream(zip.outputStream()).use { output ->
+                    run.walkTopDown().filter(File::isFile).forEach { file ->
+                        val name = file.relativeTo(run).invariantSeparatorsPath
+                        output.putNextEntry(java.util.zip.ZipEntry(name))
+                        if (name == "runtime_logs.txt") output.write("tampered\n".toByteArray())
+                        else file.inputStream().use { it.copyTo(output) }
+                        output.closeEntry()
+                    }
+                }
+                assertFalse(SessionSampleArchiveIntegrity.verifyZip(zip, snapshot).valid)
+                assertFalse(SessionSampleArchiveIntegrity.verifyZipAgainstEmbeddedManifest(zip).valid)
+                File(runs, ".$runId.active.json").writeText(
+                    "{\"runId\":\"$runId\",\"ownerProcessToken\":\"dead-process-token\"}"
+                )
+
+                val report = SessionSampleArchiveRecovery.recoverPendingRuns(runs, nowEpochMs = 6_000L)
+
+                assertEquals(1, report.recoveredCount)
+                assertEquals(0, report.failedCount)
+                assertFalse(run.exists())
+                assertTrue(SessionSampleArchiveIntegrity.verifyZipAgainstEmbeddedManifest(zip).valid)
+            } finally {
+                runs.deleteRecursively()
+            }
+        }
+
+        private fun createRun(runs: File, runId: String): File = File(runs, runId).apply {
+            check(mkdirs())
+            File(this, "run.jsonl").writeText(
+                "{\"event\":\"run_started\",\"runId\":\"$runId\",\"startedAt\":1000}\n"
+            )
+            File(this, "run_manifest.json").writeText("{\"schemaVersion\":3}")
+            File(this, "runtime_logs.txt").writeText("monitor started\n")
+        }
+    }
+
+    @Test
+    fun verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences() = ExportReadbackFixture().verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences()
+
+    @Test
+    fun failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion() = ExportReadbackFixture().failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion()
+
+    private class ExportReadbackFixture {
+        fun verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences() {
+            val root = Files.createTempDirectory("freedom-export-cleanup").toFile()
+            try {
+                val samples = File(root, "samples").apply { mkdirs() }
+                val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+                val selected = createRunArchive(samples, "selected.zip", "selected", 1L, 2L, 0, 0, false, diagnosticRunId = "shared")
+                val remaining = createRunArchive(samples, "remaining.zip", "remaining", 1L, 2L, 0, 0, false, diagnosticRunId = "shared")
+                val diagnostic = File(runs, "shared").apply { mkdirs() }
+                File(diagnostic, "diagnostic_manifest.json").writeText("{}")
+                File(diagnostic, "events.jsonl").writeText("evidence")
+                val output = File(root, "out.zip")
+                val receipt = SessionSampleArchiveManager.createExportBundle(
+                    listOf(requireNotNull(SessionSampleArchiveManager.inspect(selected))), runs, output
+                )
+                assertTrue(selected.isFile)
+                val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, output.inputStream(), samples, runs) { it(emptySet()) }
+                assertEquals(1, result.deleted)
+                assertEquals(1, result.retained)
+                assertFalse(selected.exists())
+                assertTrue(remaining.isFile)
+                assertTrue(diagnostic.isDirectory)
+                val second = SessionSampleArchiveManager.createExportBundle(
+                    listOf(requireNotNull(SessionSampleArchiveManager.inspect(remaining))), runs, output
+                )
+                val finalResult = SessionSampleArchiveManager.cleanupAfterVerifiedExport(second, output.inputStream(), samples, runs) { it(emptySet()) }
+                assertEquals(2, finalResult.deleted)
+                assertFalse(diagnostic.exists())
+                assertFalse(remaining.exists())
+            } finally { root.deleteRecursively() }
+        }
+
+        fun failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion() {
+            val root = Files.createTempDirectory("freedom-export-verify").toFile()
+            try {
+                val samples = File(root, "samples").apply { mkdirs() }
+                val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+                fun diagnostic(id: String): File = File(runs, id).apply {
+                    mkdirs()
+                    File(this, "diagnostic_manifest.json").writeText("{}")
+                    File(this, "events.jsonl").writeText("original")
+                }
+                val changed = diagnostic("changed")
+                val active = diagnostic("active")
+                val stable = diagnostic("stable")
+                val retained = File(runs.parentFile, "incident_history/retained").apply { mkdirs() }
+                File(retained, "incident_retention.json").writeText("{}")
+                File(retained, "incidents").mkdirs()
+                File(retained, "incidents/transaction.json").writeText("evidence")
+                val output = File(root, "out.zip")
+                val receipt = SessionSampleArchiveManager.createExportBundle(emptyList(), runs, output, includeAllDiagnostics = true)
+                val invalid = runCatching {
+                    SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, byteArrayOf(1).inputStream(), samples, runs) { it(emptySet()) }
+                }
+                assertTrue(invalid.isFailure)
+                assertTrue(stable.isDirectory)
+                File(changed, "events.jsonl").writeText("new evidence")
+                val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, output.inputStream(), samples, runs) { it(setOf("active")) }
+                assertEquals(2, result.deleted)
+                assertEquals(2, result.retained)
+                assertTrue(changed.isDirectory)
+                assertTrue(active.isDirectory)
+                assertFalse(stable.exists())
+                assertFalse(retained.exists())
+            } finally { root.deleteRecursively() }
+        }
+
+        private fun createRunArchive(
+            directory: File,
+            fileName: String,
+            runId: String,
+            startedAt: Long,
+            finishedAt: Long,
+            sessionLists: Int,
+            chatBatches: Int,
+            includeChatSamples: Boolean,
+            includeCompleteEvidence: Boolean = false,
+            diagnosticRunId: String? = null
+        ): File {
+            val file = File(directory, fileName)
+            ZipOutputStream(file.outputStream()).use { output ->
+                writeEntry(output, "run.jsonl", """
+                    {"event":"run_started","runId":"$runId","diagnosticRunId":${diagnosticRunId?.let { "\"$it\"" } ?: "null"},"startedAt":$startedAt}
+                    {"event":"run_finished","finishedAt":$finishedAt,"sessionLists":$sessionLists,"chatBatches":$chatBatches}
+                """.trimIndent() + "\n")
+                writeEntry(output, "session_lists.jsonl", "{}\n")
+                if (includeChatSamples) writeEntry(output, "chat_samples.jsonl", "run-first-chat")
+                if (includeCompleteEvidence) {
+                    writeEntry(output, "archive_manifest.json", "{\"schemaVersion\":1,\"integrityStatus\":\"HASH_INVENTORY_CREATED_WITH_CAPTURE_WARNINGS\",\"captureWarnings\":[\"NODE_TREE_SAMPLE_LIMIT_REACHED\"]}")
+                    writeEntry(output, "run_manifest.json", "{\"nodeTreeCaptureCount\":1,\"selectorDiagnosticCount\":1}")
+                    writeEntry(output, "runtime_logs.txt", "06:00:00.000  monitor started\n")
+                    writeEntry(output, "runtime_logs.jsonl", "{\"sequence\":1}\n")
+                    writeEntry(output, "event_timeline.jsonl", "{\"type\":\"WINDOW_CONTENT_CHANGED\"}\n")
+                    writeEntry(output, "node_search.jsonl", "{\"matchCount\":1}\n")
+                    writeEntry(output, "node_trees/page_001.json", "{}")
+                }
+                writeEntry(output, "screenshots/shot.png", "png-data")
+            }
+            return file
+        }
+
+        private fun writeEntry(output: ZipOutputStream, name: String, content: String) {
+            output.putNextEntry(ZipEntry(name))
+            output.write(content.toByteArray(Charsets.UTF_8))
+            output.closeEntry()
+        }
+    }
+
+    @Test
+    fun warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention() = LogLaneFixture(temporary).warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention()
+
+    @Test
+    fun queueReservesKeepNormalAndWarningPressureOutOfCriticalAndSealCapacity() = LogLaneFixture(temporary).queueReservesKeepNormalAndWarningPressureOutOfCriticalAndSealCapacity()
+
+    private class LogLaneFixture(private val temp: TemporaryFolder) {
+        fun warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention() {
+            val directory = temp.newFolder()
+            val store = RunEventRollingStore(directory, 8, 4, 4, 4, 4)
+            val warning = RunEventRollingStore.Lane.WARNING
+            val critical = RunEventRollingStore.Lane.CRITICAL
+            assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(warning, "100").status)
+            assertEquals(RunEventRollingStore.Status.BUDGET_REJECTED, store.append(warning, "101").status)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(critical, "200").status)
+            assertEquals(RunEventRollingStore.Status.BUDGET_REJECTED, store.append(critical, "201").status)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.NORMAL, "300").status)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, store.append(RunEventRollingStore.Lane.LIFECYCLE, "400").status)
+            RunEventRollingStore.seal(directory) { it.toLong() }
+            assertEquals(listOf("100", "200", "300", "400"), RunEventRollingStore.sources(directory).single().readLines())
+        }
+
+        fun queueReservesKeepNormalAndWarningPressureOutOfCriticalAndSealCapacity() {
+            val normal = RunEventRollingStore.Lane.NORMAL
+            val warning = RunEventRollingStore.Lane.WARNING
+            val critical = RunEventRollingStore.Lane.CRITICAL
+            assertTrue(RunEventRollingStore.canEnqueue(normal, 129))
+            assertFalse(RunEventRollingStore.canEnqueue(normal, 128))
+            assertTrue(RunEventRollingStore.canEnqueue(warning, 128))
+            assertFalse(RunEventRollingStore.canEnqueue(warning, 64))
+            assertTrue(RunEventRollingStore.canEnqueue(critical, 64))
+            assertFalse(RunEventRollingStore.canEnqueue(critical, 1))
         }
     }
 }

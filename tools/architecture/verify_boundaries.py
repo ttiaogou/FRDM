@@ -187,6 +187,7 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B02": (
         "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",
+        "app/src/test/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsProtectionTest.kt",
     ),
     "B03": (
         "business/src/test/kotlin/com/freedom/features/accountbrowse/BrowseGoldenClosureTest.kt",
@@ -195,6 +196,7 @@ TEST_SOURCE_REGISTRY = {
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicyTest.kt",
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicyTest.kt",
         "gesture/gesture-core/src/test/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicyTest.kt",
+        "gesture/gesture-runtime/src/test/kotlin/com/freedom/application/gesture/GestureRuntimeProtectionTest.kt",
     ),
     "B05": (
         "app/src/test/java/com/freedom/data/RunDiagnosticsStabilityTest.kt",
@@ -204,6 +206,7 @@ TEST_SOURCE_REGISTRY = {
     ),
     "B07": (
         "app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt",
+        "ocr-plugin/src/test/java/com/freedom/ocr/plugin/runtime/OcrPluginRuntimeProtectionTest.kt",
     ),
     "support": (
         "app/src/test/java/com/freedom/architecture/TestSourceResolver.kt",

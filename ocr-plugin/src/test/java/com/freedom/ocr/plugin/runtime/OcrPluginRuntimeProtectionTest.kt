@@ -1,0 +1,237 @@
+package com.freedom.ocr.plugin.runtime
+
+import org.junit.Test
+import org.junit.Assert.*
+import com.paddle.ocr.engine.OcrInferenceDeadline
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import com.paddle.ocr.engine.*
+import com.paddle.ocr.PaddleOCRConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+
+/** Native OCR deadlines and cache lifetimes in the existing plugin module. */
+class OcrPluginRuntimeProtectionTest {
+
+    // Behavior cases run through the production OCR guards and policy components.
+    @Test
+    fun coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget() = NativeExitFixture().coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget()
+
+    @Test
+    fun lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun() = NativeExitFixture().lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun()
+
+    @Test
+    fun blockedNativeTerminationCannotBlockIndependentHardRecovery() = NativeExitFixture().blockedNativeTerminationCannotBlockIndependentHardRecovery()
+
+    @Test
+    fun actualExitAndCleanupRetireOldWatchdog() = NativeExitFixture().actualExitAndCleanupRetireOldWatchdog()
+
+    @Test
+    fun failedReleaseEscalatesImmediatelyAndCannotPublishSuccess() = NativeExitFixture().failedReleaseEscalatesImmediatelyAndCannotPublishSuccess()
+
+    private class NativeExitFixture {
+        fun coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget() {
+            var now = 100L
+            val reasons = mutableListOf<String>()
+            val cold = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) },
+                OcrEngineRecoveryGuard.Phase.COLD_LOAD)
+            now = 29_999L
+            assertFalse(cold.escalateIfDue())
+            assertTrue(cold.finish())
+            val hot = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            now += 6999L
+            assertFalse(cold.escalateIfDue())
+            assertFalse(hot.escalateIfDue())
+            now += 1L
+            assertTrue(hot.escalateIfDue())
+            assertEquals(listOf("EXIT_GRACE_EXPIRED"), reasons)
+        }
+
+        fun lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun() {
+            var now = 0L
+            val reasons = mutableListOf<String>()
+            val cold = OcrEngineRecoveryGuard(0L, { now }, { reasons.add(it) },
+                OcrEngineRecoveryGuard.Phase.COLD_LOAD)
+            now = 30_000L
+            assertFalse(cold.finish())
+            assertFalse(cold.escalateIfDue())
+            assertEquals(listOf("COLD_LOAD_DEADLINE_EXPIRED"), reasons)
+        }
+
+        fun blockedNativeTerminationCannotBlockIndependentHardRecovery() {
+            val now = AtomicLong(0L)
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val hardExit = CountDownLatch(1)
+            val deadline = OcrInferenceDeadline(now::get, {
+                entered.countDown()
+                release.await()
+            })
+            val guard = OcrEngineRecoveryGuard(0L, now::get, { hardExit.countDown() })
+            now.set(5000L)
+            val softWorker = Thread { deadline.requestTerminationIfDue() }.apply {
+                isDaemon = true
+                start()
+            }
+            try {
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                now.set(7000L)
+                // Deliberately do not call deadline.checkActive: the native cancellation owns
+                // that lock. A separate guard must remain callable while it is blocked.
+                assertTrue(guard.escalateIfDue())
+                assertEquals(0L, hardExit.count)
+                assertFalse(guard.finish())
+                assertTrue(softWorker.isAlive)
+            } finally {
+                release.countDown()
+                softWorker.join(2000L)
+            }
+            assertFalse(softWorker.isAlive)
+            deadline.retire()
+            assertFalse(guard.escalateIfDue())
+        }
+
+        fun actualExitAndCleanupRetireOldWatchdog() {
+            var now = 0L
+            val reasons = mutableListOf<String>()
+            val old = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            now = 5500L
+            assertTrue(old.finish())
+            val next = OcrEngineRecoveryGuard(now, { now }, { reasons.add(it) })
+            now = 7000L
+            assertFalse(old.escalateIfDue())
+            assertFalse(next.escalateIfDue())
+            assertTrue(reasons.isEmpty())
+        }
+
+        fun failedReleaseEscalatesImmediatelyAndCannotPublishSuccess() {
+            val reasons = mutableListOf<String>()
+            val guard = OcrEngineRecoveryGuard(0L, { 5500L }, { reasons.add(it) })
+            assertTrue(guard.escalateReleaseFailure())
+            assertFalse(guard.escalateReleaseFailure())
+            assertFalse(guard.finish())
+            assertEquals(listOf("ENGINE_RELEASE_FAILED"), reasons)
+        }
+    }
+
+    @Test
+    fun oneImageSharesBudgetAcrossDetectionAndRecognition() = InferenceDeadlineFixture().oneImageSharesBudgetAcrossDetectionAndRecognition()
+
+    @Test
+    fun lateSuccessCannotPublishEvenIfWatchdogWasDelayed() = InferenceDeadlineFixture().lateSuccessCannotPublishEvenIfWatchdogWasDelayed()
+
+    @Test
+    fun successfulOrRetiredRequestCannotCancelItsSuccessor() = InferenceDeadlineFixture().successfulOrRetiredRequestCannotCancelItsSuccessor()
+
+    @Test
+    fun failedRequestRetirementStopsWatchdog() = InferenceDeadlineFixture().failedRequestRetirementStopsWatchdog()
+
+    private class InferenceDeadlineFixture {
+        fun oneImageSharesBudgetAcrossDetectionAndRecognition() {
+            var now = 100L
+            var calls = 0
+            val deadline = OcrInferenceDeadline({ now }, { calls++ })
+            now = 3100L
+            deadline.checkActive()
+            now = 5099L
+            deadline.checkActive()
+            assertEquals(0, calls)
+            now = 5100L
+            assertTrue(deadline.requestTerminationIfDue())
+            assertFalse(deadline.requestTerminationIfDue())
+            assertThrows(OcrInferenceTimeout::class.java) { deadline.checkActive() }
+            assertThrows(OcrInferenceTimeout::class.java) { deadline.complete() }
+            assertEquals(1, calls)
+        }
+
+        fun lateSuccessCannotPublishEvenIfWatchdogWasDelayed() {
+            var now = 0L
+            var calls = 0
+            val deadline = OcrInferenceDeadline({ now }, { calls++ })
+            now = 5001L
+            assertThrows(OcrInferenceTimeout::class.java) { deadline.complete() }
+            assertEquals(1, calls)
+            deadline.retire()
+            assertFalse(deadline.requestTerminationIfDue())
+        }
+
+        fun successfulOrRetiredRequestCannotCancelItsSuccessor() {
+            var now = 0L
+            var oldCalls = 0
+            val first = OcrInferenceDeadline({ now }, { oldCalls++ })
+            now = 100L
+            first.complete()
+            var newCalls = 0
+            val second = OcrInferenceDeadline({ now }, { newCalls++ })
+            now = 5100L
+            assertFalse(first.requestTerminationIfDue())
+            assertTrue(second.requestTerminationIfDue())
+            assertEquals(0, oldCalls)
+            assertEquals(1, newCalls)
+        }
+
+        fun failedRequestRetirementStopsWatchdog() {
+            var now = 0L
+            var calls = 0
+            val deadline = OcrInferenceDeadline({ now }, { calls++ })
+            deadline.retire()
+            now = 6000L
+            assertFalse(deadline.requestTerminationIfDue())
+            assertEquals(0, calls)
+        }
+    }
+
+    @Test
+    fun differentImageSizesReuseTheSameEngineKey() = EngineCacheFixture().differentImageSizesReuseTheSameEngineKey()
+
+    @Test
+    fun requestLimitRetainsOriginalPrecedence() = EngineCacheFixture().requestLimitRetainsOriginalPrecedence()
+
+    @Test
+    fun modelVersionThreadsAndOtherConfigStillInvalidateEngineKey() = EngineCacheFixture().modelVersionThreadsAndOtherConfigStillInvalidateEngineKey()
+
+    private class EngineCacheFixture {
+        private val defaultConfig = PaddleOCRConfig()
+
+        private fun key(
+            config: PaddleOCRConfig = defaultConfig,
+            model: String = "ppocrv6_small",
+            version: String = "1",
+            threads: Int = 2,
+        ) = OcrEngineHolder.EngineKey.from(model, version, threads, config)
+
+        fun differentImageSizesReuseTheSameEngineKey() {
+            val dimensions = listOf(429, 296, 425, 169, 265, 296, 425)
+            val keys = dimensions.map { longSide ->
+                key(defaultConfig.copy(detMaxSideLimit = resolveDetectionMaxSideLimit(0, longSide)))
+            }
+            assertEquals(1, keys.distinct().size)
+        }
+
+        fun requestLimitRetainsOriginalPrecedence() {
+            assertEquals(429, resolveDetectionMaxSideLimit(0, 429))
+            assertEquals(169, resolveDetectionMaxSideLimit(0, 169))
+            assertEquals(512, resolveDetectionMaxSideLimit(512, 429))
+            assertEquals(296, resolveDetectionMaxSideLimit(-1, 296))
+            assertEquals(4000, resolveDetectionMaxSideLimit(0, 0))
+            assertEquals(4000, resolveDetectionMaxSideLimit(-1, -1))
+        }
+
+        fun modelVersionThreadsAndOtherConfigStillInvalidateEngineKey() {
+            val original = key()
+            assertNotEquals(original, key(model = "other"))
+            assertNotEquals(original, key(version = "2"))
+            assertNotEquals(original, key(threads = 4))
+            listOf(
+                defaultConfig.copy(detLimitSideLen = 96),
+                defaultConfig.copy(detLimitType = "max"),
+                defaultConfig.copy(detThresh = 0.4f),
+                defaultConfig.copy(detBoxThresh = 0.7f),
+                defaultConfig.copy(detUnclipRatio = 1.8f),
+                defaultConfig.copy(recScoreThresh = 0.5f),
+                defaultConfig.copy(recBatchSize = 2),
+            ).forEach { assertNotEquals(original, key(it)) }
+        }
+    }
+}

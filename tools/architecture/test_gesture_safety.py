@@ -1,13 +1,13 @@
 """A06: gesture safety result-gate verification.
 
 Migrated active tests from the frozen PP-DEV baseline.
-The existing architecture scanner and Kotlin gesture behavior tests remain unchanged.
+The original geometry checks are retained; runtime report evidence is independently required.
 """
 import tempfile
 import unittest
 from pathlib import Path
 
-from tools.architecture.verify_gesture_behavior_results import REQUIRED_CASES, violations
+from tools.architecture.verify_gesture_behavior_results import REQUIRED_CASES, RUNTIME_REQUIRED_CASES, violations
 
 
 class GestureSafetyResultsTest(unittest.TestCase):
@@ -47,3 +47,26 @@ class GestureSafetyResultsTest(unittest.TestCase):
             self.write_reports(root, issue=("GestureDynamicsPolicyTest", "infeasibleKinematicConstraintsAreRejected"))
             self.assertTrue(any("was skipped" in item for item in violations(report_root)))
 
+
+    def test_runtime_gate_rejects_missing_skipped_failed_and_duplicate_cases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write_reports(root)
+            runtime = root / "gesture/gesture-runtime/build/test-results/test"
+            check = lambda: violations(runtime, RUNTIME_REQUIRED_CASES, "Gesture Runtime")
+            self.assertTrue(any("NO-SOURCE" in item for item in check()))
+            runtime.mkdir(parents=True)
+            suite, methods = next(iter(RUNTIME_REQUIRED_CASES.items()))
+            cases = [f'<testcase classname="sample.{suite}" name="{name}"/>' for name in sorted(methods)]
+            report = runtime / "TEST-runtime.xml"
+            def write(items):
+                report.write_text("<testsuite>" + "".join(items) + "</testsuite>", encoding="utf-8")
+            write(cases)
+            self.assertEqual([], check())
+            write(cases[1:])
+            self.assertTrue(any("did not execute" in item for item in check()))
+            for tag, message in (("skipped", "was skipped"), ("failure", "failed"), ("error", "failed")):
+                write([cases[0].replace("/>", f"><{tag}/></testcase>")] + cases[1:])
+                self.assertTrue(any(message in item for item in check()))
+            write(cases + cases[:1])
+            self.assertTrue(any("more than once" in item for item in check()))

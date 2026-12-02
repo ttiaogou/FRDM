@@ -57,4 +57,12 @@ class HorizontalSwipePolicyTest {
     private fun GesturePoint.isInside(config: HorizontalSwipeConfig): Boolean =
         x.isFinite() && y.isFinite() &&
             x in config.minX..config.maxX && y in config.minY..config.maxY
+
+    @Test
+    fun seededHorizontalGeometryIsRepeatable() {
+        val configuration = config(HorizontalDirection.LEFT_TO_RIGHT)
+        val first = requireNotNull(HorizontalSwipePolicy.createSwipe(configuration, Random(42)))
+        assertEquals(first, HorizontalSwipePolicy.createSwipe(configuration, Random(42)))
+    }
+
 }

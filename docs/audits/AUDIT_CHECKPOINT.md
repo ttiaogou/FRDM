@@ -8,7 +8,10 @@
 
 ## 当前任务
 
-无在建重建任务。[GOV-TEST-001 测试体系重建](AUDIT_CLOSED_INDEX.md)七阶段已按实际自动化工程证据核销（CLOSED），转入[第15分片](../agent/parts/15-测试体系与工程验证.md)及常态治理。新交付记录提交的 CI 依实际 Git/Actions 核验，不反复提交自引用状态。
+- BGP-AUD-001（OPEN）：旧行为保护复核第三阶段；施工基线 `a38c17f7cfb941f3c63e73351dfac08d5878825a`（[CI 46795650608](https://github.com/ttiaogou/FRDM/actions/runs/46795650608) success），旧测试只读来源 `19ab9864023fe459537868f44668da3e59ae2f8e`。原有38个行为方法保留，按35个锁定施工单元选取独立边界新增176个方法；行为文件11→14、架构文件9不变，三条黄金入口不变。
+- 新准入：MomoReceivedGreetingsProtectionTest、GestureRuntimeProtectionTest、OcrPluginRuntimeProtectionTest；原准入检测器及业务/手势XML结果门禁同步更新。13能力组、3个黄金场景、186个非黄金组件场景、25个手势场景共214个行为方法。仅源码及映射核查，新增代码的 Gradle/CI 执行、真实退化注入、真机验证和全部旧断言等效性尚未完成；不提前宣称通过或关闭。
+- [GOV-TEST-001 测试体系重建](AUDIT_CLOSED_INDEX.md)保持 CLOSED；本轮只跟踪 BGP-AUD-001，不重新打开历史治理任务。后续执行结果依实际 Git/Actions 核验，不反复提交自引用状态。
+
 
 ## 最近结项：测试体系重建
 

@@ -17,6 +17,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.freedom.features.conversation.domain.contact.ContactIdentityObservation
+import com.freedom.features.conversation.domain.message.StoredConversationMessage
+import org.junit.Assert.assertNotEquals
+import com.freedom.features.aireply.domain.message.*
+import org.junit.Assert.*
 
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
@@ -239,5 +244,157 @@ class MomoIdentityProfileRecoveryTest {
         assertFalse(gate.mayRetry("original", 14500L))
         gate.reset()
         assertFalse(gate.mayRetry("original", 50000L))
+    }
+
+    // Focused component protection; the existing golden closure and its assertions remain intact.
+    @Test
+    fun stablePlatformIdsKeepSameNamedUsersSeparateAndDeduplicateAcrossSnapshots() = ContactSeparationFixture().stablePlatformIdsKeepSameNamedUsersSeparateAndDeduplicateAcrossSnapshots()
+
+    @Test
+    fun duplicateNamesAreAmbiguousWithinSnapshotButDoNotCreateDurableNameContacts() = ContactSeparationFixture().duplicateNamesAreAmbiguousWithinSnapshotButDoNotCreateDurableNameContacts()
+
+    private class ContactSeparationFixture {
+        fun stablePlatformIdsKeepSameNamedUsersSeparateAndDeduplicateAcrossSnapshots() {
+            val repository = FakeRepository()
+            var id = 0
+            val manager = ContactIdentityManager(repository) { "${++id}" }
+            val first = manager.resolveSnapshot(
+                "snapshot-1",
+                listOf(
+                    ContactIdentityObservation("张三", true, platformUserId = "momo-101"),
+                    ContactIdentityObservation("张三", true, platformUserId = "momo-202")
+                ),
+                100L
+            )
+            assertNotEquals(first[0].contactId, first[1].contactId)
+            assertEquals(ContactIdentityConfidence.PLATFORM_ID_VERIFIED, first[0].confidence)
+            assertEquals(ContactIdentityConfidence.PLATFORM_ID_VERIFIED, first[1].confidence)
+
+            val second = manager.resolveSnapshot(
+                "snapshot-2",
+                listOf(
+                    ContactIdentityObservation("张三", true, platformUserId = "momo-202"),
+                    ContactIdentityObservation("张三", true, platformUserId = "momo-101")
+                ),
+                200L
+            )
+            assertEquals(first[1].contactId, second[0].contactId)
+            assertEquals(first[0].contactId, second[1].contactId)
+            assertEquals(2, repository.contacts.size)
+        }
+
+        fun duplicateNamesAreAmbiguousWithinSnapshotButDoNotCreateDurableNameContacts() {
+            val repository = FakeRepository()
+            var id = 0
+            val manager = ContactIdentityManager(repository) { "${++id}" }
+            val first = manager.resolveSnapshot(
+                "snapshot-1", listOf(ContactIdentityObservation("张三", true)), 100L
+            ).single()
+            assertEquals(ContactIdentityConfidence.DISPLAY_NAME_PROVISIONAL, first.confidence)
+            assertNull(first.contactId)
+
+            val duplicates = manager.resolveSnapshot(
+                "snapshot-2",
+                listOf(ContactIdentityObservation("张三", true), ContactIdentityObservation("张三", true)),
+                200L
+            )
+            assertEquals(2, duplicates.size)
+            assertTrue(duplicates.all { it.contactId == null })
+            assertTrue(duplicates.all { it.confidence == ContactIdentityConfidence.AMBIGUOUS_DUPLICATE_NAME })
+            assertEquals(0, repository.contacts.size)
+
+            val later = manager.resolveSnapshot(
+                "snapshot-3", listOf(ContactIdentityObservation("张三", true)), 300L
+            ).single()
+            assertNull(later.contactId)
+            assertEquals(ContactIdentityConfidence.DISPLAY_NAME_PROVISIONAL, later.confidence)
+        }
+
+        private class FakeRepository : ConversationRepository {
+            val contacts = LinkedHashMap<String, ContactProfile>()
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
+                contacts.values.filter { it.identityKeyHash == identityKeyHash }
+
+            override fun upsertContact(profile: ContactProfile) {
+                contacts[profile.contactId] = profile
+            }
+
+            override fun persistMessages(
+                contactId: String,
+                conversationId: String,
+                identityConfidence: String,
+                capturedAtMillis: Long,
+                messages: List<ConversationMessageInput>
+            ) = MessageStoreResult()
+
+            override fun contactsSnapshot() = contacts.values.toList()
+            override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
+        }
+    }
+
+    @Test
+    fun formalBodyHasPriorityOverTimestampAndNeedsNoOcrTextToBeAChatRow() = MessageRowOwnershipFixture().formalBodyHasPriorityOverTimestampAndNeedsNoOcrTextToBeAChatRow()
+
+    @Test
+    fun ocrEnrichesOnlyMatchingAlreadyClassifiedChatRows() = MessageRowOwnershipFixture().ocrEnrichesOnlyMatchingAlreadyClassifiedChatRows()
+
+    private class MessageRowOwnershipFixture {
+        private val bounds = ScreenRect(0, 703, 720, 919)
+
+        private fun node(path: List<Int>, id: String, clazz: String, vararg trail: String) =
+            MomoChatMessageLayoutNodeEvidence(id, clazz, path, trail.toList())
+
+        private val root = node(emptyList(), "message_root", "RelativeLayout", "message_root")
+
+        private val body = node(listOf(2, 0, 0), "message_tv_layouttextview", "View",
+            "message_root", "message_content_layout", "message_layout_rightcontainer", "message_tv_layouttextview")
+
+        private val avatar = node(listOf(1), "message_iv_avatar_container", "RelativeLayout",
+            "message_root", "message_iv_avatar_container")
+
+        private val timestamp = node(listOf(0), "message_tv_timestamp", "TextView",
+            "message_root", "message_tv_timestamp")
+
+        fun formalBodyHasPriorityOverTimestampAndNeedsNoOcrTextToBeAChatRow() {
+            val row = MomoChatRowCandidatePolicy.classifyCollectedRow(4, bounds,
+                listOf(root, body, avatar, timestamp), listOf(body), true)
+            assertEquals(ChatMessageRowKind.CHAT_MESSAGE, row.kind)
+            assertEquals(ChatMessageRowReason.FORMAL_MESSAGE_BODY, row.reason)
+            assertEquals(ChatMessageDirection.INCOMING, row.direction)
+            assertEquals(DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, row.directionEvidence)
+            assertEquals(ChatMessageType.UNKNOWN, row.contentType)
+            assertEquals(MessageContentQuality.UNVERIFIED, row.contentQuality)
+            assertEquals(4, row.rowIndex)
+        }
+
+        fun ocrEnrichesOnlyMatchingAlreadyClassifiedChatRows() {
+            val chat = MomoChatRowCandidatePolicy.classifyCollectedRow(4, bounds,
+                listOf(root, body, avatar), listOf(body), true)
+            val unknown = chat.copy(rowIndex = 5, kind = ChatMessageRowKind.UNKNOWN,
+                reason = ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+            val notice = ChatMessageRowClassification(6, bounds, ChatMessageRowKind.NON_MESSAGE,
+                ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+            val targets = (4..6).map { ChatMessageOcrTarget(it, bounds, bounds, null, null) }
+            val messages = (4..6).map { ChatMessage("m$it", ChatMessageDirection.INCOMING,
+                ChatMessageType.EMOJI, null, bounds, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.AMBIGUOUS, observationRowIndex = it) }
+            val updated = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(chat, unknown, notice),
+                messages, targets, emptyMap())
+            assertEquals(ChatMessageType.EMOJI, updated[0].contentType)
+            assertEquals(MessageContentQuality.AMBIGUOUS, updated[0].contentQuality)
+            assertEquals(unknown, updated[1])
+            assertEquals(notice, updated[2])
+            assertEquals(chat, MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(chat),
+                messages.map { it.copy(bounds = ScreenRect(0, 0, 1, 1)) }, targets, emptyMap()).single())
+            assertEquals(chat, MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(chat),
+                messages, targets.map { it.copy(classificationOnly = true) }, emptyMap()).single())
+            assertEquals(MessageContentQuality.FAILED,
+                MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(chat), emptyList(), targets,
+                    mapOf(4 to MessageContentQuality.FAILED)).single().contentQuality)
+            val conflicting = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(chat),
+                messages.map { it.copy(direction = ChatMessageDirection.OUTGOING) }, targets, emptyMap()).single()
+            assertEquals(ChatMessageDirection.UNKNOWN, conflicting.direction)
+            assertEquals(DirectionEvidence.AMBIGUOUS, conflicting.directionEvidence)
+        }
     }
 }

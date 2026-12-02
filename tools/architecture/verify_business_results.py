@@ -9,7 +9,7 @@ MANIFEST = Path(__file__).with_name("business_capability_evidence.json")
 CONTRACT_IDS = frozenset(("entry", "gesture", "ownership", "private", "greetings",
                          "browse", "identity", "ocr", "reply", "media", "recovery", "storage", "diagnostics"))
 GOLDEN_CLOSURE_IDS = frozenset(("private", "greetings", "browse"))
-REPORT_ROOTS = ("core", "business", "gesture/gesture-core", "gesture/gesture-runtime", "app")
+REPORT_ROOTS = ("core", "business", "gesture/gesture-core", "gesture/gesture-runtime", "app", "ocr-plugin")
 
 
 def violations(manifest, reports):
@@ -24,6 +24,12 @@ def violations(manifest, reports):
     if not accepted:
         issues.append("No device-accepted scenarios mapped")
     required.update(accepted)
+    # Component evidence supplements the three golden closures; it is not device acceptance.
+    component_cases = manifest.get("component_cases", {})
+    if not isinstance(component_cases, dict) or not component_cases:
+        issues.append("No component behavior scenarios mapped")
+        component_cases = {}
+    required.update(component_cases)
     golden = manifest.get("golden_closures", {})
     if set(golden) != GOLDEN_CLOSURE_IDS:
         issues.append("Golden closure mapping must contain exactly private, greetings and browse")
@@ -73,6 +79,13 @@ def violations(manifest, reports):
         for method in methods:
             if method not in executed.get(name, set()):
                 issues.append(f"Required accepted scenario not passed: {name}.{method}")
+    for name, methods in component_cases.items():
+        if not isinstance(methods, list) or not methods or len(set(methods)) != len(methods):
+            issues.append("Empty or duplicate component scenario mapping: " + name)
+            continue
+        for method in methods:
+            if method not in executed.get(name, set()):
+                issues.append(f"Required component scenario not passed: {name}.{method}")
     for closure, mapping in golden.items():
         if not isinstance(mapping, dict):
             continue

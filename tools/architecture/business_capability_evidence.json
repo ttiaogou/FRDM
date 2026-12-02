@@ -2,19 +2,26 @@
   "schema": 1,
   "capabilities": {
     "entry": [
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "MomoReceivedGreetingsProtectionTest"
     ],
     "gesture": [
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "GestureRuntimeProtectionTest"
     ],
     "ownership": [
-      "ReceivedGreetingsGoldenClosureTest"
+      "ReceivedGreetingsGoldenClosureTest",
+      "PrivateMessagesGoldenClosureTest",
+      "MomoReceivedGreetingsProtectionTest"
     ],
     "private": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "MomoIdentityProfileRecoveryTest",
+      "MomoPrivateFollowUpRecoveryTest"
     ],
     "greetings": [
-      "ReceivedGreetingsGoldenClosureTest"
+      "ReceivedGreetingsGoldenClosureTest",
+      "MomoReceivedGreetingsProtectionTest"
     ],
     "browse": [
       "BrowseGoldenClosureTest"
@@ -22,30 +29,39 @@
     "identity": [
       "PrivateMessagesGoldenClosureTest",
       "ReceivedGreetingsGoldenClosureTest",
-      "MomoIdentityProfileRecoveryTest"
+      "MomoIdentityProfileRecoveryTest",
+      "MomoReceivedGreetingsProtectionTest"
     ],
     "ocr": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "OcrProtectionTest",
+      "OcrPluginRuntimeProtectionTest"
     ],
     "reply": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "MomoPrivateFollowUpRecoveryTest"
     ],
     "media": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "MomoPrivateFollowUpRecoveryTest"
     ],
     "recovery": [
       "PrivateMessagesGoldenClosureTest",
       "ReceivedGreetingsGoldenClosureTest",
       "BrowseGoldenClosureTest",
-      "MomoIdentityProfileRecoveryTest"
+      "MomoIdentityProfileRecoveryTest",
+      "MomoReceivedGreetingsProtectionTest",
+      "OcrPluginRuntimeProtectionTest"
     ],
     "storage": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "ReplyLedgerPersistenceTest"
     ],
     "diagnostics": [
       "ReceivedGreetingsGoldenClosureTest",
       "PrivateMessagesGoldenClosureTest",
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "RunDiagnosticsStabilityTest"
     ]
   },
   "trace_suites": [
@@ -76,6 +92,214 @@
     ],
     "BrowseGoldenClosureTest": [
       "readsObjectPagesImagesConfirmsReturnAndContinuesNextObject"
+    ]
+  },
+  "component_cases": {
+    "PrivateMessagesGoldenClosureTest": [
+      "abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle",
+      "appendingReplyPreservesAllExistingLogicalIdsAndObservationCounts",
+      "checkpointRecreationRetainsUncertainEffectAndRejectsStaleOrWrongContact",
+      "cloudProcessingIsDeniedUntilUserConsentIsGranted",
+      "delayedDispatchRejectsMovedReadDuplicateOrMissingTargetAndAcceptsUnchangedRow",
+      "directAndBoundWritesRejectPageRevisionChangedDuringFinalValidation",
+      "duplicateAdapterCallbacksDeliverOnlyTheFirstBatch",
+      "explicitUnknownDirectionBlocksGeometricGuessing",
+      "failedSaveDoesNotPublishCountOrCheckpointProgress",
+      "finalOutboundGateRefusesContextWithOnlyVisualPlaceholders",
+      "identicalVisibleMessagesReceiveDistinctStableOccurrenceIds",
+      "mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails",
+      "multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed",
+      "neverRelocatesAcrossWindowGenerations",
+      "oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized",
+      "onlyNewestPendingSnapshotIsReadAfterCurrentRequestCompletes",
+      "ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff",
+      "partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread",
+      "reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange",
+      "refusesAmbiguousDuplicateTargets",
+      "refusesRelocationWhenTheFreshSnapshotIsTruncated",
+      "refusesWhenFreshCandidateIsNoLongerExplicitlyUnread",
+      "runGenerationBoundaryRevokesTaskAndUiLeaseBeforeAnyReplacementClaim",
+      "staleTaskLeaseCannotTransferOrReleaseTheCurrentTask",
+      "unknownOrDuplicateJsonPropertiesAreRejected",
+      "unknownSendTraceNeverReportsOverallCompletionOrStartsNextSegment",
+      "unverifiedIdentityCannotRequestModel"
+    ],
+    "MomoIdentityProfileRecoveryTest": [
+      "duplicateNamesAreAmbiguousWithinSnapshotButDoNotCreateDurableNameContacts",
+      "exhaustedProfileRoundRearmsOnlyWithOriginalFreshSource",
+      "formalBodyHasPriorityOverTimestampAndNeedsNoOcrTextToBeAChatRow",
+      "ocrEnrichesOnlyMatchingAlreadyClassifiedChatRows",
+      "originalRowReturnReceiptIsIndependentOfIdentityResultAndCannotBeConsumedByAnotherRow",
+      "profileReadAndResolverResultsDistinguishMissingFromExplicitConflict",
+      "rejectedAndDeferredProfileScrollsShareRetryBudgetWithoutClaimingCompletion",
+      "rejectedAvatarThenUncertainAvatarAndRejectedProfileSwipeRetainOriginalIdentity",
+      "repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait",
+      "stablePlatformIdsKeepSameNamedUsersSeparateAndDeduplicateAcrossSnapshots",
+      "submittedBackRequiresSettledIndependentSourceProofBeforeRetry",
+      "uncertainProfileScrollResultsNeverQualifyAsDefiniteNonExecution"
+    ],
+    "MomoPrivateFollowUpRecoveryTest": [
+      "ambiguousSendDoesNotReopenAlbumEvenAfterTimeout",
+      "checkpointFailureAndTimeoutRetainChildAndRetryOnlyAfterSourceProof",
+      "greetingCallbackCannotReuseLeaseAfterTaskSwitchDuringFocus",
+      "newOutgoingImageMustBeNewTailOfOriginalChat",
+      "permissionRevokedBetweenFocusAndWriteNeverMutatesComposer",
+      "retryConfirmationNeedsExactDialogAndUniqueControls",
+      "selectionRecoveryRequiresPositiveZeroAndInterceptionKeepsVerifiedOn",
+      "userEditDuringFocusIsPreserved"
+    ],
+    "ReceivedGreetingsGoldenClosureTest": [
+      "confirmedSendSurvivesJournalRecreationAndIsNotEquivalentToSafeReturn",
+      "deferredYieldPreservesCheckpointAndCannotBeOverwrittenByExhaustion",
+      "disconnectCancelsStaleTimerAndReconnectRebindsReadOnlyObservation",
+      "mismatchedCheckpointCannotRestoreOldBackoffOrObservationCount",
+      "persistenceFailureNeverAuthorizesReturnOrLosesPendingSend",
+      "retainedLeaseCannotAdvanceSuspendedOrReturningTask",
+      "suspendedPrivateLaneSurvivesGreetingRecoveryAndRejectsLatePrivateCallbacks"
+    ],
+    "MomoReceivedGreetingsProtectionTest": [
+      "ambiguousReceivedGreetingsLabelsAreNotClicked",
+      "changedCardWindowOrTargetRestartsStabilityCount",
+      "descendingPastEntryRemembersAboveAcrossDetailAndReturn",
+      "freshSnapshotMustPreserveUniqueLabelAndClickableParentPositionBeforeTap",
+      "gestureInFlightDefersReadOnlyPollWithoutInspectingOrChangingRetryBudget",
+      "incompleteOrNonClickableEventSourceIsRejected",
+      "intermediateListActivityBeforeCardCannotStartListTraversal",
+      "listMustBeConfirmedOnlyAfterCardListTapAndTwoStableListSnapshots",
+      "missingOrAmbiguousAnchorReanchorsWithoutErasingWorkAndSurvivesAnotherHandoff",
+      "nonClickableBadgeAndStatusComponentsAreNeverAcceptedAsRowClickEvidence",
+      "olderSecondSnapshotCannotAuthorizeAReceivedGreetingsTap",
+      "partialHandoffRetainsLogicalCursorAndDeferredBudgetAcrossReentry",
+      "pendingReadOnlyRecoveryCannotRunAfterTaskSwitchOrReset",
+      "refusesToUseWholeClickableRowAsAvatarFallback",
+      "rejectedOrDeferredSwipeNeverReversesKnownAboveSearch",
+      "startsBySearchingEarlierRowsAndReversesAfterTwoIndependentEdgeConfirmations",
+      "structurallyVerifiedReturnDoesNotAuthorizeActionUntilFreshActivityAndReady",
+      "unseenEntryAndUnchangedOrDisjointEvidenceNeverInventPosition",
+      "windowOrGenerationChangeRestartsConfirmation"
+    ],
+    "BrowseGoldenClosureTest": [
+      "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",
+      "allPositionsStayWithinSequenceAndSeededPlansAreRepeatable",
+      "cancellationCancelsOnlyTheActiveTaskAndIgnoresLateCallbacks",
+      "changedSnapshotStartsANewStabilitySequence",
+      "concurrentFieldUpdatesAreSerializedWithoutDroppingEitherChange",
+      "detailDwellStartupGraceSuppressesLayoutScrollButLaterScrollRemainsManualCandidate",
+      "firstExpiredAttemptRequestsOneRetry",
+      "fiveOfEightMatchingRowsAreBelowTheSeventyPercentThreshold",
+      "keepsTheFirstPendingStepInsteadOfReplacingIt",
+      "maximumRepresentableSequenceDoesNotOverflow",
+      "noListChangeAndUnchangedSnapshotIsNotRefreshEvidence",
+      "nonFeedPageResetsPreviousMatchingSample",
+      "oneContentChangeWithoutSnapshotChangeIsInsufficient",
+      "pageTransitionAfterCloseCandidateDoesNotClaimAdWasClosed",
+      "portWritesReplaceImmutableSnapshotWithoutMutatingPreviouslyReadSnapshot",
+      "programmaticScrollWithIndependentTouchIsLoggedAsOverlappingEvidence",
+      "rejectsMissingMalformedImpossibleAndOverflowingCounters",
+      "repeatedRecyclerContentChangesCanConfirmReloadWhenSnapshotIsUnchanged",
+      "scrollDuringFreedomGestureIsClassifiedAsProgrammatic",
+      "secondExpiredAttemptRequiresSafePause",
+      "singleImageDoesNotProduceAPlan",
+      "sixOfEightMatchingRowsMeetTheSeventyPercentThreshold",
+      "supportsSchedulersThatExecuteTheCallbackImmediately"
+    ],
+    "RunDiagnosticsStabilityTest": [
+      "detectsChangedSourceFileAfterManifestCreation",
+      "exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne",
+      "explicitErrorSeverityIsNotDowngradedWithObservationQualityText",
+      "failedManifestDoesNotPublishOrDeleteSourceAndMismatchRefusesReuse",
+      "failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion",
+      "firstEvidencePreservedAndSameReasonStructureDeduplicated",
+      "independentLimitEvictsResolvedBeforeUnresolvedEvenWhenResolvedIsNewer",
+      "interleavedTransactionsAndUnrelatedSuccessDoNotEraseFailureStreak",
+      "longNormalEventStreamRotatesWithoutErasingFaultOrLifecycleEvidence",
+      "malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata",
+      "neverTouchesRunOwnedByCurrentProcess",
+      "ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit",
+      "pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal",
+      "producerInfoWithErrorWordsIsNeverReinterpreted",
+      "queueReservesKeepNormalAndWarningPressureOutOfCriticalAndSealCapacity",
+      "redactSensitivePayloadKeepsFieldNameButHidesBody",
+      "rejectsExistingZipWhoseEmbeddedFileHashWasTampered",
+      "repeatedCancelledFinishAndExpiryTasksDoNotAccumulate",
+      "routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo",
+      "sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot",
+      "screenshotWorkerRejectsQueueingBehindAStalledCapture",
+      "separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges",
+      "signatureIsStableForSameCauseAndChangesForDifferentCause",
+      "successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit",
+      "verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences",
+      "warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention"
+    ],
+    "ReplyLedgerPersistenceTest": [
+      "conversationCorruptLegacyRecordsDoNotRewriteOriginal",
+      "corruptOrDuplicateLegacyRecordsNeverMigrateOrOverwrite",
+      "crossInstanceClaimAndStateUpdatesRequireTheExactOwner",
+      "encryptedSegmentRecordsKeepIndependentStateAndRejectUnconfirmedReplay",
+      "failedEncryptionAndAtomicPublishDoNotDestroyExistingData",
+      "historicalShortRowsMigrateWithoutInventingSendEvidence",
+      "messagesForConversationFiltersExactSessionAndOrdersMessagesWithinObservationByScreenPosition",
+      "migratesBothLegacyLedgersAndPreservesEverySendField",
+      "migratesLegacyDeepSeekConfigurationToDeepSeekProvider",
+      "migratesLegacyOpenAiConfigurationWithoutLosingKeyOrParameters",
+      "newWritesAndTransitionsRemainEncryptedAndDurable",
+      "ocrCorrectionUpdatesExistingLogicalMessageInsteadOfInsertingAnotherRecord",
+      "rejectsTrailingPayloadBytes",
+      "rejectsUnknownVersionAndCorruptedHeader",
+      "repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved",
+      "retryableModelFailureCanBeReclaimedButOldOwnerCannotPublish",
+      "roundTripsProviderSelectionInVersionTwo",
+      "staleRequestedBecomesUnknownAndCannotBeReclaimedAfterReopen",
+      "uncertainSendCannotBeReclaimedOrDowngradedByAnotherOwner",
+      "wrongKeyTamperingAndCrossLedgerEnvelopeCannotBecomeEmpty"
+    ],
+    "OcrProtectionTest": [
+      "byteBudgetRejectsNewEvidenceWithoutEvictingExistingReview",
+      "coloredEmojiMisreadAsAsciiLetterIsReplacedByExplicitUnknownMarker",
+      "concurrentAttemptsAdmitOnlyOneBatch",
+      "defaultSelectionPrefersNewerVariantThenStablePackageName",
+      "duplicateRowCannotReplaceExistingEvidence",
+      "edgeVisualRegionNeedsSeparateMatchingOcrEvidence",
+      "emptyRecognitionIsDistinctFromPluginOrCallFailure",
+      "emptyResultIsFailed",
+      "exceptionalBindingAndInterruptedWaitReleaseExactlyOnce",
+      "independentlyRecognizedLinesSurviveASeparateUncertainVisualLine",
+      "lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain",
+      "mapsScreenCoordinatesToScaledScreenshotAndClampsToBubble",
+      "matchesEngineIdEngineVariantAndProfile",
+      "metadataFailureAndReviewQuotaKeepOriginalRecord",
+      "mismatchedOrMissingOcrEvidenceCannotBeUsedForPartialAdmission",
+      "mismatchedOrReorderedTokensMustFailClosed",
+      "nodeBudgetAndLegacyOverLimitRejectGrowthWithoutDeletion",
+      "normalTextWithPunctuationAndNumbersStaysVerified",
+      "outgoingBaselineReuseRequiresConfirmedBatchAndExactPixelsAndStructure",
+      "previousRecognitionBatchRequiresCurrentCompleteSameWindowAndBoundedAge",
+      "recognitionReuseSlotRetiresPreviousBatchAndLatePublications",
+      "rejectedBindingReleasesBeforeNextAttempt",
+      "rejectsEmptyPartialOrUnrelatedSignerSets",
+      "rejectsUnsafeTransitionAndDoesNotCorruptCurrentState",
+      "returnsNullWhenBodyIsOutsideVisibleRoot",
+      "runningRequestCanEndInAnExplicitTimeoutState",
+      "standaloneEmojiKeycapsAndPunctuationDoNotBecomeVerifiedText",
+      "successfulBindingRemainsOwnedUntilExplicitClose",
+      "timeoutDoesNotImplicitlyReleaseTheWorkerLease",
+      "transientBindFailureCanRecoverThroughRediscovery",
+      "uncertaintyWithinSameLineIsNeverStrippedToAdmitNeighborText",
+      "visualSymbolWithoutCharacterGeometryMakesWholeLineUncertain"
+    ],
+    "OcrPluginRuntimeProtectionTest": [
+      "actualExitAndCleanupRetireOldWatchdog",
+      "blockedNativeTerminationCannotBlockIndependentHardRecovery",
+      "coldLoadHasIndependentBudgetAndDoesNotConsumeHotInferenceBudget",
+      "differentImageSizesReuseTheSameEngineKey",
+      "failedReleaseEscalatesImmediatelyAndCannotPublishSuccess",
+      "failedRequestRetirementStopsWatchdog",
+      "lateAcquisitionCannotSucceedEvenWhenWatchdogCallbackHasNotRun",
+      "lateSuccessCannotPublishEvenIfWatchdogWasDelayed",
+      "modelVersionThreadsAndOtherConfigStillInvalidateEngineKey",
+      "oneImageSharesBudgetAcrossDetectionAndRecognition",
+      "requestLimitRetainsOriginalPrecedence",
+      "successfulOrRetiredRequestCannotCancelItsSuccessor"
     ]
   }
 }
