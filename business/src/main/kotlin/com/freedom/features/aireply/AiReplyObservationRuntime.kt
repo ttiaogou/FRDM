@@ -1937,10 +1937,9 @@ class AiReplyObservationRuntime(
                 return
             }
             if (!recoveryContext.pending) {
-                val confirmedInbox = observation.status == ObservationStatus.CONFIRMED_PAGE &&
-                    inspection.packageName == targetPackage() &&
-                    matchedRouteId == messageListRecoveryRoute.routeId &&
-                    inspection.pageKind == ChatPageKind.CHAT_LIST
+                val confirmedInbox = isConfirmedPrivateInboxRoute(
+                    observation, inspection, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
+                )
                 val verifiedSource = observation.status == ObservationStatus.CONFIRMED_PAGE &&
                     inspection.packageName == targetPackage() &&
                     inspection.pageKind == ChatPageKind.NON_CHAT &&
@@ -1986,9 +1985,7 @@ class AiReplyObservationRuntime(
         }
         // A list BACK may first reveal its verified entry-card surface. Only this
         // transaction-scoped adapter proof can admit that normal intermediate transition.
-        val verifiedGreetingsReturnIntermediate = sessionRunStarted &&
-            receivedGreetingsTaskActive && awaitingNormalInboxAfterGreetingsReturn &&
-            ownsTask(RECEIVED_GREETINGS_TASK_ID) && !recoveryContext.pending &&
+        val verifiedGreetingsReturnIntermediate = hasPendingGreetingsReturnHandoff() &&
             !isSendConfirmationPending() && !isConversationDraftPending() &&
             observation.status == ObservationStatus.CONFIRMED_PAGE &&
             inspection.packageName == targetPackage() && inspection.pageKind == ChatPageKind.NON_CHAT &&
@@ -3490,10 +3487,15 @@ class AiReplyObservationRuntime(
         )
     }
 
-    /**
-     * Re-arm the original checkpoint on a confirmed return to the ordinary inbox. This does
-     * NOT resume the private task: the existing checkpoint verifier must still obtain its
-     * own two fresh list samples, Android READY and the unique UI lease.
+    /** A return intent is not a recovery transaction or a completed lease transfer.
+     * Both return branches must retain the source task and its pending return.
+     */
+    private fun hasPendingGreetingsReturnHandoff(): Boolean =
+        sessionRunStarted && !recoveryContext.pending && receivedGreetingsTaskActive &&
+            awaitingNormalInboxAfterGreetingsReturn && ownsTask(RECEIVED_GREETINGS_TASK_ID)
+
+    /** Verify the common destination before selecting normal continuation or checkpoint re-arm.
+     * The route proof never completes recovery and never transfers a lease by itself.
      */
     private fun verifyGreetingsToPrivateHandoff(
         observation: ObservationResult,
@@ -3503,13 +3505,12 @@ class AiReplyObservationRuntime(
         val gate = GREETINGS_TO_PRIVATE_HANDOFF_GATE
         val key = inspection.messageTabPositionKey()
         if (!sessionRunStarted || !isAiReplyActive() || userInteractionActive ||
-            recoveryContext.pending || !receivedGreetingsTaskActive ||
-            !awaitingNormalInboxAfterGreetingsReturn || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
+            !hasPendingGreetingsReturnHandoff() ||
             isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() ||
-            observation.status != ObservationStatus.CONFIRMED_PAGE ||
-            inspection.packageName != targetPackage() || inspection.pageKind != ChatPageKind.CHAT_LIST ||
-            matchedRouteId != messageListRecoveryRoute.routeId ||
+            !isConfirmedPrivateInboxRoute(
+                observation, inspection, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
+            ) ||
             key.isNullOrBlank() || inspection.messageTabAnchorPositionKey() == null
         ) {
             pageRecoveryVerificationGate.reset(gate)
@@ -3549,19 +3550,20 @@ class AiReplyObservationRuntime(
         unmatchedNavigationObservationPending = false
     }
 
+    /** Re-arm only the original checkpoint, not the normal private round.
+     * Its verifier must still obtain fresh samples, Android READY and the unique UI lease.
+     */
     private fun tryRearmSuspendedPrivateRecovery(
         observation: ObservationResult,
         inspection: ChatPageSnapshot,
         matchedRouteId: String?
     ): Boolean {
         val suspended = suspendedPrivateRecovery ?: return false
-        if (!sessionRunStarted || recoveryContext.pending || !receivedGreetingsTaskActive ||
-            !awaitingNormalInboxAfterGreetingsReturn || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
+        if (!hasPendingGreetingsReturnHandoff() ||
             isSendConfirmationPending() || isConversationDraftPending() ||
-            matchedRouteId != messageListRecoveryRoute.routeId ||
-            inspection.packageName != targetPackage() ||
-            inspection.pageKind != ChatPageKind.CHAT_LIST ||
-            observation.status != ObservationStatus.CONFIRMED_PAGE
+            !isConfirmedPrivateInboxRoute(
+                observation, inspection, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
+            )
         ) return false
         if (suspended.runGeneration != currentRunGeneration()) {
             onLog("跨任务恢复[PRIVATE_CHECKPOINT_STALE_RUN]：运行代次不一致；不恢复旧任务或复用窗口")
@@ -8040,9 +8042,9 @@ class AiReplyObservationRuntime(
     ) {
         val wake = taskOwnership.pairWake ?: return
         if (!sessionRunStarted || !isAiReplyActive()) return
-        if (observation.status != ObservationStatus.CONFIRMED_PAGE ||
-            snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_LIST ||
-            matchedRouteId != messageListRecoveryRoute.routeId || !ownsTask(PRIVATE_MESSAGES_TASK_ID)
+        if (!isConfirmedPrivateInboxRoute(
+                observation, snapshot, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
+            ) || !ownsTask(PRIVATE_MESSAGES_TASK_ID)
         ) {
             invalidatePairWakeEvidence()
             recoverRetryablePrivateList("POLLING_INBOX_UNCONFIRMED")
@@ -8456,9 +8458,9 @@ class AiReplyObservationRuntime(
             return
         }
         val fingerprint = when {
-            inspection.pageKind == ChatPageKind.CHAT_LIST &&
-                matchedRouteId == messageListRecoveryRoute.routeId ->
-                inspection.messageTabPositionKey()?.let { "inbox:$it" }
+            isConfirmedPrivateInboxRoute(
+                observation, inspection, targetPackage(), matchedRouteId, messageListRecoveryRoute.routeId
+            ) -> inspection.messageTabPositionKey()?.let { "inbox:$it" }
             inspection.pageKind == ChatPageKind.NON_CHAT ->
                 completionReturnSourceFingerprint()?.let { "source:$it" }
             else -> null

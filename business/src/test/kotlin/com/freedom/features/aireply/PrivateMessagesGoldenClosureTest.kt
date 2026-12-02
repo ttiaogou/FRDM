@@ -265,6 +265,34 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true)
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true, stopDuringRecovery = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
+        verifySharedHandoffDestinationEvidence(snapshot)
+    }
+
+    private fun verifySharedHandoffDestinationEvidence(inbox: ChatPageSnapshot) {
+        val confirmed = ObservationResult(ObservationStatus.CONFIRMED_PAGE, "test", inbox)
+        val route = "private-inbox"
+        fun matches(
+            observation: ObservationResult = confirmed,
+            page: ChatPageSnapshot = inbox,
+            matchedRoute: String? = route
+        ) = isConfirmedPrivateInboxRoute(
+            observation, page, inbox.packageName, matchedRoute, route
+        )
+
+        assertTrue(matches())
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.RAW_SNAPSHOT_AVAILABLE)))
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.TEMPORARILY_UNAVAILABLE)))
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.CONFIRMED_UNKNOWN)))
+        assertFalse(matches(page = inbox.copy(packageName = "com.android.systemui")))
+        assertFalse(matches(page = inbox.copy(pageKind = ChatPageKind.NON_CHAT)))
+        assertFalse(matches(matchedRoute = null))
+        assertFalse(matches(matchedRoute = "greetings"))
+        // The same destination evidence cannot substitute for the two independent observations.
+        val gate = PageRecoveryVerificationGate()
+        assertFalse(gate.observe("normal-handoff", route))
+        assertFalse(gate.observe("suspended-recovery", route))
+        assertTrue(gate.observe("normal-handoff", route))
+        assertEquals(1, gate.stableSamples("suspended-recovery"))
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =

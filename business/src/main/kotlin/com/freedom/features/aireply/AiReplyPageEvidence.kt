@@ -10,6 +10,21 @@ import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 
+/** Shared destination evidence for a normal handoff or a recovery checkpoint.
+ * This predicate neither verifies consecutive samples nor admits any task or UI operation.
+ */
+internal fun isConfirmedPrivateInboxRoute(
+    observation: ObservationResult,
+    inspection: ChatPageSnapshot,
+    expectedPackage: String,
+    matchedRouteId: String?,
+    expectedRouteId: String
+): Boolean =
+    observation.status == ObservationStatus.CONFIRMED_PAGE &&
+        inspection.packageName == expectedPackage &&
+        inspection.pageKind == ChatPageKind.CHAT_LIST &&
+        matchedRouteId == expectedRouteId
+
 /** Pure page evidence only. No fresh reads, cache updates, task leases or recovery scheduling. */
 internal fun recoveryStructuralKey(snapshot: ChatPageSnapshot): String = listOf(
     snapshot.packageName, snapshot.pageKind.name, snapshot.scannedNodeCount,
