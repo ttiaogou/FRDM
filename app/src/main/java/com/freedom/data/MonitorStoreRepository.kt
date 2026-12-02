@@ -75,6 +75,8 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
 
     override fun addLog(line: String) = MonitorStore.addLog(appContext, line)
 
+    override fun addDisplayLog(line: String) = MonitorStore.addDisplayLog(appContext, line)
+
     override fun addDiagnosticLog(input: RunDiagnosticInput) {
         val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
         MonitorStore.addLog(appContext, "$timestamp  ${input.message}", input)

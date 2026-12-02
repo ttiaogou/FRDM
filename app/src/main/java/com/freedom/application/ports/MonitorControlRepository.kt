@@ -35,6 +35,8 @@ interface MonitorControlRepository :
     fun overlayHeightDp(): Int
     fun setOverlayHeightDp(heightDp: Int)
     fun addLog(line: String)
+    /** Non-run diagnostics share the bounded display history without borrowing a business run. */
+    fun addDisplayLog(line: String) = addLog(line)
     fun addDiagnosticLog(input: RunDiagnosticInput) = addLog(input.message)
     fun logs(): List<String>
     fun snapshotDisplayLogsForExport(): DisplayLogExportSnapshot = DisplayLogExportSnapshot(logs(), null)

@@ -74,6 +74,45 @@ class OcrProtectionTest {
         assertFalse(records.any { it.second.contains("requestId=other") })
     }
 
+    @Test fun globalExportIncludesStandaloneLogsWithoutRequiringARunAndOmitsAbsentLogs() {
+        val root = temporary.newFolder("global-ocr-export")
+        val runs = File(root, "runs")
+        val records = listOf(
+            "OCR 独立测试：testId=test-1;OCR_IMAGE_DECODED：720x1600",
+            "OCR 独立测试：testId=test-1;OCR_PLUGIN_DIAGNOSTIC requestId=ocr-1;phase=TERMINATION_REQUESTED",
+            "OCR 独立测试：testId=test-1;OCR_STANDALONE_TEST_FINISHED result=FAILED;state=OCR_TIMEOUT"
+        )
+        fun export(name: String, logs: List<String>): File {
+            val destination = File(root, name)
+            com.freedom.ui.logs.SessionSampleArchiveManager.createExportBundle(
+                archives = emptyList(), diagnosticsRunsDirectory = runs, destination = destination,
+                includeAllDiagnostics = true,
+                recentLogText = com.freedom.ui.logs.LogTextFormatter.buildOptionalLogExportContent(logs)
+            )
+            return destination
+        }
+        java.util.zip.ZipFile(export("logs.zip", records)).use { zip ->
+            val entry = requireNotNull(zip.getEntry("recent-display.txt"))
+            val content = zip.getInputStream(entry).bufferedReader().use { it.readText() }
+            assertTrue(content.contains("OCR_IMAGE_DECODED"))
+            assertTrue(content.contains("TERMINATION_REQUESTED"))
+            assertTrue(content.contains("state=OCR_TIMEOUT"))
+            assertNotNull(zip.getEntry("EXPORT-MANIFEST.txt"))
+        }
+        java.util.zip.ZipFile(export("no-logs.zip", emptyList())).use { zip ->
+            assertNull(zip.getEntry("recent-display.txt"))
+            assertNotNull(zip.getEntry("EXPORT-MANIFEST.txt"))
+        }
+        val sealed = File(runs, "existing-run").apply { mkdirs() }
+        File(sealed, "diagnostic_manifest.json").writeText("{}")
+        File(sealed, "events.jsonl").writeText("existing evidence")
+        java.util.zip.ZipFile(export("existing-data.zip", emptyList())).use { zip ->
+            assertNull(zip.getEntry("recent-display.txt"))
+            val evidence = requireNotNull(zip.getEntry("diagnostics/existing-run/events.jsonl"))
+            assertEquals("existing evidence", zip.getInputStream(evidence).bufferedReader().use { it.readText() })
+        }
+    }
+
     @Test fun cachedInstallationMustMatchEvenForSameVersionReinstall() {
         val bound = OcrPackageRevision(42L, 1000L)
         assertTrue(ocrPackageRevisionMatches(bound, OcrPackageRevision(42L, 1000L)))

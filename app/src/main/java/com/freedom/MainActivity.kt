@@ -1115,17 +1115,19 @@ class MainActivity : Activity() {
         progress.show()
         val manager = OcrManager.shared(applicationContext)
         val diagnostics = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val subscription = manager.addDiagnosticListener { line ->
+        val logRepository = monitorRepository
+        val testId = java.util.UUID.randomUUID().toString()
+        // Record on arrival, not via an Activity-liveness/UI callback. No business run is
+        // invented for this test; the existing bounded display history is globally exportable.
+        fun recordTestDiagnostic(line: String) {
             diagnostics += line
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    monitorRepository.addLog(timestamp() + "  OCR 独立测试：" + line)
-                }
-            }
+            logRepository.addDisplayLog(timestamp() + "  OCR 独立测试：testId=$testId;$line")
         }
+        val subscription = manager.addDiagnosticListener(::recordTestDiagnostic)
         Thread({
             var bitmap: Bitmap? = null
             val outcome = runCatching {
+                recordTestDiagnostic("OCR_STANDALONE_TEST_STARTED")
                 // ACTION_OPEN_DOCUMENT returns a content:// URI. Its read grant is retained in
                 // onActivityResult when the provider offers a persistable permission.
                 // Important: decodeStream() is expected to return null when inJustDecodeBounds=true;
@@ -1150,7 +1152,7 @@ class MainActivity : Activity() {
                     )
                 }
 
-                diagnostics += "OCR_IMAGE_BOUNDS：${bounds.outWidth}x${bounds.outHeight}"
+                recordTestDiagnostic("OCR_IMAGE_BOUNDS：${bounds.outWidth}x${bounds.outHeight}")
                 val maxDimension = maxOf(bounds.outWidth, bounds.outHeight)
                 val sample = if (maxDimension > 2400) {
                     ((maxDimension + 2399) / 2400).coerceAtLeast(1)
@@ -1174,9 +1176,9 @@ class MainActivity : Activity() {
                     "IMAGE_DECODE_FAILED：图片流已打开，但 BitmapFactory 无法解码该图片"
                 )
                 require(bitmap!!.width > 0 && bitmap!!.height > 0) { "IMAGE_DECODE_FAILED：图片尺寸无效" }
-                diagnostics += "OCR_IMAGE_DECODED：${bitmap!!.width}x${bitmap!!.height};sample=$sample"
+                recordTestDiagnostic("OCR_IMAGE_DECODED：${bitmap!!.width}x${bitmap!!.height};sample=$sample")
                 val plugin = manager.preflight(allowActivityWake = ::canExplicitlyActivateOcrPlugin)
-                val lines = manager.recognize(bitmap!!)
+                val lines = manager.recognize(bitmap!!, standaloneTest = true)
                 OcrImageTestResult(
                     pluginName = plugin.info.name.ifBlank { plugin.packageName },
                     imageWidth = bitmap!!.width,
@@ -1187,8 +1189,17 @@ class MainActivity : Activity() {
                 )
             }
             bitmap?.recycle()
+            subscription.close()
+            outcome.fold(
+                onSuccess = { result ->
+                    recordTestDiagnostic("OCR_STANDALONE_TEST_FINISHED result=SUCCESS;state=${result.finalState};lineCount=${result.lineCount}")
+                },
+                onFailure = { failure ->
+                    val kind = (failure as? com.freedom.ocr.OcrPluginException)?.failureKind?.name ?: "UNCLASSIFIED"
+                    recordTestDiagnostic("OCR_STANDALONE_TEST_FINISHED result=FAILED;state=${manager.currentState().name};failureKind=$kind;type=${failure.javaClass.simpleName}")
+                }
+            )
             runOnUiThread {
-                subscription.close()
                 progress.dismiss()
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val message = outcome.fold(
@@ -1232,7 +1243,6 @@ class MainActivity : Activity() {
                     .setTitle(if (outcome.isSuccess) "OCR 测试完成" else "OCR 测试失败")
                     .setMessage(message)
                     .setPositiveButton("确定", null)
-                    .setNeutralButton("采集与导出") { _, _ -> showCollectionExportActions() }
                     .show()
             }
         }, "Freedom-OCR-Image-Test").apply { isDaemon = true }.start()
@@ -2208,7 +2218,7 @@ class MainActivity : Activity() {
                     diagnosticsRunsDirectory = diagnosticsRunsDirectory,
                     destination = combinedArchive,
                     includeAllDiagnostics = includeAllDiagnostics,
-                    recentLogText = displayLogs?.let { buildLogExportContent(it.records) },
+                    recentLogText = displayLogs?.let { LogTextFormatter.buildOptionalLogExportContent(it.records) },
                     withSealedHistory = diagnostics::withSealedHistoryForExport
                 )
             }

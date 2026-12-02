@@ -125,6 +125,7 @@ class OcrManager(context: android.content.Context) : Closeable {
         bitmap: Bitmap,
         modelId: String? = null,
         observation: com.freedom.core.logging.OcrObservationContext? = null,
+        standaloneTest: Boolean = false,
         isRequestCurrent: () -> Boolean = { true }
     ): List<OcrLineResult> = operationLock.withLock {
         fun requireCurrentRead() {
@@ -135,7 +136,10 @@ class OcrManager(context: android.content.Context) : Closeable {
             "模型配置由 OCR 插件自身提供；请在 OCR 插件管理中安装或切换模型配置对应的插件。"
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
-        val diagnosticRunId = observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
+        // Explicit independent tests have a display-history consumer, never borrow a
+        // coincidentally active run's ID for their plugin evidence.
+        val diagnosticRunId = if (standaloneTest) null else
+            observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
         val requestStartedAt = SystemClock.elapsedRealtime()
         var attemptsUsed = 0
         var requestOutcome = "FAILED"
