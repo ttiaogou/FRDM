@@ -796,6 +796,7 @@ internal object GoldenRuntimeFailureInjections {
                     val fresh = confirmed.copy(capturedAtMillis = 4L)
                     val rejected = listOf(
                         fresh.copy(status = MessageReadStatus.OCR_FAILED, messages = emptyList()),
+                        fresh.copy(messages = emptyList()),
                         fresh.copy(status = MessageReadStatus.OCR_PARTIAL, ocrFailedTargetCount = 1),
                         fresh.copy(ocrRetryableFailure = true),
                         fresh.copy(ocrAdmissionDeferred = true),
@@ -814,6 +815,23 @@ internal object GoldenRuntimeFailureInjections {
                         assertEquals(2, sendCalls)
                         assertEquals(1, modelCalls)
                     }
+                    // Recreated window, even with the same title, is not permission to move
+                    // the pending segment. The old receipt must stay intact until exact proof.
+                    val recreatedWindow = window.copy(generation = 8L)
+                    val recreated = snapshot.copy(windowGeneration = 8L,
+                        messageListTarget = snapshot.messageListTarget?.copy(window = recreatedWindow),
+                        inputFieldTarget = snapshot.inputFieldTarget?.copy(window = recreatedWindow))
+                    val wrongWindow = coordinator.confirmSendTransaction(
+                        fresh.copy(windowSessionKey = "pkg|21|8|conversation=${recreated.conversationIdentityKey()}"),
+                        recreated)
+                    assertEquals(SendConfirmationResult.WAITING, wrongWindow.status)
+                    assertNull(wrongWindow.finalSendConfirmationId)
+                    assertEquals(checkpoint, coordinator.nextSegmentConfirmedObservationId)
+                    assertEquals(first, segments[first.taskId])
+                    assertEquals(second, segments[second.taskId])
+                    assertEquals(previousWrites, writes)
+                    assertEquals(2, sendCalls)
+                    assertEquals(1, modelCalls)
                     val resumed = coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 5L), snapshot)
                     assertEquals(SendConfirmationResult.WAITING, resumed.status)
                     assertNull(resumed.finalSendConfirmationId)

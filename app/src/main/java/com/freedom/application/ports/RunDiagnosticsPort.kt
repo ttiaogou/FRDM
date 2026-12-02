@@ -23,6 +23,9 @@ interface RunDiagnosticsPort {
     /** Existing verified OCR source frame; never a new platform screenshot request. */
     fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
                                   png: ByteArray, capturedAtEpochMs: Long) {}
+    /** Reuse a text-free tree from the exact OCR source page; never perform a new platform read. */
+    fun recordOcrSourceTree(source: com.freedom.core.logging.OcrObservationContext,
+                            snapshot: AccessibilityTreeSnapshot) {}
 
     /** Read-only, run-scoped anomaly evidence; no task or UI authority. */
     fun pendingPageAnomaly(window: WindowRef, taskId: String): String? = null

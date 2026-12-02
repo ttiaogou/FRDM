@@ -78,7 +78,8 @@ internal class RunIncidentEvidenceStore(
         var afterRecords: Int = 0,
         var nearbyRecords: Int = 0,
         var nearbyBytes: Long = 0,
-        var afterBytes: Long = 0
+        var afterBytes: Long = 0,
+        var sourceNodeReason: String = "NO_VERIFIED_SOURCE_NODE_TREE"
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -113,6 +114,37 @@ internal class RunIncidentEvidenceStore(
         val capturedAtEpochMs: Long,
     )
     private var ocrSourceFrame: OcrSourceFrame? = null
+
+    private data class OcrSourceTree(
+        val context: com.freedom.core.logging.OcrObservationContext,
+        val snapshot: AccessibilityTreeSnapshot
+    )
+    private var ocrSourceTree: OcrSourceTree? = null
+
+    fun rememberOcrSourceTree(context: com.freedom.core.logging.OcrObservationContext,
+                              snapshot: AccessibilityTreeSnapshot) {
+        if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.size !in 1..480 ||
+            snapshot.window != context.window || snapshot.windowId != context.window.windowId ||
+            snapshot.windowId < 0 || snapshot.capturedAtEpochMs <= 0L ||
+            !context.observationId.matches(Regex("[0-9a-f]{32}"))) return
+        ocrSourceTree = OcrSourceTree(context, snapshot)
+    }
+
+    private fun writeOcrSourceTree(capture: OpenCapture) {
+        if (capture.key?.family != "OCR") return
+        val source = ocrSourceTree?.takeIf {
+            it.context.matches(capture.trigger) &&
+                it.snapshot.capturedAtEpochMs <= capture.trigger.timestampEpochMs
+        } ?: return
+        // Consume once; share the existing page evidence count/byte limits and writer.
+        ocrSourceTree = null
+        // Leave one existing evidence slot available for actual fault-time capture.
+        capture.sourceNodeReason = if (pageEvidenceCount >= MAX_PAGE_EVIDENCE - 1) "NODE_EVIDENCE_CAPACITY_REJECTED"
+        else if (recordPageEvidence(source.context.taskId, source.context.runGeneration,
+                "OCR_SOURCE_PAGE", source.snapshot, capture.trigger.sequence, source.context))
+            "EXACT_OCR_SOURCE_PAGE"
+        else "SOURCE_NODE_WRITE_REJECTED"
+    }
 
     fun rememberOcrSourceScreenshot(context: com.freedom.core.logging.OcrObservationContext,
                                     png: ByteArray, capturedAtEpochMs: Long) {
@@ -178,12 +210,15 @@ internal class RunIncidentEvidenceStore(
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
      * A partial bounded snapshot is useful evidence but never a business-success proof. */
     fun recordPageEvidence(taskId: String, runGeneration: Long, reason: String,
-                           snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null): Boolean {
+                           snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null,
+                           source: com.freedom.core.logging.OcrObservationContext? = null): Boolean {
         drainScreenshot()
         if (!hasPageEvidenceCapacity || snapshot.textCapture != NodeTextCapture.NONE ||
             snapshot.nodes.isEmpty() || snapshot.windowId < 0 || snapshot.window.windowId != snapshot.windowId ||
             !Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return false
+        if (source != null && (source.taskId != taskId || source.runGeneration != runGeneration ||
+                source.window != snapshot.window || source.window.windowId != snapshot.windowId)) return false
         return runCatching {
             val full = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
                 format = NodeDumpFormat.JSON, maxNodes = 480, includeText = false, indent = ""))
@@ -197,13 +232,18 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
+                    (previous.key?.family != "OCR" || previous.trigger.requestGeneration == runGeneration) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     !previous.trigger.activityClass.isNullOrBlank() &&
                     previous.trigger.activityClass == snapshot.window.activityClass &&
                     previous.trigger.windowId == snapshot.windowId &&
                     previous.trigger.pageGeneration == snapshot.window.generation &&
-                    snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS
+                    (if (source != null) previous.key?.family == "OCR" &&
+                        source.matches(previous.trigger) &&
+                        snapshot.capturedAtEpochMs in 1L..previous.trigger.timestampEpochMs
+                    else snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS)
             }
+            if (source != null && matched == null) return false
             val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
@@ -240,13 +280,14 @@ internal class RunIncidentEvidenceStore(
                 // platform-neutral so the existing local JVM evidence tests work.
                 val incidentJson = matched?.let { "\"" + it.directory.name + "\"" } ?: "null"
                 val delayJson = matched?.let {
-                    (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).coerceAtLeast(0L).toString()
+                    (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).toString()
                 } ?: "null"
                 val windowChangedJson = latestSameTask?.let {
                     (it.trigger.windowId != snapshot.windowId ||
                         it.trigger.pageGeneration != snapshot.window.generation).toString()
                 } ?: "null"
                 val phase = when {
+                    source != null -> EvidencePhase.LAST_KNOWN
                     recoveryConfirmedAt != null -> EvidencePhase.POST_RECOVERY
                     matched == null -> EvidencePhase.LAST_KNOWN
                     snapshot.capturedAtEpochMs == matched.trigger.timestampEpochMs -> EvidencePhase.AT_TRIGGER
@@ -270,13 +311,15 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"observationId\":").append(observationId?.let { "\"$it\"" } ?: "null")
                     .append(",\"captureId\":").append(captureId?.let { "\"$it\"" } ?: "null")
                     .append(",\"observationIdSource\":\"")
-                    .append(if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
+                    .append(if (source != null) "OCR_SOURCE_PAGE_OBSERVATION"
+                        else if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
                     .append("\"")
                     .append(",\"incidentId\":").append(incidentJson)
                     .append(",\"requestedTriggerSequence\":").append(triggerSequence?.toString() ?: "null")
                     .append(",\"triggerSequence\":").append(matched?.trigger?.sequence?.toString() ?: "null")
                     .append(",\"incidentLinkStatus\":\"")
-                    .append(if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
+                    .append(if (source != null) "EXACT_OCR_SOURCE_PAGE"
+                        else if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")
                     .append(",\"captureDelayMs\":").append(delayJson)
                     .append(",\"windowChanged\":").append(windowChangedJson)
@@ -317,7 +360,7 @@ internal class RunIncidentEvidenceStore(
             pageSignatures.add(signature)
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
-            matched?.let { linkedNodeIncidents.add(it.directory.name) }
+            if (source == null) matched?.let { linkedNodeIncidents.add(it.directory.name) }
             stats = stats.copy(
                 pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
                 pageEvidenceCount = pageEvidenceCount.toLong()
@@ -496,6 +539,7 @@ internal class RunIncidentEvidenceStore(
             if (key != null) byKey[key] = capture
             writeIncidentScreenshot(directory, event)
             writeOcrSourceScreenshot(capture)
+            writeOcrSourceTree(capture)
             stats = stats.copy(captured = stats.captured + 1,
                 triggerBytes = stats.triggerBytes + triggerBytes,
                 beforeBytes = stats.beforeBytes + beforeBytes)
@@ -730,6 +774,7 @@ internal class RunIncidentEvidenceStore(
         byKey.clear()
         failureStreaks.clear()
         ocrSourceFrame = null
+        ocrSourceTree = null
     }
 
     /** Status is written after all admitted node writes, with exact incident identity. */
@@ -748,11 +793,15 @@ internal class RunIncidentEvidenceStore(
                 else -> "NO_VERIFIED_MATCHING_NODE_TREE"
             }
             runCatching {
-                writeAtomic(File(capture.directory, NODE_STATUS), org.json.JSONObject()
+                val status = org.json.JSONObject()
                     .put("schemaVersion", 1)
                     .put("triggerSequence", trigger.sequence)
                     .put("status", if (linked) "CAPTURED" else "MISSING")
-                    .put("reason", reason).toString())
+                    .put("reason", reason)
+                if (capture.key?.family == "OCR") status
+                    .put("lastKnownStatus", if (capture.sourceNodeReason == "EXACT_OCR_SOURCE_PAGE") "CAPTURED" else "MISSING")
+                    .put("lastKnownReason", capture.sourceNodeReason)
+                writeAtomic(File(capture.directory, NODE_STATUS), status.toString())
             }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
         }
     }

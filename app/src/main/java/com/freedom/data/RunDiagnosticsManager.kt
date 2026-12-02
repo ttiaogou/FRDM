@@ -85,6 +85,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var lastPageAnomalyAttemptMs: Long = -1_000L,
         var pageAnomalyWritePending: Boolean = false,
         var ocrSourceWritePending: Boolean = false,
+        var ocrSourceTreeWritePending: Boolean = false,
         var incidentUnexpectedFailures: Long = 0,
         var writtenEventBytes: Long = 0L,
         var normalEvictedEvents: Long = 0L,
@@ -353,6 +354,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             }
         } catch (_: RejectedExecutionException) {
             state.ocrSourceWritePending = false
+            state.incidentQueueRejected++
+        }
+    }
+
+    @Synchronized
+    override fun recordOcrSourceTree(source: com.freedom.core.logging.OcrObservationContext,
+                                     snapshot: AccessibilityTreeSnapshot) {
+        val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
+        if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.size !in 1..480 ||
+            snapshot.window != source.window || snapshot.windowId != source.window.windowId ||
+            state.ocrSourceTreeWritePending || !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+        state.ocrSourceTreeWritePending = true
+        try {
+            writer.execute {
+                try {
+                    state.incidentStore.rememberOcrSourceTree(source, snapshot)
+                } finally {
+                    synchronized(this) { state.ocrSourceTreeWritePending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            state.ocrSourceTreeWritePending = false
             state.incidentQueueRejected++
         }
     }

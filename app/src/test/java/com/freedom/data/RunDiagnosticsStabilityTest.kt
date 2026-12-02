@@ -206,6 +206,67 @@ class RunDiagnosticsStabilityTest {
         assertTrue(RunIncidentEvidenceStore.files(directory).contains(File(exact, "last_known_screenshot.png")))
     }
 
+    @Test fun ocrNodeEvidenceRequiresOriginalRunGenerationAndSeparatesSourceFromLiveExport() {
+        val directory = temporary.newFolder("ocr-node", "run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L, window, "a".repeat(32))
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 100L)
+        store.rememberOcrSourceTree(source, snapshot)
+        store.rememberOcrSourceTree(source, snapshot.copy(window = window.copy(generation = 99L)))
+        val fault = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "OCR_ENGINE_RECOVERY", "ocr-74-attempt-1").toEvent("run", 1L, 120L, 120L)
+        store.observe(fault, emptyList())
+        // Same window and trigger sequence cannot compensate for a different run generation.
+        assertTrue(store.recordPageEvidence("task", 8L, "WRONG_RUN", snapshot.copy(capturedAtEpochMs = 121L), 1L))
+        val failed = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.WARN, "ChatOcrEvidence",
+            "batch failed").copy(result = "FAILED").toEvent("run", 2L, 122L, 122L)
+        store.observe(failed, listOf(fault))
+        val late = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.INFO, "ChatOcrEvidence",
+            "late result").copy(result = "SUCCEEDED").toEvent("run", 3L, 123L, 123L)
+        store.observe(late, listOf(fault, failed))
+        val other = source.copy(observationId = "b".repeat(32))
+            .input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+                "OCR_ENGINE_RECOVERY", "ocr-75-attempt-1").toEvent("run", 4L, 124L, 124L)
+        store.observe(other, listOf(fault, failed, late))
+        assertTrue(store.recordPageEvidence("task", 7L, "LIVE", snapshot.copy(capturedAtEpochMs = 125L), 4L))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        assertEquals(2, incidents.size)
+        val firstStatus = JSONObject(File(incidents[0], "node_tree_status.json").readText())
+        assertEquals("MISSING", firstStatus.getString("status"))
+        assertEquals("CAPTURED", firstStatus.getString("lastKnownStatus"))
+        assertEquals("EXACT_OCR_SOURCE_PAGE", firstStatus.getString("lastKnownReason"))
+        val pages = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map { JSONObject(it.readText()) }
+        val original = pages.single { it.getString("reason") == "OCR_SOURCE_PAGE" }.getJSONObject("evidence")
+        assertEquals("incident-1", original.getString("incidentId"))
+        assertEquals("LAST_KNOWN", original.getString("phase"))
+        assertEquals(-20L, original.getLong("captureDelayMs"))
+        val wrong = pages.single { it.getString("reason") == "WRONG_RUN" }.getJSONObject("evidence")
+        assertTrue(wrong.isNull("incidentId"))
+        assertEquals("TRIGGER_SEQUENCE_NOT_RETAINED_OR_CONTEXT_MISMATCH", wrong.getString("missingReason"))
+        RunIncidentAiExport.writeSealedRun(directory, "run", 90L, 130L, "AI_REPLY", "STOPPED")
+        val evidence = JSONObject(File(incidents[0], "evidence.json").readText())
+        assertEquals("MISSING", evidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("CAPTURED", evidence.getJSONObject("lastKnownNodeTree").getString("status"))
+        assertEquals(1, evidence.getJSONArray("nodeTrees").length())
+        val summary = JSONObject(File(incidents[0], "incident.json").readText())
+        assertEquals("UNRESOLVED", summary.getString("recoveryOutcome"))
+        assertEquals(2L, summary.getLong("terminalEvidenceSequence"))
+        val otherEvidence = JSONObject(File(incidents[1], "evidence.json").readText())
+        assertEquals("CAPTURED", otherEvidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("MISSING", otherEvidence.getJSONObject("lastKnownNodeTree").getString("status"))
+    }
+
     @Test fun screenshotWorkerRejectsQueueingBehindAStalledCapture() {
         val worker = createIncidentScreenshotWorker()
         val entered = CountDownLatch(1)
