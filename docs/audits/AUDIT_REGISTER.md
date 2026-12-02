@@ -1,6 +1,6 @@
 # AUDIT_REGISTER — PP 持续审计台账
 
-仅维护尚未核销的问题、候选、限制与待验事项；规则见[持续架构治理规范](ARCHITECTURE-GOVERNANCE-POLICY.md)。本表不授权施工。原始核查基线 `7000ed094517d7ae1236d836ecae0f34e2c1fdd2`；收敛前全部记录、历次修复证据及既有核销依据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)（固定 SHA `4dddea282444646bb7a6df8b59f0b0353488b690`）。复发沿用原编号。
+仅维护尚未核销的问题、候选、限制与待验事项；规则见[持续架构治理规范](ARCHITECTURE-GOVERNANCE-POLICY.md)。本表不授权施工。原始核查基线 `7000ed094517d7ae1236d836ecae0f34e2c1fdd2`；收敛前全部记录、历次修复证据及既有核销依据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)（固定 SHA `4dddea282444646bb7a6df8b59f0b0353488b690`）。复发沿用原编号；已核销事项见[核销索引](AUDIT_CLOSED_INDEX.md)。
 
 状态：CANDIDATE 待证实；OPEN 待处理；RETAINED 已分类保留；LIMITATION 已知限制；DEFERRED 延期；IN_PROGRESS 处理中；VERIFY_PENDING 待验；REOPENED 复发；CLOSED 已核销并退出当前台账。旧事项的证据和状态原样保留，不因本次 CI 自动关闭。证据基线及完整历史叙述见上述固定版本。
 
