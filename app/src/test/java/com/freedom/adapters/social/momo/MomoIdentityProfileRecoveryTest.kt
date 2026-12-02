@@ -226,6 +226,129 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun bothProductionProfileCaptureLanesShareScrollSettlementAndRejectStaleCallbacks() {
+        val repository = object : ConversationRepository {
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> = emptyList()
+            override fun upsertContact(profile: ContactProfile) = Unit
+            override fun persistMessages(contactId: String, conversationId: String, identityConfidence: String,
+                capturedAtMillis: Long, messages: List<ConversationMessageInput>): MessageStoreResult =
+                error("identity test must not persist messages")
+        }
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "test-contact" })
+        val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
+        val privateCapture = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.WAITING_PROFILE, 0L, 6000L)
+        assertNull(state.registerCapture(anchor.opaqueKey(), privateCapture) {})
+        val greetingCapture = state.greetingProfileCapture(5000L)
+        assertTrue(greetingCapture === state.greetingProfileCapture(5000L))
+        val captures = listOf(privateCapture, greetingCapture)
+        val missing = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "missing")
+        val unique = MomoSayHiPlatformIdentityReadout("sample-id", MomoSayHiPlatformIdentityStatus.CONFIRMED, 1, "unique")
+        val decision = MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL
+        for ((index, capture) in captures.withIndex()) {
+            val first = "first-$index"
+            val second = "second-$index"
+            assertEquals(decision, capture.decideRead(missing))
+            assertTrue(capture.reserveProfileScroll(first, window, 1000L))
+            assertFalse(capture.reserveProfileScroll(second, window, 1000L))
+            assertFalse(capture.settleProfileScroll("foreign", ProfileScrollOutcome.COMPLETED, 1000L, 1000L))
+            assertEquals(first, capture.profileScrollRequestId)
+            assertEquals(window.windowId, capture.profileScrollWindowId)
+            assertTrue(capture.settleProfileScroll(first, ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, 1000L, 1000L))
+            assertFalse(capture.profileScrollInFlight)
+            assertFalse(capture.profileScrollAttempted)
+            assertFalse(capture.profileScrollOutcomeUnknown)
+            // Production uses the existing five-second foreground quiet period.
+            assertFalse(capture.mayAttemptProfileScroll(window, 5999L))
+            assertTrue(capture.reserveProfileScroll(second, window, 6000L))
+            assertFalse(capture.settleProfileScroll(first, ProfileScrollOutcome.COMPLETED, 6100L, 6100L))
+            assertEquals(second, capture.profileScrollRequestId)
+            val retired = requireNotNull(capture.retireProfileScroll(6200L))
+            assertEquals(second, retired.requestId)
+            assertEquals(window, retired.window)
+            assertFalse(capture.settleProfileScroll(second, ProfileScrollOutcome.COMPLETED, 6300L, 6300L))
+            assertTrue(capture.profileScrollOutcomeUnknown)
+            assertFalse(capture.profileScrollAttempted)
+            assertFalse(capture.mayAttemptProfileScroll(window.copy(generation = 7L), 60000L))
+            assertTrue(capture.isProfileScrollSettling(6699L, 500L))
+            assertFalse(capture.isProfileScrollSettling(6700L, 500L))
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED, capture.decideRead(missing))
+            assertEquals(MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID, capture.decideRead(unique))
+            capture.resetProfileCapture()
+            assertTrue(capture.reserveProfileScroll("completed-$index", window, 3000L))
+            assertTrue(capture.settleProfileScroll("completed-$index", ProfileScrollOutcome.COMPLETED, 3100L, 3100L))
+            assertTrue(capture.profileScrollAttempted)
+            assertFalse(capture.profileScrollOutcomeUnknown)
+            assertFalse(capture.mayAttemptProfileScroll(window, 60000L))
+            assertFalse(captures[1 - index].settleProfileScroll("completed-$index", ProfileScrollOutcome.UNKNOWN, 3200L, 3200L))
+        }
+
+        // Different visits share implementation, not their attempt counters or return evidence.
+        privateCapture.recordProfileBackSubmission(window.windowId, true, 2105, 2, 1000L)
+        assertEquals(1, privateCapture.backAttempts)
+        assertEquals(0, greetingCapture.backAttempts)
+        assertFalse(greetingCapture.profileBackDialogPending)
+        privateCapture.observeProfileDialogGone()
+        assertFalse(privateCapture.profileBackDialogPending)
+        assertEquals(2105, privateCapture.profileBackDialogWindowId)
+        privateCapture.observeProfileReturn()
+        assertEquals(-1, privateCapture.profileBackWindowId)
+        greetingCapture.recordProfileBackSubmission(window.windowId, false, -1, 2, 1000L)
+        assertFalse(privateCapture.profileBackRetryGate.mayRetry("private", 6999L))
+        assertFalse(greetingCapture.profileBackRetryGate.mayRetry("greeting", 6000L))
+        assertTrue(greetingCapture.profileBackRetryGate.mayRetry("greeting", 6500L))
+        assertFalse(privateCapture.profileBackRetryGate.mayRetry("private", 7000L))
+        assertTrue(privateCapture.profileBackRetryGate.mayRetry("private", 7500L))
+
+        state.resetForRun()
+        assertNull(state.pendingInboxIdentityCapture)
+        assertEquals(0, greetingCapture.backAttempts)
+        assertFalse(greetingCapture.profileScrollAttempted)
+        assertFalse(greetingCapture.profileScrollOutcomeUnknown)
+        assertFalse(greetingCapture.settleProfileScroll("completed-1", ProfileScrollOutcome.UNKNOWN, 8000L, 8000L))
+        assertTrue(greetingCapture.reserveProfileScroll("new-run", window, 8000L))
+    }
+
+    @Test
+    fun sharedResolverNeverPromotesMissingIdAndBothAvatarSourcesRequireIndependentProfileProof() {
+        var lookupCalls = 0
+        var failResolve = true
+        val repository = object : ConversationRepository {
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> {
+                lookupCalls++
+                if (failResolve) error("test resolver unavailable")
+                return emptyList()
+            }
+            override fun upsertContact(profile: ContactProfile) = Unit
+            override fun persistMessages(contactId: String, conversationId: String, identityConfidence: String,
+                capturedAtMillis: Long, messages: List<ConversationMessageInput>): MessageStoreResult =
+                error("identity test must not persist messages")
+        }
+        val owner = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "test-contact" })
+        assertNull(owner.resolveCapturedProfileIdentity("missing", "Sample Contact", null, "row-key", "greeting", {}))
+        assertEquals(0, lookupCalls)
+        assertNull(owner.resolveCapturedProfileIdentity("failure", "Sample Contact", "sample-id", "row-key", "greeting", {}))
+        assertTrue(lookupCalls > 0)
+        failResolve = false
+        assertEquals(ContactIdentityConfidence.PLATFORM_ID_VERIFIED,
+            owner.resolveCapturedProfileIdentity("success", "Sample Contact", "sample-id", "row-key", "greeting", {})?.confidence)
+        val anchor = InboxIdentityRowAnchor(1, listOf(1), "Sample Contact", ScreenRect(0, 0, 100, 100))
+        val privateCapture = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 0L, 6000L)
+        val greetingCapture = owner.greetingProfileCapture(5000L)
+        for (capture in listOf(privateCapture, greetingCapture)) {
+            listOf(MomoAvatarClickTransactionState.AVATAR_PAGE_READING,
+                MomoAvatarClickTransactionState.AVATAR_LOCATING,
+                MomoAvatarClickTransactionState.AVATAR_IDENTITY_VERIFYING,
+                MomoAvatarClickTransactionState.AVATAR_CLICKING).forEach {
+                owner.transitionAvatarClickState(capture, it, "source proof fixture", {})
+            }
+            owner.settleAvatarOutcome(capture, ProfileScrollOutcome.UNKNOWN, {})
+            assertEquals(MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING, capture.avatarClickState)
+            assertFalse(capture.profileReadCompleted)
+            assertFalse(capture.profileScrollAttempted)
+        }
+    }
+
+    @Test
     fun exhaustedProfileRoundRearmsOnlyWithOriginalFreshSource() {
         val gate = MomoCompletionBackRetryGate(5000L)
         fun admit(key: String?, time: Long, attempts: Int, same: Boolean, forward: Boolean = false) =
