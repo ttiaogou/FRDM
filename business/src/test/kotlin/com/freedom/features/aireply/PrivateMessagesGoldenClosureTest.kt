@@ -4197,7 +4197,7 @@ private val searchListBounds = ScreenRect(0, 293, 720, 1359)
 // SHA256 7a6c166f73caff925104ba56d261d8421cd04092f599f10c61acb941b5da5a0e.
 // All four roots are non-message structures; no left avatar/formal body is exposed.
 
-private fun cardOnlySearchBatch(key: String = "fixture-window"): ChatMessageBatch {
+internal fun cardOnlySearchBatch(key: String = "fixture-window"): ChatMessageBatch {
     val raw = listOf(ScreenRect(0, 293, 720, 304), ScreenRect(0, 304, 720, 989),
         ScreenRect(0, 989, 720, 1060), ScreenRect(0, 1060, 720, 1359))
     return ChatMessageBatch(MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED, key, emptyList(),
