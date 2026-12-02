@@ -24,11 +24,13 @@ internal class MomoPageObservationCoordinator(
     retryDelayMs: Long = 350L,
     maxStabilityRetries: Int = 8,
     fallbackDelayMs: () -> Long,
-    isObservationActive: () -> Boolean = { true }
+    isObservationActive: () -> Boolean = { true },
+    private val createTrace: (String, Long) -> (String, String) -> Unit = { _, _ -> { _, _ -> } }
 ) {
     private val observationCoordinator = sharedCoordinator
     private var pageInspectionTask: ScheduledTask? = null
     private var fullInspectionCallbackToken = 0L
+    private var explicitTrace: ((String, String) -> Unit)? = null
     /** Purpose carried with the next scheduled full observation. */
     var pendingPageReadPurpose = AiReplyPageReadPurpose.FULL_INSPECTION
     /** Startup navigation is page-structure verified and remains bounded. */
@@ -61,10 +63,18 @@ internal class MomoPageObservationCoordinator(
 
     fun hasExplicitInspection(): Boolean = pageInspectionTask != null
 
-    // Keep cancel and clear separate: Runtime reset has ordered cross-owner cancellation.
-    fun cancelExplicitInspectionHandle() { pageInspectionTask?.cancel() }
+    fun diagnosticState(): String =
+        "pending=${pageInspectionTask != null},token=$fullInspectionCallbackToken,purpose=${pendingPageReadPurpose.name},coalesced=${isFullInspectionPending()}"
 
-    fun clearExplicitInspectionHandle() { pageInspectionTask = null }
+    // Keep cancel and clear separate: Runtime reset has ordered cross-owner cancellation.
+    fun cancelExplicitInspectionHandle(reason: String = "OWNER_CANCELLED_HANDLE") {
+        if (pageInspectionTask != null) explicitTrace?.invoke(
+            if (reason == "REPLACED_BY_COALESCED_PAGE_EVENT") "REPLACED" else "CANCELLED", reason)
+        explicitTrace = null
+        pageInspectionTask?.cancel()
+    }
+
+    fun clearExplicitInspectionHandle() { pageInspectionTask = null; explicitTrace = null }
 
 
 
@@ -72,6 +82,8 @@ internal class MomoPageObservationCoordinator(
         // An event/watcher can satisfy an ordinary pending full observation before
         // its explicit timer fires. Retire that timer rather than losing its handle.
         // Protected send/scroll reads are still shielded at their existing entry gates.
+        if (pageInspectionTask != null) explicitTrace?.invoke("CONSUMED", "FULL_OBSERVATION_ENTRY")
+        explicitTrace = null
         ++fullInspectionCallbackToken
         pageInspectionTask?.cancel()
         pageInspectionTask = null
@@ -89,14 +101,29 @@ internal class MomoPageObservationCoordinator(
         cancelFullInspection()
         cancelRegionRefresh()
         val token = ++fullInspectionCallbackToken
+        if (pageInspectionTask != null) explicitTrace?.invoke("REPLACED", "NEW_EXPLICIT_OBSERVATION")
         pageInspectionTask?.cancel()
         pageInspectionTask = null
         pendingPageReadPurpose = purpose
-        pageInspectionTask = observationCoordinator.scheduleReadOnlyObservation(delayMs) observation@{
-            // A cancelled callback must not retire a replacement observation or advance a
-            // new child. Reset/route recovery can also clear the pending slot without reposting.
-            if (token != fullInspectionCallbackToken || pageInspectionTask == null) return@observation
-            onObservationRequested()
+        val trace = createTrace("EXPLICIT_PAGE_OBSERVATION", token)
+        explicitTrace = trace
+        trace("SCHEDULE_REQUESTED", purpose.name)
+        try {
+            pageInspectionTask = observationCoordinator.scheduleReadOnlyObservation(delayMs) observation@{
+                // A cancelled callback must not retire a replacement observation or advance a
+                // new child. Reset/route recovery can also clear the pending slot without reposting.
+                trace("CALLBACK_ENTERED", "TIMER_FIRED")
+                if (token != fullInspectionCallbackToken || pageInspectionTask == null) {
+                    trace("INVALIDATED", "TOKEN_OR_HANDLE_CHANGED")
+                    return@observation
+                }
+                onObservationRequested()
+                trace("CALLBACK_RETURNED", "OBSERVATION_ENTRY_RETURNED")
+            }
+            trace("SCHEDULE_ACCEPTED", "SCHEDULER_RETURNED")
+        } catch (error: Throwable) {
+            trace("SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")
+            throw error
         }
     }
 

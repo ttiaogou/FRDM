@@ -33,7 +33,8 @@ class AccountBrowseRuntime(
     recoveryScheduleRepository: RecoveryScheduleRepository? = null,
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     /** Production selects this business before activating any persisted recovery. */
-    pageSelectedStartup: Boolean = false
+    pageSelectedStartup: Boolean = false,
+    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {}
 ) {
     data class Actions(
         val waitForDynamicTab: () -> Unit,
@@ -52,7 +53,37 @@ class AccountBrowseRuntime(
         val checkFeedListReturned: () -> Unit
     )
 
-    private val stepScheduler = AccountBrowseScheduler(scheduler, canScheduleStep) { performStep() }
+    private val stepScheduler = AccountBrowseScheduler(scheduler, canScheduleStep,
+        createTrace = ::newStepTrace) { performStep() }
+
+    fun pendingObservationDiagnostics(): String =
+        "phase=${phase.name};step=${stepScheduler.diagnosticState()};recovery=${recoveryState().name};" +
+            "checkpointPending=${hasPendingCheckpointVerification()};imagePaging=${session.imagePagingProgress != null}"
+
+    private fun newStepTrace(token: Long): (String, String) -> Unit {
+        val run = currentRunGeneration()
+        val originalPhase = phase.name
+        return { result, reason ->
+            runCatching {
+                if (currentRunGeneration() == run) onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
+                    eventType = "BUSINESS_OBSERVATION_LIFECYCLE",
+                    level = com.freedom.core.logging.RunLogLevel.INFO,
+                    category = com.freedom.core.logging.RunLogCategory.TASK,
+                    component = "AccountBrowseRuntime", message = "Browse step: $result; $reason",
+                    taskId = "ACCOUNT_BROWSE", requestGeneration = run,
+                    traceId = "page-recovery:ACCOUNT_BROWSE:$run",
+                    requestId = "browse-step:$run:$token", actionId = "browse-step:$run:$token",
+                    previousState = originalPhase, currentState = phase.name,
+                    result = result, reason = reason, inputOrigin = "EXISTING_BROWSE_OWNER",
+                    inputOriginEvidence = "token=$token;businessCompletion=false"
+                ))
+            }
+        }
+    }
+
+    fun recordRecoveryObservation(pageKind: String, verified: Boolean) {
+        newStepTrace(-1L)(if (verified) "CHECKPOINT_VERIFIED" else "CHECKPOINT_NOT_CONFIRMED", pageKind)
+    }
     private val dynamicPageRecovery = DynamicPageRecovery(
         scheduler = scheduler,
         targetPackage = targetPackage,
@@ -508,6 +539,7 @@ class AccountBrowseRuntime(
     fun performStep() {
         if (!isSessionEnabled()) {
             // An obsolete scheduled step is not an explicit user stop.
+            newStepTrace(-2L)("STEP_GATE_REJECTED", "SESSION_DISABLED")
             cancelScheduledStep()
             return
         }
@@ -517,8 +549,12 @@ class AccountBrowseRuntime(
                 phase = phase,
                 recoveryState = dynamicPageRecovery.state()
             )
-        ) return
+        ) {
+            newStepTrace(-2L)("STEP_GATE_REJECTED", "INTERACTION_OR_RECOVERY_GATE")
+            return
+        }
 
+        newStepTrace(-2L)("PHASE_DISPATCHED", phase.name)
         when (phase) {
             AccountBrowsePhase.IDLE,
             AccountBrowsePhase.PAUSED -> return

@@ -141,7 +141,9 @@ internal class MomoSocialAdapter(
         val lease: com.freedom.core.runtime.TaskLease,
         val tree: AccessibilityTreeSnapshot
     )
-    private val observedOcrPageTree = java.util.concurrent.atomic.AtomicReference<ObservedOcrPageTree?>()
+    // A structural callback may cause a fresh page read before OCR consumes its original
+    // snapshot. Keep only a tiny, text-free set of exact original observations.
+    private val observedOcrPageTree = java.util.concurrent.atomic.AtomicReference<List<ObservedOcrPageTree>>(emptyList())
 
     override fun isReceivedGreetingsListActivity(activityClass: String): Boolean =
         activityClass == MomoSayHiPageContract.LIST_ACTIVITY
@@ -6228,15 +6230,16 @@ internal class MomoSocialAdapter(
 
 
     override fun inspectChatPage(): ChatPageSnapshot {
-        observedOcrPageTree.set(null)
         val evidenceRun = runCatching { diagnostics.activeRunId() }.getOrNull()
         val evidenceLease = runCatching { captureOcrTaskLease() }.getOrNull()
+        if (evidenceRun == null || evidenceLease == null) observedOcrPageTree.set(emptyList())
         if (inspectPendingInboxIdentityCapture()) {
             // Never expose the pre-navigation chat snapshot while the profile transaction is
             // still pending. Otherwise the model can start while the UI is still on the profile
             // page (or while BACK has not yet restored the chat detail page). The pending flow
             // must finish, confirm the chat page, and only then allow the main pipeline to read
             // the current-window fallback or load history.
+            observedOcrPageTree.set(emptyList())
             return unknownChatPageSnapshot(activityClass())
         }
         val currentActivity = activityClass()
@@ -6251,6 +6254,7 @@ internal class MomoSocialAdapter(
                         "节点采集统一交由受手势/快照闸门保护的外层 listview 与内层 card_list 精确检查"
                 )
             }
+            observedOcrPageTree.set(emptyList())
             return receivedGreetingsListChatPagePlaceholder(targetPackage)
         }
         sayHiGenericChatInspectionBypassActive = false
@@ -6283,7 +6287,10 @@ internal class MomoSocialAdapter(
                 MomoChatListSessionExtraction(null, emptyList(), 0, false)
             }
             Triple(inspection, treeEvidence, window) to chatListExtraction
-        } ?: return unknownChatPageSnapshot(activityClass())
+        } ?: run {
+            observedOcrPageTree.set(emptyList())
+            return unknownChatPageSnapshot(activityClass())
+        }
 
         val (pageEvidence, chatListExtraction) = captured
         val (inspection, treeEvidence, window) = pageEvidence
@@ -6291,6 +6298,7 @@ internal class MomoSocialAdapter(
             it.stage == InboxIdentityCaptureStage.WAITING_LIST_RETURN
         }
         if (awaitingIdentityListReturn != null && inspection.pageType != MomoChatPageType.CHAT_LIST) {
+            observedOcrPageTree.set(emptyList())
             return unknownChatPageSnapshot(activityClass())
         }
         treeEvidence.snapshot?.let { snapshot ->
@@ -6520,7 +6528,8 @@ internal class MomoSocialAdapter(
             sessionComponents.inboxIdentity.lastConfirmedChatDetailSnapshot = result
         }
         // Reuse the text-free tree already produced by this very page observation.
-        // Object identity deliberately rejects copied, superseded or reconstructed pages.
+        // Object identity deliberately rejects copied or reconstructed pages. A later
+        // read of the same window cannot erase the exact earlier observation prematurely.
         runCatching {
             val sourceTree = treeEvidence.snapshot
             if (evidenceRun != null && evidenceLease != null &&
@@ -6528,11 +6537,21 @@ internal class MomoSocialAdapter(
                 result.messageListTarget?.window == window &&
                 sourceTree != null && sourceTree.window == window &&
                 sourceTree.textCapture == com.freedom.core.accessibility.api.NodeTextCapture.NONE &&
-                sourceTree.nodes.size in 1..480 && diagnostics.activeRunId() == evidenceRun &&
-                captureOcrTaskLease() == evidenceLease
+                sourceTree.nodes.size in 1..480 && sourceTree.capturedAtEpochMs > 0L &&
+                diagnostics.activeRunId() == evidenceRun &&
+                captureOcrTaskLease() == evidenceLease && accessibilityGateway.isWindowCurrent(window)
             ) {
-                observedOcrPageTree.set(ObservedOcrPageTree(
-                    java.lang.ref.WeakReference(result), evidenceRun, evidenceLease, sourceTree))
+                val candidate = ObservedOcrPageTree(
+                    java.lang.ref.WeakReference(result), evidenceRun, evidenceLease, sourceTree)
+                observedOcrPageTree.updateAndGet { previous ->
+                    (previous.filter {
+                        it.page.get() != null && it.runId == evidenceRun && it.lease == evidenceLease &&
+                            it.tree.window == window &&
+                            sourceTree.capturedAtEpochMs - it.tree.capturedAtEpochMs in 0L..5_000L
+                    } + candidate).takeLast(3)
+                }
+            } else {
+                observedOcrPageTree.set(emptyList())
             }
         }
         return result
@@ -7796,7 +7815,7 @@ internal class MomoSocialAdapter(
     }
 
     override fun invalidateOcrRecognitionReuse() {
-        observedOcrPageTree.set(null)
+        observedOcrPageTree.set(emptyList())
         // Do not initialize the lazy OCR processor just to retire recognition evidence.
         if (messageComponents.ocrProcessorDelegate.isInitialized()) {
             messageComponents.ocrProcessor.invalidateRecognitionReuse()
@@ -7863,8 +7882,10 @@ internal class MomoSocialAdapter(
         onResult: (ChatMessageBatch) -> Unit
     ) {
         val expectedWindow = page.messageListTarget?.window
-        // Take the single existing source-page candidate, without another tree traversal.
-        val sourcePageTree = observedOcrPageTree.getAndSet(null)
+        // Consume only an exact original page candidate; never fall back to another
+        // page simply because its window, fingerprint or title is similar.
+        val sourcePageTrees = observedOcrPageTree.getAndSet(emptyList())
+        val sourcePageTree = sourcePageTrees.firstOrNull { it.page.get() === page }
         // Capture the original authority's identity for evidence only, not for granting writes.
         val diagnosticRunId = diagnostics.activeRunId()
         val diagnosticLease = captureOcrTaskLease()
@@ -7995,14 +8016,43 @@ internal class MomoSocialAdapter(
                     .joinToString("") { "%02x".format(it) }.take(32)
             ) else null
             runCatching {
-                if (observation != null && sourcePageTree != null &&
-                    sourcePageTree.page.get() === page &&
-                    sourcePageTree.runId == diagnosticRunId &&
-                    sourcePageTree.lease == diagnosticLease &&
-                    sourcePageTree.tree.window == observation.window &&
-                    structuralBatch.capturedAtMillis - sourcePageTree.tree.capturedAtEpochMs in 0L..5_000L
-                ) {
-                    diagnostics.recordOcrSourceTree(observation, sourcePageTree.tree)
+                if (observation != null) {
+                    val missing = when {
+                        sourcePageTree == null && sourcePageTrees.isEmpty() -> "SOURCE_NODE_CANDIDATE_ABSENT"
+                        sourcePageTree == null -> "SOURCE_PAGE_OBJECT_MISMATCH"
+                        sourcePageTree.runId != diagnosticRunId || sourcePageTree.lease != diagnosticLease ->
+                            "SOURCE_RUN_OR_LEASE_MISMATCH"
+                        sourcePageTree.tree.window != observation.window ||
+                            sourcePageTree.tree.windowId != observation.window.windowId ->
+                            "SOURCE_WINDOW_MISMATCH"
+                        sourcePageTree.tree.capturedAtEpochMs <= 0L ||
+                            structuralBatch.capturedAtMillis - sourcePageTree.tree.capturedAtEpochMs !in 0L..5_000L ->
+                            "SOURCE_CAPTURE_TIME_OUTSIDE_WINDOW"
+                        !isRequestCurrent() || !accessibilityGateway.isWindowCurrent(observation.window) ||
+                            diagnostics.activeRunId() != diagnosticRunId ||
+                            captureOcrTaskLease() != diagnosticLease -> "SOURCE_CONTEXT_INVALIDATED"
+                        else -> null
+                    }
+                    if (missing == null && sourcePageTree != null) {
+                        diagnostics.recordOcrSourceTree(observation, sourcePageTree.tree)
+                    } else {
+                        diagnostics.recordInputForRun(observation.runId, observation.input(
+                            "OCR_SOURCE_NODE_EVIDENCE", RunLogLevel.INFO, "MomoSocialAdapter",
+                            "Verified OCR source node tree unavailable"
+                        ).copy(result = "MISSING", reason = missing ?: "SOURCE_NODE_CANDIDATE_ABSENT",
+                            evidenceMissingReason = missing ?: "SOURCE_NODE_CANDIDATE_ABSENT",
+                            capturedAtEpochMs = sourcePageTree?.tree?.capturedAtEpochMs,
+                            inputOriginEvidence = "candidateCount=${sourcePageTrees.size};exactObject=${sourcePageTree != null};batchCapturedAt=${structuralBatch.capturedAtMillis}"))
+                    }
+                } else if (diagnosticRunId != null) {
+                    diagnostics.recordInputForRun(diagnosticRunId, com.freedom.core.logging.RunDiagnosticInput(
+                        eventType = "OCR_SOURCE_NODE_EVIDENCE", level = RunLogLevel.INFO,
+                        category = RunLogCategory.COLLECTION, component = "MomoSocialAdapter",
+                        message = "OCR source association unavailable: incomplete context",
+                        taskId = diagnosticLease?.taskId, requestGeneration = diagnosticLease?.runGeneration,
+                        result = "MISSING", reason = "SOURCE_OCR_CONTEXT_UNAVAILABLE",
+                        evidenceMissingReason = "SOURCE_OCR_CONTEXT_UNAVAILABLE"
+                    ))
                 }
             }
             try {
@@ -8104,7 +8154,7 @@ internal class MomoSocialAdapter(
     }
 
     fun close() {
-        observedOcrPageTree.set(null)
+        observedOcrPageTree.set(emptyList())
         if (messageComponents.ocrProcessorDelegate.isInitialized()) {
             runCatching { messageComponents.ocrProcessor.close() }
         }

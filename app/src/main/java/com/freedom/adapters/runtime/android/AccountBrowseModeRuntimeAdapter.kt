@@ -53,6 +53,8 @@ internal class AccountBrowseModeRuntimeAdapter(
         }
     }
 
+    override fun pendingObservationDiagnostics(): String = workflow().pendingObservationDiagnostics()
+
     override fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean {
         if (taskId != TASK_ID || !isCurrent()) return false
         return workflow().requestPageRecoveryObservation(isCurrent)

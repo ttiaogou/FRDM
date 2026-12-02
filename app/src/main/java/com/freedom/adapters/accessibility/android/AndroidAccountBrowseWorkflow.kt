@@ -65,7 +65,8 @@ internal class AndroidAccountBrowseWorkflow(
     private val recoveryScheduleRepository: RecoveryScheduleRepository? = null,
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     private val currentRunGeneration: () -> Long = { 0L },
-    private val isGlobalTouchActive: () -> Boolean = { false }
+    private val isGlobalTouchActive: () -> Boolean = { false },
+    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {}
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -193,6 +194,7 @@ internal class AndroidAccountBrowseWorkflow(
             pageSelectedStartup = true,
             onResetSession = ::resetAccountBrowseSession,
             onReadOnlyRecoveryObservation = ::observeAccountBrowseRecoveryReadOnly,
+            onDiagnosticLog = onDiagnosticLog,
             actions = AccountBrowseRuntime.Actions(
                 waitForDynamicTab = ::waitForMomoDynamicTab,
                 verifyNavigationAction = ::verifyNavigationAction,
@@ -416,6 +418,8 @@ internal class AndroidAccountBrowseWorkflow(
      */
     /** A recovered route is a wake signal for the existing read-only recovery verifier,
      * not a request to start a new visit or replace a pending dwell/gesture timer. */
+    internal fun pendingObservationDiagnostics(): String = accountBrowseRuntime.pendingObservationDiagnostics()
+
     internal fun requestPageRecoveryObservation(isCurrent: () -> Boolean): Boolean {
         if (!isCurrent() || !isMonitoringRunning() || !isBrowseModeActive()) return false
         observeAccountBrowseRecoveryReadOnly()
@@ -465,6 +469,7 @@ internal class AndroidAccountBrowseWorkflow(
                 routeVerified = verifiedRoute
             )
         }
+        accountBrowseRuntime.recordRecoveryObservation(page.pageKind.name, recovered)
         // Completing recovery is not enough: the phase must agree with the live page.
         // A feed return still has to pass the existing position/stability verifier.
         if (recovered && resumeFeedReturnIfConfirmed(page)) return

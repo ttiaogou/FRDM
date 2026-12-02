@@ -120,6 +120,17 @@ internal class RunIncidentEvidenceStore(
         val snapshot: AccessibilityTreeSnapshot
     )
     private var ocrSourceTree: OcrSourceTree? = null
+    // Only the most recent explicit missing record; never a source tree fallback.
+    private var ocrSourceNodeMissing: RunDiagnosticEvent? = null
+
+    private fun sameOcrSourceContext(candidate: RunDiagnosticEvent, trigger: RunDiagnosticEvent): Boolean =
+        candidate.runId == trigger.runId && candidate.taskId == trigger.taskId &&
+            candidate.inputOrigin == "OCR_BATCH_HASH" && trigger.inputOrigin == "OCR_BATCH_HASH" &&
+            candidate.traceId == trigger.traceId && candidate.observationId == trigger.observationId &&
+            candidate.captureId == trigger.captureId && candidate.requestGeneration == trigger.requestGeneration &&
+            candidate.windowId == trigger.windowId && candidate.packageName == trigger.packageName &&
+            candidate.activityClass == trigger.activityClass && candidate.pageGeneration == trigger.pageGeneration &&
+            candidate.windowGeneration == trigger.windowGeneration
 
     fun rememberOcrSourceTree(context: com.freedom.core.logging.OcrObservationContext,
                               snapshot: AccessibilityTreeSnapshot) {
@@ -135,7 +146,15 @@ internal class RunIncidentEvidenceStore(
         val source = ocrSourceTree?.takeIf {
             it.context.matches(capture.trigger) &&
                 it.snapshot.capturedAtEpochMs <= capture.trigger.timestampEpochMs
-        } ?: return
+        }
+        if (source == null) {
+            val missing = ocrSourceNodeMissing?.takeIf { sameOcrSourceContext(it, capture.trigger) }
+            if (missing != null) {
+                capture.sourceNodeReason = missing.evidenceMissingReason ?: "NO_VERIFIED_SOURCE_NODE_TREE"
+                ocrSourceNodeMissing = null
+            }
+            return
+        }
         // Consume once; share the existing page evidence count/byte limits and writer.
         ocrSourceTree = null
         // Leave one existing evidence slot available for actual fault-time capture.
@@ -378,6 +397,19 @@ internal class RunIncidentEvidenceStore(
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
         drainScreenshot()
+        if (event.eventType == "OCR_SOURCE_NODE_EVIDENCE" && event.result == "MISSING" &&
+            event.inputOrigin == "OCR_BATCH_HASH" && event.evidenceMissingReason?.let {
+                Regex("[A-Za-z0-9_.:-]{1,100}").matches(it)
+            } == true
+        ) {
+            ocrSourceNodeMissing = event
+            // A late admission failure may annotate only its exact already-open incident.
+            for (capture in transactions) {
+                if (capture.key?.family == "OCR" && sameOcrSourceContext(event, capture.trigger) &&
+                    capture.sourceNodeReason == "NO_VERIFIED_SOURCE_NODE_TREE"
+                ) capture.sourceNodeReason = event.evidenceMissingReason ?: "NO_VERIFIED_SOURCE_NODE_TREE"
+            }
+        }
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
         failureStreaks.entries.removeAll { (_, streak) ->
@@ -775,6 +807,7 @@ internal class RunIncidentEvidenceStore(
         failureStreaks.clear()
         ocrSourceFrame = null
         ocrSourceTree = null
+        ocrSourceNodeMissing = null
     }
 
     /** Status is written after all admitted node writes, with exact incident identity. */

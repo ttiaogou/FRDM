@@ -267,6 +267,33 @@ class RunDiagnosticsStabilityTest {
         assertEquals("MISSING", otherEvidence.getJSONObject("lastKnownNodeTree").getString("status"))
     }
 
+    @Test fun sourceNodeMissingReasonBelongsOnlyToExactOcrObservation() {
+        val directory = temporary.newFolder("ocr-node-missing", "run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L, window, "a".repeat(32))
+        val missing = source.input("OCR_SOURCE_NODE_EVIDENCE", RunLogLevel.INFO, "MomoSocialAdapter",
+            "source absent").copy(result = "MISSING", evidenceMissingReason = "SOURCE_PAGE_OBJECT_MISMATCH")
+            .toEvent("run", 1L, 100L, 100L)
+        store.observe(missing, emptyList())
+        val unrelated = source.copy(observationId = "b".repeat(32))
+            .input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin", "OCR_ENGINE_RECOVERY")
+            .toEvent("run", 2L, 110L, 110L)
+        store.observe(unrelated, listOf(missing))
+        val exact = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin", "OCR_ENGINE_RECOVERY")
+            .toEvent("run", 3L, 120L, 120L)
+        store.observe(exact, listOf(missing, unrelated))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        val otherStatus = JSONObject(File(incidents.single { it.name == "incident-2" }, "node_tree_status.json").readText())
+        val exactStatus = JSONObject(File(incidents.single { it.name == "incident-3" }, "node_tree_status.json").readText())
+        assertEquals("NO_VERIFIED_SOURCE_NODE_TREE", otherStatus.getString("lastKnownReason"))
+        assertEquals("SOURCE_PAGE_OBJECT_MISMATCH", exactStatus.getString("lastKnownReason"))
+        assertEquals("MISSING", exactStatus.getString("lastKnownStatus"))
+        assertTrue(RunIncidentEvidenceStore.pageEvidenceFiles(directory).isEmpty())
+    }
+
     @Test fun screenshotWorkerRejectsQueueingBehindAStalledCapture() {
         val worker = createIncidentScreenshotWorker()
         val entered = CountDownLatch(1)

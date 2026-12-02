@@ -62,13 +62,15 @@ class PageRecoveryHandoffTest {
         val ai = Owner(RunMode.AI_REPLY, tasks, clock)
         val browse = Owner(RunMode.ACCOUNT_BROWSE, tasks, clock)
         val notices = ArrayDeque<() -> Unit>()
+        val diagnosticEvents = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
         val coordinator = RunSessionCoordinator(
             state = state,
             runtimes = mapOf(ai.mode to ai, browse.mode to browse),
             log = RuntimeLogSink { },
             generationClock = clock,
             taskCoordinator = tasks,
-            scheduleRecoveryNotification = { notices.addLast(it) }
+            scheduleRecoveryNotification = { notices.addLast(it) },
+            onDiagnosticLog = { diagnosticEvents += it }
         )
         init { coordinator.synchronizeRunRequest() }
 
@@ -89,6 +91,23 @@ class PageRecoveryHandoffTest {
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
         }
+    }
+
+    @Test fun recoveryDiagnosticsRetainSameTaskRouteAndActualNotificationOrder() {
+        val f = Fixture()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        f.start(task, RunMode.AI_REPLY)
+        f.unknown()
+        f.verifiedNestedPage()
+        f.drain()
+        val events = f.diagnosticEvents.filter { it.eventType == "PAGE_RECOVERY_HANDOFF" }
+        assertEquals(listOf("INTERRUPTED", "READY", "NOTIFICATION_SCHEDULE_REQUESTED",
+            "NOTIFICATION_SCHEDULE_ACCEPTED", "NOTIFICATION_DISPATCHED", "NOTIFICATION_ACCEPTED"),
+            events.map { it.result })
+        assertEquals(setOf(task), events.map { it.taskId }.toSet())
+        assertEquals(1, events.map { it.traceId }.toSet().size)
+        assertEquals(1, events.map { it.actionId }.toSet().size)
+        assertTrue(events.all { it.inputOriginEvidence?.contains("businessCompletion=false") == true })
     }
 
     @Test fun sameTaskRecoveryWakesEachBusinessExactlyOncePerEpisodeWithoutRestart() {

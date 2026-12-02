@@ -19,6 +19,9 @@ interface ModeRuntimePort {
      * grant a send/gesture capability. False leaves the notification eligible for recheck. */
     fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean = false
 
+    /** Diagnostic snapshot of existing pending handles; no scheduling or state mutation. */
+    fun pendingObservationDiagnostics(): String = "UNAVAILABLE"
+
     /** Save existing business progress, without activating recovery or granting UI authority. */
     fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) = Unit
 

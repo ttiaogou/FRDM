@@ -976,7 +976,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             recoveryScheduleRepository = root.recoveryScheduleRepository,
             recoveryTransactionManager = root.recoveryTransactionManager,
             currentRunGeneration = { runSessionCoordinator.currentRunGeneration() },
-            isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive }
+            isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
+            onDiagnosticLog = addDiagnosticLog
         )
     }
     val accountBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {
@@ -1028,7 +1029,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             initiallyServiceConnected = false,
             scheduleRecoveryNotification = { notify ->
                 pageObservationCoordinator.scheduleReadOnlyObservation(0L, notify)
-            }
+            },
+            onDiagnosticLog = addDiagnosticLog
         )
     }
     // Service-scoped platform-neutral routing gateway. Existing runtime dispatch order

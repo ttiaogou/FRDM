@@ -362,14 +362,31 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordOcrSourceTree(source: com.freedom.core.logging.OcrObservationContext,
                                      snapshot: AccessibilityTreeSnapshot) {
         val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
+        fun missing(reason: String) {
+            runCatching {
+                recordInputForRun(source.runId, source.input("OCR_SOURCE_NODE_EVIDENCE",
+                    RunLogLevel.INFO, "RunDiagnosticsManager", "OCR source node evidence not admitted")
+                    .copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
+                        capturedAtEpochMs = snapshot.capturedAtEpochMs))
+            }
+        }
         if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.size !in 1..480 ||
             snapshot.window != source.window || snapshot.windowId != source.window.windowId ||
-            state.ocrSourceTreeWritePending || !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+            snapshot.capturedAtEpochMs <= 0L || !source.observationId.matches(Regex("[0-9a-f]{32}"))) {
+            missing("SOURCE_NODE_SNAPSHOT_INVALID")
+            return
+        }
+        if (state.ocrSourceTreeWritePending || !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) {
+            missing("SOURCE_NODE_QUEUE_ADMISSION_REJECTED")
+            return
+        }
         state.ocrSourceTreeWritePending = true
         try {
             writer.execute {
                 try {
                     state.incidentStore.rememberOcrSourceTree(source, snapshot)
+                } catch (_: Exception) {
+                    missing("SOURCE_NODE_WRITER_EXCEPTION")
                 } finally {
                     synchronized(this) { state.ocrSourceTreeWritePending = false }
                 }
@@ -377,6 +394,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         } catch (_: RejectedExecutionException) {
             state.ocrSourceTreeWritePending = false
             state.incidentQueueRejected++
+            missing("SOURCE_NODE_WRITER_QUEUE_REJECTED")
         }
     }
 

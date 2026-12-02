@@ -1,5 +1,8 @@
 package com.freedom.application.runtime
 
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.ModeRuntimePort
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.runtime.RunStateRepository
@@ -41,7 +44,8 @@ class RunSessionCoordinator(
     private val onUserRunEnded: () -> Unit = {},
     initiallyServiceConnected: Boolean = true,
     /** Dispatch the recovery notice through the existing read-only observation scheduler. */
-    private val scheduleRecoveryNotification: (() -> Unit) -> Unit = { it() }
+    private val scheduleRecoveryNotification: (() -> Unit) -> Unit = { it() },
+    private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = {}
 ) {
 
     private var observedRunRequested: Boolean = false
@@ -99,6 +103,30 @@ class RunSessionCoordinator(
         runCatching {
             log.append("页面运行时[${state.lifecycle}]：taskId=${state.taskId}；mode=${state.mode}；" +
                 "runGeneration=${state.runGeneration}；routeRevision=${state.routeRevision}；reason=$reason")
+        }
+    }
+
+    /** Read-only description of the existing route and owner, not a recovery decision. */
+    private fun recordPageRecovery(state: PageRuntimeSessionState, result: String, reason: String,
+                                   previousRouteRevision: Long? = null) {
+        runCatching {
+            if (state.runGeneration != runGeneration) return
+            val pending = if (pageRuntime?.routeRevision == state.routeRevision &&
+                pageRuntime?.taskId == state.taskId
+            ) runCatching { runtimes[state.mode]?.pendingObservationDiagnostics() }
+                .getOrNull() ?: "UNAVAILABLE" else "NOT_SAMPLED_STALE_ROUTE"
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "PAGE_RECOVERY_HANDOFF", level = RunLogLevel.INFO,
+                category = RunLogCategory.TASK, component = "RunSessionCoordinator",
+                message = "Page recovery handoff: $result; $reason",
+                taskId = state.taskId, requestGeneration = state.runGeneration,
+                traceId = "page-recovery:${state.taskId}:${state.runGeneration}",
+                actionId = "route:${state.routeRevision}",
+                currentState = state.lifecycle.name, result = result, reason = reason,
+                inputOrigin = "PAGE_RUNTIME",
+                inputOriginEvidence = "routeRevision=${state.routeRevision};previousRouteRevision=${previousRouteRevision ?: "UNKNOWN"};" +
+                    "mode=${state.mode};ownerPending=$pending;businessCompletion=false"
+            ))
         }
     }
 
@@ -227,6 +255,7 @@ class RunSessionCoordinator(
             .also {
                 pendingPageRecoveryRevision = it.routeRevision
                 publishPageRuntime(it)
+                recordPageRecovery(it, "INTERRUPTED", "PAGE_UNCLASSIFIED", current.routeRevision)
             }
     }
 
@@ -275,6 +304,8 @@ class RunSessionCoordinator(
         if (!isCurrent()) return
         // Claim the notification before scheduling; repeated READY samples are idempotent.
         pendingPageRecoveryRevision = null
+        recordPageRecovery(ready, "READY", "EXACT_TASK_LEASE_CONFIRMED")
+        recordPageRecovery(ready, "NOTIFICATION_SCHEDULE_REQUESTED", "ORIGINAL_OWNER_RECHECK")
         fun retryIfStillReady() {
             if (pageRuntime == ready && isPageObservationAllowed() &&
                 ready.runGeneration == runGeneration && pendingPageRecoveryRevision == null
@@ -286,11 +317,14 @@ class RunSessionCoordinator(
                     // A renewed lease on this same route needs a new, exact delivery.
                     // A departed route/run can never revive the old notification.
                     retryIfStillReady()
+                    recordPageRecovery(ready, "NOTIFICATION_INVALIDATED", "ROUTE_OR_LEASE_CHANGED")
                 } else {
+                    recordPageRecovery(ready, "NOTIFICATION_DISPATCHED", "EXACT_ROUTE_AND_LEASE")
                     val delivery = runCatching {
                         runtimes[ready.mode]?.onPageRecovered(ready.taskId, isCurrent) == true
                     }
                     if (delivery.getOrDefault(false)) {
+                        recordPageRecovery(ready, "NOTIFICATION_ACCEPTED", "OBSERVATION_ONLY")
                         runCatching {
                             log.append("页面恢复接力[OBSERVATION_REQUESTED]：taskId=${ready.taskId}；" +
                                 "runGeneration=${ready.runGeneration}；routeRevision=$routeRevision；" +
@@ -298,6 +332,7 @@ class RunSessionCoordinator(
                         }
                     } else {
                         retryIfStillReady()
+                        recordPageRecovery(ready, "NOTIFICATION_REJECTED", "OWNER_NOT_ACCEPTED")
                         delivery.exceptionOrNull()?.let { error ->
                             runCatching { log.recordException("RunSessionCoordinator", "page_recovery_handoff_failed",
                                 "业务恢复观察通知失败；保留原路由等待重检", error) }
@@ -306,8 +341,11 @@ class RunSessionCoordinator(
                 }
             }
         }
-        runCatching { scheduleRecoveryNotification(notify) }.onFailure { error ->
+        runCatching { scheduleRecoveryNotification(notify) }.onSuccess {
+            recordPageRecovery(ready, "NOTIFICATION_SCHEDULE_ACCEPTED", "SCHEDULER_RETURNED")
+        }.onFailure { error ->
             retryIfStillReady()
+            recordPageRecovery(ready, "NOTIFICATION_SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")
             runCatching { log.recordException("RunSessionCoordinator", "page_recovery_notification_schedule_failed",
                 "业务恢复观察通知调度失败；保留原路由等待重检", error) }
         }

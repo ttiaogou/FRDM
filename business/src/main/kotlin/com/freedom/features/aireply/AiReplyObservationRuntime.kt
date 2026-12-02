@@ -380,7 +380,8 @@ class AiReplyObservationRuntime(
                 chooseRandomInt(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS)
                     .coerceIn(LOW_FREQUENCY_IDLE_MIN_SECONDS, LOW_FREQUENCY_IDLE_MAX_SECONDS) * 1_000L
             },
-            isObservationActive = isAiReplyActive
+            isObservationActive = isAiReplyActive,
+            createTrace = ::newObservationTrace
         )
     }
     /** Diagnostic-only deduplication; never grants UI authority or consumes a receipt. */
@@ -435,7 +436,8 @@ class AiReplyObservationRuntime(
                     scheduleOcrReadRecheck("STRUCTURE_RESULT_REJECTED")
                     true
                 } else false
-            }
+            },
+            createTrace = ::newObservationTrace
         )
     }
 
@@ -1262,6 +1264,8 @@ class AiReplyObservationRuntime(
             purpose = pageRead.purpose,
             failure = pageRead.failure
         )
+        newObservationTrace("PAGE_CHECKPOINT_OBSERVATION", pageRead.observationGeneration)(
+            observationDecision.status.name, observationDecision.reason)
         diagnosePendingIdentityReturn(observationDecision, inspection)
         if (waitForOwnedIdentityNavigationEvidence(observationDecision)) return
         if (observationDecision.status == ObservationStatus.TEMPORARILY_UNAVAILABLE) {
@@ -4877,6 +4881,37 @@ class AiReplyObservationRuntime(
                         (pageObservationCoordinator.lastPageInspection?.pageKind == ChatPageKind.CHAT_LIST &&
                             receivedGreetingsTaskFlow.traversalStatus() == ReceivedGreetingsTraversalStatus.NAVIGATING))))
 
+    /** Diagnostic projection only: all pending handles remain with their current owner. */
+    fun pendingObservationDiagnostics(): String =
+        "phase=${sessionManagerState.name};explicit=${pageObservationCoordinator.diagnosticState()};" +
+            messageReadCoordinator.diagnosticState() + ";recoveryPending=${recoveryContext.pending};" +
+            "sendProof=${isSendConfirmationPending()};sendControl=${isSendControlRecoveryPending()};" +
+            "draft=${isConversationDraftPending()};privateFollowUp=${isPrivateFollowUpActive()}"
+
+    private fun newObservationTrace(kind: String, token: Long): (String, String) -> Unit {
+        val task = taskOwnership.activeTaskId() ?: "UNKNOWN"
+        val run = currentRunGeneration()
+        val phase = sessionManagerState.name
+        val request = "$kind:$run:$token"
+        return { result, reason ->
+            // The active diagnostic sink is run-scoped. A retired run must not write
+            // into a new run merely to report that a late callback was ignored.
+            runCatching {
+                if (currentRunGeneration() == run) onDiagnosticLog(RunDiagnosticInput(
+                    eventType = "BUSINESS_OBSERVATION_LIFECYCLE", level = RunLogLevel.INFO,
+                    category = RunLogCategory.TASK, component = "AiReplyObservationRuntime",
+                    message = "Observation $kind: $result; $reason",
+                    taskId = task, requestGeneration = run,
+                    traceId = "page-recovery:$task:$run", requestId = request, actionId = request,
+                    previousState = phase, currentState = sessionManagerState.name,
+                    result = result, reason = reason,
+                    inputOrigin = "EXISTING_OBSERVATION_OWNER",
+                    inputOriginEvidence = "kind=$kind;token=$token;sessionActionGeneration=$sessionActionGeneration;businessCompletion=false"
+                ))
+            }
+        }
+    }
+
     fun requestPageRouteObservation(): Boolean {
         if (!isAiReplyActive() || !sessionRunStarted) return false
         if (isPrivateFollowUpActive()) {
@@ -5272,7 +5307,7 @@ class AiReplyObservationRuntime(
                 onLog("AI 页面观察[ACTIVE_RECHECK_RETAINED]：保留已排定的手势复查；event=${event.type}")
                 return
             }
-            pageObservationCoordinator.cancelExplicitInspectionHandle()
+            pageObservationCoordinator.cancelExplicitInspectionHandle("REPLACED_BY_COALESCED_PAGE_EVENT")
             pageObservationCoordinator.clearExplicitInspectionHandle()
             if (receivedGreetingsPageProbePending) {
                 pageObservationCoordinator.pendingPageReadPurpose = AiReplyPageReadPurpose.RECEIVED_GREETINGS
@@ -6721,19 +6756,40 @@ class AiReplyObservationRuntime(
                 onLog("AI 消息复读：${draftAdmission.reason}；detail=${draftAdmission.detail}；" +
                     "nextAction=${draftAdmission.recoveryAction}；attempt=${messageReadCoordinator.draftReadRetries}/2；保持当前页面")
                 val retryGeneration = ++messageReadCoordinator.draftRetryGeneration
-                messageReadCoordinator.draftRetryTask = scheduler.schedule(700L * messageReadCoordinator.draftReadRetries) {
-                    if (retryGeneration != messageReadCoordinator.draftRetryGeneration) return@schedule
-                    messageReadCoordinator.draftRetryTask = null
-                    if (visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration ||
-                        !isAiReplyActive()
-                    ) return@schedule
-                    val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
-                    if (fresh == null || !hasSameWindowSession(snapshot, fresh)) {
-                        onLog("AI 消息复读停止：窗口或会话已变化；交回原任务只读复核")
-                        scheduleOcrReadRecheck("DRAFT_RETRY_PAGE_UNVERIFIED")
-                        return@schedule
+                val trace = newObservationTrace("DRAFT_READ_RETRY", retryGeneration)
+                messageReadCoordinator.draftRetryTrace = trace
+                trace("SCHEDULE_REQUESTED", "MESSAGE_RECHECK_REQUIRED")
+                try {
+                    messageReadCoordinator.draftRetryTask = scheduler.schedule(700L * messageReadCoordinator.draftReadRetries) {
+                        trace("CALLBACK_ENTERED", "TIMER_FIRED")
+                        if (retryGeneration != messageReadCoordinator.draftRetryGeneration) {
+                            trace("INVALIDATED", "RETRY_GENERATION_CHANGED")
+                            return@schedule
+                        }
+                        messageReadCoordinator.draftRetryTask = null
+                        messageReadCoordinator.draftRetryTrace = null
+                        if (visit != messageReadCoordinator.draftVisitToken || run != sessionActionGeneration ||
+                            !isAiReplyActive()
+                        ) {
+                            trace("INVALIDATED", "VISIT_RUN_OR_RUNTIME_CHANGED")
+                            return@schedule
+                        }
+                        val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
+                        if (fresh == null || !hasSameWindowSession(snapshot, fresh)) {
+                            trace("CHECKPOINT_REJECTED", "ORIGINAL_WINDOW_UNVERIFIED")
+                            onLog("AI 消息复读停止：窗口或会话已变化；交回原任务只读复核")
+                            scheduleOcrReadRecheck("DRAFT_RETRY_PAGE_UNVERIFIED")
+                            trace("HANDED_BACK", "FRESH_PAGE_RECHECK_REQUESTED")
+                            return@schedule
+                        }
+                        trace("SOURCE_WINDOW_VERIFIED", "SAME_WINDOW_SESSION")
+                        readVisibleMessages(fresh)
+                        trace("CALLBACK_RETURNED", "READ_ENTRY_RETURNED")
                     }
-                    readVisibleMessages(fresh)
+                    trace("SCHEDULE_ACCEPTED", "SCHEDULER_RETURNED")
+                } catch (error: Throwable) {
+                    trace("SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")
+                    throw error
                 }
                 return
             }
@@ -9933,7 +9989,7 @@ class AiReplyObservationRuntime(
         delayMs: Long,
         purpose: AiReplyPageReadPurpose = AiReplyPageReadPurpose.FULL_INSPECTION
     ) {
-        cancelMessageReadRetry()
+        messageReadCoordinator.cancelMessageReadRetry("REPLACED_BY_FULL_INSPECTION")
         pageObservationCoordinator.scheduleExplicitFullInspection(delayMs, purpose, ::runFullInspection)
     }
 
@@ -9955,30 +10011,49 @@ class AiReplyObservationRuntime(
 
         messageReadCoordinator.messageReadRetryCount += 1
         val retryGeneration = ++messageReadCoordinator.messageReadRetryGeneration
-        messageReadCoordinator.messageReadRetryTask = scheduler.schedule(MESSAGE_LIST_RETRY_DELAY_MS) {
-            if (retryGeneration != messageReadCoordinator.messageReadRetryGeneration) return@schedule
-            messageReadCoordinator.messageReadRetryTask = null
-            if (!isAiReplyActive() || !chatPagePort.supportsTargetPackage(targetPackage())) {
-                cancelMessageReadRetry()
-                return@schedule
-            }
+        val trace = newObservationTrace("MESSAGE_LIST_RETRY", retryGeneration)
+        messageReadCoordinator.messageReadRetryTrace = trace
+        trace("SCHEDULE_REQUESTED", "MESSAGE_LIST_UNAVAILABLE")
+        try {
+            messageReadCoordinator.messageReadRetryTask = scheduler.schedule(MESSAGE_LIST_RETRY_DELAY_MS) {
+                trace("CALLBACK_ENTERED", "TIMER_FIRED")
+                if (retryGeneration != messageReadCoordinator.messageReadRetryGeneration) {
+                    trace("INVALIDATED", "RETRY_GENERATION_CHANGED")
+                    return@schedule
+                }
+                messageReadCoordinator.messageReadRetryTask = null
+                messageReadCoordinator.messageReadRetryTrace = null
+                if (!isAiReplyActive() || !chatPagePort.supportsTargetPackage(targetPackage())) {
+                    trace("INVALIDATED", "RUNTIME_OR_PACKAGE_CHANGED")
+                    cancelMessageReadRetry()
+                    return@schedule
+                }
 
-            // The snapshot and node paths are deliberately refreshed after the delay. If the
-            // user navigated away, the current page contract will reject the read without using
-            // the previous chat's locator.
-            val refreshed = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
-            if (refreshed == null || refreshed.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-                refreshed.packageName != targetPackage() ||
-                refreshed.messageListTarget == null || refreshed.inputFieldTarget == null
-            ) {
+                // The snapshot and node paths are deliberately refreshed after the delay. If the
+                // user navigated away, the current page contract will reject the read without using
+                // the previous chat's locator.
+                val refreshed = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
+                if (refreshed == null || refreshed.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+                    refreshed.packageName != targetPackage() ||
+                    refreshed.messageListTarget == null || refreshed.inputFieldTarget == null
+                ) {
+                    pageObservationCoordinator.lastPageInspection = refreshed
+                    pageObservationCoordinator.lastRegionFingerprint = ""
+                    cancelMessageReadRetry()
+                    trace("CHECKPOINT_REJECTED", "MESSAGE_LIST_PAGE_UNVERIFIED")
+                    scheduleOcrReadRecheck("MESSAGE_LIST_PAGE_UNVERIFIED")
+                    trace("HANDED_BACK", "FRESH_PAGE_RECHECK_REQUESTED")
+                    return@schedule
+                }
+                trace("READ_LOCATORS_PRESENT", "MESSAGE_LIST_AND_INPUT_LOCATORS_PRESENT")
                 pageObservationCoordinator.lastPageInspection = refreshed
-                pageObservationCoordinator.lastRegionFingerprint = ""
-                cancelMessageReadRetry()
-                scheduleOcrReadRecheck("MESSAGE_LIST_PAGE_UNVERIFIED")
-                return@schedule
+                readVisibleMessages(refreshed)
+                trace("CALLBACK_RETURNED", "READ_ENTRY_RETURNED")
             }
-            pageObservationCoordinator.lastPageInspection = refreshed
-            readVisibleMessages(refreshed)
+            trace("SCHEDULE_ACCEPTED", "SCHEDULER_RETURNED")
+        } catch (error: Throwable) {
+            trace("SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")
+            throw error
         }
     }
 
@@ -10048,6 +10123,7 @@ class AiReplyObservationRuntime(
         }
         // Persist first. No send receipt, processed flag or quota is created here.
         messageReadCoordinator.deferredPrivateReadReturnVisit = messageReadCoordinator.draftVisitToken
+        messageReadCoordinator.recordDraftRetryCancellation("VISUAL_READ_DEFERRED")
         messageReadCoordinator.draftRetryTask?.cancel()
         messageReadCoordinator.draftRetryTask = null
         onLog("PRIVATE_READ_DEFERRED：稳定非文本内容无可信待回复文字；保留原会话；本轮延期；不计成功")
