@@ -2,6 +2,9 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.ActionTargetEvidence
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.api.GlobalActionEvidence
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -49,7 +52,7 @@ class MomoIdentityProfileRecoveryTest {
         fun result(status: GestureExecutionStatus, id: String, at: Long) =
             gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(status), id, window, at)
 
-        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.REJECTED, "rejected", 1000L))
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "rejected-before-dispatch", 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
         assertTrue(gate.mayAttempt(window, 1500L))
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "deferred", 1500L))
@@ -68,10 +71,32 @@ class MomoIdentityProfileRecoveryTest {
         assertNull(policy.classifySubmission(GestureSubmission.ACCEPTED, true))
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
             policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, false))
-        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
+        assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, false))
+        assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.REJECTED))
+        assertEquals(ProfileScrollOutcome.UNKNOWN,
+            policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, true))
         assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, true))
+    }
+
+    @Test
+    fun dispatchAndClickSourceFactsDoNotInventSuccessOrFailure() {
+        val row = ScreenRect(10, 10, 100, 100)
+        fun hit(id: String?, bounds: ScreenRect?, clickable: Boolean) =
+            MomoSayHiRowClickHitPolicy.evaluate(row, id, null, bounds, clickable).evidence
+        assertEquals(ActionTargetEvidence.MISSING, hit(null, null, false))
+        assertEquals(ActionTargetEvidence.MISSING, hit("img_avatar", null, false))
+        assertEquals(ActionTargetEvidence.CONFLICT, hit("vip_badge", null, false))
+        assertEquals(ActionTargetEvidence.CONFLICT, hit("row", ScreenRect(0, 0, 5, 5), true))
+        assertEquals(ActionTargetEvidence.VERIFIED, hit("row", row, true))
+        assertEquals(ActionDispatchFact.ADMITTED, GestureSubmission.ACCEPTED.dispatchFact)
+        assertEquals(ActionDispatchFact.NOT_DISPATCHED, GestureSubmission.DEFERRED_NOT_READY.dispatchFact)
+        assertEquals(ActionDispatchFact.UNKNOWN, GestureSubmission.REJECTED.dispatchFact)
+        assertEquals(ActionDispatchFact.COMPLETED, GestureExecutionStatus.COMPLETED.dispatchFact)
+        assertFalse(GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "platform").accepted)
+        assertFalse(GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "gate").accepted)
+        assertTrue(GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "platform").accepted)
     }
 
     @Test
@@ -167,7 +192,7 @@ class MomoIdentityProfileRecoveryTest {
             }
         }
         val rejected = begin()
-        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.REJECTED, {})
+        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.DEFERRED, {})
         assertNull(state.pendingInboxIdentityCapture)
         assertFalse(state.hasIdentityConflict(key))
         assertFalse(state.hasReturnReinspection(key))
@@ -180,7 +205,7 @@ class MomoIdentityProfileRecoveryTest {
         assertTrue(state.pendingInboxIdentityCapture === retry)
         val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
-            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.REJECTED), "first", window, 1000L))
+            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.DEFERRED), "first", window, 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
         assertTrue(gate.mayAttempt(window, 1500L))
         assertEquals(ProfileScrollOutcome.COMPLETED,

@@ -1,5 +1,6 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.features.aireply.domain.message.ChatMessage
@@ -1571,9 +1572,9 @@ class AiReplyDraftCoordinator(
      * record. A duplicate/old completion cannot wake a different send attempt.
      * No confirmation, count, retry-send or UI permission is granted here.
      */
-    private fun sendCompletionObservation(sendAttemptId: String, requestGeneration: Long): () -> Unit {
+    private fun sendCompletionObservation(sendAttemptId: String, requestGeneration: Long): (GestureExecutionResult) -> Unit {
         val delivered = AtomicBoolean(false)
-        return {
+        return { result ->
             if (delivered.compareAndSet(false, true)) {
                 runCatching {
                     scheduler.schedule(0L) {
@@ -1585,7 +1586,9 @@ class AiReplyDraftCoordinator(
                             } == true
                         }
                         if (!matches) return@schedule
-                        onLog("AI 发送确认[GESTURE_COMPLETED_RECHECK]：sendAttemptId=${sendAttemptId.take(12)}；主动请求新鲜只读观察；不标记发送成功")
+                        val tag = if (result.status == com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)
+                            "GESTURE_COMPLETED_RECHECK" else "GESTURE_TERMINAL_RECHECK"
+                        onLog("AI 发送确认[$tag]：sendAttemptId=${sendAttemptId.take(12)}；fact=${result.dispatchFact}；主动请求新鲜只读观察；不标记发送成功")
                         onSendConfirmationObservationRequested()
                     }
                 }.onFailure {

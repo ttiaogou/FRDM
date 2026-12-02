@@ -115,6 +115,20 @@ class MomoPrivateFollowUpRecoveryTest {
         assertEquals(0, f.opens)
     }
 
+    @Test fun provenUnsubmittedSendReturnsToVerifiedSelectionInsteadOfWaitingForAnImpossibleReceipt() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_SELECTION
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_SEND_RESULT) { _ ->
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.WAIT_SELECTION, f.child.stage)
+        assertFalse(f.child.inFlight)
+        assertNull(f.child.image.sendAttempt)
+        assertEquals(PrivateChatFollowUpProgress.ACTIVE, f.controller.progress())
+        assertEquals(0, f.opens)
+    }
+
     @Test fun selectionRecoveryRequiresPositiveZeroAndInterceptionKeepsVerifiedOn() {
         val pkg = "com.immomo.momo"
         val window = WindowRef(pkg, "AlbumActivity", 10L, 3)

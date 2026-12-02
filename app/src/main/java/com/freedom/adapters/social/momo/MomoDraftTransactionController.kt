@@ -8,7 +8,7 @@ import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
-import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.runtime.TaskLease
@@ -92,7 +92,7 @@ internal class MomoDraftTransactionController(
     override fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
-        onGestureCompleted: () -> Unit
+        onGestureResult: (GestureExecutionResult) -> Unit
     ): ChatDraftInputResult {
         if (!isAiReplyUiOperationOwned() || !isBoundAiReplyUiOperationOwned(target.taskLease)) {
             return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "TASK_OWNERSHIP_LOST")
@@ -219,10 +219,8 @@ internal class MomoDraftTransactionController(
                     )
                 }
                 val submission = gesturePolicy.execute(request, GestureExecutionListener { result ->
-                    onLog("AI 发送手势回调：status=${result.status}; reason=${result.reason}")
-                    if (result.status == GestureExecutionStatus.COMPLETED) {
-                        onGestureCompleted()
-                    }
+                    onLog("AI 发送手势回调：status=${result.status}; fact=${result.dispatchFact}; reason=${result.reason}")
+                    onGestureResult(result)
                 })
                 if (submission == GestureSubmission.ACCEPTED) {
                     ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)

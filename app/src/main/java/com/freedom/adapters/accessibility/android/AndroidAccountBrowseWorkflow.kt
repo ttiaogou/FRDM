@@ -1127,10 +1127,12 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.recoveryBackAttempts++
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 页面层级返回"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + NAVIGATION_ACTION_EVENT_WINDOW_MS
-        val accepted = runCatching {
+        val receipt = runCatching {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        }.getOrDefault(false)
-        if (!accepted) {
+        }.getOrElse { com.freedom.core.accessibility.api.GlobalActionEvidence(
+            com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION") }
+        addLog("浏览 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
+        if (!receipt.accepted) {
             pauseAccountBrowse("当前已识别为陌陌子页面，但系统未接受返回操作；停止自动导航")
             return
         }
@@ -2618,7 +2620,12 @@ internal class AndroidAccountBrowseWorkflow(
         }
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 返回详情"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + 1_500L
-        if (!accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)) {
+        val receipt = runCatching {
+            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        }.getOrElse { com.freedom.core.accessibility.api.GlobalActionEvidence(
+            com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION") }
+        addLog("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
+        if (!receipt.accepted) {
             beginDynamicNavigationRecovery("详情页面身份已确认，但系统未接受返回操作")
             return
         }

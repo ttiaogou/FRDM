@@ -46,7 +46,7 @@ internal class MomoBrowseAdapterComponents(
         performGlobalBack = {
             accessibilityGateway.performGlobalAction(
                 com.freedom.core.accessibility.api.GlobalAccessibilityAction.BACK
-            )
+            ).accepted
         },
         config = navigationConfig
     )

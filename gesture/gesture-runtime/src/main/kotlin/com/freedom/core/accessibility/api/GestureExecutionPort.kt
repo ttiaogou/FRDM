@@ -26,7 +26,7 @@ interface GestureExecutionPort {
         canDispatch: () -> Boolean,
         onPlatformDispatch: () -> Unit
     ): GestureSubmission {
-        if (!runCatching(canDispatch).getOrDefault(false)) return GestureSubmission.REJECTED
+        if (!runCatching(canDispatch).getOrDefault(false)) return GestureSubmission.DEFERRED_NOT_READY
         return dispatchGesture(spec, listener, onPlatformDispatch)
     }
 

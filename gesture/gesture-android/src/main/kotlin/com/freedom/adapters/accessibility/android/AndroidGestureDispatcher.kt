@@ -85,17 +85,17 @@ class AndroidGestureDispatcher(
             )
             addAll(spec.additionalStrokes)
         }
-        if (strokes.isEmpty()) return GestureSubmission.REJECTED
+        if (strokes.isEmpty()) return GestureSubmission.DEFERRED_NOT_READY
 
         // Convert every path before beginning platform dispatch. A malformed later segment must
         // never leave a finger-down prefix with no valid continuation or release geometry.
         val paths = strokes.map { stroke ->
-            AndroidGesturePathFactory.create(stroke.commands) ?: return GestureSubmission.REJECTED
+            AndroidGesturePathFactory.create(stroke.commands) ?: return GestureSubmission.DEFERRED_NOT_READY
         }
         val hasContinuation = strokes.drop(1).any { it.continuationOfPrevious }
         if (hasContinuation && (!strokes.first().willContinue ||
                 strokes.drop(1).any { !it.continuationOfPrevious } || strokes.last().willContinue)
-        ) return GestureSubmission.REJECTED
+        ) return GestureSubmission.DEFERRED_NOT_READY
 
         if (spec.dispatchPurpose == GestureDispatchPurpose.INTERNAL_CALIBRATION) {
             val activePackage = currentActiveWindowPackage()
@@ -104,7 +104,7 @@ class AndroidGestureDispatcher(
                     "内部校准派发被拒绝：Freedom 校准页面不在最前台",
                     SystemClock.uptimeMillis()
                 )
-                return GestureSubmission.REJECTED
+                return GestureSubmission.DEFERRED_NOT_READY
             }
         } else {
             val boundReadiness = inspectBoundAutonomousDispatchReadiness
@@ -122,7 +122,7 @@ class AndroidGestureDispatcher(
                     }
                     return GestureSubmission.DEFERRED_NOT_READY
                 }
-                return GestureSubmission.REJECTED
+                return GestureSubmission.DEFERRED_NOT_READY
             }
         }
 
@@ -161,20 +161,20 @@ class AndroidGestureDispatcher(
                     )
                 }.getOrNull() ?: run {
                     inputOriginClassifier.rejectDispatchGesture(actionId, "invalid_android_stroke_$index")
-                    return GestureSubmission.REJECTED
+                    return GestureSubmission.DEFERRED_NOT_READY
                 }
                 if (!runCatching { builder.addStroke(androidStroke) }.isSuccess) {
                     inputOriginClassifier.rejectDispatchGesture(actionId, "android_builder_rejected_stroke_$index")
-                    return GestureSubmission.REJECTED
+                    return GestureSubmission.DEFERRED_NOT_READY
                 }
             }
             val description = runCatching { builder.build() }.getOrNull() ?: run {
                 inputOriginClassifier.rejectDispatchGesture(actionId, "android_gesture_build_failed")
-                return GestureSubmission.REJECTED
+                return GestureSubmission.DEFERRED_NOT_READY
             }
             if (!runCatching(canDispatch).getOrDefault(false)) {
                 inputOriginClassifier.rejectDispatchGesture(actionId, "dispatch_target_unverified")
-                return GestureSubmission.REJECTED
+                return GestureSubmission.DEFERRED_NOT_READY
             }
             reportPlatformDispatch()
             val accepted = runCatching {
@@ -276,7 +276,7 @@ class AndroidGestureDispatcher(
         val firstAccepted = dispatchSegment(0, null)
         if (!firstAccepted) {
             inputOriginClassifier.rejectDispatchGesture(actionId, "first_continuous_segment_not_accepted")
-            return GestureSubmission.REJECTED
+            return if (dispatchTimestampReported) GestureSubmission.REJECTED else GestureSubmission.DEFERRED_NOT_READY
         }
         return GestureSubmission.ACCEPTED
     }

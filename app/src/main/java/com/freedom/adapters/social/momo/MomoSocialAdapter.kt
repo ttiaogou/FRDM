@@ -33,6 +33,7 @@ import com.freedom.core.accessibility.api.AccessibilityTreeLimits
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
@@ -1945,9 +1946,7 @@ internal class MomoSocialAdapter(
                 override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
                     if (!attemptCurrent(result.commandId)) return
                     val platformAttempted = sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs > 0L
-                    val awaitEvidence = result.status == GestureExecutionStatus.COMPLETED ||
-                        (platformAttempted && result.status != GestureExecutionStatus.REJECTED &&
-                            result.status != GestureExecutionStatus.DEFERRED)
+                    val awaitEvidence = platformAttempted || result.dispatchFact != ActionDispatchFact.NOT_DISPATCHED
                     if (!sayHiNavigationFlowController.finishEntryTap(
                             result.commandId, awaitEvidence, System.currentTimeMillis()
                         )
@@ -1962,7 +1961,9 @@ internal class MomoSocialAdapter(
         if (submission == GestureSubmission.ACCEPTED) {
             onLog("收到的招呼入口：已预留安全点击；实际派发前仍须复核最新入口位置和写入授权")
         } else if (attemptCurrent(tapRequest.id)) {
-            sayHiNavigationFlowController.finishEntryTap(tapRequest.id, false, System.currentTimeMillis())
+            sayHiNavigationFlowController.finishEntryTap(tapRequest.id,
+                submission.dispatchFact != ActionDispatchFact.NOT_DISPATCHED ||
+                    sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs > 0L, System.currentTimeMillis())
             sayHiNonSearchGestureInFlight = false
             logReceivedGreetingsEntrySkip("ENTRY_SUBMISSION_NOT_ACCEPTED:$submission")
         }
@@ -3361,13 +3362,17 @@ internal class MomoSocialAdapter(
             sourceClickable = source?.clickable == true
         )
         val sourceId = source?.viewId.orEmpty().substringAfterLast('/').lowercase()
+        if (hit is MomoSayHiRowClickHitResult.Inconclusive) {
+            onLog("收到招呼点击事件核验[INCONCLUSIVE]：reason=${hit.reason}；保留原点击证据状态，等待新鲜证据；不授权 OCR")
+            return
+        }
         val reason = (hit as? MomoSayHiRowClickHitResult.Rejected)?.let {
             "${it.reason}:${it.sourceViewId}"
         }
         if (reason != null) {
             sayHiRowTapFeedbackState = SayHiRowTapFeedbackState.REJECTED
             sayHiRowTapHitReason = reason
-            onLog("收到招呼点击事件核验[REJECTED]：TYPE_VIEW_CLICKED 未能证明命中用户行安全区域；sourceId=$sourceId；reason=$reason；禁止将其解释为聊天详情导航")
+            onLog("收到招呼点击事件核验[REJECTED]：TYPE_VIEW_CLICKED 明确与用户行安全区域不符；sourceId=$sourceId；reason=$reason；禁止将其解释为聊天详情导航")
         } else {
             // A late, window/time-matched accepted event supersedes a timeout-only state.
             // It may not override a genuine rejected event from a different source event, but
@@ -3855,14 +3860,15 @@ internal class MomoSocialAdapter(
             onLog("聊天详情结构安全 BACK 拒绝：弹层检查后页面指纹、窗口或页面代次发生变化；reason=$reason")
             return false
         }
-        val accepted = accessibilityGateway.performVerifiedNavigationBack(
+        val receipt = accessibilityGateway.performVerifiedNavigationBack(
             inspection.window,
             inspection.window.activityClass,
             targetActivityClass
         )
+        val accepted = receipt.accepted
         onLog(
             "ChatActivity 安全 BACK 派发：windowId=${inspection.window.windowId}；" +
-                "generation=${inspection.window.generation}；platformAccepted=$accepted；" +
+                "generation=${inspection.window.generation}；platformAccepted=$accepted；fact=${receipt.fact}；actionReason=${receipt.reason}；" +
                 "reason=$reason；path=${if (accepted) "VERIFIED_NAVIGATION_BACK" else "REJECTED"}"
         )
         if (accepted) onSubmitted(inspection.window)
@@ -4133,13 +4139,14 @@ internal class MomoSocialAdapter(
             onLog("PROFILE_BACK_RECOVERY_WAIT attempts=$backAttempts;freshSourceRequired=true;submitted=false")
             return null
         }
-        val accepted = accessibilityGateway.performVerifiedNavigationBack(
+        val receipt = accessibilityGateway.performVerifiedNavigationBack(
             inspection.window,
             inspection.window.activityClass,
             targetActivityClass.takeUnless { inspection.dialogHPresent },
             sourceIdentityVerified = inspection.profileIdVerified
         )
-        onLog("资料页 BACK 提交结果：accepted=$accepted；sourceEvidence=" +
+        val accepted = receipt.accepted
+        onLog("资料页 BACK 提交结果：accepted=$accepted；fact=${receipt.fact}；reason=${receipt.reason}；sourceEvidence=" +
             if (inspection.profileIdVerified) "PROFILE_ID" else "ACTIVITY")
         if (!accepted) {
             retryGate.invalidateSamples()
@@ -4618,7 +4625,9 @@ internal class MomoSocialAdapter(
         if (completionBackStage != CompletionBackStage.NONE && !forwardCardStep &&
             !completionBackRetryGate.mayRetry(sourceKey, SystemClock.uptimeMillis())
         ) return ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
-        val accepted = accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        val receipt = accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        val accepted = receipt.accepted
+        onLog("收到招呼返回动作事实：fact=${receipt.fact}；reason=${receipt.reason}")
         if (!accepted) {
             completionBackRetryGate.invalidateSamples()
             onLog("收到的招呼任务返回[REJECTED]：系统未受理BACK；保留遍历检查点")
@@ -6225,8 +6234,8 @@ internal class MomoSocialAdapter(
     override fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
-        onGestureCompleted: () -> Unit
-    ): ChatDraftInputResult = draftTransaction.sendDraft(target, expectedText, onGestureCompleted)
+        onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit
+    ): ChatDraftInputResult = draftTransaction.sendDraft(target, expectedText, onGestureResult)
 
 
     override fun inspectChatPage(): ChatPageSnapshot {
@@ -6722,7 +6731,7 @@ internal class MomoSocialAdapter(
                 ProfileScrollOutcome.COMPLETED -> GestureExecutionStatus.COMPLETED
                 ProfileScrollOutcome.UNKNOWN -> GestureExecutionStatus.FAILED
                 ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED ->
-                    if (deferred) GestureExecutionStatus.DEFERRED else GestureExecutionStatus.REJECTED
+                    GestureExecutionStatus.DEFERRED
             }
             sessionComponents.inboxIdentity.applyAvatarGestureResult(pending, status, onLog)
         }

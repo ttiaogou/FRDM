@@ -1,6 +1,7 @@
 package com.freedom.features.gesture
 
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
@@ -40,7 +41,12 @@ data class GestureChoreographyResult(
     val status: GestureExecutionStatus,
     val completedSteps: Int,
     val reason: String = ""
-)
+) {
+    /** A completed prefix prevents a deferred later stage from proving no action occurred. */
+    val dispatchFact: ActionDispatchFact
+        get() = if (completedSteps > 0 && status != GestureExecutionStatus.COMPLETED)
+            ActionDispatchFact.UNKNOWN else status.dispatchFact
+}
 
 fun interface GestureChoreographyListener {
     fun onResult(result: GestureChoreographyResult)
