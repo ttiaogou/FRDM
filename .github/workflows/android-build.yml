@@ -47,6 +47,9 @@ jobs:
       - name: "Groups 1–2 — Enforce architecture and action-safety boundaries"
         run: python3 tools/architecture/verify_boundaries.py --root . --show-advisories
 
+      - name: "Group 4 — Test development signing gates"
+        run: bash tools/ci/test_development_signing.sh
+
       - name: "Group 4 — Validate Android resources"
         run: |
           python3 - <<'PY'
@@ -159,7 +162,7 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Restore optional development signing key
+      - name: Restore required development signing key
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         env:
@@ -170,7 +173,7 @@ jobs:
         run: |
           gradle --no-daemon --build-cache :app:assembleDebug
 
-      - name: Verify APK signature (fixed certificate when configured)
+      - name: Verify APK signature against pinned development certificate
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify app/build/outputs/apk/debug/app-debug.apk
@@ -224,7 +227,7 @@ jobs:
           restore-keys: |
             freedom-ocr-${{ runner.os }}-
 
-      - name: Restore optional development signing key
+      - name: Restore required development signing key
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         env:
@@ -238,7 +241,7 @@ jobs:
             -PfreedomOcrCacheDir="$HOME/.cache/freedom-ocr" \
             :ocr-plugin:assembleDebug
 
-      - name: Verify APK signature (fixed certificate when configured)
+      - name: Verify APK signature against pinned development certificate
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
@@ -331,6 +334,15 @@ jobs:
     if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout signing verification script
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install APK signature verifier
+        run: sdkmanager "build-tools;35.0.0"
+
       - name: Download Freedom candidate APK
         uses: actions/download-artifact@v4
         with:
@@ -342,6 +354,12 @@ jobs:
         with:
           name: Freedom-OCR-plugin-debug-apk-candidate
           path: release
+
+      - name: Verify both candidate APKs against pinned development certificate
+        shell: bash
+        run: |
+          bash tools/ci/development-signing.sh verify-pair \
+            release/app-debug.apk release/ocr-plugin-debug.apk
 
       - name: Publish verified APKs
         uses: actions/upload-artifact@v4
