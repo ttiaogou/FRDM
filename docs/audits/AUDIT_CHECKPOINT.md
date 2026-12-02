@@ -61,3 +61,11 @@
 - 原 121000ms 临界年龄保护已在现有 `ReplyLedgerPersistenceTest` 身份中恢复，并保留 299000ms 场景；CI #1379 通过。该项等效复核完成。
 - 第二批 188 项最终滚动为 187 `EQUIVALENT_MERGED`、1 `CONTRACT_CONFLICT`。冲突项为历史 `readsConfirmsCountsReturnsAndContinuesToNextPrivateUser`：历史夹具仅设置 `imageThreshold` 却期待图片后触发拦截，而现行 `defaultInterceptionThreshold=0` 时图片不产生待办；不得改生产默认值或删改原条件。保留测试身份及现行显式阈值覆盖，提交契约裁决。
 - 冲突待处理数量因此从原 14 项候选调整为 15 项（原 12 项明确冲突、2 项疑似冲突仍待总复核；另加本次识别的 1 项前置条件冲突）。登记冲突不等于保护核销，未裁决前不得宣称历史保护全部恢复。冻结历史分母仍为 2651；本次状态增量为 111 MIGRATED、187 EQUIVALENT_MERGED，1 CONTRACT_CONFLICT；没有退役项。
+
+
+## 原14项历史候选逐项复核（2026-12-02）
+
+- 范围：仅原始14项历史身份；历史只读源码基线 19ab9864023fe459537868f44668da3e59ae2f8e；现行代码与测试均以本次核对的 PP-DEV HEAD a8e19a5ee176c3b04f807359157879bd33a763f7 为准。
+- 结果：12项 CONTRACT_CONFLICT 待用户裁决；2项因现行合并测试覆盖同一可达失败边界，登记 EQUIVALENT_MERGED。另一个188项批次阈值冲突独立登记，未并入这14项。
+- 具体差异和每条现行测试映射见 PP-DEV-PHASE3-ORIGINAL-14-CONFLICT-REVIEW.md。
+- 本轮仅更新审计记录；未改生产代码、测试断言、CI或默认配置。未运行 CI/测试；本次为源码与断言逐项只读比对。
