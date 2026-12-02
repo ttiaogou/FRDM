@@ -4,7 +4,7 @@
 
 ## 1. APK 分离与主包体积
 
-- [ ] 从当前 CI 的 `Freedom-verified-apks` 单独提取并安装 `app-debug.apk`，不安装 OCR 插件 APK。正式版仅在独立签名发布存在时验收。
+- [ ] 从主程序独立交付 `Freedom-verified-host-apk`（或双包 `Freedom-verified-apks`）提取并安装 `app-debug.apk`，不安装 OCR 插件 APK。正式版仅在独立签名发布存在时验收。
 - [ ] 检查 Freedom 主 APK 中不存在 `libonnxruntime.so`、`libonnxruntime4j_jni.so`、`libopencv_java4.so` 和 `.onnx` 模型文件。
 - [ ] 检查插件 APK 包含内置 PP-OCRv6 Small 固定模型及引擎，且与主 APK 使用同一长期签名证书（不要求同批构建）。
 - [ ] 记录主 APK 实际文件大小；与 OCR 插件 APK 分开统计，不使用两个 APK 的 Artifact ZIP 总大小代替主 APK 大小。
@@ -44,6 +44,9 @@
 - [ ] 再次安装插件后无需重装或覆盖安装 Freedom 主 APK。
 
 ## 6. 跨版本独立更新（阶段五真机验收）
+
+- [ ] CI 分别运行 both、freedom、ocr；确认所有原有检测均执行，只有未选 APK 打包任务被跳过，最终 Artifact 包含且仅包含目标 APK；记录各自 run ID、versionCode 及固定签名。
+- [ ] 使用不同 run 的独立产物进行覆盖更新；新 run 的 versionCode 高于该包此前已安装的开发版本，另一包版本保持不变。不得使用候选 Artifact 或回退版本。
 
 - [ ] 记录长期证书 SHA-256、两个 APK 各自构建来源、versionCode/versionName、协议声明及 Android 版本。首次从其他签名迁移前安全备份；迁移与后续独立覆盖安装分开记录。
 - [ ] 仅覆盖更新主程序，保留既有同签名且未声明协议键的 v1 插件：发现、预检、真实 OCR、草稿生成正常；确认插件未被重装。

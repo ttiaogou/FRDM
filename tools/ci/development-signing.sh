@@ -24,6 +24,56 @@ verify_apk() {
   echo "FREEDOM_DEV_APK_SIGNING_VERIFIED SHA256=$digest"
 }
 
+verify_metadata() {
+  local apk="$1" package="$2" code="$3" aapt badging package_line expected
+  aapt="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK unavailable}}/build-tools/35.0.0/aapt"
+  badging="$(LC_ALL=C "$aapt" dump badging "$apk")"
+  package_line="$(printf '%s\n' "$badging" | grep '^package: ')"
+  expected="package: name='$package' versionCode='$code' versionName='1.0.0-dev.$code'"
+  if [[ "$package_line" != "$expected" && "$package_line" != "$expected "* ]]; then
+    echo "::error::APK package or version differs from expected CI delivery: $apk" >&2
+    return 1
+  fi
+  echo "FREEDOM_DEV_APK_METADATA_VERIFIED package=$package versionCode=$code versionName=1.0.0-dev.$code"
+}
+
+verify_delivery() {
+  local target="$1" dir="$2" code="$3"
+  local -a expected files
+  if [[ ! "$code" =~ ^[1-9][0-9]{0,9}$ ]] || (( 10#$code > 2100000000 )); then
+    echo "::error::Invalid Android delivery versionCode" >&2
+    return 1
+  fi
+  case "$target" in
+    both) expected=("$dir/app-debug.apk" "$dir/ocr-plugin-debug.apk") ;;
+    freedom) expected=("$dir/app-debug.apk") ;;
+    ocr) expected=("$dir/ocr-plugin-debug.apk") ;;
+    *) echo "::error::Invalid APK delivery target" >&2; return 1 ;;
+  esac
+  shopt -s nullglob
+  files=("$dir"/*.apk)
+  if [[ ${#files[@]} -ne ${#expected[@]} ]]; then
+    echo "::error::Unexpected APK count for target $target" >&2
+    return 1
+  fi
+  local apk
+  for apk in "${expected[@]}"; do
+    [[ -f "$apk" ]] || { echo "::error::Missing expected APK: $apk" >&2; return 1; }
+  done
+  if [[ "$target" == both || "$target" == freedom ]]; then
+    verify_apk "$dir/app-debug.apk"
+    verify_metadata "$dir/app-debug.apk" com.freedom "$code"
+  fi
+  if [[ "$target" == both || "$target" == ocr ]]; then
+    verify_apk "$dir/ocr-plugin-debug.apk"
+    verify_metadata "$dir/ocr-plugin-debug.apk" com.freedom.ocr.plugin "$code"
+  fi
+  if [[ "$target" == both ]]; then
+    echo "FREEDOM_DEV_APK_PAIR_SIGNING_VERIFIED SHA256=$EXPECTED_SIGNER_SHA256"
+  fi
+  echo "FREEDOM_DEV_APK_DELIVERY_VERIFIED target=$target versionCode=$code"
+}
+
 case "${1:-}" in
   restore)
     if [[ -z "${FREEDOM_DEV_KEYSTORE_BASE64:-}" ]]; then
@@ -52,8 +102,12 @@ case "${1:-}" in
     verify_apk "$3"
     echo "FREEDOM_DEV_APK_PAIR_SIGNING_VERIFIED SHA256=$EXPECTED_SIGNER_SHA256"
     ;;
+  verify-delivery)
+    [[ $# -eq 4 ]] || { echo "Usage: development-signing.sh verify-delivery TARGET DIR VERSION_CODE" >&2; exit 2; }
+    verify_delivery "$2" "$3" "$4"
+    ;;
   *)
-    echo "Usage: development-signing.sh restore | verify APK | verify-pair FREEDOM_APK OCR_APK" >&2
+    echo "Usage: development-signing.sh restore | verify APK | verify-pair FREEDOM_APK OCR_APK | verify-delivery TARGET DIR VERSION_CODE" >&2
     exit 2
     ;;
 esac

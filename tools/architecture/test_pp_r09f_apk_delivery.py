@@ -11,11 +11,33 @@ WORKFLOW = ROOT / ".github/workflows/android-build.yml"
 SIGNING = ROOT / "tools/ci/development-signing.sh"
 TRUSTED = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}"
 
+HOST_BUILD = "${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'freedom' }}"
+OCR_BUILD = "${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'ocr' }}"
+PUBLISH_GUARD = "${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'success' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}"
+PUBLISH_NEEDS = "[arch-guard, test, build-freedom-apk, build-ocr-plugin-apk, codeql]"
+DELIVERY_TARGET = "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PP' && inputs.delivery_target || 'both' }}"
+ARTIFACT_NAME = "${{ env.DELIVERY_TARGET == 'freedom' && 'Freedom-verified-host-apk' || env.DELIVERY_TARGET == 'ocr' && 'Freedom-verified-ocr-apk' || 'Freedom-verified-apks' }}"
+VERSION_CODE = "${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && github.run_number || 1 }}"
+VERSION_NAME = "${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && format('1.0.0-dev.{0}', github.run_number) || '1.0.0' }}"
+DELIVERY_VERIFY = 'run: bash tools/ci/development-signing.sh verify-delivery "$DELIVERY_TARGET" release "$GITHUB_RUN_NUMBER"'
+
 
 def violations(source):
     issues = []
     parts = re.split(r"(?m)^  ([a-zA-Z0-9_-]+):[ \t]*$", source.split("jobs:\n", 1)[-1])
     jobs = dict(zip(parts[1::2], parts[2::2]))
+    # Explicit choice only; non-PP/manual and automatic validation retain both builds.
+    if "  workflow_dispatch:\n    inputs:\n      delivery_target:\n        description: \"PP APK delivery target (all checks always run)\"\n        type: choice\n        required: true\n        default: both\n        options:\n          - both\n          - freedom\n          - ocr\n" not in source:
+        issues.append("manual delivery must have exactly the supported target choices and default to both")
+    for line in (
+        "  DELIVERY_TARGET: " + DELIVERY_TARGET,
+        "  ORG_GRADLE_PROJECT_freedomVersionCode: " + VERSION_CODE,
+        "  ORG_GRADLE_PROJECT_freedomVersionName: " + VERSION_NAME,
+        "  ORG_GRADLE_PROJECT_ocrPluginVersionCode: " + VERSION_CODE,
+        "  ORG_GRADLE_PROJECT_ocrPluginVersionName: " + VERSION_NAME,
+    ):
+        if source.count(line + "\n") != 1:
+            issues.append("missing or duplicate delivery routing/version assignment: " + line)
     expected_needs = {
         "test": [],
         "build-freedom-apk": ["arch-guard"],
@@ -66,7 +88,7 @@ def violations(source):
         if body.count(task) != 1 or source.count(task) != 1:
             issues.append("APK must be built exactly once: " + task)
         conditions = re.findall(r"^\s*if: (.+)$", body, re.M)
-        expected = [TRUSTED] * 3 + ["${{ always() }}"]
+        expected = [HOST_BUILD if job == "build-freedom-apk" else OCR_BUILD] + [TRUSTED] * 3 + ["${{ always() }}"]
         if conditions != expected:
             issues.append("unexpected condition could skip checks or bypass signing: " + job)
     test_job = jobs.get("test", "")
@@ -97,26 +119,33 @@ def violations(source):
         if label not in source:
             issues.append("CI entry is missing its four-group responsibility label: " + label)
     publish = jobs.get("publish-apks", "")
-    if re.findall(r"^    needs: (.+)$", publish, re.M) != ["[test, build-freedom-apk, build-ocr-plugin-apk, codeql]"]:
-        issues.append("final APK publication must wait for tests, both builds and CodeQL")
+    if re.findall(r"^    needs: (.+)$", publish, re.M) != [PUBLISH_NEEDS]:
+        issues.append("final APK publication must wait for architecture, tests, selected builds and CodeQL")
     for required in ("actions/download-artifact@v4", "Freedom-debug-apk-candidate",
                      "Freedom-OCR-plugin-debug-apk-candidate", "Freedom-verified-apks"):
         if required not in publish and required != "actions/download-artifact@v4":
             issues.append("final APK publication missing: " + required)
     if publish.count("uses: actions/download-artifact@v4") != 2:
         issues.append("final APK publication must download both candidate APKs")
-    if re.findall(r"^\s*if: (.+)$", publish, re.M) != [TRUSTED]:
-        issues.append("publication must retain trusted PP condition without bypasses")
+    if re.findall(r"^\s*if: (.+)$", publish, re.M) != [
+        PUBLISH_GUARD,
+        "${{ needs.build-freedom-apk.result == 'success' }}",
+        "${{ needs.build-ocr-plugin-apk.result == 'success' }}",
+    ]:
+        issues.append("publication must require all checks and only the selected successful builds")
+    # Required checks cannot themselves be conditionally skipped in delivery modes.
+    for job in ("test", "codeql"):
+        if re.search(r"^    if:", jobs.get(job, ""), re.M):
+            issues.append("required check must run in every delivery mode: " + job)
     ordered_publish = (
         "uses: actions/checkout@v4",
         "uses: android-actions/setup-android@v4",
         'sdkmanager "build-tools;35.0.0"',
         "name: Freedom-debug-apk-candidate",
         "name: Freedom-OCR-plugin-debug-apk-candidate",
-        "bash tools/ci/development-signing.sh verify-pair",
-        "release/app-debug.apk release/ocr-plugin-debug.apk",
+        DELIVERY_VERIFY,
         "uses: actions/upload-artifact@v4",
-        "name: Freedom-verified-apks",
+        "name: " + ARTIFACT_NAME,
         "path: release/*.apk",
         "if-no-files-found: error",
     )
@@ -127,8 +156,8 @@ def violations(source):
             issues.append("missing/reordered publication signing gate: " + token)
         else:
             cursor = pos + len(token)
-    if publish.count("bash tools/ci/development-signing.sh verify-pair") != 1:
-        issues.append("publication must verify the exact APK pair once")
+    if publish.count(DELIVERY_VERIFY) != 1:
+        issues.append("publication must verify the exact selected APK set once")
     if publish.count("uses: actions/upload-artifact@v4") != 1:
         issues.append("publication must upload only the verified APK pair")
     if "FREEDOM_DEV_KEYSTORE_BASE64" in publish:
@@ -152,7 +181,7 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
         for old, new in (
             ("run: bash tools/ci/development-signing.sh verify", "run: echo"),
             (":ocr-plugin:testDebugUnitTest", ":ocr-plugin:assembleDebug"),
-            ("    name: Freedom-verified-apks\n", "    name: Freedom-debug-apk-candidate\n"),
+            ("          name: " + ARTIFACT_NAME + "\n", "          name: Freedom-debug-apk-candidate\n"),
             (TRUSTED, "${{ always() }}"),
             ("FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}", "FREEDOM_DEV_KEYSTORE_BASE64: invalid"),
         ):
@@ -169,8 +198,7 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
              "    name: \"Groups 2–3 — Action safety and business closures\"\n    continue-on-error: true"),
             ("path: app/build/outputs/apk/debug/app-debug.apk", "path: arbitrary.apk"),
             ("${{ always() }}", "success()"),
-            ("    needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]",
-             "    needs: [test]"),
+            ("    needs: " + PUBLISH_NEEDS, "    needs: [test]"),
         ):
             self.assertIn(old, source)
             with self.subTest(old=old):
@@ -197,11 +225,30 @@ class PpR09fApkDeliveryTest(unittest.TestCase):
     def test_rejects_removed_or_bypassed_final_signing_gate(self):
         source = WORKFLOW.read_text(encoding="utf-8")
         for old, new in (
-            ("bash tools/ci/development-signing.sh verify-pair", "echo verify-pair"),
-            ("release/app-debug.apk release/ocr-plugin-debug.apk", "release/app-debug.apk release/app-debug.apk"),
-            ("      - name: Verify both candidate APKs against pinned development certificate\n",
-             "      - name: Verify both candidate APKs against pinned development certificate\n        if: false\n"),
+            (DELIVERY_VERIFY, "run: echo skipped"),
+            (DELIVERY_VERIFY, DELIVERY_VERIFY.replace('"$DELIVERY_TARGET"', "both")),
+            ("      - name: Verify selected APK set against pinned certificate and expected package versions\n",
+             "      - name: Verify selected APK set against pinned certificate and expected package versions\n        if: false\n"),
             ("run: bash tools/ci/test_development_signing.sh", "run: echo skipped"),
+        ):
+            self.assertIn(old, source)
+            with self.subTest(old=old):
+                self.assertTrue(violations(source.replace(old, new, 1)))
+
+    def test_rejects_independent_delivery_gate_bypasses(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        for old, new in (
+            (HOST_BUILD, "${{ always() }}"),
+            (OCR_BUILD, "${{ always() }}"),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.test.result == 'success' && ", "")),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.arch-guard.result == 'success' && ", "")),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.codeql.result == 'success' && ", "")),
+            (PUBLISH_GUARD, PUBLISH_GUARD.replace("needs.build-ocr-plugin-apk.result == 'skipped'", "true")),
+            ("  ORG_GRADLE_PROJECT_ocrPluginVersionCode: " + VERSION_CODE,
+             "  ORG_GRADLE_PROJECT_ocrPluginVersionCode: 1"),
+            ("        default: both", "        default: freedom"),
+            ("        if: ${{ needs.build-freedom-apk.result == 'success' }}",
+             "        if: ${{ always() }}"),
         ):
             self.assertIn(old, source)
             with self.subTest(old=old):

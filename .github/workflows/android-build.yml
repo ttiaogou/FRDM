@@ -12,16 +12,35 @@ on:
   schedule:
     - cron: "23 3 * * 1"
   workflow_dispatch:
+    inputs:
+      delivery_target:
+        description: "PP APK delivery target (all checks always run)"
+        type: choice
+        required: true
+        default: both
+        options:
+          - both
+          - freedom
+          - ocr
 
 permissions:
   contents: read
   actions: read
   security-events: write
 
+# Only actual PP development deliveries receive the monotonic CI version.
+# The shared run sequence allocates codes; neither package depends on the other's code.
+env:
+  DELIVERY_TARGET: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PP' && inputs.delivery_target || 'both' }}
+  ORG_GRADLE_PROJECT_freedomVersionCode: ${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && github.run_number || 1 }}
+  ORG_GRADLE_PROJECT_freedomVersionName: ${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && format('1.0.0-dev.{0}', github.run_number) || '1.0.0' }}
+  ORG_GRADLE_PROJECT_ocrPluginVersionCode: ${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && github.run_number || 1 }}
+  ORG_GRADLE_PROJECT_ocrPluginVersionName: ${{ github.ref == 'refs/heads/PP' && github.event_name != 'pull_request' && format('1.0.0-dev.{0}', github.run_number) || '1.0.0' }}
+
 concurrency:
   # Runs for the same PR share one group; event type separates direct pushes,
   # scheduled runs, and manual runs so they cannot cancel one another.
-  group: freedom-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  group: freedom-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.delivery_target || 'both' }}
   cancel-in-progress: true
 
 jobs:
@@ -138,6 +157,7 @@ jobs:
   build-freedom-apk:
     name: "Group 4 — Build Freedom debug APK"
     needs: arch-guard
+    if: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'freedom' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -195,6 +215,7 @@ jobs:
   build-ocr-plugin-apk:
     name: "Group 4 — Build OCR plugin debug APK"
     needs: arch-guard
+    if: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/PP' || inputs.delivery_target == 'both' || inputs.delivery_target == 'ocr' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -330,8 +351,8 @@ jobs:
 
   publish-apks:
     name: "Group 4 — Publish verified APKs"
-    needs: [test, build-freedom-apk, build-ocr-plugin-apk, codeql]
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+    needs: [arch-guard, test, build-freedom-apk, build-ocr-plugin-apk, codeql]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' && needs.arch-guard.result == 'success' && needs.test.result == 'success' && needs.codeql.result == 'success' && (((github.event_name != 'workflow_dispatch' || inputs.delivery_target == 'both') && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'freedom' && needs.build-freedom-apk.result == 'success' && needs.build-ocr-plugin-apk.result == 'skipped') || (github.event_name == 'workflow_dispatch' && inputs.delivery_target == 'ocr' && needs.build-freedom-apk.result == 'skipped' && needs.build-ocr-plugin-apk.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout signing verification script
@@ -344,27 +365,27 @@ jobs:
         run: sdkmanager "build-tools;35.0.0"
 
       - name: Download Freedom candidate APK
+        if: ${{ needs.build-freedom-apk.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: Freedom-debug-apk-candidate
           path: release
 
       - name: Download OCR plugin candidate APK
+        if: ${{ needs.build-ocr-plugin-apk.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: Freedom-OCR-plugin-debug-apk-candidate
           path: release
 
-      - name: Verify both candidate APKs against pinned development certificate
+      - name: Verify selected APK set against pinned certificate and expected package versions
         shell: bash
-        run: |
-          bash tools/ci/development-signing.sh verify-pair \
-            release/app-debug.apk release/ocr-plugin-debug.apk
+        run: bash tools/ci/development-signing.sh verify-delivery "$DELIVERY_TARGET" release "$GITHUB_RUN_NUMBER"
 
       - name: Publish verified APKs
         uses: actions/upload-artifact@v4
         with:
-          name: Freedom-verified-apks
+          name: ${{ env.DELIVERY_TARGET == 'freedom' && 'Freedom-verified-host-apk' || env.DELIVERY_TARGET == 'ocr' && 'Freedom-verified-ocr-apk' || 'Freedom-verified-apks' }}
           path: release/*.apk
           if-no-files-found: error
           retention-days: 14

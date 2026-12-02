@@ -36,7 +36,17 @@ case "${APK_CASE:-good}" in
 esac
 printf 'Signer #1 certificate SHA-256 digest: %s\n' "$digest"
 MOCK
-chmod +x "$temp/bin/"* "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+cat > "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1" == dump && "$2" == badging && -f "$3" ]] || exit 1
+case "$3" in
+  */app-debug.apk) package=com.freedom ;;
+  */ocr-plugin-debug.apk) package=com.freedom.ocr.plugin ;;
+  *) exit 1 ;;
+esac
+printf "package: name='%s' versionCode='%s' versionName='%s' compileSdkVersion='35'\n" "${MOCK_PACKAGE:-$package}" "${MOCK_CODE:-1312}" "${MOCK_NAME:-1.0.0-dev.1312}"
+MOCK
+chmod +x "$temp/bin/"* "$ANDROID_SDK_ROOT/build-tools/35.0.0/"*
 expect_fail() {
   if "$@" >"$temp/output" 2>&1; then
     echo "Unexpected signing gate success: $*" >&2
@@ -60,4 +70,22 @@ expect_fail env APK_CASE=multiple bash "$script" verify "$temp/host.apk"
 expect_fail env APK_CASE=invalid bash "$script" verify "$temp/host.apk"
 expect_fail bash "$script" verify "$temp/missing.apk"
 expect_fail bash "$script" verify-pair "$temp/host.apk"
+# All three delivery modes exercise the same production signature and metadata gate.
+mkdir -p "$temp/host" "$temp/ocr" "$temp/both"
+touch "$temp/host/app-debug.apk" "$temp/ocr/ocr-plugin-debug.apk" \
+      "$temp/both/app-debug.apk" "$temp/both/ocr-plugin-debug.apk"
+bash "$script" verify-delivery freedom "$temp/host" 1312
+bash "$script" verify-delivery ocr "$temp/ocr" 1312
+bash "$script" verify-delivery both "$temp/both" 1312
+expect_fail bash "$script" verify-delivery both "$temp/host" 1312
+expect_fail bash "$script" verify-delivery freedom "$temp/both" 1312
+expect_fail bash "$script" verify-delivery ocr "$temp/host" 1312
+expect_fail bash "$script" verify-delivery unknown "$temp/both" 1312
+expect_fail bash "$script" verify-delivery freedom "$temp/host" 0
+expect_fail bash "$script" verify-delivery freedom "$temp/host" 2100000001
+expect_fail env APK_CASE=wrong bash "$script" verify-delivery freedom "$temp/host" 1312
+expect_fail env APK_CASE=wrong bash "$script" verify-delivery ocr "$temp/ocr" 1312
+expect_fail env MOCK_PACKAGE=com.example bash "$script" verify-delivery both "$temp/both" 1312
+expect_fail env MOCK_CODE=1 bash "$script" verify-delivery freedom "$temp/host" 1312
+expect_fail env MOCK_NAME=1.0.0 bash "$script" verify-delivery ocr "$temp/ocr" 1312
 echo "Development signing gate regression checks passed"

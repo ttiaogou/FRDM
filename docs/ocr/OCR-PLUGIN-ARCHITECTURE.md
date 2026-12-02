@@ -81,7 +81,21 @@ Freedom 与 AutoJs6 的唯一重要安全协议适配是 Service 权限：
 
 单独安装 Freedom 主 APK，打开配置页 OCR 插件管理；需要 OCR 时安装并启用同一长期签名且协议兼容的插件。目录安装由系统安装器确认；不同 CI run 的 APK 可以独立更新，无需同批安装。首次迁移到新长期证书若与已安装证书不同，须安全备份数据并按 Android 安装规则迁移。禁用或卸载插件不等于卸载主程序；非 OCR 业务仍由主程序提供，实际设备行为须验收。
 
-当前 PP 的 [android-build.yml](../../.github/workflows/android-build.yml) 使用独立 Runner 构建主 APK 与 OCR APK，复用同一仓库长期开发签名 Secret，分别验证固定证书，并在原有测试、CodeQL 及两个构建通过后复核两个候选 APK 的固定证书，发布 `Freedom-verified-apks`。缺少固定签名或证书错误时禁止交付。不同 CI run 可复用同一长期开发证书；正式 Release 使用独立长期发布证书。当前仍同时构建两个 APK，选择性构建/交付另阶段处理。
+当前 PP 的 [android-build.yml](../../.github/workflows/android-build.yml) 是唯一开发 APK 构建与交付入口。push、PR、schedule 及默认手动运行保留双 APK 构建；仅 PP 手动运行允许选择 `delivery_target`：
+
+| 目标 | APK 打包 | 最终 Artifact |
+|---|---|---|
+| both（默认） | 主程序 + OCR | Freedom-verified-apks |
+| freedom | 仅主程序 | Freedom-verified-host-apk |
+| ocr | 仅 OCR | Freedom-verified-ocr-apk |
+
+在 Actions → Freedom CI → Run workflow → PP → delivery_target 选择目标；也可使用 `gh workflow run android-build.yml --ref PP -f delivery_target=freedom` 或 `delivery_target=ocr`。共享 IPC、Gradle 或跨组件变更应选择 both；不会根据文件路径自动猜测安全范围。
+
+三个目标始终执行现有架构、全部模块测试、业务闭环及 CodeQL（CodeQL 仍编译两个组件，不打包未选 APK）。选中 APK 各自恢复同一固定开发签名、验证证书，最终发布门禁再次验证确切 APK 集合、固定证书、包名和版本；未选构建必须为 skipped，任何必需检查失败、缺失或取消均不发布。不要安装候选 Artifact。
+
+PP 可信开发 CI 使用同一工作流的递增 run_number 为实际打包的组件分配 versionCode，并使用 1.0.0-dev.<run_number> 作为 versionName；两个 APK 各自读取既有独立 Gradle 版本属性，不要求号码连续或相同。只更新一个组件时另一个已安装组件版本不变。重跑同一 run 保持同版本；使用新 run 取得更高版本。工作流重建或迁移需要核对已发布最高版本，禁止回退。非 PP/PR 和本地默认配置保持原值。
+
+缺少固定签名或证书错误时禁止交付。不同 CI run 可复用同一长期开发证书；正式 Release 使用独立长期发布证书。本阶段仅交付开发 APK，不新增 Release/tag 或外部安装目录发布。
 
 历史说明中 tag Release 自动发布主/插件 APK、目录和兼容性清单的流程，在当前 PP 工作流树中未发现对应发布 job；仅保留为历史信息，不承诺现有 tag 自动发布。目录示例见 [release-manifest.example.json](release-manifest.example.json)。
 
