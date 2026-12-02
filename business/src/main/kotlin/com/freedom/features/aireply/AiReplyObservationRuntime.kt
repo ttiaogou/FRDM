@@ -997,19 +997,14 @@ class AiReplyObservationRuntime(
         val rowHash = receivedGreetingsTaskFlow.currentRowKeyHash()
             ?.takeIf(String::isNotBlank)
             ?: return GreetingChatAdmission.Rejected("SOURCE_ROW_NOT_BOUND")
-        val identity = receivedGreetingsTaskFlow.currentContactIdentity()
-        val contactId = identity?.contactId?.takeIf(String::isNotBlank)
-        if (identity?.confidence != ContactIdentityConfidence.PLATFORM_ID_VERIFIED || contactId == null) {
-            return GreetingChatAdmission.Rejected("PLATFORM_ID_NOT_VERIFIED")
-        }
+        val contactId = verifiedPlatformContactId(receivedGreetingsTaskFlow.currentContactIdentity())
+            ?: return GreetingChatAdmission.Rejected("PLATFORM_ID_NOT_VERIFIED")
         val displayName = receivedGreetingsTaskFlow.currentDisplayName()
-        if (!matchesReceivedGreetingsChatHeader(snapshot, displayName)) {
+        if (chatHeaderMatchMode(snapshot, displayName) == null) {
             return GreetingChatAdmission.Rejected("CHAT_HEADER_MISMATCH")
         }
-        val observedWindowEvidence = collectReceivedGreetingsChatWindowEvidence(snapshot)
-        val verifiedWindowEvidence = verifyReceivedGreetingsChatWindowEvidence(
-            snapshot, targetPackage(), observedWindowEvidence
-        ) ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
+        val verifiedWindowEvidence = verifyChatWindowEvidence(snapshot, targetPackage())
+            ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
 
         val lease = taskCoordinator?.currentLease()
         if (taskCoordinator != null &&
@@ -1053,19 +1048,25 @@ class AiReplyObservationRuntime(
             }
             is GreetingChatAdmission.Ready -> {
                 val evidence = admission.evidence
-                when {
-                    taskCoordinator != null &&
-                        (binding.taskLease == null || binding.taskLease != evidence.taskLease) ->
-                        "TASK_LEASE_CHANGED"
-                    evidence.rowKeyHash != binding.rowKeyHash -> "GREETING_ROW_CHANGED"
-                    evidence.contactId != binding.contactId -> "CONTACT_ID_CHANGED"
-                    evidence.normalizedDisplayName != binding.normalizedDisplayName -> "CHAT_HEADER_MISMATCH"
-                    evidence.chatTitleKey != binding.chatTitleKey ||
-                        evidence.windowSessionKey != binding.windowSessionKey -> "CHAT_WINDOW_OR_SESSION_CHANGED"
-                    else -> null
-                }
+                compareGreetingBindingEvidence(binding, evidence,
+                    leaseMatches = taskCoordinator == null ||
+                        (binding.taskLease != null && binding.taskLease == evidence.taskLease))
             }
         }
+    }
+
+    /** One comparison for ordinary callback validation and recovery of the original greeting.
+     * The callers retain their original lease policy; comparison cannot bind a new visit. */
+    private fun compareGreetingBindingEvidence(
+        binding: GreetingChatBinding, evidence: GreetingChatEvidence, leaseMatches: Boolean
+    ): String? = when {
+        !leaseMatches -> "TASK_LEASE_CHANGED"
+        evidence.rowKeyHash != binding.rowKeyHash -> "GREETING_ROW_CHANGED"
+        evidence.contactId != binding.contactId -> "CONTACT_ID_CHANGED"
+        evidence.normalizedDisplayName != binding.normalizedDisplayName -> "CHAT_HEADER_MISMATCH"
+        evidence.chatTitleKey != binding.chatTitleKey ||
+            evidence.windowSessionKey != binding.windowSessionKey -> "CHAT_WINDOW_OR_SESSION_CHANGED"
+        else -> null
     }
 
     /** Read-only comparison to the retained visit; no current lease or identity is invented. */
@@ -1076,12 +1077,8 @@ class AiReplyObservationRuntime(
         ) return false
         val evidence = (inspectGreetingChatAdmission(snapshot, requireDetailReady = false,
             recoveringOriginalVisit = true) as? GreetingChatAdmission.Ready)?.evidence ?: return false
-        return evidence.rowKeyHash == binding.rowKeyHash &&
-            evidence.contactId == binding.contactId &&
-            evidence.normalizedDisplayName == binding.normalizedDisplayName &&
-            evidence.chatTitleKey == binding.chatTitleKey &&
-            evidence.windowSessionKey == binding.windowSessionKey &&
-            evidence.taskLease == binding.taskLease
+        return compareGreetingBindingEvidence(binding, evidence,
+            leaseMatches = evidence.taskLease == binding.taskLease) == null
     }
 
     /** The only admission-and-bind entry for a newly verified received-greeting chat. */
@@ -1116,7 +1113,12 @@ class AiReplyObservationRuntime(
         return true
     }
 
+    /** Event and delayed-open verification both use this transition after their original
+     * source/header checks. A missing window key still permits the existing preparation
+     * state, but cannot manufacture a session binding. */
     private fun establishCurrentSessionBinding(snapshot: ChatPageSnapshot) {
+        sessionManagerState = SessionManagerState.READING_SESSION
+        currentSessionWindowKey = windowSessionKey(snapshot)
         val selected = currentSessionCandidate
         val chatWindowKey = currentSessionWindowKey
         if (selected != null && chatWindowKey != null) {
@@ -3185,8 +3187,6 @@ class AiReplyObservationRuntime(
                     }
                     val headerMatchMode = currentSessionHeaderMatchMode(inspection)
                     if (headerMatchMode != null) {
-                        sessionManagerState = SessionManagerState.READING_SESSION
-                        currentSessionWindowKey = windowSessionKey(inspection)
                         establishCurrentSessionBinding(inspection)
                         onLog(
                             "AI 会话管理：聊天页顶部名称与目标会话匹配；匹配方式=${headerMatchMode.name}；" +
@@ -4139,8 +4139,8 @@ class AiReplyObservationRuntime(
         val identity = binding.observedVerifiedIdentity ?: return false
         return sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive &&
             target.runGeneration == currentRunGeneration() && observedTaskLeaseCurrent(binding) &&
-            identity.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED && !identity.contactId.isNullOrBlank() &&
-            snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE && snapshot.packageName == targetPackage() &&
+            verifiedPlatformContactId(identity) != null &&
+            isChatDetailForPackage(snapshot, targetPackage()) &&
             snapshot.conversationIdentityKey() == target.snapshot.conversationIdentityKey() &&
             ChatSessionManagementPolicy.normalizeSessionTitle(snapshot.chatTitleText) ==
                 ChatSessionManagementPolicy.normalizeSessionTitle(target.snapshot.chatTitleText) &&
@@ -4278,8 +4278,7 @@ class AiReplyObservationRuntime(
         val outcome = runCatching { chatSessionManagementPort.observeContactIdentityCapture(target) }
             .getOrElse { ContactIdentityCaptureOutcome.waiting(ContactIdentityCaptureRequestResult.RETRY_LATER) }
         val identity = outcome.verifiedIdentity
-        if (identity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
-            !identity.contactId.isNullOrBlank() && returned &&
+        if (identity != null && verifiedPlatformContactId(identity) != null && returned &&
             chatSessionManagementPort.consumeObservedPrivateChatIdentityReturn(target)
         ) {
             privateMessagesTraversalTaskExecutor.currentSessionBinding = binding.copy(chatWindowKey = windowKey, chatSurfaceKey = surfaceKey,
@@ -4433,11 +4432,10 @@ class AiReplyObservationRuntime(
         if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true) {
             hasBoundPrivateDetailRecoverySession() && observedPrivateBindingMatches(snapshot)
         } else hasBoundPrivateDetailRecoverySession() &&
-            snapshot.packageName == targetPackage() &&
-            snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+            isChatDetailForPackage(snapshot, targetPackage()) &&
             isExpectedPrivateSessionDetail(snapshot) &&
             currentSessionHeaderMatchMode(snapshot) != null &&
-            windowSessionKey(snapshot) != null
+            collectChatWindowEvidence(snapshot) != null
 
     /**
      * Retire the old detail execution route, not its business progress. Only called
@@ -5448,9 +5446,8 @@ class AiReplyObservationRuntime(
             return matchesMessageReadWindowEvidence(snapshot, batch, active, expectedWindowSessionKey)
         }
         return matchesPrivateMessageReadPageEvidence(snapshot, active) &&
-            expectedWindowSessionKey != null &&
             (currentSessionWindowKey == null || currentSessionWindowKey == expectedWindowSessionKey) &&
-            batch.windowSessionKey == expectedWindowSessionKey
+            matchesMessageReadBatchWindowEvidence(batch, expectedWindowSessionKey)
     }
 
     /**
@@ -6243,7 +6240,7 @@ class AiReplyObservationRuntime(
     ): Boolean = batch.status != MessageReadStatus.WINDOW_STALE &&
         privateDetailSearchReady(snapshot) && privateDetailSearchReady(active) &&
         matchesPrivateMessageReadPageEvidence(snapshot, active) &&
-        matchesMessageReadWindowEvidence(snapshot, batch, active, windowSessionKey(snapshot))
+        matchesMessageReadBatchWindowEvidence(batch, windowSessionKey(snapshot))
 
     private fun schedulePrivateDetailSearchRecheck(reason: String) {
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding
@@ -6358,7 +6355,7 @@ class AiReplyObservationRuntime(
             greetingBindingRejectReason(snapshot) == null
         val privateDetail = observedDetail || (sessionRunStarted && !receivedGreetingsTaskActive && currentSessionCandidate != null &&
             currentSessionWindowKey == windowSessionKey(snapshot) &&
-            ChatSessionManagementPolicy.matchChatHeader(currentSessionName, snapshot.chatTitleText) != null)
+            currentSessionHeaderMatchMode(snapshot) != null)
         val draftTargetConfirmed = greetingDetail || privateDetail
         if (privateDetail && messageReadCoordinator.privateModelFailureRecovery != null) {
             // Page events and identity-timeout reads can arrive during model cooldown.
@@ -6442,8 +6439,7 @@ class AiReplyObservationRuntime(
                 onLog("AI 联系人身份采集事务：已为当前聊天窗口建立新事务；等待身份终态")
             }
             val currentIdentity = currentSessionCandidate?.contactIdentity
-            val identityVerified = currentIdentity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
-                !currentIdentity.contactId.isNullOrBlank()
+            val identityVerified = verifiedPlatformContactId(currentIdentity) != null
             if (identityVerified && privateMessagesTraversalTaskExecutor.currentSessionBinding?.matchesRestoredChatSurface(snapshot) != true &&
                 privateMessagesTraversalTaskExecutor.identityCaptureTerminalSessionKey != identitySessionKey
             ) {
@@ -6499,19 +6495,12 @@ class AiReplyObservationRuntime(
                                 "windowGeneration=${snapshot.messageListTarget?.window?.generation ?: snapshot.inputFieldTarget?.window?.generation ?: "NONE"};" +
                                 "restoredPageKind=$restoredPageKind"
                         )
-                        val auxiliaryHeaderMatches = ChatSessionManagementPolicy.matchChatHeader(
-                            currentSessionName,
-                            snapshot.chatTitleText
-                        ) != null
+                        val auxiliaryHeaderMatches = currentSessionHeaderMatchMode(snapshot) != null
+                        val verifiedPlatformId = verifiedPlatformContactId(verifiedIdentity) != null
                         val sessionStillMatches = candidate != null &&
                             restoredSurfaceMatches &&
-                            auxiliaryHeaderMatches &&
-                            verifiedIdentity.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
-                            !verifiedIdentity.contactId.isNullOrBlank()
+                            auxiliaryHeaderMatches && verifiedPlatformId
                         if (!sessionStillMatches) {
-                            val verifiedPlatformId = verifiedIdentity.confidence ==
-                                ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
-                                !verifiedIdentity.contactId.isNullOrBlank()
                             if (candidate != null && !restoredSurfaceMatches &&
                                 auxiliaryHeaderMatches && verifiedPlatformId
                             ) {
@@ -8937,8 +8926,6 @@ class AiReplyObservationRuntime(
                 rejectChatHeaderMismatch(current, "延迟页面复核")
                 return
             }
-            sessionManagerState = SessionManagerState.READING_SESSION
-            currentSessionWindowKey = windowSessionKey(current)
             establishCurrentSessionBinding(current)
             onLog(
                 "AI 会话管理：页面跳转及聊天页顶部名称验证通过；匹配方式=${headerMatchMode.name}；" +
@@ -9125,7 +9112,7 @@ class AiReplyObservationRuntime(
     }
 
     private fun currentSessionHeaderMatchMode(snapshot: ChatPageSnapshot) =
-        ChatSessionManagementPolicy.matchChatHeader(currentSessionName, snapshot.chatTitleText)
+        chatHeaderMatchMode(snapshot, currentSessionName)
 
     /**
      * Message-business identity gate. A generic self-navigation result only proves that
@@ -10102,7 +10089,7 @@ class AiReplyObservationRuntime(
             snapshot.packageName == targetPackage() && snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
             currentSessionWindowKey == windowSessionKey(snapshot) &&
             isExpectedPrivateSessionDetail(snapshot) &&
-            ChatSessionManagementPolicy.matchChatHeader(currentSessionName, snapshot.chatTitleText) != null &&
+            currentSessionHeaderMatchMode(snapshot) != null &&
             !isSemanticallyUnconfirmed(snapshot) &&
             !pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey()) &&
             taskOwnership.pendingPrivateQuotaReceipt == null && !taskOwnership.privateQuotaReturnReady &&

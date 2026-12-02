@@ -8,13 +8,17 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /** Snapshot/batch comparison only: the caller owns fresh reads, task leases and binding checks. */
+internal fun matchesMessageReadBatchWindowEvidence(
+    batch: ChatMessageBatch,
+    expectedWindowSessionKey: String?
+): Boolean = expectedWindowSessionKey != null && batch.windowSessionKey == expectedWindowSessionKey
+
 internal fun matchesMessageReadWindowEvidence(
     snapshot: ChatPageSnapshot,
     batch: ChatMessageBatch,
     active: ChatPageSnapshot,
     expectedWindowSessionKey: String?
-): Boolean = expectedWindowSessionKey != null &&
-    batch.windowSessionKey == expectedWindowSessionKey &&
+): Boolean = matchesMessageReadBatchWindowEvidence(batch, expectedWindowSessionKey) &&
     hasSameWindowSession(snapshot, active)
 
 internal fun matchesPrivateMessageReadPageEvidence(

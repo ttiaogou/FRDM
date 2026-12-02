@@ -252,6 +252,7 @@ class PrivateMessagesGoldenClosureTest {
             closure
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+        GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
@@ -567,6 +568,106 @@ internal object GoldenRuntimeFailureInjections {
             AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
             ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        /** The new common window evidence must keep the old locator, session and identity boundaries distinct. */
+        fun verifySharedChatWindowAndIdentityEvidence() {
+            val base = chatDetailSnapshot(6L).copy(windowGeneration = 6L)
+            val pkg = base.packageName
+            val list = requireNotNull(base.messageListTarget)
+            val input = requireNotNull(base.inputFieldTarget)
+            val oldKey = "${list.window.packageName}|${list.window.windowId}|${list.window.generation}|conversation=${base.conversationIdentityKey()}"
+            assertEquals(oldKey, windowSessionKey(base))
+            assertEquals(oldKey, verifyChatWindowEvidence(base, pkg)?.windowSessionKey)
+            assertTrue(hasSameWindowSession(base, base))
+            val foreignGeneration = base.copy(inputFieldTarget = input.copy(window = input.window.copy(generation = 7L)))
+            val foreignWindow = base.copy(inputFieldTarget = input.copy(window = input.window.copy(windowId = 9)))
+            val foreignPackage = base.copy(inputFieldTarget = input.copy(window = input.window.copy(packageName = "other")))
+            val missingComposer = base.copy(inputFieldTarget = null)
+            val missingTitle = base.copy(chatTitleText = null)
+            val negativeId = base.copy(
+                messageListTarget = list.copy(window = list.window.copy(windowId = -1)),
+                inputFieldTarget = input.copy(window = input.window.copy(windowId = -1))
+            )
+            for (bad in listOf(foreignGeneration, foreignWindow, foreignPackage, missingComposer, missingTitle, negativeId)) {
+                assertNull(collectChatWindowEvidence(bad))
+                assertNull(verifyChatWindowEvidence(bad, pkg))
+                assertFalse(hasSameWindowSession(base, bad))
+                assertFalse(hasSameWindowSession(bad, base))
+            }
+            // Surface-only evidence retains its original meaning; it is not chat admission.
+            assertTrue(chatSurfaceKey(missingTitle) != null)
+            assertTrue(chatSurfaceKey(negativeId) != null)
+            assertNull(chatSurfaceKey(foreignGeneration))
+            assertNull(verifyChatWindowEvidence(base.copy(pageKind = ChatPageKind.NON_CHAT), pkg))
+            assertNull(verifyChatWindowEvidence(base.copy(packageName = "other"), pkg))
+            val otherContact = base.copy(chatTitleText = "与Different Contact对话")
+            val newGeneration = chatDetailSnapshot(7L).copy(windowGeneration = 7L)
+            assertFalse(hasSameWindowSession(base, otherContact))
+            assertFalse(hasSameWindowSession(base, newGeneration))
+            assertTrue(chatHeaderMatchMode(base, "Sample Contact") != null)
+            assertNull(chatHeaderMatchMode(base, "Different Contact"))
+            assertNull(verifiedPlatformContactId(null))
+            val verified = ContactRowIdentity("snap", "row", "verified", ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
+            for (confidence in ContactIdentityConfidence.values()) {
+                assertEquals(if (confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED) "verified" else null,
+                    verifiedPlatformContactId(verified.copy(confidence = confidence)))
+            }
+            assertNull(verifiedPlatformContactId(verified.copy(contactId = " ")))
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS, oldKey, emptyList(), 0, 0, false, 1L)
+            assertTrue(matchesMessageReadBatchWindowEvidence(batch, oldKey))
+            assertFalse(matchesMessageReadBatchWindowEvidence(batch, null))
+            assertFalse(matchesMessageReadBatchWindowEvidence(batch.copy(windowSessionKey = "other"), oldKey))
+            assertTrue(matchesMessageReadWindowEvidence(base, batch, base, oldKey))
+            assertFalse(matchesMessageReadWindowEvidence(base, batch, newGeneration, oldKey))
+            assertFalse(matchesMessageReadWindowEvidence(base, batch, otherContact, oldKey))
+        }
+
+        /** Both admission and delayed callbacks must retain the greeting's own source-row and ID gates. */
+        fun verifyGreetingAdmissionAndStaleSourceRejectReadWithoutBusinessCredit() {
+            for (defect in listOf("ROW", "IDENTITY", "HEADER", "WINDOW")) {
+                val scheduler = FakeScheduler()
+                val port = greetingDraftTestPort().apply { deferNextStructureRead = true }
+                val logs = ArrayList<String>()
+                val runtime = greetingRuntimeFixture(scheduler, port, logs, { false })
+                val flow = activateGreetingTestFlow(runtime)
+                when (defect) {
+                    "ROW" -> port.receivedGreetingsRowKeyHash = null
+                    "IDENTITY" -> port.receivedGreetingsContactIdentity =
+                        requireNotNull(port.receivedGreetingsContactIdentity).copy(
+                            confidence = ContactIdentityConfidence.DISPLAY_NAME_PROVISIONAL)
+                    "HEADER" -> port.page = port.page.copy(chatTitleText = "与Different Contact对话")
+                    "WINDOW" -> {
+                        val composer = requireNotNull(port.page.inputFieldTarget)
+                        port.page = port.page.copy(inputFieldTarget = composer.copy(
+                            window = composer.window.copy(generation = composer.window.generation + 1)))
+                    }
+                }
+                readGreetingTestMessages(runtime, port.page)
+                assertNull(flow.greetingChatBinding)
+                assertFalse(port.hasDeferredStructureRead())
+                assertEquals(0, port.messageReads)
+                assertEquals(0, port.ocrAsyncReadRequests)
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertTrue(logs.any { it.contains("GREETING_CHAT_BINDING_REJECTED") })
+            }
+            val scheduler = FakeScheduler()
+            val port = greetingDraftTestPort().apply { deferNextStructureRead = true }
+            val logs = ArrayList<String>()
+            var drafts = 0
+            val runtime = greetingRuntimeFixture(scheduler, port, logs, { drafts++; false })
+            val flow = activateGreetingTestFlow(runtime)
+            readGreetingTestMessages(runtime, port.page)
+            assertTrue(flow.greetingChatBinding != null)
+            assertTrue(port.hasDeferredStructureRead())
+            port.receivedGreetingsRowKeyHash = "different-source-row"
+            port.completeDeferredStructureRead()
+            scheduler.drainImmediateTasks()
+            assertEquals(0, drafts)
+            assertEquals(0, port.persistedChatSamples)
+            assertEquals(0, port.greetingDetailSuccessfulCompletions)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertTrue(logs.any { it.contains("GREETING_CHAT_READ_REJECTED reason=GREETING_ROW_CHANGED") })
         }
 
         /** Shared observation boundary: an obscured detail is never a verified departure or a write permit. */
