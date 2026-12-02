@@ -2486,13 +2486,21 @@ class VisibleDraftFlowTest {
         val secret = "raw_private_draft_payload"
         f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"$secret","extra":"private"}"""
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        assertEquals(1, f.calls)
+        assertTrue(f.inputWriteTargets.isEmpty())
+        assertEquals(listOf(2_500L), f.scheduledDelays)
         f.drain()
         assertFalse(f.logs.joinToString("\n").contains(secret))
         assertTrue(f.logs.any { it.contains("outcomeCategory=MODEL_OUTPUT_INVALID") &&
             it.contains("safeCode=JSON_SCHEMA_MISMATCH") })
         assertTrue(f.logs.any { it.startsWith("AI 消息发送链路：") })
         assertEquals("？？？", f.text)
-        assertEquals(1, f.calls)
+        assertEquals(2, f.calls)
+        assertEquals(2, f.logs.count { it.contains("outcomeCategory=MODEL_OUTPUT_INVALID") && it.startsWith("AI 模型结果分类：") })
+        assertTrue(f.logs.none { it.startsWith("AI 模型决策详情：") })
+        assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
+        assertFalse(f.scheduledDelays.contains(6_000L))
+        assertFalse(f.text.contains(secret))
     }
 
     @Test fun p3StructuredTraceRejectsMultilineIdentifiersAndKeepsBoundedSize() {
@@ -2597,13 +2605,18 @@ class VisibleDraftFlowTest {
         assertTrue(greeting.coordinator.generateVisibleDraft(
             greeting.batch, greeting.snapshot, taskId = AiDecisionTaskIds.RECEIVED_GREETINGS
         ))
+        assertEquals(1, greeting.calls)
+        assertTrue(greeting.inputWriteTargets.isEmpty())
+        assertEquals(listOf(2_500L), greeting.scheduledDelays)
         greeting.drain()
-        assertEquals(3, greeting.calls)
-        assertEquals(3, greeting.decisionRequests.size)
+        assertEquals(2, greeting.calls)
+        assertEquals(2, greeting.decisionRequests.size)
+        assertEquals(1, greeting.decisionRequests.map { it.requestId }.distinct().size)
+        assertEquals(1, greeting.emptyFailuresRemaining)
+        assertFalse(greeting.scheduledDelays.contains(6_000L))
         assertTrue(greeting.decisionRequests.all { it.taskId == AiDecisionTaskIds.RECEIVED_GREETINGS })
         assertEquals(
-            listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON,
-                ModelResponseMode.PLAIN_TEXT),
+            listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON),
             greeting.decisionRequests.map { it.responseMode }
         )
         assertTrue(greeting.decisionRequests.all { it.outputContract == AiReplyModelContracts.currentOutput() })
@@ -2754,7 +2767,10 @@ class VisibleDraftFlowTest {
         val f = Fixture()
         f.emptyFailuresRemaining = 2
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-        f.step() // first retry ran, second retry is scheduled
+        // Reset while the sole retry is scheduled, not after it has run.
+        assertEquals(1, f.calls)
+        assertEquals(listOf(2_500L), f.scheduledDelays)
+        assertEquals(1, lifecycleEvents(f).count { lifecycleField(it, "eventType") == "MODEL_RETRY_SCHEDULED" })
         f.coordinator.resetForRuntimeReset()
         f.drain() // stale retry must not run
         val logs = lifecycleEvents(f)
@@ -2762,7 +2778,10 @@ class VisibleDraftFlowTest {
         assertEquals(1, logs.count { lifecycleField(it, "eventType") == "MODEL_REQUEST_FINISHED" })
         assertEquals("CANCELLED_GENERATION_CHANGED", lifecycleField(logs.last(), "retryState"))
         assertEquals("CANCELLED", lifecycleField(logs.last(), "finalState"))
-        assertEquals(2, f.calls)
+        assertEquals(1, f.calls)
+        assertTrue(f.inputWriteTargets.isEmpty())
+        assertEquals("", f.text)
+        assertFalse(f.coordinator.isPending)
     }
 
     @Test fun modelLifecycleInactiveRuntimeIsCancelledWithoutRetryOrNewInput() {
@@ -2801,8 +2820,17 @@ class VisibleDraftFlowTest {
         val f = Fixture()
         f.modelOutput = """{"action":"WAIT","reason":"MODEL_CALL_FAILED","reasonDetail":"涉及转账，不自动回复。","draft":null}"""
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
-        f.drain()
         assertEquals(1, f.calls)
+        assertTrue(f.inputWriteTargets.isEmpty())
+        assertEquals(listOf(2_500L), f.scheduledDelays)
+        f.drain()
+        assertEquals(2, f.calls)
+        val retry = lifecycleEvents(f).filter { lifecycleField(it, "eventType") == "MODEL_RETRY_SCHEDULED" }
+        assertEquals(1, retry.size)
+        assertTrue(retry.single().contains("reasonCode=VALID_NO_SEND_DECISION"))
+        assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
+        assertEquals(listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON), f.decisionRequests.map { it.responseMode })
+        assertFalse(f.scheduledDelays.contains(6_000L))
         assertEquals("？？？", f.text)
         assertTrue(f.logs.any { it.contains("action=WAIT") && it.contains("reasonHash=") })
         assertFalse(f.logs.any { it.contains("reason=MODEL_CALL_FAILED") })
@@ -2861,8 +2889,13 @@ class VisibleDraftFlowTest {
             }, segments, tasks)
             first.emptyFailuresRemaining = 2
             assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
+            assertEquals(1, first.calls)
+            assertEquals(0, initialSends)
             first.drain()
-            assertEquals(3, first.calls)
+            assertEquals(2, first.calls)
+            assertEquals(1, first.decisionRequests.map { it.requestId }.distinct().size)
+            assertFalse(first.scheduledDelays.contains(6_000L))
+            assertTrue(first.logs.any { it.startsWith("AI 本地保守策略：") })
             assertEquals(1, initialSends)
             if (expectUnknown) {
                 val noOutgoing = first.batch.copy(capturedAtMillis = 2L)
@@ -3848,10 +3881,23 @@ class VisibleDraftFlowTest {
         val outgoing = ChatMessage("own", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
             "第一", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
-        assertEquals(SendConfirmationResult.UNKNOWN,
-            f.coordinator.confirmSendResult(f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L), f.snapshot))
+        val observed = f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)
+        val writesBefore = f.inputWriteTargets.size
+        assertEquals(SendConfirmationResult.WAITING,
+            f.coordinator.confirmSendResult(observed, f.snapshot))
         f.drain()
         assertEquals(listOf("第一"), sentTexts)
+        assertTrue(f.coordinator.isConversationReturnBlocked)
+        assertTrue(f.coordinator.isSendConfirmationPending)
+        assertEquals(writesBefore, f.inputWriteTargets.size)
+        assertEquals(SendConfirmationResult.WAITING,
+            f.coordinator.confirmSendResult(observed.copy(capturedAtMillis = 3L), f.snapshot))
+        f.drain()
+        assertEquals(listOf("第一"), sentTexts)
+        assertEquals(writesBefore, f.inputWriteTargets.size)
+        assertTrue(f.coordinator.isConversationReturnBlocked)
+        assertTrue(f.coordinator.isSendConfirmationPending)
+        assertTrue(f.logs.any { it.contains("SEGMENT_RECEIPT_NOT_CONFIRMED") })
     }
 
     @Test fun unknownSendOutcomeIsNeverResubmittedByPendingRecovery() {
