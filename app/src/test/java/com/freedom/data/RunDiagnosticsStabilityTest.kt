@@ -353,6 +353,18 @@ class RunDiagnosticsStabilityTest {
     @Test
     fun exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne() = IncidentLifecycleFixture(temporary).exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne()
 
+    @Test
+    fun repeatsAfterCaptureWindowMergeAndOnlyExactTerminalProofResolves() = IncidentLifecycleFixture(temporary).repeatsAfterCaptureWindowMergeAndOnlyExactTerminalProofResolves()
+
+    @Test
+    fun explicitFailedModelRequestRemainsCountedAsUnresolved() = IncidentLifecycleFixture(temporary).explicitFailedModelRequestRemainsCountedAsUnresolved()
+
+    @Test
+    fun sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked() = IncidentLifecycleFixture(temporary).sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked()
+
+    @Test
+    fun explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace() = IncidentLifecycleFixture(temporary).explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace()
+
     private class IncidentLifecycleFixture(private val folder: TemporaryFolder) {
         private fun event(seq: Long, level: RunLogLevel, kind: String = "RETRY",
                           result: String? = null) = RunDiagnosticInput(
@@ -388,6 +400,86 @@ class RunDiagnosticsStabilityTest {
             assertTrue(next.isFile)
             assertTrue(next.readText().contains("\"consecutiveFailures\":1"))
             assertFalse(File(dir, "incidents/incident-4/change_evidence.json").exists())
+        }
+
+        fun repeatsAfterCaptureWindowMergeAndOnlyExactTerminalProofResolves() {
+            val directory = folder.newFolder()
+            val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+            fun model(n: Long, type: String, level: RunLogLevel, result: String, generation: Long = 7) =
+                event(n, level, result = result).copy(component = "AiModel", eventType = type,
+                    requestGeneration = generation, elapsedRealtimeMs = n * 40_000L)
+            val trigger = model(1, "MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, "EMPTY_MODEL_OUTPUT")
+            val key = requireNotNull(RunIncidentEvidencePolicy.transactionKey(trigger))
+            val foreignTerminal = model(3, "MODEL_REQUEST_FINISHED", RunLogLevel.INFO, "SUCCEEDED", 8)
+            assertNull(RunIncidentEvidencePolicy.outcome(foreignTerminal, key))
+            assertNull(RunIncidentEvidencePolicy.outcome(foreignTerminal.copy(requestGeneration = 7L, taskId = "other"), key))
+            store.observe(trigger, emptyList())
+            store.observe(model(2, "MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, "EMPTY_MODEL_OUTPUT"), emptyList())
+            assertEquals(1L, store.stats.captured)
+            assertEquals(1L, store.stats.merged)
+            store.observe(model(3, "MODEL_REQUEST_FINISHED", RunLogLevel.INFO, "SUCCEEDED", 8), emptyList())
+            assertEquals(0L, store.stats.resolved)
+            store.observe(model(4, "MODEL_ATTEMPT_FINISHED", RunLogLevel.INFO, "VALID_DECISION"), emptyList())
+            assertEquals(0L, store.stats.resolved)
+            store.observe(model(5, "MODEL_RETRY_EXECUTING", RunLogLevel.INFO, "EXECUTING"), emptyList())
+            assertEquals(RunIncidentEvidencePolicy.Outcome.RECOVERING,
+                RunIncidentEvidenceStore.transactionState(java.io.File(directory, "incidents/incident-1")))
+            store.observe(model(6, "MODEL_REQUEST_FINISHED", RunLogLevel.INFO, "SUCCEEDED"), emptyList())
+            assertEquals(1L, store.stats.resolved)
+            assertTrue(RunIncidentEvidencePolicy.Lifecycle.canMerge(RunIncidentEvidencePolicy.Outcome.OPEN))
+            assertTrue(RunIncidentEvidencePolicy.Lifecycle.canMerge(RunIncidentEvidencePolicy.Outcome.RECOVERING))
+            for (outcome in listOf(RunIncidentEvidencePolicy.Outcome.RESOLVED,
+                RunIncidentEvidencePolicy.Outcome.UNRESOLVED, RunIncidentEvidencePolicy.Outcome.INTERRUPTED)) {
+                assertFalse(RunIncidentEvidencePolicy.Lifecycle.canMerge(outcome))
+            }
+            val original = java.io.File(directory, "incidents/incident-1")
+            val summary = java.io.File(original, "transaction.json").readText()
+            assertTrue(summary.contains("\"occurrences\":2"))
+            assertTrue(summary.contains("\"progressEvents\":1"))
+            assertTrue(summary.contains("\"lastProgressSequence\":5"))
+            assertTrue(java.io.File(original, "latest_evidence.json").readText().contains("\"sequence\":6"))
+            store.observe(model(7, "MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, "EMPTY_MODEL_OUTPUT"), emptyList())
+            store.finish()
+            assertEquals(2L, store.stats.captured)
+            assertEquals(1L, store.stats.unresolved)
+            assertEquals(RunIncidentEvidencePolicy.Outcome.RESOLVED, RunIncidentEvidenceStore.transactionState(original))
+        }
+
+        fun explicitFailedModelRequestRemainsCountedAsUnresolved() {
+            val directory = folder.newFolder()
+            val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+            val trigger = event(1, RunLogLevel.WARN, result = "EMPTY_MODEL_OUTPUT").copy(
+                component = "AiModel", eventType = "MODEL_ATTEMPT_FINISHED", requestGeneration = 7)
+            store.observe(trigger, emptyList())
+            store.observe(event(2, RunLogLevel.INFO, result = "FAILED").copy(component = "AiModel",
+                eventType = "MODEL_REQUEST_FINISHED", requestGeneration = 7), emptyList())
+            assertEquals(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+                RunIncidentEvidenceStore.transactionState(java.io.File(directory, "incidents/incident-1")))
+            assertEquals(1L, store.stats.unresolved)
+            assertEquals(0L, store.stats.resolved)
+            store.finish()
+            assertEquals(1L, store.stats.unresolved)
+        }
+
+        fun sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked() {
+            val directory = folder.newFolder()
+            val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+            fun send(n: Long, type: String, level: RunLogLevel, result: String) =
+                event(n, level, result = result).copy(component = "AiSend", eventType = type,
+                    requestGeneration = 1, elapsedRealtimeMs = n * 40_000L)
+            store.observe(send(1, "MESSAGE_SEND_UNCERTAIN", RunLogLevel.WARN, "UNKNOWN"), emptyList())
+            store.observe(send(2, "MESSAGE_SEND_CONFIRMED", RunLogLevel.INFO, "CONFIRMED"), emptyList())
+            val incident = java.io.File(directory, "incidents/incident-1")
+            assertTrue(java.io.File(incident, "capture_end.json").exists())
+            assertEquals(RunIncidentEvidencePolicy.Outcome.RECOVERING, RunIncidentEvidenceStore.transactionState(incident))
+            assertEquals(0L, RunIncidentEvidenceStore.recoverInterrupted(directory))
+            assertEquals(RunIncidentEvidencePolicy.Outcome.INTERRUPTED, RunIncidentEvidenceStore.transactionState(incident))
+        }
+
+        fun explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace() {
+            val trigger = event(1, RunLogLevel.ERROR).copy(requestGeneration = 1)
+            val stale = event(2, RunLogLevel.INFO).copy(requestGeneration = 2)
+            assertNull(RunIncidentEvidencePolicy.relation(trigger, stale))
         }
     }
 

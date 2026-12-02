@@ -294,6 +294,9 @@ class GestureRuntimeProtectionTest {
     @Test
     fun drainWatchdogDoesNotReleaseSerialSlotUntilLatePlatformCallbackArrives() = ExecutionLifecycleFixture().drainWatchdogDoesNotReleaseSerialSlotUntilLatePlatformCallbackArrives()
 
+    @Test
+    fun platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly() = ExecutionLifecycleFixture().platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly()
+
     private class ExecutionLifecycleFixture {
         fun visualizationMustBeReadyBeforeDispatch() {
             val events = mutableListOf<String>()
@@ -458,6 +461,48 @@ class GestureRuntimeProtectionTest {
             assertEquals(
                 GestureSubmission.ACCEPTED,
                 coordinator.executeApproved(validSwipe(id = "after-platform-drain"), {})
+            )
+        }
+
+        fun platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly() {
+            val events = mutableListOf<String>()
+            val dispatcher = FakeDispatcher(events)
+            val scheduler = FakeTaskScheduler()
+            val coordinator = GestureExecutionCoordinator(
+                displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+                dispatcher = dispatcher,
+                visualizer = FakeVisualizer(events),
+                scheduler = scheduler
+            )
+            var lateCallback: GestureResultListener? = null
+            var submissionDuringTerminal: GestureSubmission? = null
+            var dispatchCountDuringTerminal = -1
+            var terminalNotifications = 0
+
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "timeout-callback-race")) {
+                    // Simulate Android's callback arriving while the watchdog is still notifying the
+                    // business listener. The slot must remain held until this listener returns.
+                    terminalNotifications++
+                    lateCallback?.onResult(GestureCompletion.COMPLETED)
+                    submissionDuringTerminal = coordinator.executeApproved(validSwipe(id = "must-wait-for-notification"), {})
+                    dispatchCountDuringTerminal = dispatcher.callbacks.size
+                }
+            )
+            lateCallback = dispatcher.callback
+            assertTrue(coordinator.cancelActive("timeout-callback-race", "manual_touch"))
+
+            scheduler.runNext()
+
+            assertEquals(1, terminalNotifications)
+            assertEquals(1, dispatchCountDuringTerminal)
+            assertEquals(GestureSubmission.ACCEPTED, submissionDuringTerminal)
+            assertEquals(2, dispatcher.callbacks.size)
+            dispatcher.callbacks[1].onResult(GestureCompletion.COMPLETED)
+            assertEquals(
+                GestureSubmission.ACCEPTED,
+                coordinator.executeApproved(validSwipe(id = "after-timeout-notification-and-platform-drain"), {})
             )
         }
 

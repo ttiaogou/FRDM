@@ -207,6 +207,8 @@
       "detectsChangedSourceFileAfterManifestCreation",
       "exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne",
       "explicitErrorSeverityIsNotDowngradedWithObservationQualityText",
+      "explicitFailedModelRequestRemainsCountedAsUnresolved",
+      "explicitRequestGenerationConflictDoesNotAssociateEvenWithSameTrace",
       "failedManifestDoesNotPublishOrDeleteSourceAndMismatchRefusesReuse",
       "failedReadbackAndChangedOrActiveSourcesNeverAuthorizeDeletion",
       "firstEvidencePreservedAndSameReasonStructureDeduplicated",
@@ -222,9 +224,11 @@
       "redactSensitivePayloadKeepsFieldNameButHidesBody",
       "rejectsExistingZipWhoseEmbeddedFileHashWasTampered",
       "repeatedCancelledFinishAndExpiryTasksDoNotAccumulate",
+      "repeatsAfterCaptureWindowMergeAndOnlyExactTerminalProofResolves",
       "routineLegacyObservationsDoNotClaimIncidentSlotsButRealWarningsDo",
       "sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot",
       "screenshotWorkerRejectsQueueingBehindAStalledCapture",
+      "sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked",
       "separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges",
       "signatureIsStableForSameCauseAndChangesForDifferentCause",
       "successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit",
@@ -300,6 +304,9 @@
       "oneImageSharesBudgetAcrossDetectionAndRecognition",
       "requestLimitRetainsOriginalPrecedence",
       "successfulOrRetiredRequestCannotCancelItsSuccessor"
+    ],
+    "GestureRuntimeProtectionTest": [
+      "platformCallbackDuringTimeoutNotificationCannotReleaseSlotEarly"
     ]
   }
 }
