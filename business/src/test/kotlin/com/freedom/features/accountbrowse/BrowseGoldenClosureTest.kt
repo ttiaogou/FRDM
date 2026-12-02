@@ -2137,21 +2137,21 @@ class AccountBrowseManualRecoveryTest {
         runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
         runtime.requestRecovery("unattributed click", {}, {}, {})
         val detail = page(BrowsePageKind.DETAIL).copy(fingerprint = "detail-window-1")
-        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L))
         assertEquals(1, runtime.recoveryStableSamples())
         assertFalse(runtime.canExecuteAutomaticStep())
         runtime.performStep()
-        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, false))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, false, navigationActionVerifyTimeoutMs = 100L))
         assertEquals(0, runtime.recoveryStableSamples())
-        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true))
-        assertFalse(runtime.observeDetailFingerprintReadOnly(detail.copy(fingerprint = "detail-window-2"), true))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(detail.copy(fingerprint = "detail-window-2"), true, navigationActionVerifyTimeoutMs = 100L))
         assertEquals(1, runtime.recoveryStableSamples())
-        assertTrue(runtime.observeDetailFingerprintReadOnly(detail.copy(fingerprint = "detail-window-2"), true))
+        assertTrue(runtime.observeDetailFingerprintReadOnly(detail.copy(fingerprint = "detail-window-2"), true, navigationActionVerifyTimeoutMs = 100L))
         assertEquals(RecoveryTransactionState.ACTIVE, runtime.recoveryState())
         assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, runtime.phase)
         assertTrue(runtime.canExecuteAutomaticStep())
         runtime.suspendSession()
-        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L))
         assertEquals(AccountBrowsePhase.IDLE, runtime.phase)
     }
 
@@ -2168,7 +2168,7 @@ class AccountBrowseManualRecoveryTest {
             onReadOnlyObservation = {
                 reads++
                 runtime.observeRecoveryPage(detail)
-                if (runtime.observeDetailFingerprintReadOnly(detail, true)) {
+                if (runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L)) {
                     runtime.scheduleStep(300L)
                 }
             },
@@ -2219,7 +2219,7 @@ class AccountBrowseManualRecoveryTest {
             onReadOnlyObservation = {
                 reads++
                 runtime.observeRecoveryPage(picture)
-                if (runtime.observeDetailFingerprintReadOnly(picture, true)) runtime.scheduleStep(300L)
+                if (runtime.observeDetailFingerprintReadOnly(picture, true, navigationActionVerifyTimeoutMs = 100L)) runtime.scheduleStep(300L)
             },
             onDetailLoad = {
                 assertTrue(runtime.canExecuteAutomaticStep())
@@ -2260,14 +2260,14 @@ class AccountBrowseManualRecoveryTest {
     fun pictureContentCannotReplacePersistedFeedCheckpointOrUnconfirmedEvidence() {
         val restored = runtime(FakeStore(savedCheckpoint()))
         assertTrue(restored.beginCheckpointVerification())
-        repeat(3) { assertFalse(restored.observeDetailFingerprintReadOnly(page(BrowsePageKind.IMAGE_VIEWER), true)) }
+        repeat(3) { assertFalse(restored.observeDetailFingerprintReadOnly(page(BrowsePageKind.IMAGE_VIEWER), true, navigationActionVerifyTimeoutMs = 100L)) }
         assertTrue(restored.hasPendingCheckpointVerification())
         val live = runtime()
         live.session.sourceFingerprint = "source-feed"
         live.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
         live.requestRecovery("unknown page", {}, {}, {})
         repeat(3) {
-            assertFalse(live.observeDetailFingerprintReadOnly(page(BrowsePageKind.IMAGE_VIEWER).copy(confidence = 35), true))
+            assertFalse(live.observeDetailFingerprintReadOnly(page(BrowsePageKind.IMAGE_VIEWER).copy(confidence = 35), true, navigationActionVerifyTimeoutMs = 100L))
         }
         assertFalse(live.canExecuteAutomaticStep())
     }
@@ -2307,9 +2307,9 @@ class AccountBrowseManualRecoveryTest {
             runtime.transitionTo(phase)
             runtime.requestRecovery("return window temporarily unknown", {}, {}, {})
             val detail = page(BrowsePageKind.DETAIL).copy(fingerprint = "detail-window")
-            assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true))
+            assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L))
             assertFalse(runtime.canExecuteAutomaticStep())
-            assertTrue(runtime.observeDetailFingerprintReadOnly(detail, true))
+            assertTrue(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L))
             assertEquals(phase, runtime.phase)
             assertTrue(runtime.canExecuteAutomaticStep())
         }
@@ -2320,7 +2320,7 @@ class AccountBrowseManualRecoveryTest {
         val runtime = runtime(FakeStore(savedCheckpoint()))
         assertTrue(runtime.beginCheckpointVerification())
         val detail = page(BrowsePageKind.DETAIL)
-        repeat(3) { assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true)) }
+        repeat(3) { assertFalse(runtime.observeDetailFingerprintReadOnly(detail, true, navigationActionVerifyTimeoutMs = 100L)) }
         assertTrue(runtime.hasPendingCheckpointVerification())
         assertFalse(runtime.canExecuteAutomaticStep())
     }

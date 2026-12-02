@@ -2346,7 +2346,7 @@ class R10bAnomalyNodeEvidenceTest {
             capturedAtEpochMs = at, windowId = window.windowId, textCapture = NodeTextCapture.NONE)
     }
 
-    private fun store(directory: File) = RunIncidentEvidenceStore(directory) { "{}" }
+    private fun store(directory: File) = RunIncidentEvidenceStore(directory, encode = { "{}" })
 
 
 
@@ -2384,7 +2384,7 @@ class RunIncidentEvidenceStoreTest {
     )
 
     private fun store(directory: java.io.File) =
-        RunIncidentEvidenceStore(directory) { """{"sequence":${it.sequence}}""" }
+        RunIncidentEvidenceStore(directory, encode = { """{"sequence":${it.sequence}}""" })
 
     @Test fun triggerFreezesPriorAndLaterEvidenceWithExplicitAssociation() {
         val directory = temp.newFolder()

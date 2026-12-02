@@ -2898,7 +2898,7 @@ class R05AvatarTransactionMigrationTest {
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
         val key = row.opaqueKey()
         val log: (String) -> Unit = {}
-        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 100L)
+        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 100L, 5000L)
         assertNull(state.checkCaptureAdmission(key, log))
         assertNull(state.registerCapture(key, first, log))
         assertEquals(ContactIdentityCaptureRequestResult.IN_PROGRESS, state.checkCaptureAdmission(key, log))
@@ -2919,7 +2919,7 @@ class R05AvatarTransactionMigrationTest {
         state.releaseAvatarCaptureAfterProfileMiss(first, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED, log)
         assertNull(state.pendingInboxIdentityCapture)
         assertFalse(key in state.failedInboxIdentityCaptureKeys)
-        val second = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 200L)
+        val second = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.AVATAR_TAP_PENDING, 200L, 5000L)
         assertNull(state.registerCapture(key, second, log))
         state.applyAvatarGestureResult(first, GestureExecutionStatus.REJECTED, log)
         state.releaseIfCurrent(first)
@@ -2943,15 +2943,17 @@ class R05AvatarTransactionMigrationTest {
         state.cancelObservedCapture(key)
         assertNull(state.checkCaptureAdmission(key, log))
         val target = ObservedDetailIdentityAnchor("Fixture", WindowRef("fixture", "Chat", 7L, 21), 8L, "visit")
-        val pending = PendingInboxIdentityCapture(target, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L)
+        val pending = PendingInboxIdentityCapture(target, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L, 5000L)
         val targetKey = target.opaqueKey()
         assertNull(state.registerCapture(targetKey, pending, log))
         assertTrue(state.hasObservedCapture(targetKey))
-        state.publishVerifiedReturn(pending)
+        // The atomic owner must not publish a return without verified navigation.
+        state.completePendingInboxIdentityBinding(pending, false, log, returnedToOriginalChat = false)
         assertFalse(state.hasObservedReturn(targetKey))
-        pending.platformUserId = "fixture-platform"
-        state.completePendingInboxIdentityBinding(pending, true, log)
-        state.publishVerifiedReturn(pending)
+        val returned = PendingInboxIdentityCapture(target, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 200L, 5000L)
+        assertNull(state.registerCapture(targetKey, returned, log))
+        returned.platformUserId = "fixture-platform"
+        state.completePendingInboxIdentityBinding(returned, true, log, returnedToOriginalChat = true)
         assertFalse(state.hasReturnReinspection())
         assertTrue(state.consumeObservedReturn(targetKey))
         assertFalse(state.consumeObservedReturn(targetKey))
@@ -2977,7 +2979,7 @@ class R05InboxIdentityStateTest {
         val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "fixture-${++next}" })
         val logs = mutableListOf<String>()
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
-        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L)
+        val first = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 100L, 5000L)
         first.platformUserId = "fixture-platform-1"
         state.pendingInboxIdentityCapture = first
         state.completePendingInboxIdentityBinding(first, true, logs::add)
@@ -2985,7 +2987,7 @@ class R05InboxIdentityStateTest {
         assertEquals("fixture-platform-1", state.verifiedInboxIdentityByAnchor[row.opaqueKey()])
         assertNotNull(state.completedInboxIdentityOutcomes[row.opaqueKey()]?.verifiedIdentity)
         val observed = ObservedDetailIdentityAnchor("Fixture", WindowRef("fixture", "Chat", 7L, 21), 8L, "visit")
-        val second = PendingInboxIdentityCapture(observed, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 200L)
+        val second = PendingInboxIdentityCapture(observed, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 200L, 5000L)
         second.platformUserId = "fixture-platform-2"
         state.pendingInboxIdentityCapture = second
         state.completePendingInboxIdentityBinding(first, true, logs::add)
@@ -3007,18 +3009,23 @@ class R05InboxIdentityStateTest {
         val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repo) { "fixture" })
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
         val key = row.opaqueKey()
-        val pending = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_PROFILE, 100L)
+        val pending = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_PROFILE, 100L, 5000L)
         state.pendingInboxIdentityCapture = pending
-        state.completePendingInboxIdentityBinding(pending, false) {}
+        state.completePendingInboxIdentityBinding(pending, false, {})
         assertNull(state.pendingInboxIdentityCapture)
         assertFalse(key in state.failedInboxIdentityCaptureKeys)
         assertFalse(key in state.completedInboxIdentityOutcomes)
         assertFalse(key in state.verifiedInboxIdentityByAnchor)
         assertEquals(0, repo.contacts.size)
-        state.identityReturnReinspectionPending = true
+        fun publishRowReturnReceipt() {
+            val returned = PendingInboxIdentityCapture(row, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 200L, 5000L)
+            assertNull(state.registerCapture(key, returned, {}))
+            state.completePendingInboxIdentityBinding(returned, false, {}, returnedToOriginalChat = true)
+        }
+        publishRowReturnReceipt()
         assertTrue(state.consumeIdentityReturnReinspectionRequest())
         assertFalse(state.consumeIdentityReturnReinspectionRequest())
-        state.identityReturnReinspectionPending = true
+        publishRowReturnReceipt()
         state.observedDetailIdentityReturnKey = key
         state.pendingInboxIdentityCapture = pending
         state.loggedInboxIdentityFailureKeys.add("fixture")
@@ -3027,7 +3034,7 @@ class R05InboxIdentityStateTest {
         assertNull(state.observedDetailIdentityReturnKey)
         assertNull(state.pendingInboxIdentityCapture)
         assertTrue(state.loggedInboxIdentityFailureKeys.isEmpty())
-        state.completePendingInboxIdentityBinding(pending, true) { error("late result delivered") }
+        state.completePendingInboxIdentityBinding(pending, true, { error("late result delivered") })
         assertTrue(state.completedInboxIdentityOutcomes.isEmpty())
     }
 }

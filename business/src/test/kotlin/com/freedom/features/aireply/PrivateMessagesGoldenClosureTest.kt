@@ -234,22 +234,6 @@ class PrivateMessagesGoldenClosureTest {
         assertNull(observation.recoveryAdapterForRoute("ACCOUNT_BROWSE"))
     }
 
-    private val searchListBounds = ScreenRect(0, 293, 720, 1359)
-
-    // Redacted row projection of page_009.json from the actual device archive
-    // Freedom-运行诊断与会话采集-20261129-005655-499.zip.
-    // SHA256 7a6c166f73caff925104ba56d261d8421cd04092f599f10c61acb941b5da5a0e.
-    // All four roots are non-message structures; no left avatar/formal body is exposed.
-    private fun cardOnlySearchBatch(key: String = "fixture-window"): ChatMessageBatch {
-        val raw = listOf(ScreenRect(0, 293, 720, 304), ScreenRect(0, 304, 720, 989),
-            ScreenRect(0, 989, 720, 1060), ScreenRect(0, 1060, 720, 1359))
-        return ChatMessageBatch(MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED, key, emptyList(),
-            4, 0, false, 1L, coordinateListBounds = searchListBounds,
-            rowClassifications = raw.mapIndexed { i, bounds ->
-                ChatMessageRowClassification(i, bounds, ChatMessageRowKind.NON_MESSAGE,
-                    ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
-            })
-    }
 
     @Test
     fun capturedCardOnlyViewportAndConfirmedEmptyViewportPermitSearch() {
@@ -14989,7 +14973,7 @@ class AiReplyObservationRuntimeTest {
                     if (visible) null else {
                         val window = requireNotNull(snapshot.messageListTarget).window
                         val key = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${snapshot.conversationIdentityKey()}"
-                        M01EPrivateDetailMessageSearchTest.cardOnlyBatch(key)
+                        cardOnlySearchBatch(key)
                     }
                 }
                 page = ChatPageSnapshot(
@@ -21133,3 +21117,22 @@ class R02MessageReadTraceTest {
         }
     }
 }
+
+
+private val searchListBounds = ScreenRect(0, 293, 720, 1359)
+
+// Redacted row projection of page_009.json from the actual device archive
+// Freedom-运行诊断与会话采集-20261129-005655-499.zip.
+// SHA256 7a6c166f73caff925104ba56d261d8421cd04092f599f10c61acb941b5da5a0e.
+// All four roots are non-message structures; no left avatar/formal body is exposed.
+private fun cardOnlySearchBatch(key: String = "fixture-window"): ChatMessageBatch {
+    val raw = listOf(ScreenRect(0, 293, 720, 304), ScreenRect(0, 304, 720, 989),
+        ScreenRect(0, 989, 720, 1060), ScreenRect(0, 1060, 720, 1359))
+    return ChatMessageBatch(MessageReadStatus.MESSAGE_ROWS_UNRECOGNIZED, key, emptyList(),
+        4, 0, false, 1L, coordinateListBounds = searchListBounds,
+        rowClassifications = raw.mapIndexed { i, bounds ->
+            ChatMessageRowClassification(i, bounds, ChatMessageRowKind.NON_MESSAGE,
+                ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
+        })
+}
+
