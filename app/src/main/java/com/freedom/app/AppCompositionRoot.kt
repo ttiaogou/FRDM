@@ -1025,7 +1025,10 @@ internal class AccessibilityServiceDependencies internal constructor(
                 root.receivedGreetingsRecoveryScheduleRepository.clear()
                 root.accountBrowseCheckpointRepository.clear()
             },
-            initiallyServiceConnected = false
+            initiallyServiceConnected = false,
+            scheduleRecoveryNotification = { notify ->
+                pageObservationCoordinator.scheduleReadOnlyObservation(0L, notify)
+            }
         )
     }
     // Service-scoped platform-neutral routing gateway. Existing runtime dispatch order

@@ -414,6 +414,14 @@ internal class AndroidAccountBrowseWorkflow(
      * AccountBrowseScheduler keeps ownership of phase timing and does not replace an already
      * pending step, so event bursts cannot skip countdown, dwell, or gesture phases.
      */
+    /** A recovered route is a wake signal for the existing read-only recovery verifier,
+     * not a request to start a new visit or replace a pending dwell/gesture timer. */
+    internal fun requestPageRecoveryObservation(isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent() || !isMonitoringRunning() || !isBrowseModeActive()) return false
+        observeAccountBrowseRecoveryReadOnly()
+        return true
+    }
+
     /** Scheduler callback: inspect fresh evidence only; never click, navigate or scroll here. */
     private fun observeAccountBrowseRecoveryReadOnly() {
         if (!isMonitoringRunning() || !isBrowseModeActive()) return

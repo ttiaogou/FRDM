@@ -1,0 +1,211 @@
+package com.freedom.application.runtime
+
+import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.runtime.ModeRuntimePort
+import com.freedom.core.runtime.PageRuntimeLifecycle
+import com.freedom.core.runtime.RunMode
+import com.freedom.core.runtime.RunStateRepository
+import com.freedom.core.runtime.RuntimeLogSink
+import com.freedom.core.runtime.TaskCoordinator
+import com.freedom.core.runtime.TaskLease
+import com.freedom.core.runtime.UiOperationOwnershipCoordinator
+import java.util.ArrayDeque
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Shared production coordinator regression: READY alone must not strand the business owner. */
+class PageRecoveryHandoffTest {
+    private class State : RunStateRepository {
+        private var requested = true
+        override fun isRunRequested() = requested
+        override fun setRunRequested(requested: Boolean) { this.requested = requested }
+    }
+
+    private class Owner(
+        override val mode: RunMode,
+        private val tasks: TaskCoordinator,
+        private val clock: RunGenerationClock
+    ) : ModeRuntimePort {
+        var starts = 0
+        var preparationRetries = 0
+        var stops = 0
+        var rejectNextNotice = false
+        val recovered = mutableListOf<String>()
+        var lastGuard: (() -> Boolean)? = null
+
+        override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
+            if (retry) preparationRetries++ else starts++
+            return tasks.tryAcquire(taskId, clock.current()) != null
+        }
+
+        override fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean {
+            assertTrue(isCurrent())
+            if (rejectNextNotice) {
+                rejectNextNotice = false
+                return false
+            }
+            recovered += taskId
+            lastGuard = isCurrent
+            return true
+        }
+
+        override fun onRunStopped(reason: String) { stops++ }
+        override fun onAccessibilityServiceConnected() = Unit
+        override fun onAccessibilityServiceDisconnected() = Unit
+        override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
+    }
+
+    private class Fixture {
+        val state = State()
+        val clock = RunGenerationClock()
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val ai = Owner(RunMode.AI_REPLY, tasks, clock)
+        val browse = Owner(RunMode.ACCOUNT_BROWSE, tasks, clock)
+        val notices = ArrayDeque<() -> Unit>()
+        val coordinator = RunSessionCoordinator(
+            state = state,
+            runtimes = mapOf(ai.mode to ai, browse.mode to browse),
+            log = RuntimeLogSink { },
+            generationClock = clock,
+            taskCoordinator = tasks,
+            scheduleRecoveryNotification = { notices.addLast(it) }
+        )
+        init { coordinator.synchronizeRunRequest() }
+
+        fun start(taskId: String, mode: RunMode): TaskLease {
+            assertEquals(PageRuntimeLifecycle.READY,
+                coordinator.routeIndependentPageTask(mode, taskId)?.lifecycle)
+            return requireNotNull(tasks.currentLease())
+        }
+
+        fun unknown() {
+            coordinator.reconcileUnclassifiedPage(clock.current(), false)
+            assertEquals(PageRuntimeLifecycle.UNCLASSIFIED, coordinator.currentPageRuntimeSession()?.lifecycle)
+            assertNull(coordinator.currentWriteRoute())
+        }
+
+        fun verifiedNestedPage() { coordinator.reconcileUnclassifiedPage(clock.current(), true) }
+
+        fun drain() {
+            while (notices.isNotEmpty()) notices.removeFirst().invoke()
+        }
+    }
+
+    @Test fun sameTaskRecoveryWakesEachBusinessExactlyOncePerEpisodeWithoutRestart() {
+        for ((taskId, mode) in listOf(
+            "AI_REPLY_PRIVATE_MESSAGES" to RunMode.AI_REPLY,
+            "AI_REPLY_RECEIVED_GREETINGS" to RunMode.AI_REPLY,
+            "ACCOUNT_BROWSE" to RunMode.ACCOUNT_BROWSE
+        )) {
+            val f = Fixture()
+            val owner = if (mode == RunMode.AI_REPLY) f.ai else f.browse
+            val lease = f.start(taskId, mode)
+            assertTrue(f.notices.isEmpty())
+            f.unknown()
+            assertTrue(f.tasks.isCurrent(lease))
+            f.verifiedNestedPage()
+            assertEquals(PageRuntimeLifecycle.READY, f.coordinator.currentWriteRoute()?.lifecycle)
+            assertEquals(1, f.notices.size)
+            repeat(3) {
+                f.verifiedNestedPage()
+                f.coordinator.routeIndependentPageTask(mode, taskId)
+            }
+            assertEquals(1, f.notices.size)
+            f.drain()
+            assertEquals(listOf(taskId), owner.recovered)
+            f.unknown()
+            assertFalse(requireNotNull(owner.lastGuard).invoke())
+            // The independently selected top-level page has the same recovery contract.
+            f.coordinator.routeIndependentPageTask(mode, taskId)
+            f.drain()
+            assertEquals(listOf(taskId, taskId), owner.recovered)
+            assertEquals(1, owner.starts)
+            assertEquals(0, owner.preparationRetries)
+            assertEquals(0, owner.stops)
+            assertTrue(f.tasks.isCurrent(lease))
+            assertTrue((if (mode == RunMode.AI_REPLY) f.browse else f.ai).recovered.isEmpty())
+        }
+    }
+
+    @Test fun nestedPageWaitsForExactTaskLeaseAndDoesNotLoseRecoveryAcrossStarting() {
+        val f = Fixture()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val original = f.start(task, RunMode.AI_REPLY)
+        f.unknown()
+        assertTrue(f.tasks.release(original))
+        f.verifiedNestedPage()
+        assertEquals(PageRuntimeLifecycle.STARTING, f.coordinator.currentPageRuntimeSession()?.lifecycle)
+        assertNull(f.coordinator.currentWriteRoute())
+        assertTrue(f.notices.isEmpty())
+        val sibling = requireNotNull(f.tasks.tryAcquire("AI_REPLY_RECEIVED_GREETINGS", f.clock.current()))
+        f.verifiedNestedPage()
+        assertNull(f.coordinator.currentWriteRoute())
+        assertTrue(f.notices.isEmpty())
+        assertTrue(f.tasks.release(sibling))
+        val renewed = requireNotNull(f.tasks.tryAcquire(task, f.clock.current()))
+        f.verifiedNestedPage()
+        assertEquals(PageRuntimeLifecycle.READY, f.coordinator.currentWriteRoute()?.lifecycle)
+        f.drain()
+        assertEquals(listOf(task), f.ai.recovered)
+        assertTrue(f.tasks.isCurrent(renewed))
+        assertEquals(1, f.ai.starts)
+    }
+
+    @Test fun lateNoticeCannotUseAReplacedLeaseEvenWhenTaskAndGenerationAreUnchanged() {
+        val f = Fixture()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val original = f.start(task, RunMode.AI_REPLY)
+        f.unknown()
+        f.verifiedNestedPage()
+        assertEquals(1, f.notices.size)
+        assertTrue(f.tasks.release(original))
+        val replacement = requireNotNull(f.tasks.tryAcquire(task, f.clock.current()))
+        f.drain()
+        assertTrue(f.ai.recovered.isEmpty())
+        f.verifiedNestedPage()
+        assertEquals(1, f.notices.size)
+        f.drain()
+        assertEquals(listOf(task), f.ai.recovered)
+        assertTrue(f.tasks.isCurrent(replacement))
+    }
+
+    @Test fun queuedNoticeCannotCrossUserStopOrIndependentTaskSwitch() {
+        val f = Fixture()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        f.start(task, RunMode.AI_REPLY)
+        f.unknown()
+        f.verifiedNestedPage()
+        f.coordinator.routeIndependentPageTask(RunMode.ACCOUNT_BROWSE, "ACCOUNT_BROWSE")
+        f.start("ACCOUNT_BROWSE", RunMode.ACCOUNT_BROWSE)
+        f.drain()
+        assertTrue(f.ai.recovered.isEmpty())
+        assertTrue(f.browse.recovered.isEmpty())
+        f.unknown()
+        f.verifiedNestedPage()
+        assertEquals(1, f.notices.size)
+        f.coordinator.stop("user stop")
+        f.drain()
+        assertTrue(f.browse.recovered.isEmpty())
+        assertNull(f.coordinator.currentWriteRoute())
+        assertNull(f.tasks.currentLease())
+    }
+
+    @Test fun rejectedObservationRequestRemainsRetryableWithoutStartingAgain() {
+        val f = Fixture()
+        val task = "AI_REPLY_RECEIVED_GREETINGS"
+        f.start(task, RunMode.AI_REPLY)
+        f.unknown()
+        f.ai.rejectNextNotice = true
+        f.verifiedNestedPage()
+        f.drain()
+        assertTrue(f.ai.recovered.isEmpty())
+        f.verifiedNestedPage()
+        f.drain()
+        assertEquals(listOf(task), f.ai.recovered)
+        f.verifiedNestedPage()
+        f.drain()
+        assertEquals(listOf(task), f.ai.recovered)
+        assertEquals(1, f.ai.starts)
+        assertEquals(0, f.ai.preparationRetries)
+    }
+}

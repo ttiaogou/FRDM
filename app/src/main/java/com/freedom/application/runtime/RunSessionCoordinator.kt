@@ -39,7 +39,9 @@ class RunSessionCoordinator(
     private val onObserveCurrentPage: () -> Unit = {},
     private val cancelCurrentPageObservation: () -> Unit = {},
     private val onUserRunEnded: () -> Unit = {},
-    initiallyServiceConnected: Boolean = true
+    initiallyServiceConnected: Boolean = true,
+    /** Dispatch the recovery notice through the existing read-only observation scheduler. */
+    private val scheduleRecoveryNotification: (() -> Unit) -> Unit = { it() }
 ) {
 
     private var observedRunRequested: Boolean = false
@@ -47,6 +49,8 @@ class RunSessionCoordinator(
     // Page selection/readiness is evidence, not an independently granted UI lease.
     @Volatile private var pageRuntime: PageRuntimeSessionState? = null
     private var nextRouteRevision = 0L
+    // Notification delivery only; pageRuntime remains the sole lifecycle authority.
+    private var pendingPageRecoveryRevision: Long? = null
     private var runtimePrepared = false
     private var pageTransitionInProgress = false
     private var pendingCleanup: (() -> Unit)? = null
@@ -105,13 +109,17 @@ class RunSessionCoordinator(
             "Previous page route must stop before replacement"
         }
         check(nextRouteRevision < Long.MAX_VALUE) { "page route revision exhausted" }
+        pendingPageRecoveryRevision = null
         return PageRuntimeSessionState(generation, taskId, mode, PageRuntimeLifecycle.STARTING,
             ++nextRouteRevision).also(::publishPageRuntime)
     }
 
     private fun markPageStopping(expected: PageRuntimeSessionState): PageRuntimeSessionState? =
         pageRuntime?.takeIf { it == expected }?.copy(lifecycle = PageRuntimeLifecycle.STOPPING)
-            ?.also(::publishPageRuntime)
+            ?.also {
+                pendingPageRecoveryRevision = null
+                publishPageRuntime(it)
+            }
 
     /** STOPPING is visible throughout cleanup; revocation precedes any teardown callback. */
     private fun stopPageRuntime(reason: String, preserveProgress: Boolean,
@@ -200,6 +208,10 @@ class RunSessionCoordinator(
                 val pending = current.copy(lifecycle = PageRuntimeLifecycle.STARTING)
                 publishPageRuntime(pending)
                 tryCompletePageStart(pending)
+            } else if (pendingPageRecoveryRevision == current.routeRevision) {
+                // A verified nested page may first return without its exact business lease.
+                // Keep the existing recheck alive until READY and notification delivery.
+                tryCompletePageStart(current)
             }
         } else if (current.lifecycle != PageRuntimeLifecycle.UNCLASSIFIED) {
             logPageLifecycle(unclassifiedPage(current), "UNKNOWN_WRITE_HOLD：页面归属未确认；仅保留观察")
@@ -212,7 +224,10 @@ class RunSessionCoordinator(
     private fun unclassifiedPage(current: PageRuntimeSessionState): PageRuntimeSessionState {
         check(nextRouteRevision < Long.MAX_VALUE) { "page route revision exhausted" }
         return current.copy(lifecycle = PageRuntimeLifecycle.UNCLASSIFIED, routeRevision = ++nextRouteRevision)
-            .also(::publishPageRuntime)
+            .also {
+                pendingPageRecoveryRevision = it.routeRevision
+                publishPageRuntime(it)
+            }
     }
 
     private fun tryCompletePageStart(expected: PageRuntimeSessionState): PageRuntimeSessionState? {
@@ -226,9 +241,9 @@ class RunSessionCoordinator(
         val ready = if (current.lifecycle == PageRuntimeLifecycle.READY) current
             else current.copy(lifecycle = PageRuntimeLifecycle.READY)
         val tasks = taskCoordinator
+        val lease = tasks?.currentLease()
         if (tasks != null) {
-            val lease = tasks.currentLease() ?: return null
-            if (lease.taskId != current.taskId || lease.runGeneration != current.runGeneration) return null
+            if (lease == null || lease.taskId != current.taskId || lease.runGeneration != current.runGeneration) return null
             // Revalidate even an unchanged READY route, but publish only a transition.
             if (tasks.withCurrentLease(lease) {
                     if (current !== ready) pageRuntime = ready
@@ -237,7 +252,65 @@ class RunSessionCoordinator(
             ) return null
         } else if (current !== ready) publishPageRuntime(ready)
         if (current !== ready) logPageLifecycle(ready, "运行时准备完成且任务租约已确认")
+        // The task monitor above must be released before notifying a runtime.
+        if (lease != null) schedulePageRecoveryHandoff(lease, ready.routeRevision)
         return ready
+    }
+
+    /**
+     * Deliver a same-route recovery notice once, after READY publication. This does not
+     * claim/transfer a lease, restart a runtime or authorize an action. A delayed notice
+     * must still refer to the exact published route and capability.
+     */
+    private fun schedulePageRecoveryHandoff(lease: TaskLease, routeRevision: Long) {
+        if (pendingPageRecoveryRevision != routeRevision) return
+        val tasks = taskCoordinator ?: return
+        val ready = currentWriteRoute() ?: return
+        if (ready.routeRevision != routeRevision || ready.taskId != lease.taskId ||
+            ready.runGeneration != lease.runGeneration
+        ) return
+        val isCurrent = {
+            currentWriteRoute() == ready && tasks.isCurrent(lease) && pageRuntime == ready
+        }
+        if (!isCurrent()) return
+        // Claim the notification before scheduling; repeated READY samples are idempotent.
+        pendingPageRecoveryRevision = null
+        fun retryIfStillReady() {
+            if (pageRuntime == ready && isPageObservationAllowed() &&
+                ready.runGeneration == runGeneration && pendingPageRecoveryRevision == null
+            ) pendingPageRecoveryRevision = routeRevision
+        }
+        val notify: () -> Unit = {
+            synchronized(this) {
+                if (!isCurrent()) {
+                    // A renewed lease on this same route needs a new, exact delivery.
+                    // A departed route/run can never revive the old notification.
+                    retryIfStillReady()
+                } else {
+                    val delivery = runCatching {
+                        runtimes[ready.mode]?.onPageRecovered(ready.taskId, isCurrent) == true
+                    }
+                    if (delivery.getOrDefault(false)) {
+                        runCatching {
+                            log.append("页面恢复接力[OBSERVATION_REQUESTED]：taskId=${ready.taskId}；" +
+                                "runGeneration=${ready.runGeneration}；routeRevision=$routeRevision；" +
+                                "next=BUSINESS_CHECKPOINT_RECHECK；businessCompletion=false")
+                        }
+                    } else {
+                        retryIfStillReady()
+                        delivery.exceptionOrNull()?.let { error ->
+                            runCatching { log.recordException("RunSessionCoordinator", "page_recovery_handoff_failed",
+                                "业务恢复观察通知失败；保留原路由等待重检", error) }
+                        }
+                    }
+                }
+            }
+        }
+        runCatching { scheduleRecoveryNotification(notify) }.onFailure { error ->
+            retryIfStillReady()
+            runCatching { log.recordException("RunSessionCoordinator", "page_recovery_notification_schedule_failed",
+                "业务恢复观察通知调度失败；保留原路由等待重检", error) }
+        }
     }
 
     /**

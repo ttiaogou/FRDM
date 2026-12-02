@@ -53,6 +53,11 @@ internal class AccountBrowseModeRuntimeAdapter(
         }
     }
 
+    override fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean {
+        if (taskId != TASK_ID || !isCurrent()) return false
+        return workflow().requestPageRecoveryObservation(isCurrent)
+    }
+
     override fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) {
         workflow().saveCheckpointBeforePageExit()
     }
