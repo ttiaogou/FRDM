@@ -1025,7 +1025,6 @@ class AiReplyDraftCoordinator(
             "reasonHash=${diagnosticHash(decision.reason)}；" +
             "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
             "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
-            "rawReason=${decision.reason}；rawReasonDetail=${decision.reasonDetail.orEmpty()}；" +
             "provider=${safeLog(decision.provider)}；modelHash=${diagnosticHash(decision.model)}；" +
             "finishReason=${AiModelCallDiagnostics.safeFinishReason(decision.finishReason)}；" +
             "contextMessages=${context.messages.size}；" +
@@ -1037,7 +1036,9 @@ class AiReplyDraftCoordinator(
             val noSendReason = "MODEL_BUSINESS_${decision.action.name}"
             onLog(
                 "AI 模型有效无发送决策：requestId=$requestId；action=${decision.action.name}；" +
-                    "reason=${decision.reason}；reasonDetail=${decision.reasonDetail.orEmpty()}；" +
+                    "reasonHash=${diagnosticHash(decision.reason)}；" +
+                    "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
+                    "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
                     "draftPresent=${!decision.draft.isNullOrBlank()}；attempt=$emptyRetryAttempt"
             )
             if (!validNoSendRetryAttempt && emptyRetryAttempt == 0 &&
@@ -1053,7 +1054,7 @@ class AiReplyDraftCoordinator(
                 requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
             )
             if (validNoSendRetryAttempt && noUsableDraft) {
-                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reason=${decision.reason}；触发既有三问号兜底")
+                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reasonHash=${diagnosticHash(decision.reason)}；触发既有三问号兜底")
                 startLocalConservativeReply(
                     target = target,
                     requestGeneration = requestGeneration,
