@@ -16,6 +16,8 @@ import com.freedom.features.conversation.domain.message.ConversationMessageInput
 import com.freedom.features.conversation.domain.message.MessageStoreResult
 import com.freedom.features.conversation.ports.ConversationRepository
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
+import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
+import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
@@ -25,6 +27,97 @@ import org.junit.Test
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
     private val window = WindowRef("com.immomo.momo", "ProfileActivity", 6L, 2104)
+
+    @Test
+    fun normalGreetingHandoffContinuesOnlyAcrossProvenForwardViewportContinuity() {
+        class MemoryCheckpoint : MomoSayHiTraversalCheckpointRepository {
+            var saved: MomoSayHiTraversalCheckpointRecord? = null
+            var failSave = false
+            override fun load(nowEpochMs: Long) = saved
+            override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
+                check(!failSave)
+                saved = checkpoint
+            }
+            override fun clear() { saved = null }
+        }
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        val c = "c".repeat(64)
+        val d = "d".repeat(64)
+        val e = "e".repeat(64)
+        val before = listOf(a, b, c)
+        val after = listOf(b, c, d)
+        fun fixture(processed: Boolean = true): Pair<MomoSayHiTraversalState, MemoryCheckpoint> {
+            val repo = MemoryCheckpoint()
+            val state = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repo))
+            state.observeVerifiedViewport(before)
+            if (processed) state.markProcessedRow(a)
+            state.deferRow(e, "RETRYABLE", 1000L)
+            return state to repo
+        }
+        val (normal, normalRepo) = fixture()
+        normal.suspendTraversal(preserveTraversal = true)
+        normal.prepareForListReentry()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE_VERIFIED_HANDOFF,
+            normal.observeVerifiedViewport(after))
+        assertFalse(normal.isReverseTraversal)
+        assertTrue(normal.isProcessedRow(a))
+        assertTrue(normal.isDeferredRow(e))
+        assertFalse(normal.isProcessedRow(d))
+        assertEquals(after, normalRepo.saved?.lastVisibleRowKeys)
+
+        // The permit is not a persistent entitlement or an ordinary manual reentry.
+        normal.prepareForListReentry()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            normal.observeVerifiedViewport(listOf(c, d, e)))
+
+        fun mustReanchor(fresh: List<String>, processed: Boolean = true) {
+            val (state, _) = fixture(processed)
+            state.suspendTraversal(true)
+            state.prepareForListReentry()
+            assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+                state.observeVerifiedViewport(fresh))
+            assertTrue(state.isReverseTraversal)
+            assertTrue(state.isDeferredRow(e))
+        }
+        mustReanchor(after, processed = false) // omitted unfinished row
+        mustReanchor(listOf(c, d, e)) // single old anchor
+        mustReanchor(listOf(b, d, c)) // interior gap
+        mustReanchor(listOf(c, b, d)) // reordered anchors
+        mustReanchor(listOf(b, c, c)) // ambiguous keys
+        mustReanchor(listOf(d, e)) // lost viewport
+        mustReanchor(listOf(b, "invalid", c)) // incomplete identity
+
+        val (reverse, _) = fixture()
+        reverse.setDeferredReturnToTopActive(true)
+        reverse.suspendTraversal(true)
+        reverse.prepareForListReentry()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            reverse.observeVerifiedViewport(after))
+
+        val (prior, restoredRepo) = fixture()
+        prior.suspendTraversal(true)
+        val restored = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(restoredRepo))
+        restored.restore()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            restored.observeVerifiedViewport(after))
+
+        val (exhausted, _) = fixture()
+        exhausted.suspendTraversal(false)
+        exhausted.prepareForListReentry()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            exhausted.observeVerifiedViewport(after))
+
+        val (retry, retryRepo) = fixture()
+        retry.suspendTraversal(true)
+        retry.prepareForListReentry()
+        retryRepo.failSave = true
+        assertTrue(runCatching { retry.observeVerifiedViewport(after) }.isFailure)
+        assertEquals(before, retryRepo.saved?.lastVisibleRowKeys)
+        retryRepo.failSave = false
+        assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE_VERIFIED_HANDOFF,
+            retry.observeVerifiedViewport(after))
+    }
 
     @Test
     fun repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait() {

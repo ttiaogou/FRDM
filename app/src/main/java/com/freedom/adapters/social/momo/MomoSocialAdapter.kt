@@ -5090,8 +5090,12 @@ internal class MomoSocialAdapter(
                     scheduleSayHiListSnapshotInspection(500L, "CHECKPOINT_WRITE_FAILED", retry = false)
                     return false
                 }
-                if (resumed == MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP) {
-                    onLog("收到招呼检查点恢复[REANCHOR]：原视口未证明或仍在重新定位；保留业务记录，使用新鲜列表继续")
+                when (resumed) {
+                    MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP ->
+                        onLog("收到招呼检查点恢复[REANCHOR]：原视口未证明或仍在重新定位；保留业务记录，使用新鲜列表继续")
+                    MomoSayHiTraversalState.ViewportResume.CONTINUE_VERIFIED_HANDOFF ->
+                        onLog("收到招呼检查点续接[VERIFIED_HANDOFF_CONTINUE]：正常交接；连续行锚点已复核；未保留的前缀行均已处理；使用当前列表，不重新定位顶部")
+                    else -> Unit
                 }
             }
             greetingRowActionHandled = processReceivedGreetingRows(tree, result)

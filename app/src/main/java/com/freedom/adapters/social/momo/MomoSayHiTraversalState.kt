@@ -83,12 +83,13 @@ internal class MomoSayHiTraversalState(
 
     // Durable logical cursor; window identity, geometry and boundary samples are never persisted.
     private var lastVisibleRowKeys: List<String> = emptyList()
-    private var resumeViewportPending = false
+    private enum class ViewportReentry { NONE, VERIFIED_HANDOFF, RECOVERY }
+    private var viewportReentry = ViewportReentry.NONE
     var reanchorToTopPending: Boolean = false
         private set
     val isReverseTraversal: Boolean get() = reanchorToTopPending || deferredReturnToTopActive
 
-    enum class ViewportResume { CONTINUE, REANCHOR_TO_TOP, FRESH_SCAN }
+    enum class ViewportResume { CONTINUE, REANCHOR_TO_TOP, FRESH_SCAN, CONTINUE_VERIFIED_HANDOFF }
 
     val processedRowCount: Int get() = processedRowKeys.size
     val processedContactCount: Int get() = processedContactIdHashes.size
@@ -112,6 +113,8 @@ internal class MomoSayHiTraversalState(
 
     /** Restore logical progress only; every resumed viewport must be independently reacquired. */
     fun restore(): RestoreSummary? {
+        // Even a failed reload cannot preserve a run-local handoff permission.
+        if (viewportReentry == ViewportReentry.VERIFIED_HANDOFF) viewportReentry = ViewportReentry.RECOVERY
         resetFilterSkips()
         val checkpoint = checkpointStore.load() ?: run {
             hasRestorableCheckpoint = false
@@ -140,7 +143,7 @@ internal class MomoSayHiTraversalState(
         // A legacy record without an anchor cannot prove continuity or reverse direction.
         deferredReturnToTopActive = lastVisibleRowKeys.isNotEmpty() && checkpoint.deferredReturnToTopActive
         deferredReplayStarted = lastVisibleRowKeys.isNotEmpty() && checkpoint.deferredReplayStarted
-        resumeViewportPending = true
+        viewportReentry = ViewportReentry.RECOVERY
         return RestoreSummary(processedRowKeys.size, deferredRowKeys.size, processedContactIdHashes.size)
     }
 
@@ -152,8 +155,11 @@ internal class MomoSayHiTraversalState(
     fun prepareForListReentry() {
         resetFilterSkips()
         recoveryEvidenceCandidates.clear()
-        resumeViewportPending = lastVisibleRowKeys.isNotEmpty() || reanchorToTopPending ||
-            processedRowKeys.isNotEmpty() || deferredRowKeys.isNotEmpty()
+        if (viewportReentry != ViewportReentry.VERIFIED_HANDOFF) {
+            viewportReentry = if (lastVisibleRowKeys.isNotEmpty() || reanchorToTopPending ||
+                processedRowKeys.isNotEmpty() || deferredRowKeys.isNotEmpty()
+            ) ViewportReentry.RECOVERY else ViewportReentry.NONE
+        }
     }
 
     /**
@@ -169,23 +175,49 @@ internal class MomoSayHiTraversalState(
             deferredReturnToTopActive = false
             deferredReplayStarted = false
         }
-        resumeViewportPending = true
+        // Only the verified completion-return caller reaches this method. The
+        // normal same-round permit is run-local and published after durable save.
+        viewportReentry = ViewportReentry.RECOVERY
         persist()
+        if (preserveTraversal) viewportReentry = ViewportReentry.VERIFIED_HANDOFF
+    }
+
+    /**
+     * A normal forward scan may continue if at least two old, unique ordered anchors
+     * remain contiguous, and EVERY omitted old prefix row has already been processed.
+     * Do not accept a missing suffix, an interior hole, a reordered anchor, a deferred
+     * obligation, or an active reverse sweep. New rows in the fresh viewport are still
+     * inspected by the existing candidate pipeline; no old coordinates are reused.
+     */
+    private fun hasVerifiedHandoffContinuity(fresh: List<String>): Boolean {
+        if (deferredReturnToTopActive || deferredReplayStarted || fresh.size < 2 ||
+            lastVisibleRowKeys.size < 2
+        ) return false
+        val firstRetained = lastVisibleRowKeys.indexOfFirst { it in fresh }
+        if (firstRetained < 0) return false
+        val omitted = lastVisibleRowKeys.take(firstRetained)
+        if (omitted.any { it !in processedRowKeys || it in deferredRowKeys }) return false
+        val retained = lastVisibleRowKeys.drop(firstRetained)
+        if (retained.size < 2) return false
+        val firstFresh = fresh.indexOf(retained.first())
+        return firstFresh >= 0 && fresh.drop(firstFresh).take(retained.size) == retained
     }
 
     /** Reentry must compare fresh ordered row identities, not an old position or coordinate. */
     fun observeVerifiedViewport(rowKeys: List<String>): ViewportResume {
         val fresh = validViewportKeys(rowKeys)
         val previousKeys = lastVisibleRowKeys
-        val previousResumePending = resumeViewportPending
+        val previousReentry = viewportReentry
         val previousReanchor = reanchorToTopPending
         val previousReverse = deferredReturnToTopActive
         val previousReplay = deferredReplayStarted
-        val result = if (!resumeViewportPending) ViewportResume.CONTINUE else {
-            resumeViewportPending = false
+        val result = if (previousReentry == ViewportReentry.NONE) ViewportResume.CONTINUE else {
+            viewportReentry = ViewportReentry.NONE
             when {
                 reanchorToTopPending -> ViewportResume.REANCHOR_TO_TOP
                 lastVisibleRowKeys.isNotEmpty() && lastVisibleRowKeys == fresh -> ViewportResume.CONTINUE
+                previousReentry == ViewportReentry.VERIFIED_HANDOFF && hasVerifiedHandoffContinuity(fresh) ->
+                    ViewportResume.CONTINUE_VERIFIED_HANDOFF
                 lastVisibleRowKeys.isEmpty() && processedRowKeys.isEmpty() && deferredRowKeys.isEmpty() ->
                     ViewportResume.FRESH_SCAN
                 else -> {
@@ -204,7 +236,7 @@ internal class MomoSayHiTraversalState(
                 persist()
             } catch (failure: Throwable) {
                 lastVisibleRowKeys = previousKeys
-                resumeViewportPending = previousResumePending
+                viewportReentry = previousReentry
                 reanchorToTopPending = previousReanchor
                 deferredReturnToTopActive = previousReverse
                 deferredReplayStarted = previousReplay
@@ -464,7 +496,7 @@ internal class MomoSayHiTraversalState(
         deferredReplayStarted = false
         lastVisibleRowKeys = emptyList()
         reanchorToTopPending = false
-        resumeViewportPending = false
+        viewportReentry = ViewportReentry.NONE
         hasRestorableCheckpoint = false
         checkpointStore.clear()
     }

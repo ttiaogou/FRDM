@@ -318,3 +318,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - seq6224–6715（04:28:23–57）：入口搜索期间两次 UNKNOWN_WRITE_HOLD（6420/6530），ENTRY_WRITE_AUTHORIZATION_NOT_READY 后退避，后续进入卡片。不可用时禁止写入是正确的安全保护；路由证据短暂不完整的根因未确定，不删门禁。seq6788 再次 REANCHOR，尚缺新旧视口比较证据。seq1586 私聊资料页暂态失败后 seq1697/1707 已续接，未证明失败缓存仍阻断。旧日志点击来源缺失导致未生成草稿，当前已有 Inconclusive 及安全隔离回退，需最新版本真机复核，不重做旧修复。
 - seq6813 头像手势完成、6830 资料页导航关联，6848 Dialog 窗口，6857（04:29:08.453）最后原进程记录；6858 下次启动恢复，报告 ABORTED_UNCLEANLY；04:29:54 无障碍授权已关闭。17 次取证/190 次拒绝；无致命异常堆栈。不能确定 Java/Native 崩溃、ANR 或系统回收。现有 RunDiagnosticsManager 的活动标记追加真实 PID/进程名，恢复时在 Android 30+ 有界查询同 PID、同进程名、同运行时间范围的系统退出记录，唯一匹配才附原因码/状态/时间/资源数据，不导出平台原始堆栈或 description；旧标记/无记录/歧义显式缺失。保留原 ABORTED_UNCLEANLY 语义、原导出入口及报告，未声称修复进程退出根因。
 - 本批为第五阶段已确认正常续接缺陷的生产修复及进程退出观测补强；OCR 推理超时、入口观察截断、招呼视口重新定位和故障取证优先级仍为 VERIFY_PENDING。完整 CI 和真机复测待验收，不能据此关闭第五阶段或声称同类缺陷已全部消除。
+
+## 第五阶段 5B — 正常重新进入后的重复回顶（REC-ISOLATION-001）
+
+- PP 基线 `0ba66ace8b835d4a88c714e84bc78fcf5d0e87c4`，5A Freedom CI [46967694767](https://github.com/ttiaogou/FRDM/actions/runs/46967694767) success。既有真机故障记录见本台账前项：22:24:10 REANCHOR、22:24:25 TOP_REANCHORED；04:29 前 seq6788 再次 REANCHOR。原、新视口行身份比较没有完整保留，不能证明每次回顶均不必要。
+- 源码确定性缺陷：MomoSayHiTraversalState 正常保留检查点的交接与异常恢复原先仅使用完全相同的有序视口判定。已完成前缀行离开视口、后续连续锚点不变也会触发反向扫描。现有遍历所有者将原重入 pending 改为唯一重入分类（NONE/VERIFIED_HANDOFF/RECOVERY），只有已验证普通列表返回、preserveTraversal=true 且检查点保存成功授予本次内存许可；restore 撤销许可。原页指纹、完整树、READY、租约和候选准入不变。仅前向正常续接且至少两条旧唯一有序锚点形成连续后缀、所有缺失前缀已处理且非延期，才继续当前新鲜列表；缺后缀、内部断裂、乱序、重复、单锚点、真实重连及耗尽后新扫描保留旧安全回顶。已有反向任务不被取消。保持原行哈希、持久化结构及手势参数，新增日志 VERIFIED_HANDOFF_CONTINUE，不输出用户身份内容。
+- 同类审计：私聊已有 hasRestoredViewportContinuity/reanchorRestoredMessageList、独立边界证据，5A 正常续接已接入；浏览走原 AccountBrowseRuntime / DynamicPageRecovery 和独立 feed return，不存在本次完全相同的招呼回顶条件；不统一不同遍历策略、不顺手改动。行哈希含时间/距离等可能变化字段，未授权改身份键；若实际视口没有足够连续锚点仍应回顶。入口搜索及目标头像可见性滑动属于不同事务，本批不改。
+- G-GREETINGS 适配层现有 MomoIdentityProfileRecoveryTest 中追加生产遍历状态回归：正常移出已处理前缀续接、保留延期、未读新行不标记完成、恢复权限非持久化、错误/不完整证据回顶、反向/耗尽/重连保持原保护、保存失败保留重试；不新增测试文件、不改既有断言。自动化 PENDING，设备 NOT_RUN；需以最新安装版本多轮交接证据验证实际回顶减少，不宣称原真机每次回顶根因均已确定。
