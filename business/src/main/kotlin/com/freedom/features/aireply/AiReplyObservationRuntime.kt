@@ -1733,14 +1733,9 @@ class AiReplyObservationRuntime(
         if (!receivedGreetingsTaskActive || !sessionRunStarted ||
             recoveryContext.pending || !ownsTask(RECEIVED_GREETINGS_TASK_ID)
         ) return null
-        val batch = messageReadCoordinator.latestGreetingMessageBatch
-            ?.takeIf { it.windowSessionKey == expectedWindowSessionKey }
-            ?: return null
-        return batch.messages
-            ?.asSequence()
-            ?.filter { it.direction == com.freedom.features.aireply.domain.message.ChatMessageDirection.OUTGOING }
-            ?.map { "${it.stableLogicalMessageId}|${it.effectiveContentRevision}" }
-            ?.toSet()
+        return captureOutgoingSendEvidenceKeys(
+            messageReadCoordinator.latestGreetingMessageBatch, expectedWindowSessionKey
+        )
     }
 
     /** Returns the latest verified private-detail observation as the immediate pre-send baseline. */
@@ -1748,13 +1743,9 @@ class AiReplyObservationRuntime(
         if (receivedGreetingsTaskActive || !sessionRunStarted ||
             !ownsTask(PRIVATE_MESSAGES_TASK_ID) || sessionManagerState != SessionManagerState.READING_SESSION
         ) return null
-        val batch = messageReadCoordinator.latestPrivateMessageBatch
-            ?.takeIf { it.windowSessionKey == expectedWindowSessionKey }
-            ?: return null
-        return batch.messages.asSequence()
-            .filter { it.direction == com.freedom.features.aireply.domain.message.ChatMessageDirection.OUTGOING }
-            .map { "${it.stableLogicalMessageId}|${it.effectiveContentRevision}" }
-            .toSet()
+        return captureOutgoingSendEvidenceKeys(
+            messageReadCoordinator.latestPrivateMessageBatch, expectedWindowSessionKey
+        )
     }
 
     /** Applies a newly acquired page snapshot after ordinary debounce or verified user stability. */

@@ -253,6 +253,7 @@ class PrivateMessagesGoldenClosureTest {
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
         GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
+        GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
@@ -797,11 +798,42 @@ internal object GoldenRuntimeFailureInjections {
 
 
         /** Both golden reply entries exercise the actual draft coordinator, not a second state machine. */
+        /** A missing baseline must not be treated as a fresh empty one. The existing
+         * direction and revision evidence is shared by runtime and durable send matching. */
+        fun verifySharedSendEvidenceProjectionAndStateClassification() {
+            val row = ChatMessage("row", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
+                "old content", ScreenRect(0, 10, 100, 30),
+                DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED,
+                logicalMessageId = "stable-row", contentRevision = "r1")
+            val changed = row.copy(id = "row-recreated", contentRevision = "r2")
+            val other = row.copy(id = "other", logicalMessageId = "other-row",
+                contentQuality = MessageContentQuality.UNVERIFIED)
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS, "window-session",
+                listOf(row, row.copy(id = "same-logical"), changed, other,
+                    row.copy(direction = ChatMessageDirection.INCOMING),
+                    row.copy(direction = ChatMessageDirection.UNKNOWN)), 6, 6, false, 1L)
+            val expected = linkedSetOf("stable-row|r1", "stable-row|r2", "other-row|r1")
+            assertEquals("stable-row|r1", sendMessageEvidenceKey(row.stableLogicalMessageId, row.effectiveContentRevision))
+            assertEquals(expected, outgoingSendEvidenceKeys(batch))
+            assertEquals(expected.toList(), outgoingSendEvidenceKeys(batch).toList())
+            assertEquals(expected, captureOutgoingSendEvidenceKeys(batch, "window-session"))
+            assertNull(captureOutgoingSendEvidenceKeys(null, "window-session"))
+            assertNull(captureOutgoingSendEvidenceKeys(batch, "other-window"))
+            assertEquals(emptySet<String>(), captureOutgoingSendEvidenceKeys(
+                batch.copy(messages = emptyList()), "window-session"))
+            for (status in ReplySegmentTaskStatus.values()) {
+                val uncertain = status in setOf(ReplySegmentTaskStatus.SENDING,
+                    ReplySegmentTaskStatus.SENT_UNCONFIRMED, ReplySegmentTaskStatus.UNKNOWN)
+                assertEquals(uncertain, status.requiresReadOnlySendVerification)
+                assertEquals(uncertain || status == ReplySegmentTaskStatus.SENT, status.hasStartedSend)
+            }
+        }
+
         fun verifyDraftChunkRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
             val secondAnswer = "明天再聊呀"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
-                    "MODEL_READY_LOST", "RUNTIME_READY_LOST", "SEND_CONTROL_READY_LOST",
+                    "MODEL_READY_LOST", "RUNTIME_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
                     "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")) {
                 val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
@@ -824,6 +856,13 @@ internal object GoldenRuntimeFailureInjections {
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
+                var privateBaselineCaptures = 0
+                var greetingBaselineCaptures = 0
+                val historicalOutgoing = batch.messages.single().copy(
+                    id = "historical-outgoing", direction = ChatMessageDirection.OUTGOING, content = answer)
+                val preSendKeys = if (scenario in setOf("SEND_UNKNOWN", "SEND_BASELINE_REPLAY"))
+                    outgoingSendEvidenceKeys(batch.copy(messages = listOf(historicalOutgoing)))
+                else emptySet()
                 val writes = mutableListOf<String>()
                 val segments = linkedMapOf<String, ReplySegmentTaskRecord>()
                 val journal = object : ReplySegmentTaskRepository {
@@ -891,8 +930,8 @@ internal object GoldenRuntimeFailureInjections {
                     },
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
-                    capturePrivatePreSendOutgoingKeys = { emptySet() },
-                    captureGreetingPreSendOutgoingKeys = { emptySet() }
+                    capturePrivatePreSendOutgoingKeys = { privateBaselineCaptures++; preSendKeys },
+                    captureGreetingPreSendOutgoingKeys = { greetingBaselineCaptures++; preSendKeys }
                 )
                 assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
                 if (scenario == "MODEL_READY_LOST") {
@@ -959,6 +998,21 @@ internal object GoldenRuntimeFailureInjections {
                 assertEquals(DraftSegments.split(answer).size, writes.size)
                 assertEquals(answer, composer)
                 assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
+                // The other business's baseline cannot be borrowed, including on a retry.
+                assertEquals(if (taskId == PrivateMessagesTaskController.TASK_ID) sendCalls else 0,
+                    privateBaselineCaptures)
+                assertEquals(if (taskId == ReceivedGreetingsTaskController.TASK_ID) sendCalls else 0,
+                    greetingBaselineCaptures)
+                if (scenario in setOf("SEND_UNKNOWN", "SEND_BASELINE_REPLAY")) {
+                    val held = coordinator.confirmSendTransaction(batch.copy(
+                        messages = listOf(historicalOutgoing), capturedAtMillis = 2L), snapshot)
+                    assertEquals(SendConfirmationResult.WAITING, held.status)
+                    assertNull(held.finalSendConfirmationId)
+                    assertTrue(coordinator.isSendConfirmationPending)
+                    assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
+                    assertTrue(segments.values.all { it.status != ReplySegmentTaskStatus.SENT })
+                    assertEquals(1, modelCalls)
+                }
                 val outgoing = batch.messages.single().copy(id = "outgoing", direction = ChatMessageDirection.OUTGOING,
                     content = answer)
                 val confirmed = batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)

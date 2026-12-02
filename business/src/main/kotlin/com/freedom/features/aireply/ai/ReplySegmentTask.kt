@@ -13,7 +13,16 @@ enum class ReplySegmentTaskStatus {
     SENT,
     FAILED_RETRYABLE,
     FAILED_FINAL,
-    UNKNOWN
+    UNKNOWN;
+
+    /** A possibly submitted segment is never a new draft or a replay authorization.
+     * The existing coordinator owns independent confirmation and durable receipt writes. */
+    val requiresReadOnlySendVerification: Boolean
+        get() = this == SENDING || this == SENT_UNCONFIRMED || this == UNKNOWN
+
+    /** SENT remains a started send for the original visit/journal linkage gate. */
+    val hasStartedSend: Boolean
+        get() = requiresReadOnlySendVerification || this == SENT
 }
 
 data class ReplySegmentTaskRecord(
