@@ -12,6 +12,28 @@
 
 
 
+
+## PP-DEV 架构测试体系重建第六阶段：正式切换后回归与退化验证（2026-12-02）
+
+- reviewedHead: `3ec9f3620509e564d0fe4d764dbe68bdae2c0723`；reviewedTree: `1072a4fcbfcde60d62eaefe0816171459487971d`；PP-DEV。实际 [正式切换 CI 46789761786](https://github.com/ttiaogou/FRDM/actions/runs/46789761786) 对应上述 HEAD。[架构 job 143148991564](https://github.com/ttiaogou/FRDM/actions/runs/46789761786/job/143148991564) 实际执行 171 个用例、171 PASS、0 failure/error/skip；逐 ID 对照 171 条迁移映射，缺失/多余/重复均为 0；原 ARCHITECTURE CHECK PASSED。冻结基线 119.612s → 正式切换 89.539s（单次 Python unittest 测量减少 30.073s，25.14%，不是整个 CI 耗时结论）；过渡期 342 项与一次性审计已撤销，不计入长期耗时对比。
+- [行为门禁 job 143148991965](https://github.com/ttiaogou/FRDM/actions/runs/46789761786/job/143148991965) 一次 Gradle 执行成功；GESTURE_BEHAVIOR_PASSED（6 必需用例），BUSINESS_CAPABILITY_EVIDENCE_PASSED（11 份本轮报告、13 能力组）；现行 manifest 明确要求 PrivateMessagesGoldenClosureTest、ReceivedGreetingsGoldenClosureTest、BrowseGoldenClosureTest 三个不同黄金入口实际通过。与冻结 Git tree 比较仅 55 旧测试移除、9 新测试新增、现有检查点及职责表修改，所有生产源码、Kotlin 行为测试、硬检测器、配置和原 CI 工作流 blob 均未改变。
+- 代表性退化拦截以正式切换后实际 PASS 的原有负向/注入用例及其源码断言复核为证据，以下不是仅按方法名推断，也不是另外修改生产仓库并重新构建的独立 mutation run。复合断言及现有正反 fixture 继续保留，不额外增加文件或平行门禁。
+
+| 保护职责 | 实际通过的用例（简写） | 原有注入/判定证据 |
+| --- | --- | --- |
+| A01 | test_module_boundaries.ModuleCoverageTest.test_excluded_placeholder_cannot_hide_production_code | 对排除清单 fixture 注入 class/fun/val 生产声明，要求均产生违规；空/仅历史注释允许 |
+| A01 | test_module_boundaries.ModuleBoundaryVerifierTest.test_business_module_cannot_add_runtime_dependency | 模拟 business 多出 gesture-runtime 依赖，要求精确识别非法依赖；属于策略差集自测 |
+| A02 | test_responsibility_ownership.DomainOwnershipTest.test_missing_or_duplicate_authority_and_disconnected_edge_are_rejected | 重复/缺失 owner 及删除实际源码副本中的接线 token，要求检测器拒绝 |
+| A03 | test_entry_authorization.UnifiedAuthorityPathsTest.test_extra_dispatch_and_capability_paths_are_rejected | 在内存源码图注入 6 类额外派发、租约构造、入口及状态路径，要求 authority_violations 非空 |
+| A05 | test_lifecycle_recovery.RecoveryAdmissionTest.test_missing_recovery_or_callback_gate_is_detected | 对每个必需恢复/回调 token 作源码副本替换，逐项要求路径及 token 对应违规 |
+| A06 | test_gesture_safety.GestureSafetyResultsTest.test_all_required_cases_must_pass_and_must_not_be_skipped | 临时 XML 正例放行；必需动力学测试报告改为跳过必须拦截 |
+| A09 | test_observability.NodeExportReferenceTest.test_reference_gate_detects_wire_literals_config_and_test_imports | 5 类退役广播、字面量、keep 规则、测试 import、旧打包调用须命中；合法负例及历史文档不误报 |
+| A10 | test_engineering_delivery.BusinessResultsTest.test_fault_injection_cannot_alias_three_closures_to_one_test | 将招呼入口映射到私聊入口，必须拦截黄金闭环重名 |
+
+- A09 故障截图与导出：同一正式 CI 中 IncidentScreenshotCoverageTest.test_incident_creation_has_one_central_screenshot_attempt 及 test_ai_export_references_canonical_incident_screenshot 实际 PASS，核对集中截图尝试、缺失原因、统计顺序和导出引用；这是现有源码静态契约验证，不是新增真实设备故障或删除截图调用的独立注入。行为门禁的生产组件测试正常执行，不宣称全场景真机覆盖。A08 网络、证书等原体系未证实覆盖仍独立待审计。
+- 本轮复核时各任务状态：Group 1 — Architecture boundaries: success；Groups 2–3 — Action safety and business closures: success；Group 4 — Build OCR plugin debug APK: success；Group 4 — Build Freedom debug APK: success；Group 4 — Java and Kotlin CodeQL analysis: success；Group 4 — Publish verified APKs: skipped。签名校验在该 PP-DEV debug 构建中跳过，不代表正式发布验收；本轮未真机测试。完整 CI 总耗时、仍未完成的任务及第六阶段最终结项须以实际完成记录复核；不伪造 PASS，不再为记录反复触发 CI。此次只在已有检查点登记上述证据，未修改测试、生产代码、配置或执行入口。第七阶段防膨胀准入治理尚未施工。
+
+
 ## PP-DEV 架构测试体系重建第五阶段：正式切换与旧测试退役（2026-12-02）
 
 - reviewedHead: `ab7312f9848b52c9d3ca3401fead30df40d51777`；reviewedTree: `d2181c0eeea70957b0525c0cb669d7b3b47d8075`；施工分支 PP-DEV。用户已明确授权第五阶段退役。冻结备份 [pp-dev-architecture-tests-legacy-20261201](https://github.com/ttiaogou/FRDM/tree/1c8674fecf14b68ba09c9783f2201a03e156477d)（tree f8864c7229e1695a07a2c18709a462fbc144ef62）复核通过，55 个旧 test_*.py 在施工前与备份 blob 完全一致。
