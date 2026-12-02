@@ -2,6 +2,32 @@
 
 仅记录当前进度，不替代 [AGENTS.md](../../AGENTS.md)，不授权下一阶段改动。历史见 Git 提交及原审计报告。reviewedHead/tree 为本轮实际复核的施工前基线，最近完整 CI 已通过的提交另见已验收工程基线；本次结项记录提交的 SHA 和 CI 以 Git/Actions 实际记录为准，避免自引用及无意义反复提交。
 
+
+## PP-DEV 架构测试体系重建第二阶段：目标结构确定（2026-12-01）
+
+- reviewedHead: `1c8674fecf14b68ba09c9783f2201a03e156477d`；reviewedTree: `f8864c7229e1695a07a2c18709a462fbc144ef62`；仓库 ttiaogou/FRDM，施工分支 PP-DEV。第一阶段备份分支 [pp-dev-architecture-tests-legacy-20261201](https://github.com/ttiaogou/FRDM/tree/pp-dev-architecture-tests-legacy-20261201) 已复核与该 HEAD/tree 一致；历史精确引用以固定 SHA 为准，备份分支仅供对照，不在其上施工。
+- 原基线 [Freedom CI 46771010905](https://github.com/ttiaogou/FRDM/actions/runs/46771010905/job/143084441625) 实际发现并执行 39 个 Python 模块、171 个用例，171 PASS、0 failure/error/skip，119.612s；独立架构硬检测 PASS。55 个 test_*.py 命名文件中 16 个无活动 test_* 方法，不代表没有被引用的辅助代码。两 APK 构建、CodeQL、行为门禁通过，PP-DEV 该轮签名/发布步骤跳过。行为测试 11 个文件、38 个源码 @Test 入口，不在本轮迁移范围。
+- 统一五级管理结构：测试体系 → 职责分类 → 测试文件 → 测试用例 → 测试断言。行为、架构是两个逻辑体系，仍遵守实际模块边界。本阶段只登记目标架构测试结构，不改现行规范、不创建空壳测试文件、不迁移测试、不切换门禁；第三阶段迁入首批真实测试内容时才创建相应文件。
+
+| 职责 | 目标文件（tools/architecture/ 下） | 首批承接范围及边界 |
+| --- | --- | --- |
+| A01 模块边界与依赖方向 | test_module_boundaries.py | 模块图、源码扫描覆盖、依赖方向、排除路径、Gradle/Kotlin 扫描边界；R09A 相关用例及综合检测器对应方法 |
+| A02 组件职责与状态所有权 | test_responsibility_ownership.py | R05/R06/R07 集成验收中的独立 owner、唯一状态及接线；P0、browse 状态、PP runtime reduction 对应方法 |
+| A03 统一入口与操作授权 | test_entry_authorization.py | P1/P4、Android 写入旁路、R09C、L09B 入口、M02 身份复用授权、R10A 子事务授权、M04 退役人工媒体入口 |
+| A04 页面识别与观察边界 | test_page_observation.py | P2、L09 位置提示、R09B legacy refresh；页面观察只读、窗口/页面证据与当前可见性，不新增识别算法 |
+| A05 任务生命周期与异常恢复 | test_lifecycle_recovery.py | P3/P5/P6/P7、恢复/checkpoint、配对任务、L07/L09/L10 恢复、M01E2、R09D；保留原正反例和跨职责复合断言 |
+| A06 手势执行通道与安全约束 | test_gesture_safety.py | 现有 gesture_behavior_results 验证器自测和综合检测中明确属于手势通道的用例（逐方法确认）；手势 Kotlin 行为测试不迁移，硬检测器不拆改 |
+| A07 AI 与业务职责隔离 | test_ai_boundaries.py | 4 个 ai_* 模块及 M01C/M01D2C；决策 gateway、policy registry、消息/历史/草稿的职责与证据边界 |
+| A08 数据与通信安全 | test_data_security.py | 既有 OCR host/plugin 隔离等确属此职责的源码检测；当前仅为候选落点，不能以隔离检查冒充完整通信/持久化安全覆盖；若无适用独立用例不创建空壳 |
+| A09 统一观测与故障证据 | test_observability.py | 12 个 D01/D02/R10B/R11 活动模块的日志 schema、typed ingress、旧入口退役、证据关联、唯一导出、故障截图等 19 个用例 |
+| A10 工程规范与交付门禁 | test_engineering_delivery.py | business_results、normalize_agent_parts、G01A、R09B followup/legacy inventory、R09F；规范完整性、结果报告和交付门禁；共享扫描器自测按实际职责归属 |
+
+- 上表是目标路径与候选迁移路由，不是已完成的逐用例等效映射。跨职责复合用例以主要保护对象选择唯一主归属，原有全部断言、夹具、子测试及检测函数调用保留；其它职责仅关联引用。综合 test_verify_boundaries.py 中 88 个活动方法按实际检测函数和保护目标路由，不复制、不无授权拆散复合断言。A08 不为数量目标新增空文件；A06/A10 手势结果门禁自测主归属 A06，工程交付为关联职责。预计约 10 个活动文件，不作为删除上限。
+- 非测试支持：原 verify_boundaries.py、verify_business_results.py、verify_gesture_behavior_results.py、run_live_checks.py、normalize_agent_parts.py、__init__.py 及 4 个 JSON 配置/证据文件原样保留。历史 test_pp_r00_freeze.py 当前只提供 git_blob 辅助函数，明确仍有 fixture 引用；不得仅凭 0 个活动用例删除。第三阶段逐一核对所有历史模块的传递导入、常量、夹具、逆向历史函数及文档链接；必要共享辅助代码可迁入不以 test_ 开头的单一非测试模块，名称和是否需要新增以实际依赖为准。历史证据留在备份基线，不恢复废止的冻结门禁，不遗留新体系对待退役模块的失效引用。
+- 现行 CI 继续执行 `python3 -m unittest discover -s tools/architecture -p 'test_*.py' -v` 与 `python3 tools/architecture/verify_boundaries.py --root . --show-advisories`。迁移期新旧用例不得被混同为保护数量增长；切换前旧门禁不撤销，按 171 个原执行 ID 建立唯一新 ID 映射，核查实际发现、断言、依赖和故障注入；更新必要的有效文档链接但不改历史原件。旧文件退役需独立授权及等效或更强证据。
+- 本阶段仅在现有检查点登记结构和前一阶段证据，不创建额外治理文件；生产代码、测试源码、CI、现行规范、历史备份均不改动。新提交 CI 尚待核验。第三阶段从 A01/A02 开始实际迁移，完整导入依赖及逐断言核对尚未完成，不宣称新体系已经运行。
+
+
 ## 底层保护第六阶段：最终验收与工程收口（2026-12-01）
 
 - reviewedHead: `32e726fbc99566b9f9b8feb0dc5c9001cf669fc1`；reviewedTree: `e023288290eb03696515e7127e25d8a9e7268846`；仓库 ttiaogou/FRDM，分支 PP。实际完整 Freedom CI [46740518728](https://github.com/ttiaogou/FRDM/actions/runs/46740518728) success，源码导出 46740518712 success。六个 job（架构、动作/业务、两个 APK、CodeQL、发布）均 success；两 APK 签名检查与 verified APK artifact 上传通过，不代表不同批次 debug 签名一致或正式设备验收。
