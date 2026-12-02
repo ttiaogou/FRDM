@@ -1881,10 +1881,8 @@ class AiReplyDraftCoordinator(
             if (!started && !unsent) continue
             val fullyConfirmed = group.sortedBy { it.segmentIndex }.let { records ->
                 val last = records.last()
-                records.size == last.segmentCount && records.indices.all { index ->
-                    records[index].segmentIndex == index && records[index].segmentCount == records.size &&
-                        hasConfirmedSendReceipt(records[index])
-                } && last.sendRequestKey?.let { key ->
+                hasExpectedSegmentGroup(records, last.requestId, conversation, last.segmentCount) &&
+                    hasUniqueConfirmedReceipts(records) && last.sendRequestKey?.let { key ->
                     replyTaskRepository?.find(key)?.let { it.requestId == last.requestId &&
                         it.conversationKey == conversation && it.status == ReplyTaskStatus.SENT }
                 } == true
@@ -1950,12 +1948,10 @@ class AiReplyDraftCoordinator(
                     val last = group?.lastOrNull()
                     val receipt = last?.confirmationId
                     val owner = last?.sendRequestKey?.let { replyTaskRepository?.find(it) }
-                    val complete = group != null && last != null && group.size == last.segmentCount &&
-                        group.indices.all { index ->
-                            val record = group[index]
-                            record.segmentIndex == index && record.segmentCount == group.size &&
-                                hasConfirmedSendReceipt(record)
-                        } && owner != null && owner.requestId == last.requestId &&
+                    val complete = group != null && last != null &&
+                        hasExpectedSegmentGroup(group, last.requestId, conversationKey, last.segmentCount) &&
+                        hasUniqueConfirmedReceipts(group) &&
+                        owner != null && owner.requestId == last.requestId &&
                         owner.conversationKey == conversationKey && owner.status == ReplyTaskStatus.SENT
                     if (complete && !receipt.isNullOrBlank()) {
                         synchronized(lock) { lastConfirmedSendId = receipt; replyAwaitingConfirmedSend = false }
@@ -1990,7 +1986,8 @@ class AiReplyDraftCoordinator(
             windowIdentity != null && batch.windowSessionKey == currentWindowKey &&
             batch.capturedAtMillis > startedAt &&
             fingerprint(normalizeTitle(snapshot.chatTitleText)) == candidate.sendChatTitleHash &&
-            segments.size == candidate.segmentCount &&
+            hasExpectedSegmentGroup(segments, candidate.requestId, conversationKey, candidate.segmentCount) &&
+            hasUniqueConfirmedReceipts(segments.take(candidate.segmentIndex)) &&
             segments.indices.all { index ->
                 val record = segments[index]
                 record.segmentIndex == index && record.segmentCount == candidate.segmentCount &&
@@ -2078,6 +2075,19 @@ class AiReplyDraftCoordinator(
         record.status == ReplySegmentTaskStatus.SENT &&
             !record.confirmationId.isNullOrBlank() &&
             record.confirmationId != fingerprint("${record.requestId}|${record.conversationKey}|UNCERTAIN_ARCHIVED")
+
+    /** A count is not a receipt group: the original request, conversation and every index must agree. */
+    private fun hasExpectedSegmentGroup(
+        records: List<ReplySegmentTaskRecord>, requestId: String, conversationKey: String, expectedCount: Int
+    ): Boolean = expectedCount > 0 && records.size == expectedCount &&
+        records.sortedBy { it.segmentIndex }.withIndex().all { (index, record) ->
+            record.requestId == requestId && record.conversationKey == conversationKey &&
+                record.segmentIndex == index && record.segmentCount == expectedCount &&
+                record.taskId == "$requestId:segment:$index"
+        }
+
+    private fun hasUniqueConfirmedReceipts(records: List<ReplySegmentTaskRecord>): Boolean =
+        records.all(::hasConfirmedSendReceipt) && records.map { it.confirmationId }.distinct().size == records.size
 
     fun confirmSendResult(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                           recoveredPrivateOpenedAtMillis: Long? = null): SendConfirmationResult {
@@ -2286,9 +2296,9 @@ class AiReplyDraftCoordinator(
         if (repo != null) {
             val records = repo.findByRequest(next.requestId).sortedBy { it.segmentIndex }
             val segment = records.getOrNull(next.segmentIndex)
-            val valid = records.size == activeMessageSegments.size &&
-                records.indices.all { records[it].segmentIndex == it && records[it].requestId == next.requestId } &&
-                records.take(next.segmentIndex).all(::hasConfirmedSendReceipt) &&
+            val valid = hasExpectedSegmentGroup(records, next.requestId, target.conversationIdentityKey,
+                activeMessageSegments.size) &&
+                hasUniqueConfirmedReceipts(records.take(next.segmentIndex)) &&
                 segment?.status == ReplySegmentTaskStatus.CREATED &&
                 segment?.segmentContentHash == activeMessageSegments.getOrNull(next.segmentIndex)?.let(::fingerprint)
             if (!valid) {
@@ -2352,7 +2362,8 @@ class AiReplyDraftCoordinator(
         val taskId = "${pending.requestId}:segment:${pending.segmentIndex}"
         val record = runCatching { repo.find(taskId) }.getOrNull()
         if (record == null || record.requestId != pending.requestId ||
-            record.segmentIndex != pending.segmentIndex ||
+            record.conversationKey != pending.conversationKey ||
+            record.segmentIndex != pending.segmentIndex || record.segmentCount != pending.segmentCount ||
             record.segmentContentHash != pending.segmentContentHash
         ) {
             onLog("SEND_RECEIPT_SEGMENT_WRITE result=NOT_RUN;reason=RECORD_MISSING_OR_IDENTITY_MISMATCH")
@@ -2382,7 +2393,9 @@ class AiReplyDraftCoordinator(
         }
         val saved = runCatching { repo.find(taskId) }.getOrNull()
         val readbackMatches = saved?.requestId == pending.requestId &&
-            saved.segmentIndex == pending.segmentIndex &&
+            saved.conversationKey == pending.conversationKey &&
+            saved.segmentIndex == pending.segmentIndex && saved.segmentCount == pending.segmentCount &&
+            saved.segmentContentHash == pending.segmentContentHash &&
             saved.status == ReplySegmentTaskStatus.SENT &&
             saved.confirmationId == confirmationId
         onLog("SEND_RECEIPT_SEGMENT_READBACK result=${if (readbackMatches) "VERIFIED" else "FAILED"};" +
@@ -2397,14 +2410,19 @@ class AiReplyDraftCoordinator(
             return true
         }
         val records = runCatching { repo.findByRequest(pending.requestId) }.getOrNull()
-        val verified = records != null && records.size == pending.segmentCount &&
-            records.all(::hasConfirmedSendReceipt)
+        val finalRecord = records?.singleOrNull { it.segmentIndex == pending.segmentIndex }
         val reason = when {
             records == null -> "READ_FAILED"
             records.size != pending.segmentCount -> "COUNT_MISMATCH"
+            !hasExpectedSegmentGroup(records, pending.requestId, pending.conversationKey,
+                pending.segmentCount) -> "SEGMENT_IDENTITY_MISMATCH"
             records.any { !hasConfirmedSendReceipt(it) } -> "UNCONFIRMED_SEGMENT_RECEIPT"
+            !hasUniqueConfirmedReceipts(records) -> "DUPLICATE_SEGMENT_RECEIPT"
+            finalRecord == null || finalRecord.segmentContentHash != pending.segmentContentHash ||
+                finalRecord.confirmationId != pending.confirmationId -> "FINAL_SEGMENT_RECEIPT_MISMATCH"
             else -> "NONE"
         }
+        val verified = reason == "NONE"
         onLog("SEND_RECEIPTS_ALL_VERIFY result=${if (verified) "VERIFIED" else "FAILED"};" +
             "expected=${pending.segmentCount};actual=${records?.size ?: -1};reason=$reason;" +
             "requestId=${pending.requestId.take(12)}")

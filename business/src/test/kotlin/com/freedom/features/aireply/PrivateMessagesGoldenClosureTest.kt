@@ -1434,7 +1434,95 @@ class PrivateMessagesGoldenClosureTest {
     @Test
     fun exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence() = SegmentConfirmationFixture().exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence()
 
+    @Test
+    fun malformedFinalReceiptGroupCannotCompleteAndFreshReadbackResumesWithoutResend() =
+        SegmentConfirmationFixture().malformedFinalReceiptGroupCannotCompleteAndFreshReadbackResumesWithoutResend()
+
+    @Test
+    fun recoveredDuplicateReceiptGroupCannotConfirmOriginalVisit() =
+        SegmentConfirmationFixture().recoveredDuplicateReceiptGroupCannotConfirmOriginalVisit()
+
     private class SegmentConfirmationFixture {
+        fun malformedFinalReceiptGroupCannotCompleteAndFreshReadbackResumesWithoutResend() {
+            val corruptions = listOf<(List<ReplySegmentTaskRecord>) -> List<ReplySegmentTaskRecord>>(
+                { rows -> listOf(rows.last(), rows.last()) },
+                { rows -> listOf(rows.first().copy(conversationKey = "other-chat"), rows.last()) },
+                { rows -> listOf(rows.first().copy(requestId = "other-request"), rows.last()) },
+                { rows -> listOf(rows.first(), rows.last().copy(segmentCount = 3)) },
+                { rows -> listOf(rows.first().copy(confirmationId = rows.last().confirmationId), rows.last()) },
+                { rows -> listOf(rows.first(), rows.last().copy(confirmationId = "different-final-receipt")) }
+            )
+            for (corrupt in corruptions) {
+                val segments = SegmentLedger()
+                val ledger = TaskLedger()
+                val submissions = mutableListOf<String>()
+                lateinit var f: Fixture
+                f = Fixture(object : ChatDraftSendPort {
+                    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                        submissions += expectedText
+                        f.text = ""
+                        return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                    }
+                }, segments, ledger)
+                f.modelOutput = """{"action":"REPLY","reason":"OK","draft":"第一\n第二"}"""
+                assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+                f.drain()
+                val first = ChatMessage("first-out", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
+                    "第一", ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    MessageContentQuality.VERIFIED)
+                assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(
+                    f.batch.copy(messages = listOf(first), capturedAtMillis = 2L), f.snapshot))
+                assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(
+                    f.batch.copy(messages = listOf(first), capturedAtMillis = 3L), f.snapshot))
+                f.drain()
+                assertEquals(listOf("第一", "第二"), submissions)
+                val second = first.copy(id = "second-out", content = "第二")
+                // Only corrupt the aggregate readback, not the individual receipt write/read.
+                segments.requestReadProjection = corrupt
+                assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendResult(
+                    f.batch.copy(messages = listOf(first, second), capturedAtMillis = 4L), f.snapshot))
+                assertTrue(f.coordinator.isConversationReturnBlocked)
+                assertNull(f.coordinator.consumeConfirmedSendId())
+                assertNotEquals(ReplyTaskStatus.SENT, ledger.records.values.single().status)
+                assertEquals(0, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+                assertTrue(f.logs.any { it.contains("SEND_RECEIPTS_ALL_VERIFY result=FAILED") })
+                assertEquals(listOf("第一", "第二"), submissions)
+                // Transient readback inconsistency must not force another input or gesture.
+                segments.requestReadProjection = null
+                assertEquals(SendConfirmationResult.CONFIRMED, f.coordinator.confirmSendResult(
+                    f.batch.copy(messages = listOf(first, second), capturedAtMillis = 5L), f.snapshot))
+                assertEquals(ReplyTaskStatus.SENT, ledger.records.values.single().status)
+                assertNotNull(f.coordinator.consumeConfirmedSendId())
+                assertNull(f.coordinator.consumeConfirmedSendId())
+                assertEquals(1, f.logs.count { it.contains("eventType=MESSAGE_SEND_COMPLETED") })
+                assertEquals(listOf("第一", "第二"), submissions)
+            }
+        }
+
+        fun recoveredDuplicateReceiptGroupCannotConfirmOriginalVisit() {
+            for (duplicate in listOf(true, false)) {
+                val segments = SegmentLedger()
+                val tasks = TaskLedger()
+                val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+                val conversation = requireNotNull(f.snapshot.conversationIdentityKey())
+                val records = ReplySegmentTaskFactory.create("original-request", conversation,
+                    listOf("first", "second"), 100L)
+                records.forEach { record ->
+                    segments.save(record.copy(status = ReplySegmentTaskStatus.SENT,
+                        confirmationId = if (duplicate) "same-receipt" else "receipt-" + record.segmentIndex,
+                        sendRequestKey = "owner-key"))
+                }
+                tasks.save(ReplyTaskRecord("owner-key", conversation, "original-logical-message", "revision",
+                    ReplyTaskStatus.SENT, "original-request", 110L))
+                val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L)
+                assertEquals(if (duplicate) SendConfirmationResult.UNKNOWN else SendConfirmationResult.CONFIRMED,
+                    result.status)
+                assertEquals(if (duplicate) null else "receipt-1", result.finalSendConfirmationId)
+                assertEquals(0, f.calls)
+                assertTrue(f.inputWriteTargets.isEmpty())
+            }
+        }
+
         fun emptyModelOutputRetriesExactlyOnceAfterValidatedDelayAndThenWritesDraft() {
             val f = Fixture()
             f.emptyFailuresRemaining = 1
@@ -1663,8 +1751,12 @@ class PrivateMessagesGoldenClosureTest {
         private class SegmentLedger : ReplySegmentTaskRepository {
             val records = linkedMapOf<String, ReplySegmentTaskRecord>()
             var failUnknownUpdate = false
+            var requestReadProjection: ((List<ReplySegmentTaskRecord>) -> List<ReplySegmentTaskRecord>)? = null
             override fun find(taskId: String) = records[taskId]
-            override fun findByRequest(requestId: String) = records.values.filter { it.requestId == requestId }
+            override fun findByRequest(requestId: String): List<ReplySegmentTaskRecord> {
+                val selected = records.values.filter { it.requestId == requestId }
+                return requestReadProjection?.invoke(selected) ?: selected
+            }
             override fun findByConversation(conversationKey: String) = records.values.filter { it.conversationKey == conversationKey }
             override fun save(record: ReplySegmentTaskRecord) { records[record.taskId] = record }
             override fun update(record: ReplySegmentTaskRecord): Boolean {

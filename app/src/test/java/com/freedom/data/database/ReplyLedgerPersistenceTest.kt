@@ -321,6 +321,59 @@ class ReplyLedgerPersistenceTest {
         assertNotEquals(three[0].segmentContentHash, three[1].segmentContentHash)
     }
 
+    @Test fun durableSegmentIdentityCannotBeReboundOrRewritten() {
+        val records = ReplySegmentTaskFactory.create("identity-request", "identity-chat", listOf("甲", "乙"), 100L)
+        val original = records.first()
+        val draft = original.copy(status = ReplySegmentTaskStatus.DRAFT_APPLIED)
+        val variants = listOf(
+            draft.copy(requestId = "other-request"),
+            draft.copy(conversationKey = "other-chat"),
+            draft.copy(segmentIndex = 1),
+            draft.copy(segmentCount = 3),
+            draft.copy(segmentContentHash = "other-hash"),
+            draft.copy(segmentContent = "other-content"),
+            draft.copy(createdAt = 101L)
+        )
+        variants.forEachIndexed { index, invalid ->
+            val file = File(temporary.root, "segment-identity-$index.tsv")
+            val repository = LocalReplySegmentTaskRepository(file, segmentCipher)
+            repository.save(original)
+            val before = file.readBytes()
+            assertFalse("identity variant $index must not be persisted", repository.update(invalid))
+            assertArrayEquals(before, file.readBytes())
+            val reopened = LocalReplySegmentTaskRepository(file, segmentCipher)
+            assertEquals(original, reopened.find(original.taskId))
+            assertTrue(reopened.findByConversation("other-chat").isEmpty())
+            assertTrue(reopened.update(draft))
+            assertEquals(draft, LocalReplySegmentTaskRepository(file, segmentCipher).find(original.taskId))
+        }
+    }
+
+    @Test fun confirmedSegmentReceiptCannotBeRewrittenAndExactRetryIsNoOp() {
+        val file = File(temporary.root, "confirmed-segment-immutable.tsv")
+        val repository = LocalReplySegmentTaskRepository(file, segmentCipher)
+        val original = ReplySegmentTaskFactory.create("confirmed-request", "confirmed-chat", listOf("甲"), 100L).single()
+        val draft = original.copy(status = ReplySegmentTaskStatus.DRAFT_APPLIED)
+        val pending = draft.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
+        val sending = pending.copy(status = ReplySegmentTaskStatus.SENDING, sendAttemptStartedAt = 200L,
+            sendWindowSessionKey = "window", sendChatTitleHash = "title",
+            preSendOutgoingKeyHashes = setOf("before"), sendRequestKey = "owner")
+        val confirmed = sending.copy(status = ReplySegmentTaskStatus.SENT, sentAt = 300L, confirmationId = "receipt")
+        repository.save(original)
+        listOf(draft, pending, sending, confirmed).forEach { assertTrue(repository.update(it)) }
+        val before = file.readBytes()
+        val reopened = LocalReplySegmentTaskRepository(file, segmentCipher)
+        listOf(confirmed.copy(confirmationId = "other-receipt"), confirmed.copy(sentAt = null),
+            confirmed.copy(sendRequestKey = "other-owner")).forEach {
+            assertFalse(reopened.update(it))
+            assertArrayEquals(before, file.readBytes())
+            assertEquals(confirmed, reopened.find(confirmed.taskId))
+        }
+        assertTrue(reopened.update(confirmed))
+        assertArrayEquals(before, file.readBytes())
+        assertEquals(confirmed, LocalReplySegmentTaskRepository(file, segmentCipher).find(confirmed.taskId))
+    }
+
     @Test
     fun repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved() = ConversationPersistenceFixture().repeatedObservationIsDeduplicatedAndSameTextDifferentFingerprintIsPreserved()
 

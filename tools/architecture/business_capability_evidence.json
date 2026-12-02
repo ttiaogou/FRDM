@@ -116,6 +116,7 @@
       "m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness",
       "mismatchedPreloadIsClearedEvenWhenFreshHistoryReadFails",
       "modelTransportFailureClosesLedgerAsRetryableAndAllowsFreshClaim",
+      "malformedFinalReceiptGroupCannotCompleteAndFreshReadbackResumesWithoutResend",
       "multiMessageTraceCompletesOnlyAfterBothSegmentsAreConfirmed",
       "neverRelocatesAcrossWindowGenerations",
       "oldGreetingDraftLeaseCannotWriteAfterTaskHandoffEvenWhenNewOwnerIsAuthorized",
@@ -125,6 +126,7 @@
       "partialReadTopCannotCloseAdmissionAndReadMiddleDoesNotHideLowerUnread",
       "quotaSlicesRetainReceiptDeduplicationAndReadyReturnProof",
       "reacquiresUniqueIdentityAfterChildIndexAndCoordinatesChange",
+      "recoveredDuplicateReceiptGroupCannotConfirmOriginalVisit",
       "readFailureIsNotProofOfAbsentMessages",
       "refusesAmbiguousDuplicateTargets",
       "refusesRelocationWhenTheFreshSnapshotIsTruncated",
@@ -262,10 +264,12 @@
       "warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention"
     ],
     "ReplyLedgerPersistenceTest": [
+      "confirmedSegmentReceiptCannotBeRewrittenAndExactRetryIsNoOp",
       "conversationCorruptLegacyRecordsDoNotRewriteOriginal",
       "corruptOrDuplicateLegacyRecordsNeverMigrateOrOverwrite",
       "crossInstanceClaimAndStateUpdatesRequireTheExactOwner",
       "durableRecordPreservesMemoryBufferIdentityAndRejectsIllegalTransition",
+      "durableSegmentIdentityCannotBeReboundOrRewritten",
       "encryptedSegmentRecordsKeepIndependentStateAndRejectUnconfirmedReplay",
       "failedEncryptionAndAtomicPublishDoNotDestroyExistingData",
       "historicalShortRowsMigrateWithoutInventingSendEvidence",
