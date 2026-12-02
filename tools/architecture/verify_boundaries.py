@@ -207,6 +207,7 @@ TEST_SOURCE_REGISTRY = {
         "app/src/test/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpRecoveryTest.kt",
         "business/src/test/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionAndDraftProtectionTest.kt",
         "business/src/test/kotlin/com/freedom/features/aireply/BusinessMessageSessionProtectionTest.kt",
+        "business/src/test/kotlin/com/freedom/features/aireply/AiReplyObservationRuntimeProtectionTest.kt",
     ),
     "B02": (
         "business/src/test/kotlin/com/freedom/features/aireply/ReceivedGreetingsGoldenClosureTest.kt",

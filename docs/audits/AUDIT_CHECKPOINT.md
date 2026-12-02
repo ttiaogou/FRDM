@@ -98,3 +98,12 @@
 - 上一节的 2,651 项分布及 SHA-256 来自已物化并逐行复算的本地工作副本（SHA-256 `1029eb4825328f38b0f53edee64aa53f433fda01ae21b58d1d40864c9e65b221`），不是 Library 原件的已保存新版本。
 - Library 主 TSV 替换工具报告失败；随后读取到的原件仍为 3,840,929 bytes，`modified_at=2026-12-02T16:54:31.952886Z`，与写入前一致。依文件写回规则，本轮不重试结果不确定的写入。
 - 因此，2,651项复算结果是可审阅的更正工作副本；Library 主文件仍保留旧中间状态。旧状态不得作为继续迁移依据。本次阶段核对已完成，但主台账的持久化更新未完成。
+
+## 第五阶段测试结构收敛（第一批，2026-12-02）
+
+- 基线：`PP-DEV` HEAD `1f527db8209173997a6b8c165b17cd56dcf77f24`；历史冲突仍有24项等待裁决。本批不触碰这些冲突的方法、断言、生产契约或默认配置。
+- 结构审计发现 `PrivateMessagesGoldenClosureTest.kt` 实际承载多个顶层测试套件：约 1,073,127 字符，除私聊黄金入口外还混入解析、消息列表边界、任务遍历、消息读取协调器及观测 Runtime 回归。该文件名与 B01 主闭环角色不匹配其全部内容，独立维护与定位失败成本较高。
+- 仅做源码原样搬移，测试类名、方法、夹具、输入、断言与注释文本保持；全文件 `@Test` 标记 token 前后均为522（这是静态标记数，不冒充执行用例数）。`PrivateMessagesGoldenClosureTest` 主入口、`GoldenRuntimeFailureInjections` 及其所需的两个文件级 helper 留在原文件；12个私聊消息解析、读取、遍历与边界支撑套件归入现有 `BusinessMessageSessionProtectionTest.kt`；`AiReplyObservationRuntimeTest` 及专属文件级 helper 搬至新职责文件 `business/src/test/kotlin/com/freedom/features/aireply/AiReplyObservationRuntimeProtectionTest.kt`。新文件只承载无法与其他现存文件合并而保持独立职责的 Runtime 回归套件。
+- 变更后的原闭环文件约236,041字符；现有消息会话文件由70,733增至324,649字符；新 Runtime 文件约598,234字符。测试源码路径总数从53增至54；不为满足30–50组织目标强行合并无关职责。A01–B07既有职责注册保留，并将新文件登记到 B01；没有删除测试文件或改变业务能力映射身份。
+- 当前 `android-build.yml` 已以一次 Gradle 调用执行全部模块测试，并行构建两个 APK；基线 CI #1394 在变更前已通过。没有发现可安全减少的重复构建任务，本批不改 CI 调度。等效去重、重复夹具抽取及参数化合并仅在逐场景/断言核实等效后继续处理；本批只是结构搬移，不计作 `EQUIVALENT_MERGED`。
+- 本提交后的完整架构检测、Kotlin/Android 测试及 APK 验证以新 HEAD 的 CI 结果为准；真机测试仍独立记录。
