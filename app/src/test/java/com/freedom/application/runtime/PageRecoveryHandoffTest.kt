@@ -140,7 +140,8 @@ class PageRecoveryHandoffTest {
             windowId = window.windowId, pageGeneration = window.generation
         )
         fun accepts(evidence: com.freedom.core.runtime.TargetAppReadinessSnapshot = ready) =
-            f.coordinator.isCurrentPrivateChildReadiness(route, lease, window, evidence)
+            route.acceptsPrivateChildReadiness(lease, window, evidence,
+                f.coordinator.currentWriteRoute(), f.tasks.currentLease())
         assertFalse(accepts(ready.copy(status = com.freedom.core.runtime.TargetAppReadinessStatus.STARTING)))
         assertFalse(accepts(ready.copy(pageGeneration = 25L)))
         assertFalse(accepts(ready.copy(windowId = 2105)))
@@ -156,14 +157,16 @@ class PageRecoveryHandoffTest {
         assertTrue(f.tasks.release(lease))
         val replacement = requireNotNull(f.tasks.tryAcquire(task, f.clock.current()))
         assertFalse(accepts())
-        assertTrue(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
+        assertTrue(route.acceptsPrivateChildReadiness(replacement, window, ready,
+            f.coordinator.currentWriteRoute(), f.tasks.currentLease()))
         f.unknown()
         assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
         f.verifiedNestedPage()
         assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
         val recovered = requireNotNull(f.coordinator.currentWriteRoute())
         f.coordinator.stop("user stop")
-        assertFalse(f.coordinator.isCurrentPrivateChildReadiness(recovered, replacement, window, ready))
+        assertFalse(recovered.acceptsPrivateChildReadiness(replacement, window, ready,
+            f.coordinator.currentWriteRoute(), f.tasks.currentLease()))
     }
 
     @Test fun recoveryDiagnosticsRetainSameTaskRouteAndActualNotificationOrder() {

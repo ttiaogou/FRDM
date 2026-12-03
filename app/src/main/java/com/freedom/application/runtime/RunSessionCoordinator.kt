@@ -11,8 +11,6 @@ import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.TaskLease
-import com.freedom.core.runtime.TargetAppReadinessSnapshot
-import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 
 /**
@@ -94,24 +92,20 @@ class RunSessionCoordinator(
     fun isRuntimeReady(mode: RunMode): Boolean = currentWriteRoute()?.mode == mode
 
     /**
-     * Read-only notification scope for an already verified nested private page.
-     * The caller supplies its before/after matched live window and fresh Android
-     * readiness evaluation; this owner checks the unchanged route and exact lease.
-     * No lifecycle publication, recovery revision, lease acquisition or write permit.
+     * Read-only notification scope for a verified nested private page. Route and lease
+     * remain the sole authority; the readiness snapshot only supplies fresh window evidence.
      */
-    internal fun isCurrentPrivateChildReadiness(
-        expectedRoute: PageRuntimeSessionState,
+    internal fun PageRuntimeSessionState.acceptsPrivateChildReadiness(
         expectedLease: TaskLease,
         window: WindowRef,
-        readiness: TargetAppReadinessSnapshot
+        readiness: TargetAppReadinessSnapshot,
+        currentRoute: PageRuntimeSessionState?,
+        currentLease: TaskLease?
     ): Boolean =
-        expectedRoute.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-            expectedRoute.mode == RunMode.AI_REPLY &&
-            expectedLease.taskId == expectedRoute.taskId &&
-            expectedLease.runGeneration == expectedRoute.runGeneration &&
-            readiness.isReadyForWindow(window, RunMode.AI_REPLY) &&
-            currentWriteRoute() == expectedRoute &&
-            taskCoordinator?.isCurrent(expectedLease) == true
+        taskId == "AI_REPLY_PRIVATE_MESSAGES" && mode == RunMode.AI_REPLY &&
+            expectedLease.taskId == taskId && expectedLease.runGeneration == runGeneration &&
+            readiness.isReadyForWindow(window, RunMode.AI_REPLY) && currentRoute == this &&
+            currentLease == expectedLease
 
     private fun finishPageUserRun(stopped: Boolean, reason: String) {
         cancelCurrentPageObservation()

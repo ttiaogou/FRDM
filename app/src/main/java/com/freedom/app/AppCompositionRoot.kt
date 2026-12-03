@@ -447,8 +447,12 @@ internal class AccessibilityServiceDependencies internal constructor(
                         val targetAppReadyForPrivateFollowUp = privateChildRoute != null &&
                             privateChildLease != null && privateChildWindow != null && readiness != null &&
                             accessibilityGateway.currentGestureWindow() == privateChildWindow &&
-                            runSessionCoordinator.isCurrentPrivateChildReadiness(
-                                privateChildRoute, privateChildLease, privateChildWindow, readiness
+                            privateChildRoute.acceptsPrivateChildReadiness(
+                                expectedLease = privateChildLease,
+                                window = privateChildWindow,
+                                readiness = readiness,
+                                currentRoute = runSessionCoordinator.currentWriteRoute(),
+                                currentLease = root.taskCoordinator.currentLease()
                             )
                         aiReplyObservationRuntime.requestPageRouteObservation(
                             targetAppReadyForPrivateFollowUp = targetAppReadyForPrivateFollowUp
