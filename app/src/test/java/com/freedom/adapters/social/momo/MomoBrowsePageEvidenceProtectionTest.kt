@@ -2,6 +2,13 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureExecutionContext
+import com.freedom.core.accessibility.gesture.GestureCoordinateContext
+import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.ImagePagingDirection
 import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
@@ -124,16 +131,29 @@ class MomoDynamicDetailFingerprintPolicyTest {
 class AndroidBrowseWorkflowReturnTest {
     @Test
     fun detailReturnRequiresFreshMatchingFeedBeforeNextScroll() {
+        verifyWorkflowReturn(openImageCard = false)
+        verifyWorkflowReturn(openImageCard = true)
+    }
+
+    private fun verifyWorkflowReturn(openImageCard: Boolean) {
         val pkg = "com.immomo.momo"
-        val detail = BrowsePageEvidence(pkg, "DetailActivity", BrowsePageKind.DETAIL,
+        val detail = BrowsePageEvidence(pkg,
+            if (openImageCard) "ImageActivity" else "DetailActivity",
+            if (openImageCard) BrowsePageKind.IMAGE_VIEWER else BrowsePageKind.DETAIL,
             "detail-window", 100, "FRESH_READ", windowId = 21)
         val feed = BrowsePageEvidence(pkg, "MainActivity", BrowsePageKind.DYNAMIC_FEED,
             "feed-window", 100, "FRESH_READ", windowId = 22)
         val original = "card-a | card-b | card-c | card-d"
         val viewport = ScreenRect(0, 200, 720, 1400)
-        var page = detail
+        val feedWindow = WindowRef(pkg, feed.activityClass, 2L, 22)
+        val imageWindow = WindowRef(pkg, detail.activityClass, 3L, 21)
+        val cardBounds = ScreenRect(0, 300, 720, 1000)
+        var page = if (openImageCard) feed else detail
         var visibleSnapshot = original
         var scrollPlans = 0
+        var cardSelections = 0
+        var imageIndex = 1
+        val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<GlobalAccessibilityAction>()
         val callbacks = mutableListOf<() -> Unit>()
         val scheduler = object : TaskScheduler {
@@ -144,6 +164,7 @@ class AndroidBrowseWorkflowReturnTest {
         }
         val gateway = strictPort(AccessibilityGateway::class.java) { name, args ->
             when (name) {
+                "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
                 "performGlobalAction" -> {
                     val action = args.single() as GlobalAccessibilityAction
                     actions += action
@@ -158,10 +179,17 @@ class AndroidBrowseWorkflowReturnTest {
             when (name) {
                 "getDetailActivityClass" -> detail.activityClass
                 "supportsTargetPackage" -> args.single() == pkg
-                "isImageBrowserActivity" -> false
+                "isImageBrowserActivity" -> openImageCard && args.single() == detail.activityClass
                 "inspectPage" -> page
                 "inspectPopup" -> null
-                "inspectDetail" -> DetailEvidence(false, page == detail, detail.fingerprint, "FRESH_READ")
+                "inspectDetail" -> DetailEvidence(page == feed, page == detail, detail.fingerprint, "FRESH_READ")
+                "selectVisibleFeedCard" -> {
+                    cardSelections++
+                    FeedSelectionResult(FeedCardCandidate(cardBounds, FeedCardType.NORMAL_SOCIAL,
+                        "image-card", feedWindow), 1, 0, 0, 0, "FRESH_READ", feed.fingerprint, original)
+                }
+                "readImageIndex" -> ImageIndexReadResult.Confirmed(
+                    ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport)
                 "inspectFeed" -> FeedEvidence(page == feed, feed.fingerprint, 4, viewport, "FRESH_READ")
                 "captureVisibleFeedSnapshot" -> visibleSnapshot
                 "loadFeedGestureProfile" -> FeedGestureProfile(500L)
@@ -176,8 +204,35 @@ class AndroidBrowseWorkflowReturnTest {
         val overlay = strictPort(OverlayPort::class.java) { name, _ ->
             if (name == "isMonitorAttached") false else error("Unexpected overlay call: $name")
         }
-        val gesture = strictPort(GestureApi::class.java) { name, _ ->
-            error("Unexpected gesture before the next scroll is planned: $name")
+        val gesture = strictPort(GestureApi::class.java) { name, args ->
+            when (name) {
+                "captureContext" -> GestureExecutionContext(1L, args[0] as WindowRef,
+                    args[1] as GestureCoordinateContext)
+                "execute" -> {
+                    val request = args[0] as GestureIntentRequest
+                    requests += request
+                    when (val intent = request.intent) {
+                        is GestureIntent.Tap -> {
+                            assertTrue(openImageCard)
+                            assertEquals(feedWindow, request.executionContext.targetWindow)
+                            assertEquals(cardBounds, intent.targetBounds)
+                            page = detail
+                        }
+                        is GestureIntent.ImagePagingSwipe -> {
+                            assertTrue(openImageCard)
+                            assertEquals(imageWindow, request.executionContext.targetWindow)
+                            assertEquals(ImagePagingDirection.LEFT, intent.direction)
+                            assertEquals(viewport, intent.viewport)
+                            // Gesture completion alone does NOT change the observed index.
+                        }
+                        else -> error("Unexpected gesture before the next scroll is planned")
+                    }
+                    (args[1] as GestureExecutionListener).onResult(
+                        GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
+                    GestureSubmission.ACCEPTED
+                }
+                else -> error("Unexpected gesture port call: $name")
+            }
         }
         val workflow = AndroidAccountBrowseWorkflow(
             accessibilityGateway = gateway,
@@ -198,10 +253,16 @@ class AndroidBrowseWorkflowReturnTest {
         // callbacks own detail confirmation, BACK, return proof and next-scroll planning.
         val runtime = (workflow.javaClass.getDeclaredField("accountBrowseRuntime\$delegate")
             .apply { isAccessible = true }.get(workflow) as Lazy<*>).value as AccountBrowseRuntime
-        runtime.session.sourceFingerprint = feed.fingerprint
-        runtime.session.sourceSnapshot = original
         runtime.session.deadlineAt = Long.MAX_VALUE
-        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        if (openImageCard) {
+            // Seed the preceding verified feed-scroll boundary, not the opened detail.
+            runtime.session.scrollEventSeen = true
+            runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        } else {
+            runtime.session.sourceFingerprint = feed.fingerprint
+            runtime.session.sourceSnapshot = original
+            runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        }
         workflow.startIfIdle()
         workflow.scheduleAccountBrowseStep(0L)
 
@@ -209,11 +270,32 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue("Production workflow must schedule the next callback", callbacks.isNotEmpty())
             callbacks.removeAt(0).invoke()
         }
+        if (openImageCard) {
+            step() // Production card selection, window-bound tap and completed callback.
+            assertEquals(1, cardSelections)
+            assertEquals(1, requests.size)
+            assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
+        }
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
         assertTrue(actions.isEmpty())
         step()
         assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
+        if (openImageCard) {
+            step() // Production image swipe request and completed callback.
+            assertEquals(2, requests.size)
+            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertTrue(actions.isEmpty())
+            step() // Re-reading the unchanged index must neither count nor BACK.
+            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertEquals(2, requests.size)
+            assertTrue(actions.isEmpty())
+            imageIndex = 2 // New platform observation, not a business state transition.
+            step()
+            assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertEquals(2, requests.size)
+            assertTrue(actions.isEmpty())
+        }
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)

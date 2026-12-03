@@ -86,21 +86,16 @@ class BrowseGoldenClosureTest {
 
     @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
-        assertEquals(
-            listOf("TARGET:opened:object-1", "DETAIL:confirmed", "IMAGES:confirmed",
-                "BACK:position-verified", "TARGET:opened:object-2"),
-            runProductionBrowseRuntimeClosure()
-        )
+        verifyBrowseRuntimeDispatchAndComponentContracts()
         verifyInterruptedImageAndFinalWriteRecovery()
     }
 
     /**
-     * The adapter supplies page and image-index observations; AccountBrowseRuntime owns
-     * phase dispatch, image progress and the two-sample return decision. The next target
-     * is requested only when the Runtime dispatches the next card-open phase.
+     * Component/dispatch contract only: Actions deliberately drive adapter-owned phases.
+     * The production Android workflow integration is verified separately by
+     * AndroidBrowseWorkflowReturnTest. No synthetic phase labels count as business evidence.
      */
-    private fun runProductionBrowseRuntimeClosure(): List<String> {
-        val events = mutableListOf<String>()
+    private fun verifyBrowseRuntimeDispatchAndComponentContracts() {
         val targets = listOf("object-1", "object-2")
         var targetIndex = 0
         var plannedSwipeCount = 0
@@ -127,7 +122,6 @@ class BrowseGoldenClosureTest {
                 verifyInitialSwipe = noAction,
                 openVisibleFeedCard = {
                     val target = targets[targetIndex++]
-                    events += "TARGET:opened:$target"
                     if (target == "object-1") {
                         runtime.session.sourceFingerprint = "feed-source"
                         runtime.session.sourceSnapshot = "original-feed-position"
@@ -135,7 +129,6 @@ class BrowseGoldenClosureTest {
                     }
                 },
                 checkDetailPageLoaded = {
-                    events += "DETAIL:confirmed"
                     runtime.session.detailFingerprint = "image-visit"
                     val imagePage = BrowsePageEvidence(
                         packageName = "com.immomo.momo", activityClass = "ImageActivity",
@@ -176,7 +169,6 @@ class BrowseGoldenClosureTest {
                 waitForImageBrowserReturn = {
                     val confirmedSwipes = requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes
                     assertEquals(plannedSwipeCount, confirmedSwipes)
-                    events += "IMAGES:confirmed"
                     runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE)
                 },
                 waitForDetailRestabilize = {
@@ -194,7 +186,6 @@ class BrowseGoldenClosureTest {
                         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, decision)
                     } else {
                         assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, decision)
-                        events += "BACK:position-verified"
                         runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
                     }
                 }
@@ -209,7 +200,7 @@ class BrowseGoldenClosureTest {
         }
         runtime.performStep() // Second consecutive matching position: return verified.
         runtime.performStep() // Only now may the next card be opened.
-        return events
+        assertEquals(targets.size, targetIndex)
     }
 
     /** Real Runtime and final authorization barrier; only platform evidence is synthetic. */

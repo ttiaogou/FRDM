@@ -344,6 +344,25 @@ class PrivateMessagesGoldenClosureTest {
 
     @Test
     fun readsConfirmsCountsReturnsAndContinuesToNextPrivateUser() {
+        // Production observation/return and follow-up contracts; platform/model outcomes are fixture inputs.
+        AiReplyObservationRuntimeTest()
+            .r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation()
+        AiReplyObservationRuntimeTest()
+            .m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion()
+        GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
+        GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
+        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
+        GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
+        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
+        GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
+        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
+        GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
+        verifyPrivateCheckpointContextAndLedgerContracts()
+    }
+
+    /** Independent component contracts; not a fabricated single send/return trace. */
+    private fun verifyPrivateCheckpointContextAndLedgerContracts() {
         val confirmedReceipt = "confirmed-text-send-1"
         val completed = candidate(0, "completed", ChatUnreadStatus.READ)
         val next = candidate(1, "next", ChatUnreadStatus.UNREAD)
@@ -358,7 +377,6 @@ class PrivateMessagesGoldenClosureTest {
             recordVerifiedViewport(snapshot)
         }
         val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(executor.checkpoint()) }
-        val closure = mutableListOf<String>()
         assertTrue(restored.isRestoredViewportCompatible(snapshot))
         assertTrue(restored.hasRestoredViewportContinuity(snapshot))
         val restoredResult = restored.evaluateListSnapshot(snapshot, false, 2)
@@ -367,7 +385,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals(setOf(key(completed)), restored.attemptedSessionKeys)
         assertEquals(confirmedReceipt, restored.checkpointLastSuccessfulTaskId)
         assertFalse(restored.scanContinuityRecoveryPending)
-        closure += "READ:${restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText}"
+        assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
 
         // The reply context is built from the same observed incoming message that begins this
         // visit. Counting is then driven by a confirmed send and its confirmed media follow-up.
@@ -395,7 +413,6 @@ class PrivateMessagesGoldenClosureTest {
         val draftContext = requireNotNull(VisibleDraftContext.build(batch))
         assertTrue(draftContext.hasVerifiedIncoming)
         assertEquals("今晚有空吗", draftContext.messages.single().content)
-        closure += "REPLY_CONTEXT:${draftContext.messages.single().content}"
 
         // A message-shaped but unresolved visible row may trigger only the one bounded
         // older-message search. It cannot become model input or authorize a draft/send.
@@ -444,7 +461,6 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals(ContactSendRecordStatus.DUPLICATE, replayedSend.status)
         assertEquals(1, replayedSend.count)
         assertEquals(1, contactLedger.successfulSendCount("contact-completed"))
-        closure += "SEND:CONFIRMED"
         assertEquals(ContactPendingRecoveryAction.SEND_IMAGE,
             contactLedger.pendingRecoveryAction("contact-completed"))
         val mediaCheckpoint = requireNotNull(contactLedger.followUpCheckpoint("contact-completed"))
@@ -485,37 +501,15 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(thresholdLedger.confirmImageSent("threshold-contact", resumedThresholdCheckpoint))
         thresholdLedger = ContactMessageLedger(thresholdRepository)
         assertEquals(null, thresholdLedger.followUpCheckpoint("threshold-contact"))
-        closure += "MEDIA:${mediaRepository.loadAll().single().imageStatus}"
-        closure += "RETURN:${restored.completeCurrentUnfinishedSession()}"
+        assertEquals(ContactImageSendStatus.SENT_CONFIRMED, mediaRepository.loadAll().single().imageStatus)
+        // This restored checkpoint has no active unfinished visit. This is not BACK evidence.
+        assertFalse(restored.completeCurrentUnfinishedSession())
 
         val quota = AiReplyTaskSliceQuota()
         assertTrue(quota.record(confirmedReceipt, key(completed)))
         assertFalse(quota.record(confirmedReceipt, key(completed)))
-        closure += "COUNT:${quota.completed}"
-        closure += "CONTINUE:${restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText}"
-
-        assertEquals(
-            listOf("READ:next", "REPLY_CONTEXT:今晚有空吗", "SEND:CONFIRMED", "MEDIA:SENT_CONFIRMED",
-                "RETURN:false", "COUNT:1", "CONTINUE:next"),
-            closure
-        )
+        assertEquals(1, quota.completed)
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
-        // Keep the golden entry tied to the production observation Runtime's complete
-        // observed-visit path: persisted request, shared draft callback, confirmed send,
-        // verified inbox return, exactly-once count and safe continuation.
-        AiReplyObservationRuntimeTest()
-            .r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation()
-        AiReplyObservationRuntimeTest()
-            .m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion()
-        GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
-        GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
-        GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
-        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
-        GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
-        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
-        GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
-        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
-        GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =

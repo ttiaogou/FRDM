@@ -62,6 +62,21 @@ class ReceivedGreetingsGoldenClosureTest {
 
     @Test
     fun handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting() {
+        // Exercise the production Runtime's verified greeting draft/send/safe-return
+        // path and its paired-task return after two confirmed greeting receipts.
+        AiReplyObservationRuntimeTest()
+            .greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn()
+        AiReplyObservationRuntimeTest()
+            .pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion()
+        GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
+        GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
+        GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
+        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
+        verifyGreetingContextJournalAndOwnershipContracts()
+    }
+
+    /** Independent component contracts with direct outputs, not a synthetic business trace. */
+    private fun verifyGreetingContextJournalAndOwnershipContracts() {
         val port = GoldenPagePort()
         val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
         val flow = ReceivedGreetingsTaskFlowController(ownership, port)
@@ -73,13 +88,13 @@ class ReceivedGreetingsGoldenClosureTest {
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
 
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
-        val trace = mutableListOf<String>()
         val greetingListRead = flow.evaluatePageSnapshot(ChatPageKind.CHAT_LIST)
-        trace += "READ:${greetingListRead.kind}"
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.LIST_CONTINUES, greetingListRead.kind)
         port.status = ReceivedGreetingsTraversalStatus.DETAIL_READY
-        trace += "DETAIL:${flow.evaluatePageSnapshot(ChatPageKind.CHAT_DETAIL_CANDIDATE).kind}"
+        assertEquals(ReceivedGreetingsTaskFlowController.DecisionKind.DETAIL_READY,
+            flow.evaluatePageSnapshot(ChatPageKind.CHAT_DETAIL_CANDIDATE).kind)
         assertTrue(flow.completeNoSendDetailInspection())
-        trace += "RETURN:${port.noSendReturns}"
+        assertEquals(1, port.noSendReturns)
         // A no-send visual visit returns without credit; scanning continues to the next row.
         port.status = ReceivedGreetingsTraversalStatus.SCANNING
 
@@ -108,7 +123,6 @@ class ReceivedGreetingsGoldenClosureTest {
         val greetingContext = requireNotNull(VisibleDraftContext.build(greetingBatch))
         assertTrue(greetingContext.hasVerifiedIncoming)
         assertEquals("你好", greetingContext.messages.single().content)
-        trace += "READ:VERIFIED_GREETING_CONTEXT"
 
         val savedRecords = mutableListOf<ReceivedGreetingsSendReturnRecord>()
         val journal = ReceivedGreetingsSendReturnJournal(object : ReceivedGreetingsSendReturnRepository {
@@ -131,7 +145,6 @@ class ReceivedGreetingsGoldenClosureTest {
         assertTrue(journal.confirmVerifiedReturn("greeting-row-1", "contact-1"))
         assertEquals(ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
             journal.findByRow("greeting-row-1")?.phase)
-        trace += "SEND_RETURN:CONFIRMED_AND_RETURNED"
         port.status = ReceivedGreetingsTraversalStatus.COMPLETE
 
         val quota = ownership.greetingSliceQuota
@@ -139,24 +152,11 @@ class ReceivedGreetingsGoldenClosureTest {
         assertTrue(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
         assertFalse(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
         assertEquals(1, quota.completed)
-        trace += "COUNT:${quota.completed}"
         assertTrue(flow.requestSafeHandoffReturn(AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY))
         assertTrue(flow.releaseOwnership("greetings slice complete"))
         assertTrue(privateTask.claimOwnership("return to private"))
-        trace += "HANDOFF:PRIVATE_RESUMED"
-        assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1",
-            "READ:VERIFIED_GREETING_CONTEXT",
-            "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
-        // Exercise the production Runtime's verified greeting draft/send/safe-return
-        // path and its paired-task return after two confirmed greeting receipts.
-        AiReplyObservationRuntimeTest()
-            .greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn()
-        AiReplyObservationRuntimeTest()
-            .pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion()
-        GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
-        GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
-        GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
-        GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
+        assertTrue(privateTask.ownsTask())
+        assertFalse(flow.ownsTask())
     }
 
     private class GoldenPagePort : ChatPagePort {
