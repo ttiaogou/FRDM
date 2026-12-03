@@ -302,6 +302,11 @@ class MomoPageObservationCoordinatorTest {
         assertEquals(0, scheduler.pendingCount())
     }
 
+    private fun assertSingleLowFrequencyFallback(scheduler: FakeScheduler) {
+        assertEquals(1, scheduler.pendingCount())
+        assertEquals(60_000L, scheduler.nextDelay())
+    }
+
     @Test
     fun unknownPagesUseRecurringLowFrequencyFallbackAndEventsCancelIt() {
         val scheduler = FakeScheduler()
@@ -316,13 +321,11 @@ class MomoPageObservationCoordinatorTest {
             ReceivedGreetingsPageArrivalStatus.UNKNOWN,
             coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.UNKNOWN)
         )
-        assertEquals(1, scheduler.pendingCount())
-        assertEquals(60_000L, scheduler.nextDelay())
+        assertSingleLowFrequencyFallback(scheduler)
 
         scheduler.runNext()
         assertEquals(1, fallbackRequests)
-        assertEquals(1, scheduler.pendingCount())
-        assertEquals(60_000L, scheduler.nextDelay())
+        assertSingleLowFrequencyFallback(scheduler)
 
         coordinator.onPageChangeEvent()
         assertEquals(0, scheduler.pendingCount())
@@ -347,12 +350,10 @@ class MomoPageObservationCoordinatorTest {
             coordinator.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         }
 
-        assertEquals(1, scheduler.pendingCount())
-        assertEquals(60_000L, scheduler.nextDelay())
+        assertSingleLowFrequencyFallback(scheduler)
         scheduler.runNext()
         assertEquals(1, fallbackRequests)
-        assertEquals(1, scheduler.pendingCount())
-        assertEquals(60_000L, scheduler.nextDelay())
+        assertSingleLowFrequencyFallback(scheduler)
     }
 
     @Test

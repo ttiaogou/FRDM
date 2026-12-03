@@ -559,20 +559,21 @@ class RecoveryContextTest {
     fun equalFingerprintNeedsTwoSamplesAndChangedFingerprintRevokesVerification() {
         val context = requestedContext()
         val route = "AI_REPLY_PRIVATE_MESSAGES"
+        fun assertFreshSingleSampleStillUnverified() {
+            assertEquals(RecoveryContext.State.VERIFYING, context.state)
+            assertEquals(1, context.verificationSamples)
+            assertFalse(context.fingerprintVerified)
+        }
 
         assertFalse(context.observeTarget(route, "route|structure-a"))
-        assertEquals(RecoveryContext.State.VERIFYING, context.state)
-        assertEquals(1, context.verificationSamples)
-        assertFalse(context.fingerprintVerified)
+        assertFreshSingleSampleStillUnverified()
 
         assertTrue(context.observeTarget(route, "route|structure-a"))
         assertEquals(RecoveryContext.State.VERIFIED, context.state)
         assertEquals(2, context.verificationSamples)
 
         assertFalse(context.observeTarget(route, "route|structure-b"))
-        assertEquals(RecoveryContext.State.VERIFYING, context.state)
-        assertEquals(1, context.verificationSamples)
-        assertFalse(context.fingerprintVerified)
+        assertFreshSingleSampleStillUnverified()
         assertTrue(context.observeTarget(route, "route|structure-b"))
         assertEquals(RecoveryContext.State.VERIFIED, context.state)
     }

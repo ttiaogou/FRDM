@@ -2393,20 +2393,21 @@ class VisibleDraftFlowTest {
         for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
             for (action in listOf("WAIT", "DO_NOT_REPLY")) {
                 val f = Fixture()
+                fun assertNoDraftOrSendPending() {
+                    assertTrue(f.inputWriteTargets.isEmpty())
+                    assertEquals("", f.text)
+                    assertFalse(f.coordinator.isSendConfirmationPending)
+                }
                 val visit = "original-visit"
                 f.modelOutput = """{"action":"$action","reason":"BUSINESS_DECISION","draft":null}"""
                 assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = visit, taskId = taskId))
                 assertEquals(1, f.calls)
-                assertTrue(f.inputWriteTargets.isEmpty())
-                assertEquals("", f.text)
-                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertNoDraftOrSendPending()
                 assertNull(f.coordinator.consumeConfirmedSendId())
                 assertEquals(listOf(2_500L), f.scheduledDelays)
                 f.step()
                 assertEquals(2, f.calls)
-                assertTrue(f.inputWriteTargets.isEmpty())
-                assertEquals("", f.text)
-                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertNoDraftOrSendPending()
                 f.drain()
                 assertEquals(2, f.calls)
                 assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
