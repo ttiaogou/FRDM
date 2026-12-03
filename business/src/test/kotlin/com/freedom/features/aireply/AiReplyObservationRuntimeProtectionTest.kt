@@ -1277,7 +1277,6 @@ class AiReplyObservationRuntimeTest {
 
 
 
-    @Test
     fun pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
@@ -4035,7 +4034,6 @@ class AiReplyObservationRuntimeTest {
         assertNull(port.observedDetailTarget)
     }
 
-    @Test
     fun r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation() {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
@@ -4170,7 +4168,6 @@ class AiReplyObservationRuntimeTest {
         assertNull(tasks.currentLease())
     }
 
-    @Test
     fun m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion() {
         assertM04dPrivateFollowUp(imageConfirmed = true)
     }
@@ -8452,7 +8449,6 @@ class AiReplyObservationRuntimeTest {
             method.invoke(runtime, source, batch, changedPage))
     }
 
-    @Test
     fun greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn() {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()

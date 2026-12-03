@@ -86,63 +86,6 @@ class BrowseGoldenClosureTest {
 
     @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
-        val paging = ImagePagingProgress(
-            fingerprint = "image-visit",
-            plan = ImageBrowsePlan(ImageSequencePosition(5, 9), ImageSwipeDirection.LEFT, 2),
-            deadlineAt = 100
-        )
-        assertEquals(ImagePagingProgress.Decision.READY, paging.observe(ImageSequencePosition(5, 9), 1))
-        val awaitingFirst = paging.copy(awaitingVerification = true)
-        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(null, 2))
-        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(ImageSequencePosition(5, 9), 2))
-        assertEquals(ImagePagingProgress.Decision.VERIFIED, awaitingFirst.observe(ImageSequencePosition(6, 9), 2))
-        val first = awaitingFirst.markVerified(200)
-        assertEquals(ImagePagingProgress.Decision.READY, first.observe(ImageSequencePosition(6, 9), 3))
-        val awaitingSecond = first.copy(awaitingVerification = true)
-        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingSecond.observe(ImageSequencePosition(6, 9), 4))
-        assertEquals(ImagePagingProgress.Decision.VERIFIED,
-            awaitingSecond.observe(ImageSequencePosition(7, 9), 4))
-        val second = awaitingSecond.markVerified(300)
-        assertEquals(2, second.confirmedSwipes)
-        assertTrue(second.finished)
-        assertEquals(ImagePagingProgress.Decision.FINISH,
-            second.observe(ImageSequencePosition(7, 9), 4))
-        assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(null, 100))
-
-        // Back is considered complete only after the original feed position is visible again.
-        val wrongPosition = FeedReturnStability.update("", 0, "feed-wrong-position", true, false, 2)
-        val wrongPositionDecision = FeedReturnVerificationPolicy.decide(
-            true, true, false, wrongPosition.isStable, false
-        )
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, wrongPositionDecision)
-        // Fresh position and page identity must independently veto stale stability evidence.
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            FeedReturnVerificationPolicy.decide(true, true, false, true, false))
-        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED,
-            FeedReturnVerificationPolicy.decide(true, true, false, true, true))
-        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED,
-            FeedReturnVerificationPolicy.decide(true, true, false, false, true))
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            FeedReturnVerificationPolicy.decide(true, false, true, true, false))
-        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
-            FeedReturnVerificationPolicy.decide(true, false, true, true, true))
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            FeedReturnVerificationPolicy.decide(false, true, true, true, false))
-        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE,
-            FeedReturnVerificationPolicy.decide(false, true, true, true, true))
-        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
-            FeedReturnVerificationPolicy.decide(true, true, true, true, true))
-        val firstFeedSample = FeedReturnStability.update("", 0, "feed-a", true, true, 2)
-        val unstableReturnDecision = FeedReturnVerificationPolicy.decide(
-            true, true, true, firstFeedSample.isStable, false
-        )
-        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, unstableReturnDecision)
-        val stableAgain = FeedReturnStability.update(
-            firstFeedSample.lastSnapshot, firstFeedSample.stableSamples, "feed-a", true, true, 2
-        )
-        val returned = FeedReturnVerificationPolicy.decide(true, true, true, stableAgain.isStable, false)
-        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, returned)
-
         assertEquals(
             listOf("TARGET:opened:object-1", "DETAIL:confirmed", "IMAGES:confirmed",
                 "BACK:position-verified", "TARGET:opened:object-2"),

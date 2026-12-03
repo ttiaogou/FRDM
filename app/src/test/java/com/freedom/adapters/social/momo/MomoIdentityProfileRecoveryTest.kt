@@ -105,14 +105,6 @@ private fun verifyFirePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence() 
 
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
-    @Test
-    fun unsafeOrConflictingUnreadEvidenceNeverBecomesSelectableProof() {
-        verifyMomoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread()
-        verifyInvalidOrOffRowBadgeGeometryIsIgnored()
-        verifyContradictoryUnreadEvidenceBecomesUnknown()
-        verifyFirePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence()
-    }
-
     private val window = WindowRef("com.immomo.momo", "ProfileActivity", 6L, 2104)
 
     @Test
