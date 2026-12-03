@@ -481,7 +481,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                               triggerSequence: Long?, reason: String) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
-        val trigger = state.pendingPageAnomalies[triggerSequence] ?: return
+        val trigger = state.pendingPageAnomalies[triggerSequence ?: return] ?: return
         // Exact selected sequence, not whichever warning arrived most recently.
         if (trigger.taskId != taskId ||
             !matchesRecentPageTrigger(trigger, window, SystemClock.elapsedRealtime())) return

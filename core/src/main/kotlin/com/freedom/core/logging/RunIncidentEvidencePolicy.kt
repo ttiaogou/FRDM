@@ -31,11 +31,15 @@ object RunIncidentEvidencePolicy {
         if (event.level == RunLogLevel.FATAL) RunIncidentCaptureTier.FULL.ordinal + 1
         else RunIncidentClassificationPolicy.classify(event).captureTier.ordinal
 
+    /** Recovery opening uses the run generation; model/send requests have their own counters. */
+    fun isRecoveryOpening(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_OPENED"
+
     /** Only a producer's complete recovery-window ingress observation can establish
      * physical-window evidence when Activity is unavailable. It is not a page fingerprint. */
     fun hasWindowOnlyRecoveryEvidence(event: RunDiagnosticEvent): Boolean =
-        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
-            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+        isRecoveryOpening(event) &&
             event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
             event.requestGeneration != null && !event.packageName.isNullOrBlank() &&
             event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&

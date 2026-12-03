@@ -230,6 +230,12 @@ class RunDiagnosticsStabilityTest {
             requestGeneration = 1L, activityClass = "", windowGeneration = 2L,
             inputOrigin = "RECOVERY_TRIGGER_WINDOW", inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
         val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.isRecoveryOpening(event))
+        assertFalse(policy.isRecoveryOpening(event.copy(component = "AiModel",
+            eventType = "MODEL_REQUEST_FINISHED", requestGeneration = 99L)))
+        assertFalse(policy.isRecoveryOpening(event.copy(component = "AiSend",
+            eventType = "SEND_REQUEST_FINISHED", requestGeneration = 99L)))
+        assertFalse(policy.isRecoveryOpening(event.copy(eventType = "RECOVERY_TRANSACTION_PROGRESS")))
         assertTrue(policy.hasWindowOnlyRecoveryEvidence(event))
         assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(inputOriginEvidence = null)))
         assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(windowGeneration = 3L)))

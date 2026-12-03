@@ -579,16 +579,17 @@ internal class AccessibilityServiceDependencies internal constructor(
                 event.pageGeneration?.let { it != currentWindow.generation } == true ||
                 event.windowGeneration?.let { it != currentWindow.generation } == true
             ) unavailable("TRIGGER_WINDOW_CHANGED")
-            if (event.requestGeneration != null && event.requestGeneration != runGeneration)
+            val recoveryOpening = com.freedom.core.logging.RunIncidentEvidencePolicy.isRecoveryOpening(event)
+            if (recoveryOpening && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
 
             // Try the existing text-free anomaly capture while the fault window still
             // matches, rather than waiting for an unrelated later page event. The same
             // admission throttle and exact trigger sequence prevent duplicate reads.
-            if (event.requestGeneration != null &&
+            if (recoveryOpening && event.requestGeneration == runGeneration &&
                 diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow) == event.sequence
             ) runCatching {
-                momoSocialAdapter.captureAnomalyPage(event.taskId, event.requestGeneration,
+                momoSocialAdapter.captureAnomalyPage(event.taskId, runGeneration,
                     "INCIDENT_TRIGGER", expectedTriggerSequence = event.sequence)
             }
 
