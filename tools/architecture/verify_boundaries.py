@@ -2200,7 +2200,9 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "terminationClaimed", "if (!mustAwaitTermination) return", "terminationExited.await()")
     order(deadline, "fun scheduleElapsedDeadlineWatchdog(", None,
           "(dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)",
-          "executor.scheduleWithFixedDelay(", "if (nowMs() >= dueAtMs) onDue()",
+          "val task = Runnable", "try {", "if (nowMs() >= dueAtMs) onDue()",
+          "else if (recheckBeforeDue) onDue()", "catch (failure: Throwable)",
+          "runCatching { onFailure(failure) }", "executor.scheduleWithFixedDelay(", "task,",
           "ELAPSED_DEADLINE_RECHECK_MS = 250L")
     order(deadline, "fun complete(", "fun hardDeadlineAtMs(", "checkActive()", "status = Status.COMPLETED", "retired = true")
     order(hard, "fun escalateOnce(", "fun finish()",
@@ -2214,11 +2216,16 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     callback_outside_guard_lock("fun finish()", "companion object", "reason?.let(escalate)")
     order(hard, "companion object", None,
           "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
-    order(hard, "fun escalateIfDue(", "fun escalateReleaseFailure(",
-          "if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
-          "if (nowMs() - startedAtMs < budgetMs) return false", "return escalateOnce(")
-    order(hard, "fun finish(", "companion object",
-          "if (!finished && !escalated) escalateIfDue()", "finished = true", "return !escalated")
+    order(hard, "private fun dueReasonLocked()", "private fun escalateOnce(",
+          "val deadline = inferenceDeadline", "if (phase == Phase.INFERENCE && deadline != null)",
+          "if (!deadline.isHardExitDue()) return null", "return \"EXIT_GRACE_EXPIRED\"",
+          "val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
+          "if (nowMs() - startedAtMs < budgetMs) return null",
+          "return if (phase == Phase.COLD_LOAD) \"COLD_LOAD_DEADLINE_EXPIRED\" else \"EXIT_GRACE_EXPIRED\"")
+    order(hard, "fun finish()", "companion object",
+          "val safeExit = synchronized(lock)", "if (!finished && !escalated)",
+          "reason = dueReasonLocked()", "finished = true", "!escalated",
+          "reason?.let(escalate)", "return safeExit")
     order(hard, "companion object", None, "COLD_LOAD_BUDGET_MS = 30_000L")
     order(service, "fun recognizeBitmap(", "fun <T> withColdLoadRecovery(",
           "synchronized(engineLock)", "check(!PROCESS_QUARANTINED.get())",
