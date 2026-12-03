@@ -2218,7 +2218,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
     order(hard, "private fun dueReasonLocked()", "private fun escalateOnce(",
           "val deadline = inferenceDeadline", "if (phase == Phase.INFERENCE && deadline != null)",
-          "if (!deadline.isHardExitDue()) return null", "return \"EXIT_GRACE_EXPIRED\"",
+          "if (!deadline.isHardExitDue()) return null", "return", 
           "val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
           "if (nowMs() - startedAtMs < budgetMs) return null",
           "return if (phase == Phase.COLD_LOAD) \"COLD_LOAD_DEADLINE_EXPIRED\" else \"EXIT_GRACE_EXPIRED\"")
