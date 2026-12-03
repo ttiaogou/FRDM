@@ -1403,15 +1403,17 @@ class AiModelFailureDiagnosticsTest {
             listOf(missing, valid) to "你好"
         )) {
             val fixture = EmptyHttpRecoveryFixture(responses)
+            fun assertNoInputOrSendBeforeModelResolution() {
+                assertEquals(0, fixture.sendCount)
+                assertEquals(0, fixture.writeCount)
+            }
             assertTrue(fixture.coordinator.generateVisibleDraft(fixture.batch, fixture.snapshot))
             assertEquals(1, fixture.requests.size)
-            assertEquals(0, fixture.sendCount)
-            assertEquals(0, fixture.writeCount)
+            assertNoInputOrSendBeforeModelResolution()
             assertEquals(listOf(2_500L), fixture.delays)
             fixture.step()
             assertEquals(2, fixture.requests.size)
-            assertEquals(0, fixture.sendCount)
-            assertEquals(0, fixture.writeCount)
+            assertNoInputOrSendBeforeModelResolution()
             fixture.drain()
             val bodies = fixture.requests.map { it.requestBody.toString("UTF-8") }
             assertEquals(2, bodies.size)

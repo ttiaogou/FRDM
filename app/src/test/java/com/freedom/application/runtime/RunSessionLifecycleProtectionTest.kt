@@ -1130,28 +1130,29 @@ class RunSessionCoordinatorTest {
             taskCoordinator = shared
         )
         val owner = TaskExecutionController(shared, session::currentRunGeneration)
+        fun assertPrivateTaskSlotRevoked() {
+            assertNull(shared.activeTaskId())
+            assertFalse(owner.owns("AI_REPLY_PRIVATE_MESSAGES"))
+        }
         session.synchronizeRunRequest()
         session.routePageTask(RunMode.AI_REPLY, "AI_REPLY_PRIVATE_MESSAGES")
         owner.beginRun(session.currentRunGeneration())
         assertTrue(owner.claim("AI_REPLY_PRIVATE_MESSAGES", "start"))
 
         session.onTargetPackageChanged("activity invalidated")
-        assertNull(shared.activeTaskId())
-        assertFalse(owner.owns("AI_REPLY_PRIVATE_MESSAGES"))
+        assertPrivateTaskSlotRevoked()
 
         session.routePageTask(RunMode.AI_REPLY, "AI_REPLY_PRIVATE_MESSAGES")
         owner.beginRun(session.currentRunGeneration())
         assertTrue(owner.claim("AI_REPLY_PRIVATE_MESSAGES", "revalidated"))
         session.onAccessibilityServiceInterrupted("connection lost")
-        assertNull(shared.activeTaskId())
-        assertFalse(owner.owns("AI_REPLY_PRIVATE_MESSAGES"))
+        assertPrivateTaskSlotRevoked()
 
         session.routePageTask(RunMode.AI_REPLY, "AI_REPLY_PRIVATE_MESSAGES")
         owner.beginRun(session.currentRunGeneration())
         assertTrue(owner.claim("AI_REPLY_PRIVATE_MESSAGES", "revalidated again"))
         session.onServiceDestroyed()
-        assertNull(shared.activeTaskId())
-        assertFalse(owner.owns("AI_REPLY_PRIVATE_MESSAGES"))
+        assertPrivateTaskSlotRevoked()
     }
 
     @Test

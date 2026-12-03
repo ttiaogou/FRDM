@@ -4816,6 +4816,12 @@ class MomoSayHiTraversalStateTest {
         val evidence = ConversationFilterEvidence(lastActiveMinutes = 240)
         val decision = ConversationFilterDecision(ConversationFilterResult.EXCLUDE, ConversationFilterReason.ACTIVE_TIME_EXCEEDED)
         val keys = listOf("a".repeat(64), "b".repeat(64))
+        fun assertVisitFilterReleasedWithTraversalRetained() {
+            assertFalse(state.isFilterSkipped("excluded", evidence))
+            assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE, state.observeVerifiedViewport(keys))
+            assertTrue(state.isProcessedRow("sent"))
+            assertTrue(state.isDeferredRow("recover"))
+        }
         state.markProcessedRow("sent")
         state.deferRow("recover", "DRAFT_MODEL_FAILURE", 1_000L)
         state.observeVerifiedViewport(keys)
@@ -4823,17 +4829,11 @@ class MomoSayHiTraversalStateTest {
         assertTrue(state.recordListFilterDecision("excluded", evidence, decision))
         state.suspendTraversal(preserveTraversal = true)
         state.updateFilterSettings(settings)
-        assertFalse(state.isFilterSkipped("excluded", evidence))
-        assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE, state.observeVerifiedViewport(keys))
-        assertTrue(state.isProcessedRow("sent"))
-        assertTrue(state.isDeferredRow("recover"))
+        assertVisitFilterReleasedWithTraversalRetained()
         assertTrue(state.recordListFilterDecision("excluded", evidence, decision))
         state.prepareForListReentry()
         state.updateFilterSettings(settings)
-        assertFalse(state.isFilterSkipped("excluded", evidence))
-        assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE, state.observeVerifiedViewport(keys))
-        assertTrue(state.isProcessedRow("sent"))
-        assertTrue(state.isDeferredRow("recover"))
+        assertVisitFilterReleasedWithTraversalRetained()
     }
 }
 
