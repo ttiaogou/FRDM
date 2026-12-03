@@ -39,10 +39,23 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import com.freedom.data.ai.*
 
-/** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
-    private val key = SecretKeySpec(ByteArray(32) { keyByte }
+    private val key = SecretKeySpec(ByteArray(32) { keyByte }, "AES")
+    override fun encrypt(plaintext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(aad.toByteArray())
+        return cipher.iv + cipher.doFinal(plaintext)
+    }
+    override fun decrypt(ciphertext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, ciphertext.copyOfRange(0, 12)))
+        cipher.updateAAD(aad.toByteArray())
+        return cipher.doFinal(ciphertext.copyOfRange(12, ciphertext.size))
+    }
+}
 
+/** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 class ReplyLedgerPersistenceTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -62,20 +75,7 @@ class ReplyLedgerPersistenceTest {
             repository.find(record.requestKey))
     }
 
-, "AES")
-        override fun encrypt(plaintext: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            cipher.updateAAD(aad.toByteArray())
-            return cipher.iv + cipher.doFinal(plaintext)
-        }
-        override fun decrypt(ciphertext: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, ciphertext.copyOfRange(0, 12)))
-            cipher.updateAAD(aad.toByteArray())
-            return cipher.doFinal(ciphertext.copyOfRange(12, ciphertext.size))
-        }
-    }
+
 
     private val requestCipher = JvmCipher(1, "request")
     private val segmentCipher = JvmCipher(2, "segment")
@@ -860,20 +860,7 @@ class LocalConversationRepositoryTest {
 
 
 class LocalReplyTaskRepositoryTest {
-, "AES")
-        override fun encrypt(plaintext: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            cipher.updateAAD(aad.toByteArray())
-            return cipher.iv + cipher.doFinal(plaintext)
-        }
-        override fun decrypt(ciphertext: ByteArray): ByteArray {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, ciphertext.copyOfRange(0, 12)))
-            cipher.updateAAD(aad.toByteArray())
-            return cipher.doFinal(ciphertext.copyOfRange(12, ciphertext.size))
-        }
-    }
+
     private val segmentCipher = JvmCipher(2, "segment")
 
 

@@ -26,10 +26,10 @@ private class FakeState : RunStateRepository {
         this.requested = requested
         writes += "running:$requested"
     }
+}
 
 class RunSessionCommandUseCaseTest {
 
-    }
 
     @Test
     fun requestStartPersistsOnlyUserRunIntent() {
@@ -74,7 +74,6 @@ class RunSessionCommandUseCaseTest {
 
 class RunSessionCoordinatorTest {
 
-    }
 
     private class FakeRuntime(override val mode: RunMode) : ModeRuntimePort {
         val calls = mutableListOf<String>()
