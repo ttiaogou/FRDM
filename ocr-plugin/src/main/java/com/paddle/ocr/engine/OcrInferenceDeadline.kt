@@ -159,16 +159,18 @@ internal class OcrInferenceDeadline(
         when (status) {
             Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
             Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
-            Status.COMPLETED -> null
+            // Completion retires soft cancellation, not the service-owned cleanup guard.
+            Status.COMPLETED -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
         }
     }
 
     /** Whether the independently scheduled hard guard must isolate the plugin process now. */
     fun isHardExitDue(): Boolean = synchronized(this) {
         if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
-        if (status != Status.TIMED_OUT) return@synchronized false
-        val hardDeadline = frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
-            ?: return@synchronized false
+        if (status == Status.ACTIVE) return@synchronized false
+        // The guard stays live until the service finishes native cleanup, even
+        // after the inference owner has retired the soft termination signal.
+        val hardDeadline = saturatedAdd(frozenSoftDeadlineAtMs ?: softDeadlineAtMs, exitGraceMs)
         nowMs() >= hardDeadline
     }
 
@@ -179,7 +181,7 @@ internal class OcrInferenceDeadline(
             Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
             Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
                 ?: saturatedAdd(softDeadlineAtMs, exitGraceMs)
-            Status.COMPLETED -> Long.MAX_VALUE
+            Status.COMPLETED -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
         }
         return Snapshot(status, startedAtMs, lastProgressAtMs, lastProgressSequence, softDeadlineAtMs, hardDeadline)
     }
@@ -207,12 +209,13 @@ internal class OcrInferenceDeadline(
 
     private fun freezeTimeoutLocked() {
         if (status != Status.ACTIVE) return
-        val now = nowMs()
+        // Attribute expiry to the first effective cutoff, not the delayed time
+        // at which a watchdog or owner eventually observes it.
         timeoutKind = when {
             hostSoftDeadlineAtMs != null &&
                 hostSoftDeadlineAtMs <= localTotalDeadlineAtMs &&
-                now >= hostSoftDeadlineAtMs -> OcrInferenceTimeoutKind.HOST_REQUEST
-            now >= localTotalDeadlineAtMs -> OcrInferenceTimeoutKind.TOTAL_BUDGET
+                softDeadlineAtMs == hostSoftDeadlineAtMs -> OcrInferenceTimeoutKind.HOST_REQUEST
+            softDeadlineAtMs == localTotalDeadlineAtMs -> OcrInferenceTimeoutKind.TOTAL_BUDGET
             else -> OcrInferenceTimeoutKind.NO_PROGRESS
         }
         frozenSoftDeadlineAtMs = softDeadlineAtMs

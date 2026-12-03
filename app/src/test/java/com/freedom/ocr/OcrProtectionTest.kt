@@ -287,6 +287,29 @@ class OcrProtectionTest {
         File(File(ocrRoot, "test-active").apply { mkdirs() }, "manifest.json")
             .writeText("""{"schemaVersion":1,"testId":"test-active","state":"ACTIVE"}""")
 
+        // A sealed transaction with a same-size corrupted payload must fail
+        // verification, not be exported or destructively cleaned up.
+        val inputFile = File(sealed, "input.png")
+        val originalInput = inputFile.readBytes()
+        val corruptDestination = File(root, "corrupt.zip")
+        try {
+            inputFile.writeBytes(byteArrayOf(4, 3, 2, 1))
+            val failure = runCatching {
+                com.freedom.ui.logs.SessionSampleArchiveManager.createExportBundle(
+                    archives = emptyList(),
+                    diagnosticsRunsDirectory = diagnosticsRuns,
+                    destination = corruptDestination,
+                    includeAllDiagnostics = true,
+                )
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalStateException)
+            assertTrue(failure?.message.orEmpty().contains("文件哈希校验失败"))
+            assertFalse(corruptDestination.exists())
+            assertTrue("corrupted evidence remains available for investigation", sealed.isDirectory)
+        } finally {
+            inputFile.writeBytes(originalInput)
+        }
+
         val destination = File(root, "combined.zip")
         val receipt = com.freedom.ui.logs.SessionSampleArchiveManager.createExportBundle(
             archives = emptyList(),
@@ -368,6 +391,10 @@ class OcrProtectionTest {
         assertEquals(OcrRecoveryAction.DEFER_BUSY,
             OcrPluginFailureKind.BUSY_DEFERRED.recoveryAction())
         for (kind in listOf(
+            OcrPluginFailureKind.BIND_REJECTED,
+            OcrPluginFailureKind.BIND_TIMEOUT,
+            OcrPluginFailureKind.BINDER_DIED,
+            OcrPluginFailureKind.SERVICE_DISCONNECTED,
             OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
             OcrPluginFailureKind.OCR_NO_PROGRESS,
             OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
@@ -377,6 +404,7 @@ class OcrProtectionTest {
             OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
         )) {
             assertEquals(kind.name, OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION, kind.recoveryAction())
+            assertTrue(kind.name, kind.requiresFreshOcrObservation())
         }
     }
 
@@ -399,6 +427,25 @@ class OcrProtectionTest {
         assertEquals(MomoChatOcrDisposition.RETRYABLE_FAILURE, timeout.disposition)
         assertTrue(timeout.retryableFailure)
         assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, timeout.failureKind)
+    }
+
+    @Test fun diagnosticPipeLossNeverMasqueradesAsCompletePluginEvidence() {
+        val records = mutableListOf<Pair<com.freedom.core.logging.RunLogLevel, String>>()
+        val drain = OcrPluginDiagnosticDrain { level, message -> records += level to message }
+        val start = requireNotNull(
+            org.autojs.plugin.paddle.ocr.api.OcrPluginDiagnosticWire.encode(
+                "INFO", 10L, "OCR_NATIVE_RUN requestId=ocr-78;model=recognition;phase=START"
+            )
+        ).toString(Charsets.UTF_8).trimEnd('\n')
+        drain.read(sequenceOf(start, "truncated frame"))
+        drain.finish(false)
+        assertEquals(1, drain.received)
+        assertTrue(records.first().second.contains("phase=START"))
+        assertEquals(com.freedom.core.logging.RunLogLevel.WARN, records.last().first)
+        assertTrue(records.last().second.contains("status=EOF_WITHOUT_PLUGIN_END"))
+        assertTrue(records.last().second.contains("rejected=1"))
+        assertTrue(records.last().second.contains("pluginEndSeen=false"))
+        assertFalse(records.any { it.second.contains("status=PLUGIN_END") })
     }
 
 }

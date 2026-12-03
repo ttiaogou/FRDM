@@ -264,4 +264,83 @@ class OcrRecoveryProtectionTest {
         check(hostExpired.kind == OcrInferenceTimeoutKind.HOST_REQUEST)
     }
 
+    @Test fun progressingImageCompletesBeyondLegacyBudgetAndRetiresGuard() {
+        val clock = AtomicLong(0L)
+        val signals = AtomicInteger()
+        val escalations = AtomicInteger()
+        val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }).apply {
+            observeInferenceDeadline(deadline)
+        }
+        for (sequence in 1L..3L) {
+            clock.set(sequence * 4_000L)
+            check(deadline.recordCompletedProgress(sequence, "recognition"))
+            check(!guard.escalateIfDue())
+            check(!deadline.requestTerminationIfDue())
+        }
+        clock.set(12_500L)
+        deadline.complete()
+        deadline.retire()
+        check(guard.finish())
+        clock.set(60_000L)
+        check(!guard.escalateIfDue() && !deadline.requestTerminationIfDue())
+        check(signals.get() == 0 && escalations.get() == 0)
+    }
+
+    @Test fun completedInferenceRemainsGuardedUntilNativeCleanupActuallyExits() {
+        val clock = AtomicLong(0L)
+        val signals = AtomicInteger()
+        val escalations = AtomicInteger()
+        val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, { reason ->
+            check(reason == "EXIT_GRACE_EXPIRED")
+            escalations.incrementAndGet()
+        }).apply { observeInferenceDeadline(deadline) }
+        clock.set(4_000L)
+        check(deadline.recordCompletedProgress(1L, "recognition"))
+        clock.set(6_000L)
+        deadline.complete()
+        deadline.retire()
+        // The native pipeline has returned, but the owner has not yet finished
+        // RunOptions.close(): the hard guard still owns the cleanup deadline.
+        clock.set(10_999L)
+        check(!guard.escalateIfDue())
+        check(deadline.hardDeadlineAtMs() == 11_000L)
+        check(deadline.snapshot().hardDeadlineAtMs == 11_000L)
+        clock.set(11_000L)
+        check(guard.escalateIfDue())
+        check(!guard.finish() && !guard.escalateIfDue())
+        check(!deadline.requestTerminationIfDue())
+        check(signals.get() == 0 && escalations.get() == 1)
+    }
+
+    @Test fun lateWatchdogPreservesFirstExpiredBudgetAndNeverExtendsHardDeadline() {
+        val clock = AtomicLong(0L)
+        val signals = AtomicInteger()
+        val escalations = AtomicInteger()
+        val deadline = OcrInferenceDeadline(clock::get, terminate = { signals.incrementAndGet() })
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, { escalations.incrementAndGet() }).apply {
+            observeInferenceDeadline(deadline)
+        }
+        // Reproduce the ocr-78 guard delay, without pretending to reproduce Android scheduling.
+        clock.set(58_883L)
+        check(guard.escalateIfDue())
+        val timeout = runCatching { deadline.checkActive() }.exceptionOrNull()
+        check(timeout is OcrInferenceTimeout && timeout.kind == OcrInferenceTimeoutKind.NO_PROGRESS)
+        check(deadline.snapshot().softDeadlineAtMs == 5_000L)
+        check(deadline.snapshot().hardDeadlineAtMs == 7_000L)
+        check(!guard.finish() && !guard.escalateIfDue())
+        check(signals.get() == 1 && escalations.get() == 1)
+    }
+
+    @Test fun lateHostCapDoesNotReplaceEarlierNoProgressCause() {
+        val clock = AtomicLong(0L)
+        val deadline = OcrInferenceDeadline(clock::get, hostDeadlineElapsedMs = 10_000L)
+        clock.set(20_000L)
+        val timeout = runCatching { deadline.checkActive() }.exceptionOrNull()
+        check(timeout is OcrInferenceTimeout && timeout.kind == OcrInferenceTimeoutKind.NO_PROGRESS)
+        check(deadline.snapshot().softDeadlineAtMs == 5_000L)
+        check(deadline.snapshot().hardDeadlineAtMs == 7_000L)
+    }
+
 }
