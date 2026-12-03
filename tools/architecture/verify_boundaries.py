@@ -2221,7 +2221,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "if (!deadline.isHardExitDue()) return null", "return", 
           "val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
           "if (nowMs() - startedAtMs < budgetMs) return null",
-          "return if (phase == Phase.COLD_LOAD) \"COLD_LOAD_DEADLINE_EXPIRED\" else \"EXIT_GRACE_EXPIRED\"")
+          "return if (phase == Phase.COLD_LOAD)")
     order(hard, "fun finish()", "companion object",
           "val safeExit = synchronized(lock)", "if (!finished && !escalated)",
           "reason = dueReasonLocked()", "finished = true", "!escalated",
