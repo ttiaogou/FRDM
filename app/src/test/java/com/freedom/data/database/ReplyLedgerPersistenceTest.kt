@@ -40,6 +40,9 @@ import javax.crypto.SecretKey
 import com.freedom.data.ai.*
 
 /** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
+private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
+    private val key = SecretKeySpec(ByteArray(32) { keyByte }
+
 class ReplyLedgerPersistenceTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -59,8 +62,7 @@ class ReplyLedgerPersistenceTest {
             repository.find(record.requestKey))
     }
 
-    private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
-        private val key = SecretKeySpec(ByteArray(32) { keyByte }, "AES")
+, "AES")
         override fun encrypt(plaintext: ByteArray): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -858,8 +860,7 @@ class LocalConversationRepositoryTest {
 
 
 class LocalReplyTaskRepositoryTest {
-    private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationStoreCipher {
-        private val key = SecretKeySpec(ByteArray(32) { keyByte }, "AES")
+, "AES")
         override fun encrypt(plaintext: ByteArray): ByteArray {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)

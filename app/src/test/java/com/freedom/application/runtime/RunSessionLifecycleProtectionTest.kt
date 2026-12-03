@@ -17,16 +17,18 @@ import org.junit.Assert.*
 import com.freedom.application.*
 import com.freedom.stability.*
 
-class RunSessionCommandUseCaseTest {
-    private class FakeState : RunStateRepository {
-        var requested = false
-        val writes = mutableListOf<String>()
+private class FakeState : RunStateRepository {
+    var requested = false
+    val writes = mutableListOf<String>()
 
-        override fun isRunRequested() = requested
-        override fun setRunRequested(requested: Boolean) {
-            this.requested = requested
-            writes += "running:$requested"
-        }
+    override fun isRunRequested() = requested
+    override fun setRunRequested(requested: Boolean) {
+        this.requested = requested
+        writes += "running:$requested"
+    }
+
+class RunSessionCommandUseCaseTest {
+
     }
 
     @Test
@@ -71,14 +73,7 @@ class RunSessionCommandUseCaseTest {
 }
 
 class RunSessionCoordinatorTest {
-    private class FakeState : RunStateRepository {
-        var requested = false
-        val writes = mutableListOf<String>()
-        override fun isRunRequested() = requested
-        override fun setRunRequested(requested: Boolean) {
-            this.requested = requested
-            writes += "running:$requested"
-        }
+
     }
 
     private class FakeRuntime(override val mode: RunMode) : ModeRuntimePort {
