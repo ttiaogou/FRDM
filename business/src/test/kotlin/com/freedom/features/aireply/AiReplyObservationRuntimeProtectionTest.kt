@@ -1281,6 +1281,7 @@ class AiReplyObservationRuntimeTest {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
         val port = fixture.port
+        val owner = pairedOwner(fixture)
         port.receivedGreetingsWorkflowEnabled = true
         port.provideMessageTabPositionEvidence = true
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
@@ -1292,14 +1293,17 @@ class AiReplyObservationRuntimeTest {
         )
         port.greetingVerifiedReturnReceipts = listOf("greeting-first")
         runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2")
+        assertEquals(1, owner.greetingSliceQuota.completed)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(0, port.receivedGreetingsPriorityReturns)
         port.greetingVerifiedReturnReceipts = listOf("greeting-first", "greeting-second")
         runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[YIELD] task=GREETINGS")
+        assertEquals(2, owner.greetingSliceQuota.completed)
         assertEquals(ReceivedGreetingsTraversalStatus.SCANNING, port.receivedGreetingsTraversalStatusValue)
         assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS") })
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+        assertEquals(0, owner.greetingSliceQuota.completed)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         assertEquals(1, port.receivedGreetingsConfirmedReturns)
@@ -4075,7 +4079,10 @@ class AiReplyObservationRuntimeTest {
             privateReplyRequestKey = { _, _ -> requestKey },
             isConversationDraftPending = { pendingSend },
             isSendConfirmationPending = { pendingSend },
-            onDraftConversationObserved = { _, _, identity, _ ->
+            onDraftConversationObserved = { batch, _, identity, _ ->
+                val message = batch.messages.single()
+                assertEquals(ChatMessageDirection.INCOMING, message.direction)
+                assertEquals("PRIVATE_CHAT_BODY_SENTINEL", message.content)
                 assertEquals("verified-platform-id", identity?.contactId)
                 assertEquals(requestKey, saved?.unfinishedSessions?.singleOrNull()?.replyRequestKey)
                 draftCalls++

@@ -217,7 +217,8 @@
       "AccountBrowseManualRecoveryTest",
       "AccountBrowseSessionStateOwnerTest",
       "DynamicPageRecoveryTest",
-      "MomoDynamicDetailFingerprintPolicyTest"
+      "MomoDynamicDetailFingerprintPolicyTest",
+      "AndroidBrowseWorkflowReturnTest"
     ],
     "identity": [
       "PrivateMessagesGoldenClosureTest",
@@ -2461,6 +2462,9 @@
       "selectedBottomChatTabWithoutCompleteSessionHierarchyCannotConfirmList",
       "selectedTabWithoutUniqueUsableInboxRecyclerViewCannotConfirmList",
       "toolbarBackButtonIsNotRequiredForPageIdentity"
+    ],
+    "AndroidBrowseWorkflowReturnTest": [
+      "detailReturnRequiresFreshMatchingFeedBeforeNextScroll"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
       "allFourStableControlsAndTheirContainerRelationshipsConfirmDetail",

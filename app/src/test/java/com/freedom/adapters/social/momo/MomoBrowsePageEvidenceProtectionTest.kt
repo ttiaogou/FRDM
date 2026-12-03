@@ -8,6 +8,12 @@ import com.freedom.features.aireply.ports.ChatDraftInputTarget
 import com.freedom.features.aireply.ports.PrivateChatFollowUpProgress
 import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Action
 import com.freedom.adapters.social.momo.MomoInterceptionRecoveryPolicy.Page
+import com.freedom.adapters.accessibility.android.AndroidAccountBrowseWorkflow
+import com.freedom.core.accessibility.overlay.OverlayPort
+import com.freedom.features.accountbrowse.AccountBrowsePhase
+import com.freedom.features.accountbrowse.AccountBrowseRuntime
+import com.freedom.features.accountbrowse.ports.*
+import com.freedom.gesture.api.GestureApi
 import java.lang.reflect.Proxy
 import org.junit.Assert.*
 import org.junit.Test
@@ -112,4 +118,123 @@ class MomoDynamicDetailFingerprintPolicyTest {
         // participates in the identity policy; only the fixed four controls and structure do.
         assertTrue(MomoDynamicDetailFingerprintPolicy.isConfirmed(complete()))
     }
+}
+
+/** B03 component evidence: production Android workflow, simulated platform ports. */
+class AndroidBrowseWorkflowReturnTest {
+    @Test
+    fun detailReturnRequiresFreshMatchingFeedBeforeNextScroll() {
+        val pkg = "com.immomo.momo"
+        val detail = BrowsePageEvidence(pkg, "DetailActivity", BrowsePageKind.DETAIL,
+            "detail-window", 100, "FRESH_READ", windowId = 21)
+        val feed = BrowsePageEvidence(pkg, "MainActivity", BrowsePageKind.DYNAMIC_FEED,
+            "feed-window", 100, "FRESH_READ", windowId = 22)
+        val original = "card-a | card-b | card-c | card-d"
+        val viewport = ScreenRect(0, 200, 720, 1400)
+        var page = detail
+        var visibleSnapshot = original
+        var scrollPlans = 0
+        val actions = mutableListOf<GlobalAccessibilityAction>()
+        val callbacks = mutableListOf<() -> Unit>()
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                callbacks += task
+                return ScheduledTask { callbacks.remove(task) }
+            }
+        }
+        val gateway = strictPort(AccessibilityGateway::class.java) { name, args ->
+            when (name) {
+                "performGlobalAction" -> {
+                    val action = args.single() as GlobalAccessibilityAction
+                    actions += action
+                    assertEquals(GlobalAccessibilityAction.BACK, action)
+                    page = feed // Only the platform result changes the visible page.
+                    true
+                }
+                else -> error("Unexpected gateway call: $name")
+            }
+        }
+        val social = strictPort(SocialBrowsePort::class.java) { name, args ->
+            when (name) {
+                "getDetailActivityClass" -> detail.activityClass
+                "supportsTargetPackage" -> args.single() == pkg
+                "isImageBrowserActivity" -> false
+                "inspectPage" -> page
+                "inspectPopup" -> null
+                "inspectDetail" -> DetailEvidence(false, page == detail, detail.fingerprint, "FRESH_READ")
+                "inspectFeed" -> FeedEvidence(page == feed, feed.fingerprint, 4, viewport, "FRESH_READ")
+                "captureVisibleFeedSnapshot" -> visibleSnapshot
+                "loadFeedGestureProfile" -> FeedGestureProfile(500L)
+                "planFeedGesture" -> {
+                    scrollPlans++
+                    FeedGesturePlan(viewport, "FeedList", args.single() as FeedGestureProfile,
+                        WindowRef(pkg, feed.activityClass, 2L, 22))
+                }
+                else -> error("Unexpected browse port call: $name")
+            }
+        }
+        val overlay = strictPort(OverlayPort::class.java) { name, _ ->
+            if (name == "isMonitorAttached") false else error("Unexpected overlay call: $name")
+        }
+        val gesture = strictPort(GestureApi::class.java) { name, _ ->
+            error("Unexpected gesture before the next scroll is planned: $name")
+        }
+        val workflow = AndroidAccountBrowseWorkflow(
+            accessibilityGateway = gateway,
+            gesturePolicy = gesture,
+            taskScheduler = scheduler,
+            isBrowseModeActive = { true },
+            socialBrowsePort = social,
+            overlayPort = overlay,
+            isMonitoringRunning = { true },
+            targetPackage = { pkg },
+            monitorPageContext = { "" },
+            onLog = {},
+            pageObservationCoordinator = PageObservationCoordinator(scheduler),
+            currentRunGeneration = { 1L }
+        )
+        // Seed only the visit already opened by the preceding card-selection phase.
+        // No test-driven phase transitions after this setup; the scheduled production
+        // callbacks own detail confirmation, BACK, return proof and next-scroll planning.
+        val runtime = (workflow.javaClass.getDeclaredField("accountBrowseRuntime\$delegate")
+            .apply { isAccessible = true }.get(workflow) as Lazy<*>).value as AccountBrowseRuntime
+        runtime.session.sourceFingerprint = feed.fingerprint
+        runtime.session.sourceSnapshot = original
+        runtime.session.deadlineAt = Long.MAX_VALUE
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        workflow.startIfIdle()
+        workflow.scheduleAccountBrowseStep(0L)
+
+        fun step() = callbacks.removeAt(0).invoke()
+        step()
+        assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
+        assertTrue(actions.isEmpty())
+        step()
+        assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
+        step()
+        assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
+        assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+
+        // One match, a wrong position, and one new match are still insufficient.
+        for (sample in listOf(original, "wrong-a | wrong-b | wrong-c | wrong-d", original)) {
+            visibleSnapshot = sample
+            step()
+            assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
+            assertEquals(0, scrollPlans)
+            assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+        }
+        visibleSnapshot = original
+        step()
+        assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_SCROLL, workflow.phase)
+        // Execute the actually scheduled continuation, not a test-authored transition.
+        step()
+        assertEquals(AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE, workflow.phase)
+        assertEquals(1, scrollPlans)
+        assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+    }
+
+    private fun <T> strictPort(type: Class<T>, call: (String, List<Any?>) -> Any?): T =
+        type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+            call(method.name, args?.toList().orEmpty())
+        })
 }
