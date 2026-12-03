@@ -2368,14 +2368,17 @@ class AiReplyObservationRuntimeTest {
         runtime.scheduleInitialObservation()
         val originalRecoveryId = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId
         assertTrue(originalRecoveryId != null)
+        fun assertOriginalPrivateRecoveryRetained() {
+            assertEquals(originalRecoveryId, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId)
+            assertEquals(original, repository.load())
+        }
 
         // Initial double-snapshot verification completes, but adapter start still rejects.
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
         assertEquals(1, port.receivedGreetingsCurrentListStartAttempts)
         assertEquals(0, port.receivedGreetingsIdleSteps)
-        assertEquals(originalRecoveryId, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId)
-        assertEquals(original, repository.load())
+        assertOriginalPrivateRecoveryRetained()
 
         // First read-only timer (500ms) permits a NEW two-snapshot verification.
         scheduler.runNextWithDelay(500L)
@@ -2386,8 +2389,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(2, logs.count { it.contains("PRIVATE_TO_GREETINGS_ROLLBACK") })
         assertTrue(logs.any { it.contains("PRIVATE_TO_GREETINGS_READ_ONLY_WAIT") &&
             it.contains("attempt=2") && it.contains("delayMs=1000") })
-        assertEquals(originalRecoveryId, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId)
-        assertEquals(original, repository.load())
+        assertOriginalPrivateRecoveryRetained()
         assertEquals(null, ownership.activeTaskId())
 
         // More events on the unchanged page cannot bypass the queued 1000ms observation.
@@ -2404,8 +2406,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(1, port.receivedGreetingsIdleSteps)
         assertEquals(2, logs.count { it.contains("PRIVATE_TO_GREETINGS_ROLLBACK") })
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
-        assertEquals(originalRecoveryId, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId)
-        assertEquals(original, repository.load())
+        assertOriginalPrivateRecoveryRetained()
         assertTrue(logs.any { it.contains("PRIVATE_TO_GREETINGS_TRANSFERRED") })
     }
 
@@ -2457,6 +2458,11 @@ class AiReplyObservationRuntimeTest {
     fun completedGreetingsRearmsOriginalPrivateCheckpointAndRequiresFreshResumeProof() {
         val fixture = crossTaskRecoveryFixture()
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) = fixture
+        fun assertSingleReturnStillUnconfirmed() {
+            assertEquals(1, port.receivedGreetingsPriorityReturns)
+            assertEquals(0, port.receivedGreetingsConfirmedReturns)
+            assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
+        }
         runtime.scheduleInitialObservation()
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
@@ -2471,18 +2477,14 @@ class AiReplyObservationRuntimeTest {
         // A second observation of the unchanged source must not submit another BACK or
         // retire the traversal checkpoint before the independently confirmed destination.
         runUntilLog(scheduler, logs, "result=WAITING_FOR_PAGE_CONFIRMATION")
-        assertEquals(1, port.receivedGreetingsPriorityReturns)
-        assertEquals(0, port.receivedGreetingsConfirmedReturns)
-        assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
+        assertSingleReturnStillUnconfirmed()
 
         // An empty/UNKNOWN observation during completion must preserve the return lifecycle,
         // not re-enter the list traversal or strand the original private checkpoint.
         port.failNextInspection = true
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
         runUntilLog(scheduler, logs, "收到的招呼返回恢复[HOLD]")
-        assertEquals(1, port.receivedGreetingsPriorityReturns)
-        assertEquals(0, port.receivedGreetingsConfirmedReturns)
-        assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
+        assertSingleReturnStillUnconfirmed()
 
         port.receivedGreetingsCheckpointFingerprint = null
         port.provideMessageTabPositionEvidence = true

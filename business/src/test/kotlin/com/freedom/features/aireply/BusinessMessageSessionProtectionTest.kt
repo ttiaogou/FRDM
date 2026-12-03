@@ -3406,17 +3406,19 @@ class PrivateMessagesTraversalTaskExecutorTest {
     @Test
     fun unreadEvidenceAccumulatesAccordingToPositioningAndFinalizationPhase() {
         val executor = PrivateMessagesTraversalTaskExecutor()
+        fun assertInboxEvidence(hadUnread: Boolean, stateUnknown: Boolean) {
+            assertEquals(hadUnread, executor.normalInboxHadUnread)
+            assertEquals(stateUnknown, executor.normalInboxUnreadStateUnknown)
+        }
         val unread = candidate(0, "Unread", ChatUnreadStatus.UNREAD)
         val unknown = candidate(1, "Unknown", ChatUnreadStatus.UNKNOWN)
 
         executor.recordViewportUnreadEvidence(snapshot(unread), receivedGreetingsActive = false)
-        assertTrue(executor.normalInboxHadUnread)
-        assertFalse(executor.normalInboxUnreadStateUnknown)
+        assertInboxEvidence(hadUnread = true, stateUnknown = false)
 
         executor.normalInboxHadUnread = false
         executor.recordViewportUnreadEvidence(snapshot(unknown), receivedGreetingsActive = false)
-        assertFalse(executor.normalInboxHadUnread)
-        assertTrue(executor.normalInboxUnreadStateUnknown)
+        assertInboxEvidence(hadUnread = false, stateUnknown = true)
 
         executor.normalInboxUnreadStateUnknown = false
         executor.lockedUnreadSetFinalized = true
@@ -3429,14 +3431,12 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.normalInboxHadUnread = false
         executor.normalInboxUnreadStateUnknown = false
         executor.recordViewportUnreadEvidence(snapshot(unread, unknown), receivedGreetingsActive = false)
-        assertTrue(executor.normalInboxHadUnread)
-        assertTrue(executor.normalInboxUnreadStateUnknown)
+        assertInboxEvidence(hadUnread = true, stateUnknown = true)
 
         executor.normalInboxHadUnread = false
         executor.normalInboxUnreadStateUnknown = false
         executor.recordViewportUnreadEvidence(snapshot(unread, unknown), receivedGreetingsActive = true)
-        assertFalse(executor.normalInboxHadUnread)
-        assertFalse(executor.normalInboxUnreadStateUnknown)
+        assertInboxEvidence(hadUnread = false, stateUnknown = false)
     }
 
     @Test
