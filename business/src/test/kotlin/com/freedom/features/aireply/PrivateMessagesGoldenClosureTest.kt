@@ -1644,8 +1644,20 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyColdCheckpointRecoveryRestartsPendingStartupProof() {
             val scheduler = FakeScheduler()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
-            val manager = UnifiedRecoveryTransactionManager({ 0L })
             val logs = ArrayList<String>()
+            val manager = UnifiedRecoveryTransactionManager({ 0L }, onLog = logs::add)
+            // The recovery scheduler arms its next long timer before requesting the
+            // current 0ms observation. FIFO registration order can starve that observation
+            // by repeatedly replacing it; Android executes the due observation first.
+            fun awaitStage(stage: String, condition: () -> Boolean) {
+                var steps = 0
+                while (!condition() && steps < 80 && scheduler.pendingCount() > 0) {
+                    scheduler.runNextShortestDelay()
+                    steps++
+                }
+                assertTrue("E1 $stage not reached after $steps scheduler steps; " +
+                    "nextDelay=${scheduler.shortestPendingDelay()}; recentLogs=${logs.takeLast(24).joinToString("\\n")}", condition())
+            }
             val completed = sessionCandidate(rowIndex = 0, nameText = "Previously processed",
                 unreadStatus = ChatUnreadStatus.READ, completeBoundaryEvidence = true)
             val next = sessionCandidate(rowIndex = 1, nameText = "Pending contact",
@@ -1701,6 +1713,7 @@ internal object GoldenRuntimeFailureInjections {
                 },
                 taskCoordinator = tasks, recoveryTransactionManager = manager,
                 privateMessagesCheckpointRepository = repository,
+                pageSelectedStartup = true,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
@@ -1709,7 +1722,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.any { it.contains("统一恢复[CHECKPOINT_LOADED]") })
             assertTrue(commands.isEmpty())
             assertEquals(0, port.sessionListSamples)
-            runUntil(scheduler, 80) { logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") } }
+            awaitStage("checkpoint recovery") { logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") } }
             assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
             assertTrue(logs.any { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
             assertTrue(commands.isEmpty())
@@ -1722,7 +1735,7 @@ internal object GoldenRuntimeFailureInjections {
             observeRecovery(runtime)
             assertTrue(commands.isEmpty())
             assertEquals(0, port.sessionListSamples)
-            runUntil(scheduler, 80) { port.pendingSessionListSample != null }
+            awaitStage("startup proof and list sample") { port.pendingSessionListSample != null }
             assertTrue(logs.any { it.contains("AI 启动导航[STABILITY_SAMPLE]") })
             assertTrue(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
             assertEquals(1, logs.count { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
@@ -1738,7 +1751,7 @@ internal object GoldenRuntimeFailureInjections {
             // event or direct list handler is needed after the callback.
             requireNotNull(port.pendingSessionListSample).invoke(null)
             port.pendingSessionListSample = null
-            runUntil(scheduler, 80) { commands.isNotEmpty() }
+            awaitStage("fresh unread row tap") { commands.isNotEmpty() }
             assertEquals(GestureKind.TAP, commands.single().kind)
             assertEquals(listOf(next.nameText), port.resolvedTapCandidateNames)
             assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
