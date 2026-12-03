@@ -1883,21 +1883,31 @@ class AiReplyDraftCoordinator(
                     val last = group?.lastOrNull()
                     val receipt = last?.confirmationId
                     val owner = last?.sendRequestKey?.let { replyTaskRepository?.find(it) }
-                    val complete = group != null && last != null && group.size == last.segmentCount &&
-                        group.indices.all { index ->
-                            val record = group[index]
-                            record.segmentIndex == index && record.segmentCount == group.size &&
-                                hasConfirmedSendReceipt(record)
-                        } && owner != null && owner.requestId == last.requestId &&
-                        owner.conversationKey == conversationKey && owner.status == ReplyTaskStatus.SENT
-                    if (complete && !receipt.isNullOrBlank()) {
-                        synchronized(lock) {
-                            if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
-                            lastConfirmedSendId = receipt
-                            historicalReadScope = null
-                            replyAwaitingConfirmedSend = false
+                    if (group != null && last != null && owner != null && !receipt.isNullOrBlank() &&
+                        owner.requestId == last.requestId && owner.conversationKey == conversationKey &&
+                        (recoveredPrivateRequestKey == null || owner.requestKey == recoveredPrivateRequestKey) &&
+                        verifiedGroupReceipts(group, owner.requestId, conversationKey, last.segmentCount,
+                            owner.requestKey, receipt)
+                    ) {
+                        // A complete, already settled legacy visit keeps its existing read-only
+                        // receipt handoff. A NEW settlement requires the exact original request
+                        // link and a fresh, independently verified private visit.
+                        val settled = if (owner.status == ReplyTaskStatus.SENT) true else
+                            recoverGroupSettlement(batch, snapshot, group, owner,
+                                recoveredPrivateRequestKey, observationGeneration)
+                        if (settled) {
+                            synchronized(lock) {
+                                if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+                                lastConfirmedSendId = receipt
+                                historicalReadScope = null
+                                replyAwaitingConfirmedSend = false
+                            }
+                            onLog("AI 历史整组结算[RECEIPT_READY]：requestId=${owner.requestId.take(12)}；" +
+                                "segmentCount=${group.size}；复用原最终收据，不输入、不发送")
+                            return SendConfirmationResult.CONFIRMED
                         }
-                        return SendConfirmationResult.CONFIRMED
+                        onLog("AI 历史整组结算[WAIT]：原请求关联、收据回读或整组落盘未确认；不计数、不重发")
+                        return SendConfirmationResult.UNKNOWN
                     }
                     val linkedOwner = recoveredPrivateRequestKey?.let { replyTaskRepository?.find(it) }
                     val kind = if (group != null && last != null)
@@ -2130,6 +2140,50 @@ class AiReplyDraftCoordinator(
             "taskId=${AiDecisionTaskIds.PRIVATE_MESSAGES}；nextIndex=$nextIndex；" +
             "segmentCount=${records.size}；等待下一次新鲜消息及空输入框核验")
         return rebuilt
+    }
+
+    /**
+     * All segment receipts are already durable. Only the original verified private
+     * visit may repair the group journal. No composer, gesture, OCR match or count
+     * operation is performed here. The caller owns business completion.
+     */
+    private fun recoverGroupSettlement(
+        batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
+        records: List<ReplySegmentTaskRecord>, owner: ReplyTaskRecord,
+        linkedRequestKey: String?, observationGeneration: Long
+    ): Boolean {
+        if (linkedRequestKey.isNullOrBlank() || linkedRequestKey != owner.requestKey ||
+            owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
+        ) return false
+        val lease = captureTaskLease() ?: return false
+        val node = snapshot.inputFieldTarget ?: return false
+        val window = node.window
+        val windowKey = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${owner.conversationKey}"
+        val lastSentAt = records.mapNotNull { it.sentAt }.maxOrNull() ?: return false
+        if (lease.taskId != AiDecisionTaskIds.PRIVATE_MESSAGES || !isAiReplyActive() ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.conversationIdentityKey() != owner.conversationKey ||
+            snapshot.packageName != window.packageName || snapshot.windowIdentityKey() == null ||
+            batch.windowSessionKey != windowKey || batch.capturedAtMillis <= lastSentAt ||
+            batch.status == MessageReadStatus.WINDOW_STALE ||
+            records.any { it.sendChatTitleHash != fingerprint(normalizeTitle(snapshot.chatTitleText)) }
+        ) return false
+        val repo = replySegmentTaskRepository ?: return false
+        val taskRepo = replyTaskRepository ?: return false
+        return synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration) || captureTaskLease() != lease ||
+                !isAiReplyActive() || pending.get() || awaitingUserSend.get() ||
+                pendingSendControl != null || pendingSendConfirmation != null || pendingNextMessageSegment != null ||
+                (activeRequestId != null && activeRequestId != owner.requestId)
+            ) return@synchronized false
+            val readback = runCatching { repo.findByRequest(owner.requestId).sortedBy { it.segmentIndex } }.getOrNull()
+            if (readback != records || runCatching { taskRepo.find(owner.requestKey) }.getOrNull() != owner)
+                return@synchronized false
+            val receipt = records.last().confirmationId ?: return@synchronized false
+            if (!verifiedGroupReceipts(records, owner.requestId, owner.conversationKey,
+                    records.size, owner.requestKey, receipt)) return@synchronized false
+            persistConfirmedTaskSent(owner.requestKey, owner.requestId, owner.conversationKey)
+        }
     }
 
     /** The queue is evidence, not a new state owner or an authorization to send. */
@@ -2544,18 +2598,36 @@ class AiReplyDraftCoordinator(
         return readbackMatches
     }
 
+    /** The normal and historical settlement paths use the same complete receipt facts. */
+    private fun verifiedGroupReceipts(
+        records: List<ReplySegmentTaskRecord>, requestId: String, conversationKey: String,
+        expectedCount: Int, requestKey: String, finalReceipt: String
+    ): Boolean = requestKey.isNotBlank() && finalReceipt.isNotBlank() &&
+        records.size == expectedCount && completeSegmentQueue(records, requestId, conversationKey) &&
+        records.all { record ->
+            hasConfirmedSendReceipt(record) && record.sentAt != null &&
+                record.sendRequestKey == requestKey
+        } && records.map { it.confirmationId }.toSet().size == records.size &&
+        records.lastOrNull()?.confirmationId == finalReceipt
+
     private fun verifyAllSegmentReceipts(pending: PendingSendConfirmation): Boolean {
         val repo = replySegmentTaskRepository ?: run {
             onLog("SEND_RECEIPTS_ALL_VERIFY result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
             return true
         }
-        val records = runCatching { repo.findByRequest(pending.requestId) }.getOrNull()
-        val verified = records != null && records.size == pending.segmentCount &&
-            records.all(::hasConfirmedSendReceipt)
+        val records = runCatching { repo.findByRequest(pending.requestId).sortedBy { it.segmentIndex } }.getOrNull()
+        val requestKey = synchronized(lock) {
+            if (isCurrentGeneration(pending.requestGeneration) && activeRequestId == pending.requestId)
+                activeMessageKey else null
+        }
+        val verified = records != null && requestKey != null && pending.confirmationId != null &&
+            verifiedGroupReceipts(records, pending.requestId, pending.conversationKey, pending.segmentCount,
+                requestKey, pending.confirmationId)
         val reason = when {
             records == null -> "READ_FAILED"
             records.size != pending.segmentCount -> "COUNT_MISMATCH"
             records.any { !hasConfirmedSendReceipt(it) } -> "UNCONFIRMED_SEGMENT_RECEIPT"
+            !verified -> "GROUP_RECEIPT_FACT_MISMATCH"
             else -> "NONE"
         }
         onLog("SEND_RECEIPTS_ALL_VERIFY result=${if (verified) "VERIFIED" else "FAILED"};" +
@@ -2564,41 +2636,46 @@ class AiReplyDraftCoordinator(
         return verified
     }
 
-    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean {
-        val repo = replyTaskRepository ?: run {
+    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean = synchronized(lock) {
+        if (!isCurrentGeneration(pending.requestGeneration)) return@synchronized false
+        if (replyTaskRepository == null) {
             onLog("SEND_TASK_SENT_WRITE result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
             onLog("SEND_TASK_SENT_READBACK result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
-            return true
+            return@synchronized true
         }
-        val owner = synchronized(lock) {
-            if (activeRequestId == pending.requestId) activeMessageKey else null
-        }
+        val owner = if (activeRequestId == pending.requestId) activeMessageKey else null
         if (owner.isNullOrBlank()) {
             onLog("SEND_TASK_SENT_WRITE result=FAILED;reason=ACTIVE_OWNER_MISSING")
             onLog("SEND_TASK_SENT_READBACK result=NOT_RUN;reason=ACTIVE_OWNER_MISSING")
-            return false
+            return@synchronized false
         }
+        persistConfirmedTaskSent(owner, pending.requestId, pending.conversationKey)
+    }
+
+    /** The caller holds the existing coordinator lock and has verified the complete queue. */
+    private fun persistConfirmedTaskSent(owner: String, requestId: String, conversationKey: String): Boolean {
+        val repo = replyTaskRepository ?: return false
         val before = runCatching { repo.find(owner) }.getOrNull()
-        if (before?.requestId != pending.requestId || before.conversationKey != pending.conversationKey) {
+        if (before?.requestKey != owner || before.requestId != requestId || before.conversationKey != conversationKey) {
             onLog("SEND_TASK_SENT_WRITE result=NOT_RUN;reason=TASK_OWNER_MISMATCH")
             onLog("SEND_TASK_SENT_READBACK result=FAILED;reason=TASK_OWNER_MISMATCH")
             return false
         }
         val writeResult = if (before.status == ReplyTaskStatus.SENT) true else runCatching {
-            repo.updateStatus(owner, pending.requestId, ReplyTaskStatus.SENT, nowMillis())
+            repo.updateStatus(owner, requestId, ReplyTaskStatus.SENT, nowMillis())
         }.getOrDefault(false)
         val writeState = when {
             before.status == ReplyTaskStatus.SENT -> "ALREADY_APPLIED"
             writeResult -> "ACCEPTED"
             else -> "REJECTED"
         }
-        onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${pending.requestId.take(12)}")
+        onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${requestId.take(12)}")
         val readback = runCatching { repo.find(owner) }.getOrNull()
-        val verified = readback?.requestId == pending.requestId &&
-            readback.conversationKey == pending.conversationKey &&
+        val verified = readback?.requestKey == owner && readback.requestId == requestId &&
+            readback.conversationKey == conversationKey &&
             readback.status == ReplyTaskStatus.SENT
         onLog("SEND_TASK_SENT_READBACK result=${if (verified) "VERIFIED" else "FAILED"};" +
-            "status=${readback?.status?.name ?: "MISSING"};requestIdMatches=${readback?.requestId == pending.requestId}")
+            "status=${readback?.status?.name ?: "MISSING"};requestIdMatches=${readback?.requestId == requestId}")
         return verified
     }
 

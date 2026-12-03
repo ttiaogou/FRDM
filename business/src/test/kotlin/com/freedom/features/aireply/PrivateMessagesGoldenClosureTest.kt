@@ -948,10 +948,12 @@ internal object GoldenRuntimeFailureInjections {
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
                     "MODEL_READY_LOST", "RUNTIME_READY_LOST", "FINAL_VERIFY_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
                     "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED",
-                    "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD")) {
-                if (scenario == "NEXT_SEGMENT_HISTORY_REBUILD" && taskId != PrivateMessagesTaskController.TASK_ID) continue
+                    "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD", "GROUP_SETTLEMENT_RESTART")) {
+                if (scenario in setOf("NEXT_SEGMENT_HISTORY_REBUILD", "GROUP_SETTLEMENT_RESTART") &&
+                    taskId != PrivateMessagesTaskController.TASK_ID) continue
                 val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST",
-                    "NEXT_SEGMENT_USER_STOPPED", "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD")
+                    "NEXT_SEGMENT_USER_STOPPED", "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD",
+                    "GROUP_SETTLEMENT_RESTART")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
                 val scheduler = FakeScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -1009,6 +1011,8 @@ internal object GoldenRuntimeFailureInjections {
                     }
                 }
                 val requests = linkedMapOf<String, ReplyTaskRecord>()
+                var groupWriteBlocked = scenario == "GROUP_SETTLEMENT_RESTART"
+                var groupWrites = 0
                 val requestJournal = object : ReplyTaskRepository {
                     override fun find(requestKey: String) = requests[requestKey]
                     override fun save(record: ReplyTaskRecord) { requests[record.requestKey] = record }
@@ -1019,6 +1023,8 @@ internal object GoldenRuntimeFailureInjections {
                         val previous = requests[requestKey] ?: return false
                         if (previous.requestId != requestId || !ReplyTaskStatusTransitions.isAllowed(previous.status, status))
                             return false
+                        if (status == ReplyTaskStatus.SENT && groupWriteBlocked) return false
+                        if (status == ReplyTaskStatus.SENT) groupWrites++
                         save(previous.copy(status = status, updatedAtMillis = updatedAtMillis))
                         return true
                     }
@@ -1094,7 +1100,8 @@ internal object GoldenRuntimeFailureInjections {
                             else ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                         }
                     },
-                    replyTaskRepository = if (scenario == "NEXT_SEGMENT_HISTORY_REBUILD") requestJournal else null,
+                    replyTaskRepository = if (scenario in setOf("NEXT_SEGMENT_HISTORY_REBUILD",
+                        "GROUP_SETTLEMENT_RESTART")) requestJournal else null,
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
                     capturePrivatePreSendOutgoingKeys = { privateBaselineCaptures++; preSendKeys },
@@ -1364,6 +1371,64 @@ internal object GoldenRuntimeFailureInjections {
                     val nextOutgoing = outgoing.copy(id = "outgoing-second", content = secondAnswer)
                     val completed = coordinator.confirmSendTransaction(fresh.copy(
                         messages = listOf(outgoing, nextOutgoing), capturedAtMillis = 7L), snapshot)
+                    if (scenario == "GROUP_SETTLEMENT_RESTART") {
+                        assertEquals(SendConfirmationResult.WAITING, completed.status)
+                        assertNull(completed.finalSendConfirmationId)
+                        assertTrue(segments.values.all { it.status == ReplySegmentTaskStatus.SENT })
+                        val originalRecords = segments.toMap()
+                        val originalTask = requests.values.single()
+                        val lastReceipt = requireNotNull(originalRecords.getValue(second.taskId).confirmationId)
+                        assertEquals(ReplyTaskStatus.SENT_UNCONFIRMED, originalTask.status)
+                        assertEquals(0, groupWrites)
+                        val settledWrites = writes.toList()
+                        coordinator.resetForRuntimeReset()
+                        val recoveryBatch = fresh.copy(messages = emptyList(), capturedAtMillis = 8L)
+                        val blocked = coordinator.confirmSendTransaction(recoveryBatch, snapshot, 1L, originalTask.requestKey)
+                        assertEquals(SendConfirmationResult.UNKNOWN, blocked.status)
+                        assertNull(blocked.finalSendConfirmationId)
+                        assertTrue(coordinator.needsHistoricalSendRead(snapshot))
+                        groupWriteBlocked = false
+                        // The linked original visit is mandatory; duplicate or corrupt receipts
+                        // must not settle even if all statuses say SENT.
+                        assertEquals(SendConfirmationResult.UNKNOWN, coordinator.confirmSendTransaction(
+                            recoveryBatch, snapshot, 1L, "wrong-request").status)
+                        val last = originalRecords.getValue(second.taskId)
+                        val corrupted = listOf(
+                            last.copy(confirmationId = first.confirmationId),
+                            last.copy(segmentContentHash = "bad-hash"),
+                            last.copy(sendRequestKey = "wrong-request")
+                        )
+                        for (bad in corrupted) {
+                            segments[second.taskId] = bad
+                            assertEquals(SendConfirmationResult.UNKNOWN, coordinator.confirmSendTransaction(
+                                recoveryBatch, snapshot, 1L, originalTask.requestKey).status)
+                            assertEquals(0, groupWrites)
+                        }
+                        segments[second.taskId] = last
+                        val recovered = coordinator.confirmSendTransaction(recoveryBatch, snapshot, 1L, originalTask.requestKey)
+                        assertEquals(SendConfirmationResult.CONFIRMED, recovered.status)
+                        assertEquals(lastReceipt, recovered.finalSendConfirmationId)
+                        assertEquals(ReplyTaskStatus.SENT, requests[originalTask.requestKey]?.status)
+                        assertEquals(1, groupWrites)
+                        val ledgerRepository = InMemoryContactMessageLedgerRepository()
+                        assertEquals(ContactSendRecordStatus.RECORDED, ContactMessageLedger(ledgerRepository)
+                            .recordSuccessfulSend("settlement-contact", recovered.finalSendConfirmationId).status)
+                        coordinator.resetForRuntimeReset()
+                        val replay = coordinator.confirmSendTransaction(recoveryBatch.copy(capturedAtMillis = 9L),
+                            snapshot, 1L, originalTask.requestKey)
+                        assertEquals(SendConfirmationResult.CONFIRMED, replay.status)
+                        assertEquals(lastReceipt, replay.finalSendConfirmationId)
+                        val count = ContactMessageLedger(ledgerRepository)
+                            .recordSuccessfulSend("settlement-contact", replay.finalSendConfirmationId)
+                        assertEquals(ContactSendRecordStatus.DUPLICATE, count.status)
+                        assertEquals(1, groupWrites)
+                        assertEquals(originalRecords, segments)
+                        assertEquals(settledWrites, writes)
+                        assertEquals(3, sendCalls)
+                        assertEquals(1, modelCalls)
+                        assertFalse(coordinator.isConversationReturnBlocked)
+                        continue
+                    }
                     assertEquals(SendConfirmationResult.CONFIRMED, completed.status)
                     assertTrue(!completed.finalSendConfirmationId.isNullOrBlank())
                     assertFalse(coordinator.isSendConfirmationPending)
