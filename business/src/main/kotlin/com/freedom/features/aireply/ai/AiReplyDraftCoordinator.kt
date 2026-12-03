@@ -23,6 +23,7 @@ import com.freedom.features.aireply.ports.ChatDraftInputStatus
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import com.freedom.features.aireply.policy.TaskPolicy
@@ -2596,6 +2597,25 @@ class AiReplyDraftCoordinator(
             "status=${saved?.status?.name ?: "MISSING"};confirmationIdMatches=${saved?.confirmationId == confirmationId};" +
             "requestId=${pending.requestId.take(12)};segmentIndex=${pending.segmentIndex}")
         return readbackMatches
+    }
+
+    /**
+     * A list return may retire an old visit only by matching its exact linked, settled
+     * reply journal and original final receipt. This lookup is read-only: it cannot
+     * settle, send, count, claim a lease or recover a title-only visit.
+     * Repository failures propagate so the caller can retain the checkpoint.
+     */
+    fun matchesSettledPrivateVisitReceipt(visit: UnfinishedPrivateSession, receipt: String): Boolean {
+        if (visit.verifiedKey.isNullOrBlank() || receipt.isBlank() || visit.openedAtMillis <= 0L) return false
+        val key = visit.replyRequestKey?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return false
+        val owner = replyTaskRepository?.find(key) ?: return false
+        if (owner.requestKey != key || owner.conversationKey != visit.conversationKey ||
+            owner.status != ReplyTaskStatus.SENT) return false
+        val records = replySegmentTaskRepository?.findByRequest(owner.requestId)
+            ?.sortedBy { it.segmentIndex } ?: return false
+        val expected = records.firstOrNull()?.segmentCount ?: return false
+        return records.all { it.createdAt >= visit.openedAtMillis } &&
+            verifiedGroupReceipts(records, owner.requestId, visit.conversationKey, expected, key, receipt)
     }
 
     /** The normal and historical settlement paths use the same complete receipt facts. */

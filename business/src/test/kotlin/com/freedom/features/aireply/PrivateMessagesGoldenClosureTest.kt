@@ -90,6 +90,7 @@ import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.aireply.ports.ObservedPrivateChatIdentityTarget
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
+import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.ports.ReceivedGreetingsBackResult
 import com.freedom.features.aireply.ports.ReceivedGreetingsPageArrivalStatus
 import com.freedom.features.aireply.ports.ReceivedGreetingsTraversalStatus
@@ -263,11 +264,14 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("LOST_CONTINUATION")
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(confirmedReturnPending = true)
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(historicalRead = true)
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(
             historicalRead = true, historicalLinkAvailable = true)
+        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(
+            historicalRead = true, historicalLinkAvailable = true, settledReturn = true)
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
         GoldenRuntimeFailureInjections.verifyDraftSegmentationBoundaries()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
@@ -299,6 +303,11 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals(ContactSendRecordStatus.RECORDED,
             ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
         val checkpoint = requireNotNull(ledger.followUpCheckpoint("Contact A"))
+        val replayAfterThreshold = ContactMessageLedger(repository).recordSuccessfulSend("Contact A", "event-1", 1, 1)
+        assertEquals(ContactSendRecordStatus.DUPLICATE, replayAfterThreshold.status)
+        assertEquals(1, replayAfterThreshold.count)
+        assertTrue(replayAfterThreshold.shouldPauseContact)
+        assertEquals(checkpoint, ContactMessageLedger(repository).followUpCheckpoint("Contact A"))
         fail = true
         assertFalse(ledger.updateFollowUpCheckpoint("Contact A", checkpoint, ContactFollowUpStep.IMAGE_SEND, true))
         assertFalse(ledger.confirmImageSent("Contact A", checkpoint))
@@ -1378,6 +1387,10 @@ internal object GoldenRuntimeFailureInjections {
                         val originalRecords = segments.toMap()
                         val originalTask = requests.values.single()
                         val lastReceipt = requireNotNull(originalRecords.getValue(second.taskId).confirmationId)
+                        val originalVisit = UnfinishedPrivateSession("source", "title", "verified",
+                            requireNotNull(snapshot.conversationIdentityKey()), 1L,
+                            replyRequestKey = originalTask.requestKey)
+                        assertFalse(coordinator.matchesSettledPrivateVisitReceipt(originalVisit, lastReceipt))
                         assertEquals(ReplyTaskStatus.SENT_UNCONFIRMED, originalTask.status)
                         assertEquals(0, groupWrites)
                         val settledWrites = writes.toList()
@@ -1410,6 +1423,12 @@ internal object GoldenRuntimeFailureInjections {
                         assertEquals(lastReceipt, recovered.finalSendConfirmationId)
                         assertEquals(ReplyTaskStatus.SENT, requests[originalTask.requestKey]?.status)
                         assertEquals(1, groupWrites)
+                        assertTrue(coordinator.matchesSettledPrivateVisitReceipt(originalVisit, lastReceipt))
+                        assertFalse(coordinator.matchesSettledPrivateVisitReceipt(originalVisit, requireNotNull(first.confirmationId)))
+                        assertFalse(coordinator.matchesSettledPrivateVisitReceipt(
+                            originalVisit.copy(replyRequestKey = "f".repeat(64)), lastReceipt))
+                        assertFalse(coordinator.matchesSettledPrivateVisitReceipt(
+                            originalVisit.copy(verifiedKey = null), lastReceipt))
                         val ledgerRepository = InMemoryContactMessageLedgerRepository()
                         assertEquals(ContactSendRecordStatus.RECORDED, ContactMessageLedger(ledgerRepository)
                             .recordSuccessfulSend("settlement-contact", recovered.finalSendConfirmationId).status)
@@ -1494,8 +1513,20 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(
-            historicalRead: Boolean = false, historicalLinkAvailable: Boolean = false
+            historicalRead: Boolean = false, historicalLinkAvailable: Boolean = false,
+            settledReturn: Boolean = false
         ) {
+            val receipt = "settled-original-detail-receipt"
+            val verifiedKey = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("verified-private-contact")
+            val contactRepository = InMemoryContactMessageLedgerRepository()
+            if (settledReturn) assertEquals(ContactSendRecordStatus.RECORDED,
+                ContactMessageLedger(contactRepository).recordSuccessfulSend(verifiedKey, receipt).status)
+            var savedCheckpoint: PrivateMessagesTraversalCheckpoint? = null
+            val checkpointRepository = object : PrivateMessagesTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long) = savedCheckpoint
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) { savedCheckpoint = checkpoint }
+                override fun clear() { savedCheckpoint = null }
+            }
             var historicalHeld = false
             var historicalConversation: String? = null
             val originalRequestKey = "a".repeat(64)
@@ -1517,6 +1548,8 @@ internal object GoldenRuntimeFailureInjections {
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
                 recoveryTransactionManager = manager, targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true }, onLog = logs::add,
+                privateMessagesCheckpointRepository = if (settledReturn) checkpointRepository else null,
+                contactMessageLedgerRepository = contactRepository,
                 isConversationDraftPending = { historicalHeld },
                 isHistoricalSendReadPending = { snapshot ->
                     historicalHeld && (snapshot == null || snapshot.conversationIdentityKey() == historicalConversation)
@@ -1528,7 +1561,10 @@ internal object GoldenRuntimeFailureInjections {
                     assertTrue(historicalHeld && historicalLinkAvailable)
                     assertEquals(originalRequestKey, key)
                     historicalRechecks++
-                    ReplySendTransactionOutcome(SendConfirmationResult.UNKNOWN, null)
+                    if (settledReturn) {
+                        historicalHeld = false
+                        ReplySendTransactionOutcome(SendConfirmationResult.CONFIRMED, receipt)
+                    } else ReplySendTransactionOutcome(SendConfirmationResult.UNKNOWN, null)
                 },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
@@ -1613,6 +1649,22 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.any { it.contains("AI 聊天详情恢复[RECOVERY_VERIFIED]") })
             assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
             assertEquals(0, port.navigateBackCalls)
+            if (settledReturn) {
+                // Real completion handling has consumed the historical receipt, but Back
+                // has not happened. The checkpoint must still own the original request.
+                assertTrue(historicalRechecks > 0)
+                assertFalse(historicalHeld)
+                val checkpoint = requireNotNull(savedCheckpoint)
+                assertEquals(receipt, checkpoint.lastSuccessfulTaskId)
+                assertEquals(originalRequestKey, checkpoint.unfinishedSessions.single().replyRequestKey)
+                assertEquals(verifiedKey, checkpoint.unfinishedSessions.single().verifiedKey)
+                assertEquals(1, ContactMessageLedger(contactRepository).successfulSendCount(verifiedKey))
+                assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") })
+                assertTrue(logs.any { it.contains("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT]") })
+                assertFalse(logs.any { it.contains("PAIRED_QUOTA[RECEIPT_RETAINED]") })
+                assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
+                return
+            }
             if (historicalRead) {
                 assertTrue(logs.any { it.contains("AI 历史事务恢复[PAGE_VERIFIED_ONLY]") })
                 // A missing link blocks the matcher, not the read. An exact linked visit
@@ -1845,7 +1897,9 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         /** E1: real cold durable-list restore, not an injected startup/recovery flag. */
-        fun verifyColdCheckpointRecoveryRestartsPendingStartupProof(fault: String? = null) {
+        fun verifyColdCheckpointRecoveryRestartsPendingStartupProof(
+            fault: String? = null, confirmedReturnPending: Boolean = false
+        ) {
             val scheduler = FakeScheduler()
             val startupFaults = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -1878,6 +1932,15 @@ internal object GoldenRuntimeFailureInjections {
             )
             val completedKey = ChatSessionManagementPolicy.stableSessionKey(completed)
             val nextKey = ChatSessionManagementPolicy.stableSessionKey(next)
+            val originalVisit = UnfinishedPrivateSession(completedKey,
+                ChatSessionManagementPolicy.stableSessionKeyForTitle(completed.nameText),
+                ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("previously-verified"),
+                "prior-conversation", 1L, replyRequestKey = "b".repeat(64))
+            val contactRepository = InMemoryContactMessageLedgerRepository()
+            if (confirmedReturnPending) {
+                assertEquals(ContactSendRecordStatus.RECORDED, ContactMessageLedger(contactRepository)
+                    .recordSuccessfulSend(originalVisit.verifiedKey, "prior-confirmed-receipt").status)
+            }
             val saved = PrivateMessagesTraversalTaskExecutor().apply {
                 phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
                 initialInboxPositionCheckCompleted = true
@@ -1885,14 +1948,24 @@ internal object GoldenRuntimeFailureInjections {
                 lockedUnreadSetFinalized = true
                 normalInboxHadUnread = true
                 lockedUnreadSessionKeys += setOf(completedKey, nextKey)
-                attemptedSessionKeys += completedKey
+                if (!confirmedReturnPending) attemptedSessionKeys += completedKey
                 checkpointLastSuccessfulTaskId = "prior-confirmed-receipt"
                 recordVerifiedViewport(inbox)
-            }.checkpoint()
+            }.checkpoint().let {
+                if (confirmedReturnPending) it.copy(unfinishedSessions = listOf(originalVisit)) else it
+            }
             var persisted: PrivateMessagesTraversalCheckpoint? = saved
+            var failReturnSave = confirmedReturnPending
+            var failedReturnSaves = 0
             val repository = object : PrivateMessagesTraversalCheckpointRepository {
                 override fun load(nowEpochMs: Long) = persisted
-                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) { persisted = checkpoint }
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) {
+                    if (failReturnSave && originalVisit !in checkpoint.unfinishedSessions) {
+                        failedReturnSaves++
+                        error("injected return checkpoint write failure")
+                    }
+                    persisted = checkpoint
+                }
                 override fun clear() { persisted = null }
             }
             val port = FakeChatPort().apply {
@@ -1918,6 +1991,10 @@ internal object GoldenRuntimeFailureInjections {
                 },
                 taskCoordinator = tasks, recoveryTransactionManager = manager,
                 privateMessagesCheckpointRepository = repository,
+                contactMessageLedgerRepository = contactRepository,
+                privateSettledVisitReceiptMatches = { visit, receipt ->
+                    confirmedReturnPending && visit == originalVisit && receipt == "prior-confirmed-receipt"
+                },
                 pageSelectedStartup = true,
                 onStartupPageFault = startupFaults::add,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
@@ -1980,7 +2057,21 @@ internal object GoldenRuntimeFailureInjections {
                 assertEquals(1L, evidence.pageGeneration)
                 assertEquals("UNKNOWN", evidence.result)
             }
+            if (confirmedReturnPending) {
+                awaitStage("return checkpoint write failure") { failedReturnSaves > 0 }
+                assertEquals(listOf(originalVisit), persisted?.unfinishedSessions)
+                assertTrue(commands.isEmpty())
+                assertEquals(0, port.navigateBackCalls)
+                assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
+                failReturnSave = false
+            }
             awaitStage("startup proof and list sample") { port.pendingSessionListSample != null }
+            if (confirmedReturnPending) {
+                assertTrue(persisted?.unfinishedSessions?.isEmpty() == true)
+                assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_VERIFIED") })
+                assertEquals(1, ContactMessageLedger(contactRepository).successfulSendCount(originalVisit.verifiedKey))
+                assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
+            }
             assertTrue(logs.any { it.contains("AI 启动导航[STABILITY_SAMPLE]") })
             assertTrue(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
             assertEquals(if (fault == "UNSTABLE_PROOF") 2 else 1,

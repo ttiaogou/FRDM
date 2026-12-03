@@ -782,6 +782,35 @@ internal class PrivateMessagesTraversalTaskExecutor {
         return true
     }
 
+    /**
+     * The live inbox proof and exact original settled receipt are verified by the runtime.
+     * Publish the removal only after the existing checkpoint repository accepts the
+     * projected snapshot. A failed save must leave the original visit recoverable.
+     */
+    fun completeVerifiedReturn(
+        entry: UnfinishedPrivateSession,
+        persist: (PrivateMessagesTraversalCheckpoint) -> Unit
+    ): Boolean {
+        if (unfinishedSessions[entry.sourceKey] != entry || entry.verifiedKey.isNullOrBlank() ||
+            entry.replyRequestKey.isNullOrBlank()) return false
+        val current = activeUnfinishedSourceKey == entry.sourceKey
+        val completedKeys = listOfNotNull(entry.sourceKey, entry.verifiedKey,
+            currentSessionKey.takeIf { current }).toSet()
+        val before = checkpoint()
+        val after = before.copy(
+            attemptedSessionKeys = before.attemptedSessionKeys + completedKeys,
+            unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey == entry.sourceKey }
+        )
+        persist(after)
+        unfinishedSessions.remove(entry.sourceKey)
+        attemptedSessionKeys += completedKeys
+        if (current) {
+            activeUnfinishedSourceKey = null
+            recoveringUnfinishedSession = false
+        }
+        return true
+    }
+
     fun completeCurrentUnfinishedSession(): Boolean {
         val entry = currentUnfinishedSession() ?: return false
         unfinishedSessions.remove(entry.sourceKey)

@@ -77,7 +77,17 @@ internal class ContactMessageLedger(
 
         val previous = contacts[contactHash] ?: ContactState()
         val state = previous.copy(successfulSendConfirmationHashes = LinkedHashSet(previous.successfulSendConfirmationHashes))
-        if (interceptionThreshold > 0 && state.interceptionStatus != ContactInterceptionStatus.NOT_DUE) {
+        val receiptHash = hashConfirmationId(confirmationId)
+        val limitReached = interceptionThreshold > 0 && state.interceptionStatus != ContactInterceptionStatus.NOT_DUE
+        // The same durable event remains a duplicate after a restart or a threshold
+        // transition. A limit result is not evidence of a newly recorded send.
+        if (receiptHash in state.successfulSendConfirmationHashes) {
+            return ContactSendCountUpdate(
+                ContactSendRecordStatus.DUPLICATE, state.successfulSendConfirmationHashes.size,
+                interceptionThreshold, thresholdReachedNow = false, shouldPauseContact = limitReached
+            )
+        }
+        if (limitReached) {
             return ContactSendCountUpdate(
                 ContactSendRecordStatus.CONTACT_LIMIT_REACHED,
                 state.successfulSendConfirmationHashes.size,
@@ -86,15 +96,7 @@ internal class ContactMessageLedger(
                 shouldPauseContact = true
             )
         }
-        if (!state.successfulSendConfirmationHashes.add(hashConfirmationId(confirmationId))) {
-            return ContactSendCountUpdate(
-                ContactSendRecordStatus.DUPLICATE,
-                state.successfulSendConfirmationHashes.size,
-                interceptionThreshold,
-                thresholdReachedNow = false,
-                shouldPauseContact = false
-            )
-        }
+        state.successfulSendConfirmationHashes.add(receiptHash)
 
         val count = state.successfulSendConfirmationHashes.size
         val reachedNow = interceptionThreshold > 0 && count >= interceptionThreshold
@@ -125,6 +127,14 @@ internal class ContactMessageLedger(
             shouldPauseContact = reachedNow,
             imageThresholdReachedNow = imageReachedNow
         )
+    }
+
+    /** A returned-list observation may verify an existing count, never manufacture one. */
+    @Synchronized
+    fun hasRecordedSendReceipt(contactIdentityKey: String?, sendConfirmationId: String?): Boolean {
+        val key = hashContactKey(contactIdentityKey) ?: return false
+        val receipt = sendConfirmationId?.trim()?.takeIf(String::isNotBlank) ?: return false
+        return contacts[key]?.successfulSendConfirmationHashes?.contains(hashConfirmationId(receipt)) == true
     }
 
     @Synchronized

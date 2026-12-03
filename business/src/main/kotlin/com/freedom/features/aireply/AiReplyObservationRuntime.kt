@@ -183,6 +183,8 @@ class AiReplyObservationRuntime(
     /** Production checks the existing durable segment journal before admitting a detail-origin visit. */
     private val observedPrivateJournalAdmitted: (ChatMessageBatch, ChatPageSnapshot, Long, String?) -> Boolean =
         { _, _, _, _ -> false },
+    /** Durable reply owner verifies a settled final receipt for the exact retained visit. */
+    private val privateSettledVisitReceiptMatches: (UnfinishedPrivateSession, String) -> Boolean = { _, _ -> false },
     private val privateReplyRequestKey: (ChatMessageBatch, ChatPageSnapshot) -> String? = { _, _ -> null },
     private val restoreObservedPrivatePendingDraft: (ChatMessageBatch, ChatPageSnapshot, String, String) -> Boolean =
         { _, _, _, _ -> false },
@@ -6036,7 +6038,14 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.checkpointNextCursorKey = currentSessionKey
             privateMessagesTraversalTaskExecutor.checkpointTraversalDirection = "BOTTOM_TO_TOP"
         }
-        privateMessagesTraversalTaskExecutor.completeCurrentUnfinishedSession()
+        val originalVisit = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
+        val linkedReturn = sendConfirmationId != null && originalVisit != null &&
+            !originalVisit.verifiedKey.isNullOrBlank() && !originalVisit.replyRequestKey.isNullOrBlank()
+        if (!linkedReturn) {
+            // The legacy unlinked/no-send visit has no recoverable receipt association.
+            // Keep its established completion path; never invent a durable owner.
+            privateMessagesTraversalTaskExecutor.completeCurrentUnfinishedSession()
+        }
         if (!observedVisit) {
             val candidate = currentSessionCandidate ?: run {
                 sessionManagerState = SessionManagerState.PAUSED
@@ -6046,12 +6055,18 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.rememberRecoveryAnchor(candidate)
         }
         val checkpointWritten = runCatching {
+            if (linkedReturn) checkNotNull(privateMessagesCheckpointRepository) {
+                "Linked private completion requires its existing checkpoint repository"
+            }
             privateMessagesCheckpointRepository?.save(privateMessagesTraversalTaskExecutor.checkpoint())
         }.isSuccess
         if (!checkpointWritten) {
             onLog("PRIVATE_COMPLETION CHECKPOINT_RETRY;confirmedSendRetained=true;noReturn=true")
             scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
+        }
+        if (linkedReturn) {
+            onLog("PRIVATE_COMPLETION RETURN_PENDING;originalVisitRetained=true;receiptReused=true;returnVerified=false")
         }
         taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)
         onLog("AI 发送成功记录：已确认发送并更新实际发送账本")
@@ -6112,7 +6127,19 @@ class AiReplyObservationRuntime(
                     val verifiedObservedReply = observedVisit && observedPrivateDetailVerified(snapshot) &&
                         privateMessagesTraversalTaskExecutor.currentUnfinishedSession() != null &&
                         verifiedPrivateLedgerContactKey() != null
-                    if (verifiedObservedReply || (!observedVisit && currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD)) {
+                    val linkedVisit = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
+                        ?.takeIf { !it.verifiedKey.isNullOrBlank() && !it.replyRequestKey.isNullOrBlank() }
+                    // A duplicate durable event may resume its original return, but cannot
+                    // mint a fresh scheduling credit after reset/reconnect. An already
+                    // retained run-local receipt is left alone. Legacy unlinked current-
+                    // window admission keeps its original non-durable quota behavior.
+                    val newQuotaCredit = countUpdate.status == ContactSendRecordStatus.RECORDED ||
+                        (linkedVisit == null && countUpdate.status != ContactSendRecordStatus.DUPLICATE)
+                    if (!newQuotaCredit) {
+                        onLog("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT] status=${countUpdate.status.name};returnStillRequired=true")
+                    }
+                    if (newQuotaCredit && (verifiedObservedReply ||
+                            (!observedVisit && currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD))) {
                         val participantKey = verifiedPrivateLedgerContactKey() ?: currentSessionKey?.takeIf(String::isNotBlank) ?: sendConfirmationId
                         taskOwnership.retainPrivateQuotaReceipt(sendConfirmationId, participantKey)
                         onLog("PAIRED_QUOTA[RECEIPT_RETAINED] task=PRIVATE;source=" +
@@ -8062,8 +8089,85 @@ class AiReplyObservationRuntime(
         return true
     }
 
+    /**
+     * Existing lastSuccessfulTaskId + retained original visit form a return-pending
+     * proof only when the reply journal verifies the exact final receipt. A cold list
+     * is not permission to settle or count a different outstanding visit. No new
+     * run-local credit is reconstructed from a previously counted historical send.
+     */
+    private fun reconcileConfirmedPrivateReturn(snapshot: ChatPageSnapshot): Boolean {
+        val traversal = privateMessagesTraversalTaskExecutor
+        val receipt = traversal.checkpointLastSuccessfulTaskId?.takeIf(String::isNotBlank) ?: return true
+        val candidates = traversal.checkpoint().unfinishedSessions.filter {
+            !it.verifiedKey.isNullOrBlank() && !it.replyRequestKey.isNullOrBlank()
+        }
+        if (candidates.isEmpty()) return true
+        val knownPending = taskOwnership.privateQuotaReturnReady &&
+            taskOwnership.pendingPrivateQuotaReceipt == receipt &&
+            candidates.any { it.verifiedKey == taskOwnership.pendingPrivateQuotaParticipantKey }
+        val matches = runCatching { candidates.filter { privateSettledVisitReceiptMatches(it, receipt) } }
+            .getOrElse {
+                onLog("PRIVATE_COMPLETION RETURN_PROOF_UNAVAILABLE;originalVisitRetained=true;noQuota=true")
+                // A cold, unclassified audit marker cannot block an unrelated visit.
+                // Keep its original request link so normal relocation can verify it.
+                if (!knownPending) return true
+                scheduleSessionListStabilityRetry("历史确认发送账本暂不可读")
+                return false
+            }
+        val entry = matches.singleOrNull()
+        if (entry == null) {
+            if (matches.isNotEmpty() || knownPending) {
+                onLog("PRIVATE_COMPLETION RETURN_PROOF_CONFLICT;originalVisitRetained=true;noQuota=true")
+                if (!knownPending) return true
+                scheduleSessionListStabilityRetry("历史确认发送返回关联冲突")
+                return false
+            }
+            // A last-successful audit ID alone is not a pending-return marker.
+            // Unrelated unfinished visits retain their normal relocation path.
+            return true
+        }
+        if (!canPerformPrivateMessagesUiAction() || currentSessionKey != null ||
+            traversal.currentSessionSendConfirmed || isPrivateFollowUpActive() ||
+            isSendControlRecoveryPending() || isSendConfirmationPending() || isConversationDraftPending() ||
+            userInteractionActive || snapshot.packageName != targetPackage() ||
+            snapshot.pageKind != ChatPageKind.CHAT_LIST || snapshot.chatListExtractionTruncated ||
+            snapshot.windowIdentityKey() == null || isSemanticallyUnconfirmed(snapshot)
+        ) {
+            scheduleSessionListStabilityRetry("历史确认发送返回边界尚未验证")
+            return false
+        }
+        if (!contactMessageLedger.hasRecordedSendReceipt(entry.verifiedKey, receipt) ||
+            pendingPrivateFollowUpEnabled(entry.verifiedKey)
+        ) {
+            // A list cannot execute the old contact's unfinished follow-up. Retain
+            // that visit for existing identity-verified relocation, not a list-only
+            // retry loop or an unearned quota credit.
+            if (taskOwnership.pendingPrivateQuotaReceipt == receipt)
+                taskOwnership.clearPrivateQuotaReceipt()
+            onLog("PRIVATE_COMPLETION RETURN_COUNT_OR_FOLLOW_UP_UNVERIFIED;originalVisitRetained=true;noQuota=true;nextAction=REVISIT_ORIGINAL")
+            return true
+        }
+        if (!ensureAndroidRecoveryReady(snapshot, "PRIVATE_CONFIRMED_RETURN")) {
+            recoverRetryablePrivateList("PRIVATE_CONFIRMED_RETURN_NOT_READY")
+            return false
+        }
+        val retired = runCatching {
+            traversal.completeVerifiedReturn(entry) { checkpoint ->
+                checkNotNull(privateMessagesCheckpointRepository).save(checkpoint)
+            }
+        }.getOrDefault(false)
+        if (!retired) {
+            onLog("PRIVATE_COMPLETION RETURN_CHECKPOINT_RETRY;originalVisitRetained=true;noQuota=true")
+            scheduleSessionListStabilityRetry("已验证返回但原访问检查点尚未完成保存")
+            return false
+        }
+        onLog("PRIVATE_COMPLETION RETURN_VERIFIED;originalVisitRetired=true;receiptReused=true;newCount=false")
+        return true
+    }
+
     private fun handlePrivateQuotaBoundary(snapshot: ChatPageSnapshot): Boolean {
         if (receivedGreetingsTaskActive) return false
+        if (!reconcileConfirmedPrivateReturn(snapshot)) return true
         if (!taskOwnership.privateQuotaReturnReady && !taskOwnership.privateSliceQuota.reached) return false
         if (!canPerformPrivateMessagesUiAction() ||
             currentSessionKey != null || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isPrivateFollowUpActive() ||

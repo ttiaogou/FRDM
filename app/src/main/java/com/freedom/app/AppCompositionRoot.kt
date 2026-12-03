@@ -945,6 +945,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)
             },
+            privateSettledVisitReceiptMatches = { visit, receipt ->
+                aiReplyDraftCoordinator.matchesSettledPrivateVisitReceipt(visit, receipt)
+            },
             privateReplyRequestKey = { batch, snapshot ->
                 aiReplyDraftCoordinator.privateVisibleReplyRequestKey(batch, snapshot)
             },
