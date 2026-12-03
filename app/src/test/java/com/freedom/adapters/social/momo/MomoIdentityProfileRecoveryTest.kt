@@ -52,65 +52,65 @@ import com.freedom.core.logging.NodeTreeCapturePriority
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodeTextCapture
 
+private fun verifyMomoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread() {
+    val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
+        viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+        text = "0", contentDescription = null,
+        boundsValid = false, intersectsRow = true, containedInRow = true
+    )
+    val crossesRow = MomoChatListSessionPolicy.inspectUnreadEvidence(
+        viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
+        text = "2", contentDescription = null,
+        boundsValid = true, intersectsRow = true, containedInRow = false
+    )
+    assertEquals(ChatUnreadStatus.UNKNOWN, invalidBounds.status)
+    assertEquals(ChatUnreadStatus.UNKNOWN, crossesRow.status)
+    assertEquals(MomoStatusNewDisposition.UNKNOWN_INVALID_BOUNDS, invalidBounds.statusNewDisposition)
+    assertEquals(MomoStatusNewDisposition.UNKNOWN_OUTSIDE_ROW, crossesRow.statusNewDisposition)
+}
+
+private fun verifyInvalidOrOffRowBadgeGeometryIsIgnored() {
+    val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
+        viewId = "com.immomo.momo:id/iv_unread_badge",
+        text = null,
+        contentDescription = null,
+        boundsValid = true,
+        intersectsRow = false
+    )
+    assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
+}
+
+private fun verifyContradictoryUnreadEvidenceBecomesUnknown() {
+    val unread = MomoChatUnreadEvidence(
+        ChatUnreadStatus.UNREAD, 2, ChatUnreadEvidenceSource.ACCESSIBILITY_LABEL
+    )
+    val read = MomoChatUnreadEvidence(
+        ChatUnreadStatus.READ, 0, ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID
+    )
+    val merged = MomoChatListSessionPolicy.mergeUnreadEvidence(unread, read)
+    assertEquals(ChatUnreadStatus.UNKNOWN, merged.status)
+    assertEquals(ChatUnreadEvidenceSource.CONFLICTING, merged.source)
+}
+
+private fun verifyFirePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence() {
+    assertEquals(
+        ChatFireStatus.FIRE_PRESENT,
+        classifyMomoFireStatus(true, ChatUnreadStatus.READ, 0)
+    )
+    assertEquals(
+        ChatFireStatus.FIRE_UNKNOWN,
+        classifyMomoFireStatus(true, ChatUnreadStatus.UNKNOWN, null)
+    )
+}
+
 /** Shared adapter policy regression for G-PRIVATE and G-GREETINGS identity acquisition. */
 class MomoIdentityProfileRecoveryTest {
     @Test
     fun unsafeOrConflictingUnreadEvidenceNeverBecomesSelectableProof() {
-        momoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread()
-        invalidOrOffRowBadgeGeometryIsIgnored()
-        contradictoryUnreadEvidenceBecomesUnknown()
-        firePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence()
-    }
-
-    private fun momoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread() {
-        val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
-            text = "0", contentDescription = null,
-            boundsValid = false, intersectsRow = true, containedInRow = true
-        )
-        val crossesRow = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
-            text = "2", contentDescription = null,
-            boundsValid = true, intersectsRow = true, containedInRow = false
-        )
-        assertEquals(ChatUnreadStatus.UNKNOWN, invalidBounds.status)
-        assertEquals(ChatUnreadStatus.UNKNOWN, crossesRow.status)
-        assertEquals(MomoStatusNewDisposition.UNKNOWN_INVALID_BOUNDS, invalidBounds.statusNewDisposition)
-        assertEquals(MomoStatusNewDisposition.UNKNOWN_OUTSIDE_ROW, crossesRow.statusNewDisposition)
-    }
-
-    private fun invalidOrOffRowBadgeGeometryIsIgnored() {
-        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/iv_unread_badge",
-            text = null,
-            contentDescription = null,
-            boundsValid = true,
-            intersectsRow = false
-        )
-        assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
-    }
-
-    private fun contradictoryUnreadEvidenceBecomesUnknown() {
-        val unread = MomoChatUnreadEvidence(
-            ChatUnreadStatus.UNREAD, 2, ChatUnreadEvidenceSource.ACCESSIBILITY_LABEL
-        )
-        val read = MomoChatUnreadEvidence(
-            ChatUnreadStatus.READ, 0, ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID
-        )
-        val merged = MomoChatListSessionPolicy.mergeUnreadEvidence(unread, read)
-        assertEquals(ChatUnreadStatus.UNKNOWN, merged.status)
-        assertEquals(ChatUnreadEvidenceSource.CONFLICTING, merged.source)
-    }
-
-    private fun firePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence() {
-        assertEquals(
-            ChatFireStatus.FIRE_PRESENT,
-            classifyMomoFireStatus(true, ChatUnreadStatus.READ, 0)
-        )
-        assertEquals(
-            ChatFireStatus.FIRE_UNKNOWN,
-            classifyMomoFireStatus(true, ChatUnreadStatus.UNKNOWN, null)
-        )
+        verifyMomoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread()
+        verifyInvalidOrOffRowBadgeGeometryIsIgnored()
+        verifyContradictoryUnreadEvidenceBecomesUnknown()
+        verifyFirePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence()
     }
 
     private val window = WindowRef("com.immomo.momo", "ProfileActivity", 6L, 2104)
@@ -545,14 +545,7 @@ class MomoAvatarClickTransactionStateTest {
 class MomoChatListSessionPolicyTest {
     @Test
     fun firePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence() {
-        assertEquals(
-            ChatFireStatus.FIRE_PRESENT,
-            classifyMomoFireStatus(true, ChatUnreadStatus.READ, 0)
-        )
-        assertEquals(
-            ChatFireStatus.FIRE_UNKNOWN,
-            classifyMomoFireStatus(true, ChatUnreadStatus.UNKNOWN, null)
-        )
+        verifyFirePresenceDoesNotBecomeUnreadWithoutSameRowUnreadEvidence()
     }
 
     @Test
@@ -1028,20 +1021,7 @@ class MomoChatListSessionPolicyTest {
 
     @Test
     fun momoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread() {
-        val invalidBounds = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
-            text = "0", contentDescription = null,
-            boundsValid = false, intersectsRow = true, containedInRow = true
-        )
-        val crossesRow = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/chatlist_item_tv_status_new",
-            text = "2", contentDescription = null,
-            boundsValid = true, intersectsRow = true, containedInRow = false
-        )
-        assertEquals(ChatUnreadStatus.UNKNOWN, invalidBounds.status)
-        assertEquals(ChatUnreadStatus.UNKNOWN, crossesRow.status)
-        assertEquals(MomoStatusNewDisposition.UNKNOWN_INVALID_BOUNDS, invalidBounds.statusNewDisposition)
-        assertEquals(MomoStatusNewDisposition.UNKNOWN_OUTSIDE_ROW, crossesRow.statusNewDisposition)
+        verifyMomoStatusNewInvalidOrCrossRowGeometryNeverProducesReadOrUnread()
     }
 
     private fun createCandidate(
@@ -1264,27 +1244,12 @@ class MomoChatListSessionPolicyTest {
 
     @Test
     fun invalidOrOffRowBadgeGeometryIsIgnored() {
-        val evidence = MomoChatListSessionPolicy.inspectUnreadEvidence(
-            viewId = "com.immomo.momo:id/iv_unread_badge",
-            text = null,
-            contentDescription = null,
-            boundsValid = true,
-            intersectsRow = false
-        )
-        assertEquals(ChatUnreadStatus.UNKNOWN, evidence.status)
+        verifyInvalidOrOffRowBadgeGeometryIsIgnored()
     }
 
     @Test
     fun contradictoryUnreadEvidenceBecomesUnknown() {
-        val unread = MomoChatUnreadEvidence(
-            ChatUnreadStatus.UNREAD, 2, ChatUnreadEvidenceSource.ACCESSIBILITY_LABEL
-        )
-        val read = MomoChatUnreadEvidence(
-            ChatUnreadStatus.READ, 0, ChatUnreadEvidenceSource.SEMANTIC_VIEW_ID
-        )
-        val merged = MomoChatListSessionPolicy.mergeUnreadEvidence(unread, read)
-        assertEquals(ChatUnreadStatus.UNKNOWN, merged.status)
-        assertEquals(ChatUnreadEvidenceSource.CONFLICTING, merged.source)
+        verifyContradictoryUnreadEvidenceBecomesUnknown()
     }
 
     @Test

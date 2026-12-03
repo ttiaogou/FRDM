@@ -74,6 +74,12 @@ class DefaultAccessibilityEventRoutePolicyTest {
 }
 
 class InputOriginClassifierTest {
+    private fun assertTargetControlFeedbackDoesNotYield(decision: InputOriginDecision) {
+        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
+        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
+        assertFalse(decision.shouldYieldAutomation)
+    }
+
     private fun assertStaleTapFeedbackIsInternal(
         actionId: String,
         eventWindow: Int,
@@ -193,9 +199,7 @@ class InputOriginClassifierTest {
             7L
         )
 
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
-        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
-        assertFalse(decision.shouldYieldAutomation)
+        assertTargetControlFeedbackDoesNotYield(decision)
     }
 
     @Test
@@ -569,9 +573,7 @@ class InputOriginClassifierTest {
             7L
         )
 
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
-        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
-        assertFalse(decision.shouldYieldAutomation)
+        assertTargetControlFeedbackDoesNotYield(decision)
     }
 
     @Test
@@ -658,9 +660,7 @@ class InputOriginClassifierTest {
             8L
         )
 
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
-        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
-        assertFalse(decision.shouldYieldAutomation)
+        assertTargetControlFeedbackDoesNotYield(decision)
     }
 
     @Test
@@ -747,9 +747,7 @@ class InputOriginClassifierTest {
             targetPackage = TARGET_PACKAGE
         )
 
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
-        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
-        assertFalse(decision.shouldYieldAutomation)
+        assertTargetControlFeedbackDoesNotYield(decision)
     }
 
     @Test
@@ -769,9 +767,7 @@ class InputOriginClassifierTest {
             targetPackage = TARGET_PACKAGE
         )
 
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
-        assertEquals(InputOriginEvidence.TARGET_APPLICATION_CONTROL_FEEDBACK, decision.evidence)
-        assertFalse(decision.shouldYieldAutomation)
+        assertTargetControlFeedbackDoesNotYield(decision)
     }
 
     @Test

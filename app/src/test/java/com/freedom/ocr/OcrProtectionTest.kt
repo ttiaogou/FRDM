@@ -1013,6 +1013,13 @@ class OcrPluginDiscoveryReportTest {
 
 
 class MomoChatOcrCandidateMapperTest {
+    private fun assertAmbiguousMessagePreservedButNotAiEligible(text: String, messages: List<ChatMessage>) {
+        assertEquals(1, messages.size)
+        assertEquals(text, messages.single().content)
+        assertEquals(MessageContentQuality.AMBIGUOUS, messages.single().contentQuality)
+        assertFalse(messages.single().isAiInputEligible)
+    }
+
     private val listBounds = ScreenRect(0, 293, 720, 1_359)
     private val incomingTarget = ChatMessageOcrTarget(
         rowIndex = 1,
@@ -1127,10 +1134,7 @@ class MomoChatOcrCandidateMapperTest {
             limit = 10
         )
 
-        assertEquals(1, messages.size)
-        assertEquals(text, messages.single().content)
-        assertEquals(MessageContentQuality.AMBIGUOUS, messages.single().contentQuality)
-        assertFalse(messages.single().isAiInputEligible)
+        assertAmbiguousMessagePreservedButNotAiEligible(text, messages)
     }
 
     @Test
@@ -1288,10 +1292,7 @@ class MomoChatOcrCandidateMapperTest {
                 listOf(incomingTarget), mapOf(1 to text),
                 listBounds, ChatMessageParser(), limit = 10
             )
-            assertEquals(1, messages.size)
-            assertEquals(text, messages.single().content)
-            assertEquals(MessageContentQuality.AMBIGUOUS, messages.single().contentQuality)
-            assertFalse(messages.single().isAiInputEligible)
+            assertAmbiguousMessagePreservedButNotAiEligible(text, messages)
             val batch = ChatMessageBatch(
                 status = MessageReadStatus.SUCCESS,
                 windowSessionKey = "window",

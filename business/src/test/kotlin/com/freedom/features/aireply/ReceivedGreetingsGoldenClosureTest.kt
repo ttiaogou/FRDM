@@ -780,6 +780,18 @@ class ReceivedGreetingsCheckpointVerificationTest {
     }
 
 
+    private fun assertChangedFingerprintAndStageNeedFreshProof(verifier: ReceivedGreetingsCheckpointVerification) {
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L, fingerprint = "A"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L, fingerprint = "B"))
+        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(
+            3L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING
+        ))
+        assertEquals(
+            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.NAVIGATING.name),
+            verifier.sample(4L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING)
+        )
+    }
+
     @Test
     fun sharedManagerAllowsChangedWindowFingerprintAndStageReverification() {
         val manager = UnifiedRecoveryTransactionManager({ 8L })
@@ -792,15 +804,7 @@ class ReceivedGreetingsCheckpointVerificationTest {
         primary.activate(RecoveryEventIdentity(task, task, 8L, checkpointId, 0L))
         primary.dispatch(RecoveryTransactionEvent.UnknownPage("PAGE_ROUTE_CHANGED"))
 
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L, fingerprint = "A"))
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L, fingerprint = "B"))
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(
-            3L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING
-        ))
-        assertEquals(
-            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.NAVIGATING.name),
-            verifier.sample(4L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING)
-        )
+        assertChangedFingerprintAndStageNeedFreshProof(verifier)
         assertEquals(RecoveryTransactionState.RECOVERING, manager.snapshot(task)?.state)
         assertTrue(verifier.completeResume())
         assertEquals(null, manager.snapshot(task, "AI_REPLY_RECEIVED_GREETINGS_CHECKPOINT"))
@@ -820,15 +824,7 @@ class ReceivedGreetingsCheckpointVerificationTest {
     @Test
     fun changedWindowFingerprintOrExecutionStageMustRevalidate() {
         val (verifier, _) = fixture()
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(1L, fingerprint = "A"))
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(2L, fingerprint = "B"))
-        assertEquals(RecoveryCheckpointVerificationResult.Verifying(1), verifier.sample(
-            3L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING
-        ))
-        assertEquals(
-            RecoveryCheckpointVerificationResult.ResumeReady(ReceivedGreetingsTraversalStatus.NAVIGATING.name),
-            verifier.sample(4L, fingerprint = "B", status = ReceivedGreetingsTraversalStatus.NAVIGATING)
-        )
+        assertChangedFingerprintAndStageNeedFreshProof(verifier)
     }
 
     @Test
