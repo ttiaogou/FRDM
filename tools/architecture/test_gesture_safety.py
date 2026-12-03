@@ -133,7 +133,9 @@ class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):
     def test_gestureExecutorAndVisualizerShareOneValidatedCommandBoundary(self):
         coordinator = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt")
         coordinatorSource = coordinator.read_text(encoding="utf-8")
-        self.assertTrue(coordinatorSource.find("visualizer.show(command)") < coordinatorSource.find("dispatcher.dispatchGesture(command.gesture"), "Gesture coordinator must show the command before dispatch")
+        coordinator_code = mask_kotlin_non_code(coordinatorSource)
+        self.assertTrue(0 <= coordinator_code.find("visualizer.show(command)") < coordinator_code.find("dispatcher.dispatchGesture(command.gesture"),
+                        "Gesture coordinator must show the command before dispatch; both calls must exist")
         self.assertTrue(("gesture_visualization_unavailable" in coordinatorSource), "Gesture coordinator must reject when visualization is unavailable")
         validatorSource = (ROOT / "gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt").read_text(encoding="utf-8")
         self.assertTrue(("coordinate_outside_display" in validatorSource), "Shared gesture validator must validate display coordinates")

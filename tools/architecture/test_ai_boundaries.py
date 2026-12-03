@@ -8,6 +8,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tools.architecture.verify_boundaries import mask_kotlin_non_code
+
 ROOT = Path(__file__).resolve().parents[2]
 
 def code(path: str) -> str:
@@ -173,8 +175,10 @@ class AiReplyPolicyRegistryWiringTest(unittest.TestCase):
         root = (ROOT / APP).read_text(encoding="utf-8")
         self.assertIn("val aiReplyPolicyRegistry: PolicyRegistry = AiReplyPolicyRegistry", root)
         self.assertIn("policyRegistry = root.aiReplyPolicyRegistry", root)
-        self.assertEqual(2, root.count("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)"))
-        self.assertEqual(1, root.count("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)"))
+        registry_calls = mask_kotlin_non_code(root)
+        resolve = r"\broot\s*\.\s*aiReplyPolicyRegistry\s*\.\s*resolve\s*\(\s*AiDecisionTaskIds\s*\.\s*"
+        self.assertEqual(2, len(re.findall(resolve + r"PRIVATE_MESSAGES\s*\)", registry_calls)))
+        self.assertEqual(1, len(re.findall(resolve + r"RECEIVED_GREETINGS\s*\)", registry_calls)))
         self.assertNotIn("PrivateMessagesPolicy.contextPolicy()", root)
         self.assertNotIn("ReceivedGreetingsPolicy.contextPolicy()", root)
         self.assertIn("onDraftConversationObserved = {", root)

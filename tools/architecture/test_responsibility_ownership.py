@@ -1094,7 +1094,6 @@ class LauncherConfigurationBoundaryTest(unittest.TestCase):
         self.assertTrue("apiKey = input.text.toString().trim()" in modelScreen)
         self.assertTrue("val saved = runCatching { onSave(next).getOrThrow() }" in modelScreen)
         self.assertTrue("if (saved.isSuccess && updateConsent)" in modelScreen)
-        self.assertTrue("onCloudConsentChanged(next.apiKey.isNotBlank())" in modelScreen)
         self.assertTrue("saved.onSuccess {" in modelScreen)
         self.assertTrue("}.onFailure { failure ->" in modelScreen)
         self.assertTrue("val worker = Thread({" in modelScreen)

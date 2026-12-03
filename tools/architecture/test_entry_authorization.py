@@ -146,7 +146,8 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertIn("card.tree.window.generation != snapshot.windowGeneration", card)
         self.assertIn("sayHiNavigationFlowController.isWaitingForCard()", card)
         self.assertNotIn("gesturePolicy.execute(", card)
-        self.assertIn("override fun receivedGreetingsRecoveryFingerprint(): String? =\n        receivedGreetingsListWindowIdentity()", adapter)
+        self.assertRegex(mask_kotlin_non_code(adapter),
+                         r"\boverride\s+fun\s+receivedGreetingsRecoveryFingerprint\s*\(\s*\)\s*:\s*String\s*\?\s*=\s*receivedGreetingsListWindowIdentity\s*\(\s*\)")
 
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
@@ -562,10 +563,11 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         composition = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
         processing = adapter.split("private fun processReceivedGreetingRows(", 1)[-1].split("private fun readSayHiFilterSettings(", 1)[0]
         profileReturn = processing.split("if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true", 1)[0]
-        finalDecision = profileReturn.find("ConversationFilterPolicy.evaluate(settings, evidence)")
-        self.assertTrue((finalDecision > profileReturn.find("val resolvedContactId = sayHiSelectedContactIdentity")))
-        self.assertTrue((finalDecision > profileReturn.find("val priorSend = priorSendRecords.firstOrNull")))
-        self.assertTrue((profileReturn.find("return dispatchSayHiReadOnlyRowTap(tree, row, target)") > finalDecision))
+        profile_return_code = mask_kotlin_non_code(profileReturn)
+        finalDecision = profile_return_code.find("ConversationFilterPolicy.evaluate(settings, evidence)")
+        self.assertTrue(0 <= profile_return_code.find("val resolvedContactId = sayHiSelectedContactIdentity") < finalDecision)
+        self.assertTrue(0 <= profile_return_code.find("val priorSend = priorSendRecords.firstOrNull") < finalDecision)
+        self.assertTrue(0 <= finalDecision < profile_return_code.find("return dispatchSayHiReadOnlyRowTap(tree, row, target)"))
         rejection = profileReturn.split("if (decision.result != ConversationFilterResult.ALLOW) {", 1)[-1].split("if (settings.hasEnabledConditions)", 1)[0]
         self.assertTrue(("markFilterSkipped" in rejection))
         self.assertTrue(("clearSayHiSelectedGreeting()" in rejection))
@@ -578,12 +580,14 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         recoveryCandidates = processing.split("val deferredRetryCandidates =", 1)[-1].split("val candidate =", 1)[0]
         self.assertTrue(("isDeferredRetryDue" in recoveryCandidates))
         self.assertFalse(("passesSayHiListFilter" in recoveryCandidates))
-        self.assertTrue((processing.find("val pendingReturns =") < processing.find("val unprocessedCandidates =")))
+        processing_code = mask_kotlin_non_code(processing)
+        self.assertTrue(0 <= processing_code.find("val pendingReturns =") < processing_code.find("val unprocessedCandidates ="))
         profile = adapter.split("private fun inspectPendingSayHiAvatarProfile(", 1)[-1].split("private fun dispatchSayHiProfileIdentityScroll(", 1)[0]
-        self.assertEqual(1, len(list(re.compile("accessibilityGateway.inspectActiveWindow").finditer(profile))))
-        evidence = profile.find("MomoConversationFilterEvidenceParser.fromProfile(tree)")
-        self.assertTrue((evidence > profile.find("if (isReceivedGreetingsListConfirmed())")))
-        self.assertTrue((evidence < profile.find("return dispatchSayHiProfileIdentityScroll(tree)")))
+        profile_code = mask_kotlin_non_code(profile)
+        self.assertEqual(1, len(re.findall(r"\baccessibilityGateway\s*\.\s*inspectActiveWindow\s*\(", profile_code)))
+        evidence = profile_code.find("MomoConversationFilterEvidenceParser.fromProfile(tree)")
+        self.assertTrue(0 <= profile_code.find("if (isReceivedGreetingsListConfirmed())") < evidence)
+        self.assertTrue(0 <= evidence < profile_code.find("return dispatchSayHiProfileIdentityScroll(tree)"))
         self.assertTrue(("root.taskLaunchParametersRepository.read().conversationFilterSettings()" in composition))
 
     # ArchitectureBoundaryTest#presentationRefreshCannotWakeTheBusinessRuntime
@@ -632,7 +636,9 @@ class HistoricalAdapterA03BoundaryTest(unittest.TestCase):
         self.assertTrue(("fun process(event: AccessibilityEvent, runMode: RunMode)" in pipelinePort.read_text(encoding="utf-8")), "The pipeline port must expose normalized event processing")
         self.assertFalse(("AndroidAccessibilityEventNormalizer" in serviceText), "Service must not normalize Android events directly")
         self.assertFalse(("DefaultAccessibilityEventRoutePolicy" in serviceText) or ("shouldSuppressDuplicate" in serviceText), "Service must not apply event routing or log de-duplication directly")
-        self.assertTrue(pipelineText.find("AndroidAccessibilityEventNormalizer.normalize(") < pipelineText.find("routePolicy.route("), "Android pipeline must normalize before routing")
+        pipeline_code = mask_kotlin_non_code(pipelineText)
+        self.assertTrue(0 <= pipeline_code.find("AndroidAccessibilityEventNormalizer.normalize(") < pipeline_code.find("routePolicy.route("),
+                        "Android pipeline must normalize before routing; both calls must exist")
         self.assertTrue(("normalizedEvent.copy(pageGeneration = currentWindowGeneration())" in pipelineText), "AI Reply routing must stamp the current page generation before source classification")
         self.assertTrue(("unifiedAccessibilityEntry.accept(UnifiedAccessibilityEvent.TargetApplication(normalizedEvent))" in pipelineText), "Android pipeline must dispatch target events exclusively through the unified entry")
         self.assertTrue(("eventForRouting.copy(inputOriginDecision = originDecision)" in pipelineText), "Android pipeline must attach the classified origin to global-touch events before dispatch")

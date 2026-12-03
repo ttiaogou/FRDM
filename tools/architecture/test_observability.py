@@ -9,6 +9,8 @@ import unittest
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from tools.architecture.verify_boundaries import mask_kotlin_non_code
+
 ROOT = Path(__file__).resolve().parents[2]
 
 MODEL = "core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticsModels.kt"
@@ -561,9 +563,12 @@ class FloatingWindowExportBoundaryTest(unittest.TestCase):
         self.assertFalse(("REQUEST_EXPORT_LOGS" in activity))
         self.assertFalse(("pendingLogExportContent" in activity))
         saveResult = activity.split("private fun exportSessionSampleArchive(", 1)[-1].split("private fun buildLogExportContent(", 1)[0]
-        self.assertTrue((saveResult.find("output.use") < saveResult.find("contentResolver.openInputStream(destinationUri)")))
-        self.assertTrue((saveResult.find("contentResolver.openInputStream(destinationUri)") < saveResult.find("cleanupAfterVerifiedExport(")))
-        self.assertTrue((saveResult.find("cleanupAfterVerifiedExport(") < saveResult.find("clearExportedDisplayLogs(")))
+        save_code = mask_kotlin_non_code(saveResult)
+        self.assertTrue(0 <= save_code.find("output.use")
+                        < save_code.find("contentResolver.openInputStream(destinationUri)")
+                        < save_code.find("cleanupAfterVerifiedExport(")
+                        < save_code.find("clearExportedDisplayLogs("),
+                        "Write, readback, verified cleanup and log clearing must all exist in order")
 
 
 class FloatingCollectionExportBoundaryTest(unittest.TestCase):
@@ -660,7 +665,9 @@ class HistoricalAdapterA09BoundaryTest(unittest.TestCase):
         self.assertTrue(("resolveAppLabel = appLabelResolver::resolve" in compositionRootSource) and ("appLabelResolver = appLabelResolver" in compositionRootSource), "Event pipeline and tree preview must share one app-label resolver")
         self.assertTrue(("DEFAULT_DEBOUNCE_MS = 350L" in previewSchedulerSource), "Preview scheduler must retain the 350ms debounce")
         self.assertTrue(("if (isBrowseRunActive()) scanActiveWindow()" in previewSchedulerSource), "Preview scheduler must recheck the browse-run gate at execution time")
-        self.assertTrue(logPresenterSource.find("persistLog(") < logPresenterSource.find("refreshPresentation()"), "Log presenter must refresh after persisting a log")
+        presenter_code = mask_kotlin_non_code(logPresenterSource)
+        self.assertTrue(0 <= presenter_code.find("persistLog(") < presenter_code.find("refreshPresentation()"),
+                        "Log presenter must refresh after persisting a log; both calls must exist")
         self.assertTrue(("HH:mm:ss.SSS" in logPresenterSource), "Log presenter must preserve the existing millisecond timestamp format")
         self.assertTrue(("fun sourceDetails(source: AccessibilitySourceSnapshot?)" in formatterSource), "Central formatter must own immutable source details")
         self.assertFalse(("private fun accessibilitySourceDetails" in (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt").read_text(encoding="utf-8")), "Pipeline must not contain a second source-details formatter")
