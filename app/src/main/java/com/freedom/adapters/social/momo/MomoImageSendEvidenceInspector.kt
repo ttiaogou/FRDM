@@ -128,29 +128,34 @@ internal object MomoImageSendEvidenceInspector {
             lease, count, appendStart, preceding)
     }
 
-    fun newImage(snapshot: AccessibilityTreeSnapshot, baseline: MomoImageSendBaseline, target: ChatDraftInputTarget): MomoImageSendProof? {
+    fun newImage(snapshot: AccessibilityTreeSnapshot, baseline: MomoImageSendBaseline, target: ChatDraftInputTarget,
+                 onRejected: (String) -> Unit = {}): MomoImageSendProof? {
+        fun reject(reason: String): MomoImageSendProof? {
+            onRejected(reason)
+            return null
+        }
         if (!baseline.belongsTo(target, baseline.transactionId) ||
             snapshot.window.windowId != baseline.originalWindow.windowId ||
             snapshot.window.activityClass != baseline.originalWindow.activityClass ||
-            snapshot.window.generation < baseline.originalWindow.generation) return null
-        val list = confirmedMessageList(snapshot, target) ?: return null
+            snapshot.window.generation < baseline.originalWindow.generation) return reject("UNKNOWN_IMAGE_ORIGINAL_WINDOW_MISMATCH")
+        val list = confirmedMessageList(snapshot, target, onRejected) ?: return null
         val count = list.collection!!.rowCount
         val start = baseline.appendStart
-        if (start !in 0..baseline.rowCount || count < baseline.rowCount || count <= start) return null
+        if (start !in 0..baseline.rowCount || count < baseline.rowCount || count <= start) return reject("UNKNOWN_IMAGE_APPEND_BOUNDARY")
         val nodes = scopedNodes(snapshot)
-        val root = nodes.singleOrNull { it.path.childIndices.isEmpty() && it.usable() } ?: return null
+        val root = nodes.singleOrNull { it.path.childIndices.isEmpty() && it.usable() } ?: return reject("UNKNOWN_IMAGE_ROOT")
         val rows = directRows(nodes, list)
         val indexedRows = rows.mapNotNull { row -> rowIndex(row)?.let { it to row } }
         if (indexedRows.any { it.first >= count } ||
-            indexedRows.groupingBy { it.first }.eachCount().values.any { it > 1 }) return null
+            indexedRows.groupingBy { it.first }.eachCount().values.any { it > 1 }) return reject("UNKNOWN_IMAGE_ROW_INDEX_CONFLICT")
         val byIndex = indexedRows.toMap()
 
         // Reject a visible conflicting old boundary (e.g. history inserted before old rows).
         // An off-screen old row is not itself evidence of failure.
         val preceding = byIndex[start - 1]
         if (preceding != null && baseline.precedingMessage != null) {
-            val liveBoundary = boundaryEvidence(preceding, nodes) ?: return null
-            if (!baseline.precedingMessage.matches(liveBoundary)) return null
+            val liveBoundary = boundaryEvidence(preceding, nodes) ?: return reject("UNKNOWN_IMAGE_PRECEDING_EVIDENCE_MISSING")
+            if (!baseline.precedingMessage.matches(liveBoundary)) return reject("UNKNOWN_IMAGE_PRECEDING_EVIDENCE_CONFLICT")
         }
 
         // Select by the pre-send index boundary and row-local direction, not the final row
@@ -170,34 +175,35 @@ internal object MomoImageSendEvidenceInspector {
                 } == true && selfMarkers.isEmpty()
             !confirmedPeer
         }
-        val row = candidates.singleOrNull() ?: return null
-        val index = rowIndex(row)?.takeIf { it in start until count } ?: return null
+        val row = candidates.singleOrNull() ?: return reject(
+            if (candidates.isEmpty()) "UNKNOWN_IMAGE_NO_NEW_OUTGOING_CANDIDATE" else "UNKNOWN_IMAGE_MULTIPLE_CANDIDATES")
+        val index = rowIndex(row)?.takeIf { it in start until count } ?: return reject("UNKNOWN_IMAGE_CANDIDATE_INDEX")
         // No gap before the candidate may hide another appended image. Rows after it
         // need not be visible, and the list need not be at the tail.
-        if (index - start >= byIndex.size || (start until index).any { it !in byIndex }) return null
+        if (index - start >= byIndex.size || (start until index).any { it !in byIndex }) return reject("UNKNOWN_IMAGE_APPEND_GAP")
         if (row.viewId != MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID ||
-            row.className != "android.widget.RelativeLayout" || !list.bounds.contains(row.bounds)) return null
+            row.className != "android.widget.RelativeLayout" || !list.bounds.contains(row.bounds)) return reject("UNKNOWN_IMAGE_ROW_STRUCTURE")
         val rowNodes = nodes.filter { it.path.isDescendantOf(row.path) }
         val sender = rowNodes.singleOrNull {
             it.viewId == "${target.packageName}:id/message_layout_avatarcontainer" &&
                 it.className == "android.widget.RelativeLayout" && it.path.parent() == row.path && it.usable()
-        } ?: return null
+        } ?: return reject("UNKNOWN_IMAGE_SENDER_UNCONFIRMED")
         if (rowNodes.any { it.viewId == "${target.packageName}:id/message_iv_avatar_container" } ||
-            !row.bounds.contains(sender.bounds)) return null
+            !row.bounds.contains(sender.bounds)) return reject("UNKNOWN_IMAGE_DIRECTION_CONFLICT")
         val content = rowNodes.singleOrNull {
             it.viewId == "${target.packageName}:id/message_content_layout" &&
                 it.path.parent() == row.path && it.usable()
-        } ?: return null
+        } ?: return reject("UNKNOWN_IMAGE_CONTENT_CONTAINER")
         val body = rowNodes.singleOrNull {
             it.viewId == "${target.packageName}:id/image_content" &&
                 it.className == "android.widget.ImageView" && it.path.isDescendantOf(content.path) &&
                 it.usable() && it.clickable && content.bounds.contains(it.bounds)
-        } ?: return null
+        } ?: return reject("UNKNOWN_IMAGE_BODY")
         val statusContainer = rowNodes.singleOrNull {
             it.viewId == "${target.packageName}:id/message_status_view" &&
                 it.path.parent() == content.path && it.usable()
-        } ?: return null
-        if (!list.bounds.contains(body.bounds) || !root.bounds.contains(statusContainer.bounds)) return null
+        } ?: return reject("UNKNOWN_IMAGE_STATUS_CONTAINER")
+        if (!list.bounds.contains(body.bounds) || !root.bounds.contains(statusContainer.bounds)) return reject("UNKNOWN_IMAGE_BODY_STATUS_BOUNDS")
         val progressNodes = rowNodes.filter { it.viewId == "${target.packageName}:id/progress_text" }
         val statusNodes = rowNodes.filter { it.viewId == "${target.packageName}:id/iv_message_status" }
         val animationNodes = rowNodes.filter { it.viewId == "${target.packageName}:id/iv_message_status_svga" }
@@ -207,27 +213,27 @@ internal object MomoImageSendEvidenceInspector {
                 it.className == "android.widget.TextView" && it.usable() &&
                     it.path.parent() == body.path.parent() && body.bounds.contains(it.bounds) &&
                     it.text?.trim()?.matches(Regex("(100|[0-9]{1,2})%")) == true
-            } ?: return null
+            } ?: return reject("UNKNOWN_IMAGE_PROGRESS_NODE")
             if (statusNodes.isNotEmpty() || animationNodes.isNotEmpty() || statusContainer.childCount != 0 ||
-                !content.bounds.contains(progress.bounds)) return null
+                !content.bounds.contains(progress.bounds)) return reject("UNKNOWN_IMAGE_PROGRESS_CONFLICT")
             return MomoImageSendProof(snapshot.window, count, root.bounds, body.bounds,
                 statusContainer.bounds, false, MomoImageSendResult.SENDING, rowIndex = index)
         }
         val status = statusNodes.singleOrNull()?.takeIf {
             it.className == "android.widget.ImageView" && it.path.parent() == statusContainer.path &&
                 it.usable() && statusContainer.bounds.contains(it.bounds)
-        } ?: return null
-        if (!root.bounds.contains(status.bounds) || !list.bounds.contains(status.bounds)) return null
+        } ?: return reject("UNKNOWN_IMAGE_STATUS_NODE")
+        if (!root.bounds.contains(status.bounds) || !list.bounds.contains(status.bounds)) return reject("UNKNOWN_IMAGE_STATUS_BOUNDS")
         val animation = animationNodes.singleOrNull()?.takeIf {
             it.className == "android.widget.ImageView" && it.path.parent() == statusContainer.path &&
                 it.usable() && statusContainer.bounds.contains(it.bounds) && !it.clickable
         }
         val actionsRead = status.captureState(AccessibilityNodeField.ACTIONS, snapshot.textCapture) in
             setOf(AccessibilityFieldCaptureState.VALUE_PRESENT, AccessibilityFieldCaptureState.EMPTY)
-        if (!actionsRead) return null
+        if (!actionsRead) return reject("UNKNOWN_IMAGE_STATUS_ACTIONS_UNREAD")
         val clickAction = status.actions.any { it.id == 16 }
         // Conflicting interaction flags must not be turned into a success or resend.
-        if (status.clickable != clickAction || status.focusable != status.clickable) return null
+        if (status.clickable != clickAction || status.focusable != status.clickable) return reject("UNKNOWN_IMAGE_STATUS_FLAGS_CONFLICT")
         val result = if (animation != null && statusContainer.childCount == 2)
             if (status.clickable) MomoImageSendResult.FAILED else MomoImageSendResult.SUCCESS
         else MomoImageSendResult.UNKNOWN
@@ -272,24 +278,29 @@ internal object MomoImageSendEvidenceInspector {
         return confirm.bounds
     }
 
-    private fun confirmedMessageList(snapshot: AccessibilityTreeSnapshot, target: ChatDraftInputTarget): AccessibilityNodeSnapshot? {
+    private fun confirmedMessageList(snapshot: AccessibilityTreeSnapshot, target: ChatDraftInputTarget,
+                                     onRejected: (String) -> Unit): AccessibilityNodeSnapshot? {
+        fun reject(reason: String): AccessibilityNodeSnapshot? {
+            onRejected(reason)
+            return null
+        }
         if (snapshot.truncated || snapshot.timeBudgetExceeded || snapshot.textCapture != NodeTextCapture.EPHEMERAL ||
             snapshot.window.packageName != target.packageName || target.packageName != "com.immomo.momo" ||
-            snapshot.window.windowId < 0 || snapshot.window.activityClass.isBlank()) return null
+            snapshot.window.windowId < 0 || snapshot.window.activityClass.isBlank()) return reject("UNKNOWN_IMAGE_SNAPSHOT_OR_WINDOW")
         val nodes = scopedNodes(snapshot)
         val title = nodes.singleOrNull {
             it.viewId == MomoChatPageContract.CHAT_TITLE_VIEW_ID && it.usable()
-        } ?: return null
-        val expected = target.expectedChatTitle?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        } ?: return reject("UNKNOWN_IMAGE_TITLE_MISSING")
+        val expected = target.expectedChatTitle?.trim()?.takeIf { it.isNotBlank() } ?: return reject("UNKNOWN_IMAGE_EXPECTED_TITLE_MISSING")
         val observedTitle = title.text.orEmpty().ifBlank { title.contentDescription.orEmpty() }.trim()
-        if (observedTitle != expected) return null
+        if (observedTitle != expected) return reject("UNKNOWN_IMAGE_TITLE_MISMATCH")
         if (nodes.none { it.viewId == MomoChatPageContract.CHAT_COMPOSER_VIEW_ID && it.usable() } ||
-            nodes.none { it.viewId == MomoChatPageContract.CHAT_EMOTES_VIEW_ID && it.usable() }) return null
+            nodes.none { it.viewId == MomoChatPageContract.CHAT_EMOTES_VIEW_ID && it.usable() }) return reject("UNKNOWN_IMAGE_CHAT_STRUCTURE")
         val list = nodes.singleOrNull {
             it.viewId == MomoChatPageContract.MESSAGE_LIST_VIEW_ID &&
                 it.className == MomoChatPageContract.MESSAGE_LIST_CLASS_NAME && it.usable()
-        } ?: return null
-        if (list.collection?.rowCount?.let { it >= 0 } != true) return null
+        } ?: return reject("UNKNOWN_IMAGE_MESSAGE_LIST")
+        if (list.collection?.rowCount?.let { it >= 0 } != true) return reject("UNKNOWN_IMAGE_ROW_COUNT_MISSING")
         return list
     }
 

@@ -571,14 +571,24 @@ internal class MomoSocialAdapter(
             val window = accessibilityGateway.currentGestureWindow()
             if (window == null) {
                 if (explicitReason != null) {
-                    triggerSequence = diagnostics.matchingPageAnomalySequence(runId, taskId, null)
+                    triggerSequence = if (expectedTriggerSequence != null)
+                        diagnostics.matchingPageAnomalySequence(runId, taskId, null, expectedTriggerSequence)
+                    else diagnostics.matchingPageAnomalySequence(runId, taskId, null)
                     missing("NODE_NO_ACTIVE_WINDOW")
                 }
                 return
             }
             attemptedWindow = window
-            triggerSequence = diagnostics.matchingPageAnomalySequence(runId, taskId, window)
-            if (expectedTriggerSequence != null && triggerSequence != expectedTriggerSequence) return
+            triggerSequence = if (expectedTriggerSequence != null)
+                diagnostics.matchingPageAnomalySequence(runId, taskId, window, expectedTriggerSequence)
+            else diagnostics.matchingPageAnomalySequence(runId, taskId, window)
+            if (expectedTriggerSequence != null && triggerSequence != expectedTriggerSequence) {
+                // No snapshot can be linked after a window change; only a missing reason
+                // may be recorded against the original selected trigger.
+                diagnostics.recordPageAnomalyUnavailable(runId, taskId, null, expectedTriggerSequence,
+                    "NODE_TRIGGER_CONTEXT_CHANGED_OR_EXPIRED")
+                return
+            }
             if (window.packageName != targetPackage || window.windowId < 0) {
                 if (explicitReason != null) missing("NODE_TARGET_WINDOW_UNCONFIRMED")
                 return
@@ -5966,9 +5976,15 @@ internal class MomoSocialAdapter(
             runCatching(ownsTransaction).getOrDefault(false)
         if (!current()) return
         val snapshot = freshMediaSnapshot()
-        val proof = snapshot?.let { MomoImageSendEvidenceInspector.newImage(it, baseline, target) }
+        var rejection = "UNKNOWN_IMAGE_PAGE_NOT_CONFIRMED"
+        val proof = snapshot?.let { MomoImageSendEvidenceInspector.newImage(it, baseline, target) { reason ->
+            rejection = reason
+        } }
         if (proof == null) {
-            if (current()) onResult(MomoImageSendResult.UNKNOWN)
+            if (current()) {
+                onLog("MEDIA_IMAGE_SEND_VERIFY result=UNKNOWN;reason=$rejection;appendStart=${baseline.appendStart}")
+                onResult(MomoImageSendResult.UNKNOWN)
+            }
             return
         }
         if (proof.nodeResult != MomoImageSendResult.UNKNOWN) {
@@ -5976,30 +5992,47 @@ internal class MomoSocialAdapter(
                 onLog("MEDIA_IMAGE_SEND_EVIDENCE result=${proof.nodeResult};source=NODE;windowId=${proof.window.windowId};" +
                     "rowIndex=${proof.rowIndex};rowCount=${proof.rowCount};appendStart=${baseline.appendStart}")
                 onResult(proof.nodeResult)
-            } else if (current()) onResult(MomoImageSendResult.UNKNOWN)
+            } else if (current()) {
+                onLog("MEDIA_IMAGE_SEND_VERIFY result=UNKNOWN;reason=UNKNOWN_IMAGE_WINDOW_CHANGED")
+                onResult(MomoImageSendResult.UNKNOWN)
+            }
             return
         }
         val capture = screenshotCapture
         if (capture == null || proof.statusClickable) {
             // Legacy visual evidence may confirm a non-clickable success, but can never authorize resend.
-            if (current()) onResult(MomoImageSendResult.UNKNOWN)
+            if (current()) {
+                onLog("MEDIA_IMAGE_SEND_VERIFY result=UNKNOWN;reason=" +
+                    if (capture == null) "UNKNOWN_IMAGE_VISUAL_PROVIDER_MISSING" else "UNKNOWN_IMAGE_STATUS_CLICKABLE")
+                onResult(MomoImageSendResult.UNKNOWN)
+            }
             return
         }
         capture.captureActiveDisplay(proof.window.packageName, proof.window.activityClass) { frame ->
+            var visualReason = "UNKNOWN_IMAGE_STATUS_COLOR_NOT_PROVEN"
             val result = try {
                 if (!current() || frame == null || !frame.monitorOverlayHidden ||
                     accessibilityGateway.currentGestureWindow() != proof.window
-                ) MomoImageSendResult.UNKNOWN
-                else {
+                ) {
+                    visualReason = when {
+                        frame == null -> "UNKNOWN_IMAGE_VISUAL_FRAME_MISSING"
+                        !frame.monitorOverlayHidden -> "UNKNOWN_IMAGE_VISUAL_OVERLAY"
+                        else -> "UNKNOWN_IMAGE_VISUAL_CONTEXT_CHANGED"
+                    }
+                    MomoImageSendResult.UNKNOWN
+                } else {
                     val after = freshMediaSnapshot(proof.window)
-                        ?.let { MomoImageSendEvidenceInspector.newImage(it, baseline, target) }
-                    if (after != proof) MomoImageSendResult.UNKNOWN
-                    else MomoImageSendEvidenceInspector.classifyStatus(
+                        ?.let { MomoImageSendEvidenceInspector.newImage(it, baseline, target) { reason -> visualReason = reason } }
+                    if (after != proof) {
+                        if (after != null) visualReason = "UNKNOWN_IMAGE_VISUAL_PROOF_CHANGED"
+                        MomoImageSendResult.UNKNOWN
+                    } else MomoImageSendEvidenceInspector.classifyStatus(
                         frame.bitmap, proof,
                         frame.scope == com.freedom.adapters.accessibility.android.AndroidScreenshotScope.TARGET_WINDOW
                     ).takeIf { it == MomoImageSendResult.SUCCESS } ?: MomoImageSendResult.UNKNOWN
                 }
             } catch (_: Exception) {
+                visualReason = "UNKNOWN_IMAGE_VISUAL_EXCEPTION"
                 MomoImageSendResult.UNKNOWN
             } finally {
                 runCatching { frame?.bitmap?.recycle() }
@@ -6007,7 +6040,8 @@ internal class MomoSocialAdapter(
             }
             if (current()) {
                 onLog("MEDIA_IMAGE_SEND_EVIDENCE result=$result;windowId=${proof.window.windowId};" +
-                    "rowIndex=${proof.rowIndex};rowCount=${proof.rowCount};appendStart=${baseline.appendStart}")
+                    "rowIndex=${proof.rowIndex};rowCount=${proof.rowCount};appendStart=${baseline.appendStart};" +
+                    "reason=${if (result == MomoImageSendResult.SUCCESS) "CONFIRMED" else visualReason}")
                 onResult(result)
             }
         }
@@ -6021,7 +6055,35 @@ internal class MomoSocialAdapter(
         captureImageSendBaseline = ::captureImageSendBaseline,
         onPageAnomaly = { child, reason ->
             child.target.taskLease?.let { lease ->
-                captureAnomalyPage(lease.taskId, lease.runGeneration, "${child.logPrefix}:${child.stage}:$reason")
+                // First and persistent failure get separate real trigger sequences. Do not
+                // allocate a new incident every ten observations of the same ongoing wait.
+                val count = child.waitObservationCount
+                if (count <= 1L || count == 10L || reason == "STAGE_OBSERVATION_TIMEOUT") {
+                    val runId = diagnostics.activeRunId()
+                    if (runId != null) {
+                        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
+                            it.packageName == targetPackage && it.windowId >= 0
+                        }
+                        val code = "${child.logPrefix}:${child.stage}:$reason"
+                        val persistent = count >= 10L || reason == "STAGE_OBSERVATION_TIMEOUT"
+                        val trace = java.util.UUID.randomUUID().toString()
+                        val sequence = diagnostics.recordPageAnomalyTrigger(runId, RunDiagnosticInput(
+                            eventType = if (persistent) "PRIVATE_FOLLOW_UP_PERSISTENT_FAULT" else "PRIVATE_FOLLOW_UP_FAULT",
+                            level = RunLogLevel.WARN, category = RunLogCategory.TASK,
+                            component = "PrivateFollowUp", message = "Child page evidence unavailable;observations=$count",
+                            taskId = lease.taskId, traceId = trace, requestId = child.diagnosticTraceId,
+                            actionId = "${child.diagnosticTraceId}:${child.stepTicket}",
+                            requestGeneration = lease.runGeneration, reason = code,
+                            result = if (persistent || reason.startsWith("UNKNOWN_")) "UNKNOWN" else "RETRYABLE",
+                            currentState = child.stage.name,
+                            windowId = window?.windowId, packageName = window?.packageName,
+                            activityClass = window?.activityClass, pageGeneration = window?.generation,
+                            windowGeneration = window?.generation
+                        ))
+                        if (sequence != null)
+                            captureAnomalyPage(lease.taskId, lease.runGeneration, code, sequence)
+                    }
+                }
             }
         }
     )

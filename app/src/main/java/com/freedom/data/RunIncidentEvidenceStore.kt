@@ -216,6 +216,7 @@ internal class RunIncidentEvidenceStore(
     private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
+    private var contextWarningClaims = 0
     private var uncorrelatedWarningClaims = 0
     private var nonFatalClaims = 0
 
@@ -223,7 +224,17 @@ internal class RunIncidentEvidenceStore(
     private val pageSignatures = mutableSetOf<String>()
     private val promotedPageSignatures = mutableSetOf<String>()
     @Volatile private var pageEvidenceCount = 0
+    @Volatile private var contextPageEvidenceCount = 0
     val hasPageEvidenceCapacity: Boolean get() = pageEvidenceCount < MAX_PAGE_EVIDENCE
+
+    private fun highPriority(event: RunDiagnosticEvent?): Boolean =
+        event != null && RunIncidentEvidencePolicy.capturePriority(event) >
+            com.freedom.core.logging.RunIncidentCaptureTier.CONTEXT.ordinal
+
+    /** Reserve part of the existing ceiling for exact, fault-time UNKNOWN/severe evidence.
+     * Unlinked and source-only trees are context, not proof of a live incident. */
+    fun hasPageEvidenceCapacityFor(event: RunDiagnosticEvent?): Boolean =
+        hasPageEvidenceCapacity && (highPriority(event) || contextPageEvidenceCount < MAX_CONTEXT_PAGE_EVIDENCE)
 
     /** Same diagnostic writer; store structural JSON only, with the actual page and reason.
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
@@ -265,6 +276,8 @@ internal class RunIncidentEvidenceStore(
                     else snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS)
             }
             if (source != null && matched == null) return false
+            val priorityEvent = matched?.trigger?.takeIf { source == null }
+            if (!hasPageEvidenceCapacityFor(priorityEvent)) return false
             val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
@@ -385,6 +398,7 @@ internal class RunIncidentEvidenceStore(
             pageSignatures.add(signature)
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
+            if (!highPriority(priorityEvent)) contextPageEvidenceCount++
             if (source == null) matched?.let { linkedNodeIncidents.add(it.directory.name) }
             stats = stats.copy(
                 pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
@@ -532,8 +546,10 @@ internal class RunIncidentEvidenceStore(
         // context warnings cannot consume the last four WARN slots reserved for
         // explicitly keyed producer incidents. No signature-only merge is allowed.
         val uncorrelatedWarning = level == RunLogLevel.WARN && key == null
+        val contextWarning = level == RunLogLevel.WARN && !highPriority(event)
         if (claimed >= RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES ||
             (level == RunLogLevel.WARN && warningClaims >= MAX_WARNING_CAPTURES) ||
+            (contextWarning && contextWarningClaims >= MAX_CONTEXT_WARNING_CAPTURES) ||
             (uncorrelatedWarning && uncorrelatedWarningClaims >= MAX_UNCORRELATED_WARNINGS) ||
             (level != RunLogLevel.FATAL && nonFatalClaims >= MAX_NON_FATAL_CAPTURES)
         ) {
@@ -542,6 +558,7 @@ internal class RunIncidentEvidenceStore(
         }
         claimed++
         if (level == RunLogLevel.WARN) warningClaims++
+        if (contextWarning) contextWarningClaims++
         if (uncorrelatedWarning) uncorrelatedWarningClaims++
         if (level != RunLogLevel.FATAL) nonFatalClaims++
 
@@ -900,6 +917,7 @@ internal class RunIncidentEvidenceStore(
         private const val ROOT = "incidents"
         private const val PAGE_NODES = "page_nodes"
         internal const val MAX_PAGE_EVIDENCE = 16
+        private const val MAX_CONTEXT_PAGE_EVIDENCE = MAX_PAGE_EVIDENCE - 4
         internal const val MAX_PAGE_EVIDENCE_BYTES = 128L * 1024L
         private const val TIMELINE = "timeline.jsonl"
         private const val CAPTURE = "capture.json"
@@ -914,6 +932,7 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_OPEN = 8
         private const val MAX_OPEN_WARNINGS = 4
         private const val MAX_WARNING_CAPTURES = 16
+        private const val MAX_CONTEXT_WARNING_CAPTURES = MAX_WARNING_CAPTURES - 4
         private const val MAX_UNCORRELATED_WARNINGS = MAX_WARNING_CAPTURES - 4
         private const val MAX_OPEN_UNCORRELATED_WARNINGS = MAX_OPEN_WARNINGS - 1
         private const val MAX_NON_FATAL_CAPTURES = 28

@@ -54,12 +54,16 @@ internal class MomoImageSendTransactionController(
     private val nowUptimeMs: () -> Long = SystemClock::uptimeMillis
 ) {
     /** Same append proof as initial send; never search globally for historical failure icons. */
-    fun imageRetryProof(child: PrivateFollowUpTransaction, snapshot: AccessibilityTreeSnapshot): MomoImageSendProof? {
-        val attempt = child.image.sendAttempt ?: return null
-        val baseline = attempt.baseline ?: return null
+    fun imageRetryProof(child: PrivateFollowUpTransaction, snapshot: AccessibilityTreeSnapshot,
+                        onRejected: (String) -> Unit = {}): MomoImageSendProof? {
+        val attempt = child.image.sendAttempt ?: run { onRejected("UNKNOWN_SEND_DISPATCH_EVIDENCE_MISSING"); return null }
+        val baseline = attempt.baseline ?: run { onRejected("UNKNOWN_IMAGE_BASELINE_MISSING"); return null }
         if (!attempt.commandId.startsWith("momo-album-send-image-") ||
-            !baseline.belongsTo(child.target, child.id) || !followUpCurrent(child)) return null
-        return MomoImageSendEvidenceInspector.newImage(snapshot, baseline, child.target)
+            !baseline.belongsTo(child.target, child.id) || !followUpCurrent(child)) {
+            onRejected("UNKNOWN_IMAGE_TRANSACTION_PROVENANCE")
+            return null
+        }
+        return MomoImageSendEvidenceInspector.newImage(snapshot, baseline, child.target, onRejected)
     }
 
     private fun verifyPrivateImageSend(child: PrivateFollowUpTransaction) {
@@ -86,9 +90,10 @@ internal class MomoImageSendTransactionController(
             submitImageRetryConfirm(child, snapshot.window)
             return
         }
-        val proof = imageRetryProof(child, snapshot)
+        var rejection = "UNKNOWN_IMAGE_RESULT_NOT_CONFIRMED"
+        val proof = imageRetryProof(child, snapshot) { rejection = it }
         if (proof == null) {
-            followUpWait(child, "UNKNOWN_IMAGE_RESULT_NOT_CONFIRMED")
+            followUpWait(child, rejection)
             return
         }
         // The exact original append is visible again: any prior modal authorization is retired.
@@ -119,7 +124,7 @@ internal class MomoImageSendTransactionController(
                     MomoImageSendResult.SUCCESS -> followUpTerminal(child, "COMPLETED", "OUTGOING_IMAGE_CONFIRMED")
                     MomoImageSendResult.SENDING -> followUpWait(child, "IMAGE_SENDING")
                     MomoImageSendResult.FAILED,
-                    MomoImageSendResult.UNKNOWN -> followUpWait(child, "UNKNOWN_IMAGE_RESULT_NOT_CONFIRMED")
+                    MomoImageSendResult.UNKNOWN -> followUpWait(child, "UNKNOWN_IMAGE_RESULT_RECHECK_NOT_PROVEN")
                 }
             }
         }

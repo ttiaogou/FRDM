@@ -31,6 +31,12 @@ interface RunDiagnosticsPort {
     fun pendingPageAnomaly(window: WindowRef, taskId: String): String? = null
     fun claimPageAnomaly(runId: String): Boolean = false
     fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?): Long? = null
+    /** Declare a typed fault through the same ingress and obtain its exact retained sequence. */
+    fun recordPageAnomalyTrigger(runId: String, input: RunDiagnosticInput): Long? = null
+    /** An explicit producer may select only its own fault, never a nearby higher-priority event. */
+    fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?,
+                                    expectedTriggerSequence: Long): Long? =
+        matchingPageAnomalySequence(runId, taskId, window)?.takeIf { it == expectedTriggerSequence }
     fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                      triggerSequence: Long?, reason: String) {}
     fun recordPageAnomaly(runId: String, taskId: String, runGeneration: Long, reason: String,

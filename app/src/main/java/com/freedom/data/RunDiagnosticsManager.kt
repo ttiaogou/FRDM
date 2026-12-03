@@ -477,6 +477,23 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     @Synchronized
+    override fun recordPageAnomalyTrigger(runId: String, input: RunDiagnosticInput): Long? {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return null
+        val sequence = state.nextSequence
+        recordInputForRun(runId, input)
+        return state.pendingPageAnomalies[sequence]?.sequence
+    }
+
+    @Synchronized
+    override fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?,
+                                             expectedTriggerSequence: Long): Long? {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return null
+        return state.pendingPageAnomalies[expectedTriggerSequence]?.takeIf {
+            it.taskId == taskId && matchesRecentPageTrigger(it, window, SystemClock.elapsedRealtime())
+        }?.sequence
+    }
+
+    @Synchronized
     override fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                               triggerSequence: Long?, reason: String) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
@@ -531,6 +548,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
         if (!Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return
+        val trigger = triggerSequence?.let { state.pendingPageAnomalies[it] }
+        if (!state.incidentStore.hasPageEvidenceCapacityFor(trigger)) {
+            triggerSequence?.let { rememberNodeMissing(state, it, "NODE_PRIORITY_RESERVE") }
+            return
+        }
         try {
             if (!hasQueueRoom(RunEventRollingStore.Lane.WARNING)) throw RejectedExecutionException("page evidence queue reserve")
             state.pageAnomalyWritePending = true

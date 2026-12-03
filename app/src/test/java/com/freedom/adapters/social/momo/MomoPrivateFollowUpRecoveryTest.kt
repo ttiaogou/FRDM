@@ -288,6 +288,37 @@ class MomoPrivateFollowUpRecoveryTest {
         assertEquals(42, MomoImageSendEvidenceInspector.newImage(incident, noticeBaseline, f.target)?.rowIndex)
     }
 
+    @Test fun imageRejectionReportsTheActualFailedPredicateWithoutChangingTheVerdict() {
+        val f = Fixture()
+        val before = imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text"))
+        val baseline = requireNotNull(MomoImageSendEvidenceInspector.baseline(before, f.target, f.child.id))
+        fun reject(snapshot: AccessibilityTreeSnapshot, expected: String) {
+            val reasons = mutableListOf<String>()
+            assertNull(MomoImageSendEvidenceInspector.newImage(snapshot, baseline, f.target) { reasons += it })
+            assertEquals(listOf(expected), reasons)
+        }
+        reject(imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text")),
+            "UNKNOWN_IMAGE_APPEND_BOUNDARY")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "peer-image", 43 to "notice")),
+            "UNKNOWN_IMAGE_NO_NEW_OUTGOING_CANDIDATE")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image", 43 to "unknown-image")),
+            "UNKNOWN_IMAGE_MULTIPLE_CANDIDATES")
+        reject(imageResultSnapshot(f, 45, listOf(41 to "prior-text", 44 to "image")),
+            "UNKNOWN_IMAGE_APPEND_GAP")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "different-old-row", 42 to "image")),
+            "UNKNOWN_IMAGE_PRECEDING_EVIDENCE_CONFLICT")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image"), title = "另一个对话"),
+            "UNKNOWN_IMAGE_TITLE_MISMATCH")
+        val after = imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image", 43 to "notice"))
+        reject(after.copy(nodes = after.nodes.filterNot { it.viewId.endsWith("/iv_message_status") }),
+            "UNKNOWN_IMAGE_STATUS_NODE")
+        reject(after.copy(truncated = true), "UNKNOWN_IMAGE_SNAPSHOT_OR_WINDOW")
+        val reasons = mutableListOf<String>()
+        assertEquals(MomoImageSendResult.SUCCESS,
+            MomoImageSendEvidenceInspector.newImage(after, baseline, f.target) { reasons += it }?.nodeResult)
+        assertTrue(reasons.isEmpty())
+    }
+
     @Test fun imageAppendProofRejectsHistoricalAmbiguousAndIncompleteCandidates() {
         val f = Fixture()
         val before = imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text"))

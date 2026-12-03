@@ -26,6 +26,8 @@ internal class PrivateFollowUpTransaction(
     startedAt: Long = SystemClock.uptimeMillis()
 ) {
     val logPrefix = if (interception) "PRIVATE_INTERCEPTION" else "PRIVATE_IMAGE_SEND"
+    // Observation correlation only; never derived from a contact or message.
+    val diagnosticTraceId = java.util.UUID.randomUUID().toString()
     val image = MomoImageSendState()
     val interceptionState = MomoInterceptionState()
     @Volatile var succeeded = false

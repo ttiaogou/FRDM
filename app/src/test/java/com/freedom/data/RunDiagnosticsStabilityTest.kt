@@ -309,6 +309,54 @@ class RunDiagnosticsStabilityTest {
         assertTrue(matchesRecentPageTrigger(event, null, 1L))
     }
 
+    @Test fun lateUnknownFaultRetainsIncidentAndNodeReserveAfterEarlyContextWarnings() {
+        val directory = temporary.newFolder("late-fault-reserve")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        fun snapshot(sequence: Long) = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false,
+            capturedAtEpochMs = 100L + sequence)
+        fun submit(event: RunDiagnosticEvent) {
+            store.observe(event, emptyList())
+            tasks.lastOrNull()?.let { task -> tasks.removeAt(tasks.lastIndex); task.run() }
+            store.drainScreenshot()
+        }
+        for (sequence in 1L..20L) {
+            val warning = fault(sequence).copy(level = RunLogLevel.WARN, eventType = "RETRYABLE")
+            submit(warning)
+            val admitted = store.recordPageEvidence("task", 1L, "RETRYABLE", snapshot(sequence), sequence)
+            assertEquals(sequence <= 12L, admitted)
+        }
+        assertEquals(12L, store.stats.captured)
+        assertEquals(12L, store.stats.pageEvidenceCount)
+        assertFalse(store.hasPageEvidenceCapacityFor(null))
+        for (sequence in 21L..24L) {
+            val critical = fault(sequence).copy(level = RunLogLevel.WARN, eventType = "UNKNOWN_IMAGE_RESULT",
+                reason = "UNKNOWN_IMAGE_STATUS_NODE")
+            assertTrue(store.hasPageEvidenceCapacityFor(critical))
+            submit(critical)
+            assertTrue(store.recordPageEvidence("task", 1L, "UNKNOWN_IMAGE_STATUS_NODE", snapshot(sequence), sequence))
+            assertEquals("CAPTURED", captureStatus(directory, sequence).getString("status"))
+        }
+        assertEquals(16L, store.stats.captured)
+        assertEquals(16L, store.stats.pageEvidenceCount)
+        assertFalse(store.hasPageEvidenceCapacity)
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val late = JSONObject(File(directory, "incidents/incident-24/node_tree_status.json").readText())
+        assertEquals("CAPTURED", late.getString("status"))
+    }
+
     @Test fun sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot() {
         val directory = temporary.newFolder("correlation")
         val tasks = mutableListOf<Runnable>()
