@@ -27,6 +27,7 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.aireply.ai.VisibleDraftContext
+import com.freedom.features.aireply.ai.ReplySendTransactionOutcome
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -4277,9 +4278,12 @@ class AiReplyObservationRuntime(
                 scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
                 return true
             }
-            if (!isConversationDraftPending() || isSendConfirmationPending() || isSendControlRecoveryPending()) {
+            if (!isConversationDraftPending() || hasSendReadObligation(snapshot) || isSendControlRecoveryPending()) {
                 readVisibleMessages(snapshot)
             }
+            if (isHistoricalSendReadPending(null) && !messageReadCoordinator.isInFlight &&
+                messageReadCoordinator.ocrAdmissionRetryTask == null
+            ) scheduleDeferredSendProofRecheck("HISTORY_OBSERVED_DETAIL_READ_PENDING")
             return true
         }
         if (!sessionRunStarted || !isAiReplyActive() || receivedGreetingsTaskActive ||
@@ -5625,7 +5629,8 @@ class AiReplyObservationRuntime(
      * This callback only requests a fresh snapshot; it never replays a gesture or draft.
      */
     private fun scheduleDeferredSendProofRecheck(reason: String) {
-        if (!isAiReplyActive() || !sessionRunStarted || !hasSendReadObligation() ||
+        if (!isAiReplyActive() || !sessionRunStarted ||
+            (!isSendConfirmationPending() && !isHistoricalSendReadPending(null)) ||
             recoveryContext.pending
         ) return
         // Preserve an already queued proof read; repeated passive events or failures must
@@ -5714,20 +5719,28 @@ class AiReplyObservationRuntime(
             } else {
                 onLog("AI 消息段基线[REVALIDATED]：新鲜聊天与任务租约已验证；仅准备下一段，不确认新发送")
             }
-            dispatchBoundSendRead(ocrBatch, snapshot, fresh, recoveredVisit, historicalRead)
+            val transaction = resolveBoundSendRead(ocrBatch, snapshot, fresh, recoveredVisit, historicalRead) {
+                onSendTransaction(ocrBatch, snapshot)
+            } ?: return@sendOcr
+            val handled = handleSendConfirmationResult(transaction, ocrBatch, snapshot)
+            continueHistoricalReadAfterOutcome(historicalRead, handled)
         }
     }
 
-    /** Existing source-specific journal/visit checks, shared by OCR and complete structure reads. */
-    private fun dispatchBoundSendRead(
+    /** Existing source-specific journal/visit checks, shared by OCR and complete structure reads.
+     * Return no outcome until the original source is verified; invoke the ordinary matcher
+     * only on the existing fallback route. Callers retain ownership of outcome handling.
+     */
+    private fun resolveBoundSendRead(
         batch: ChatMessageBatch,
         snapshot: ChatPageSnapshot,
         fresh: ChatPageSnapshot,
         recoveredVisit: UnfinishedPrivateSession?,
-        historicalRead: Boolean
-    ) {
+        historicalRead: Boolean,
+        ordinarySendRead: () -> ReplySendTransactionOutcome
+    ): ReplySendTransactionOutcome? {
         val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
-        val transaction = if (observedBinding != null) {
+        return if (observedBinding != null) {
             val entry = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
             val key = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact(observedBinding.observedVerifiedIdentity?.contactId)
             if (entry == null || entry.replyRequestKey == null || entry.verifiedKey != key ||
@@ -5736,7 +5749,7 @@ class AiReplyObservationRuntime(
             ) {
                 if (historicalRead) onLog("AI 历史事务读取[ORIGINAL_JOURNAL_WAIT]：原访问或请求关联证据不足；只读等待")
                 scheduleDeferredSendProofRecheck("OBSERVED_PRIVATE_JOURNAL_WAIT")
-                return
+                return null
             }
             onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis, entry.replyRequestKey)
         } else if (recoveredVisit != null) {
@@ -5749,11 +5762,13 @@ class AiReplyObservationRuntime(
             ) {
                 onLog("AI 私聊历史发送[STALE_REVISIT_IGNORED]：原访问或平台身份未重新确认；不补登记")
                 scheduleDeferredSendProofRecheck("UNFINISHED_SESSION_IDENTITY_WAIT")
-                return
+                return null
             }
             onRecoveredPrivateSendTransaction(batch, snapshot, recoveredVisit.openedAtMillis, recoveredVisit.replyRequestKey)
-        } else onSendTransaction(batch, snapshot)
-        val handled = handleSendConfirmationResult(transaction, batch, snapshot)
+        } else ordinarySendRead()
+    }
+
+    private fun continueHistoricalReadAfterOutcome(historicalRead: Boolean, handled: Boolean) {
         if (!handled && historicalRead) {
             if (isHistoricalSendReadPending(null)) {
                 scheduleDeferredSendProofRecheck("HISTORY_READ_NOT_RESOLVED")
@@ -6477,7 +6492,11 @@ class AiReplyObservationRuntime(
             val recoveredVisit = if (!receivedGreetingsTaskActive &&
                 privateMessagesTraversalTaskExecutor.recoveringUnfinishedSession
             ) privateMessagesTraversalTaskExecutor.currentUnfinishedSession() else null
-            dispatchBoundSendRead(batch, snapshot, fresh, recoveredVisit, historicalRead = true)
+            val transaction = resolveBoundSendRead(batch, snapshot, fresh, recoveredVisit, historicalRead = true) {
+                onSendTransaction(batch, snapshot)
+            } ?: return
+            val handled = handleSendConfirmationResult(transaction, batch, snapshot)
+            continueHistoricalReadAfterOutcome(historicalRead = true, handled = handled)
             return
         }
         // A successful unread-row tap is enough to perform one read-only search before
