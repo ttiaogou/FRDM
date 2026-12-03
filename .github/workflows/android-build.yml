@@ -364,7 +364,8 @@ jobs:
   # Temporary AS-F validation: independent runner; no signing, publishing or cache writes.
   as-f-once:
     name: AS-F isolated mutation (${{ matrix.case }})
-    if: ${{ github.repository == 'ttiaogou/FRDM' && github.ref == 'refs/heads/PP-DEV' && github.event_name == 'push' && github.event.head_commit.message == 'ci(PP-DEV): run one-time AS-F full-project mutation validation' }}
+    if: >-
+      ${{ github.repository == 'ttiaogou/FRDM' && github.ref == 'refs/heads/PP-DEV' && github.event_name == 'push' && github.event.head_commit.message == 'ci(PP-DEV): run one-time AS-F full-project mutation validation' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
