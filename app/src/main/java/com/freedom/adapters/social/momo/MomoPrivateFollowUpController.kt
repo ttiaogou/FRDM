@@ -36,6 +36,20 @@ internal class PrivateFollowUpTransaction(
     @Volatile var stepTicket = 0L
     var lastWaitReason: String? = null
     var waitObservationCount = 0L
+
+    /** A queued navigation still owns its positively verified source until settlement.
+     * This is observation evidence only; the command permit must independently authorize dispatch. */
+    fun observesImageStage(expected: PrivateFollowUpStage): Boolean =
+        !interception && (stage == expected ||
+            (inFlight && image.lastNavigationStage == expected &&
+                when (expected) {
+                    PrivateFollowUpStage.OPEN_ALBUM -> stage == PrivateFollowUpStage.WAIT_ALBUM
+                    PrivateFollowUpStage.WAIT_ALBUM -> stage == PrivateFollowUpStage.WAIT_DIRECTORY
+                    PrivateFollowUpStage.WAIT_DIRECTORY -> stage == PrivateFollowUpStage.WAIT_FREEDOM
+                    PrivateFollowUpStage.WAIT_FREEDOM -> stage == PrivateFollowUpStage.WAIT_SELECTION
+                    PrivateFollowUpStage.WAIT_SELECTION -> stage == PrivateFollowUpStage.WAIT_SEND_RESULT
+                    else -> false
+                }))
 }
 
 /** Shared platform child lifecycle, not a task lease owner or an independent recovery scheduler. */
@@ -129,6 +143,22 @@ internal class MomoPrivateFollowUpController(
         privateFollowUp = null
     }
 
+    /** The caller delivers the existing exact-lease READY recovery notification.
+     * Only a proven unsubmitted navigation may retire its admission backoff. */
+    fun onPageRouteReady(): Boolean {
+        val child = privateFollowUp ?: return false
+        if (child.interception || !followUpCurrent(child) || child.inFlight ||
+            child.image.sendAttempt != null ||
+            child.image.deferredAdmissionStage != child.stage ||
+            child.image.navigationAdmissionNotBefore <= nowUptimeMs() ||
+            !isBoundAiReplyUiOperationOwned(child.target.taskLease)) return false
+        child.image.deferredAdmissionStage = null
+        child.image.navigationAdmissionNotBefore = 0L
+        child.image.navigationAttempt = 0
+        onLog("${child.logPrefix} ROUTE_READY_WAKE stage=${child.stage};freshObservation=true;writeGranted=false")
+        return true
+    }
+
     /** Persist before submission. Never replay an ambiguous album send; reconcile live results. */
     fun submitPrivateFollowUpStep(
         child: PrivateFollowUpTransaction,
@@ -159,6 +189,7 @@ internal class MomoPrivateFollowUpController(
             )
         }
         if (imageNavigation) {
+            child.image.deferredAdmissionStage = null
             // Repeated admission failures use the shared recovery backoff. Neither
             // this timer nor a callback grants permission to replay a selection.
             child.image.navigationAttempt = if (child.image.lastNavigationStage == previous)
@@ -175,14 +206,13 @@ internal class MomoPrivateFollowUpController(
             followUpWait(child, "UNKNOWN_CHECKPOINT_WRITE_RETRY")
             return
         }
-        child.stage = next
-        child.stageStartedAt = nowUptimeMs()
-        child.inFlight = true
-        child.lastWaitReason = null
         val ticket = ++child.stepTicket
+        child.stageStartedAt = nowUptimeMs()
+        child.lastWaitReason = null
+        child.inFlight = true
+        child.stage = next
         fun settle(status: GestureExecutionStatus?) {
             if (!followUpCurrent(child) || child.stepTicket != ticket || !child.inFlight) return
-            child.inFlight = false
             if (child.interception) {
                 child.interceptionState.interceptionRetryNotBefore = maxOf(
                     child.interceptionState.interceptionRetryNotBefore, nowUptimeMs() + 2_000L
@@ -197,8 +227,10 @@ internal class MomoPrivateFollowUpController(
                 child.image.navigationNotBefore = maxOf(child.image.navigationNotBefore, nowUptimeMs() + 2_000L)
                 if (status == GestureExecutionStatus.DEFERRED && child.stage == previous) {
                     child.image.navigationAdmissionNotBefore = child.image.navigationNotBefore
+                    child.image.deferredAdmissionStage = previous
                 }
             }
+            child.inFlight = false
             onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=${status ?: "UNKNOWN"};reconcile=true")
         }
         val submission = runCatching { action { status -> settle(status) } }

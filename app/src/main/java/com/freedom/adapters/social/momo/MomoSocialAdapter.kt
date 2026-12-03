@@ -6081,15 +6081,15 @@ internal class MomoSocialAdapter(
                 val albumPage = MomoAlbumArrivalInspector.isConfirmed(root, targetPackage) ||
                     MomoAlbumSelectorInspector.inspect(root, targetPackage) != null
                 albumPage ||
-                    (child.stage == PrivateFollowUpStage.WAIT_FREEDOM && freshMediaSnapshot(live)?.let {
+                    (child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM) && freshMediaSnapshot(live)?.let {
                         MomoFreedomAlbumInspector.ownedSelectionTarget(it, targetPackage) != null
                     } == true) ||
-                    (child.stage == PrivateFollowUpStage.WAIT_SELECTION && album != null &&
+                    (child.observesImageStage(PrivateFollowUpStage.WAIT_SELECTION) && album != null &&
                         live.packageName == album.packageName && live.windowId == album.windowId &&
                         live.generation >= album.generation && freshMediaSnapshot(live)?.let {
                             MomoFreedomAlbumInspector.ownedSendTarget(it, targetPackage) != null
                         } == true) ||
-                    (child.stage == PrivateFollowUpStage.WAIT_DIRECTORY && album != null &&
+                    (child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY) && album != null &&
                         freshMediaSnapshot(live)?.let {
                             isAlbumDirectoryArrival(album, it) &&
                                 MomoAlbumDirectoryInspector.resolveFreedomName(it, targetPackage) != null
@@ -6134,6 +6134,8 @@ internal class MomoSocialAdapter(
     )
 
     override fun privateFollowUpSucceeded(): Boolean = privateFollowUpController.privateFollowUpSucceeded()
+
+    override fun onPageRouteReady(): Boolean = privateFollowUpController.onPageRouteReady()
 
     override fun abort(reason: String) = privateFollowUpController.abort(reason)
 

@@ -4954,8 +4954,16 @@ class AiReplyObservationRuntime(
     fun requestPageRouteObservation(recoveredTaskId: String? = null): Boolean {
         if (!isAiReplyActive() || !sessionRunStarted) return false
         if (isPrivateFollowUpActive()) {
-            if (!pageObservationCoordinator.hasExplicitInspection())
+            val child = privateMessagesTraversalTaskExecutor.activePrivateFollowUp
+            if (recoveredTaskId == PRIVATE_MESSAGES_TASK_ID && child != null &&
+                ownsPrivateFollowUp(child) && !isPrivateFollowUpWriteBlocked() &&
+                privateChatFollowUpPort?.onPageRouteReady() == true) {
+                // The existing route recovery notification only wakes a fresh read.
+                // Checkpoint, target and final write admission still apply.
+                scheduleFullInspectionAfter(0L)
+            } else if (!pageObservationCoordinator.hasExplicitInspection()) {
                 scheduleFullInspectionAfter(fullInspectionDebounceMs)
+            }
             return true
         }
         if (!recoveryContext.pending) {

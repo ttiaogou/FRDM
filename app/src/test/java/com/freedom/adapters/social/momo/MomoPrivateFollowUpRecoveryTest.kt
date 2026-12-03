@@ -101,6 +101,56 @@ class MomoPrivateFollowUpRecoveryTest {
         assertEquals(PrivateFollowUpStage.OPEN_ALBUM, f.child.stage)
     }
 
+    @Test fun queuedDirectoryTapRetainsExactSourceUntilSettledAndReadyWakesOnlyDeferredAdmission() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            callback = it
+            assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+            assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+            assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_SELECTION))
+            GestureSubmission.ACCEPTED
+        }
+        assertTrue(f.child.inFlight)
+        assertFalse(f.controller.onPageRouteReady())
+        requireNotNull(callback)(GestureExecutionStatus.DEFERRED)
+        assertFalse(f.child.inFlight)
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+        assertTrue(f.child.image.navigationAdmissionNotBefore > f.now)
+        assertTrue(f.controller.onPageRouteReady())
+        assertEquals(0L, f.child.image.navigationAdmissionNotBefore)
+        assertFalse(f.controller.onPageRouteReady())
+
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        requireNotNull(callback)(GestureExecutionStatus.COMPLETED)
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+        assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+        assertFalse(f.controller.onPageRouteReady())
+    }
+
+    @Test fun readyDoesNotRetireCheckpointFailureOrUncertainGestureWait() {
+        val f = Fixture()
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            error("checkpoint failure must not submit")
+        }
+        assertTrue(f.child.image.navigationAdmissionNotBefore > f.now)
+        assertFalse(f.controller.onPageRouteReady())
+        f.checkpointAccepted = true
+        f.now += 3000L
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            GestureSubmission.REJECTED
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+    }
+
     @Test fun ambiguousSendDoesNotReopenAlbumEvenAfterTimeout() {
         val f = Fixture()
         f.checkpointAccepted = true

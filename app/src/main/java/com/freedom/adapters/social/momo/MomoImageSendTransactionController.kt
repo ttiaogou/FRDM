@@ -19,9 +19,11 @@ internal class MomoImageSendState {
     @Volatile var imageRetryNotBefore = 0L
     var albumWindow: WindowRef? = null
     var navigationAttempt = 0
-    var lastNavigationStage: PrivateFollowUpStage? = null
+    @Volatile var lastNavigationStage: PrivateFollowUpStage? = null
     @Volatile var navigationNotBefore = 0L
     @Volatile var navigationAdmissionNotBefore = 0L
+    // Only explicit DEFERRED may be woken by a verified route recovery, not failed checkpoint writes.
+    @Volatile var deferredAdmissionStage: PrivateFollowUpStage? = null
     // Set only when a selection might already have been attempted. The next
     // selection must prove zero at observation AND at the actual dispatch gate.
     var selectionRecoveryRequiresZero = false
