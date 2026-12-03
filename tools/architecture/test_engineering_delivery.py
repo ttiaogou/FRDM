@@ -720,6 +720,17 @@ class EngineeringVerifierTest(unittest.TestCase):
             shutil.copyfile(repository / "AGENTS.md", root / "AGENTS.md")
 
             self.assertEqual(guard.agents_integrity_violations(root), [])
+            global_constraint = root / "docs/agent/parts/00-架构冻结与强制约束.md"
+            original_global_constraint = global_constraint.read_bytes()
+            global_constraint.write_bytes(original_global_constraint + b"corrupted")
+            self.assertTrue(any("SHA-256 mismatch: docs/agent/parts/00-" in item for item in
+                                guard.agents_integrity_violations(root)))
+            global_constraint.write_bytes(original_global_constraint)
+            global_constraint.unlink()
+            self.assertTrue(any("missing global constraints" in item for item in
+                                guard.agents_integrity_violations(root)))
+            global_constraint.write_bytes(original_global_constraint)
+
             fragment = next((root / "docs/agent/parts").glob("01-*.md"))
             original = fragment.read_bytes()
             fragment.write_bytes(original + b"corrupted")
@@ -751,6 +762,12 @@ class EngineeringVerifierTest(unittest.TestCase):
 
             entry = root / "AGENTS.md"
             entry_text = entry.read_text(encoding="utf-8")
+            global_path = "docs/agent/parts/00-架构冻结与强制约束.md"
+            self.assertIn(global_path, entry_text)
+            entry.write_text(entry_text.replace(global_path, "unindexed-global-constraints.md"), encoding="utf-8")
+            self.assertTrue(any("task index" in item for item in
+                                guard.agents_integrity_violations(root)))
+            entry.write_text(entry_text, encoding="utf-8")
             new_path = new_fragment.relative_to(root).as_posix()
             self.assertIn(new_path, entry_text)
             entry.write_text(entry_text.replace(new_path, "unindexed.md"), encoding="utf-8")
@@ -771,9 +788,15 @@ class EngineeringVerifierTest(unittest.TestCase):
             shutil.copyfile(repository / "AGENTS.md", root / "AGENTS.md")
             manifest_path = root / "docs/agent/INTEGRITY.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            original_part_sha = manifest["parts"][0]["sha256"]
             manifest["parts"][0]["sha256"] = "0" * 64
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
             self.assertTrue(any("SHA-256 mismatch" in item for item in
+                                guard.agents_integrity_violations(root)))
+            manifest["parts"][0]["sha256"] = original_part_sha
+            manifest.pop("global_constraints")
+            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            self.assertTrue(any("global constraints" in item for item in
                                 guard.agents_integrity_violations(root)))
 
 

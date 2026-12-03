@@ -2,7 +2,12 @@
   "repository": "ttiaogou/FRDM",
   "branch": "PP",
   "baseline_commit": "db7550358df90ced82dbdaa8e256b397784122fe",
-  "method": "active manual is generated verbatim by concatenating parts 01–15; global rules are owned by root AGENTS.md; original archives preserved",
+  "method": "active manual is generated verbatim by concatenating parts 01–15; global constraints part 00 is separately protected and linked from root AGENTS.md; original archives preserved",
+  "global_constraints": {
+    "path": "docs/agent/parts/00-架构冻结与强制约束.md",
+    "sha256": "b77832b3ec7bfe6650e1c2420dac85b53ca8d1bdbcf2079710d39e79587f8314",
+    "bytes": 3192
+  },
   "originals": [
     {
       "path": "docs/agent/source/Freedom_按需执行索引.original.md",
@@ -147,6 +152,7 @@
     "PP 新增第 0 节九条架构强制约束，修订 01、02、10 中七处架构职责表述；03–09 与原退避参数逐字不变；导航明确历史目标目录不构成施工授权",
     "2026-12-01 PP-authorized normative ownership convergence: verbatim transfer of global section 0, equivalent references in 03/09, and synchronized active manual and integrity manifest",
     "2026-12-01 PP: integrate approved bottom-level protection parts 11–14; resynchronize current manual and metadata to the existing 01–10 bytes, preserving original archives and prior rules",
-    "PP-DEV: authorized phase 7 test governance consolidation, transfer of general test rules and part 10 testability, add part 15; original archives and parts 01–09/11–14 unchanged"
+    "PP-DEV: authorized phase 7 test governance consolidation, transfer of general test rules and part 10 testability, add part 15; original archives and parts 01–09/11–14 unchanged",
+    "PP-DEV: user-authorized separate integrity registration for global constraints part 00; parts 01–15 and active manual concatenation remain unchanged"
   ]
 }

@@ -75,12 +75,13 @@ def agents_integrity_violations(root: Path) -> list[str]:
         return ["AGENTS integrity: manifest must be a JSON object"]
 
     originals = manifest.get("originals")
+    global_constraints = manifest.get("global_constraints")
     parts = manifest.get("parts")
     active = manifest.get("active_manual")
-    if (not isinstance(originals, list) or not isinstance(parts, list)
-            or not isinstance(active, dict)
+    if (not isinstance(originals, list) or not isinstance(global_constraints, dict)
+            or not isinstance(parts, list) or not isinstance(active, dict)
             or not all(isinstance(entry, dict) for entry in originals + parts)):
-        return ["AGENTS integrity: manifest originals, parts, or active_manual is invalid"]
+        return ["AGENTS integrity: manifest originals, global constraints, parts, or active_manual is invalid"]
 
     expected_originals = [
         "docs/agent/source/Freedom_按需执行索引.original.md",
@@ -92,6 +93,9 @@ def agents_integrity_violations(root: Path) -> list[str]:
         issues.append("AGENTS integrity: expected exactly the two protected original archives")
     if active.get("path") != expected_active:
         issues.append("AGENTS integrity: active manual path differs from the approved source")
+    expected_global_constraints = "docs/agent/parts/00-架构冻结与强制约束.md"
+    if global_constraints.get("path") != expected_global_constraints:
+        issues.append("AGENTS integrity: expected the separately protected global constraints part 00")
 
     part_names = [entry.get("path") for entry in parts]
     expected_prefixes = [f"{number:02d}-" for number in range(1, 16)]
@@ -105,7 +109,10 @@ def agents_integrity_violations(root: Path) -> list[str]:
     parts_dir = agent_dir / "parts"
     actual_names = sorted(path.relative_to(root).as_posix()
                           for path in parts_dir.glob("*.md")) if parts_dir.is_dir() else []
-    if actual_names != sorted(name for name in part_names if isinstance(name, str)):
+    expected_actual_names = [expected_global_constraints] + [
+        name for name in part_names if isinstance(name, str)
+    ]
+    if actual_names != sorted(expected_actual_names):
         issues.append("AGENTS integrity: actual parts do not match the manifest file list")
 
     def read_verified(entry: dict, role: str) -> bytes | None:
@@ -126,6 +133,7 @@ def agents_integrity_violations(root: Path) -> list[str]:
         return content
 
     originals_data = [read_verified(entry, "original") for entry in originals]
+    read_verified(global_constraints, "global constraints")
     parts_data = [read_verified(entry, "part") for entry in parts]
     active_data = read_verified(active, "active manual")
     if active_data is not None and all(fragment is not None for fragment in parts_data):
@@ -142,8 +150,9 @@ def agents_integrity_violations(root: Path) -> list[str]:
             issues.append(f"AGENTS integrity: unreadable project entry: {error}")
         else:
             indexed_parts = re.findall(r"\]\((docs/agent/parts/[^)]+\.md)\)", entry_text)
-            if indexed_parts != part_names:
-                issues.append("AGENTS integrity: task index must link each ordered part exactly once")
+            expected_indexed_parts = [expected_global_constraints] + part_names
+            if indexed_parts != expected_indexed_parts:
+                issues.append("AGENTS integrity: task index must link global constraints first and each ordered part exactly once")
     # The original index is a historical archive, not the current root prefix.
     if originals_data and originals_data[0] is not None:
         if manifest.get("root_index_original_prefix_sha256") != hashlib.sha256(originals_data[0]).hexdigest():

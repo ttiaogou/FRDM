@@ -295,3 +295,12 @@ CI #1402 的唯一失败为业务证据 manifest 仍登记三个已合并的重�
 | 夹具收敛 | `MomoPrivateFollowUpRecoveryTest.kt`：`Field` 2→1；`BrowseGoldenClosureTest.kt`：`ManualTaskScheduler` 2→1（保留 `Entry` 类型及取消行为）；`BusinessMessageSessionProtectionTest.kt`：`FakeRepository` 2→1；`AiReplyDecisionAndDraftProtectionTest.kt`：`Scheduler`、`Input`、`Send` 各 2→1；`GestureRuntimeProtectionTest.kt`：`RecordingExecutor`、`FakeTaskScheduler`、`FakeDispatcher`、`FakeVisualizer` 各 2→1。所有提取均留在原测试文件内、保持 `private`；Browse `ManualTaskScheduler.Entry` 仍为该 scheduler 的嵌套类型。 |
 | 保护核验 | 五文件共745个静态 `@Test` 标注，逐文件92/132/245/199/77，前后不变；测试方法身份、输入和断言不变。测试源码路径数不变，无生产源码和门禁改动。 |
 | 状态 | 等待本批完整 CI。阶段余下参数化、重复断言及剩余场景审计；24项契约冲突未触及。 |
+
+
+### BGP-AUD-001：第00全局约束分片完整性登记修正（2026-12-03）
+
+| 项目 | 核验与处置 |
+|---|---|
+| 原始失败 | CI #1424：模块测试/业务证据门禁通过；架构测试报告 actual part inventory 与01–15清单不符、root task index 含额外00链接。失败来源是完整性门禁模型尚未登记近期新增的00全局约束分片。 |
+| 修正规则 | 完整性 manifest 增加单独的 `global_constraints` 记录；检测器要求固定00路径、哈希/字节数、磁盘文件和AGENTS索引恰好一次且先于01–15。仍验证15项按序和活手册串接；00不参与串接。 |
+| 测试与边界 | 新增00内容篡改、文件缺失、manifest缺项和索引漏链回归。仅改检测器、其测试和 `docs/agent/INTEGRITY.json`；没有修改AGENTS或任何规范分片。修正提交完整CI待验。 |
