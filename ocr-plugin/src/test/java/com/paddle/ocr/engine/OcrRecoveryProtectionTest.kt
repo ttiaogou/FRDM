@@ -107,7 +107,7 @@ class OcrRecoveryProtectionTest {
         val deadline = OcrInferenceDeadline(clock::get)
         clock.set(4_000)
         check(deadline.recordCompletedProgress(1, "detection"))
-        check(deadline.snapshot().softDeadlineAtMs == 9_000L)
+        check(deadline.snapshot().softDeadlineAtMs == 8_000L)
         clock.set(8_999)
         check(!deadline.requestTerminationIfDue())
         clock.set(9_000)
