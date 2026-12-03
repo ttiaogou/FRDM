@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.api.DisplayMetricsSnapshot
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.api.GesturePathCommand
 import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.gesture.GestureCommand
 import com.freedom.core.accessibility.gesture.GestureCoordinateRegion
@@ -43,6 +44,18 @@ import com.freedom.core.accessibility.gesture.GestureTrajectoryKind
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import org.junit.Assert.assertNotNull
 import com.freedom.core.accessibility.api.GestureDispatchPurpose
+
+// Positive proof of no platform call is deliberately distinct from an unknown outcome.
+// Preserve exact status checks as well as the safety fact; no generic non-ACCEPTED assertion.
+private fun assertNotDispatched(submission: GestureSubmission) {
+    assertEquals(GestureSubmission.DEFERRED_NOT_READY, submission)
+    assertEquals(ActionDispatchFact.NOT_DISPATCHED, submission.dispatchFact)
+}
+
+private fun assertDeferredNotDispatched(result: GestureExecutionResult?) {
+    assertEquals(GestureExecutionStatus.DEFERRED, result?.status)
+    assertEquals(ActionDispatchFact.NOT_DISPATCHED, result?.dispatchFact)
+}
 
 private class RecordingExecutor : InterruptibleGestureExecutor {
     var lastCommand: GestureCommand? = null
@@ -175,7 +188,7 @@ class GestureRuntimeProtectionTest {
                 executionContext = testContext
             )
 
-            assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+            assertNotDispatched(pipeline.execute(request) {})
             assertNull(executor.lastCommand)
             assertEquals(0, executor.executeCount)
         }
@@ -231,7 +244,7 @@ class GestureRuntimeProtectionTest {
             )
             metrics = metrics.copy(rotationDegrees = 90, widthPixels = 1920, heightPixels = 1080)
 
-            assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+            assertNotDispatched(pipeline.execute(request) {})
             assertEquals(0, executor.executeCount)
         }
 
@@ -265,7 +278,7 @@ class GestureRuntimeProtectionTest {
 
             requireNotNull(taskCoordinator.transfer(privateTaskLease, "AI_REPLY_RECEIVED_GREETINGS"))
 
-            assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+            assertNotDispatched(pipeline.execute(request) {})
             assertEquals(0, executor.executeCount)
         }
 
@@ -410,7 +423,7 @@ class GestureRuntimeProtectionTest {
     
             assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "active"), {}))
             assertEquals(GestureSubmission.ACCEPTED, coordinator.executeApproved(validSwipe(id = "only-pending"), {}))
-            assertEquals(GestureSubmission.REJECTED, coordinator.executeApproved(validSwipe(id = "overflow"), {}))
+            assertNotDispatched(coordinator.executeApproved(validSwipe(id = "overflow"), {}))
             assertEquals(listOf("show", "dispatch"), events)
     
             dispatcher.callbacks[0].onResult(GestureCompletion.COMPLETED)
@@ -493,9 +506,14 @@ class GestureRuntimeProtectionTest {
                 scheduler = scheduler
             )
             var targetCurrent = true
+            var targetChecks = 0
             var result: GestureExecutionResult? = null
             val listener = object : com.freedom.core.accessibility.gesture.GestureExecutionListener {
-                override fun isDispatchTargetCurrent(commandId: String) = targetCurrent
+                override fun isDispatchTargetCurrent(commandId: String): Boolean {
+                    assertEquals("stale-target", commandId)
+                    targetChecks++
+                    return targetCurrent
+                }
                 override fun onResult(value: GestureExecutionResult) { result = value }
                 override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
                     events += "unexpected-old-dispatch"
@@ -507,8 +525,10 @@ class GestureRuntimeProtectionTest {
                 validSwipe(id = "next-command"), {}))
             targetCurrent = false
             scheduler.runNext()
-            assertEquals(GestureExecutionStatus.REJECTED, result?.status)
-            assertEquals("dispatch_target_unverified", result?.reason)
+            assertDeferredNotDispatched(result)
+            assertEquals("deferred_not_ready;refresh_context_and_retry", result?.reason)
+            assertEquals(1, targetChecks)
+            assertEquals("stale-target", result?.commandId)
             assertTrue("Old command must not report a platform dispatch", "unexpected-old-dispatch" !in events)
             assertEquals(1, dispatcher.callbacks.size)
         }
@@ -533,7 +553,7 @@ class GestureRuntimeProtectionTest {
             scheduler.runNext()
     
             assertEquals(listOf("show"), events)
-            assertEquals(GestureExecutionStatus.REJECTED, result?.status)
+            assertDeferredNotDispatched(result)
             assertTrue(result?.reason.orEmpty().contains("pre_dispatch_revalidation_failed"))
         }
 
@@ -582,7 +602,7 @@ class GestureRuntimeProtectionTest {
             val coordinator = coordinator(dispatcher, visualizer)
             val submission = coordinator.executeApproved(validSwipe(), {})
 
-            assertEquals(GestureSubmission.REJECTED, submission)
+            assertNotDispatched(submission)
             assertEquals(listOf("show"), events)
         }
 
@@ -661,7 +681,7 @@ class GestureRuntimeProtectionTest {
 
             assertEquals(1, dispatcher.callbacks.size)
             assertEquals(listOf("show", "dispatch"), events)
-            assertEquals(GestureExecutionStatus.REJECTED, staleResult?.status)
+            assertDeferredNotDispatched(staleResult)
             assertTrue(staleResult?.reason.orEmpty().contains("task_lease_changed"))
             assertTrue(taskCoordinator.isCurrent(newLease))
         }
@@ -979,6 +999,56 @@ class GestureCommandCompilerTest {
 
 class GestureExecutionCoordinatorTest {
 
+    @Test
+    fun platformAttemptContradictingDeferralRetainsSerialSlotUntilRealTerminal() {
+        val events = mutableListOf<String>()
+        val callbacks = mutableListOf<GestureResultListener>()
+        val dispatcher = object : GestureExecutionPort {
+            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission =
+                error("The guarded platform boundary must be used")
+
+            override fun dispatchGesture(
+                spec: GestureSpec,
+                listener: GestureResultListener,
+                commandId: String?,
+                canDispatch: () -> Boolean,
+                onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                assertTrue(canDispatch())
+                onPlatformDispatch()
+                callbacks += listener
+                events += "dispatch:${commandId}"
+                return if (callbacks.size == 1) GestureSubmission.DEFERRED_NOT_READY
+                    else GestureSubmission.ACCEPTED
+            }
+        }
+        val visualizer = FakeVisualizer(events)
+        val coordinator = GestureExecutionCoordinator(
+            displayMetrics = { DisplayMetricsSnapshot(1_080, 2_400, 3f) },
+            dispatcher = dispatcher, visualizer = visualizer
+        )
+        val results = mutableListOf<GestureExecutionResult>()
+        assertEquals(GestureSubmission.ACCEPTED,
+            coordinator.executeApproved(validSwipe(id = "conflicting-platform")) { results += it })
+        val duplicate = coordinator.executeApproved(validSwipe(id = "conflicting-platform")) { results += it }
+        assertEquals(GestureSubmission.REJECTED, duplicate)
+        assertEquals(ActionDispatchFact.UNKNOWN, duplicate.dispatchFact)
+        assertEquals(GestureSubmission.ACCEPTED,
+            coordinator.executeApproved(validSwipe(id = "after-platform")) { results += it })
+        assertEquals(1, callbacks.size)
+        assertTrue(results.isEmpty())
+        assertEquals(listOf("conflicting-platform"), visualizer.shownCommandIds)
+
+        callbacks[0].onResult(GestureCompletion.COMPLETED)
+        assertEquals(2, callbacks.size)
+        assertEquals(listOf("conflicting-platform", "after-platform"), visualizer.shownCommandIds)
+        assertEquals("conflicting-platform", results.single().commandId)
+        assertEquals(ActionDispatchFact.COMPLETED, results.single().dispatchFact)
+        callbacks[1].onResult(GestureCompletion.COMPLETED)
+        assertEquals(listOf("conflicting-platform", "after-platform"), results.map { it.commandId })
+        assertTrue(results.all { it.dispatchFact == ActionDispatchFact.COMPLETED })
+    }
+
 
     @Test
     fun synchronousReadinessDeferralEndsPreviewWithoutDuplicatingCallerResult() {
@@ -1205,7 +1275,7 @@ class GestureExecutionCoordinatorTest {
         val invalid = validSwipe(xEnd = 1_200f)
         val submission = coordinator.executeApproved(invalid, {})
 
-        assertEquals(GestureSubmission.REJECTED, submission)
+        assertNotDispatched(submission)
         assertTrue(events.isEmpty())
     }
 
@@ -1230,7 +1300,7 @@ class GestureExecutionCoordinatorTest {
             description = "linear swipe must be rejected"
         )
 
-        assertEquals(GestureSubmission.REJECTED, coordinator.executeApproved(linear, {}))
+        assertNotDispatched(coordinator.executeApproved(linear, {}))
         assertTrue(events.isEmpty())
     }
 
@@ -1259,7 +1329,7 @@ class GestureExecutionCoordinatorTest {
             description = "collinear cubic must be rejected"
         )
 
-        assertEquals(GestureSubmission.REJECTED, coordinator.executeApproved(degenerate, {}))
+        assertNotDispatched(coordinator.executeApproved(degenerate, {}))
         assertTrue(events.isEmpty())
     }
 
@@ -1281,7 +1351,7 @@ class GestureExecutionCoordinatorTest {
             description = "drag must contain a Bezier segment"
         )
 
-        assertEquals(GestureSubmission.REJECTED, coordinator.executeApproved(drag, {}))
+        assertNotDispatched(coordinator.executeApproved(drag, {}))
         assertTrue(events.isEmpty())
     }
 
@@ -1342,7 +1412,7 @@ class GestureExecutionCoordinatorTest {
 
         latePlatformCallback.onResult(GestureCompletion.COMPLETED)
         assertEquals(GestureExecutionStatus.CANCELLED, results["old-platform"]?.status)
-        assertEquals(GestureExecutionStatus.REJECTED, results["old-queued"]?.status)
+        assertDeferredNotDispatched(results["old-queued"])
         assertTrue(results["old-queued"]?.reason.orEmpty().contains("task_lease_changed"))
         assertEquals(2, dispatcher.callbacks.size)
         assertEquals(listOf("show", "dispatch", "show", "dispatch"), events)
@@ -1390,7 +1460,7 @@ class GestureExecutionCoordinatorTest {
         // The timer callback is still scheduled, but no old lease may reach Android.
         scheduler.runNext()
         assertEquals(0, dispatcher.callbacks.size)
-        assertEquals(GestureExecutionStatus.REJECTED, oldResult?.status)
+        assertDeferredNotDispatched(oldResult)
         assertTrue(oldResult?.reason.orEmpty().contains("task_lease_changed"))
         assertEquals(0, scheduler.pendingCount)
 
@@ -1437,7 +1507,7 @@ class GestureExecutionCoordinatorTest {
         runGeneration = 1L
         dispatcher.callbacks[0].onResult(GestureCompletion.COMPLETED)
 
-        assertEquals(GestureExecutionStatus.REJECTED, queuedResult?.status)
+        assertDeferredNotDispatched(queuedResult)
         assertTrue(queuedResult?.reason.orEmpty().contains("run_generation_changed"))
         assertEquals(1, dispatcher.callbacks.size)
         assertEquals(listOf("run-active"), visualizer.shownCommandIds)
@@ -2261,7 +2331,7 @@ class GesturePolicyPipelineTest {
             id = "directional-axis-mismatch",
             intent = (request.intent as GestureIntent.DirectionalSwipe).copy(angleDegrees = 45f)
         )
-        assertEquals(GestureSubmission.REJECTED, pipeline.execute(invalid) {})
+        assertNotDispatched(pipeline.execute(invalid) {})
     }
 
     @Test
@@ -2293,13 +2363,13 @@ class GesturePolicyPipelineTest {
             assertTrue(gesture.durationMs + gesture.additionalStrokes.sumOf { it.durationMs } in 120L..1200L)
             assertTrue(diagnostics.any { "algorithm=IMAGE_PAGING_HORIZONTAL" in it })
             val narrow = request.copy(intent = GestureIntent.ImagePagingSwipe(ScreenRect(100, 100, 200, 1800), direction))
-            assertEquals(GestureSubmission.REJECTED, pipeline.execute(narrow) {})
+            assertNotDispatched(pipeline.execute(narrow) {})
             assertEquals(1, executor.executeCount)
             val belowOriginalMinimum = request.copy(
                 id = "image-paging-below-minimum-${direction.name}",
                 intent = GestureIntent.ImagePagingSwipe(ScreenRect(100, 100, 350, 1800), direction)
             )
-            assertEquals(GestureSubmission.REJECTED, pipeline.execute(belowOriginalMinimum) {})
+            assertNotDispatched(pipeline.execute(belowOriginalMinimum) {})
             assertEquals(1, executor.executeCount)
         }
     }
@@ -2393,7 +2463,7 @@ class GesturePolicyPipelineTest {
             executionContext = testContext
         )
 
-        assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+        assertNotDispatched(pipeline.execute(request) {})
         assertNull(executor.lastCommand)
     }
 
@@ -2483,7 +2553,7 @@ class GesturePolicyPipelineTest {
         )
         liveMetrics = liveMetrics.copy(widthPixels = 1920, heightPixels = 1080, rotationDegrees = 90)
 
-        assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+        assertNotDispatched(pipeline.execute(request) {})
         assertEquals(0, executor.executeCount)
         assertTrue(diagnostics.any {
             it.contains("stage=command_compilation") &&
@@ -2517,7 +2587,7 @@ class GesturePolicyPipelineTest {
         )
         runGeneration++
 
-        assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+        assertNotDispatched(pipeline.execute(request) {})
         assertEquals(0, executor.executeCount)
     }
 
@@ -2554,7 +2624,7 @@ class GesturePolicyPipelineTest {
             executionContext = contextCapturedWithoutTask
         )
 
-        assertEquals(GestureSubmission.REJECTED, pipeline.execute(request) {})
+        assertNotDispatched(pipeline.execute(request) {})
         assertEquals(0, executor.executeCount)
     }
 
