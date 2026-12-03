@@ -91,22 +91,6 @@ class RunSessionCoordinator(
 
     fun isRuntimeReady(mode: RunMode): Boolean = currentWriteRoute()?.mode == mode
 
-    /**
-     * Read-only notification scope for a verified nested private page. Route and lease
-     * remain the sole authority; the readiness snapshot only supplies fresh window evidence.
-     */
-    internal fun PageRuntimeSessionState.acceptsPrivateChildReadiness(
-        expectedLease: TaskLease,
-        window: WindowRef,
-        readiness: TargetAppReadinessSnapshot,
-        currentRoute: PageRuntimeSessionState?,
-        currentLease: TaskLease?
-    ): Boolean =
-        taskId == "AI_REPLY_PRIVATE_MESSAGES" && mode == RunMode.AI_REPLY &&
-            expectedLease.taskId == taskId && expectedLease.runGeneration == runGeneration &&
-            readiness.isReadyForWindow(window, RunMode.AI_REPLY) && currentRoute == this &&
-            currentLease == expectedLease
-
     private fun finishPageUserRun(stopped: Boolean, reason: String) {
         cancelCurrentPageObservation()
         val cleanup = runCatching { onUserRunEnded() }

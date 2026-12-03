@@ -140,8 +140,11 @@ class PageRecoveryHandoffTest {
             windowId = window.windowId, pageGeneration = window.generation
         )
         fun accepts(evidence: com.freedom.core.runtime.TargetAppReadinessSnapshot = ready) =
-            route.acceptsPrivateChildReadiness(lease, window, evidence,
-                f.coordinator.currentWriteRoute(), f.tasks.currentLease())
+            route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
+                route.mode == RunMode.AI_REPLY &&
+                lease.taskId == route.taskId && lease.runGeneration == route.runGeneration &&
+                evidence.isReadyForWindow(window, RunMode.AI_REPLY) &&
+                f.coordinator.currentWriteRoute() == route && f.tasks.currentLease() == lease
         assertFalse(accepts(ready.copy(status = com.freedom.core.runtime.TargetAppReadinessStatus.STARTING)))
         assertFalse(accepts(ready.copy(pageGeneration = 25L)))
         assertFalse(accepts(ready.copy(windowId = 2105)))
@@ -157,16 +160,22 @@ class PageRecoveryHandoffTest {
         assertTrue(f.tasks.release(lease))
         val replacement = requireNotNull(f.tasks.tryAcquire(task, f.clock.current()))
         assertFalse(accepts())
-        assertTrue(route.acceptsPrivateChildReadiness(replacement, window, ready,
-            f.coordinator.currentWriteRoute(), f.tasks.currentLease()))
+        assertTrue(route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
+            route.mode == RunMode.AI_REPLY &&
+            replacement.taskId == route.taskId && replacement.runGeneration == route.runGeneration &&
+            ready.isReadyForWindow(window, RunMode.AI_REPLY) &&
+            f.coordinator.currentWriteRoute() == route && f.tasks.currentLease() == replacement)
         f.unknown()
         assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
         f.verifiedNestedPage()
         assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
         val recovered = requireNotNull(f.coordinator.currentWriteRoute())
         f.coordinator.stop("user stop")
-        assertFalse(recovered.acceptsPrivateChildReadiness(replacement, window, ready,
-            f.coordinator.currentWriteRoute(), f.tasks.currentLease()))
+        assertFalse(recovered.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
+            recovered.mode == RunMode.AI_REPLY &&
+            replacement.taskId == recovered.taskId && replacement.runGeneration == recovered.runGeneration &&
+            ready.isReadyForWindow(window, RunMode.AI_REPLY) &&
+            f.coordinator.currentWriteRoute() == recovered && f.tasks.currentLease() == replacement)
     }
 
     @Test fun recoveryDiagnosticsRetainSameTaskRouteAndActualNotificationOrder() {
