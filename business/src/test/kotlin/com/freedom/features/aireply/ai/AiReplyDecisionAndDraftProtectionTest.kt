@@ -2072,7 +2072,8 @@ class VisibleDraftFlowTest {
         private val sendPort: ChatDraftSendPort? = null,
         private val segmentRepository: ReplySegmentTaskRepository? = null,
         private val taskRepository: ReplyTaskRepository? = null,
-        private val policyRegistry: PolicyRegistry = AiReplyPolicyRegistry
+        private val policyRegistry: PolicyRegistry = AiReplyPolicyRegistry,
+        private val backgroundExecutor: Executor = Executor { it.run() }
     ) {
         val tasks = mutableListOf<() -> Unit>()
         val scheduledDelays = mutableListOf<Long>()
@@ -2158,7 +2159,7 @@ class VisibleDraftFlowTest {
                         return gateway.decide(request)
                     }
                 }
-            } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now }, chooseRandomInt = { min, _ -> min },
+            } }, backgroundExecutor = backgroundExecutor, nowMillis = { now }, chooseRandomInt = { min, _ -> min },
             sendPort = sendPort,
             replySegmentTaskRepository = segmentRepository,
             replyTaskRepository = taskRepository,
@@ -4218,13 +4219,15 @@ class VisibleDraftFlowTest {
         assertTrue(f.logs.any { it.contains("SEND_PRECHECKPOINT_NOT_DURABLE") || it.contains("NOT_DURABLE") })
     }
 
-    @Test fun technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts() {
+    @Test fun technicalPreSendFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
-        f.fail = true
-        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
-        f.drain()
+        val f = Fixture(
+            segmentRepository = segments,
+            taskRepository = tasks,
+            backgroundExecutor = Executor { throw RejectedExecutionException("test executor rejection") }
+        )
+        assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
         assertEquals(1, f.preSendFailures.size)
         val first = f.preSendFailures.single()
         assertEquals("greeting-visit", first.visitToken)
@@ -4237,10 +4240,9 @@ class VisibleDraftFlowTest {
         assertFalse(f.coordinator.isConversationReturnBlocked)
 
         f.now = 30_001L
-        assertTrue(f.coordinator.generateVisibleDraft(
+        assertFalse(f.coordinator.generateVisibleDraft(
             f.batch.copy(capturedAtMillis = 2L), f.snapshot, visitToken = "greeting-visit"
         ))
-        f.drain()
         assertEquals(2, f.preSendFailures.size)
         val second = f.preSendFailures.last()
         assertEquals(2, second.attempts)
@@ -4254,10 +4256,9 @@ class VisibleDraftFlowTest {
             f.batch.copy(capturedAtMillis = 3L), f.snapshot, visitToken = "greeting-visit"
         ))
         f.coordinator.releaseDeferredGreetingModelFailure(second)
-        assertTrue(f.coordinator.generateVisibleDraft(
+        assertFalse(f.coordinator.generateVisibleDraft(
             f.batch.copy(capturedAtMillis = 4L), f.snapshot, visitToken = "greeting-visit"
         ))
-        f.drain()
         assertEquals(1, f.preSendFailures.last().attempts)
     }
 
@@ -4372,10 +4373,12 @@ class VisibleDraftFlowTest {
     @Test fun modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
-        f.fail = true
-        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
-        f.drain()
+        val f = Fixture(
+            segmentRepository = segments,
+            taskRepository = tasks,
+            backgroundExecutor = Executor { throw RejectedExecutionException("test executor rejection") }
+        )
+        assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
 
         val failure = f.preSendFailures.single()
         assertTrue(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
