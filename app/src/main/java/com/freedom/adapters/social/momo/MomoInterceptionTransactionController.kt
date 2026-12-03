@@ -14,6 +14,10 @@ internal class MomoInterceptionState {
     var interceptionLastAction: MomoInterceptionRecoveryPolicy.Action? = null
     var interceptionRetryAttempt = 0
     @Volatile var interceptionRetryNotBefore = 0L
+    // Only an exact terminal NOT_DISPATCHED receipt can mark this admission wait.
+    @Volatile var deferredAdmissionStage: PrivateFollowUpStage? = null
+    @Volatile var readyDuringStep = false
+    @Volatile var uncertainGesture = false
 }
 
 /** Live interception observation and stage progression; the parent still owns checkpoint and dispatch. */
@@ -149,6 +153,9 @@ internal class MomoInterceptionTransactionController(
             child.interceptionState.interceptionLastAction = action
             child.interceptionState.interceptionRetryAttempt = 0
             child.interceptionState.interceptionRetryNotBefore = 0L
+            child.interceptionState.deferredAdmissionStage = null
+            child.interceptionState.readyDuringStep = false
+            child.interceptionState.uncertainGesture = false
             child.stageStartedAt = SystemClock.uptimeMillis()
             child.lastWaitReason = null
             onLog("PRIVATE_INTERCEPTION RECONCILED page=$page;action=$action;verifiedOn=${decision.verifiedOn}")

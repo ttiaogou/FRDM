@@ -19,7 +19,7 @@ import org.junit.Test
 
 /** Adapter-level evidence tests shared by the private-message child flows. */
 class MomoPrivateFollowUpRecoveryTest {
-    private class Fixture {
+    private class Fixture(interception: Boolean = false) {
         val pkg = "com.immomo.momo"
         val original = WindowRef(pkg, "ChatActivity", 6L, 2104)
         var live: WindowRef? = original
@@ -64,7 +64,7 @@ class MomoPrivateFollowUpRecoveryTest {
             nowUptimeMs = { now }
         )
         init {
-            assertTrue(controller.beginPrivateFollowUp(target, "original-child", false,
+            assertTrue(controller.beginPrivateFollowUp(target, "original-child", interception,
                 { checkpointAccepted }, { task.isCurrent(lease) }))
         }
         val child get() = requireNotNull(controller.current())
@@ -171,6 +171,113 @@ class MomoPrivateFollowUpRecoveryTest {
         }
         assertFalse(f.controller.onPageRouteReady())
         assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+    }
+
+    @Test fun interceptionDeferredControlWakesOnReadyButStillRequiresFreshAuthorityAndCheckpoint() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_OPEN_CONTROL
+        child.interceptionState.interceptionLastAction = Action.OPEN_CONTROL
+        var submissions = 0
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            submissions++
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_OPEN_CONTROL, child.stage)
+        assertTrue(child.interceptionState.interceptionRetryNotBefore > f.now)
+        assertTrue(f.anomalies.contains("UNKNOWN_INTERCEPTION_ADMISSION_TARGET"))
+        assertTrue(f.controller.onPageRouteReady())
+        assertEquals(0L, child.interceptionState.interceptionRetryNotBefore)
+        assertEquals(1, submissions) // READY has no write side effect.
+        assertFalse(f.controller.onPageRouteReady())
+        f.writeAllowed = false
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            error("READY cannot grant a write")
+        }
+        f.writeAllowed = true
+        f.checkpointAccepted = false
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            error("READY cannot bypass persistence")
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        f.checkpointAccepted = true
+        f.now += 3000L
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            submissions++
+            GestureSubmission.ACCEPTED
+        }
+        assertEquals(2, submissions)
+        assertTrue(child.inFlight)
+    }
+
+    @Test fun interceptionPredispatchCancelledBackWakesAndPreservesVerifiedOn() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        child.interceptionState.switchVerifiedOn = true
+        child.interceptionState.interceptionLastAction = Action.BACK
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        val stale = requireNotNull(callback)
+        val cancellation = com.freedom.core.accessibility.gesture.GestureExecutionResult(
+            "back", GestureExecutionStatus.CANCELLED,
+            "accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26")
+        assertEquals(GestureExecutionStatus.DEFERRED, MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
+        stale(MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_BACK, child.stage)
+        assertTrue(f.controller.onPageRouteReady())
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        assertEquals(Action.BACK, MomoInterceptionRecoveryPolicy.reconcile(Page.SETTINGS_ON, true).action)
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        stale(GestureExecutionStatus.DEFERRED) // Old ticket must not release the new attempt.
+        assertTrue(child.inFlight)
+        requireNotNull(callback)(GestureExecutionStatus.COMPLETED)
+        assertFalse(f.controller.onPageRouteReady())
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        assertEquals(Action.COMPLETE, MomoInterceptionRecoveryPolicy.reconcile(Page.ORIGINAL_CHAT, true).action)
+    }
+
+    @Test fun interceptionReadyRaceNeverRetiresUnknownOrCompletedGestureBackoff() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        child.interceptionState.switchVerifiedOn = true
+        val cancel = com.freedom.core.accessibility.gesture.GestureExecutionResult(
+            "back", GestureExecutionStatus.CANCELLED,
+            "cancellation_requested=accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26;platform_result=CANCELLED;platform_reason=android_gesture_cancelled")
+        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
+        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel.copy(reason = "android_gesture_cancelled")))
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        assertFalse(f.controller.onPageRouteReady()) // Still in flight.
+        requireNotNull(callback)(MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
+        assertTrue(child.interceptionState.interceptionRetryNotBefore > f.now)
+        assertFalse(f.controller.onPageRouteReady())
+        assertTrue(f.anomalies.contains("UNKNOWN_INTERCEPTION_READY_RESULT_RECHECK_REQUIRED"))
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        f.now += 3000L
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        requireNotNull(callback)(GestureExecutionStatus.DEFERRED)
+        assertEquals(0L, child.interceptionState.interceptionRetryNotBefore)
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_BACK, child.stage)
+        assertTrue(child.interceptionState.switchVerifiedOn)
     }
 
     @Test fun ambiguousSendDoesNotReopenAlbumEvenAfterTimeout() {

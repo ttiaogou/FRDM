@@ -5847,6 +5847,7 @@ internal class MomoSocialAdapter(
         resolve: (AccessibilityNodeInfo, WindowRef) -> T?,
         boundsOf: (T) -> ScreenRect,
         onPlatformDispatched: (String, Long) -> Unit = { _, _ -> },
+        admissionStatus: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> GestureExecutionStatus = { it.status },
         onGestureResult: (GestureExecutionStatus) -> Unit
     ): GestureSubmission {
         val lease = target.taskLease ?: return GestureSubmission.DEFERRED_NOT_READY
@@ -5921,7 +5922,7 @@ internal class MomoSocialAdapter(
                         override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
                             if (!permit.matchesCommand(result.commandId) ||
                                 !activeAlbumSelectorPermit.compareAndSet(permit, null)) return
-                            if (runCatching(ownsTransaction).getOrDefault(false)) onGestureResult(result.status)
+                            if (runCatching(ownsTransaction).getOrDefault(false)) onGestureResult(admissionStatus(result))
                         }
                     }
                 )
@@ -6324,6 +6325,11 @@ internal class MomoSocialAdapter(
                         }
                     }
                 }, boundsOf = { it },
+                admissionStatus = { result ->
+                    val status = MomoInterceptionRecoveryPolicy.admissionStatus(result)
+                    if (status != result.status) onLog("PRIVATE_INTERCEPTION PRE_DISPATCH_CANCELLED action=$action;dispatch=NOT_DISPATCHED")
+                    status
+                },
                 onGestureResult = callback
             )
         }

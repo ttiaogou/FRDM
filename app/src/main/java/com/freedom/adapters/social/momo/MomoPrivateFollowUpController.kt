@@ -151,7 +151,27 @@ internal class MomoPrivateFollowUpController(
      * live parent transaction; submitPrivateFollowUpStep independently gates every write. */
     fun onPageRouteReady(): Boolean {
         val child = privateFollowUp ?: return false
-        if (child.interception || !followUpCurrent(child) || child.inFlight ||
+        if (!followUpCurrent(child)) return false
+        if (child.interception) {
+            val state = child.interceptionState
+            // READY may race the terminal callback; retain only this outstanding
+            // step's observation, never use it to release an unresolved command.
+            if (child.inFlight || state.deferredAdmissionStage == null) {
+                if (child.inFlight && state.interceptionRetryNotBefore > nowUptimeMs())
+                    state.readyDuringStep = true
+                else if (state.uncertainGesture && state.interceptionRetryNotBefore > nowUptimeMs())
+                    followUpWait(child, "UNKNOWN_INTERCEPTION_READY_RESULT_RECHECK_REQUIRED")
+                return false
+            }
+            if (state.deferredAdmissionStage != child.stage) {
+                followUpWait(child, "UNKNOWN_INTERCEPTION_READY_ADMISSION_STAGE_MISMATCH")
+                return false
+            }
+            if (state.interceptionRetryNotBefore <= nowUptimeMs()) return false
+            retireInterceptionAdmissionBackoff(child)
+            return true
+        }
+        if (child.inFlight ||
             child.image.sendAttempt != null ||
             child.image.deferredAdmissionStage != child.stage ||
             child.image.navigationAdmissionNotBefore <= nowUptimeMs()) return false
@@ -160,6 +180,16 @@ internal class MomoPrivateFollowUpController(
         child.image.navigationAttempt = 0
         onLog("${child.logPrefix} ROUTE_READY_WAKE stage=${child.stage};freshObservation=true;writeGranted=false")
         return true
+    }
+
+    /** READY retires only admission wait; the next observer re-reads the live page. */
+    private fun retireInterceptionAdmissionBackoff(child: PrivateFollowUpTransaction) {
+        val state = child.interceptionState
+        state.deferredAdmissionStage = null
+        state.readyDuringStep = false
+        state.interceptionRetryNotBefore = 0L
+        state.interceptionRetryAttempt = 0
+        onLog("${child.logPrefix} ROUTE_READY_WAKE stage=${child.stage};freshObservation=true;writeGranted=false;dispatch=NOT_DISPATCHED;verifiedOn=${state.switchVerifiedOn}")
     }
 
     /** Persist before submission. Never replay an ambiguous album send; reconcile live results. */
@@ -185,6 +215,9 @@ internal class MomoPrivateFollowUpController(
             )
         }
         if (child.interception) {
+            child.interceptionState.deferredAdmissionStage = null
+            child.interceptionState.readyDuringStep = false
+            child.interceptionState.uncertainGesture = false
             child.interceptionState.interceptionRetryAttempt = (child.interceptionState.interceptionRetryAttempt + 1).coerceAtMost(6)
             child.interceptionState.interceptionRetryNotBefore = nowUptimeMs() + maxOf(
                 2_000L,
@@ -217,9 +250,18 @@ internal class MomoPrivateFollowUpController(
         fun settle(status: GestureExecutionStatus?) {
             if (!followUpCurrent(child) || child.stepTicket != ticket || !child.inFlight) return
             if (child.interception) {
-                child.interceptionState.interceptionRetryNotBefore = maxOf(
-                    child.interceptionState.interceptionRetryNotBefore, nowUptimeMs() + 2_000L
+                val state = child.interceptionState
+                state.interceptionRetryNotBefore = maxOf(
+                    state.interceptionRetryNotBefore, nowUptimeMs() + 2_000L
                 )
+                if (status == GestureExecutionStatus.DEFERRED) {
+                    // Only positive non-dispatch proof returns to the source. The
+                    // actual next action must come from fresh page reconciliation.
+                    child.stage = previous
+                    state.deferredAdmissionStage = previous
+                } else {
+                    state.uncertainGesture = status != GestureExecutionStatus.COMPLETED
+                }
             } else if (imageRetry || (next == PrivateFollowUpStage.WAIT_SEND_RESULT && child.image.sendAttempt != null)) {
                 child.image.imageRetryNotBefore = maxOf(child.image.imageRetryNotBefore, nowUptimeMs() + 2_000L)
             } else if (status == GestureExecutionStatus.DEFERRED && child.image.sendAttempt == null) {
@@ -235,6 +277,21 @@ internal class MomoPrivateFollowUpController(
             }
             child.inFlight = false
             onLog("${child.logPrefix} GESTURE_RESULT stage=$next;status=${status ?: "UNKNOWN"};reconcile=true")
+            if (child.interception) {
+                val state = child.interceptionState
+                val readyObserved = state.readyDuringStep
+                state.readyDuringStep = false
+                if (status == GestureExecutionStatus.DEFERRED) {
+                    onLog("${child.logPrefix} ADMISSION_DEFERRED source=$previous;dispatch=NOT_DISPATCHED;verifiedOn=${state.switchVerifiedOn}")
+                    // Existing unified fault path captures the rejected target/page;
+                    // no ordinary successful gesture delay is classified as a fault.
+                    followUpWait(child, "UNKNOWN_INTERCEPTION_ADMISSION_TARGET")
+                    if (readyObserved && state.deferredAdmissionStage == child.stage)
+                        retireInterceptionAdmissionBackoff(child)
+                } else if (readyObserved && state.uncertainGesture) {
+                    followUpWait(child, "UNKNOWN_INTERCEPTION_READY_RESULT_RECHECK_REQUIRED")
+                }
+            }
         }
         val submission = runCatching { action { status -> settle(status) } }
             .getOrDefault(GestureSubmission.REJECTED)

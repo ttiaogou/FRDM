@@ -1,5 +1,8 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+
 /** Pure state reconciliation for the existing private interception child. */
 internal object MomoInterceptionRecoveryPolicy {
     enum class Page {
@@ -9,6 +12,19 @@ internal object MomoInterceptionRecoveryPolicy {
     }
     enum class Action { OPEN_SETTINGS, OPEN_CONTROL, ENABLE, DISMISS, BACK, COMPLETE, WAIT }
     data class Decision(val action: Action, val verifiedOn: Boolean)
+
+    // The coordinator's page-transition pre-dispatch/queued cancellation receipt has
+    // this exact shape. After platform submission its terminal reason instead includes
+    // cancellation_requested/platform_result, and remains UNKNOWN. Do not infer
+    // non-dispatch from a missing onDispatched callback or a generic CANCELLED status.
+    private val pageTransitionBeforeDispatch = Regex(
+        "accessibility_window_or_activity_transition;(?:queued_command_invalidated;)?submittedPageGeneration=[0-9]+;currentPageGeneration=[0-9]+"
+    )
+
+    fun admissionStatus(result: GestureExecutionResult): GestureExecutionStatus =
+        if (result.status == GestureExecutionStatus.CANCELLED &&
+            pageTransitionBeforeDispatch.matches(result.reason)) GestureExecutionStatus.DEFERRED
+        else result.status
 
     /** The caller must first prove that the unique, visible status node exists. */
     fun settingsChecked(text: String): Boolean? = when (text.trim()) {

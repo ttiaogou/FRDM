@@ -239,3 +239,9 @@
 - 图片识别器在原有拒绝分支产生稳定原因码；真实子事务第一次及持续失败使用统一 typed ingress、独立精确 trigger sequence、匿名事务关联及现场窗口，复用原有截图/节点采集和导出。只读重检不改变业务结果或权限；截图失败与节点缺失仍明确标注，不将其他页面冒充现场。
 - 保留原有总配额（WARN 16、节点树 16、截图字节上限与 worker 不变），其中各 4 个 WARN/节点树名额不允许低优先级上下文耗尽。原先已存在截图字节保留策略。本次不承诺设备不可用、同优先级预算耗尽、进程强杀或截图忙时百分百捕获；匿名 first/persistent 事件不伪造恢复终态。
 - 回归映射：`MomoPrivateFollowUpRecoveryTest` 校验实际拒绝分支与正常成功；`RunDiagnosticsStabilityTest` 校验 20 个早期 context 告警后仍保留 4 个 UNKNOWN 故障截图及精确节点链接、总上限不增加。CI PENDING，真机 NOT_RUN。
+
+## 2026-12-03 消息拦截准入退避续接（批次 D）
+
+- 基线 `09d4f13e4aaa8079e97acda0926efa8494d1d845`，CI 47066511650 成功。真机 ZIP 164737-798：16:46:24.175 入口明确 DEFERRED_NOT_READY，READY 后仍等 2.275s；16:47:21.946 返回命令 CANCEL_BEFORE_PLATFORM_DISPATCH（25→26），READY 后仍等 2.258s。两次均最终完成，非图片结果确认阻塞。
+- PP-20261203-INTERCEPTION-D：沿用现有父事务 READY 唤醒入口，仅 DEFERRED 或协调器确切页面代次派发前取消回执退回源阶段并退休准入退避；普通 CANCELLED/FAILED/REJECTED、检查点失败和正常完成保留原核验及节律。READY 与回调竞态保留同一步只读通知；重新观察页面、重新定位、租约与检查点原位校验，保留开关已开启证明。使用批次 C 统一故障取证入口，不新增导出。
+- 回归映射：`MomoPrivateFollowUpRecoveryTest` 增加 3 个现有父事务回归场景：入口明确未派发与 READY、确切派发前取消返回及 ON/旧回调保护、未知平台结果与 READY 竞态隔离。CI PENDING；真机 NOT_RUN。未改变页面指纹/手势算法/全局节律。
