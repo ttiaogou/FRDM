@@ -234,3 +234,14 @@
 ### 第五阶段第一批 CI 反馈
 
 CI #1395 的唯一 Kotlin 编译根因为跨文件搬移后仍引用 file-private 的 `cardOnlySearchBatch`。只调整测试 helper 可见范围，保持实现不变；新 CI 验证待完成。架构检测及双 APK 在该运行中通过。
+
+
+### BGP-AUD-001：第五阶段第二批夹具核验（2026-12-03）
+
+| 项目 | 复核与处置 |
+|---|---|
+| 基线与前批验证 | 当前仅操作 `PP-DEV`；基线 HEAD `c731fa51311415d26e00fddac38b334ae67c83bb`。CI #1396 / run 46987127371 完整成功：架构检查、全模块测试、Freedom 与 OCR debug APK 均通过，CodeQL 条件跳过。 |
+| 去重候选审查 | 对 45 个 Kotlin/Java/Python 测试源码做同名类和类体比对。发现多组跨外层测试类的同名 fixture；部分嵌套类型、状态或调度语义不一致，未合并。两份 gesture-runtime `FakeTaskScheduler` 类体不同，保留。 |
+| 本批抽取 | `AiTransportSecurityProtectionTest.kt` 内两份完全一致的 `FakeConnection`（HTTP 状态、响应流、请求体和请求头记录行为相同，无外层状态捕获）合为一个文件私有 fixture。18 个测试方法身份及 `@Test` 数量保持不变，不改场景、断言、生产代码或准入登记。 |
+| 冲突隔离 | 24 项 `CONTRACT_CONFLICT` 仍等待后续裁决；未修改冲突用例、预期或生产契约。 |
+| 阶段状态 | 等待本提交 CI。参数化/重复场景与断言审查、CI 效率审查尚未完成；不得据此宣告第五阶段完结。 |

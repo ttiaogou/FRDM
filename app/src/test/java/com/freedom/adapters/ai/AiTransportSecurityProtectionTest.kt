@@ -17,6 +17,26 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 
+private class FakeConnection(
+    url: URL,
+    private val status: Int,
+    private val responseBody: String
+) : HttpURLConnection(url) {
+    val requestBody = ByteArrayOutputStream()
+    val requestProperties = linkedMapOf<String, String>()
+
+    override fun connect() = Unit
+    override fun disconnect() = Unit
+    override fun usingProxy(): Boolean = false
+    override fun getOutputStream() = requestBody
+    override fun getInputStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
+    override fun getErrorStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
+    override fun getResponseCode(): Int = status
+    override fun setRequestProperty(key: String, value: String) {
+        requestProperties[key] = value
+    }
+}
+
 class AiHttpTransportSupportTest {
     @Test
     fun endpointKeepsProviderPathAndRejectsNonHttps() {
@@ -319,25 +339,7 @@ class DeepSeekAiModelTransportTest {
         responseFormat = format
     )
 
-    private class FakeConnection(
-        url: URL,
-        private val status: Int,
-        private val responseBody: String
-    ) : HttpURLConnection(url) {
-        val requestBody = ByteArrayOutputStream()
-        val requestProperties = linkedMapOf<String, String>()
-
-        override fun connect() = Unit
-        override fun disconnect() = Unit
-        override fun usingProxy(): Boolean = false
-        override fun getOutputStream() = requestBody
-        override fun getInputStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
-        override fun getErrorStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
-        override fun getResponseCode(): Int = status
-        override fun setRequestProperty(key: String, value: String) {
-            requestProperties[key] = value
-        }
-    }
+    
 }
 
 class OpenAiCompatibleAiModelTransportTest {
@@ -460,23 +462,5 @@ class OpenAiCompatibleAiModelTransportTest {
         responseFormat = format
     )
 
-    private class FakeConnection(
-        url: URL,
-        private val status: Int,
-        private val responseBody: String
-    ) : HttpURLConnection(url) {
-        val requestBody = ByteArrayOutputStream()
-        val requestProperties = linkedMapOf<String, String>()
-
-        override fun connect() = Unit
-        override fun disconnect() = Unit
-        override fun usingProxy(): Boolean = false
-        override fun getOutputStream() = requestBody
-        override fun getInputStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
-        override fun getErrorStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
-        override fun getResponseCode(): Int = status
-        override fun setRequestProperty(key: String, value: String) {
-            requestProperties[key] = value
-        }
-    }
+    
 }

@@ -112,3 +112,11 @@
 
 - CI #1395 / run 46986214588 对结构搬移提交 `bd5d86acbcddb1283756b1b181eeaf863ab07d16`：架构检测 PASS，Kotlin 测试编译失败，定位为新文件调用旧文件级 `private fun cardOnlySearchBatch`；Freedom 与 OCR debug APK 构建均 PASS。没有发现断言或行为失败，因为 business 测试源码未完成编译。
 - 修正仅将该既有测试 helper 的可见范围从文件私有调整为 business test source-set 内部可见，函数体与输入/结果不变；不改生产代码、测试方法、夹具数据或断言。下一次 CI 结果待核。
+
+
+### 第五阶段第二批夹具核验与CI（2026-12-03）
+
+- CI #1396 / run 46987127371 对修正提交 `c731fa51311415d26e00fddac38b334ae67c83bb` 完整成功：架构边界、全模块行为/手势测试、Freedom debug APK、OCR 插件 debug APK 均 PASS；CodeQL 按条件跳过。第一批跨文件 helper 可见性问题已由该运行验证通过。
+- 全仓比对发现多组同名测试夹具，但相同类体分属不同外层测试类，部分还暴露嵌套类型或不同调度/取消语义；未按类名相同做抽取。gesture-runtime 两个 `FakeTaskScheduler` 实现不同，也保留。
+- 仅确认并准备处理 AI transport 安全测试文件内两份完全相同、无外层状态捕获的 `FakeConnection`。抽取到同文件私有顶层 fixture；18 个测试方法名称、输入和断言保持原样，测试标注数18不变。待本提交 CI 复验。
+- 第五阶段尚未完成；参数化合并、重复场景/断言审查及 CI 效率复核仍需逐项有证据处理。24 项契约冲突保持待裁决，未触碰；没有生产代码变更。
