@@ -121,6 +121,21 @@ class ReplyLedgerPersistenceTest {
         assertFalse(segments.readText().contains(pack(segment.segmentContent)))
     }
 
+    @Test fun originalGreetingSourceSurvivesEncryptedWriteAndStatusTransition() {
+        val file = File(temporary.root, "origin-requests.tsv")
+        val source = request.copy(originTaskId = "received_greetings", greetingSourceHash = "a".repeat(64))
+        val repo = LocalReplyTaskRepository(file, requestCipher)
+        repo.save(source)
+        assertTrue(repo.updateStatus(source.requestKey, source.requestId, ReplyTaskStatus.SENT, 100L))
+        assertEquals(source.copy(status = ReplyTaskStatus.SENT, updatedAtMillis = 100L),
+            LocalReplyTaskRepository(file, requestCipher).find(source.requestKey))
+        assertFalse(file.readText().contains(pack(source.greetingSourceHash)))
+        val legacy = temporary.newFile("pre-origin-requests.tsv").apply { writeText(legacyRequest(request)) }
+        val migrated = LocalReplyTaskRepository(legacy, requestCipher).find(request.requestKey)
+        assertEquals("", migrated?.originTaskId)
+        assertEquals("", migrated?.greetingSourceHash)
+    }
+
     @Test fun corruptOrDuplicateLegacyRecordsNeverMigrateOrOverwrite() {
         val requests = temporary.newFile("bad-requests.tsv")
         val segments = temporary.newFile("bad-segments.tsv")

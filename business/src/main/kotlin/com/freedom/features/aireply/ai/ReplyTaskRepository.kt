@@ -18,6 +18,9 @@ enum class ReplyTaskStatus {
     FAILED_FINAL
 }
 
+/** Ephemeral evidence from the existing verified greeting row/contact binding. Never a UI permit. */
+data class GreetingReplySource(val rowKeyHash: String, val platformContactId: String)
+
 data class ReplyTaskRecord(
     val requestKey: String,
     val conversationKey: String,
@@ -31,7 +34,11 @@ data class ReplyTaskRecord(
     val contentHash: String = "",
     val createdAtMillis: Long = updatedAtMillis,
     val cooldownUntilMillis: Long = 0L,
-    val resultCode: String = ""
+    val resultCode: String = "",
+    /** Empty on legacy rows: never infer the original business from the current task. */
+    val originTaskId: String = "",
+    /** Hash of the verified greeting row and platform contact; never raw contact identity. */
+    val greetingSourceHash: String = ""
 )
 
 /** A failed durable journal operation is not an absent task or successful send. */

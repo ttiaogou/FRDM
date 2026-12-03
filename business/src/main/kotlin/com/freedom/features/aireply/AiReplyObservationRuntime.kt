@@ -28,6 +28,7 @@ import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.aireply.ai.VisibleDraftContext
 import com.freedom.features.aireply.ai.ReplySendTransactionOutcome
+import com.freedom.features.aireply.ai.GreetingReplySource
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
@@ -126,7 +127,8 @@ class AiReplyObservationRuntime(
     private val prepareDraftHistory: (ContactRowIdentity?, ChatPageSnapshot) -> Unit = { _, _ -> },
     private val onDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String) -> Boolean = { _, _, _, _ -> false },
     /** Received greetings never consults stored chat history; its verified current-window batch owns the draft. */
-    private val onGreetingDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String) -> Boolean = onDraftConversationObserved,
+    private val onGreetingDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, GreetingReplySource) -> Boolean =
+        { batch, snapshot, identity, visit, _ -> onDraftConversationObserved(batch, snapshot, identity, visit) },
     /**
      * Single business result for one or more message-level send segments. The draft
      * coordinator alone manages per-segment confirmation and only its final completion
@@ -195,7 +197,10 @@ class AiReplyObservationRuntime(
     /** Requests an independent read of a held greeting route; never grants write authority. */
     private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false },
     /** Diagnostic-only exact trigger ingress; no UI or recovery authority. */
-    private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog
+    private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog,
+    /** Source evidence is supplied only after the existing greeting binding is revalidated. */
+    private val onRecoveredGreetingSendTransaction: (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) ->
+        ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) }
 ) {
     /** Private evidence only; logging is not a recovery decision or operation permit. */
     private fun recordPrivateUnreadDiagnostic(
@@ -5741,6 +5746,20 @@ class AiReplyObservationRuntime(
         historicalRead: Boolean,
         ordinarySendRead: () -> ReplySendTransactionOutcome
     ): ReplySendTransactionOutcome? {
+        if (receivedGreetingsTaskActive) {
+            val binding = receivedGreetingsTaskFlow.greetingChatBinding
+            if (binding == null || greetingBindingRejectReason(snapshot, binding) != null ||
+                greetingBindingRejectReason(fresh, binding) != null ||
+                batch.windowSessionKey != binding.windowSessionKey ||
+                !isMessageReadResultCurrent(snapshot, batch, fresh)
+            ) {
+                if (hasSendReadObligation()) scheduleDeferredSendProofRecheck("GREETING_HISTORY_SOURCE_WAIT")
+                else scheduleOcrReadRecheck("GREETING_HISTORY_SOURCE_WAIT")
+                return null
+            }
+            return onRecoveredGreetingSendTransaction(batch, snapshot,
+                GreetingReplySource(binding.rowKeyHash, binding.contactId))
+        }
         val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
         return if (observedBinding != null) {
             val entry = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
@@ -6546,7 +6565,18 @@ class AiReplyObservationRuntime(
                 requestPendingSendConfirmationOcr(snapshot)
                 return
             }
-            if (handleSendConfirmationResult(onSendTransaction(batch, snapshot), batch, snapshot)) return
+            val transaction = if (receivedGreetingsTaskActive) {
+                val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
+                if (fresh == null) {
+                    if (hasSendReadObligation()) scheduleDeferredSendProofRecheck("GREETING_HISTORY_SOURCE_WAIT")
+                    else scheduleOcrReadRecheck("GREETING_HISTORY_SOURCE_WAIT")
+                    return
+                }
+                resolveBoundSendRead(batch, snapshot, fresh, null, historicalRead = false) {
+                    onSendTransaction(batch, snapshot)
+                } ?: return
+            } else onSendTransaction(batch, snapshot)
+            if (handleSendConfirmationResult(transaction, batch, snapshot)) return
         }
         // Recheck after the send-confirmation callback: it is a separate external
         // boundary and may have changed the current task or binding. OCR callbacks also
@@ -7090,17 +7120,18 @@ class AiReplyObservationRuntime(
             }
         }
         val draftHoldsPage = if (draftTargetConfirmed && draftAdmission.accepted) {
-            val draftCallback = if (greetingDetail) {
-                onGreetingDraftConversationObserved
-            } else {
-                onDraftConversationObserved
-            }
             val invokeDraft = {
                 runCatching {
                     val original = originalPendingRequestKey
-                    if (observedDetail && original != null) {
+                    if (greetingDetail) {
+                        val binding = receivedGreetingsTaskFlow.greetingChatBinding
+                        if (binding == null || greetingBindingRejectReason(snapshot, binding) != null) false
+                        else onGreetingDraftConversationObserved(batch, snapshot, identity,
+                            messageReadCoordinator.draftVisitToken,
+                            GreetingReplySource(binding.rowKeyHash, binding.contactId))
+                    } else if (observedDetail && original != null) {
                         restoreObservedPrivatePendingDraft(batch, snapshot, messageReadCoordinator.draftVisitToken, original)
-                    } else draftCallback(batch, snapshot, identity, messageReadCoordinator.draftVisitToken)
+                    } else onDraftConversationObserved(batch, snapshot, identity, messageReadCoordinator.draftVisitToken)
                 }.getOrElse {
                     onLog("AI 草稿入口异常：[DRAFT_CALLBACK_FAILED]；未执行发送")
                     false

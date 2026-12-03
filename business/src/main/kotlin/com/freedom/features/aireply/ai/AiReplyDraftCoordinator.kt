@@ -462,7 +462,8 @@ class AiReplyDraftCoordinator(
                              visitToken: String = batch.windowSessionKey.orEmpty(),
                              history: VerifiedDraftHistory? = null,
                              taskId: String = AiDecisionTaskIds.PRIVATE_MESSAGES,
-                             recoveredPrivateRequestKey: String? = null): Boolean {
+                             recoveredPrivateRequestKey: String? = null,
+                             greetingSource: GreetingReplySource? = null): Boolean {
         val policy = policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }
             ?: return reject("AI_TASK_POLICY_NOT_REGISTERED")
         val visible = VisibleDraftContext.build(batch, visitToken) ?: run {
@@ -480,7 +481,7 @@ class AiReplyDraftCoordinator(
             ModelContextScope.CURRENT_WINDOW_ONLY
         }
         return generateAndFill(batch, null, snapshot, context, visitToken, taskId, contextScope,
-            recoveredPrivateRequestKey)
+            recoveredPrivateRequestKey, greetingSource)
     }
 
     /** 仅在平台身份和当前聊天标题均已验证后调用。 */
@@ -496,7 +497,8 @@ class AiReplyDraftCoordinator(
         } else {
             ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW
         },
-        recoveredPrivateRequestKey: String? = null
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null
     ): Boolean {
         if (synchronized(lock) { historicalReadScope != null })
             return reject("HISTORY_SEND_READ_REQUIRED")
@@ -565,6 +567,10 @@ class AiReplyDraftCoordinator(
             taskLease = captureTaskLease()
         )
         // 窗口代次用于防止旧回调继续执行，不代表新的模型任务身份。
+        val sourceHash = greetingSourceHash(greetingSource)
+        if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS && replyTaskRepository != null &&
+            (sourceHash == null || target.taskLease?.taskId != taskId)
+        ) return reject("GREETING_REPLY_SOURCE_UNVERIFIED")
         val dedupeConversationKey = conversationIdentity
         val currentDedupeKey = replyRequestKey(contactId, dedupeConversationKey, latestIncoming)
         val dedupeKey = if (recoveredPrivateRequestKey == null) currentDedupeKey else {
@@ -573,7 +579,8 @@ class AiReplyDraftCoordinator(
             if (original == null || original.conversationKey != dedupeConversationKey ||
                 original.logicalMessageId != latestIncoming.stableLogicalMessageId ||
                 original.contentRevision != latestIncoming.effectiveContentRevision ||
-                original.status != ReplyTaskStatus.PENDING_SEND
+                original.status != ReplyTaskStatus.PENDING_SEND ||
+                !historicalOwnerMatches(original, taskId, recoveredPrivateRequestKey, greetingSource)
             ) return reject("PRIVATE_PENDING_RESTORE_REQUEST_MISMATCH")
             recoveredPrivateRequestKey
         }
@@ -610,7 +617,9 @@ class AiReplyDraftCoordinator(
                     HistoricalQueueKind.PENDING_SEND
                 ) return@mapNotNull null
                 val owner = replyTaskRepository?.find(dedupeKey)
-                if (owner?.requestId != pendingRecord.requestId) return@mapNotNull null
+                if (owner?.requestId != pendingRecord.requestId ||
+                    !historicalOwnerMatches(owner, taskId, dedupeKey, greetingSource)
+                ) return@mapNotNull null
                 if (pendingRecord.segmentIndex == 0 && owner?.status != ReplyTaskStatus.PENDING_SEND) return@mapNotNull null
                 if (batch.messages.any {
                         it.direction == ChatMessageDirection.OUTGOING &&
@@ -632,6 +641,8 @@ class AiReplyDraftCoordinator(
                     return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
                 activeMessageKey = dedupeKey
                 activeRequestId = current.requestId
+                activeTaskId = taskId
+                activeDraftTarget = target
                 activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
                 activeMessageSegments = savedPending.map { it.segmentContent }
                 replyAwaitingConfirmedSend = true
@@ -680,7 +691,9 @@ class AiReplyDraftCoordinator(
             status = ReplyTaskStatus.REQUESTED,
             requestId = requestId,
             updatedAtMillis = nowMillis(),
-            userId = contactId
+            userId = contactId,
+            originTaskId = taskId,
+            greetingSourceHash = if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS) sourceHash.orEmpty() else ""
         )
         val requestGeneration = synchronized(lock) {
             if (historicalReadScope != null) return reject("HISTORY_SEND_READ_REQUIRED")
@@ -1811,6 +1824,7 @@ class AiReplyDraftCoordinator(
             if (old || visitRequestKey.isNullOrBlank() || linkedOwner == null ||
                 linkedOwner.requestId != group.first().requestId || linkedOwner.conversationKey != conversation ||
                 linkedOwner.requestKey != visitRequestKey ||
+                !historicalOwnerMatches(linkedOwner, AiDecisionTaskIds.PRIVATE_MESSAGES, visitRequestKey, null) ||
                 group.any { it.sendRequestKey != null && it.sendRequestKey != visitRequestKey } ||
                 group.any { it.status.hasStartedSend && it.sendRequestKey != visitRequestKey }
             ) return false
@@ -1828,6 +1842,32 @@ class AiReplyDraftCoordinator(
             }
         }
         return true
+    }
+
+    private fun greetingSourceHash(source: GreetingReplySource?): String? =
+        source?.takeIf { it.rowKeyHash.isNotBlank() && it.platformContactId.isNotBlank() }?.let {
+            fingerprint("greeting:${it.rowKeyHash.length}:${it.rowKeyHash}:${it.platformContactId.length}:${it.platformContactId}")
+        }
+
+    /** The journal owner is not inferred from the current page route. Legacy private rows
+     * require the independently verified original visit request link; legacy greeting rows
+     * have no source proof and cannot be promoted to a greeting transaction. */
+    private fun historicalOwnerMatches(
+        owner: ReplyTaskRecord?, taskId: String?, linkedRequestKey: String?, greetingSource: GreetingReplySource?
+    ): Boolean {
+        if (owner == null) return false
+        return when (taskId) {
+            AiDecisionTaskIds.PRIVATE_MESSAGES ->
+                owner.greetingSourceHash.isBlank() &&
+                    (owner.originTaskId == taskId ||
+                        (owner.originTaskId.isBlank() && linkedRequestKey == owner.requestKey)) &&
+                    (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
+            AiDecisionTaskIds.RECEIVED_GREETINGS ->
+                owner.originTaskId == taskId && owner.greetingSourceHash.isNotBlank() &&
+                    owner.greetingSourceHash == greetingSourceHash(greetingSource) &&
+                    (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
+            else -> false
+        }
     }
 
     private fun holdHistoricalRead(scope: HistoricalReadScope, observationGeneration: Long): Boolean =
@@ -1855,7 +1895,8 @@ class AiReplyDraftCoordinator(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         observationGeneration: Long, record: ReplySegmentTaskRecord?,
         linkedOwner: ReplyTaskRecord? = null, originalRequestKey: String? = null,
-        finalReceipt: String? = null, sendAttemptId: String? = null
+        finalReceipt: String? = null, sendAttemptId: String? = null,
+        greetingSource: GreetingReplySource? = null
     ) {
         runCatching {
             if (!isCurrentGeneration(observationGeneration)) return@runCatching
@@ -1875,10 +1916,10 @@ class AiReplyDraftCoordinator(
                         "${it.packageName}|${it.windowId}|${it.generation}|conversation=$conversation"
             }
             val verifiedTask = route?.takeIf {
-                it == AiDecisionTaskIds.PRIVATE_MESSAGES &&
-                    originalRequestKey != null && linkedOwner != null &&
-                    linkedOwner.requestKey == originalRequestKey && linkedOwner.requestId == record?.requestId &&
-                    linkedOwner.conversationKey == conversation
+                linkedOwner != null && linkedOwner.requestId == record?.requestId &&
+                    linkedOwner.conversationKey == conversation &&
+                    (it == AiDecisionTaskIds.RECEIVED_GREETINGS || originalRequestKey != null) &&
+                    historicalOwnerMatches(linkedOwner, it, originalRequestKey, greetingSource)
             }
             requestTrace.recordSendTrace(
                 eventType, record?.requestId ?: "UNKNOWN", observationGeneration,
@@ -1893,7 +1934,8 @@ class AiReplyDraftCoordinator(
     private fun restoreUncertainSendConfirmation(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         recoveredPrivateOpenedAtMillis: Long? = null,
-        recoveredPrivateRequestKey: String? = null
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null
     ): SendConfirmationResult {
         val observationGeneration = generation.get()
         val previousScope = synchronized(lock) { historicalReadScope }
@@ -1919,11 +1961,25 @@ class AiReplyDraftCoordinator(
         if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
         val uncertain = all.filter { it.status.requiresReadOnlySendVerification }
         if (uncertain.isEmpty()) {
-            if (recoveredPrivateOpenedAtMillis != null) {
-                val originalGroups = all.filter { it.createdAt >= recoveredPrivateOpenedAtMillis }
-                    .groupBy { it.requestId }.values
+            val greetingRoute = scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS
+            if (recoveredPrivateOpenedAtMillis != null || greetingRoute) {
+                val originalGroups = all.filter {
+                    greetingRoute || (recoveredPrivateOpenedAtMillis != null && it.createdAt >= recoveredPrivateOpenedAtMillis)
+                }.groupBy { it.requestId }.values
                 val startedGroups = originalGroups.filter { group ->
-                    group.any { it.status == ReplySegmentTaskStatus.SENT }
+                    if (group.none { it.status == ReplySegmentTaskStatus.SENT }) false
+                    else if (!greetingRoute) true
+                    else {
+                        val sorted = group.sortedBy { it.segmentIndex }
+                        val last = sorted.last()
+                        val key = sorted.firstNotNullOfOrNull { it.sendRequestKey }
+                        val owner = key?.let { replyTaskRepository?.find(it) }
+                        historicalOwnerMatches(owner, scope.observationTaskId, key, greetingSource) ||
+                            owner == null || owner.status != ReplyTaskStatus.SENT ||
+                            last.confirmationId.isNullOrBlank() ||
+                            !verifiedGroupReceipts(sorted, owner.requestId, conversationKey,
+                                last.segmentCount, owner.requestKey, last.confirmationId)
+                    }
                 }
                 if (startedGroups.isNotEmpty()) {
                     if (!holdHistoricalRead(scope.copy(knownObligation = true), observationGeneration))
@@ -1931,10 +1987,12 @@ class AiReplyDraftCoordinator(
                     val group = startedGroups.singleOrNull()?.sortedBy { it.segmentIndex }
                     val last = group?.lastOrNull()
                     val receipt = last?.confirmationId
+                    val originalRequestKey = if (greetingRoute) group?.firstNotNullOfOrNull { it.sendRequestKey }
+                        else recoveredPrivateRequestKey
                     val owner = last?.sendRequestKey?.let { replyTaskRepository?.find(it) }
                     if (group != null && last != null && owner != null && !receipt.isNullOrBlank() &&
                         owner.requestId == last.requestId && owner.conversationKey == conversationKey &&
-                        (recoveredPrivateRequestKey == null || owner.requestKey == recoveredPrivateRequestKey) &&
+                        historicalOwnerMatches(owner, scope.observationTaskId, originalRequestKey, greetingSource) &&
                         verifiedGroupReceipts(group, owner.requestId, conversationKey, last.segmentCount,
                             owner.requestKey, receipt)
                     ) {
@@ -1943,7 +2001,7 @@ class AiReplyDraftCoordinator(
                         // link and a fresh, independently verified private visit.
                         val settled = if (owner.status == ReplyTaskStatus.SENT) true else
                             recoverGroupSettlement(batch, snapshot, group, owner,
-                                recoveredPrivateRequestKey, observationGeneration)
+                                originalRequestKey, observationGeneration, greetingSource)
                         if (settled) {
                             synchronized(lock) {
                                 if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
@@ -1953,17 +2011,18 @@ class AiReplyDraftCoordinator(
                             }
                             recordHistoricalSendObservation("MESSAGE_SEND_COMPLETED", "HISTORICAL_ALL_SEGMENTS_CONFIRMED",
                                 "CONFIRMED", batch, snapshot, observationGeneration, last, owner,
-                                recoveredPrivateRequestKey, receipt)
+                                originalRequestKey, receipt, greetingSource = greetingSource)
                             onLog("AI 历史整组结算[RECEIPT_READY]：requestId=${owner.requestId.take(12)}；" +
                                 "segmentCount=${group.size}；复用原最终收据，不输入、不发送")
                             return SendConfirmationResult.CONFIRMED
                         }
                         recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "GROUP_SETTLEMENT_UNVERIFIED",
-                            "UNKNOWN", batch, snapshot, observationGeneration, last, owner, recoveredPrivateRequestKey)
+                            "UNKNOWN", batch, snapshot, observationGeneration, last, owner, originalRequestKey,
+                            greetingSource = greetingSource)
                         onLog("AI 历史整组结算[WAIT]：原请求关联、收据回读或整组落盘未确认；不计数、不重发")
                         return SendConfirmationResult.UNKNOWN
                     }
-                    val linkedOwner = recoveredPrivateRequestKey?.let { replyTaskRepository?.find(it) }
+                    val linkedOwner = originalRequestKey?.let { replyTaskRepository?.find(it) }
                     val kind = if (group != null && last != null)
                         classifyHistoricalQueue(group, last.requestId, conversationKey)
                     else HistoricalQueueKind.LEDGER_INCONSISTENT
@@ -1972,17 +2031,23 @@ class AiReplyDraftCoordinator(
                     // Only the already-verified original private visit may reconstruct a write-capable
                     // continuation. A title-derived conversation key and timestamp alone are not proof.
                     if (kind == HistoricalQueueKind.PARTIAL_CONFIRMED && group != null && linkedOwner != null &&
-                        rebuildConfirmedPrefix(batch, snapshot, group, linkedOwner, recoveredPrivateRequestKey, observationGeneration)
+                        rebuildConfirmedPrefix(batch, snapshot, group, linkedOwner, originalRequestKey,
+                            observationGeneration, greetingSource)
                     ) {
                         recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "HISTORICAL_PREFIX_REBUILT",
                             "WAITING", batch, snapshot, observationGeneration,
-                            group.firstOrNull { !hasConfirmedSendReceipt(it) }, linkedOwner, recoveredPrivateRequestKey)
+                            group.firstOrNull { !hasConfirmedSendReceipt(it) }, linkedOwner, originalRequestKey,
+                            greetingSource = greetingSource)
                         return SendConfirmationResult.WAITING
                     }
-                    recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "HISTORICAL_QUEUE_${kind.name}",
-                        "UNKNOWN", batch, snapshot, observationGeneration, last, linkedOwner, recoveredPrivateRequestKey)
+                    val holdReason = if (linkedOwner != null &&
+                        !historicalOwnerMatches(linkedOwner, scope.observationTaskId, originalRequestKey, greetingSource)
+                    ) "HISTORICAL_ORIGIN_UNVERIFIED" else "HISTORICAL_QUEUE_${kind.name}"
+                    recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", holdReason,
+                        "UNKNOWN", batch, snapshot, observationGeneration, last, linkedOwner, originalRequestKey,
+                        greetingSource = greetingSource)
                     // A partial queue is not permission to start a different model reply.
-                    onLog("AI 私聊业务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；" +
+                    onLog("AI 历史事务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；" +
                         "reason=${kind.name}；nextAction=READ_ONLY_HISTORY_RECHECK；不生成新草稿、不重发")
                     return SendConfirmationResult.UNKNOWN
                 }
@@ -2015,6 +2080,9 @@ class AiReplyDraftCoordinator(
         }
         val startedAt = candidate?.sendAttemptStartedAt
         val requestKey = candidate?.sendRequestKey
+        val linkedOwner = requestKey?.let { replyTaskRepository?.find(it) }
+        val originalRequestKey = if (scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS)
+            requestKey else recoveredPrivateRequestKey
         val targetNode = snapshot.inputFieldTarget
         val windowIdentity = snapshot.windowIdentityKey()
         val session = targetNode?.window
@@ -2042,8 +2110,9 @@ class AiReplyDraftCoordinator(
                         else -> record.status == ReplySegmentTaskStatus.CREATED
                     })
             } &&
-            replyTaskRepository?.find(requestKey)?.let {
+            linkedOwner?.let {
                 it.requestId == candidate.requestId && it.conversationKey == conversationKey &&
+                    historicalOwnerMatches(it, scope.observationTaskId, originalRequestKey, greetingSource) &&
                     it.status in setOf(
                         ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING,
                         ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN
@@ -2055,8 +2124,12 @@ class AiReplyDraftCoordinator(
         ) {
             // Insufficient proof never manufactures a success receipt. Keep the
             // original journal untouched and non-replayable for a later observation.
-            recordHistoricalSendObservation("MESSAGE_SEND_UNCERTAIN", "RECOVERY_EVIDENCE_INSUFFICIENT",
-                "UNKNOWN", batch, snapshot, observationGeneration, candidate)
+            val reason = if (linkedOwner != null &&
+                !historicalOwnerMatches(linkedOwner, scope.observationTaskId, originalRequestKey, greetingSource)
+            ) "HISTORICAL_ORIGIN_UNVERIFIED" else "RECOVERY_EVIDENCE_INSUFFICIENT"
+            recordHistoricalSendObservation("MESSAGE_SEND_UNCERTAIN", reason,
+                "UNKNOWN", batch, snapshot, observationGeneration, candidate, linkedOwner, originalRequestKey,
+                greetingSource = greetingSource)
             onLog("AI 发送只读恢复[UNRESOLVED_EVIDENCE]：原发送基线、身份、持久化队列或新鲜页面证据不足；禁止重发")
             return SendConfirmationResult.UNKNOWN
         }
@@ -2077,6 +2150,11 @@ class AiReplyDraftCoordinator(
             ) return SendConfirmationResult.WAITING
             activeRequestId = candidate.requestId
             activeMessageKey = requestKey
+            activeTaskId = target.taskLease?.taskId
+            activeDraftTarget = target
+            if (activeTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS || originalRequestKey != null) {
+                activeTaskId?.let { requestTrace.bindRecoveredSendOriginLocked(candidate.requestId, it, observationGeneration) }
+            }
             activeMessageSegments = segments.map { it.segmentContent }
             activeExistingOutgoingKeys = emptySet()
             historicalReadScope = null
@@ -2102,7 +2180,8 @@ class AiReplyDraftCoordinator(
         }
         synchronized(lock) { pendingSendConfirmation }?.takeIf { it.requestId == candidate.requestId }?.let {
             recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "READ_ONLY_RECOVERY",
-                "WAITING", batch, snapshot, observationGeneration, candidate, sendAttemptId = it.sendAttemptId)
+                "WAITING", batch, snapshot, observationGeneration, candidate, linkedOwner, originalRequestKey,
+                sendAttemptId = it.sendAttemptId, greetingSource = greetingSource)
         }
         onLog("AI 发送只读恢复[REHYDRATED]：requestId=${candidate.requestId.take(12)}；" +
             "segmentIndex=${candidate.segmentIndex}；仅核验新鲜己方气泡，不重新输入或发送")
@@ -2111,7 +2190,7 @@ class AiReplyDraftCoordinator(
 
     /**
      * Restore only the existing next-segment transaction. The original visit supplies the
-     * durable request key; the caller has already reverified the private platform identity.
+     * durable request key or original greeting source; the caller has reverified its binding.
      * This method performs no input, send, settlement or navigation.
      */
     private fun rebuildConfirmedPrefix(
@@ -2120,7 +2199,8 @@ class AiReplyDraftCoordinator(
         records: List<ReplySegmentTaskRecord>,
         owner: ReplyTaskRecord,
         linkedRequestKey: String?,
-        observationGeneration: Long
+        observationGeneration: Long,
+        greetingSource: GreetingReplySource?
     ): Boolean {
         val first = records.first()
         val nextIndex = records.takeWhile(::hasConfirmedSendReceipt).size
@@ -2143,7 +2223,7 @@ class AiReplyDraftCoordinator(
         val windowIdentity = snapshot.windowIdentityKey() ?: return false
         val windowKey = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${first.conversationKey}"
         val lease = captureTaskLease() ?: return false
-        if (lease.taskId != AiDecisionTaskIds.PRIVATE_MESSAGES || !isAiReplyActive() ||
+        if (!historicalOwnerMatches(owner, lease.taskId, linkedRequestKey, greetingSource) || !isAiReplyActive() ||
             snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
             snapshot.conversationIdentityKey() != first.conversationKey ||
             snapshot.packageName != window.packageName ||
@@ -2173,7 +2253,7 @@ class AiReplyDraftCoordinator(
                 activeRequestId = owner.requestId
                 activeMessageKey = owner.requestKey
                 activeMessageSegments = records.map { it.segmentContent }
-                activeTaskId = AiDecisionTaskIds.PRIVATE_MESSAGES
+                activeTaskId = lease.taskId
                 requestTrace.bindRecoveredSendOriginLocked(owner.requestId, lease.taskId, observationGeneration)
                 activeDraftTarget = target
                 activeDraftVisitToken = null // A new live visit is not the historical visit token.
@@ -2192,20 +2272,21 @@ class AiReplyDraftCoordinator(
             }
         }
         if (rebuilt) onLog("AI 历史事务重建[PARTIAL_CONFIRMED]：requestId=${owner.requestId.take(12)}；" +
-            "taskId=${AiDecisionTaskIds.PRIVATE_MESSAGES}；nextIndex=$nextIndex；" +
+            "taskId=${lease.taskId}；nextIndex=$nextIndex；" +
             "segmentCount=${records.size}；等待下一次新鲜消息及空输入框核验")
         return rebuilt
     }
 
     /**
-     * All segment receipts are already durable. Only the original verified private
-     * visit may repair the group journal. No composer, gesture, OCR match or count
+     * All segment receipts are already durable. Only the verified original business
+     * visit or greeting source may repair the group journal. No composer, gesture, OCR match or count
      * operation is performed here. The caller owns business completion.
      */
     private fun recoverGroupSettlement(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         records: List<ReplySegmentTaskRecord>, owner: ReplyTaskRecord,
-        linkedRequestKey: String?, observationGeneration: Long
+        linkedRequestKey: String?, observationGeneration: Long,
+        greetingSource: GreetingReplySource?
     ): Boolean {
         if (linkedRequestKey.isNullOrBlank() || linkedRequestKey != owner.requestKey ||
             owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
@@ -2215,7 +2296,7 @@ class AiReplyDraftCoordinator(
         val window = node.window
         val windowKey = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${owner.conversationKey}"
         val lastSentAt = records.mapNotNull { it.sentAt }.maxOrNull() ?: return false
-        if (lease.taskId != AiDecisionTaskIds.PRIVATE_MESSAGES || !isAiReplyActive() ||
+        if (!historicalOwnerMatches(owner, lease.taskId, linkedRequestKey, greetingSource) || !isAiReplyActive() ||
             snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
             snapshot.conversationIdentityKey() != owner.conversationKey ||
             snapshot.packageName != window.packageName || snapshot.windowIdentityKey() == null ||
@@ -2296,12 +2377,27 @@ class AiReplyDraftCoordinator(
 
     fun confirmSendResult(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                           recoveredPrivateOpenedAtMillis: Long? = null,
-        recoveredPrivateRequestKey: String? = null): SendConfirmationResult {
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null): SendConfirmationResult {
         val pending = synchronized(lock) { pendingSendConfirmation }
         if (pending == null) {
             val next = synchronized(lock) { pendingNextMessageSegment }
-            if (next != null) return resumeConfirmedNextMessageSegment(batch, snapshot, next)
-            return restoreUncertainSendConfirmation(batch, snapshot, recoveredPrivateOpenedAtMillis, recoveredPrivateRequestKey)
+            if (next != null) return resumeConfirmedNextMessageSegment(batch, snapshot, next,
+                recoveredPrivateRequestKey, greetingSource)
+            return restoreUncertainSendConfirmation(batch, snapshot, recoveredPrivateOpenedAtMillis,
+                recoveredPrivateRequestKey, greetingSource)
+        }
+        if (pending.target.taskLease != null && captureTaskLease() != pending.target.taskLease) {
+            return SendConfirmationResult.WAITING
+        }
+        if (pending.recoveredFromLedger) {
+            val key = synchronized(lock) { activeMessageKey } ?: return SendConfirmationResult.UNKNOWN
+            val owner = replyTaskRepository?.find(key)
+            val route = pending.target.taskLease?.taskId
+            val link = if (route == AiDecisionTaskIds.RECEIVED_GREETINGS) key else recoveredPrivateRequestKey
+            if (owner?.requestId != pending.requestId || owner.conversationKey != pending.conversationKey ||
+                !historicalOwnerMatches(owner, route, link, greetingSource)
+            ) return SendConfirmationResult.UNKNOWN
         }
         val strictReadOnlyProof = pending.recoveredFromLedger || pending.dispatchUncertain
         if (generation.get() != pending.requestGeneration) {
@@ -2421,7 +2517,8 @@ class AiReplyDraftCoordinator(
                     if (nextIndex < activeMessageSegments.size) {
                         pendingNextMessageSegment = PendingNextMessageSegment(
                             pending.requestId, nextIndex, pending.requestGeneration,
-                            batch.capturedAtMillis, batch.effectiveObservationBatchId, pending.target
+                            batch.capturedAtMillis, batch.effectiveObservationBatchId, pending.target,
+                            recoveredFromLedger = pending.recoveredFromLedger
                         )
                     }
                 }
@@ -2471,7 +2568,9 @@ class AiReplyDraftCoordinator(
     private fun resumeConfirmedNextMessageSegment(
         batch: ChatMessageBatch,
         snapshot: ChatPageSnapshot,
-        next: PendingNextMessageSegment
+        next: PendingNextMessageSegment,
+        recoveredPrivateRequestKey: String?,
+        greetingSource: GreetingReplySource?
     ): SendConfirmationResult {
         if (!isCurrentGeneration(next.requestGeneration) || !isAiReplyActive() ||
             !hasActiveTaskOwner() || synchronized(lock) { activeRequestId != next.requestId }
@@ -2511,14 +2610,16 @@ class AiReplyDraftCoordinator(
         }
         val target = targetBefore.copy(windowIdentityKey = currentWindowIdentity, nodeTarget = currentInput)
         if (next.recoveredFromLedger &&
-            (target.taskLease == null || captureTaskLease() != target.taskLease ||
-                target.taskLease.taskId != AiDecisionTaskIds.PRIVATE_MESSAGES)
+            (target.taskLease == null || captureTaskLease() != target.taskLease)
         ) return SendConfirmationResult.WAITING
         if (next.recoveredFromLedger) {
             val key = synchronized(lock) { activeMessageKey } ?: return SendConfirmationResult.UNKNOWN
             val owner = replyTaskRepository?.find(key)
+            val route = target.taskLease?.taskId
+            val link = if (route == AiDecisionTaskIds.RECEIVED_GREETINGS) key else recoveredPrivateRequestKey
             if (owner == null || owner.requestId != next.requestId ||
                 owner.conversationKey != target.conversationIdentityKey ||
+                link != key || !historicalOwnerMatches(owner, route, link, greetingSource) ||
                 owner.status !in setOf(ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING,
                     ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
             ) {
@@ -2664,6 +2765,7 @@ class AiReplyDraftCoordinator(
         val key = visit.replyRequestKey?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return false
         val owner = replyTaskRepository?.find(key) ?: return false
         if (owner.requestKey != key || owner.conversationKey != visit.conversationKey ||
+            !historicalOwnerMatches(owner, AiDecisionTaskIds.PRIVATE_MESSAGES, key, null) ||
             owner.status != ReplyTaskStatus.SENT) return false
         val records = replySegmentTaskRepository?.findByRequest(owner.requestId)
             ?.sortedBy { it.segmentIndex } ?: return false
@@ -2760,9 +2862,10 @@ class AiReplyDraftCoordinator(
      */
     fun confirmSendTransaction(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
                                recoveredPrivateOpenedAtMillis: Long? = null,
-        recoveredPrivateRequestKey: String? = null): ReplySendTransactionOutcome {
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null): ReplySendTransactionOutcome {
         val result = try {
-            confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis, recoveredPrivateRequestKey)
+            confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis, recoveredPrivateRequestKey, greetingSource)
         } catch (failure: ReplyLedgerStorageException) {
             onLog("AI 发送只读核验[REPLY_LEDGER_UNAVAILABLE]：reason=${failure.reasonCode}；保留原事务；不确认、不重发")
             SendConfirmationResult.UNKNOWN

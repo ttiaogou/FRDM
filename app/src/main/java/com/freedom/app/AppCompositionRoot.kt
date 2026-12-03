@@ -911,7 +911,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                     taskId = privatePolicy.taskId
                 )
             },
-            onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken ->
+            onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken, source ->
                 // Greeting contacts are new conversations: use the verified current-window OCR
                 // only. Never reuse a private-chat preload or query stored contact history.
                 draftHistoryPreload.clear()
@@ -927,7 +927,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                     snapshot,
                     visitToken = visitToken,
                     history = greetingPolicy.contextPolicy().selectHistory(null),
-                    taskId = greetingPolicy.taskId
+                    taskId = greetingPolicy.taskId,
+                    greetingSource = source
                 )
             },
             onSendTransaction = { batch, snapshot ->
@@ -941,6 +942,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt, requestKey)
+            },
+            onRecoveredGreetingSendTransaction = { batch, snapshot, source ->
+                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, greetingSource = source)
             },
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)

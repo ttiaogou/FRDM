@@ -102,7 +102,7 @@ internal class LocalReplyTaskRepository(
         lines.forEach { line ->
             try {
                 val fields = line.split('\t')
-                check(fields.size == LEGACY_FIELD_COUNT || fields.size == FIELD_COUNT) { "REPLY_TASK_STORE_RECORD_INVALID" }
+                check(fields.size in setOf(LEGACY_FIELD_COUNT, PRE_ORIGIN_FIELD_COUNT, FIELD_COUNT)) { "REPLY_TASK_STORE_RECORD_INVALID" }
                 val record = ReplyTaskRecord(
                     requestKey = unpack(fields[1]),
                     conversationKey = unpack(fields[2]),
@@ -111,11 +111,13 @@ internal class LocalReplyTaskRepository(
                     status = ReplyTaskStatus.valueOf(fields[5]),
                     requestId = unpack(fields[6]),
                     updatedAtMillis = fields[7].toLong(),
-                    userId = if (fields.size == FIELD_COUNT) unpack(fields[8]) else "",
-                    contentHash = if (fields.size == FIELD_COUNT) unpack(fields[9]) else "",
-                    createdAtMillis = if (fields.size == FIELD_COUNT) fields[10].toLong() else fields[7].toLong(),
-                    cooldownUntilMillis = if (fields.size == FIELD_COUNT) fields[11].toLong() else 0L,
-                    resultCode = if (fields.size == FIELD_COUNT) unpack(fields[12]) else ""
+                    userId = if (fields.size >= PRE_ORIGIN_FIELD_COUNT) unpack(fields[8]) else "",
+                    contentHash = if (fields.size >= PRE_ORIGIN_FIELD_COUNT) unpack(fields[9]) else "",
+                    createdAtMillis = if (fields.size >= PRE_ORIGIN_FIELD_COUNT) fields[10].toLong() else fields[7].toLong(),
+                    cooldownUntilMillis = if (fields.size >= PRE_ORIGIN_FIELD_COUNT) fields[11].toLong() else 0L,
+                    resultCode = if (fields.size >= PRE_ORIGIN_FIELD_COUNT) unpack(fields[12]) else "",
+                    originTaskId = if (fields.size == FIELD_COUNT) unpack(fields[13]) else "",
+                    greetingSourceHash = if (fields.size == FIELD_COUNT) unpack(fields[14]) else ""
                 )
                 check(fields[0] == hash(record.requestKey)) { "REPLY_TASK_STORE_KEY_INVALID" }
                 check(result.put(fields[0], record) == null) { "REPLY_TASK_STORE_DUPLICATE_RECORD" }
@@ -132,7 +134,8 @@ internal class LocalReplyTaskRepository(
                 key, pack(value.requestKey), pack(value.conversationKey), pack(value.logicalMessageId),
                 pack(value.contentRevision), value.status.name, pack(value.requestId),
                 value.updatedAtMillis.toString(), pack(value.userId), pack(value.contentHash),
-                value.createdAtMillis.toString(), value.cooldownUntilMillis.toString(), pack(value.resultCode)
+                value.createdAtMillis.toString(), value.cooldownUntilMillis.toString(), pack(value.resultCode),
+                pack(value.originTaskId), pack(value.greetingSourceHash)
             ).joinToString("\t")
         }.joinToString("\n")
         writeReplyLedgerSnapshot(file, STORE_HEADER, cipher, content.toByteArray(StandardCharsets.UTF_8))
@@ -151,7 +154,8 @@ internal class LocalReplyTaskRepository(
     private companion object {
         const val STORE_HEADER = "#FREEDOM_REPLY_TASK_STORE\t1\tAES/GCM/NoPadding"
         const val LEGACY_FIELD_COUNT = 8
-        const val FIELD_COUNT = 13
+        const val PRE_ORIGIN_FIELD_COUNT = 13
+        const val FIELD_COUNT = 15
         const val REQUEST_TIMEOUT_MILLIS = 120_000L
     }
 }
