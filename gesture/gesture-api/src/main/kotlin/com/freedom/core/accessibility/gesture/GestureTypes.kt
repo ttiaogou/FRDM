@@ -1,6 +1,7 @@
 package com.freedom.core.accessibility.gesture
 
 import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.api.GestureSubmission
 
 /** Semantic label for the screen gesture; it never changes the supplied physical path. */
 enum class GestureKind {
@@ -27,6 +28,21 @@ data class GestureExecutionResult(
     val reason: String = ""
 ) {
     val dispatchFact: ActionDispatchFact get() = status.dispatchFact
+}
+
+/** Allows one terminal delivery for the exact command while its business visit is current. */
+class GestureTerminalReceipt(private val commandId: String, private val isCurrent: () -> Boolean) {
+    private val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun isPending(id: String): Boolean = id == commandId && !settled.get() && isCurrent()
+
+    fun claimResult(result: GestureExecutionResult): Boolean = claim(result.commandId)
+
+    fun claimSubmission(submission: GestureSubmission): Boolean =
+        submission != GestureSubmission.ACCEPTED && claim(commandId)
+
+    private fun claim(id: String): Boolean =
+        isPending(id) && settled.compareAndSet(false, true) && isCurrent()
 }
 
 fun interface GestureExecutionListener {

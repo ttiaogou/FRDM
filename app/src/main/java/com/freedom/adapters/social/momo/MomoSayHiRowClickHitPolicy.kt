@@ -30,6 +30,11 @@ internal sealed interface MomoSayHiRowClickHitResult {
  * from without attempting chat OCR.
  */
 internal object MomoSayHiRowClickHitPolicy {
+    fun matchesDispatchWindow(source: Int, event: Int): Boolean = source >= 0 && source == event
+
+    fun mayAccept(previousConflict: Boolean, evidence: ActionTargetEvidence): Boolean =
+        !previousConflict && evidence == ActionTargetEvidence.VERIFIED
+
     fun evaluate(
         safeTapBounds: ScreenRect,
         sourceViewId: String?,

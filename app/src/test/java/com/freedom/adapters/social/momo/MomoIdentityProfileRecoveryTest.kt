@@ -272,6 +272,14 @@ class MomoIdentityProfileRecoveryTest {
         assertEquals(listOf(ActionTargetEvidence.MISSING, ActionTargetEvidence.VERIFIED,
             ActionTargetEvidence.CONFLICT), evidence)
 
+        assertTrue(MomoSayHiRowClickHitPolicy.matchesDispatchWindow(41, 41))
+        for ((source, event) in listOf(41 to -1, -1 to -1, 41 to 42)) {
+            assertFalse(MomoSayHiRowClickHitPolicy.matchesDispatchWindow(source, event))
+        }
+        assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(false, evidence.first()))
+        assertTrue(MomoSayHiRowClickHitPolicy.mayAccept(false, evidence[1]))
+        assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(true, evidence[1]))
+
         // Ordinary duplicate observations still coalesce; the click repair is not
         // permission to flood the AI observation scheduler with every event type.
         val change = missing.copy(type = AccessibilityEventType.WINDOW_CONTENT_CHANGED,

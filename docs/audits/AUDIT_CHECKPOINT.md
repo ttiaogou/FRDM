@@ -602,3 +602,17 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 - R09G-G06 / FULL-03 / AIOBS-013 关联复核：仅复用聊天页面检查已经生成的无正文有界树；精确页面对象、运行/租约/窗口、时间和 OCR 批次关联，FIFO writer 单槽保留，沿原 page_nodes / AI 导出区分 LAST_KNOWN 与现场树，保留原 16/128 KiB 容量及一个现场树名额。修复 OCR 节点树跨运行代次关联缺口，导出再次核验原身份。不增加节点遍历、截图提供者、独立导出或业务状态所有者。
 - 原有 RunDiagnosticsStabilityTest 增加精确来源、跨运行代次、独立现场/源树、迟到成功不改写失败、真实导出断言；私聊与招呼共用黄金用例补充空批次及同标题新窗口拒绝，原收据、未发送段、模型调用及发送次数断言保留。未修改生产发送策略或原安全断言；未新增或删除测试文件。提取并使用现有生产节点关联判定与 OCR 上下文匹配的 Kotlin JVM 隔离对照（依赖 fixture）：基线 9/12，候选 12/12；跨运行代次、源树早于触发、未来源树三项退化被拦截。不冒充完整 store/export 或 Android/JUnit 运行；新 CI 待验。
 - 同一窗口恢复的现有回归通过；真正窗口重建后的安全正向续接仍 VERIFY_PENDING，不能仅凭同一标题重新绑定。Native 内部阻塞原因、实际设备调度超期、现场窗口消失时能否取证、重连及恢复至业务完成的完整因果链、真实 ZIP 证据完整性均 NOT_RUN/待真机。无可靠源树时明确缺失，不用旧树冒充现场。原台账编号保持待验，不关闭。
+
+## 第七阶段 A 批动作消费者核查（PP 基线 a9c89e21）
+
+| 业务动作 | 生产入口与请求归属 | 终态与业务推进证据 |
+|---|---|---|
+| 浏览弹窗、首页与动态导航、刷新 | AndroidAccountBrowseWorkflow；请求 ID、运行代次、浏览 epoch | 同步未派发与队列异步延期退还相应预留次数一次；完成后重新观察弹窗、导航目标或刷新结果。 |
+| 浏览主滑动、备用滑动、卡片、图片翻页与返回 | 同一 workflow；手势请求槽、图片 pending 与原列表检查点 | 滑动后验证真实滚动，卡片验证详情；翻页确认图片序号，BACK 单独验证返回和位置后推进。 |
+| 私聊列表点击、列表滚动、详情搜索、头像与返回 | PrivateMessagesTaskExecutor、AiReplyObservationRuntime、MomoSocialAdapter；选择键、活动请求、任务租约、详情 visit | 私聊点击前再核对目标；详情搜索后重新观察；头像与资料滑动由 executeIdentityGesture 结算，返回验证独立。 |
+| 招呼入口搜索、入口、资料卡和列表滚动 | MomoSocialAdapter、ReceivedGreetingsEntrySearchController、导航与列表控制器；搜索代次、入口请求、卡片提交时间 | 搜索完成读取新视口；卡片与列表滚动各自只结算一次，继续等列表或视口证据。 |
+| 招呼头像、原行、详情和交接 | ProfileCapture、MomoSocialAdapter、ReceivedGreetingsTaskFlowController；原行选择对象、请求、来源窗口与原租约 | 原行点击回调只结算当前请求；缺来源继续观察，已确认冲突保持隔离。头像误入资料页沿原 BACK 路径返回，确认原列表后才交接。 |
+| 输入、发送、图片与拦截 | MomoDraftTransactionController、AiReplyDraftCoordinator 及媒体/拦截子事务；发送段、stepTicket、命令 permit | 未知发送仍只读核验；手势完成不能生成发送收据或开关 ON 证明。 |
+| 实际平台派发 | GestureExecutionCoordinator → AndroidGestureDispatcher 完整重载 | 写入前复核 canDispatch，平台调用边界通知 onPlatformDispatch。队列受理不产生到达证明。 |
+
+本批回归沿用浏览、招呼两条黄金入口以及 MomoIdentityProfileRecoveryTest，私聊沿用原闭环。实际 Android 设备复跑待验。

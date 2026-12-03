@@ -41,6 +41,7 @@ import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import com.freedom.core.accessibility.api.GlobalAccessibilityAction
@@ -382,6 +383,7 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiStableCandidateTarget: MomoSayHiTapTarget? = null
     @Volatile private var sayHiStableCandidateWindow: WindowRef? = null
     @Volatile private var sayHiProfileRowRecoveryAttempts: Int = 0
+    @Volatile private var pendingSayHiRowTapVisitCurrent: (() -> Boolean)? = null
     @Volatile private var pendingSayHiRowTapTarget: MomoSayHiTapTarget? = null
     @Volatile private var pendingSayHiRowTapSubmittedAtUptimeMs: Long = 0L
     @Volatile private var pendingSayHiRowTapGestureCommandId: String? = null
@@ -2017,8 +2019,12 @@ internal class MomoSocialAdapter(
             executionContext = executionContext
         )
         val callbackGeneration = sayHiRunGenerationGuard.capture()
+        val receipt = GestureTerminalReceipt(request.id) {
+            sayHiRunGenerationGuard.isCurrent(callbackGeneration) && sayHiNonSearchGestureInFlight &&
+                sayHiNavigationFlowController.sayHiCardListTapAtMs == submittedAt
+        }
         val submission = gesturePolicy.execute(request, GestureExecutionListener { result ->
-            if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
+            if (!receipt.claimResult(result)) return@GestureExecutionListener
             sayHiNonSearchGestureInFlight = false
             if (result.status == GestureExecutionStatus.COMPLETED) {
                 sayHiNavigationFlowController.sayHiCardListTapPending = true
@@ -2031,6 +2037,7 @@ internal class MomoSocialAdapter(
                 onLog("收到的招呼资料卡：‘列表’控件手势未完成；status=${result.status}；reason=${result.reason}")
             }
         })
+        if (submission != GestureSubmission.ACCEPTED && !receipt.claimSubmission(submission)) return
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
             sayHiNonSearchGestureInFlight = false
             sayHiNavigationFlowController.sayHiCardListTapPending = false
@@ -2267,7 +2274,7 @@ internal class MomoSocialAdapter(
         ) return true
         val submission = runCatching {
             gesturePolicy.execute(request, GestureExecutionListener { result ->
-                if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
+                if (result.commandId != request.id || !sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
                 val completed = result.status == GestureExecutionStatus.COMPLETED
                 if (!receivedGreetingsEntrySearchController.finishGesture(
                         request.id, if (completed) viewportFingerprint else null, SystemClock.elapsedRealtime()
@@ -3020,18 +3027,30 @@ internal class MomoSocialAdapter(
             executionContext = executionContext
         )
         val callbackGeneration = sayHiRunGenerationGuard.capture()
+        fun currentRowVisit(): Boolean =
+            sayHiRunGenerationGuard.isCurrent(callbackGeneration) &&
+                pendingSayHiRowTapGestureCommandId == request.id &&
+                sayHiSelectedGreeting === selected && pendingSayHiRowTapTarget === target &&
+                captureOcrTaskLease() == executionContext.taskLease
+
+        pendingSayHiRowTapVisitCurrent = ::currentRowVisit
+        val receipt = GestureTerminalReceipt(request.id) {
+            currentRowVisit() && sayHiReadOnlyStage == SayHiReadOnlyStage.ROW_TAP_PENDING
+        }
         val submission = runCatching {
             gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && accessibilityGateway.isWindowCurrent(tree.window)
+
                 override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
-                    if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return
-                    if (pendingSayHiRowTapGestureCommandId == commandId) {
+                    if (receipt.isPending(commandId) && pendingSayHiRowTapSubmittedAtUptimeMs == 0L) {
                         pendingSayHiRowTapSubmittedAtUptimeMs = dispatchedAtUptimeMs
                         sayHiRowTapFeedbackState = SayHiRowTapFeedbackState.WAITING
                     }
                 }
 
                 override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
-                    if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return
+                    if (!receipt.claimResult(result)) return
                     sayHiNonSearchGestureInFlight = false
                     if (result.status == GestureExecutionStatus.COMPLETED) {
                         sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_DETAIL
@@ -3041,7 +3060,7 @@ internal class MomoSocialAdapter(
                         } else {
                             onLog("收到招呼详情导航：用户行安全区域手势已完成；等待行级点击事件核验和目标聊天页验证后才允许读取")
                         }
-                    } else if (result.status == GestureExecutionStatus.DEFERRED) {
+                    } else if (result.status == GestureExecutionStatus.DEFERRED && pendingSayHiRowTapSubmittedAtUptimeMs == 0L) {
                         resetSayHiRowTapTransaction()
                         sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_BACK_PENDING
                         onLog("收到招呼详情点击[DEFERRED]：平台尚未派发用户行点击；保留已验证身份和原始行，等待新鲜列表快照重新识别")
@@ -3073,6 +3092,7 @@ internal class MomoSocialAdapter(
                 }
             })
         }.getOrElse { error ->
+            if (!receipt.claimSubmission(GestureSubmission.REJECTED)) return true
             sayHiNonSearchGestureInFlight = false
             val activityAfterFailure = activityClass()
             if (!isReceivedGreetingsListStructureVisible() &&
@@ -3091,7 +3111,8 @@ internal class MomoSocialAdapter(
             }
             return true
         }
-        if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+        if (submission != GestureSubmission.ACCEPTED && !receipt.claimSubmission(submission)) return true
+        if (submission == GestureSubmission.DEFERRED_NOT_READY && pendingSayHiRowTapSubmittedAtUptimeMs == 0L) {
             sayHiNonSearchGestureInFlight = false
             resetSayHiRowTapTransaction()
             sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_BACK_PENDING
@@ -3198,6 +3219,7 @@ internal class MomoSocialAdapter(
 
     private fun clearSayHiRowTapEvidence() {
         sayHiUnverifiedDetailReturnPending = false
+        pendingSayHiRowTapVisitCurrent = null
         pendingSayHiRowTapTarget = null
         pendingSayHiRowTapSubmittedAtUptimeMs = 0L
         pendingSayHiRowTapGestureCommandId = null
@@ -3209,6 +3231,7 @@ internal class MomoSocialAdapter(
     }
 
     private fun resetSayHiRowTapTransaction() {
+        pendingSayHiRowTapVisitCurrent = null
         pendingSayHiRowTapTarget = null
         pendingSayHiRowTapSubmittedAtUptimeMs = 0L
         pendingSayHiRowTapGestureCommandId = null
@@ -3327,8 +3350,8 @@ internal class MomoSocialAdapter(
         if (pendingSayHiRowTapSubmittedAtUptimeMs <= 0L ||
             event.eventTimeMillis < pendingSayHiRowTapSubmittedAtUptimeMs
         ) return
-        if (pendingSayHiRowTapWindowId >= 0 && event.windowId >= 0 &&
-            event.windowId != pendingSayHiRowTapWindowId
+        if (pendingSayHiRowTapVisitCurrent?.invoke() != true ||
+            !MomoSayHiRowClickHitPolicy.matchesDispatchWindow(pendingSayHiRowTapWindowId, event.windowId)
         ) return
         val source = event.source
         val hit = MomoSayHiRowClickHitPolicy.evaluate(
@@ -3351,11 +3374,9 @@ internal class MomoSocialAdapter(
             sayHiRowTapHitReason = reason
             onLog("收到招呼点击事件核验[REJECTED]：TYPE_VIEW_CLICKED 明确与用户行安全区域不符；sourceId=$sourceId；reason=$reason；禁止将其解释为聊天详情导航")
         } else {
-            // A late, window/time-matched accepted event supersedes a timeout-only state.
-            // It may not override a genuine rejected event from a different source event, but
-            // this exact event has just passed the row-hit policy and therefore is authoritative.
-            // One enum value owns the whole feedback outcome; a late accepted event atomically
-            // supersedes TIMED_OUT/REJECTED for this same command/window transaction.
+            if (!MomoSayHiRowClickHitPolicy.mayAccept(
+                    sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.REJECTED, hit.evidence
+                )) return
             sayHiRowTapFeedbackState = SayHiRowTapFeedbackState.VERIFIED
             sayHiRowTapHitReason = ""
             val acceptedHit = hit as? MomoSayHiRowClickHitResult.Accepted
@@ -4303,6 +4324,7 @@ internal class MomoSocialAdapter(
         deferSayHiRow(selected.rowKey, "MANUAL_RETURN_BEFORE_SEND_CONFIRMATION")
         sayHiReadOnlyStage = SayHiReadOnlyStage.IDLE
         sayHiRowTapFeedbackState = SayHiRowTapFeedbackState.NOT_DISPATCHED
+        pendingSayHiRowTapVisitCurrent = null
         pendingSayHiRowTapTarget = null
         sayHiSelectedGreeting = null
         onLog("收到招呼手动返回[ROW_DEFERRED]：未确认发送记录保留；当前招呼行延期，不计入成功")
@@ -5404,9 +5426,12 @@ internal class MomoSocialAdapter(
         }
         sayHiNonSearchGestureInFlight = true
         val callbackGeneration = sayHiRunGenerationGuard.capture()
+        val receipt = GestureTerminalReceipt(request.id) {
+            sayHiRunGenerationGuard.isCurrent(callbackGeneration) && sayHiNonSearchGestureInFlight
+        }
         val submission = try {
             gesturePolicy.execute(request, GestureExecutionListener { result ->
-                if (!sayHiRunGenerationGuard.isCurrent(callbackGeneration)) return@GestureExecutionListener
+                if (!receipt.claimResult(result)) return@GestureExecutionListener
                 sayHiNonSearchGestureInFlight = false
                 if (result.status == GestureExecutionStatus.DEFERRED) {
                     sayHiAutonomousBrowseController.onGestureDeferred()
@@ -5435,6 +5460,7 @@ internal class MomoSocialAdapter(
                 }
             })
         } catch (failure: Throwable) {
+            if (!receipt.claimSubmission(GestureSubmission.REJECTED)) return
             sayHiNonSearchGestureInFlight = false
             sayHiAutonomousBrowseController.onGestureCompleted(false)
             val settleDelayMs = sayHiListSnapshotRecoveryPolicy.onGestureFinished(
@@ -5451,6 +5477,7 @@ internal class MomoSocialAdapter(
             )
             return
         }
+        if (submission != GestureSubmission.ACCEPTED && !receipt.claimSubmission(submission)) return
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
             sayHiNonSearchGestureInFlight = false
             sayHiAutonomousBrowseController.onGestureDeferred()

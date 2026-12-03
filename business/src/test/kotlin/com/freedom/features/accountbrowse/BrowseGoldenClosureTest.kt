@@ -1,5 +1,9 @@
 package com.freedom.features.accountbrowse
 
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.features.aireply.GoldenExternalWindowInterference
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
@@ -26,6 +30,38 @@ import org.junit.Test
 class BrowseGoldenClosureTest {
     @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
+        for (attempt in BrowseAttempt.values()) {
+            for (callbackFirst in listOf(true, false)) {
+                val owner = AccountBrowseSessionStateOwner()
+                val session = owner.port
+                session.popupActionAttempts = 2
+                session.recoveryDynamicClickAttempts = 2
+                session.recoveryHomeClickAttempts = 2
+                session.feedRefreshAttempts = 2
+                val receipt = GestureTerminalReceipt("current") { true }
+                val deferred = GestureExecutionResult("current", GestureExecutionStatus.DEFERRED)
+                assertFalse(receipt.claimResult(deferred.copy(commandId = "retired")))
+                assertFalse(receipt.claimSubmission(GestureSubmission.ACCEPTED))
+                val callback = {
+                    if (receipt.claimResult(deferred)) session.refundUndispatchedAttempt(attempt)
+                }
+                val submission = {
+                    if (receipt.claimSubmission(GestureSubmission.DEFERRED_NOT_READY)) {
+                        session.refundUndispatchedAttempt(attempt)
+                    }
+                }
+                if (callbackFirst) {
+                    callback()
+                    submission()
+                } else {
+                    submission()
+                    callback()
+                }
+                val remaining = listOf(session.popupActionAttempts, session.recoveryDynamicClickAttempts,
+                    session.recoveryHomeClickAttempts, session.feedRefreshAttempts)
+                assertEquals(BrowseAttempt.values().map { if (it == attempt) 1 else 2 }, remaining)
+            }
+        }
         val trace = mutableListOf<String>()
         trace += "TARGET:opened"
         trace += "DETAIL:confirmed"

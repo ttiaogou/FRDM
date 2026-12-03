@@ -1,5 +1,9 @@
 package com.freedom.features.aireply
 
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.features.aireply.ports.ChatPageKind
@@ -29,6 +33,15 @@ import org.junit.Test
 class ReceivedGreetingsGoldenClosureTest {
     @Test
     fun handsOffReadsConfirmsReturnsToPrivateAndCountsOnlyConfirmedGreeting() {
+        var visit = 1
+        val retired = GestureTerminalReceipt("row-1") { visit == 1 }
+        visit = 2
+        val current = GestureTerminalReceipt("row-2") { visit == 2 }
+        val late = GestureExecutionResult("row-1", GestureExecutionStatus.COMPLETED)
+        assertFalse(retired.claimResult(late))
+        assertFalse(current.claimResult(late))
+        assertTrue(current.claimResult(late.copy(commandId = "row-2")))
+        assertFalse(current.claimSubmission(GestureSubmission.DEFERRED_NOT_READY))
         val port = GoldenPagePort()
         val ownership = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
         val flow = ReceivedGreetingsTaskFlowController(ownership, port)
