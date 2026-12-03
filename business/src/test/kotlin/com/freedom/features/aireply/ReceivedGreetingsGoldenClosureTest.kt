@@ -1209,16 +1209,21 @@ class ReceivedGreetingsTaskExecutorTest {
  * The watcher requests a fresh unified snapshot; it must not read/recognize the page itself.
  */
 class ReceivedGreetingsPageArrivalListenerTest {
+    private fun arrivalWatcherWithSnapshotCallback(
+        scheduler: FakeScheduler,
+        onSnapshotRequested: () -> Unit
+    ) = ReceivedGreetingsPageArrivalWatcher(
+        scheduleReadOnlyObservation = { delayMs, callback -> scheduler.schedule(delayMs, callback) },
+        onFallbackCheckRequested = {},
+        onSnapshotRequested = onSnapshotRequested,
+        fallbackDelayMs = { 60_000L }
+    )
+
     @Test
     fun confirmsOnlyAfterAdapterReportsStableListAndDoesNotNavigate() {
         val scheduler = FakeScheduler()
         var snapshotRequests = 0
-        val watcher = ReceivedGreetingsPageArrivalWatcher(
-            scheduleReadOnlyObservation = { delayMs, callback -> scheduler.schedule(delayMs, callback) },
-            onFallbackCheckRequested = {},
-            onSnapshotRequested = { snapshotRequests++ },
-            fallbackDelayMs = { 60_000L }
-        )
+        val watcher = arrivalWatcherWithSnapshotCallback(scheduler) { snapshotRequests++ }
 
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING,
@@ -1315,12 +1320,7 @@ class ReceivedGreetingsPageArrivalListenerTest {
     fun pageChangeCancelsFallbackAndRepeatedEventsDoNotCreateConcurrentRetries() {
         val scheduler = FakeScheduler()
         var snapshotRequests = 0
-        val watcher = ReceivedGreetingsPageArrivalWatcher(
-            scheduleReadOnlyObservation = { delayMs, callback -> scheduler.schedule(delayMs, callback) },
-            onFallbackCheckRequested = {},
-            onSnapshotRequested = { snapshotRequests++ },
-            fallbackDelayMs = { 60_000L }
-        )
+        val watcher = arrivalWatcherWithSnapshotCallback(scheduler) { snapshotRequests++ }
 
         assertEquals(
             ReceivedGreetingsPageArrivalStatus.NOT_TARGET,
@@ -1394,12 +1394,7 @@ class ReceivedGreetingsPageArrivalListenerTest {
     fun freshConfirmedSnapshotSupersedesPendingRetryWithoutDoubleConfirmation() {
         val scheduler = FakeScheduler()
         var snapshotRequests = 0
-        val watcher = ReceivedGreetingsPageArrivalWatcher(
-            scheduleReadOnlyObservation = { delayMs, callback -> scheduler.schedule(delayMs, callback) },
-            onFallbackCheckRequested = {},
-            onSnapshotRequested = { snapshotRequests++ },
-            fallbackDelayMs = { 60_000L }
-        )
+        val watcher = arrivalWatcherWithSnapshotCallback(scheduler) { snapshotRequests++ }
 
         watcher.onPageSnapshotAvailable(ReceivedGreetingsPageArrivalStatus.LIST_STABILIZING)
         assertEquals(1, scheduler.pendingCount())

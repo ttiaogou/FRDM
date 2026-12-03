@@ -254,14 +254,17 @@ class AccessibilityNodeInspectionIndexTest {
 }
 
 class NodeLocatorCandidateBuilderTest {
+
+    private fun avatarResourceIdSnapshot() = snapshot(
+        node(emptyList(), "Root", childCount = 1),
+        node(listOf(0), "ImageView", viewId = "com.example:id/avatar")
+    )
+
     private val window = WindowRef("com.example", "MainActivity", 8)
 
     @Test
     fun buildsAndVerifiesResourceIdCandidatesAgainstTheWholeSnapshot() {
-        val snapshot = snapshot(
-            node(emptyList(), "Root", childCount = 1),
-            node(listOf(0), "ImageView", viewId = "com.example:id/avatar")
-        )
+        val snapshot = avatarResourceIdSnapshot()
 
         val analysis = NodeLocatorCandidateBuilder.build(
             NodeTreeIndex(snapshot), NodePath(listOf(0))
@@ -325,10 +328,7 @@ class NodeLocatorCandidateBuilderTest {
 
     @Test
     fun incompleteSnapshotsCannotClaimAUniqueLocator() {
-        val snapshot = snapshot(
-            node(emptyList(), "Root", childCount = 1),
-            node(listOf(0), "ImageView", viewId = "com.example:id/avatar")
-        ).copy(truncated = true, walkTruncated = true, stopReason = "NODE_BUDGET")
+        val snapshot = avatarResourceIdSnapshot().copy(truncated = true, walkTruncated = true, stopReason = "NODE_BUDGET")
 
         val analysis = NodeLocatorCandidateBuilder.build(
             NodeTreeIndex(snapshot), NodePath(listOf(0))
@@ -419,10 +419,7 @@ class NodeLocatorCandidateBuilderTest {
 
     @Test
     fun locatorCandidatesShareTheConfiguredScanBudget() {
-        val snapshot = snapshot(
-            node(emptyList(), "Root", childCount = 1),
-            node(listOf(0), "ImageView", viewId = "com.example:id/avatar")
-        )
+        val snapshot = avatarResourceIdSnapshot()
 
         val analysis = NodeLocatorCandidateBuilder.build(
             NodeTreeIndex(snapshot),
@@ -648,14 +645,17 @@ class NodeSelectorSnippetFormatterTest {
 }
 
 class NodeTargetResolverTest {
+
+    private fun originalDismissButtonTree() = tree(
+        node(emptyList(), "Root", "root", childCount = 1),
+        node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
+    )
+
     private val window = WindowRef("com.example", "MainActivity", 12)
 
     @Test
     fun keepsTheOriginalPathWhenItsFingerprintStillMatches() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
         val result = NodeTargetResolver.resolve(target, original)
         assertEquals(NodeTargetResolutionStatus.EXACT_PATH, result.status)
@@ -664,10 +664,7 @@ class NodeTargetResolverTest {
 
     @Test
     fun relocatesOnlyWhenOneFingerprintMatchExistsInTheSameWindow() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
         val refreshed = tree(
             node(emptyList(), "Root", "root", childCount = 2),
@@ -763,10 +760,7 @@ class NodeTargetResolverTest {
 
     @Test
     fun refusesDifferentWindowIdsEvenWithinTheSameGeneration() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
         val changedWindowId = AccessibilityTreeSnapshot(
             window = window,
@@ -799,10 +793,7 @@ class NodeTargetResolverTest {
 
     @Test
     fun reportsBudgetExhaustionAsIndeterminateInsteadOfResolving() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
 
         val result = NodeTargetResolver.resolve(
@@ -819,10 +810,7 @@ class NodeTargetResolverTest {
 
     @Test
     fun doesNotMatchAFieldWhoseFreshReadFailed() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
         val unreadable = node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0).copy(
             captureEvidence = AccessibilityNodeCaptureEvidence(
@@ -842,10 +830,7 @@ class NodeTargetResolverTest {
 
     @Test
     fun doesNotTreatAnUnreadableCandidateWindowIdAsAMatch() {
-        val original = tree(
-            node(emptyList(), "Root", "root", childCount = 1),
-            node(listOf(0), "Button", "dismiss", text = "Close", childCount = 0)
-        )
+        val original = originalDismissButtonTree()
         val target = NodeTreeIndex(original).targetFor(NodePath(listOf(0)))!!
         val unreadableWindowId = node(
             listOf(0), "Button", "dismiss", text = "Close", childCount = 0

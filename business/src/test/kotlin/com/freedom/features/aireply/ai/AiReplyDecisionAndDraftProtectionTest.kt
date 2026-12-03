@@ -2059,6 +2059,14 @@ class VisibleDraftContextTest {
 }
 
 class VisibleDraftFlowTest {
+    private fun submittedSendPort(onSubmitted: () -> Unit = {}): ChatDraftSendPort =
+        object : ChatDraftSendPort {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                onSubmitted()
+                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+            }
+        }
+
     private class Fixture(
         private val sendPort: ChatDraftSendPort? = null,
         private val segmentRepository: ReplySegmentTaskRepository? = null,
@@ -3072,10 +3080,7 @@ class VisibleDraftFlowTest {
     @Test fun r03aMissingDurableEvidenceCannotReleaseOriginalSendHold() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort(), segments, tasks)
         f.now = 100L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
@@ -3093,10 +3098,7 @@ class VisibleDraftFlowTest {
     @Test fun r03UnprovableHistoricalSendRetainsUnknownInsteadOfArchivingSuccess() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort(), segments, tasks)
         f.now = 100L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
@@ -3134,12 +3136,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         var submitted = 0
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                submitted++
-                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-            }
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort { submitted++ }, segments, tasks)
         f.now = 100L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
@@ -3220,12 +3217,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         var submitted = 0
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                submitted++
-                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-            }
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort { submitted++ }, segments, tasks)
         f.now = 100L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
@@ -3321,12 +3313,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         var submitted = 0
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                submitted++
-                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-            }
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort { submitted++ }, segments, tasks)
         f.now = 100L
         val old = ChatMessage("old-row", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
             "你好呀", ScreenRect(0, 0, 100, 8), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
@@ -3358,12 +3345,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         var submitted = 0
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                submitted++
-                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-            }
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort { submitted++ }, segments, tasks)
         f.now = 100L
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
@@ -3433,10 +3415,7 @@ class VisibleDraftFlowTest {
     @Test fun r04cObservedJournalRequiresExactLinkedRequestEvenWithSameTitleAndTime() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }, segments, tasks)
+        val f = Fixture(submittedSendPort(), segments, tasks)
         f.now = 100L
         val key = requireNotNull(f.coordinator.privateVisibleReplyRequestKey(f.batch, f.snapshot))
         assertTrue(f.coordinator.observedPrivateJournalAdmitted(f.batch, f.snapshot, 50L, null))
@@ -4175,12 +4154,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         var submitted = 0
-        val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-                submitted++
-                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-            }
-        }, segments, tasks)
+        val first = Fixture(submittedSendPort { submitted++ }, segments, tasks)
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         assertEquals(1, submitted)
@@ -4323,10 +4297,7 @@ class VisibleDraftFlowTest {
     @Test fun legacyUnknownWithoutDurableSendProofCannotBeConfirmedByMatchingText() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }, segments, tasks)
+        val first = Fixture(submittedSendPort(), segments, tasks)
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         first.coordinator.resetForRuntimeReset()
@@ -4538,10 +4509,7 @@ class VisibleDraftFlowTest {
     @Test fun recoveredUnknownWindowMismatchBreaksConsecutiveProofWithoutReplaying() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
-        val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }, segments, tasks)
+        val first = Fixture(submittedSendPort(), segments, tasks)
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         first.coordinator.resetForRuntimeReset()

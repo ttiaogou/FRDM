@@ -2775,6 +2775,14 @@ class AccountBrowseSessionStateOwnerTest {
 }
 
 class DynamicPageRecoveryTest {
+
+    private fun managedRecoveryAtGenerationSeven(manager: UnifiedRecoveryTransactionManager) = DynamicPageRecovery(
+        scheduler = noOpScheduler,
+        targetPackage = { "com.immomo.momo" },
+        currentRunGeneration = { 7L },
+        sharedManager = manager
+    )
+
     @Test
     fun unknown_page_requires_two_stable_fingerprints_before_resume() {
         val recovery = DynamicPageRecovery(
@@ -2894,12 +2902,7 @@ class DynamicPageRecoveryTest {
     @Test
     fun managedInitialFeedStabilityStillRequiresTwoFreshSamples() {
         val manager = UnifiedRecoveryTransactionManager({ 7L })
-        val recovery = DynamicPageRecovery(
-            scheduler = noOpScheduler,
-            targetPackage = { "com.immomo.momo" },
-            currentRunGeneration = { 7L },
-            sharedManager = manager
-        )
+        val recovery = managedRecoveryAtGenerationSeven(manager)
 
         assertFalse(recovery.observeFingerprint("fresh-feed"))
         assertEquals(RecoveryTransactionState.VERIFYING, recovery.state())
@@ -2942,12 +2945,7 @@ class DynamicPageRecoveryTest {
     @Test
     fun restoredBrowseCheckpointUsesIndependentReducerLaneUntilBothSamplesConfirm() {
         val manager = UnifiedRecoveryTransactionManager({ 7L })
-        val recovery = DynamicPageRecovery(
-            scheduler = noOpScheduler,
-            targetPackage = { "com.immomo.momo" },
-            currentRunGeneration = { 7L },
-            sharedManager = manager
-        )
+        val recovery = managedRecoveryAtGenerationSeven(manager)
         val page = BrowsePageEvidence(
             packageName = "com.immomo.momo",
             activityClass = "FeedActivity",
@@ -2986,12 +2984,7 @@ class DynamicPageRecoveryTest {
     @Test
     fun changedFreshFeedStartsNewManagedCheckpointVerificationFromZeroSamples() {
         val manager = UnifiedRecoveryTransactionManager({ 7L })
-        val recovery = DynamicPageRecovery(
-            scheduler = noOpScheduler,
-            targetPackage = { "com.immomo.momo" },
-            currentRunGeneration = { 7L },
-            sharedManager = manager
-        )
+        val recovery = managedRecoveryAtGenerationSeven(manager)
         val page = BrowsePageEvidence(
             packageName = "com.immomo.momo",
             activityClass = "FeedActivity",

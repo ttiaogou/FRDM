@@ -2974,6 +2974,26 @@ class PrivateMessagesTaskExecutorTest {
 }
 
 class PrivateMessagesTraversalTaskExecutorTest {
+
+    private fun executorForPositionedLockedUnreadScan() = PrivateMessagesTraversalTaskExecutor().apply {
+        initialInboxPositionCheckCompleted = true
+        initialUnreadGateSwipeCompleted = true
+        lockedUnreadSetFinalized = true
+        phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+    }
+
+
+    private fun executorForLockedUnreadScan() = PrivateMessagesTraversalTaskExecutor().apply {
+        initialUnreadGateSwipeCompleted = true
+        lockedUnreadSetFinalized = true
+        phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+    }
+
+
+    private fun executorAfterUnreadGate() = PrivateMessagesTraversalTaskExecutor().apply {
+        initialUnreadGateSwipeCompleted = true
+    }
+
     @Test
     fun completionReceiptIsVisitLocalAndClearsOnlyWhenConfirmationRetires() {
         val executor = PrivateMessagesTraversalTaskExecutor()
@@ -3140,9 +3160,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun unknownAdmissionAllowsIndependentRowsAndClearsOnlyOnExplicitIdentityEvidence() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-        }
+        val executor = executorAfterUnreadGate()
         val known = candidate(0, "Known", ChatUnreadStatus.UNREAD)
         val unresolved = candidate(1, "Unknown", ChatUnreadStatus.UNKNOWN)
         val blocked = executor.evaluateListSnapshot(snapshot(known, unresolved), false, 2)
@@ -3186,9 +3204,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun zeroEligibleUnknownIsNotEnoughWhenOriginalUnknownRowBecomesIncomplete() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-        }
+        val executor = executorAfterUnreadGate()
         val known = candidate(0, "Known", ChatUnreadStatus.UNREAD)
         val unknown = candidate(1, "Uncertain", ChatUnreadStatus.UNKNOWN)
         val first = snapshot(known, unknown)
@@ -3532,11 +3548,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun localRowReflowAndCardInsertionKeepConfirmedUnreadBoundaryAndCursor() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val done = candidate(0, "Already processed", ChatUnreadStatus.READ, top = 100)
         val pending = candidate(1, "Pending unread", ChatUnreadStatus.UNREAD, top = 300)
         val before = snapshot(done, pending).copy(
@@ -3577,11 +3589,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun unassociatedCollectionPositionCannotSelectOrReplaceCheckpointBeforeRecovery() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val pending = candidate(1, "Pending", ChatUnreadStatus.UNREAD)
         val old = snapshot(pending).copy(
             windowGeneration = 1L,
@@ -3715,9 +3723,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun mixedBadgeRowRemainsPendingAcrossReadBoundaryAndReturnTraversal() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-        }
+        val executor = executorAfterUnreadGate()
         val known = candidate(0, "Known", ChatUnreadStatus.UNREAD)
         val edge = candidate(1, "Edge", ChatUnreadStatus.UNKNOWN, badgePresent = true)
         val mixed = executor.evaluateListSnapshot(snapshot(known, edge), false, 2)
@@ -3736,9 +3742,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun boundaryPhaseDoesNotExposeCandidateUntilReadSuffixIsStable() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-        }
+        val executor = executorAfterUnreadGate()
         val unread = candidate(0, "Unread", ChatUnreadStatus.UNREAD, top = 100)
         val read = candidate(1, "Read", ChatUnreadStatus.READ, top = 400)
 
@@ -4475,12 +4479,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun disconnectedReturnCannotSelectOrReplaceOriginalScanAndSafeRescanSurvivesRestore() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialInboxPositionCheckCompleted = true
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForPositionedLockedUnreadScan()
         val done = candidate(0, "Done", ChatUnreadStatus.READ)
         val pending = candidate(1, "Pending", ChatUnreadStatus.UNREAD)
         val unseen = candidate(2, "Previously unseen", ChatUnreadStatus.UNREAD)
@@ -4518,12 +4517,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun l07dRestoredRescanStopsAtFreshReadBoundaryWithoutRetiringMissingWork() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialInboxPositionCheckCompleted = true
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForPositionedLockedUnreadScan()
         val processed = candidate(0, "Processed", ChatUnreadStatus.READ)
         val nowReadBefore = candidate(1, "Now read", ChatUnreadStatus.UNREAD)
         val missing = candidate(2, "Offscreen pending", ChatUnreadStatus.UNREAD)
@@ -4617,12 +4611,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun verifiedInterruptedSessionSurvivesReadBadgeLossAndRestoreWithoutAdmittingOtherReadRows() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialInboxPositionCheckCompleted = true
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForPositionedLockedUnreadScan()
         val original = candidate(0, "Interrupted", ChatUnreadStatus.UNREAD)
         val read = candidate(0, "Interrupted", ChatUnreadStatus.READ)
         val other = candidate(1, "Other read", ChatUnreadStatus.READ)
@@ -4671,12 +4660,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun r03bDeferredSendPreservesOriginalVisitAndLetsSevenOtherUnreadRowsProceed() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialInboxPositionCheckCompleted = true
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForPositionedLockedUnreadScan()
         val original = candidate(7, "Deferred", ChatUnreadStatus.UNREAD)
         val others = (0..6).map { candidate(it, "Other $it", ChatUnreadStatus.UNREAD) }
         val inbox = snapshot(*(others + original).toTypedArray())
@@ -4782,12 +4766,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun r03bDeferralNeverClearsIndependentUnreadUnknownOrIncompleteEvidence() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialInboxPositionCheckCompleted = true
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForPositionedLockedUnreadScan()
         val row = candidate(0, "Deferred", ChatUnreadStatus.UNREAD)
         executor.beginSession(row, key(row), "original-window")
         assertTrue(executor.recordVerifiedDetailEntry(snapshot(row).copy(
@@ -5007,11 +4986,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p6cRetryOriginalOnlyWhenFreshAndProvisionalAttemptDoesNotSuppressIt() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val original = candidate(0, "Original", ChatUnreadStatus.UNREAD)
         val other = candidate(1, "Other", ChatUnreadStatus.UNREAD)
         val done = candidate(2, "Done", ChatUnreadStatus.UNREAD)
@@ -5033,11 +5008,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p6bReorderedReturnUsesFreshBottomMostAndPreservesOriginalRound() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val a = candidate(0, "A", ChatUnreadStatus.UNREAD, top = 100)
         val b = candidate(1, "B", ChatUnreadStatus.UNREAD, top = 400)
         val c = candidate(2, "C", ChatUnreadStatus.UNREAD, top = 700)
@@ -5063,11 +5034,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p6bPreScrollRetainsVisibleUnresolvedAndDoesNotRetireMissingCandidate() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val pending = candidate(0, "Pending", ChatUnreadStatus.UNREAD)
         val incomplete = candidate(1, "Incomplete", ChatUnreadStatus.UNREAD, previewBoundsValid = false)
         val other = candidate(2, "Other", ChatUnreadStatus.READ)
@@ -5103,11 +5070,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p5ReturningScanAdmitsNewUnreadAndNeverReopensAttemptedOrUnknownRows() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val attempted = candidate(0, "Attempted", ChatUnreadStatus.UNREAD)
         val newUnread = candidate(1, "New unread", ChatUnreadStatus.UNREAD)
         val unknown = candidate(2, "Unknown", ChatUnreadStatus.UNKNOWN)
@@ -5136,11 +5099,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p5ClippedUnreadRemainsPendingUntilCompleteAndReadDoesNotCountAsAttempt() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val previouslyUnread = candidate(0, "Previously unread", ChatUnreadStatus.UNREAD)
         val healthy = candidate(1, "Other unread", ChatUnreadStatus.UNREAD)
         val clipped = candidate(2, "Edge unread", ChatUnreadStatus.UNREAD, top = 1530,
@@ -5165,11 +5124,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
 
     @Test
     fun p5UnverifiedTapDoesNotBecomeProcessedWorkInRestoredCheckpoint() {
-        val executor = PrivateMessagesTraversalTaskExecutor().apply {
-            initialUnreadGateSwipeCompleted = true
-            lockedUnreadSetFinalized = true
-            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
-        }
+        val executor = executorForLockedUnreadScan()
         val pending = candidate(0, "Pending navigation", ChatUnreadStatus.UNREAD)
         executor.lockedUnreadSessionKeys += key(pending)
         executor.attemptedSessionKeys += setOf("already-processed", key(pending))
