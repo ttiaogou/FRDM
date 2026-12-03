@@ -2918,6 +2918,10 @@ class AiReplyObservationRuntimeTest {
         val owner = TaskCoordinator(UiOperationOwnershipCoordinator())
         var greetingDrafts = 0
         var privateDrafts = 0
+        fun assertNoGreetingOcrOrDraft() {
+            assertEquals(0, port.ocrAsyncReadRequests)
+            assertEquals(0, greetingDrafts)
+        }
         var pendingSend = false
         var draftPending = false
         val runtime = AiReplyObservationRuntime(
@@ -2986,8 +2990,7 @@ class AiReplyObservationRuntimeTest {
             // and terminal callback. The fresh candidate is not an accepted chat yet.
             runtime.schedule(event(AccessibilityEventType.WINDOW_CONTENT_CHANGED))
             scheduler.runNextWithDelay(300L)
-            assertEquals(0, port.ocrAsyncReadRequests)
-            assertEquals(0, greetingDrafts)
+            assertNoGreetingOcrOrDraft()
             assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
             if (conflictingHeader) {
                 assertTrue(runtime.isReceivedGreetingsRecoveryPending())
@@ -3006,8 +3009,7 @@ class AiReplyObservationRuntimeTest {
                 assertTrue(logs.any {
                     it.contains("统一恢复[PAUSED_CHECKPOINT_SAVED]") && it.contains("PAGE_ROUTE_CHANGED")
                 })
-                assertEquals(0, port.ocrAsyncReadRequests)
-                assertEquals(0, greetingDrafts)
+                assertNoGreetingOcrOrDraft()
                 return
             }
             port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.DETAIL_READY
@@ -3016,8 +3018,7 @@ class AiReplyObservationRuntimeTest {
         scheduler.runNextWithDelay(300L)
         assertTrue(logs.any { it.contains("CHAT_LOCATORS_OFFSCREEN") })
         assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
-        assertEquals(0, port.ocrAsyncReadRequests)
-        assertEquals(0, greetingDrafts)
+        assertNoGreetingOcrOrDraft()
 
         val leaseBeforeBinding = requireNotNull(owner.currentLease())
         if (refreshBeforeBinding) {
@@ -3033,8 +3034,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(leaseBeforeBinding, owner.currentLease())
             assertFalse(runtime.isReceivedGreetingsRecoveryPending())
             assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
-            assertEquals(0, port.ocrAsyncReadRequests)
-            assertEquals(0, greetingDrafts)
+            assertNoGreetingOcrOrDraft()
             assertEquals(0, privateDrafts)
             port.regionResult = originalRegionResult
         }
@@ -3048,8 +3048,7 @@ class AiReplyObservationRuntimeTest {
         if (conflictingHeaderAfterDeferral) {
             assertTrue(runtime.isReceivedGreetingsRecoveryPending())
             assertFalse(logs.any { it.contains("GREETING_CHAT_BINDING_CREATED") })
-            assertEquals(0, port.ocrAsyncReadRequests)
-            assertEquals(0, greetingDrafts)
+            assertNoGreetingOcrOrDraft()
             assertEquals(0, privateDrafts)
             return
         }
@@ -3057,8 +3056,7 @@ class AiReplyObservationRuntimeTest {
             runUntil(scheduler, 40) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
             val reads = port.messageReads
             runUntil(scheduler, 40) { port.messageReads > reads }
-            assertEquals(0, port.ocrAsyncReadRequests)
-            assertEquals(0, greetingDrafts)
+            assertNoGreetingOcrOrDraft()
             assertEquals(0, port.greetingDetailCompletionCalls)
             assertEquals(leaseBeforeBinding, owner.currentLease())
             assertTrue(logs.any { it.contains("AI_MESSAGE_ADMISSION_EVIDENCE") &&
@@ -3480,6 +3478,13 @@ class AiReplyObservationRuntimeTest {
             var readinessStatus = TargetAppReadinessStatus.STARTING
             var staleGeneration = false
             var readinessReads = 0
+            fun assertFirstTraversalStillBlocked(reason: String) {
+                assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
+                assertEquals(0, port.receivedGreetingsIdleSteps)
+                assertNull(tasks.currentLease())
+                assertTrue(logs.any { it.contains("GREETING_FIRST_ACTION_READINESS_WAIT reason=$reason") })
+                assertTrue(scheduler.hasPendingDelay(500L))
+            }
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler,
                 sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -3514,21 +3519,13 @@ class AiReplyObservationRuntimeTest {
             }
             scheduler.runNextWithDelay(300L)
 
-            assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
-            assertEquals(0, port.receivedGreetingsIdleSteps)
-            assertNull(tasks.currentLease())
-            assertTrue(logs.any { it.contains("GREETING_FIRST_ACTION_READINESS_WAIT reason=ANDROID_STARTING") })
-            assertTrue(scheduler.hasPendingDelay(500L))
+            assertFirstTraversalStillBlocked("ANDROID_STARTING")
 
             // READY from the wrong window generation is not fresh execution evidence.
             readinessStatus = TargetAppReadinessStatus.READY
             staleGeneration = true
             scheduler.runNextWithDelay(500L)
-            assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
-            assertEquals(0, port.receivedGreetingsIdleSteps)
-            assertNull(tasks.currentLease())
-            assertTrue(logs.any { it.contains("GREETING_FIRST_ACTION_READINESS_WAIT reason=WINDOW_GENERATION_CHANGED") })
-            assertTrue(scheduler.hasPendingDelay(500L))
+            assertFirstTraversalStillBlocked("WINDOW_GENERATION_CHANGED")
 
             // No new accessibility event is required; the existing read-only scheduler
             // must obtain fresh list evidence and enter the original start path once.
