@@ -119,6 +119,7 @@ class AiReplyDraftCoordinator(
     private val captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
     /** Private-message flow uses the same pre-send diff baseline contract. */
     private val capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
+    private val requestIdFactory: () -> UUID = UUID::randomUUID,
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) }
 ) {
     private val pending = AtomicBoolean(false)
@@ -645,7 +646,7 @@ class AiReplyDraftCoordinator(
                 runCatching { inputPort.verifyDraft(target, "") }.getOrNull()?.status != ChatDraftInputStatus.VERIFIED
             ) return reject("DRAFT_INPUT_RETRY_REQUIRES_FRESH_EMPTY_UNCHANGED_CHAT")
         }
-        val requestId = UUID.randomUUID().toString()
+        val requestId = requestIdFactory().toString()
         val taskRecord = ReplyTaskRecord(
             requestKey = dedupeKey,
             conversationKey = dedupeConversationKey,
@@ -863,7 +864,8 @@ class AiReplyDraftCoordinator(
                     "reason=${evaluation.status.reasonCode}；draftPresent=false"
             )
             evaluation.callDiagnostics?.let { diagnostics ->
-                onLog("AI 模型调用失败：requestId=${safeLog(requestId)}；" +
+                // Locally generated UUID, not provider/user text. Preserve the trace join key.
+                onLog("AI 模型调用失败：requestId=$requestId；" +
                     "provider=${safeLog(configuration.provider.name)}；modelHash=${diagnosticHash(configuration.modelName)}；" +
                     "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}")
             }
