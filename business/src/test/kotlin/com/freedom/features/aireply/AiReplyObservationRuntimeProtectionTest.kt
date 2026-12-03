@@ -1302,6 +1302,20 @@ class AiReplyObservationRuntimeTest {
         assertEquals(ReceivedGreetingsTraversalStatus.SCANNING, port.receivedGreetingsTraversalStatusValue)
         assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS") })
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        // Stop on the first inbox proof OR an impermissible early completion.
+        // The adapter may acknowledge immediately; that must not replace sample two.
+        val attemptsBeforeInboxProof = port.greetingReturnConfirmationAttempts
+        runUntil(fixture.scheduler, 40) {
+            fixture.logs.any { it.contains("跨任务交接[INBOX_VERIFYING]") } ||
+                port.greetingReturnConfirmationAttempts > attemptsBeforeInboxProof ||
+                fixture.ownership.activeTaskId() != "AI_REPLY_RECEIVED_GREETINGS"
+        }
+        assertEquals("First inbox sample must retain the greetings lease",
+            "AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals("First inbox sample cannot authorize adapter return confirmation",
+            attemptsBeforeInboxProof, port.greetingReturnConfirmationAttempts)
+        assertEquals(0, port.receivedGreetingsConfirmedReturns)
+        assertEquals(2, owner.greetingSliceQuota.completed)
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
         assertEquals(0, owner.greetingSliceQuota.completed)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())

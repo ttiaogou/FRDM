@@ -205,7 +205,10 @@ class AndroidBrowseWorkflowReturnTest {
         workflow.startIfIdle()
         workflow.scheduleAccountBrowseStep(0L)
 
-        fun step() = callbacks.removeAt(0).invoke()
+        fun step() {
+            assertTrue("Production workflow must schedule the next callback", callbacks.isNotEmpty())
+            callbacks.removeAt(0).invoke()
+        }
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
         assertTrue(actions.isEmpty())
@@ -215,8 +218,10 @@ class AndroidBrowseWorkflowReturnTest {
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
 
-        // One match, a wrong position, and one new match are still insufficient.
-        for (sample in listOf(original, "wrong-a | wrong-b | wrong-c | wrong-d", original)) {
+        // Even two identical wrong-position samples cannot restore the original feed.
+        // A subsequent matching sample starts a new sequence rather than inheriting proof.
+        val wrongPosition = "wrong-a | wrong-b | wrong-c | wrong-d"
+        for (sample in listOf(original, wrongPosition, wrongPosition, original)) {
             visibleSnapshot = sample
             step()
             assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
