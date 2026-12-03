@@ -18,11 +18,12 @@ internal class OcrEngineRecoveryGuard(
     private val lock = Any()
     private var finished = false
     private var escalated = false
+    private var escalationReason: String? = null
 
     fun escalateIfDue(): Boolean {
         val reason = synchronized(lock) {
             if (finished || escalated) return false
-            dueReasonLocked()?.also { escalated = true }
+            dueReasonLocked()?.also { escalated = true; escalationReason = it }
         } ?: return false
         // Process isolation is an external side effect: never run it under the guard lock.
         escalate(reason)
@@ -53,6 +54,7 @@ internal class OcrEngineRecoveryGuard(
         val claimed = synchronized(lock) {
             if (finished || escalated) false else {
                 escalated = true
+                escalationReason = reason
                 true
             }
         }
@@ -62,13 +64,18 @@ internal class OcrEngineRecoveryGuard(
         return true
     }
 
+    fun failureReason(): String? = synchronized(lock) { escalationReason }
+
     /** Only the actual service worker may finish this guard, after cleanup. */
     fun finish(): Boolean {
         var reason: String? = null
         val safeExit = synchronized(lock) {
             if (!finished && !escalated) {
                 reason = dueReasonLocked()
-                if (reason != null) escalated = true
+                if (reason != null) {
+                    escalated = true
+                    escalationReason = reason
+                }
             }
             finished = true
             !escalated

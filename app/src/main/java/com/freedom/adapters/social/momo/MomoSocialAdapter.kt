@@ -8235,6 +8235,20 @@ internal class MomoSocialAdapter(
                         deliver(structuralBatch.copy(ocrAdmissionDeferred = true))
                         return@recognize
                     }
+                    if (ocrResult.disposition == MomoChatOcrDisposition.CANCELLED) {
+                        deliver(structuralBatch.copy(
+                            status = MomoChatMessageReadStatusPolicy.afterOcrException(),
+                            ocrAttempted = true,
+                            ocrAttemptedTargetCount = ocrResult.attemptedTargetCount,
+                            ocrFailedTargetCount = ocrResult.failedTargetCount,
+                            ocrFailureReason = ocrResult.failureReason ?: "OCR 请求已取消",
+                            ocrRetryableFailure = false,
+                            ocrDebugTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
+                            ocrDebugChineseTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null,
+                            ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
+                        ))
+                        return@recognize
+                    }
                     val resultBatch = try {
                         val mergedBatch = messageComponents.reader.applyOcrResults(structuralBatch, ocrResult, limit)
                         // Raw recognized text is carried only to the runtime's post-window-validation
@@ -8270,11 +8284,15 @@ internal class MomoSocialAdapter(
                         activityClass = page.activityClass,
                         pageGeneration = expectedWindow?.generation,
                         currentState = resultBatch.status.name,
-                        result = when {
-                            ocrResult.admissionDeferred -> "OCR_ADMISSION_DEFERRED"
-                            ocrResult.failedTargetCount > 0 -> "OCR_PARTIAL_OR_FAILED"
-                            ocrResult.textByRowIndex.values.any(String::isNotBlank) -> "OCR_TEXT_RECOGNIZED"
-                            else -> "OCR_NO_TEXT"
+                        result = when (ocrResult.disposition) {
+                            MomoChatOcrDisposition.SUCCESS -> "OCR_TEXT_RECOGNIZED"
+                            MomoChatOcrDisposition.EMPTY_RESULT -> "OCR_EMPTY_RESULT"
+                            MomoChatOcrDisposition.PARTIAL_FAILURE -> "OCR_PARTIAL_FAILURE"
+                            MomoChatOcrDisposition.FAILED -> "OCR_EXECUTION_FAILED"
+                            MomoChatOcrDisposition.CANCELLED -> "OCR_CANCELLED"
+                            MomoChatOcrDisposition.INVALIDATED -> "OCR_INVALIDATED"
+                            MomoChatOcrDisposition.RETRYABLE_FAILURE -> "OCR_RECOVERY_REQUIRED"
+                            MomoChatOcrDisposition.BUSY_DEFERRED -> "OCR_ADMISSION_DEFERRED"
                         },
                         reason = ocrResult.failureReason,
                         inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};a=${ocrResult.attemptedTargetCount};r=${ocrResult.textByRowIndex.values.count(String::isNotBlank)};f=${ocrResult.failedTargetCount};ms=${SystemClock.elapsedRealtime() - ocrStartedAt}"

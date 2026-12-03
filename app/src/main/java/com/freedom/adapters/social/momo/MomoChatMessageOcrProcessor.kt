@@ -27,6 +27,11 @@ import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.ocr.OcrManager
 import com.freedom.ocr.OcrPluginException
+import com.freedom.ocr.OcrPluginFailureKind
+import com.freedom.ocr.OcrRequestCancelledException
+import com.freedom.ocr.OcrRequestInvalidatedException
+import com.freedom.ocr.OcrRecoveryAction
+import com.freedom.ocr.recoveryAction
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import com.freedom.ocr.isRetryable
 import com.freedom.ocr.requiresFreshOcrObservation
@@ -135,6 +140,8 @@ internal class MomoChatMessageOcrProcessor(
     @Volatile
     private var lastEngineFailureReason: String? = null
     @Volatile
+    private var lastEngineFailureKind: OcrPluginFailureKind? = null
+    @Volatile
     private var closed = false
 
     private fun Bitmap.toPngBytes(): ByteArray {
@@ -188,7 +195,8 @@ internal class MomoChatMessageOcrProcessor(
         val isCurrent = retainOcrReadValidity { !closed && isRequestCurrent() }
         fun invalidatedResult(stage: String): MomoChatOcrResult {
             onLog("OCR_BATCH_INVALIDATED stage=$stage;nextRequest=false")
-            return MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true)
+            return MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED)
         }
         if (!isCurrent()) {
             onComplete(invalidatedResult("BEFORE_CAPTURE"))
@@ -201,13 +209,15 @@ internal class MomoChatMessageOcrProcessor(
                     emptyMap(),
                     attemptedTargetCount = 0,
                     failedTargetCount = 0,
-                    admissionDeferred = true
+                    admissionDeferred = true,
+                    failureKind = OcrPluginFailureKind.BUSY_DEFERRED
                 )
             )
             return
         }
 
         lastEngineFailureReason = null
+        lastEngineFailureKind = null
         val reuseRead = recognitionReuse.begin()
         val prior = reuseRead.previous?.takeIf {
             reuseVerifiedIncoming && canReusePreviousRecognitionBatch(
@@ -223,23 +233,26 @@ internal class MomoChatMessageOcrProcessor(
             onLog("OCR_NEXT_SEGMENT_BASELINE_REUSE eligible=$allowOutgoingReuse;cachedRows=${reuseCandidates.size}")
         }
         val targets = batch.ocrTargets.take(MAX_TARGETS_PER_BATCH)
-        fun retryableResult(reason: String): MomoChatOcrResult = MomoChatOcrResult(
-            emptyMap(), 0, targets.size, reason, retryableFailure = true
+        fun retryableResult(
+            reason: String,
+            failureKind: OcrPluginFailureKind = OcrPluginFailureKind.UNKNOWN,
+        ): MomoChatOcrResult = MomoChatOcrResult(
+            emptyMap(), 0, targets.size, reason, retryableFailure = true, failureKind = failureKind
         )
         if (targets.isEmpty()) {
             batchLease.close()
-            onComplete(MomoChatOcrResult(emptyMap(), 0, 0, "没有符合条件的消息正文区域"))
+            onComplete(MomoChatOcrResult(emptyMap(), 0, 0, "没有符合条件的消息正文区域", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             batchLease.close()
-            onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统版本不支持无障碍截图；需要 Android 11 或更高版本"))
+            onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统版本不支持无障碍截图；需要 Android 11 或更高版本", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
             return
         }
         val capture = screenshotCapture
         if (capture == null) {
             batchLease.close()
-            onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "屏幕截图能力未注入"))
+            onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "屏幕截图能力未注入", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
             return
         }
 
@@ -259,7 +272,7 @@ internal class MomoChatMessageOcrProcessor(
                 if (frame == null) {
                     evidence("SCREENSHOT", "MISSING")
                     batchLease.close()
-                    onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统截图失败或当前窗口不可截图"))
+                    onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统截图失败或当前窗口不可截图", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
                     return@captureActiveDisplay
                 }
                 val bitmap = frame.bitmap
@@ -289,7 +302,7 @@ internal class MomoChatMessageOcrProcessor(
                         val validResult = if (currentAtDelivery) result else invalidatedResult("BEFORE_DELIVERY")
                         onLog("OCR_BATCH_RESULT_READY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
                             "current=$currentAtDelivery;invalidated=${validResult.invalidated};" +
-                            "failedTargets=${validResult.failedTargetCount};reason=${validResult.failureReason ?: "NONE"}")
+                            "failedTargets=${validResult.failedTargetCount};disposition=${validResult.disposition};kind=${validResult.failureKind ?: "NONE"};reason=${validResult.failureReason ?: "NONE"}")
                         val session = batch.windowSessionKey
                         if (!validResult.invalidated && validResult.failureReason == null &&
                             validResult.failedTargetCount == 0 &&
@@ -305,10 +318,17 @@ internal class MomoChatMessageOcrProcessor(
                         // Preserve the actual producer failure even if its business delivery
                         // was separately invalidated. Neither field grants business authority.
                         evidence("OCR", when {
-                            result.failureReason != null -> "FAILED"
-                            result.failedTargetCount > 0 -> "PARTIAL"
-                            validResult.invalidated -> "INVALIDATED"
-                            else -> "SUCCEEDED"
+                            validResult.disposition == MomoChatOcrDisposition.INVALIDATED -> "INVALIDATED"
+                            else -> when (result.disposition) {
+                                MomoChatOcrDisposition.SUCCESS -> "SUCCEEDED"
+                                MomoChatOcrDisposition.EMPTY_RESULT -> "EMPTY"
+                                MomoChatOcrDisposition.PARTIAL_FAILURE -> "PARTIAL"
+                                MomoChatOcrDisposition.FAILED,
+                                MomoChatOcrDisposition.RETRYABLE_FAILURE -> "FAILED"
+                                MomoChatOcrDisposition.CANCELLED -> "CANCELLED"
+                                MomoChatOcrDisposition.INVALIDATED -> "INVALIDATED"
+                                MomoChatOcrDisposition.BUSY_DEFERRED -> "DEFERRED"
+                            }
                         }, delivery = if (validResult.invalidated) "INVALIDATED" else "CURRENT",
                             retryable = result.retryableFailure)
                         try {
@@ -331,8 +351,7 @@ internal class MomoChatMessageOcrProcessor(
                 val deliver: (MomoChatOcrResult) -> Unit = { result -> deliverWinning(result) {} }
                 timeoutRunnable = Runnable {
                     // Keep the worker lease until its actual exit; a losing timeout is a no-op.
-                    deliverWinning(MomoChatOcrResult(emptyMap(), targets.size, targets.size,
-                        "本地 OCR 超时；已隔离当前批次并停用旧 Binder 连接")) {
+                    deliverWinning(MomoChatOcrResult.hostBatchTimeout(targets.size)) {
                         ocrManager.markTimedOut("OCR 批次超过 ${OCR_BATCH_TIMEOUT_MS}ms；结果已对调用方超时")
                     }
                 }
@@ -345,7 +364,9 @@ internal class MomoChatMessageOcrProcessor(
                 if (!timeoutHandler.postDelayed(timeoutRunnable, remainingBatchMs)) {
                     runCatching { bitmap.recycle() }
                     batchLease.close()
-                    deliver(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "OCR 超时调度器不可用；已拒绝启动识别"))
+                    deliver(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "OCR 超时调度器不可用；已拒绝启动识别",
+                        failureKind = OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+                        retryableFailure = true))
                     return@captureActiveDisplay
                 }
                 val rootBounds = batch.coordinateRootBounds
@@ -385,7 +406,7 @@ internal class MomoChatMessageOcrProcessor(
                             runCatching { ocrManager.preflight() }.onFailure { failure ->
                                 if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
                                     onLog("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
-                                    deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}"))
+                                    deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}", failure.failureKind))
                                     return@execute
                                 }
                                 throw failure
@@ -484,7 +505,8 @@ internal class MomoChatMessageOcrProcessor(
         }
         if (!isRequestCurrent()) {
             onLog("OCR_BATCH_INVALIDATED stage=BEFORE_ROW;index=$index;nextRequest=false")
-            onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
+            onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                    failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
             return
         }
         if (index >= targets.size) {
@@ -494,10 +516,9 @@ internal class MomoChatMessageOcrProcessor(
                     attemptedTargetCount = targets.size,
                     failedTargetCount = failed,
                     failureReason = when {
-                        recognized.isEmpty() -> lastEngineFailureReason ?: "本地 OCR 未识别到有效消息文字"
-                        failed > 0 && lastEngineFailureReason != null -> "部分 OCR 目标失败：${lastEngineFailureReason}"
-                        failed > 0 -> "部分 OCR 目标未产生有效文字或文本框"
-                        else -> null
+                        lastEngineFailureReason == null -> null
+                        recognized.isEmpty() -> lastEngineFailureReason
+                        else -> "部分 OCR 目标失败：${lastEngineFailureReason}"
                     },
                     chineseTextByRowIndex = chineseRecognized.toMap(),
                     latinTextByRowIndex = latinRecognized.toMap(),
@@ -508,7 +529,9 @@ internal class MomoChatMessageOcrProcessor(
                     sampleScreenshotPath = sampleScreenshotPath,
                     sampleCropPathsByRowIndex = cropPaths.toMap(),
                     confidenceByRowIndex = confidenceByRowIndex.toMap(),
-                    lineCountByRowIndex = lineCountByRowIndex.toMap()
+                    lineCountByRowIndex = lineCountByRowIndex.toMap(),
+                    failureKind = lastEngineFailureKind,
+                    emptyResult = recognized.isEmpty() && lastEngineFailureKind == null
                 )
             )
             return
@@ -517,6 +540,8 @@ internal class MomoChatMessageOcrProcessor(
         val target = targets[index]
         val crop = MomoOcrCropGeometry.crop(bitmap, rootBounds, target.bodyBounds, target.bubbleBounds)
         if (crop == null) {
+            lastEngineFailureKind = OcrPluginFailureKind.OCR_INPUT_INVALID
+            lastEngineFailureReason = "消息正文区域裁剪失败"
             reviewBatchId?.let { id ->
                 if (!ocrReviewStore.saveEntry(
                         batchId = id,
@@ -560,7 +585,8 @@ internal class MomoChatMessageOcrProcessor(
                 if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
                     onLog("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
-                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
+                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                        failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
                 }
                 return
             }
@@ -573,25 +599,62 @@ internal class MomoChatMessageOcrProcessor(
                 recognizeCrop(crop, incoming, observation, requestDeadlineElapsedMs) { !isCompleted() && isRequestCurrent() }
             }
                 .getOrElse { failure ->
-                    if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) {
-                        // A channel fault invalidates this frame for further OCR, not the owning task.
-                        // Keep the existing lease until the worker exits, and do not replay old crops.
-                        if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
-                        onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=${failure.failureKind};nextRequest=false")
-                        onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
-                            failureReason = "OCR 引擎恢复需要新鲜截图：${failure.failureKind}", retryableFailure = true))
-                        return
+                    val kind = (failure as? OcrPluginException)?.failureKind
+                    when (kind?.recoveryAction()) {
+                        OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+                        OcrRecoveryAction.RETRY_CURRENT_REQUEST -> {
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=$kind;nextAction=FRESH_MESSAGE_OBSERVATION;replay=false")
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                                failureReason = "OCR 故障需要新鲜截图：$kind",
+                                retryableFailure = true, failureKind = kind))
+                            return
+                        }
+                        OcrRecoveryAction.CANCELLED -> {
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed,
+                                failureKind = OcrPluginFailureKind.REQUEST_CANCELLED))
+                            return
+                        }
+                        OcrRecoveryAction.INVALIDATED -> {
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed,
+                                invalidated = true, failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
+                            return
+                        }
+                        OcrRecoveryAction.DEFER_BUSY -> {
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed,
+                                admissionDeferred = true, failureKind = OcrPluginFailureKind.BUSY_DEFERRED))
+                            return
+                        }
+                        OcrRecoveryAction.FAIL_CURRENT_INPUT -> {
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            val detail = failure.message?.takeIf { it.isNotBlank() } ?: "OCR 执行失败"
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                                failureReason = "${failure.javaClass.simpleName}: $detail",
+                                failureKind = kind ?: OcrPluginFailureKind.UNKNOWN))
+                            return
+                        }
+                        null -> {
+                            if (failure is java.util.concurrent.CancellationException) {
+                                if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                                val cancelled = failure is OcrRequestCancelledException ||
+                                    (failure !is OcrRequestInvalidatedException && Thread.currentThread().isInterrupted)
+                                val failureKind = if (cancelled) OcrPluginFailureKind.REQUEST_CANCELLED
+                                    else OcrPluginFailureKind.REQUEST_INVALIDATED
+                                onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed,
+                                    invalidated = !cancelled, failureKind = failureKind))
+                                return
+                            }
+                            if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
+                            val detail = failure.message?.takeIf { it.isNotBlank() } ?: "无异常消息"
+                            onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
+                                failureReason = "${failure.javaClass.simpleName}: $detail",
+                                retryableFailure = true, failureKind = OcrPluginFailureKind.UNKNOWN))
+                            return
+                        }
                     }
-                    if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
-                        if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
-                        onLog("OCR_BATCH_ENGINE_RETRYABLE row=${target.rowIndex};reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
-                        onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
-                            failureReason = "OCR 引擎暂态失败：${failure.failureKind}", retryableFailure = true))
-                        return
-                    }
-                    val detail = failure.message?.takeIf { it.isNotBlank() } ?: "无异常消息"
-                    lastEngineFailureReason = "${failure.javaClass.simpleName}: $detail"
-                    CropRecognition("", "", "", null, 0)
                 }
             // An in-flight Binder call cannot be forcibly interrupted. Discard its result before
             // publishing evidence or admitting another row if the owning read has been invalidated.
@@ -599,7 +662,8 @@ internal class MomoChatMessageOcrProcessor(
                 if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
                     onLog("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
-                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true))
+                    onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                        failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
                 }
                 return
             }
@@ -614,7 +678,7 @@ internal class MomoChatMessageOcrProcessor(
                         recognizedText = recognition.finalText,
                         confidence = recognition.meanConfidence,
                         lineCount = recognition.lineCount,
-                        failureReason = if (recognition.finalText.isBlank()) lastEngineFailureReason ?: "未识别到有效文字" else null
+                        failureReason = if (recognition.finalText.isBlank()) lastEngineFailureReason ?: "OCR_EMPTY_RESULT" else null
                     )
                     if (!saved) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
                 }
@@ -664,7 +728,8 @@ internal class MomoChatMessageOcrProcessor(
             sampleScreenshotPath = sampleScreenshotPath,
             reviewBatchId = reviewBatchId,
             cropPaths = cropPaths,
-            failed = failed + if (finalText.isBlank()) 1 else 0,
+            // A valid OCR call with zero text is an EMPTY_RESULT, not an execution failure.
+            failed = failed,
             batch = batch,
             requestDeadlineElapsedMs = requestDeadlineElapsedMs,
             reuseCandidates = reuseCandidates,

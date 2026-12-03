@@ -100,6 +100,7 @@ class OcrRecoveryProtectionTest {
         val guard = OcrEngineRecoveryGuard(0, clock::get, { count.incrementAndGet() })
         clock.set(7_000)
         check(!guard.finish() && !guard.escalateIfDue() && count.get() == 1)
+        check(guard.failureReason() == "EXIT_GRACE_EXPIRED")
     }
 
     @Test fun completedProgressExtendsNoProgressWindowButNeverTotalBudget() {
@@ -229,4 +230,38 @@ class OcrRecoveryProtectionTest {
         check(guard.escalateReleaseFailure())
         check(!guard.escalateReleaseFailure() && !guard.finish() && count.get() == 1)
     }
+
+
+    @Test fun timeoutCauseSeparatesNoProgressTotalBudgetAndHostRequestCaps() {
+        val noProgressClock = AtomicLong(0)
+        val noProgress = OcrInferenceDeadline(noProgressClock::get)
+        noProgressClock.set(5_000L)
+        val stalled = runCatching { noProgress.checkActive() }.exceptionOrNull()
+        check(stalled is OcrInferenceTimeout)
+        check(stalled.kind == OcrInferenceTimeoutKind.NO_PROGRESS)
+
+        val totalClock = AtomicLong(0)
+        val total = OcrInferenceDeadline(
+            totalClock::get,
+            totalBudgetMs = 30_000L,
+            noProgressBudgetMs = 40_000L,
+        )
+        totalClock.set(30_000L)
+        val exhausted = runCatching { total.checkActive() }.exceptionOrNull()
+        check(exhausted is OcrInferenceTimeout)
+        check(exhausted.kind == OcrInferenceTimeoutKind.TOTAL_BUDGET)
+
+        val hostClock = AtomicLong(0)
+        val host = OcrInferenceDeadline(
+            hostClock::get,
+            totalBudgetMs = 30_000L,
+            noProgressBudgetMs = 40_000L,
+            hostDeadlineElapsedMs = 10_000L,
+        )
+        hostClock.set(8_000L)
+        val hostExpired = runCatching { host.checkActive() }.exceptionOrNull()
+        check(hostExpired is OcrInferenceTimeout)
+        check(hostExpired.kind == OcrInferenceTimeoutKind.HOST_REQUEST)
+    }
+
 }

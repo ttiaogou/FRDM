@@ -15,6 +15,7 @@ import com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuard
 import com.freedom.ocr.plugin.runtime.OcrImageFdDecoder
 import com.paddle.ocr.model.OCRRunResult
 import com.paddle.ocr.engine.OcrInferenceTimeout
+import com.paddle.ocr.engine.OcrInferenceTimeoutKind
 import com.paddle.ocr.engine.OcrInferenceDeadline
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
 import com.paddle.ocr.engine.scheduleElapsedDeadlineWatchdog
@@ -103,14 +104,30 @@ class OcrPluginService : Service() {
                     return@withRequest results
                 } catch (failure: Throwable) {
                     logFailure(requestId, "REQUEST", failure, SystemClock.elapsedRealtime() - requestStartedAt)
-                    if (failure is OcrInferenceTimeout) {
-                        // Parcel supports IllegalStateException across the existing AIDL interface.
-                        throw IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
+                    when {
+                        failure is OcrInferenceTimeout -> {
+                            // Stable IllegalStateException signal; the AIDL/Parcelable layout is unchanged.
+                            throw IllegalStateException(failure.message ?: OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
+                        }
+                        failure is OcrColdLoadTimeout ->
+                            throw IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)
+                        failure is OcrNativeCleanupFailure ->
+                            throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
+                        failure is IllegalArgumentException ->
+                            throw IllegalStateException(OcrPluginContract.INPUT_INVALID_SIGNAL)
+                        failure is IllegalStateException && failure.message?.let { it in setOf(
+                            OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL,
+                            OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL,
+                            OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL,
+                            OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL,
+                            OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL,
+                            OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL,
+                            OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL,
+                            OcrPluginContract.WATCHDOG_FAILURE_SIGNAL,
+                            OcrPluginContract.INPUT_INVALID_SIGNAL,
+                        ) } == true -> throw failure
+                        else -> throw failure
                     }
-                    if (failure is OcrColdLoadTimeout) {
-                        throw IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)
-                    }
-                    throw failure
                 } finally {
                     if (!bitmap.isRecycled) bitmap.recycle()
                     logStage(requestId, "BITMAP_RELEASED")
@@ -293,12 +310,12 @@ class OcrPluginService : Service() {
             requestedHostDeadline?.takeIf { it > 0L } ?: (requestNow + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS),
             requestNow + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
         )
-        if (hostDeadlineElapsedMs - requestNow <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout()
+        if (hostDeadlineElapsedMs - requestNow <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
         val lockWaitStartedAt = SystemClock.elapsedRealtime()
         logStage(requestId, "ENGINE_LOCK_WAIT_START")
         synchronized(engineLock) {
             check(!PROCESS_QUARANTINED.get()) { "OCR plugin process is quarantined" }
-            if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) throw OcrInferenceTimeout()
+            if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
             return Log.withEngineRequest(requestId) {
                 val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
                 timings?.put(OcrPluginContract.EXTRA_ENGINE_LOCK_WAIT_MS, lockWaitMs)
@@ -322,7 +339,7 @@ class OcrPluginService : Service() {
                 timings?.put(OcrPluginContract.EXTRA_DET_MAX_SIDE_LIMIT, acquisition.detMaxSideLimit.toLong())
                 logStage(requestId, "ENGINE_REUSE", "cacheHit=${acquisition.cacheHit};creationCount=${acquisition.creationCount};detMaxSideLimit=${acquisition.detMaxSideLimit}")
                 val inferenceStartedAt = SystemClock.elapsedRealtime()
-                if (hostDeadlineElapsedMs - inferenceStartedAt <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout()
+                if (hostDeadlineElapsedMs - inferenceStartedAt <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout(OcrInferenceTimeoutKind.HOST_REQUEST)
                 val inferenceDeadline = OcrInferenceDeadline(
                     SystemClock::elapsedRealtime,
                     startedAtMs = inferenceStartedAt,
@@ -350,7 +367,7 @@ class OcrPluginService : Service() {
                     } finally {
                         recovery.escalateReleaseFailure()
                     }
-                    throw OcrInferenceTimeout()
+                    throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
                 } catch (timeout: OcrInferenceTimeout) {
                     // The synchronous engine call has returned (including its RunOptions cleanup).
                     // Keep engineLock and the hard watchdog until the unhealthy engine is retired.
@@ -361,7 +378,7 @@ class OcrPluginService : Service() {
                     throw timeout
                 } finally {
                     val safeExit = try { recovery.finish() } finally { hardWatchdog.cancel(false) }
-                    if (!safeExit) throw OcrInferenceTimeout()
+                    if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))
                 }
             }
         }
@@ -381,10 +398,10 @@ class OcrPluginService : Service() {
         } catch (cleanup: OcrNativeCleanupFailure) {
             logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=PROCESS_RESTART")
             recovery.escalateReleaseFailure()
-            throw OcrColdLoadTimeout()
+            throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)
         } finally {
             val safeExit = try { recovery.finish() } finally { coldWatchdog.cancel(false) }
-            if (!safeExit) throw OcrColdLoadTimeout()
+            if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))
         }
     }
 
@@ -414,7 +431,7 @@ class OcrPluginService : Service() {
             // Without the hard watchdog, continuing acquisition or inference is unsafe.
             // The isolation callback records the failure type and due/actual times before exit.
             recovery.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED_${failure.javaClass.simpleName}")
-            throw if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD) OcrColdLoadTimeout() else OcrInferenceTimeout()
+            throw IllegalStateException(OcrPluginContract.WATCHDOG_FAILURE_SIGNAL)
         }
         return try {
             logStage(requestId, "RECOVERY_WATCHDOG_ARMED",
@@ -427,6 +444,14 @@ class OcrPluginService : Service() {
     }
 
     private class OcrColdLoadTimeout : IllegalStateException(OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL)
+
+    private fun recoveryFailureSignal(reason: String?): String = when {
+        reason?.startsWith("WATCHDOG_") == true -> OcrPluginContract.WATCHDOG_FAILURE_SIGNAL
+        reason == "ENGINE_RELEASE_FAILED" -> OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL
+        reason == "COLD_LOAD_DEADLINE_EXPIRED" -> OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
+        reason == "EXIT_GRACE_EXPIRED" -> OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL
+        else -> OcrPluginContract.WATCHDOG_FAILURE_SIGNAL
+    }
 
     private fun restartOcrPluginProcess(
         requestId: String, reason: String, guardPhase: OcrEngineRecoveryGuard.Phase,

@@ -41,9 +41,16 @@ object OcrPluginContract {
     const val EXTRA_DET_INPUT_SHAPE = "freedomDetInputShape"
     const val EXTRA_REC_INPUT_SHAPES = "freedomRecInputShapes"
     const val EXTRA_PER_LINE_REC_MS = "freedomPerLineRecMs"
-    // Stable exception marker for the existing synchronous AIDL contract; no synthetic OCR result.
-    const val INFERENCE_TIMEOUT_SIGNAL = "FREEDOM_OCR_INFERENCE_TIMEOUT"
+    // Stable runtime exception signals keep the existing synchronous AIDL/Parcelable layout unchanged.
+    const val INFERENCE_TIMEOUT_SIGNAL = "FREEDOM_OCR_INFERENCE_TIMEOUT" // Legacy v1 plugin
+    const val INFERENCE_TOTAL_TIMEOUT_SIGNAL = "FREEDOM_OCR_TOTAL_BUDGET_EXHAUSTED"
+    const val INFERENCE_NO_PROGRESS_SIGNAL = "FREEDOM_OCR_NO_PROGRESS"
+    const val HOST_REQUEST_TIMEOUT_SIGNAL = "FREEDOM_OCR_HOST_REQUEST_TIMEOUT"
+    const val NATIVE_EXIT_TIMEOUT_SIGNAL = "FREEDOM_OCR_NATIVE_EXIT_TIMEOUT"
+    const val NATIVE_CLEANUP_FAILURE_SIGNAL = "FREEDOM_OCR_NATIVE_CLEANUP_FAILED"
     const val COLD_LOAD_TIMEOUT_SIGNAL = "FREEDOM_OCR_COLD_LOAD_TIMEOUT"
+    const val WATCHDOG_FAILURE_SIGNAL = "FREEDOM_OCR_WATCHDOG_FAILED"
+    const val INPUT_INVALID_SIGNAL = "FREEDOM_OCR_INPUT_INVALID"
     const val EXTRA_DIAGNOSTIC_REQUEST_ID = "com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID"
     const val EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS = "com.freedom.ocr.extra.HOST_REQUEST_DEADLINE_ELAPSED_MS"
     const val CAPABILITY_DIAGNOSTIC_PIPE = "com.freedom.ocr.capability.DIAGNOSTIC_PIPE"

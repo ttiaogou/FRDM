@@ -7,7 +7,15 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
-internal class OcrInferenceTimeout : IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
+internal enum class OcrInferenceTimeoutKind(val signal: String) {
+    TOTAL_BUDGET(OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL),
+    NO_PROGRESS(OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL),
+    HOST_REQUEST(OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL),
+}
+
+internal class OcrInferenceTimeout(
+    val kind: OcrInferenceTimeoutKind = OcrInferenceTimeoutKind.NO_PROGRESS,
+) : IllegalStateException(kind.signal)
 
 /** A Native resource with unknown cleanup state must not be used by a subsequent request. */
 internal class OcrNativeCleanupFailure(val resource: String, cause: Throwable) :
@@ -70,13 +78,12 @@ internal class OcrInferenceDeadline(
         require(exitGraceMs >= 0L)
     }
 
-    private val totalDeadlineAtMs: Long = run {
-        val localDeadline = saturatedAdd(startedAtMs, totalBudgetMs)
-        val hostSoftCap = hostDeadlineElapsedMs?.let {
-            (it - exitGraceMs).coerceAtLeast(startedAtMs)
-        } ?: Long.MAX_VALUE
-        min(localDeadline, hostSoftCap)
+    private val localTotalDeadlineAtMs = saturatedAdd(startedAtMs, totalBudgetMs)
+    private val hostSoftDeadlineAtMs = hostDeadlineElapsedMs?.let {
+        (it - exitGraceMs).coerceAtLeast(startedAtMs)
     }
+    private val totalDeadlineAtMs: Long = min(localTotalDeadlineAtMs, hostSoftDeadlineAtMs ?: Long.MAX_VALUE)
+    private var timeoutKind: OcrInferenceTimeoutKind? = null
     private var status = Status.ACTIVE
     private var retired = false
     private var terminationClaimed = false
@@ -101,7 +108,7 @@ internal class OcrInferenceDeadline(
             val now = nowMs()
             if (now - startedAtMs >= budgetMs) {
                 freezeTimeoutLocked()
-                throw OcrInferenceTimeout()
+                throw timeoutExceptionLocked()
             }
             if (sequence <= lastProgressSequence) return@synchronized false
             lastProgressSequence = sequence
@@ -127,9 +134,9 @@ internal class OcrInferenceDeadline(
     fun checkActive() {
         requestTerminationIfDue()
         synchronized(this) {
-            if (terminationClaimed) throw OcrInferenceTimeout()
-            if (nowMs() - startedAtMs >= budgetMs) throw OcrInferenceTimeout()
-            if (status == Status.TIMED_OUT) throw OcrInferenceTimeout()
+            if (terminationClaimed) throw timeoutExceptionLocked()
+            if (nowMs() - startedAtMs >= budgetMs) throw timeoutExceptionLocked()
+            if (status == Status.TIMED_OUT) throw timeoutExceptionLocked()
             check(status == Status.ACTIVE && !retired) { "OCR inference deadline already retired" }
         }
     }
@@ -139,7 +146,7 @@ internal class OcrInferenceDeadline(
         synchronized(this) {
             if (nowMs() - startedAtMs >= budgetMs) {
                 freezeTimeoutLocked()
-                throw OcrInferenceTimeout()
+                throw timeoutExceptionLocked()
             }
             status = Status.COMPLETED
             retired = true
@@ -200,9 +207,20 @@ internal class OcrInferenceDeadline(
 
     private fun freezeTimeoutLocked() {
         if (status != Status.ACTIVE) return
+        val now = nowMs()
+        timeoutKind = when {
+            hostSoftDeadlineAtMs != null &&
+                hostSoftDeadlineAtMs <= localTotalDeadlineAtMs &&
+                now >= hostSoftDeadlineAtMs -> OcrInferenceTimeoutKind.HOST_REQUEST
+            now >= localTotalDeadlineAtMs -> OcrInferenceTimeoutKind.TOTAL_BUDGET
+            else -> OcrInferenceTimeoutKind.NO_PROGRESS
+        }
         frozenSoftDeadlineAtMs = softDeadlineAtMs
         status = Status.TIMED_OUT
     }
+
+    private fun timeoutExceptionLocked(): OcrInferenceTimeout =
+        OcrInferenceTimeout(timeoutKind ?: OcrInferenceTimeoutKind.NO_PROGRESS)
 
     companion object {
         const val TOTAL_BUDGET_MS = 30_000L

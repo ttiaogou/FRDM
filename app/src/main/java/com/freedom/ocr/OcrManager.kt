@@ -38,9 +38,30 @@ data class OcrLineResult(
     val points: List<Pair<Float, Float>>,
 )
 
-/** Exact typed Binder signal; never infer timeout from arbitrary exception text. */
+/** Exact typed Binder signals; never infer failure categories from arbitrary exception text. */
+internal fun ocrPluginFailureKindFromSignal(failure: Exception): OcrPluginFailureKind? {
+    if (failure !is IllegalStateException) return null
+    return when (failure.message) {
+        OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_TIMEOUT
+        OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED
+        OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL -> OcrPluginFailureKind.OCR_NO_PROGRESS
+        OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT
+        OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT
+        OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL -> OcrPluginFailureKind.OCR_CLEANUP_FAILED
+        OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL -> OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT
+        OcrPluginContract.WATCHDOG_FAILURE_SIGNAL -> OcrPluginFailureKind.OCR_WATCHDOG_FAILED
+        OcrPluginContract.INPUT_INVALID_SIGNAL -> OcrPluginFailureKind.OCR_INPUT_INVALID
+        else -> null
+    }
+}
+
 internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
-    failure is IllegalStateException && failure.message == OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL
+    ocrPluginFailureKindFromSignal(failure) in setOf(
+        OcrPluginFailureKind.OCR_TIMEOUT,
+        OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+        OcrPluginFailureKind.OCR_NO_PROGRESS,
+        OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+    )
 
 internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
     failure is IllegalStateException && failure.message == OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
@@ -144,16 +165,25 @@ class OcrManager(context: android.content.Context) : Closeable {
         val hostDeadlineElapsedMs = minOf(requestDeadlineElapsedMs ?: (requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS), requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS)
         var requestGeneration = -1L
         fun requireCurrentRead() {
+            if (Thread.currentThread().isInterrupted) throw OcrRequestCancelledException()
             if (!isRequestCurrent() || (requestGeneration >= 0L && !isActiveRequestGeneration(requestGeneration))) {
-                throw CancellationException("OCR_READ_INVALIDATED")
+                throw OcrRequestInvalidatedException()
             }
             if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
-                throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
             }
         }
         requireCurrentRead()
         require(modelId.isNullOrBlank()) {
             "模型配置由 OCR 插件自身提供；请在 OCR 插件管理中安装或切换模型配置对应的插件。"
+        }
+        if (bitmap.isRecycled ||
+            bitmap.width !in 1..OcrPluginContract.MAX_IMAGE_DIMENSION ||
+            bitmap.height !in 1..OcrPluginContract.MAX_IMAGE_DIMENSION ||
+            bitmap.width.toLong() * bitmap.height.toLong() * 4L > OcrPluginContract.MAX_IMAGE_BYTES ||
+            bitmap.allocationByteCount > OcrPluginContract.MAX_IMAGE_BYTES
+        ) {
+            throw OcrPluginException("OCR 输入图片无效或超出传输预算", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID)
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
         // Explicit independent tests have a display-history consumer, never borrow a
@@ -211,7 +241,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                 requestPlugin = plugin
                 requestBindingEpoch = synchronized(lock) { bindingEpoch }
                 if (stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT) {
-                    throw OcrPluginException("OCR 请求在插件连接阶段已超时", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                    throw OcrPluginException("OCR 请求在插件连接阶段已超时", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                 }
                 requireCurrentRead()
                 phase = RequestPhase.RECOGNIZE
@@ -417,7 +447,11 @@ class OcrManager(context: android.content.Context) : Closeable {
                 return@withLock lines
             } catch (failure: Exception) {
                 if (failure is CancellationException) {
-                    requestOutcome = "INVALIDATED"
+                    val cancellationKind = when (failure) {
+                        is OcrRequestCancelledException -> OcrPluginFailureKind.REQUEST_CANCELLED
+                        else -> OcrPluginFailureKind.REQUEST_INVALIDATED
+                    }
+                    requestOutcome = cancellationKind.name
                     if (stateMachine.current() != OcrLifecycleState.OCR_TIMEOUT) {
                         // Cancellation is not a plugin failure; retain a healthy binding.
                         if (activePlugin != null) {
@@ -427,35 +461,17 @@ class OcrManager(context: android.content.Context) : Closeable {
                             transition(OcrLifecycleState.IDLE, requestId, attempt, reason = "OCR_READ_INVALIDATED")
                         }
                     }
-                    emitDiagnostic("OCR_CLIENT_READ_INVALIDATED requestId=$requestId;attempt=$attempt;nextRequest=false")
+                    emitDiagnostic("OCR_CLIENT_READ_INVALIDATED requestId=$requestId;attempt=$attempt;kind=$cancellationKind;nextRequest=false")
                     throw failure
                 }
                 val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
-                    OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                    OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                 } else failure.asOcrPluginException()
                 lastFailure = typed
                 val alreadyTimedOut = stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT
-                requestOutcome = if (alreadyTimedOut || typed.failureKind == OcrPluginFailureKind.OCR_TIMEOUT)
-                    "TIMEOUT" else typed.failureKind.name
-                val nextState = when {
-                    alreadyTimedOut -> OcrLifecycleState.OCR_TIMEOUT
-                    typed.failureKind == OcrPluginFailureKind.OCR_TIMEOUT -> OcrLifecycleState.OCR_TIMEOUT
-                    phase == RequestPhase.BIND && typed.failureKind in setOf(
-                        OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
-                        OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
-                        OcrPluginFailureKind.PLUGIN_DISABLED,
-                        OcrPluginFailureKind.PERMISSION_DENIED,
-                        OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
-                    ) -> typed.failureKind.toLifecycleState()
-                    phase == RequestPhase.BIND -> OcrLifecycleState.BIND_FAILED
-                    typed.failureKind == OcrPluginFailureKind.OCR_TIMEOUT -> OcrLifecycleState.OCR_TIMEOUT
-                    typed.failureKind == OcrPluginFailureKind.IMAGE_TRANSFER_FAILED -> OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED
-                    typed.failureKind == OcrPluginFailureKind.BIND_REJECTED ||
-                        typed.failureKind == OcrPluginFailureKind.BIND_TIMEOUT ||
-                        typed.failureKind == OcrPluginFailureKind.SERVICE_DISCONNECTED ||
-                        typed.failureKind == OcrPluginFailureKind.BINDER_DIED -> OcrLifecycleState.BIND_FAILED
-                    else -> OcrLifecycleState.OCR_CALL_FAILED
-                }
+                requestOutcome = if (alreadyTimedOut || typed.failureKind.isOcrTimeoutKind())
+                    "TIMEOUT_${typed.failureKind.name}" else typed.failureKind.name
+                val nextState = typed.failureKind.toLifecycleState()
                 if (!alreadyTimedOut) {
                     transition(
                         nextState,
@@ -506,7 +522,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                     )
                     val retryRemainingMs = hostDeadlineElapsedMs - SystemClock.elapsedRealtime()
                     if (retryRemainingMs <= 0L) {
-                        throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                        throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT)
                     }
                     SystemClock.sleep(minOf(REQUEST_RETRY_DELAY_MS.toLong(), retryRemainingMs))
                     requireCurrentRead()
@@ -785,24 +801,33 @@ class OcrManager(context: android.content.Context) : Closeable {
         diagnosticListeners.forEach { listener -> runCatching { listener(message) } }
     }
 
-    private fun Exception.asOcrPluginException(): OcrPluginException = when (this) {
-        is OcrPluginException -> this
-        is DeadObjectException -> OcrPluginException(
+    private fun Exception.asOcrPluginException(): OcrPluginException {
+        if (this is OcrPluginException) return this
+        if (this is DeadObjectException) return OcrPluginException(
             "OCR 插件 Binder 对端进程已死亡：${message ?: javaClass.simpleName}",
             this,
             OcrPluginFailureKind.BINDER_DIED,
         )
-        is RemoteException -> OcrPluginException(
-            "OCR 插件 Binder 远程调用失败：${message ?: javaClass.simpleName}",
+        if (this is RemoteException) return OcrPluginException(
+            "OCR 插件远程调用结果未知：${message ?: javaClass.simpleName}",
             this,
             OcrPluginFailureKind.REMOTE_CALL_FAILED,
         )
-        else -> if (isNativeInferenceTimeoutSignal(this)) {
-            OcrPluginException("OCR 单张推理已超过期限；插件已退出本次调用", this, OcrPluginFailureKind.OCR_TIMEOUT)
-        } else if (isColdLoadTimeoutSignal(this)) {
-            OcrPluginException("OCR 模型准备或引擎获取超过期限；必须重新采集", this, OcrPluginFailureKind.OCR_TIMEOUT)
-        } else OcrPluginException(
-            "OCR 插件调用失败：${message ?: javaClass.simpleName}",
+        if (this is SecurityException) return OcrPluginException(
+            "OCR 插件调用权限被拒绝：${message ?: javaClass.simpleName}",
+            this,
+            OcrPluginFailureKind.PERMISSION_DENIED,
+        )
+        ocrPluginFailureKindFromSignal(this)?.let { kind ->
+            return OcrPluginException("OCR 插件返回稳定故障信号：$kind", this, kind)
+        }
+        if (this is IllegalArgumentException) return OcrPluginException(
+            "OCR 输入或传输参数不合法：${message ?: javaClass.simpleName}",
+            this,
+            OcrPluginFailureKind.OCR_INPUT_INVALID,
+        )
+        return OcrPluginException(
+            "OCR 插件调用结果未知：${message ?: javaClass.simpleName}",
             this,
             OcrPluginFailureKind.UNKNOWN,
         )

@@ -1,6 +1,8 @@
 package com.freedom.ocr
 
 import com.freedom.data.OcrReviewStore
+import com.freedom.adapters.social.momo.MomoChatOcrDisposition
+import com.freedom.adapters.social.momo.MomoChatOcrResult
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
@@ -244,4 +246,69 @@ class OcrProtectionTest {
         assertFalse(store.saveEntry(batch, 0, ByteArray(16), null, "second", null, 0))
         assertEquals("first", store.listEntries().single().recognizedText)
     }
+
+
+    @Test fun stablePluginSignalsMapToExactFailureKinds() {
+        val signals = mapOf(
+            OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TIMEOUT,
+            OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL to OcrPluginFailureKind.OCR_NO_PROGRESS,
+            OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+            OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginContract.WATCHDOG_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+            OcrPluginContract.INPUT_INVALID_SIGNAL to OcrPluginFailureKind.OCR_INPUT_INVALID,
+        )
+        signals.forEach { (signal, kind) ->
+            assertEquals(kind, ocrPluginFailureKindFromSignal(IllegalStateException(signal)))
+        }
+        assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("unrecognized plugin signal")))
+    }
+
+    @Test fun recoveryDecisionDoesNotReplayUnknownFailuresAndSeparatesControlOutcomes() {
+        assertEquals(OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+            OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.UNKNOWN.recoveryAction())
+        assertEquals(OcrRecoveryAction.CANCELLED,
+            OcrPluginFailureKind.REQUEST_CANCELLED.recoveryAction())
+        assertEquals(OcrRecoveryAction.INVALIDATED,
+            OcrPluginFailureKind.REQUEST_INVALIDATED.recoveryAction())
+        assertEquals(OcrRecoveryAction.DEFER_BUSY,
+            OcrPluginFailureKind.BUSY_DEFERRED.recoveryAction())
+        for (kind in listOf(
+            OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginFailureKind.OCR_NO_PROGRESS,
+            OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+            OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+        )) {
+            assertEquals(kind.name, OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION, kind.recoveryAction())
+        }
+    }
+
+    @Test fun batchDispositionDistinguishesEmptyFailureCancellationInvalidationAndDeferral() {
+        assertEquals(MomoChatOcrDisposition.EMPTY_RESULT,
+            MomoChatOcrResult(emptyMap(), 1, 1, emptyResult = true).disposition)
+        assertEquals(MomoChatOcrDisposition.FAILED,
+            MomoChatOcrResult(emptyMap(), 1, 1,
+                failureKind = OcrPluginFailureKind.OCR_CLEANUP_FAILED).disposition)
+        assertEquals(MomoChatOcrDisposition.CANCELLED,
+            MomoChatOcrResult(emptyMap(), 0, 0,
+                failureKind = OcrPluginFailureKind.REQUEST_CANCELLED).disposition)
+        assertEquals(MomoChatOcrDisposition.INVALIDATED,
+            MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED).disposition)
+        assertEquals(MomoChatOcrDisposition.BUSY_DEFERRED,
+            MomoChatOcrResult(emptyMap(), 0, 0, admissionDeferred = true,
+                failureKind = OcrPluginFailureKind.BUSY_DEFERRED).disposition)
+        val timeout = MomoChatOcrResult.hostBatchTimeout(3)
+        assertEquals(MomoChatOcrDisposition.RETRYABLE_FAILURE, timeout.disposition)
+        assertTrue(timeout.retryableFailure)
+        assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, timeout.failureKind)
+    }
+
 }
