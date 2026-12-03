@@ -939,8 +939,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             greetingNoReplyCompleted = { visit, window ->
                 aiReplyDraftCoordinator.isGreetingNoReplyCompleted(visit, window)
             },
-            onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt ->
-                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt)
+            onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt, requestKey ->
+                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt, requestKey)
             },
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)

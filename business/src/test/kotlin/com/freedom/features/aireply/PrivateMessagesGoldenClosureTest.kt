@@ -944,8 +944,11 @@ internal object GoldenRuntimeFailureInjections {
             val secondAnswer = "明天再聊呀"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
                     "MODEL_READY_LOST", "RUNTIME_READY_LOST", "FINAL_VERIFY_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
-                    "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")) {
-                val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")
+                    "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED",
+                    "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD")) {
+                if (scenario == "NEXT_SEGMENT_HISTORY_REBUILD" && taskId != PrivateMessagesTaskController.TASK_ID) continue
+                val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST",
+                    "NEXT_SEGMENT_USER_STOPPED", "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
                 val scheduler = FakeScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -990,11 +993,30 @@ internal object GoldenRuntimeFailureInjections {
                     override fun find(taskId: String) = segments[taskId]
                     override fun findByRequest(requestId: String) = segments.values.filter { it.requestId == requestId }
                     override fun findByConversation(conversationKey: String) = segments.values.filter { it.conversationKey == conversationKey }
-                    override fun save(record: ReplySegmentTaskRecord) { segments[record.taskId] = record }
+                    override fun save(record: ReplySegmentTaskRecord) {
+                        if (scenario == "SEGMENT_QUEUE_WRITE_FAILURE" && record.segmentIndex == 1)
+                            error("injected second-segment write failure")
+                        segments[record.taskId] = record
+                    }
                     override fun update(record: ReplySegmentTaskRecord): Boolean {
                         val old = segments[record.taskId] ?: return false
                         if (!ReplySegmentTaskTransitions.isAllowed(old.status, record.status)) return false
                         segments[record.taskId] = record
+                        return true
+                    }
+                }
+                val requests = linkedMapOf<String, ReplyTaskRecord>()
+                val requestJournal = object : ReplyTaskRepository {
+                    override fun find(requestKey: String) = requests[requestKey]
+                    override fun save(record: ReplyTaskRecord) { requests[record.requestKey] = record }
+                    override fun tryClaim(record: ReplyTaskRecord, requestTimeoutMillis: Long): Boolean =
+                        if (requests.containsKey(record.requestKey)) false else { save(record); true }
+                    override fun updateStatus(requestKey: String, requestId: String, status: ReplyTaskStatus,
+                                              updatedAtMillis: Long): Boolean {
+                        val previous = requests[requestKey] ?: return false
+                        if (previous.requestId != requestId || !ReplyTaskStatusTransitions.isAllowed(previous.status, status))
+                            return false
+                        save(previous.copy(status = status, updatedAtMillis = updatedAtMillis))
                         return true
                     }
                 }
@@ -1069,12 +1091,22 @@ internal object GoldenRuntimeFailureInjections {
                             else ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                         }
                     },
+                    replyTaskRepository = if (scenario == "NEXT_SEGMENT_HISTORY_REBUILD") requestJournal else null,
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
                     capturePrivatePreSendOutgoingKeys = { privateBaselineCaptures++; preSendKeys },
                     captureGreetingPreSendOutgoingKeys = { greetingBaselineCaptures++; preSendKeys }
                 )
                 assertTrue(scenario, coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
+                if (scenario == "SEGMENT_QUEUE_WRITE_FAILURE") {
+                    runUntil(scheduler, 30) { !coordinator.isPending }
+                    assertEquals(1, modelCalls)
+                    assertEquals(1, segments.size)
+                    assertEquals(ReplySegmentTaskStatus.CREATED, segments.values.single().status)
+                    assertTrue(writes.isEmpty())
+                    assertEquals(0, sendCalls)
+                    continue
+                }
                 if (scenario == "MODEL_READY_LOST") {
                     val failure = requireNotNull(interruptedModel)
                     assertEquals("MODEL_PAGE_REVALIDATION_REQUIRED", failure.reasonCode)
@@ -1195,6 +1227,54 @@ internal object GoldenRuntimeFailureInjections {
                     composer = ""
                     val previousWrites = writes.toList()
                     val fresh = confirmed.copy(capturedAtMillis = 4L)
+                    if (scenario == "NEXT_SEGMENT_HISTORY_REBUILD") {
+                        val original = requests.values.single()
+                        coordinator.resetForRuntimeReset()
+                        assertFalse(coordinator.isSendConfirmationPending)
+                        // An absent or different durable request link must not authorize a new write.
+                        val unlinked = coordinator.confirmSendTransaction(fresh, snapshot, 1L, "wrong-request")
+                        assertEquals(SendConfirmationResult.UNKNOWN, unlinked.status)
+                        assertFalse(coordinator.isSendConfirmationPending)
+                        assertEquals(previousWrites, writes)
+                        assertEquals(2, sendCalls)
+                        val rebuilt = coordinator.confirmSendTransaction(
+                            fresh.copy(capturedAtMillis = 5L, status = MessageReadStatus.OCR_FAILED,
+                                messages = emptyList()), snapshot, 1L, original.requestKey)
+                        assertEquals(SendConfirmationResult.WAITING, rebuilt.status)
+                        assertNull(rebuilt.finalSendConfirmationId)
+                        assertTrue(coordinator.isSendConfirmationPending)
+                        assertNull(coordinator.nextSegmentConfirmedObservationId)
+                        assertEquals(previousWrites, writes)
+                        assertEquals(first, segments[first.taskId])
+                        assertEquals(second, segments[second.taskId])
+                        assertEquals(1, modelCalls)
+                        // A genuinely fresh observation, not the reconstruction batch, may advance.
+                        assertEquals(SendConfirmationResult.WAITING, coordinator.confirmSendTransaction(
+                            fresh.copy(capturedAtMillis = 5L), snapshot, 1L, original.requestKey).status)
+                        assertEquals(previousWrites, writes)
+                        assertEquals(SendConfirmationResult.WAITING, coordinator.confirmSendTransaction(
+                            fresh.copy(capturedAtMillis = 6L, ocrRetryableFailure = true), snapshot,
+                            1L, original.requestKey).status)
+                        assertEquals(previousWrites, writes)
+                        assertEquals(2, sendCalls)
+                        assertEquals(SendConfirmationResult.WAITING, coordinator.confirmSendTransaction(
+                            fresh.copy(capturedAtMillis = 7L), snapshot, 1L, original.requestKey).status)
+                        GoldenExternalWindowInterference.requireProgressAfterReady(
+                            "$taskId/$scenario", scheduler::shortestPendingDelay, scheduler::runNextShortestDelay
+                        ) { sendCalls == 3 && coordinator.isSendConfirmationPending }
+                        val nextOutgoing = outgoing.copy(id = "history-outgoing-second", content = secondAnswer)
+                        val completed = coordinator.confirmSendTransaction(fresh.copy(
+                            messages = listOf(outgoing, nextOutgoing), capturedAtMillis = 8L), snapshot,
+                            1L, original.requestKey)
+                        assertEquals(SendConfirmationResult.CONFIRMED, completed.status)
+                        assertNotNull(completed.finalSendConfirmationId)
+                        assertEquals(ReplyTaskStatus.SENT, requests[original.requestKey]?.status)
+                        assertEquals(first, segments[first.taskId])
+                        assertEquals(ReplySegmentTaskStatus.SENT, segments[second.taskId]?.status)
+                        assertEquals(3, sendCalls)
+                        assertEquals(1, modelCalls)
+                        continue
+                    }
                     val rejected = listOf(
                         fresh.copy(status = MessageReadStatus.OCR_FAILED, messages = emptyList()),
                         fresh.copy(messages = emptyList()),

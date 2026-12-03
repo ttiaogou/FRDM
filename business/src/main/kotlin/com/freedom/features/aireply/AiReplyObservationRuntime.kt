@@ -172,8 +172,8 @@ class AiReplyObservationRuntime(
     private val privateNoReplyCompleted: (String, String) -> Boolean = { _, _ -> false },
     /** Verified model WAIT/DO_NOT_REPLY terminal for the current greeting visit. */
     private val greetingNoReplyCompleted: (String, String) -> Boolean = { _, _ -> false },
-    private val onRecoveredPrivateSendTransaction: (ChatMessageBatch, ChatPageSnapshot, Long) ->
-        com.freedom.features.aireply.ai.ReplySendTransactionOutcome = { batch, snapshot, _ ->
+    private val onRecoveredPrivateSendTransaction: (ChatMessageBatch, ChatPageSnapshot, Long, String?) ->
+        com.freedom.features.aireply.ai.ReplySendTransactionOutcome = { batch, snapshot, _, _ ->
             onSendTransaction(batch, snapshot)
         },
     /** Production checks the existing durable segment journal before admitting a detail-origin visit. */
@@ -5704,7 +5704,7 @@ class AiReplyObservationRuntime(
                     scheduleDeferredSendProofRecheck("OBSERVED_PRIVATE_JOURNAL_WAIT")
                     return@sendOcr
                 }
-                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, entry.openedAtMillis)
+                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, entry.openedAtMillis, entry.replyRequestKey)
             } else if (recoveredVisit != null) {
                 val traversal = privateMessagesTraversalTaskExecutor
                 val candidate = currentSessionCandidate
@@ -5717,7 +5717,7 @@ class AiReplyObservationRuntime(
                     scheduleDeferredSendProofRecheck("UNFINISHED_SESSION_IDENTITY_WAIT")
                     return@sendOcr
                 }
-                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, recoveredVisit.openedAtMillis)
+                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, recoveredVisit.openedAtMillis, recoveredVisit.replyRequestKey)
             } else onSendTransaction(ocrBatch, snapshot)
             handleSendConfirmationResult(transaction, ocrBatch, snapshot)
         }
@@ -6713,7 +6713,7 @@ class AiReplyObservationRuntime(
                 return
             }
             if (handleSendConfirmationResult(
-                    onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis), batch, snapshot
+                    onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis, entry.replyRequestKey), batch, snapshot
                 )) return
         }
         // The coordinator now delivers a structural batch first. OCR is deliberately deferred
@@ -6831,7 +6831,7 @@ class AiReplyObservationRuntime(
             // Use the original visit time, not the manual navigation time, for
             // historical send proof. New visits also reject older uncertain records.
             if (entry.replyRequestKey != null && handleSendConfirmationResult(
-                    onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis), batch, snapshot
+                    onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis, entry.replyRequestKey), batch, snapshot
                 )) return
             if (!observedPrivateDetailVerified(snapshot) || isSendConfirmationPending()) return
         }
