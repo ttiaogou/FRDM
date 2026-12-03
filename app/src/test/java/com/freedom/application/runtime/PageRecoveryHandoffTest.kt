@@ -139,18 +139,24 @@ class PageRecoveryHandoffTest {
             activityClass = window.activityClass, runMode = RunMode.AI_REPLY,
             windowId = window.windowId, pageGeneration = window.generation
         )
-        fun accepts(evidence: com.freedom.core.runtime.TargetAppReadinessSnapshot = ready) =
-            route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-                route.mode == RunMode.AI_REPLY &&
-                lease.taskId == route.taskId && lease.runGeneration == route.runGeneration &&
-                evidence.isReadyForWindow(window, RunMode.AI_REPLY) &&
-                f.coordinator.currentWriteRoute() == route && f.tasks.currentLease() == lease
+        fun accepts(
+            evidence: com.freedom.core.runtime.TargetAppReadinessSnapshot = ready,
+            expectedLease: TaskLease = lease,
+            expectedRouteRevision: Long = route.routeRevision,
+            currentWindow: com.freedom.core.accessibility.api.WindowRef? = window
+        ) = f.coordinator.isCurrentPrivateChildReadiness(
+            expectedRouteRevision, expectedLease, window, evidence, currentWindow
+        )
         assertFalse(accepts(ready.copy(status = com.freedom.core.runtime.TargetAppReadinessStatus.STARTING)))
         assertFalse(accepts(ready.copy(pageGeneration = 25L)))
         assertFalse(accepts(ready.copy(windowId = 2105)))
         assertFalse(accepts(ready.copy(activityClass = "OtherActivity")))
         assertFalse(accepts(ready.copy(foregroundPackage = "other.package")))
         assertFalse(accepts(ready.copy(runMode = RunMode.ACCOUNT_BROWSE)))
+        assertFalse(accepts(currentWindow = null))
+        assertFalse(accepts(currentWindow = com.freedom.core.accessibility.api.WindowRef(
+            "com.immomo.momo", "SettingsActivity", 27L, 2104
+        )))
         assertTrue(accepts())
         assertEquals(route, f.coordinator.currentWriteRoute())
         assertTrue(f.tasks.isCurrent(lease))
@@ -160,22 +166,15 @@ class PageRecoveryHandoffTest {
         assertTrue(f.tasks.release(lease))
         val replacement = requireNotNull(f.tasks.tryAcquire(task, f.clock.current()))
         assertFalse(accepts())
-        assertTrue(route.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-            route.mode == RunMode.AI_REPLY &&
-            replacement.taskId == route.taskId && replacement.runGeneration == route.runGeneration &&
-            ready.isReadyForWindow(window, RunMode.AI_REPLY) &&
-            f.coordinator.currentWriteRoute() == route && f.tasks.currentLease() == replacement)
+        assertTrue(accepts(expectedLease = replacement))
         f.unknown()
-        assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
+        assertFalse(accepts(expectedLease = replacement))
         f.verifiedNestedPage()
-        assertFalse(f.coordinator.isCurrentPrivateChildReadiness(route, replacement, window, ready))
+        assertFalse(accepts(expectedLease = replacement))
         val recovered = requireNotNull(f.coordinator.currentWriteRoute())
+        assertTrue(accepts(expectedLease = replacement, expectedRouteRevision = recovered.routeRevision))
         f.coordinator.stop("user stop")
-        assertFalse(recovered.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-            recovered.mode == RunMode.AI_REPLY &&
-            replacement.taskId == recovered.taskId && replacement.runGeneration == recovered.runGeneration &&
-            ready.isReadyForWindow(window, RunMode.AI_REPLY) &&
-            f.coordinator.currentWriteRoute() == recovered && f.tasks.currentLease() == replacement)
+        assertFalse(accepts(expectedLease = replacement, expectedRouteRevision = recovered.routeRevision))
     }
 
     @Test fun recoveryDiagnosticsRetainSameTaskRouteAndActualNotificationOrder() {

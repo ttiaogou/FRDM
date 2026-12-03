@@ -446,15 +446,13 @@ internal class AccessibilityServiceDependencies internal constructor(
                         val readiness = if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness() else null
                         val targetAppReadyForPrivateFollowUp = privateChildRoute != null &&
                             privateChildLease != null && privateChildWindow != null && readiness != null &&
-                            accessibilityGateway.currentGestureWindow() == privateChildWindow &&
-                            privateChildRoute != null && privateChildLease != null && privateChildWindow != null && readiness != null &&
-                            privateChildRoute.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
-                            privateChildRoute.mode == com.freedom.core.runtime.RunMode.AI_REPLY &&
-                            privateChildLease.taskId == privateChildRoute.taskId &&
-                            privateChildLease.runGeneration == privateChildRoute.runGeneration &&
-                            readiness.isReadyForWindow(privateChildWindow, com.freedom.core.runtime.RunMode.AI_REPLY) &&
-                            runSessionCoordinator.currentWriteRoute() == privateChildRoute &&
-                            root.taskCoordinator.currentLease() == privateChildLease
+                            runSessionCoordinator.isCurrentPrivateChildReadiness(
+                                expectedRouteRevision = privateChildRoute.routeRevision,
+                                expectedLease = privateChildLease,
+                                window = privateChildWindow,
+                                readiness = readiness,
+                                currentWindow = accessibilityGateway.currentGestureWindow()
+                            )
                         aiReplyObservationRuntime.requestPageRouteObservation(
                             targetAppReadyForPrivateFollowUp = targetAppReadyForPrivateFollowUp
                         )

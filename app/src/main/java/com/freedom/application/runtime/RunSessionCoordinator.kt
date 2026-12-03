@@ -12,6 +12,8 @@ import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.TaskLease
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.runtime.TargetAppReadinessSnapshot
 
 /**
  * Reconciles user run authorization with page-selected runtime lifecycle. Observations are
@@ -90,6 +92,23 @@ class RunSessionCoordinator(
     fun isRuntimeObserving(mode: RunMode): Boolean = activeMode() == mode
 
     fun isRuntimeReady(mode: RunMode): Boolean = currentWriteRoute()?.mode == mode
+
+    /** Read-only notification validation against the existing route and exact lease.
+     * The captured revision identifies the original READY route; no write grant is issued. */
+    internal fun isCurrentPrivateChildReadiness(
+        expectedRouteRevision: Long,
+        expectedLease: TaskLease,
+        window: WindowRef,
+        readiness: TargetAppReadinessSnapshot,
+        currentWindow: WindowRef?
+    ): Boolean {
+        val route = currentWriteRoute() ?: return false
+        return currentWindow == window && route.routeRevision == expectedRouteRevision &&
+            route.taskId == "AI_REPLY_PRIVATE_MESSAGES" && route.mode == RunMode.AI_REPLY &&
+            expectedLease.taskId == route.taskId && expectedLease.runGeneration == route.runGeneration &&
+            readiness.isReadyForWindow(window, RunMode.AI_REPLY) &&
+            currentWriteRoute() == route && taskCoordinator?.isCurrent(expectedLease) == true
+    }
 
     private fun finishPageUserRun(stopped: Boolean, reason: String) {
         cancelCurrentPageObservation()
