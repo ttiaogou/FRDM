@@ -304,3 +304,15 @@ CI #1402 的唯一失败为业务证据 manifest 仍登记三个已合并的重�
 | 原始失败 | CI #1424：模块测试/业务证据门禁通过；架构测试报告 actual part inventory 与01–15清单不符、root task index 含额外00链接。失败来源是完整性门禁模型尚未登记近期新增的00全局约束分片。 |
 | 修正规则 | 完整性 manifest 增加单独的 `global_constraints` 记录；检测器要求固定00路径、哈希/字节数、磁盘文件和AGENTS索引恰好一次且先于01–15。仍验证15项按序和活手册串接；00不参与串接。 |
 | 测试与边界 | 新增00内容篡改、文件缺失、manifest缺项和索引漏链回归。仅改检测器、其测试和 `docs/agent/INTEGRITY.json`；没有修改AGENTS或任何规范分片。修正提交完整CI待验。 |
+
+
+### BGP-AUD-001：第六批重复断言收敛、CI复验与待厘清候选（2026-12-03）
+
+| 项目 | 核验与处置 |
+|---|---|
+| 分支与基线 | 仓库 `ttiaogou/FRDM`，仅操作 `PP-DEV`；提交基线 `774961b31d2c1a14f16984e9281f361aa09e7621`。 |
+| OCR 重复断言 | `app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt` 将三个不同不确定标记用例的相同分类断言收敛到私有辅助函数；三个原 `@Test` 方法名、输入、预期 `AMBIGUOUS` 及独立执行身份保留。全文件静态 `@Test` 数量仍为127，证据映射无需改名。未新增参数化运行器、依赖或测试文件。 |
+| CI #1430 | 首次运行的 Gradle 依赖解析收到 Maven Central HTTP 429（含 OpenCV、ONNX Runtime 等），全模块测试任务未能完成；架构检查及两个 debug APK 构建通过。仅重跑失败的 Group 2–3 后，全模块测试成功；最终 run `47065218120` 结论为 success，架构、全模块测试、Freedom/OCR debug APK 均通过，CodeQL 与发布按 PP-DEV 条件跳过。 |
+| 未厘清重复场景（OPEN / CANDIDATE） | `business/src/test/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionAndDraftProtectionTest.kt` 中 `technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts` 与 `modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment` 的测试体、夹具、输入和断言完全相同，两个身份仍各自登记在 `VisibleDraftFlowTest`。第二个名字所述 owner/未确认 segment 边界未在其方法体中被实际构造或断言。因保护意图及原契约尚未厘清，保留两项，不合并、不删除、不更改预期。 |
+| 后续核查 | 查明第二项原本要求的 owner/segment 负向契约及其证据来源；确认后再决定是补齐独立刺激与断言，还是按逐断言等效证明登记重复合并。参数化、重复断言及剩余重复场景审计仍未全部完成，不宣告第五阶段结束。 |
+
