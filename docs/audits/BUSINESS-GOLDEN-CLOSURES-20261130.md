@@ -265,3 +265,10 @@
 - 基线 `1a014d239ebbc4a756b5007086e743484159da3b`；CI 47081942764 成功。承接真机 ZIP 171550-691：17:15:34.286 入口 DEFERRED_NOT_READY，34.682 目标应用 READY，但父 routeRevision=1 未变化，直到36.417才重新提交（额外1.735s）。原统一入口调用 `inspectRecoveryReadiness()` 后丢弃返回值，仅请求普通观察；D 的精确任务路由恢复通知没有产生。
 - 复用统一入口已存在的 ownedNestedPage 证明和 Android 只读 readiness；前后窗口一致、原 READY route 与确切 lease 仍有效时，传递独立 `targetAppReadyForPrivateFollowUp` 信号，业务仍检查当前 child/租约/接触/恢复门禁，复用 A/D 的 `onPageRouteReady()`，只解除明确未派发的图片导航/拦截准入等待。未知发送结果、已派发动作、检查点失败及正常节律保持原规则。不修改 routeRevision，不生成虚假 PAGE_RECOVERY_HANDOFF；日志 READY_OBSERVATION_WAKE 区分 TARGET_APP_READY/TASK_ROUTE_RECOVERED。没有新增调度器/指纹/操作许可/导出路径。若原窗口或租约变化，走原只读观察和任务路由恢复，不伪造同路由信号。
 - 回归：现有 `PageRecoveryHandoffTest` 验证不变化 route 内真实 READY 与错误 Activity/窗口/代次/包名/模式/替换租约/路由变化/用户停止的隔离；原 `MomoPrivateFollowUpRecoveryTest` 继续保护图片/拦截 deferred-only、未知结果、开关状态及持久化门禁。CI PENDING，设备 NOT_RUN。D2 不扩大其他业务即时唤醒范围；新鲜 READY 是观察提示而非几何可用性保证，后续仍须通过实时定位和原有手势门禁。
+
+## MS-04 / MS-07 历史消息段真实组合回归
+
+- 基线 `613dffdf8fed7e69b6836145a31cf57443b74746`：Freedom CI 47190193650 的架构、全模块测试、签名构建及发布 job 均 success；CodeQL skipped，源码导出 47190193683 success。
+- 在现有 G-PRIVATE / G-GREETINGS 主入口内扩展原详情恢复夹具：从已确认第一段与未开始第二段的原始账本出发，接入生产 AiReplyDraftCoordinator、真实运行时恢复、原请求/招呼行联系人关联及租约验证、实际分段输入、发送收据写回与业务完成回调。保留前缀、旧采样、OCR 暂态失败、人工输入冲突及最终收据幂等断言；私聊检查点和计数，招呼发送事实及拒绝返回后的续接均走现有生产逻辑。
+- 证据级别：组合回归，Android 输入/发送、读取及账本使用测试夹具；不等于真实平台手势、真机安全返回或完整下一目标处理。两条既有黄金入口继续作为能力门禁，不增加平行入口。
+- 本次自动化 PENDING，设备 NOT_RUN。历史事务的所有非 CREATED 后续段状态、实际设备重启与返回后列表推进仍需独立证据，不能仅凭本组合回归宣称专项最终通过。

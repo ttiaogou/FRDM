@@ -135,6 +135,7 @@ class ReceivedGreetingsGoldenClosureTest {
         // The retained greeting visit and the segment journal must advance via their own owners.
         GoldenRuntimeFailureInjections.verifyGreetingEntryRouteRetryWakesAfterReady()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
+        GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit(realSegmentContinuation = true)
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
     }
 
