@@ -2899,7 +2899,7 @@
       "stoppedOrResetRequestsCannotFillInput",
       "taskIsolationStillRevokesPendingCallbacksWhenUnknownJournalUpdateThrows",
       "technicalModelFailureDoesNotProduceBusinessNoSendTerminal",
-      "technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts",
+      "technicalPreSendFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts",
       "transientModelFailureRetriesOnceAfterCooldown",
       "unknownFirstMessageCannotStartLaterSegments",
       "unknownSendOutcomeIsNeverResubmittedByPendingRecovery",
