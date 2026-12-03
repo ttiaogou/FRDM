@@ -2153,7 +2153,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
         source = code_by_path.get(deadline, "") + code_by_path.get(service, "")
         if required not in source:
             issues.append(f"L10 OCR deadline contract missing: {required}")
-    if "if (!inferenceDeadline.isHardExitDue()) return false" not in code_by_path.get(hard, ""):
+    if "if (!deadline.isHardExitDue()) return false" not in code_by_path.get(hard, ""):
         issues.append("L10 recovery guard must observe the shared inference deadline")
     if "EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS" not in code_by_path.get(manager, ""):
         issues.append("L10 OCR host request deadline must cross the plugin boundary")
@@ -2230,9 +2230,12 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "if (!validResult.invalidated", "recognitionReuse.publish(",
           "timeoutRunnable = Runnable", "ocrManager.markTimedOut(", "deliver(MomoChatOcrResult(",
           "executor.execute", "recognizeNext(", "finally", "batchLease.close()")
-    timeout = section(processor, "timeoutRunnable = Runnable", "if (!timeoutHandler.postDelayed")
+    timeout = section(processor, "timeoutRunnable = Runnable", "val remainingBatchMs = batchDeadlineElapsedAt - SystemClock.elapsedRealtime()")
     if "batchLease.close()" in timeout or "bitmap.recycle()" in timeout:
         issues.append("L10 caller timeout may not release a live worker or bitmap")
+    order(processor, "val remainingBatchMs = batchDeadlineElapsedAt - SystemClock.elapsedRealtime()",
+          "val rootBounds = batch.coordinateRootBounds", "if (remainingBatchMs <= 0L)", "timeoutRunnable.run()", "batchLease.close()")
+
     order(processor, "fun recognizeNext(", "fun recognizeCrop(",
           "failure.failureKind.requiresFreshOcrObservation()", "crop.recycle()",
           "onComplete(MomoChatOcrResult(", "invalidated = true", "return",

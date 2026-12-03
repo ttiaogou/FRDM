@@ -106,9 +106,7 @@ class OcrManager(context: android.content.Context) : Closeable {
             scheduleIdleUnbind()
             return@withLock plugin.descriptor
         } catch (failure: Exception) {
-            val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
-                    OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
-                } else failure.asOcrPluginException()
+            val typed = failure.asOcrPluginException()
             val state = when (typed.failureKind) {
                 OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
                 OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
@@ -345,7 +343,9 @@ class OcrManager(context: android.content.Context) : Closeable {
                     emitDiagnostic("OCR_CLIENT_READ_INVALIDATED requestId=$requestId;attempt=$attempt;nextRequest=false")
                     throw failure
                 }
-                val typed = failure.asOcrPluginException()
+                val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
+                    OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                } else failure.asOcrPluginException()
                 lastFailure = typed
                 val alreadyTimedOut = stateMachine.current() == OcrLifecycleState.OCR_TIMEOUT
                 requestOutcome = if (alreadyTimedOut || typed.failureKind == OcrPluginFailureKind.OCR_TIMEOUT)
