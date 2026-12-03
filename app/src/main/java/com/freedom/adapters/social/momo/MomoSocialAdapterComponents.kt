@@ -8,7 +8,6 @@ import com.freedom.application.ports.GestureSettingsRepository
 import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.RunDiagnosticsPort
 import com.freedom.application.ports.SessionSampleArchivePort
-import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.ports.ConversationRepository
@@ -30,7 +29,6 @@ import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 internal class MomoBrowseAdapterComponents(
     context: Context,
     dp: (Int) -> Int,
-    accessibilityGateway: AccessibilityGateway,
     onLog: (String) -> Unit,
     gestureSettingsRepository: GestureSettingsRepository,
     pageConfig: MomoPageInspector.Config,
@@ -44,11 +42,6 @@ internal class MomoBrowseAdapterComponents(
     val navigationController = MomoNavigationController(
         context = context,
         dp = dp,
-        performGlobalBack = {
-            accessibilityGateway.performGlobalAction(
-                com.freedom.core.accessibility.api.GlobalAccessibilityAction.BACK
-            ).accepted
-        },
         config = navigationConfig
     )
     val popupInspector = MomoPopupInspector(

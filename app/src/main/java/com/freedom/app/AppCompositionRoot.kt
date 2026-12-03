@@ -666,6 +666,7 @@ internal class AccessibilityServiceDependencies internal constructor(
     }
     val momoSocialAdapterDelegate: Lazy<MomoSocialAdapter> = lazy(LazyThreadSafetyMode.NONE) {
         MomoSocialAdapter(
+            scheduleReadOnlyObservation = pageObservationCoordinator::scheduleReadOnlyObservation,
             context = service,
             rootAccess = accessibilityGateway,
             accessibilityGateway = accessibilityGateway,

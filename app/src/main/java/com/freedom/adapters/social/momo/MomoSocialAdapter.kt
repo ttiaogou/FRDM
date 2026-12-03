@@ -114,6 +114,7 @@ internal class MomoSocialAdapter(
     private val context: Context,
     private val rootAccess: AndroidActiveWindowRootAccess,
     private val accessibilityGateway: AccessibilityGateway,
+    scheduleReadOnlyObservation: (Long, () -> Unit) -> com.freedom.core.runtime.ScheduledTask,
     private val targetPackage: String,
     private val activityClass: () -> String,
     private val dp: (Int) -> Int,
@@ -219,7 +220,6 @@ internal class MomoSocialAdapter(
     private val browseComponents = MomoBrowseAdapterComponents(
         context = context,
         dp = dp,
-        accessibilityGateway = accessibilityGateway,
         onLog = onLog,
         gestureSettingsRepository = gestureSettingsRepository,
         pageConfig = config.page,
@@ -308,8 +308,12 @@ internal class MomoSocialAdapter(
     private val sayHiAutonomousBrowseController = MomoSayHiAutonomousBrowseController()
     private val sayHiNavigationFlowController = MomoSayHiNavigationFlowController()
     private val sayHiListSnapshotRecoveryPolicy = MomoSayHiListSnapshotRecoveryPolicy()
+    private val sayHiRunGenerationGuard = MomoSayHiRunGenerationGuard()
     private val sayHiSnapshotCoordinator = MomoSayHiListSnapshotCoordinator(
         recoveryPolicy = sayHiListSnapshotRecoveryPolicy,
+        scheduleReadOnlyObservation = scheduleReadOnlyObservation,
+        currentGeneration = { sayHiRunGenerationGuard.capture() },
+        currentLease = captureOcrTaskLease,
         isNavigationRelevant = {
             completionBackStage == CompletionBackStage.NONE &&
                 (sayHiNavigationFlowController.isReceivedListConfirmed() ||
@@ -7344,7 +7348,6 @@ internal class MomoSocialAdapter(
     }
 
     /** A stop or new run invalidates every received-greetings gesture callback from its predecessor. */
-    private val sayHiRunGenerationGuard = MomoSayHiRunGenerationGuard()
 
     /**
      * Only volatile, adapter-owned received-greetings state is cleared here. Never erase

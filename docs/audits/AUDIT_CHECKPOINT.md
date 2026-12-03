@@ -616,3 +616,16 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 | 实际平台派发 | GestureExecutionCoordinator → AndroidGestureDispatcher 完整重载 | 写入前复核 canDispatch，平台调用边界通知 onPlatformDispatch。队列受理不产生到达证明。 |
 
 本批回归沿用浏览、招呼两条黄金入口以及 MomoIdentityProfileRecoveryTest，私聊沿用原闭环。实际 Android 设备复跑待验。
+
+## 第七阶段 B 批：旧入口与恢复接线（基线 397c747d）
+
+| 编号 | 引用及实际接线 | 处置与验证 |
+|---|---|---|
+| 7-03 | MomoBrowseAdapterComponents 把 BACK 受理值传给 MomoNavigationController.performBack。全仓 Kotlin、测试、方法引用、资源与反射名称查找仅命中声明和这段构造。 | 退出内部 Boolean 方法与构造注入。实际聊天、资料页、招呼列表和浏览返回仍经 NavigationTransactionPolicy 与各自目的地复核。 |
+| 7-10 | AiReplyDraftCoordinator.writeNext、verifySegment、verifyAndFinish 只有组内引用。未发现外部、测试、持久化或反射入口。主链使用 writeMessageSegment → sendMessageSegment。 | 退出孤立的内部发送链与其专用重试常量。主链发送前保存分段证据，未知状态只读核验，沿用 ReplyLedgerPersistenceTest 与两条聊天黄金闭环。 |
+| 7-11 | GestureExecutionCoordinator 调用含 commandId、canDispatch、onPlatformDispatch 的重载，AndroidAccessibilityGateway 显式转发至 AndroidGestureDispatcher，在平台调用边界报告。MomoSocialAdapter 覆写带请求有效性判断的异步读取及带回调的 sendDraft，注入 ChatMessageReadCoordinator 和草稿主链。 | 生产无简化重载回落。保留现有接口兼容默认值；未来新增实现仍应核查完整重载。 |
+| 7-05、7-13 | AppCompositionRoot 建立单一进程恢复 manager，AI 与浏览均显式注入；UiWriteAuthorization 接收 currentWriteRoute 和恢复状态。私聊、招呼检查点各有任务身份与调度记录；浏览独立验证 primary 和 ACCOUNT_BROWSE_CHECKPOINT。 | 保留分通道检查点与无 manager 的隔离 fixture。现有架构退化检查覆盖根注入丢失与未绑定事件绕过 manager；PageRecoveryHandoffTest 与三条黄金闭环覆盖恢复、交接和返回。 |
+| 7-12 | 招呼列表 settle/incomplete 的旧 Handler 回调原来仅复核导航阶段，相同阶段可经任务交接重新进入。 | 替换为服务 PageObservationCoordinator.scheduleReadOnlyObservation。保留一个本地待决请求、原延时和只读树检查；迟到回调同时验证请求、运行代次和原租约。新增同名招呼任务换租约、已取消回调到达、重复回调与正常续接的生产组件回归。 |
+| 7-06 | recycle 属于各节点资源所有者；两类 checkpoint clear 各管自己的存储；两处 SHA-256 分属主 APK 与插件；两个 checkpoint reset 归属不同任务；NodeDumpFormatter 的 bool/int 为类型输出；intersect 属于独立几何模块。 | 前五组保留；intersect 留作纯函数候选。showNodeMoreMenu 在生产仅命中私有声明，架构测试仍引用该声明；留作独立 UI 候选。 |
+
+设备上的窗口、输入与交接结果须独立复核。CI 结果以本批提交对应的实际运行记录为准。

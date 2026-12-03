@@ -38,6 +38,57 @@ class MomoIdentityProfileRecoveryTest {
     private val window = WindowRef("com.immomo.momo", "ProfileActivity", 6L, 2104)
 
     @Test
+    fun delayedGreetingSnapshotBelongsToOriginalRunAndLease() {
+        val ownership = com.freedom.core.runtime.TaskCoordinator(
+            com.freedom.core.runtime.UiOperationOwnershipCoordinator()
+        )
+        var generation = 1L
+        val first = requireNotNull(ownership.tryAcquire("greetings", generation))
+        val callbacks = mutableListOf<() -> Unit>()
+        val delays = mutableListOf<Long>()
+        val cancelled = mutableListOf<Int>()
+        var busy = true
+        var reads = 0
+        val coordinator = MomoSayHiListSnapshotCoordinator(
+            recoveryPolicy = MomoSayHiListSnapshotRecoveryPolicy(),
+            isNavigationRelevant = { true }, isGestureBusy = { busy },
+            beforeFreshInspection = {}, inspectFreshSnapshot = { reads++ }, onLog = {},
+            scheduleReadOnlyObservation = { delay, task ->
+                val index = callbacks.size
+                callbacks += task
+                delays += delay
+                com.freedom.core.runtime.ScheduledTask { cancelled += index }
+            },
+            currentGeneration = { generation }, currentLease = ownership::currentLease,
+            elapsedRealtimeMs = { 0L }
+        )
+        coordinator.scheduleInspection(500L, "first", true)
+        coordinator.scheduleInspection(500L, "duplicate", true)
+        callbacks.single().invoke()
+        assertEquals(listOf(500L, 250L), delays)
+        busy = false
+        val privateLease = requireNotNull(ownership.transfer(first, "private"))
+        requireNotNull(ownership.transfer(privateLease, "greetings"))
+        assertFalse(coordinator.isPending)
+        coordinator.scheduleInspection(350L, "new visit", false)
+        assertEquals(listOf(1), cancelled)
+        callbacks[1].invoke()
+        assertTrue(coordinator.isPending)
+        assertEquals(0, reads)
+        callbacks[2].invoke()
+        callbacks[2].invoke()
+        assertEquals(1, reads)
+        coordinator.scheduleInspection(500L, "stop", true)
+        coordinator.reset()
+        callbacks.last().invoke()
+        coordinator.scheduleInspection(500L, "old generation", true)
+        generation++
+        callbacks.last().invoke()
+        assertFalse(coordinator.isPending)
+        assertEquals(1, reads)
+    }
+
+    @Test
     fun normalGreetingHandoffContinuesOnlyAcrossProvenForwardViewportContinuity() {
         class MemoryCheckpoint : MomoSayHiTraversalCheckpointRepository {
             var saved: MomoSayHiTraversalCheckpointRecord? = null
