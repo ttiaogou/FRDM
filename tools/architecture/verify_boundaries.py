@@ -323,6 +323,15 @@ def test_execution_entry_violations(source: str) -> list[str]:
     if (len(gradle) != 1 or re.search(r"(?m)^        (?:if|continue-on-error):", gradle[0])
             or re.search(r"(?:^|\s)(?:--tests|--exclude-task|-x)(?:[=\s]|$)", gradle[0])):
         issues.append("Test governance: shared Gradle test entry must be unconditional and unfiltered")
+    if len(gradle) == 1:
+        # Gradle's task-level --rerun forces fresh test execution without
+        # invalidating the compilation/build-cache dependencies.
+        for task in (":business:test", ":core:test", ":gesture-core:test",
+                     ":gesture-runtime:test", ":app:testDebugUnitTest",
+                     ":ocr-plugin:testDebugUnitTest"):
+            fresh = r"(?m)^[ \t]+" + re.escape(task) + r"[ \t]+--rerun[ \t]*(?:\\)?[ \t]*$"
+            if len(re.findall(fresh, gradle[0])) != 1:
+                issues.append("Test governance: required fresh Gradle test task: " + task)
     return issues
 
 

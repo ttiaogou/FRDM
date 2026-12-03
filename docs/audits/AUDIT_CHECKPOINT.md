@@ -2,7 +2,7 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。施工前基线 `5132c3d578159270fb875d5f69f15c48fc9c73f2` 已由 [CI 47149080771](https://github.com/ttiaogou/FRDM/actions/runs/47149080771) 验证成功（286项Python测试103.090秒，架构、业务、两debug APK；CodeQL/发布按条件跳过），真机 NOT_RUN。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。施工前基线 `ac0a2989612c67b8cd0ebbc354e90b7b005788d0` 已由 [CI 47153828955](https://github.com/ttiaogou/FRDM/actions/runs/47153828955) 验证成功（286项Python测试27.251秒；架构、业务、两debug APK；CodeQL/发布按条件跳过），真机 NOT_RUN。
 
 ## 当前治理任务
 
@@ -10,7 +10,8 @@
 - BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；21项局部核销、3项独立边界 OPEN；主 Library TSV 持久化仍未完成，历史分类留至5.6对账。
 
 - 全仓测试有效性收敛施工三：本地OCR条件表达式等效替换已由CI 47149080771验收；跨版本OCR实现同步及剩余接线等效性仍为REVIEW。
-- 施工四 T04/T07-01：共享只读源码夹具、内容键控有界纯匹配缓存、必要字面量预筛及重复源码扫描收敛；正式架构检查每次重新读取目标根目录，变异图独立，不缓存检测结论。既有测试身份、正则规则、扫描范围及生产代码不变。局部PP导出434份Kotlin源的对比基准（非PP-DEV全仓CI）正常及变异匹配结果一致；最终全量CI性能待实测。
+- 施工四 T04/T07-01：CI 47153828955 全部通过，286项Python测试103.090→27.251秒（下降73.57%），保留检测身份、范围及规则；验收完成。
+- 施工五 T07-02：同一CI测试Job的Gradle命令157秒、100任务（61执行/39缓存），15个Kotlin编译任务重新编译，6个测试进程实际启动；缓存为只读。仅测试Job允许PP-DEV直接push写入缓存（其他分支及默认分支原有权限不变）；六模块任务各加--rerun，现有执行入口硬检测及负向场景保护真实执行，保留依赖编译缓存、现行测试及OCR资源准备与校验、APK构建/签名/发布条件。隔离Python入口验证（正常、恢复及11项负向）与YAML/Shell参数解析通过；Gradle/全量CI及冷暖缓存耗时待实际验证，不宣称性能已达标。
 
 ## 未结边界
 

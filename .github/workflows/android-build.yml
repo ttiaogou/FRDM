@@ -87,16 +87,19 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          # Preserve default-branch behavior; only trusted PP-DEV pushes additionally save caches.
+          cache-read-only: ${{ github.ref_name != github.event.repository.default_branch && (github.event_name != 'push' || github.ref != 'refs/heads/PP-DEV') }}
 
       - name: "Groups 2–3 — Run all module tests in one Gradle invocation"
         run: |
+          # Reuse compilation outputs, but execute all six test tasks afresh.
           gradle --no-daemon --build-cache --stacktrace --info --continue \
-            :business:test \
-            :core:test \
-            :gesture-core:test \
-            :gesture-runtime:test \
-            :app:testDebugUnitTest \
-            :ocr-plugin:testDebugUnitTest
+            :business:test --rerun \
+            :core:test --rerun \
+            :gesture-core:test --rerun \
+            :gesture-runtime:test --rerun \
+            :app:testDebugUnitTest --rerun \
+            :ocr-plugin:testDebugUnitTest --rerun
 
       - name: "Group 2 — Require executed Gesture Core behavior tests"
         run: python3 tools/architecture/verify_gesture_behavior_results.py

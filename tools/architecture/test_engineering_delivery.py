@@ -830,13 +830,22 @@ class TestGovernanceAdmissionTest(unittest.TestCase):
             ("        run: python3 tools/architecture/verify_boundaries.py",
              "        if: false\n        run: python3 tools/architecture/verify_boundaries.py"),
             ("--stacktrace --info --continue", "--stacktrace --info --continue --tests OnlyOneTest"),
-            (":business:test \\", ":business:test -x :core:test \\"),
+            (":business:test --rerun \\", ":business:test -x :core:test \\"),
             ("        run: python3 tools/architecture/verify_business_results.py",
              "        if: false\n        run: python3 tools/architecture/verify_business_results.py"),
         ):
             self.assertIn(old, source)
             with self.subTest(old=old):
                 self.assertTrue(guard.test_execution_entry_violations(source.replace(old, new, 1)))
+        for task in (":business:test", ":core:test", ":gesture-core:test",
+                     ":gesture-runtime:test", ":app:testDebugUnitTest",
+                     ":ocr-plugin:testDebugUnitTest"):
+            fresh = task + " --rerun"
+            self.assertIn(fresh, source)
+            with self.subTest(cached_test=task):
+                self.assertIn("Test governance: required fresh Gradle test task: " + task,
+                              guard.test_execution_entry_violations(
+                                  source.replace(fresh, task, 1)))
 
 class HistoricalWorkflowDeliveryBoundaryTest(unittest.TestCase):
     # ArchitectureBoundaryTest#ciRunsTheArchitectureGateBeforeAndroidBuild
