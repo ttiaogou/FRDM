@@ -536,7 +536,21 @@ internal class AccessibilityServiceDependencies internal constructor(
 
     @Volatile private var incidentCaptureReleased = false
     private val incidentScreenshotSubscription =
-        RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture capture@{ event: RunDiagnosticEvent ->
+        RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture(
+            contextAtTrigger = { input ->
+                // Reuse the existing gateway's lightweight current-window identity
+                // at the actual incident ingress. No fingerprint inference or UI grant.
+                val generation = root.runGenerationClock.current()
+                val lease = root.taskCoordinator.currentLease()
+                if (incidentCaptureReleased || input.requestGeneration != generation ||
+                    lease == null || lease.taskId != input.taskId || lease.runGeneration != generation
+                ) null else accessibilityGateway.currentGestureWindow()?.takeIf { window ->
+                    window.packageName == monitorRepository.targetPackage() && window.windowId >= 0 &&
+                        root.runGenerationClock.current() == generation &&
+                        root.taskCoordinator.currentLease() == lease
+                }
+            }
+        ) capture@{ event: RunDiagnosticEvent ->
             val diagnostics = RunDiagnosticsManager.get(root.appContext)
             fun unavailable(reason: String): Nothing =
                 throw com.freedom.data.RunIncidentEvidenceStore.ScreenshotUnavailable(reason)
@@ -554,7 +568,10 @@ internal class AccessibilityServiceDependencies internal constructor(
                 unavailable("TARGET_WINDOW_NOT_CONFIRMED")
             val expectedPackage = currentWindow.packageName
             val expectedActivity = currentWindow.activityClass
-            if (expectedPackage.isBlank() || expectedActivity.isBlank()) unavailable("ACTIVITY_NOT_CONFIRMED")
+            val windowOnlyRecovery =
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event)
+            if (expectedPackage.isBlank() || (expectedActivity.isBlank() && !windowOnlyRecovery))
+                unavailable("ACTIVITY_NOT_CONFIRMED")
             val runGeneration = root.runGenerationClock.current()
             if (event.packageName?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedPackage } == true ||
                 event.activityClass?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedActivity } == true ||
@@ -562,6 +579,18 @@ internal class AccessibilityServiceDependencies internal constructor(
                 event.pageGeneration?.let { it != currentWindow.generation } == true ||
                 event.windowGeneration?.let { it != currentWindow.generation } == true
             ) unavailable("TRIGGER_WINDOW_CHANGED")
+            if (event.requestGeneration != null && event.requestGeneration != runGeneration)
+                unavailable("TRIGGER_RUN_GENERATION_CHANGED")
+
+            // Try the existing text-free anomaly capture while the fault window still
+            // matches, rather than waiting for an unrelated later page event. The same
+            // admission throttle and exact trigger sequence prevent duplicate reads.
+            if (event.requestGeneration != null &&
+                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow) == event.sequence
+            ) runCatching {
+                momoSocialAdapter.captureAnomalyPage(event.taskId, event.requestGeneration,
+                    "INCIDENT_TRIGGER", expectedTriggerSequence = event.sequence)
+            }
 
             val latch = CountDownLatch(1)
             val frameLock = Any()

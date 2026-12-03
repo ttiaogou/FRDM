@@ -23,6 +23,79 @@ import java.io.File
 class RunDiagnosticsStabilityTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun typedRecoveryProgressKeepsOneIncidentAndExactTerminalProof() {
+        val inputs = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val manager = com.freedom.features.recovery.UnifiedRecoveryTransactionManager(
+            currentRunGeneration = { 1L }, onDiagnosticLog = inputs::add)
+        val reducer = com.freedom.features.recovery.UnifiedRecoveryTransactionStateMachine()
+        val dispatcher = com.freedom.features.recovery.RecoveryEventDispatcher(reducer, sharedManager = manager)
+        val identity = com.freedom.features.recovery.RecoveryEventIdentity(
+            "task", "route", 1L, "checkpoint", 1L, "SERVICE_RECONNECT_CHECKPOINT")
+        val types = com.freedom.core.logging.RunIncidentEvidencePolicy
+        dispatcher.activate(identity)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.CheckpointLoaded(com.freedom.features.recovery.RecoveryTransactionEvent.Source.SERVICE_RECONNECT))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationStarted(1))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeRequested)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeCompleted)
+        assertTrue(inputs.isNotEmpty())
+        assertTrue(inputs.all { it.level == RunLogLevel.INFO })
+        val directory = temporary.newFolder("one-recovery")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        inputs.forEachIndexed { index, input ->
+            store.observe(input.toEvent("run", index + 1L, 100L + index, index.toLong()), emptyList())
+        }
+        assertEquals(0L, store.stats.captured)
+        inputs.clear()
+        dispatcher.activate(identity.copy(checkpointId = "fault-checkpoint", observationGeneration = 2L))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.UnknownPage("UNKNOWN_PAGE"))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationStarted(1))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeRequested)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeCompleted)
+        val records = inputs.mapIndexed { index, input ->
+            input.toEvent("run", 100L + index, 200L + index, 100L + index)
+        }
+        assertEquals(1, records.count { types.triggerLevel(it) != null })
+        val opened = records.single { it.eventType == "RECOVERY_TRANSACTION_OPENED" }
+        val resolved = records.single { it.eventType == "RECOVERY_TRANSACTION_RESOLVED" }
+        val key = requireNotNull(types.transactionKey(opened))
+        assertEquals(key, types.transactionKey(resolved))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            types.outcome(resolved, key))
+        assertNull(types.outcome(resolved.copy(requestGeneration = 2L), key))
+        records.forEach { store.observe(it, emptyList()) }
+        store.finish()
+        assertEquals(1L, store.stats.captured)
+        assertEquals(1L, store.stats.resolved)
+        assertEquals(0L, store.stats.unresolved)
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            RunIncidentEvidenceStore.transactionState(RunIncidentEvidenceStore.directories(directory).single()))
+    }
+
+    @Test fun producerDeclaredLevelAndLegacyCheckpointMetadataDoNotInventFaults() {
+        val policy = com.freedom.core.logging.RunLogBudgetPolicy
+        val text = "跨任务循环[CURSOR_RESUME]：普通消息列表已双快照复核；保留原私聊候选、延期记录及游标；不创建异常恢复事务"
+        val input = com.freedom.core.logging.RunDiagnosticInput(
+            "PRIVATE_CURSOR_RESUMED", RunLogLevel.INFO, RunLogCategory.TASK,
+            "PrivateMessagesTraversal", text, result = "VERIFIED_CONTINUATION")
+        val event = input.toEvent("run", 1L, 100L, 1L)
+        assertEquals(RunLogSeveritySource.PRODUCER_DECLARED, event.severitySource)
+        assertEquals(RunLogLevel.INFO, event.level)
+        assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(event))
+        assertEquals(RunLogLevel.ERROR, input.copy(level = RunLogLevel.ERROR)
+            .toEvent("run", 2L, 101L, 2L).level)
+        val common = "taskId=task; routeId=route; runGeneration=1; checkpointId=checkpoint; observationGeneration=2; unknownReason=SERVICE_RECONNECT_CHECKPOINT"
+        assertEquals(RunLogLevel.INFO, policy.inferLevel("12:49:05.997  recoveryType=recovery_identity; outcome=activated; $common"))
+        val legacy = "recoveryType=recovery_event; outcome=ResumeCompleted; $common; stateBefore=RESUMING; stateAfter=ACTIVE; accepted=true"
+        assertEquals(RunLogLevel.INFO, policy.inferLevel(legacy))
+        assertEquals(RunLogLevel.ERROR, policy.inferLevel("$legacy; ERROR: WRITE_FAILURE"))
+        assertEquals(RunLogLevel.WARN, policy.inferLevel(
+            legacy.replace("SERVICE_RECONNECT_CHECKPOINT", "UNKNOWN_PAGE").replace("accepted=true", "accepted=false")))
+    }
+
     @Test fun processExitEvidenceRequiresOriginalProcessAndRunTimeRange() {
         fun matches(pid: Int = 12, name: String? = "com.freedom", at: Long = 150L) =
             matchesPreviousRunExit(12, "com.freedom", 100L, 200L, pid, name, at)
@@ -117,6 +190,77 @@ class RunDiagnosticsStabilityTest {
         val node = JSONObject(File(directory, "incidents/incident-1/node_tree_status.json").readText())
         assertEquals("MISSING", node.getString("status"))
         assertEquals("NODE_SNAPSHOT_UNAVAILABLE", node.getString("reason"))
+    }
+
+    @Test fun severeIncidentRetainsPriorityWhileContextCaptureIsBusy() {
+        val directory = temporary.newFolder("priority")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val low = fault(1L).copy(level = RunLogLevel.WARN, eventType = "RETRYABLE")
+        val high = fault(2L)
+        store.observe(low, emptyList())
+        store.observe(high, emptyList())
+        assertEquals(1, tasks.size)
+        assertEquals("PRIORITY_CAPTURE_WAITING", captureStatus(directory, 2L).getString("reason"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        assertEquals(high, selectPendingPageTrigger(listOf(high, low.copy(sequence = 3L)), "task", window, 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "another-task", window, 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "task", window.copy(generation = 3L), 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "task", window, 5_003L))
+        tasks.first().run()
+        store.drainScreenshot()
+        assertEquals(2, tasks.size)
+        tasks.last().run()
+        store.drainScreenshot()
+        assertEquals("CAPTURED", captureStatus(directory, 2L).getString("status"))
+        assertEquals("TRIGGER_WINDOW_MATCHED", captureStatus(directory, 2L).getString("contextStatus"))
+        store.finish()
+    }
+
+    @Test fun activityUnavailableRecoveryEvidenceRequiresExactIngressWindowAndRun() {
+        val directory = temporary.newFolder("activity-unknown")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val event = fault(1L).copy(level = RunLogLevel.WARN, component = "UnifiedRecovery",
+            eventType = "RECOVERY_TRANSACTION_OPENED", reason = "UNKNOWN_PAGE", result = "RECOVERING",
+            requestGeneration = 1L, activityClass = "", windowGeneration = 2L,
+            inputOrigin = "RECOVERY_TRIGGER_WINDOW", inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.hasWindowOnlyRecoveryEvidence(event))
+        assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(inputOriginEvidence = null)))
+        assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(windowGeneration = 3L)))
+        store.observe(event, emptyList())
+        tasks.single().run()
+        store.drainScreenshot()
+        assertEquals("TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE",
+            captureStatus(directory, 1L).getString("contextStatus"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 103L)
+        assertTrue(store.recordPageEvidence("task", 2L, "FAULT", snapshot, 1L))
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot, 1L))
+        val records = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map {
+            JSONObject(it.readText()).getJSONObject("evidence")
+        }
+        assertTrue(records[0].isNull("incidentId"))
+        assertEquals("incident-1", records[1].getString("incidentId"))
+        assertEquals("EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE",
+            records[1].getString("incidentLinkStatus"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val status = JSONObject(File(directory, "incidents/incident-1/node_tree_status.json").readText())
+        assertEquals("CAPTURED", status.getString("status"))
     }
 
     @Test fun successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit() {

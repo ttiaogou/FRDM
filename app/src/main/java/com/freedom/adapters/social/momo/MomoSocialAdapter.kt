@@ -559,7 +559,8 @@ internal class MomoSocialAdapter(
 
     /** One read-only capture path for the unified observer and explicit child failures.
      * No ordinary event sampling, no raw node retention, and no additional scheduler. */
-    internal fun captureAnomalyPage(taskId: String, runGeneration: Long, explicitReason: String? = null) {
+    internal fun captureAnomalyPage(taskId: String, runGeneration: Long, explicitReason: String? = null,
+                                    expectedTriggerSequence: Long? = null) {
         val runId = diagnostics.activeRunId() ?: return
         var attemptedWindow: com.freedom.core.accessibility.api.WindowRef? = null
         var triggerSequence: Long? = null
@@ -577,6 +578,7 @@ internal class MomoSocialAdapter(
             }
             attemptedWindow = window
             triggerSequence = diagnostics.matchingPageAnomalySequence(runId, taskId, window)
+            if (expectedTriggerSequence != null && triggerSequence != expectedTriggerSequence) return
             if (window.packageName != targetPackage || window.windowId < 0) {
                 if (explicitReason != null) missing("NODE_TARGET_WINDOW_UNCONFIRMED")
                 return

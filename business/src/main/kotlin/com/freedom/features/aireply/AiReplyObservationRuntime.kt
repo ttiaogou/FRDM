@@ -8162,7 +8162,16 @@ class AiReplyObservationRuntime(
             messageListCheckpointRestored = true
             reanchorRestoredMessageList(snapshot)
             sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
-            onLog("跨任务循环[CURSOR_RESUME]：普通消息列表已双快照复核；保留原私聊候选、延期记录及游标；不创建异常恢复事务")
+            // A verified normal handoff is progress, never a text-inferred failure.
+            runCatching {
+                onDiagnosticLog(RunDiagnosticInput(
+                    eventType = "PRIVATE_CURSOR_RESUMED", level = RunLogLevel.INFO,
+                    category = RunLogCategory.TASK, component = "PrivateMessagesTraversal",
+                    message = "跨任务循环[CURSOR_RESUME]：普通消息列表已双快照复核；保留原私聊候选、延期记录及游标；不创建异常恢复事务",
+                    taskId = PRIVATE_MESSAGES_TASK_ID, requestGeneration = currentRunGeneration(),
+                    result = "VERIFIED_CONTINUATION"
+                ))
+            }
             scheduleFullInspectionAfter(0L)
             return
         }

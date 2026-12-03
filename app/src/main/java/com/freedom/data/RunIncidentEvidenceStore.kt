@@ -106,6 +106,9 @@ internal class RunIncidentEvidenceStore(
     }
 
     private var pendingScreenshot: ScreenshotTicket? = null
+    // One higher-priority metadata ticket may wait for the current capture to settle.
+    // No screenshot bytes, platform work or unbounded backlog are queued here.
+    private var priorityScreenshot: ScreenshotTicket? = null
     private var screenshotBytes = 0L
     // One writer-owned, bounded source frame. It is not a new screenshot capture or event buffer.
     private data class OcrSourceFrame(
@@ -248,10 +251,12 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
-                    (previous.key?.family != "OCR" || previous.trigger.requestGeneration == runGeneration) &&
+                    (previous.key?.family !in setOf("OCR", "RECOVERY") ||
+                        previous.trigger.requestGeneration == runGeneration) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
-                    !previous.trigger.activityClass.isNullOrBlank() &&
-                    previous.trigger.activityClass == snapshot.window.activityClass &&
+                    ((!previous.trigger.activityClass.isNullOrBlank() &&
+                        previous.trigger.activityClass == snapshot.window.activityClass) ||
+                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(previous.trigger)) &&
                     previous.trigger.windowId == snapshot.windowId &&
                     previous.trigger.pageGeneration == snapshot.window.generation &&
                     (if (source != null) previous.key?.family == "OCR" &&
@@ -335,6 +340,9 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"triggerSequence\":").append(matched?.trigger?.sequence?.toString() ?: "null")
                     .append(",\"incidentLinkStatus\":\"")
                     .append(if (source != null) "EXACT_OCR_SOURCE_PAGE"
+                        else if (matched != null &&
+                            RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(matched.trigger))
+                            "EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE"
                         else if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")
                     .append(",\"captureDelayMs\":").append(delayJson)
@@ -348,7 +356,8 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"compactTree\":").append(compact.content)
                     .append(",\"screenshotStatus\":\"")
                     .append(when {
-                        matched != null && pendingScreenshot?.directory == matched.directory ->
+                        matched != null && (pendingScreenshot?.directory == matched.directory ||
+                            priorityScreenshot?.directory == matched.directory) ->
                             "PENDING_INCIDENT_CAPTURE"
                         matched?.let { capture ->
                             File(capture.directory, SCREENSHOT).isFile &&
@@ -624,15 +633,37 @@ internal class RunIncidentEvidenceStore(
             writeScreenshotStatus(directory, "CAPTURE_NOT_REGISTERED", "NO_ANDROID_CAPTURE_PROVIDER")
             return
         }
-        if (pendingScreenshot != null) {
-            writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
+        val ticket = ScreenshotTicket(directory, event)
+        val current = pendingScreenshot
+        if (current != null) {
+            val waiting = priorityScreenshot
+            val priority = RunIncidentEvidencePolicy.capturePriority(event)
+            if (priority > RunIncidentEvidencePolicy.capturePriority(current.event) &&
+                (waiting == null || priority > RunIncidentEvidencePolicy.capturePriority(waiting.event))
+            ) {
+                waiting?.let {
+                    it.take(sealing = true)
+                    writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PRIORITY_SUPERSEDED")
+                }
+                priorityScreenshot = ticket
+                writeScreenshotStatus(directory, "CAPTURE_PENDING", "PRIORITY_CAPTURE_WAITING")
+            } else writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
             return
         }
-        if (screenshotBytes >= MAX_RUN_SCREENSHOT_BYTES) {
+        startScreenshot(ticket)
+    }
+
+    private fun screenshotByteLimit(event: RunDiagnosticEvent): Long =
+        if (RunIncidentEvidencePolicy.capturePriority(event) <= 1)
+            MAX_RUN_SCREENSHOT_BYTES - MAX_SCREENSHOT_BYTES else MAX_RUN_SCREENSHOT_BYTES
+
+    private fun startScreenshot(ticket: ScreenshotTicket) {
+        val directory = ticket.directory
+        val event = ticket.event
+        if (screenshotBytes >= screenshotByteLimit(event)) {
             writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_RUN_BYTE_BUDGET")
             return
         }
-        val ticket = ScreenshotTicket(directory, event)
         pendingScreenshot = ticket
         writeScreenshotStatus(directory, "CAPTURE_PENDING", "CAPTURE_REQUEST_ADMITTED")
         val submitted = runCatching {
@@ -650,10 +681,31 @@ internal class RunIncidentEvidenceStore(
 
     /** Called only by the existing writer. A sealed ticket rejects every late result. */
     fun drainScreenshot(sealing: Boolean = false) {
+        if (sealing) {
+            priorityScreenshot?.let {
+                it.take(sealing = true)
+                writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
+            }
+            priorityScreenshot = null
+        }
         val ticket = pendingScreenshot ?: return
         val completion = ticket.take(sealing)
         if (completion == null && !sealing) return
         pendingScreenshot = null
+        try {
+            commitScreenshot(ticket, completion)
+        } finally {
+            if (!sealing) {
+                val next = priorityScreenshot
+                priorityScreenshot = null
+                // The existing registered provider checks the original trigger's time,
+                // run and live window again. Waiting never extends that deadline.
+                if (next != null) startScreenshot(next)
+            }
+        }
+    }
+
+    private fun commitScreenshot(ticket: ScreenshotTicket, completion: ScreenshotTicket.Completion?) {
         val directory = ticket.directory
         val event = ticket.event
         if (completion == null) {
@@ -664,7 +716,7 @@ internal class RunIncidentEvidenceStore(
         val png = result.getOrNull()
         val screenshot = File(directory, SCREENSHOT)
         if (png != null && png.isNotEmpty()) {
-            if (png.size > MAX_SCREENSHOT_BYTES || png.size.toLong() > MAX_RUN_SCREENSHOT_BYTES - screenshotBytes) {
+            if (png.size > MAX_SCREENSHOT_BYTES || png.size.toLong() > screenshotByteLimit(event) - screenshotBytes) {
                 writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_BYTE_BUDGET")
                 return
             }
@@ -682,7 +734,12 @@ internal class RunIncidentEvidenceStore(
                     !event.activityClass.isNullOrBlank() && event.activityClass != "UNKNOWN"
                 writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER",
                     phase = "POST_TRIGGER",
-                    contextStatus = if (completeContext) "TRIGGER_WINDOW_MATCHED" else "TRIGGER_CONTEXT_INCOMPLETE",
+                    contextStatus = when {
+                        completeContext -> "TRIGGER_WINDOW_MATCHED"
+                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event) ->
+                            "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE"
+                        else -> "TRIGGER_CONTEXT_INCOMPLETE"
+                    },
                     recordedAtEpochMs = completion.completedAt)
                 return
             }

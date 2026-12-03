@@ -25,6 +25,23 @@ object RunIncidentEvidencePolicy {
         }
     }
 
+    /** Same bounded evidence budgets, with actual UNKNOWN/severe incidents ahead of
+     * context-only warnings. Severity and task authority are never changed here. */
+    fun capturePriority(event: RunDiagnosticEvent): Int =
+        if (event.level == RunLogLevel.FATAL) RunIncidentCaptureTier.FULL.ordinal + 1
+        else RunIncidentClassificationPolicy.classify(event).captureTier.ordinal
+
+    /** Only a producer's complete recovery-window ingress observation can establish
+     * physical-window evidence when Activity is unavailable. It is not a page fingerprint. */
+    fun hasWindowOnlyRecoveryEvidence(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+            event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
+            event.requestGeneration != null && !event.packageName.isNullOrBlank() &&
+            event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
+            event.pageGeneration != null && event.pageGeneration == event.windowGeneration &&
+            event.activityClass.isNullOrBlank()
+
     /** Source admission is identical before queueing and at the writer boundary.
      * It is not incident linkage: capture time and exact transaction are checked separately.
      */

@@ -14,7 +14,8 @@ class RecoveryEventDispatcher(
 
     fun activate(identity: RecoveryEventIdentity) {
         activeIdentity = identity
-        onLog(identity.logFields("recovery_identity", "activated"))
+        observeDispatch(identity, "IDENTITY_ACTIVATED", true,
+            identity.logFields("recovery_identity", "activated"))
     }
 
     fun dispatch(
@@ -38,14 +39,16 @@ class RecoveryEventDispatcher(
         // An explicit callback cannot reactivate a retired/suspended dispatcher.
         // Production callers must first activate the owning transaction.
         if (current == null && sharedManager != null) {
-            onLog(eventIdentity.logFields("recovery_event", "stale_discarded") +
-                "; reason=NO_ACTIVE_IDENTITY; accepted=false")
+            observeDispatch(eventIdentity, "NO_ACTIVE_IDENTITY", false,
+                eventIdentity.logFields("recovery_event", "stale_discarded") +
+                    "; reason=NO_ACTIVE_IDENTITY; accepted=false")
             return transaction.state
         }
         if (current != null && !isCurrent(current, eventIdentity)) {
-            onLog(eventIdentity.logFields("recovery_event", "stale_discarded") +
-                "; activeRunGeneration=${current.runGeneration};" +
-                " activeObservationGeneration=${current.observationGeneration}")
+            observeDispatch(eventIdentity, "STALE_DISCARDED", false,
+                eventIdentity.logFields("recovery_event", "stale_discarded") +
+                    "; activeRunGeneration=${current.runGeneration};" +
+                    " activeObservationGeneration=${current.observationGeneration}")
             return transaction.state
         }
         val before = transaction.state
@@ -67,8 +70,9 @@ class RecoveryEventDispatcher(
             // retry, premature completion, or task suspension.
             reset()
         }
-        onLog(eventIdentity.logFields("recovery_event", event.javaClass.simpleName) +
-            "; stateBefore=$before; stateAfter=$after; accepted=$accepted")
+        observeDispatch(eventIdentity, event.javaClass.simpleName, accepted,
+            eventIdentity.logFields("recovery_event", event.javaClass.simpleName) +
+                "; stateBefore=$before; stateAfter=$after; accepted=$accepted")
         return after
     }
 
@@ -101,13 +105,22 @@ class RecoveryEventDispatcher(
         val result = manager.dispatch(identity, event, transaction.state, managerLaneId) {
             transaction.observeFingerprint(fingerprint)
         }
-        onLog(identity.logFields("recovery_fingerprint", if (result.accepted) "admitted" else "stale_discarded"))
+        observeDispatch(identity, "FINGERPRINT_OBSERVED", result.accepted,
+            identity.logFields("recovery_fingerprint", if (result.accepted) "admitted" else "stale_discarded"))
         return result.state
     }
 
     fun reset() {
         transaction.reset()
         clear()
+    }
+
+    /** The manager owns the authoritative incident lifecycle. Dispatcher observations
+     * share its trace but never open or settle a second incident. Isolated fixtures keep
+     * the original log callback when no structured sink is installed. */
+    private fun observeDispatch(identity: RecoveryEventIdentity, kind: String, accepted: Boolean, message: String) {
+        if (sharedManager?.recordDispatchObservation(identity, managerLaneId, kind, accepted, message) != true)
+            onLog(message)
     }
 
     private fun isCurrent(active: RecoveryEventIdentity, incoming: RecoveryEventIdentity): Boolean =

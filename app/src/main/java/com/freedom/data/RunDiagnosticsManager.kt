@@ -63,13 +63,21 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     /** Registered by the Android composition root; data storage remains platform-agnostic. */
     @Volatile private var incidentScreenshotCapture: ((RunDiagnosticEvent) -> ByteArray?)? = null
+    private var incidentTriggerWindow: ((RunDiagnosticInput) -> WindowRef?)? = null
 
     @Synchronized
-    fun registerIncidentScreenshotCapture(capture: ((RunDiagnosticEvent) -> ByteArray?)?): java.io.Closeable {
+    fun registerIncidentScreenshotCapture(
+        contextAtTrigger: ((RunDiagnosticInput) -> WindowRef?)? = null,
+        capture: ((RunDiagnosticEvent) -> ByteArray?)?
+    ): java.io.Closeable {
         incidentScreenshotCapture = capture
+        incidentTriggerWindow = contextAtTrigger
         return java.io.Closeable {
             synchronized(this) {
-                if (incidentScreenshotCapture === capture) incidentScreenshotCapture = null
+                if (incidentScreenshotCapture === capture && incidentTriggerWindow === contextAtTrigger) {
+                    incidentScreenshotCapture = null
+                    incidentTriggerWindow = null
+                }
             }
         }
     }
@@ -84,7 +92,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val rollingStore: RunEventRollingStore = RunEventRollingStore(directory),
         val incidentStore: RunIncidentEvidenceStore,
         var incidentQueueRejected: Long = 0,
-        var pendingPageAnomaly: RunDiagnosticEvent? = null,
+        // Bounded pending trigger references, not another event/evidence buffer.
+        val pendingPageAnomalies: LinkedHashMap<Long, RunDiagnosticEvent> = LinkedHashMap(),
         val nodeMissingReasons: LinkedHashMap<Long, String> = LinkedHashMap(),
         var lastPageAnomalyAttemptMs: Long = -1_000L,
         var pageAnomalyWritePending: Boolean = false,
@@ -333,7 +342,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     override fun recordInput(input: RunDiagnosticInput) {
         recordTypedInput(input,
-            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
+            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL &&
+                !(input.component == "UnifiedRecovery" && input.eventType in setOf(
+                    "RECOVERY_TRANSACTION_OPENED", "RECOVERY_TRANSACTION_PROGRESS",
+                    "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED")))
     }
 
     @Synchronized
@@ -408,7 +420,25 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     private fun recordTypedInput(input: RunDiagnosticInput, allowDedup: Boolean) {
         val current = activeRun ?: return
-        val event = input.toEvent(
+        // A recovery opening used to carry only a checkpoint hash, leaving both
+        // screenshot and node evidence without a window. Ask the existing Android
+        // registration for a current, same-run/task window at ingress, never invent one
+        // from a later observation and never overwrite producer-supplied context.
+        val scopedInput = if (input.component == "UnifiedRecovery" &&
+            input.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+            input.requestGeneration != null && !input.taskId.isNullOrBlank() &&
+            input.windowId == null && input.pageGeneration == null &&
+            input.windowGeneration == null && input.packageName == null && input.activityClass == null &&
+            input.inputOrigin == null && input.inputOriginEvidence == null
+        ) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                input.copy(packageName = window.packageName, activityClass = window.activityClass,
+                    windowId = window.windowId, pageGeneration = window.generation,
+                    windowGeneration = window.generation, inputOrigin = "RECOVERY_TRIGGER_WINDOW",
+                    inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+            } ?: input
+        } else input
+        val event = scopedInput.toEvent(
             current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
             processSessionId = current.processSessionId
         )
@@ -429,10 +459,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     private fun matchingPageTrigger(state: ActiveRun, taskId: String, window: WindowRef?): RunDiagnosticEvent? {
-        val event = state.pendingPageAnomaly ?: return null
-        if (event.taskId != taskId ||
-            !matchesRecentPageTrigger(event, window, SystemClock.elapsedRealtime())) return null
-        return event
+        return selectPendingPageTrigger(state.pendingPageAnomalies.values, taskId, window,
+            SystemClock.elapsedRealtime())
     }
 
     private fun rememberNodeMissing(state: ActiveRun, sequence: Long, reason: String) {
@@ -453,9 +481,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                               triggerSequence: Long?, reason: String) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
-        val trigger = matchingPageTrigger(state, taskId, window) ?: return
-        // Do not attribute a late missing result to a newer warning in the same window.
-        if (triggerSequence == null || trigger.sequence != triggerSequence) return
+        val trigger = state.pendingPageAnomalies[triggerSequence] ?: return
+        // Exact selected sequence, not whichever warning arrived most recently.
+        if (trigger.taskId != taskId ||
+            !matchesRecentPageTrigger(trigger, window, SystemClock.elapsedRealtime())) return
         rememberNodeMissing(state, trigger.sequence, reason)
     }
 
@@ -463,9 +492,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     override fun pendingPageAnomaly(window: WindowRef, taskId: String): String? {
         val state = activeRun?.takeUnless { it.finishRequested } ?: return null
-        val event = state.pendingPageAnomaly ?: return null
-        if (!matchesRecentPageTrigger(event, window, SystemClock.elapsedRealtime()) ||
-            (event.taskId != "UNKNOWN" && event.taskId != state.runId && event.taskId != taskId)) return null
+        val event = matchingPageTrigger(state, taskId, window)
+            ?: state.pendingPageAnomalies.values.filter {
+                (it.taskId == "UNKNOWN" || it.taskId == state.runId) &&
+                    matchesRecentPageTrigger(it, window, SystemClock.elapsedRealtime())
+            }.maxWithOrNull(compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+                .thenBy { it.sequence }) ?: return null
         val code = Regex("[A-Za-z0-9_.:-]{1,100}")
         val component = event.component.takeIf { code.matches(it) } ?: "PAGE"
         val type = event.eventType.takeIf { code.matches(it) } ?: "ANOMALY"
@@ -509,6 +541,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         synchronized(this) {
                             triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITE_REJECTED_OR_DUPLICATE") }
                         }
+                    } else synchronized(this) {
+                        triggerSequence?.let { state.pendingPageAnomalies.remove(it) }
                     }
                 } catch (_: Exception) {
                     synchronized(this) {
@@ -927,7 +961,20 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     RunLogCategory.TASK, RunLogCategory.INPUT) ||
                     RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
                 RunIncidentEvidencePolicy.triggerLevel(event) != null) {
-                state.pendingPageAnomaly = event
+                val now = SystemClock.elapsedRealtime()
+                state.pendingPageAnomalies.entries.removeAll { (_, prior) ->
+                    !matchesRecentPageTrigger(prior, null, now)
+                }
+                state.pendingPageAnomalies[event.sequence] = event
+                if (state.pendingPageAnomalies.size > RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES) {
+                    val discard = state.pendingPageAnomalies.values.minWithOrNull(
+                        compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+                            .thenBy { it.sequence })
+                    discard?.let {
+                        state.pendingPageAnomalies.remove(it.sequence)
+                        rememberNodeMissing(state, it.sequence, "NODE_PENDING_PRIORITY_BUDGET")
+                    }
+                }
             }
             val mergeableTrigger = RunIncidentEvidencePolicy.triggerLevel(event) != null &&
                 RunIncidentEvidencePolicy.transactionKey(event) != null
@@ -1022,7 +1069,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             RunEventRollingStore.Lane.LIFECYCLE
         event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL ->
             RunEventRollingStore.Lane.CRITICAL
-        event.level == RunLogLevel.WARN -> RunEventRollingStore.Lane.WARNING
+        // Exact terminal recovery proofs must not compete with ordinary rotating
+        // INFO logs. This changes storage priority only, never severity/counters.
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType in setOf(
+                "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED") ->
+            RunEventRollingStore.Lane.CRITICAL
+        event.level == RunLogLevel.WARN ||
+            (event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_PROGRESS") ->
+            RunEventRollingStore.Lane.WARNING
         else -> RunEventRollingStore.Lane.NORMAL
     }
 
@@ -1045,6 +1101,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             synchronized(this) {
                 state.queueDroppedEvents++
                 if (RunIncidentEvidencePolicy.triggerLevel(event) != null) state.incidentQueueRejected++
+                state.pendingPageAnomalies.remove(event.sequence)
                 recordDroppedEvent(state, event)
             }
         }
@@ -1544,6 +1601,15 @@ internal fun matchesRecentPageTrigger(
             (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return false
     return true
 }
+
+/** Select only the exact task/window and live time range. Low-priority observations
+ * cannot overwrite an unconsumed UNKNOWN/severe trigger on the same window. */
+internal fun selectPendingPageTrigger(
+    events: Collection<RunDiagnosticEvent>, taskId: String, window: WindowRef?, nowElapsedMs: Long
+): RunDiagnosticEvent? = events.filter {
+    it.taskId == taskId && matchesRecentPageTrigger(it, window, nowElapsedMs)
+}.maxWithOrNull(compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+    .thenBy { it.sequence })
 
 /** The original run's process identity and time range must match the system record. */
 internal fun matchesPreviousRunExit(

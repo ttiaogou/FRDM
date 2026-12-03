@@ -18,7 +18,7 @@ import java.security.MessageDigest
 class UnifiedRecoveryTransactionManager(
     private val currentRunGeneration: () -> Long,
     private val onLog: (String) -> Unit = {},
-    private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = {}
+    private val onDiagnosticLog: ((RunDiagnosticInput) -> Unit)? = null
 ) {
     data class TransactionSnapshot(
         val taskId: String,
@@ -98,7 +98,8 @@ class UnifiedRecoveryTransactionManager(
                 existingState == RecoveryTransactionState.RESUMING && next == RecoveryTransactionState.ACTIVE ->
                 diagnostic(identity, laneId, "RESOLVED", next, "RESUME_COMPLETED", RunLogLevel.INFO)
             next in setOf(RecoveryTransactionState.RECOVERING, RecoveryTransactionState.VERIFYING, RecoveryTransactionState.RESUMING) &&
-                (next != existingState || event is RecoveryTransactionEvent.RetryScheduled) ->
+                (next != existingState || event is RecoveryTransactionEvent.RetryScheduled ||
+                    event is RecoveryTransactionEvent.VerificationSample) ->
                 diagnostic(identity, laneId, "PROGRESS", next, event.javaClass.simpleName, RunLogLevel.INFO)
         }
         return DispatchResult(next, true)
@@ -207,7 +208,7 @@ class UnifiedRecoveryTransactionManager(
             val safeReason = reason.takeIf { it.matches(Regex("[A-Z0-9_]{1,100}")) }
                 ?: "NON_CODE_RECOVERY_REASON"
             val trace = recoveryTrace(taskId, generation, checkpointId, PRIMARY_LANE)
-            onDiagnosticLog(RunDiagnosticInput(
+            onDiagnosticLog?.invoke(RunDiagnosticInput(
                 eventType = "RECOVERY_BUSINESS_EVIDENCE",
                 level = RunLogLevel.INFO, category = RunLogCategory.TASK,
                 component = "UnifiedRecovery",
@@ -218,6 +219,30 @@ class UnifiedRecoveryTransactionManager(
                 inputOriginEvidence = checkpointEvidence
             ))
         }
+    }
+
+    /**
+     * Producer-declared dispatcher evidence, with exactly the same transaction key as
+     * OPENED/PROGRESS/RESOLVED. Neither accepted checkpoint bookkeeping nor stale
+     * callbacks are new failures. Only the admitted reducer can declare an outcome.
+     */
+    internal fun recordDispatchObservation(
+        identity: RecoveryEventIdentity, laneId: String, kind: String, accepted: Boolean, message: String
+    ): Boolean {
+        val sink = onDiagnosticLog ?: return false
+        runCatching {
+            sink(RunDiagnosticInput(
+                eventType = "RECOVERY_TRANSACTION_OBSERVED",
+                level = if (accepted) RunLogLevel.INFO else RunLogLevel.DEBUG,
+                category = RunLogCategory.TASK, component = "UnifiedRecovery",
+                message = message, taskId = identity.taskId,
+                traceId = recoveryTrace(identity.taskId, identity.runGeneration, identity.checkpointId, laneId),
+                requestGeneration = identity.runGeneration,
+                result = if (accepted) "OBSERVED" else "STALE_DISCARDED",
+                reason = kind
+            ))
+        }
+        return true
     }
 
     private fun recoveryTrace(taskId: String, generation: Long, checkpointId: String, laneId: String): String {
@@ -234,7 +259,7 @@ class UnifiedRecoveryTransactionManager(
     ) {
         runCatching {
             val trace = recoveryTrace(identity.taskId, identity.runGeneration, identity.checkpointId, laneId)
-            onDiagnosticLog(RunDiagnosticInput(
+            onDiagnosticLog?.invoke(RunDiagnosticInput(
                 eventType = "RECOVERY_TRANSACTION_$kind", level = level,
                 category = RunLogCategory.TASK, component = "UnifiedRecovery",
                 message = "恢复事务诊断；event=$kind；state=${state.name}；reason=$reason；observationGeneration=${identity.observationGeneration}",
