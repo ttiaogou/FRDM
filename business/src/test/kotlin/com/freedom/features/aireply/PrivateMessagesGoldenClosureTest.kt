@@ -1002,6 +1002,7 @@ internal object GoldenRuntimeFailureInjections {
                     outgoingSendEvidenceKeys(batch.copy(messages = listOf(historicalOutgoing)))
                 else emptySet()
                 val writes = mutableListOf<String>()
+                val sendDiagnostics = mutableListOf<RunDiagnosticInput>()
                 val segments = linkedMapOf<String, ReplySegmentTaskRecord>()
                 val journal = object : ReplySegmentTaskRepository {
                     override fun find(taskId: String) = segments[taskId]
@@ -1113,6 +1114,7 @@ internal object GoldenRuntimeFailureInjections {
                         "GROUP_SETTLEMENT_RESTART")) requestJournal else null,
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
+                    onDiagnosticLog = { sendDiagnostics.add(it) },
                     capturePrivatePreSendOutgoingKeys = { privateBaselineCaptures++; preSendKeys },
                     captureGreetingPreSendOutgoingKeys = { greetingBaselineCaptures++; preSendKeys }
                 )
@@ -1253,6 +1255,12 @@ internal object GoldenRuntimeFailureInjections {
                         // An absent or different durable request link must not authorize a new write.
                         val unlinked = coordinator.confirmSendTransaction(fresh, snapshot, 1L, "wrong-request")
                         assertEquals(SendConfirmationResult.UNKNOWN, unlinked.status)
+                        val heldEvent = sendDiagnostics.last { it.eventType == "MESSAGE_SEND_HISTORY_HELD" }
+                        assertEquals("UNKNOWN", heldEvent.result)
+                        assertNull(heldEvent.taskId)
+                        assertEquals(original.requestId, heldEvent.traceId)
+                        assertEquals(21, heldEvent.windowId)
+                        assertEquals(7L, heldEvent.pageGeneration)
                         assertFalse(coordinator.isSendConfirmationPending)
                         assertTrue(coordinator.isConversationReturnBlocked)
                         assertTrue(coordinator.needsHistoricalSendRead(snapshot))
@@ -1265,6 +1273,11 @@ internal object GoldenRuntimeFailureInjections {
                             fresh.copy(capturedAtMillis = 5L, status = MessageReadStatus.OCR_FAILED,
                                 messages = emptyList()), snapshot, 1L, original.requestKey)
                         assertEquals(SendConfirmationResult.WAITING, rebuilt.status)
+                        val rebuildEvent = sendDiagnostics.last { it.eventType == "MESSAGE_SEND_REHYDRATED" }
+                        assertEquals(taskId, rebuildEvent.taskId)
+                        assertEquals(original.requestId, rebuildEvent.traceId)
+                        assertEquals("WAITING", rebuildEvent.result)
+                        assertEquals(21, rebuildEvent.windowId)
                         assertNull(rebuilt.finalSendConfirmationId)
                         assertTrue(coordinator.isSendConfirmationPending)
                         assertFalse(coordinator.needsHistoricalSendRead())
@@ -1398,6 +1411,12 @@ internal object GoldenRuntimeFailureInjections {
                         val recoveryBatch = fresh.copy(messages = emptyList(), capturedAtMillis = 8L)
                         val blocked = coordinator.confirmSendTransaction(recoveryBatch, snapshot, 1L, originalTask.requestKey)
                         assertEquals(SendConfirmationResult.UNKNOWN, blocked.status)
+                        val fault = sendDiagnostics.last { it.eventType == "MESSAGE_SEND_HISTORY_HELD" }
+                        assertEquals("GROUP_SETTLEMENT_UNVERIFIED", fault.reason)
+                        assertEquals(taskId, fault.taskId)
+                        assertEquals(originalTask.requestId, fault.traceId)
+                        assertEquals(21, fault.windowId)
+                        assertEquals("UNKNOWN", fault.result)
                         assertNull(blocked.finalSendConfirmationId)
                         assertTrue(coordinator.needsHistoricalSendRead(snapshot))
                         groupWriteBlocked = false
@@ -1421,6 +1440,12 @@ internal object GoldenRuntimeFailureInjections {
                         val recovered = coordinator.confirmSendTransaction(recoveryBatch, snapshot, 1L, originalTask.requestKey)
                         assertEquals(SendConfirmationResult.CONFIRMED, recovered.status)
                         assertEquals(lastReceipt, recovered.finalSendConfirmationId)
+                        val settlement = sendDiagnostics.last { it.eventType == "MESSAGE_SEND_COMPLETED" }
+                        assertEquals(taskId, settlement.taskId)
+                        assertEquals(originalTask.requestId, settlement.traceId)
+                        assertEquals("CONFIRMED", settlement.result)
+                        assertEquals("HISTORICAL_ALL_SEGMENTS_CONFIRMED", settlement.reason)
+                        assertEquals(fault.requestGeneration, settlement.requestGeneration)
                         assertEquals(ReplyTaskStatus.SENT, requests[originalTask.requestKey]?.status)
                         assertEquals(1, groupWrites)
                         assertTrue(coordinator.matchesSettledPrivateVisitReceipt(originalVisit, lastReceipt))

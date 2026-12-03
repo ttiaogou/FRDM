@@ -1845,6 +1845,51 @@ class AiReplyDraftCoordinator(
             true
         }
 
+    /**
+     * History observations use the same AiSend producer and existing incident/export
+     * pipeline. The live read route is not proof of the original business owner.
+     * A window is recorded only when the current snapshot and batch agree.
+     */
+    private fun recordHistoricalSendObservation(
+        eventType: String, reason: String, status: String,
+        batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
+        observationGeneration: Long, record: ReplySegmentTaskRecord?,
+        linkedOwner: ReplyTaskRecord? = null, originalRequestKey: String? = null,
+        finalReceipt: String? = null, sendAttemptId: String? = null
+    ) {
+        runCatching {
+            if (!isCurrentGeneration(observationGeneration)) return@runCatching
+            val route = captureTaskLease()?.taskId?.takeIf {
+                it == AiDecisionTaskIds.PRIVATE_MESSAGES || it == AiDecisionTaskIds.RECEIVED_GREETINGS
+            }
+            val conversation = snapshot.conversationIdentityKey()
+            val node = snapshot.inputFieldTarget
+            val window = node?.window?.takeIf {
+                snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.windowIdentityKey() != null &&
+                    snapshot.packageName == it.packageName &&
+                    snapshot.activityClass == it.activityClass &&
+                    snapshot.messageListTarget?.window == it &&
+                    conversation != null && batch.status != MessageReadStatus.WINDOW_STALE &&
+                    batch.windowSessionKey ==
+                        "${it.packageName}|${it.windowId}|${it.generation}|conversation=$conversation"
+            }
+            val verifiedTask = route?.takeIf {
+                it == AiDecisionTaskIds.PRIVATE_MESSAGES &&
+                    originalRequestKey != null && linkedOwner != null &&
+                    linkedOwner.requestKey == originalRequestKey && linkedOwner.requestId == record?.requestId &&
+                    linkedOwner.conversationKey == conversation
+            }
+            requestTrace.recordSendTrace(
+                eventType, record?.requestId ?: "UNKNOWN", observationGeneration,
+                record?.segmentIndex, record?.segmentCount, sendAttemptId = sendAttemptId,
+                sendConfirmationId = finalReceipt, sendStatus = status, reasonCode = reason,
+                recoveredFromLedger = true, verifiedRecoveryTaskId = verifiedTask,
+                observedWindow = window, readRouteTaskId = route ?: "UNKNOWN"
+            )
+        }
+    }
+
     private fun restoreUncertainSendConfirmation(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         recoveredPrivateOpenedAtMillis: Long? = null,
@@ -1864,8 +1909,11 @@ class AiReplyDraftCoordinator(
             SendConfirmationResult.UNKNOWN else SendConfirmationResult.NOT_PENDING
         val all = runCatching { repository.findByConversation(conversationKey) }.getOrNull()
         if (all == null) {
-            if (holdHistoricalRead(scope, observationGeneration))
+            if (holdHistoricalRead(scope, observationGeneration)) {
                 onLog("AI 历史事务读取[LEDGER_UNAVAILABLE]：账本不可用并非无任务；等待只读复核")
+                recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "LEDGER_UNAVAILABLE", "UNKNOWN",
+                    batch, snapshot, observationGeneration, null)
+            }
             return SendConfirmationResult.UNKNOWN
         }
         if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
@@ -1903,10 +1951,15 @@ class AiReplyDraftCoordinator(
                                 historicalReadScope = null
                                 replyAwaitingConfirmedSend = false
                             }
+                            recordHistoricalSendObservation("MESSAGE_SEND_COMPLETED", "HISTORICAL_ALL_SEGMENTS_CONFIRMED",
+                                "CONFIRMED", batch, snapshot, observationGeneration, last, owner,
+                                recoveredPrivateRequestKey, receipt)
                             onLog("AI 历史整组结算[RECEIPT_READY]：requestId=${owner.requestId.take(12)}；" +
                                 "segmentCount=${group.size}；复用原最终收据，不输入、不发送")
                             return SendConfirmationResult.CONFIRMED
                         }
+                        recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "GROUP_SETTLEMENT_UNVERIFIED",
+                            "UNKNOWN", batch, snapshot, observationGeneration, last, owner, recoveredPrivateRequestKey)
                         onLog("AI 历史整组结算[WAIT]：原请求关联、收据回读或整组落盘未确认；不计数、不重发")
                         return SendConfirmationResult.UNKNOWN
                     }
@@ -1920,7 +1973,14 @@ class AiReplyDraftCoordinator(
                     // continuation. A title-derived conversation key and timestamp alone are not proof.
                     if (kind == HistoricalQueueKind.PARTIAL_CONFIRMED && group != null && linkedOwner != null &&
                         rebuildConfirmedPrefix(batch, snapshot, group, linkedOwner, recoveredPrivateRequestKey, observationGeneration)
-                    ) return SendConfirmationResult.WAITING
+                    ) {
+                        recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "HISTORICAL_PREFIX_REBUILT",
+                            "WAITING", batch, snapshot, observationGeneration,
+                            group.firstOrNull { !hasConfirmedSendReceipt(it) }, linkedOwner, recoveredPrivateRequestKey)
+                        return SendConfirmationResult.WAITING
+                    }
+                    recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "HISTORICAL_QUEUE_${kind.name}",
+                        "UNKNOWN", batch, snapshot, observationGeneration, last, linkedOwner, recoveredPrivateRequestKey)
                     // A partial queue is not permission to start a different model reply.
                     onLog("AI 私聊业务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；" +
                         "reason=${kind.name}；nextAction=READ_ONLY_HISTORY_RECHECK；不生成新草稿、不重发")
@@ -1995,13 +2055,8 @@ class AiReplyDraftCoordinator(
         ) {
             // Insufficient proof never manufactures a success receipt. Keep the
             // original journal untouched and non-replayable for a later observation.
-            candidate?.let {
-                recordSendTrace(
-                    "MESSAGE_SEND_UNCERTAIN", it.requestId, generation.get(),
-                    it.segmentIndex, it.segmentCount, sendStatus = "UNKNOWN",
-                    reasonCode = "RECOVERY_EVIDENCE_INSUFFICIENT", recoveredFromLedger = true
-                )
-            }
+            recordHistoricalSendObservation("MESSAGE_SEND_UNCERTAIN", "RECOVERY_EVIDENCE_INSUFFICIENT",
+                "UNKNOWN", batch, snapshot, observationGeneration, candidate)
             onLog("AI 发送只读恢复[UNRESOLVED_EVIDENCE]：原发送基线、身份、持久化队列或新鲜页面证据不足；禁止重发")
             return SendConfirmationResult.UNKNOWN
         }
@@ -2045,11 +2100,9 @@ class AiReplyDraftCoordinator(
             )
             sendConfirmationChecks = 0
         }
-        synchronized(lock) { pendingSendConfirmation }?.let {
-            recordSendTrace(
-                "MESSAGE_SEND_REHYDRATED", it, "WAITING",
-                reasonCode = "READ_ONLY_RECOVERY"
-            )
+        synchronized(lock) { pendingSendConfirmation }?.takeIf { it.requestId == candidate.requestId }?.let {
+            recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "READ_ONLY_RECOVERY",
+                "WAITING", batch, snapshot, observationGeneration, candidate, sendAttemptId = it.sendAttemptId)
         }
         onLog("AI 发送只读恢复[REHYDRATED]：requestId=${candidate.requestId.take(12)}；" +
             "segmentIndex=${candidate.segmentIndex}；仅核验新鲜己方气泡，不重新输入或发送")
@@ -2121,6 +2174,7 @@ class AiReplyDraftCoordinator(
                 activeMessageKey = owner.requestKey
                 activeMessageSegments = records.map { it.segmentContent }
                 activeTaskId = AiDecisionTaskIds.PRIVATE_MESSAGES
+                requestTrace.bindRecoveredSendOriginLocked(owner.requestId, lease.taskId, observationGeneration)
                 activeDraftTarget = target
                 activeDraftVisitToken = null // A new live visit is not the historical visit token.
                 activeInputObservationAtMillis = batch.capturedAtMillis
