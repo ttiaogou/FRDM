@@ -41,18 +41,24 @@ import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.core.runtime.UiWriteAuthorization
 import com.freedom.core.runtime.UiWriteScope
 
-private class FakeScheduler : MomoSayHiSnapshotTaskScheduler {
+private class FakeScheduler {
     data class Scheduled(val task: Runnable, val delayMs: Long)
     val scheduled = mutableListOf<Scheduled>()
     val removed = mutableListOf<Runnable>()
 
-    override fun postDelayed(task: Runnable, delayMs: Long) {
+    fun postDelayed(task: Runnable, delayMs: Long) {
         scheduled += Scheduled(task, delayMs)
     }
 
-    override fun remove(task: Runnable) {
+    fun remove(task: Runnable) {
         removed += task
         scheduled.removeAll { it.task === task }
+    }
+
+    fun schedule(delayMs: Long, task: () -> Unit): com.freedom.core.runtime.ScheduledTask {
+        val runnable = Runnable { task() }
+        postDelayed(runnable, delayMs)
+        return com.freedom.core.runtime.ScheduledTask { remove(runnable) }
     }
 
     fun runNext() {
@@ -607,7 +613,9 @@ class MomoReceivedGreetingsProtectionTest {
                 beforeFreshInspection = {},
                 inspectFreshSnapshot = { inspections++ },
                 onLog = {},
-                taskScheduler = scheduler,
+                scheduleReadOnlyObservation = scheduler::schedule,
+                currentGeneration = { 1L },
+                currentLease = { null },
                 elapsedRealtimeMs = { 1_000L }
             )
             coordinator.scheduleInspection(30_000L, "DEFERRED_SAFE_TARGET_READ_ONLY_POLL", retry = false)
@@ -646,7 +654,9 @@ class MomoReceivedGreetingsProtectionTest {
                 beforeFreshInspection = { freshPreparations++ },
                 inspectFreshSnapshot = { inspections++ },
                 onLog = {},
-                taskScheduler = scheduler,
+                scheduleReadOnlyObservation = scheduler::schedule,
+                currentGeneration = { 1L },
+                currentLease = { null },
                 elapsedRealtimeMs = { 1_000L }
             )
             coordinator.scheduleInspection(30_000L, "DEFERRED_SAFE_TARGET_READ_ONLY_POLL", retry = false)
@@ -3071,7 +3081,9 @@ class MomoSayHiListSnapshotCoordinatorTest {
             beforeFreshInspection = { freshBeforeInspection++ },
             inspectFreshSnapshot = { inspections++ },
             onLog = {},
-            taskScheduler = scheduler,
+            scheduleReadOnlyObservation = scheduler::schedule,
+            currentGeneration = { 1L },
+            currentLease = { null },
             elapsedRealtimeMs = { nowElapsedMs }
         )
 
@@ -3104,7 +3116,9 @@ class MomoSayHiListSnapshotCoordinatorTest {
             beforeFreshInspection = {},
             inspectFreshSnapshot = {},
             onLog = logs::add,
-            taskScheduler = scheduler,
+            scheduleReadOnlyObservation = scheduler::schedule,
+            currentGeneration = { 1L },
+            currentLease = { null },
             elapsedRealtimeMs = { 0L }
         )
 
@@ -3129,7 +3143,9 @@ class MomoSayHiListSnapshotCoordinatorTest {
             beforeFreshInspection = {},
             inspectFreshSnapshot = {},
             onLog = {},
-            taskScheduler = scheduler,
+            scheduleReadOnlyObservation = scheduler::schedule,
+            currentGeneration = { 1L },
+            currentLease = { null },
             elapsedRealtimeMs = { 0L }
         )
         coordinator.requestFullListFallback()
@@ -3158,7 +3174,9 @@ class MomoSayHiListSnapshotCoordinatorTest {
             beforeFreshInspection = {},
             inspectFreshSnapshot = { inspections++ },
             onLog = {},
-            taskScheduler = scheduler,
+            scheduleReadOnlyObservation = scheduler::schedule,
+            currentGeneration = { 1L },
+            currentLease = { null },
             elapsedRealtimeMs = { 1_000L }
         )
         coordinator.handleIncompleteSnapshot("list-window", "LIST_INCOMPLETE", 0, false)

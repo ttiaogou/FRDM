@@ -2965,7 +2965,7 @@ class AiReplyObservationRuntimeTest {
                 privateDrafts++
                 true
             },
-            onGreetingDraftConversationObserved = { batch, _, identity, _ ->
+            onGreetingDraftConversationObserved = { batch, _, identity, _, _ ->
                 greetingDrafts++
                 assertTrue(batch.ocrAttempted)
                 assertEquals(verified, identity)
@@ -4110,7 +4110,7 @@ class AiReplyObservationRuntimeTest {
                 pendingSend = true
                 true
             },
-            onRecoveredPrivateSendTransaction = { _, _, openedAt ->
+            onRecoveredPrivateSendTransaction = { _, _, openedAt, _ ->
                 if (pendingSend) {
                     assertEquals(openedAt, saved?.unfinishedSessions?.singleOrNull()?.openedAtMillis)
                     pendingSend = false
@@ -4363,7 +4363,7 @@ class AiReplyObservationRuntimeTest {
                 pendingSend = true
                 true
             },
-            onRecoveredPrivateSendTransaction = { _, _, openedAt ->
+            onRecoveredPrivateSendTransaction = { _, _, openedAt, _ ->
                 if (pendingSend) {
                     assertEquals(openedAt, saved?.unfinishedSessions?.singleOrNull()?.openedAtMillis)
                     pendingSend = false
@@ -4670,7 +4670,7 @@ class AiReplyObservationRuntimeTest {
                 pendingSend = true
                 true
             },
-            onRecoveredPrivateSendTransaction = { _, _, openedAt ->
+            onRecoveredPrivateSendTransaction = { _, _, openedAt, _ ->
                 if (pendingSend) {
                     assertEquals(openedAt, saved?.unfinishedSessions?.singleOrNull()?.openedAtMillis)
                     confirmationCalls++
@@ -7974,7 +7974,7 @@ class AiReplyObservationRuntimeTest {
                 privateDraftCallbacks++
                 true
             },
-            onGreetingDraftConversationObserved = { batch, _, identity, _ ->
+            onGreetingDraftConversationObserved = { batch, _, identity, _, _ ->
                 greetingDraftCallbacks++
                 observedIdentity = identity
                 assertTrue(batch.ocrAttempted)
@@ -8190,7 +8190,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             onDraftConversationObserved = { _, _, _, _ -> privateDrafts++; true },
-            onGreetingDraftConversationObserved = { batch, _, identity, _ ->
+            onGreetingDraftConversationObserved = { batch, _, identity, _, _ ->
                 greetingDrafts++
                 assertEquals(verified, identity)
                 assertTrue(batch.ocrAttempted)
@@ -8266,7 +8266,7 @@ class AiReplyObservationRuntimeTest {
                 regionRefreshDebounceMs = 500L,
                 taskCoordinator = taskCoordinator,
                 currentRunGeneration = { runGeneration },
-                onGreetingDraftConversationObserved = { _, _, _, _ -> greetingDrafts++; true }
+                onGreetingDraftConversationObserved = { _, _, _, _, _ -> greetingDrafts++; true }
             )
             AiReplyObservationRuntime::class.java.getDeclaredField("sessionRunStarted").apply {
                 isAccessible = true
@@ -8898,7 +8898,7 @@ class AiReplyObservationRuntimeTest {
         inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
         fullInspectionDebounceMs = 300L,
         regionRefreshDebounceMs = 500L,
-        onGreetingDraftConversationObserved = { batch, _, _, _ -> greetingDraft(batch) },
+        onGreetingDraftConversationObserved = { batch, _, _, _, _ -> greetingDraft(batch) },
         onSendTransaction = { _, _ ->
             val result = sendConfirmation()
             com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
@@ -11486,11 +11486,12 @@ class AiReplyObservationRuntimeTest {
             lastHeaderValidationDiagnostic = snapshot.chatHeaderDiagnostic
             lastExpectedSessionCandidate = expectedCandidate
         }
-        override fun navigateBackToSessionList(): Boolean {
+        override fun navigateBackToSessionList(): GlobalActionEvidence {
             navigateBackCalls++
-            if (navigateBackCalls <= rejectBackAttempts) return false
+            if (navigateBackCalls <= rejectBackAttempts)
+                return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_BACK_NOT_DISPATCHED")
             if (navigateBackCalls > backNoOpAttempts) pageAfterBack?.let { page = it }
-            return true
+            return GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "TEST_BACK_ACCEPTED")
         }
 
         override fun supportsTargetPackage(packageName: String): Boolean = packageName == "com.immomo.momo"
@@ -11786,7 +11787,7 @@ class AiReplyObservationRuntimeTest {
             delegate.resolveSessionTapBounds(snapshot, candidate)
         override fun persistChatSample(snapshot: ChatPageSnapshot, batch: ChatMessageBatch, sessionName: String?): Int =
             delegate.persistChatSample(snapshot, batch, sessionName)
-        override fun navigateBackToSessionList(): Boolean = delegate.navigateBackToSessionList()
+        override fun navigateBackToSessionList(): GlobalActionEvidence = delegate.navigateBackToSessionList()
 
         override fun supportsTargetPackage(packageName: String): Boolean =
             delegate.supportsTargetPackage(packageName)

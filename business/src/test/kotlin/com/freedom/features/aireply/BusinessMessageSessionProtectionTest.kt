@@ -2868,7 +2868,8 @@ class PrivateMessagesTaskExecutorTest {
                 batch: com.freedom.features.aireply.domain.message.ChatMessageBatch,
                 sessionName: String?
             ): Int = 0
-            override fun navigateBackToSessionList(): Boolean = false
+            override fun navigateBackToSessionList(): GlobalActionEvidence =
+                GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_BACK_NOT_DISPATCHED")
         },
         gesturePolicy = object : GestureApi {
             override fun captureContext(

@@ -1517,8 +1517,8 @@ class AiModelFailureDiagnosticsTest {
                 ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)),
             1, 1, false, 1L, completeTailRowBounds = ScreenRect(0, 10, 100, 30))
         var now = 100L
-        // A valid generated UUID can contain a phone-shaped digit sequence; it is not PII.
-        val expectedRequestId = java.util.UUID.fromString("01234567-89ab-4cde-8f01-a13900000000")
+        // Capture the actual generated request at the gateway; the stable coordinator has no UUID factory seam.
+        val observedRequestIds = mutableListOf<String>()
         val coordinator = AiReplyDraftCoordinator(
             configurationRepository = object : AiModelConfigurationRepository {
                 override fun load() = config(false)
@@ -1540,8 +1540,14 @@ class AiModelFailureDiagnosticsTest {
                     FakeConnection(401, "$secret $privateText")
                 }, consent),
                 consent
-            ) }, backgroundExecutor = Executor { it.run() }, nowMillis = { now },
-            requestIdFactory = { expectedRequestId })
+            ).let { gateway ->
+                object : AiDecisionGateway {
+                    override fun decide(request: ModelDecisionRequest): ModelDecisionOutcome {
+                        observedRequestIds.add(request.requestId)
+                        return gateway.decide(request)
+                    }
+                }
+            } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now })
         val accepted = coordinator.generateVisibleDraft(batch, snapshot)
         assertTrue(logs.joinToString("\n"), accepted)
         val log = logs.single { it.startsWith("AI 模型调用失败：") }
@@ -1552,7 +1558,9 @@ class AiModelFailureDiagnosticsTest {
         assertTrue(log.contains("httpStatus=401"))
         assertTrue(log.contains("safeCode=HTTP_401_UNAUTHORIZED"))
         val requestId = log.substringAfter("requestId=").substringBefore("；")
-        assertEquals("Generated trace UUID must not be redacted", expectedRequestId.toString(), requestId)
+        val expectedRequestId = observedRequestIds.single()
+        assertEquals(expectedRequestId, java.util.UUID.fromString(expectedRequestId).toString())
+        assertEquals("Generated trace UUID must not be redacted", expectedRequestId, requestId)
         val executionLog = logs.single { it.startsWith("AI 程序执行状态：") }
         assertTrue(executionLog.contains("requestId=$requestId"))
         assertTrue(executionLog.contains("executionState=MODEL_CALL_FAILED"))

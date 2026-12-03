@@ -870,7 +870,8 @@ class PrivateMessagesGoldenClosureTest {
                     batch: com.freedom.features.aireply.domain.message.ChatMessageBatch,
                     sessionName: String?
                 ): Int = 0
-                override fun navigateBackToSessionList(): Boolean = false
+                override fun navigateBackToSessionList(): GlobalActionEvidence =
+                GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_BACK_NOT_DISPATCHED")
             },
             gesturePolicy = object : GestureApi {
                 override fun captureContext(
@@ -2530,7 +2531,7 @@ internal object GoldenRuntimeFailureInjections {
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
-            onGreetingDraftConversationObserved = { batch, _, _, _ -> greetingDraft(batch) },
+            onGreetingDraftConversationObserved = { batch, _, _, _, _ -> greetingDraft(batch) },
             onSendTransaction = { _, _ ->
                 val result = sendConfirmation()
                 com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
@@ -2818,7 +2819,7 @@ internal object GoldenRuntimeFailureInjections {
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
                 assertEquals(1, modelCalls)
-                assertEquals(DraftSegments.split(answer).size, writes.size)
+                assertEquals(DraftSegments.split(answer) { min, _ -> min }.size, writes.size)
                 assertEquals(answer, composer)
                 assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
                 val outgoing = batch.messages.single().copy(id = "outgoing", direction = ChatMessageDirection.OUTGOING,
@@ -3611,11 +3612,12 @@ internal object GoldenRuntimeFailureInjections {
                 lastHeaderValidationDiagnostic = snapshot.chatHeaderDiagnostic
                 lastExpectedSessionCandidate = expectedCandidate
             }
-            override fun navigateBackToSessionList(): Boolean {
+            override fun navigateBackToSessionList(): GlobalActionEvidence {
                 navigateBackCalls++
-                if (navigateBackCalls <= rejectBackAttempts) return false
+                if (navigateBackCalls <= rejectBackAttempts)
+                    return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_BACK_NOT_DISPATCHED")
                 if (navigateBackCalls > backNoOpAttempts) pageAfterBack?.let { page = it }
-                return true
+                return GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "TEST_BACK_ACCEPTED")
             }
 
             override fun supportsTargetPackage(packageName: String): Boolean = packageName == "com.immomo.momo"

@@ -1394,19 +1394,53 @@ class DraftHistoryMergerTest {
 
 }
 
+// Start through the real model admission path; only model transport and UI ports are fakes.
+// Retain the original two-chunk/dwell trace without seeding private owner state.
+private fun startAdmittedDraftInput(input: Input, scheduler: Scheduler): AiReplyDraftCoordinator {
+    val window = WindowRef("pkg", "activity", 7, 21)
+    val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
+        10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
+        NodeTarget(window, NodePath(listOf(2))), chatTitleText = "与测试对话", windowGeneration = 7)
+    val batch = ChatMessageBatch(MessageReadStatus.SUCCESS,
+        "pkg|21|7|conversation=${snapshot.conversationIdentityKey()}",
+        listOf(ChatMessage("id", ChatMessageDirection.INCOMING, ChatMessageType.TEXT, "你好",
+            ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+            MessageContentQuality.VERIFIED)), 1, 1, false, 1L,
+        completeTailRowBounds = ScreenRect(0, 10, 100, 30))
+    val coordinator = AiReplyDraftCoordinator(
+        configurationRepository = object : AiModelConfigurationRepository {
+            override fun load() = AiModelConfiguration(apiBaseUrl = "https://example.com/v1",
+                modelName = "test", apiKey = "test", provider = AiModelServiceProvider.DEEPSEEK)
+            override fun save(configuration: AiModelConfiguration) = Unit
+            override fun clearApiKey() = Unit
+        },
+        cloudConsent = AiModelCloudConsent { true },
+        personalizationRepository = object : AiReplyPersonalizationRepository {
+            override fun load() = AiReplyPersonalization()
+            override fun save(personalization: AiReplyPersonalization) = Unit
+        },
+        inputPort = input, scheduler = scheduler, isAiReplyActive = { true }, onLog = {},
+        createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
+            override fun generate(request: AiModelRequest) = AiModelResult(
+                """{"action":"REPLY","reason":"OK","draft":"abcdef"}""",
+                "fake", "fake", TokenUsage(10, 20), "stop")
+        }, AiModelCloudConsent { true }) },
+        backgroundExecutor = Executor { it.run() },
+        chooseRandomInt = { min, max -> if (min >= 500) min else max }
+    )
+    assertTrue(coordinator.generateVisibleDraft(batch, snapshot))
+    repeat(20) {
+        if (input.writes.isNotEmpty()) return coordinator
+        assertTrue("Draft admission must schedule a first write", scheduler.tasks.isNotEmpty())
+        scheduler.delays.clear() // Exclude model-admission scheduling from the input-dwell trace.
+        scheduler.next()
+    }
+    error("No first draft write after admitted model response")
+}
+
 class DraftInputFlowTest {
     private val window = WindowRef("pkg", "activity", 1, 1)
     private val target = ChatDraftInputTarget("pkg", "activity", "w", "c", "s", NodeTarget(window, NodePath(emptyList())))
-    private fun coordinator(input: Input, scheduler: Scheduler) = AiReplyDraftCoordinator(
-        object : AiModelConfigurationRepository {
-            override fun load(): AiModelConfiguration = error("unused")
-            override fun save(configuration: AiModelConfiguration) = Unit
-            override fun clearApiKey() = Unit
-        }, AiModelCloudConsent { true }, object : AiReplyPersonalizationRepository {
-            override fun load(): AiReplyPersonalization = error("unused")
-            override fun save(personalization: AiReplyPersonalization) = Unit
-        }, input, scheduler, { true }, {}, { error("unused") }, chooseRandomInt = { _, _ -> 500 }
-    )
 
     @Test fun stageTwoDoesNotSendWithoutAnActiveRequestOwner() {
         val input = Input(); val scheduler = Scheduler(); val send = Send()
@@ -1421,8 +1455,14 @@ class DraftInputFlowTest {
             }, input, scheduler, { true }, {}, { error("unused") },
             chooseRandomInt = { _, _ -> 500 }, sendPort = send
         )
-        coordinator.writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
-        scheduler.next(); scheduler.next()
+        // Deliberately invoke the current internal write boundary without an admitted owner.
+        AiReplyDraftCoordinator::class.java.getDeclaredMethod("writeMessageChunk",
+            ChatDraftInputTarget::class.java, Int::class.javaPrimitiveType!!, List::class.java,
+            Int::class.javaPrimitiveType!!, String::class.java, Long::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!).apply { isAccessible = true }
+            .invoke(coordinator, target, 0, listOf("abc", "def"), 0, "", 0L, 1)
+        assertTrue(input.writes.isEmpty())
+        assertTrue(scheduler.tasks.isEmpty())
         // Directly invoking writeNext bypasses the normal model-request admission
         // that establishes requestId/message ownership. The send gate must reject
         // this unsafe path instead of producing an uncorrelated click.
@@ -1430,8 +1470,7 @@ class DraftInputFlowTest {
     }
 
     @Test fun writesAndVerifiesEachPrefixThenRequiresUser() {
-        val input = Input(); val scheduler = Scheduler(); val coordinator = coordinator(input, scheduler)
-        coordinator.writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
+        val input = Input(); val scheduler = Scheduler(); val coordinator = startAdmittedDraftInput(input, scheduler)
         assertEquals(listOf("" to "abc"), input.writes)
         scheduler.next(); scheduler.next()
         assertEquals(listOf("" to "abc", "abc" to "abcdef"), input.writes)
@@ -1441,9 +1480,8 @@ class DraftInputFlowTest {
 
     @Test fun editsAndFailuresStopWithoutOverwriting() {
         for (status in listOf(null, ChatDraftInputStatus.STALE_CHAT, ChatDraftInputStatus.INPUT_NOT_FOUND, ChatDraftInputStatus.TEXT_MISMATCH)) {
-            val input = Input(); val scheduler = Scheduler(); val coordinator = coordinator(input, scheduler)
-            coordinator.writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
-            if (status == null) input.text = "user edit" else input.failure = status
+            val input = Input(); val scheduler = Scheduler(); val coordinator = startAdmittedDraftInput(input, scheduler)
+                if (status == null) input.text = "user edit" else input.failure = status
             scheduler.next()
             assertEquals(1, input.writes.size)
             assertTrue(scheduler.tasks.isEmpty())
@@ -1452,8 +1490,7 @@ class DraftInputFlowTest {
     }
 
     @Test fun resetInvalidatesScheduledCallback() {
-        val input = Input(); val scheduler = Scheduler(); val coordinator = coordinator(input, scheduler)
-        coordinator.writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
+        val input = Input(); val scheduler = Scheduler(); val coordinator = startAdmittedDraftInput(input, scheduler)
         coordinator.resetForRuntimeReset(); scheduler.next()
         assertEquals(1, input.writes.size)
         assertTrue(input.reads.isEmpty())
@@ -1866,14 +1903,13 @@ class R02DraftInputTraceTest {
     fun orderedWritesReadsAndFixedDwellRemainUnchanged() {
         val input = Input()
         val scheduler = Scheduler()
-        val coordinator = coordinator(input, scheduler)
+        val coordinator = startAdmittedDraftInput(input, scheduler)
         val trace = mutableListOf<String>()
         fun sample() {
             trace += "writes:${input.writes.joinToString("|") { "${it.first}>${it.second}" }}"
             trace += "reads:${input.reads.joinToString("|")}"
             trace += "delays:${scheduler.delays.joinToString("|")}"
         }
-        coordinator.writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
         // Existing flow guarantees the first write and final exact verification order.
         assertEquals(listOf("" to "abc"), input.writes)
         scheduler.next()
@@ -1882,7 +1918,7 @@ class R02DraftInputTraceTest {
         assertEquals(listOf("writes:>abc|abc>abcdef", "reads:abc|abcdef|abcdef", "delays:500|500"), trace)
         val edited = Input()
         val other = Scheduler()
-        coordinator(edited, other).writeNext(target, "abcdef", listOf("abc", "def"), 0, "", 0)
+        startAdmittedDraftInput(edited, other)
         edited.text = "user edit"
         other.next()
         assertEquals(listOf("" to "abc"), edited.writes)
@@ -1892,16 +1928,6 @@ class R02DraftInputTraceTest {
 
     private val window = WindowRef("pkg", "activity", 1, 1)
     private val target = ChatDraftInputTarget("pkg", "activity", "w", "c", "s", NodeTarget(window, NodePath(emptyList())))
-    private fun coordinator(input: Input, scheduler: Scheduler) = AiReplyDraftCoordinator(
-        object : AiModelConfigurationRepository {
-            override fun load(): AiModelConfiguration = error("unused")
-            override fun save(configuration: AiModelConfiguration) = Unit
-            override fun clearApiKey() = Unit
-        }, AiModelCloudConsent { true }, object : AiReplyPersonalizationRepository {
-            override fun load(): AiReplyPersonalization = error("unused")
-            override fun save(personalization: AiReplyPersonalization) = Unit
-        }, input, scheduler, { true }, {}, { error("unused") }, chooseRandomInt = { _, _ -> 500 }
-    )
 }
 
 class VisibleDraftContextTest {
@@ -3051,9 +3077,10 @@ class VisibleDraftFlowTest {
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
-                                   onGestureCompleted: () -> Unit): ChatDraftInputResult {
+                                   onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 submitted++
-                completed = onGestureCompleted
+                completed = { onGestureResult(com.freedom.core.accessibility.gesture.GestureExecutionResult(
+                    "test-send-gesture", com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)) }
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
@@ -4047,11 +4074,12 @@ class VisibleDraftFlowTest {
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
                 error("Completion-capable send port must be used")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
-                onGestureCompleted: () -> Unit): ChatDraftInputResult {
+                onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends++
-                completed = onGestureCompleted
+                completed = { onGestureResult(com.freedom.core.accessibility.gesture.GestureExecutionResult(
+                    "test-send-gesture", com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)) }
                 // Exercise a platform callback delivered before the submission returns.
-                onGestureCompleted()
+                completed()
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, ledger, TaskLedger())
@@ -4080,8 +4108,9 @@ class VisibleDraftFlowTest {
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
                 error("Completion-capable send port must be used")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
-                onGestureCompleted: () -> Unit): ChatDraftInputResult {
-                completed = onGestureCompleted
+                onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
+                completed = { onGestureResult(com.freedom.core.accessibility.gesture.GestureExecutionResult(
+                    "test-send-gesture", com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)) }
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, SegmentLedger(), TaskLedger())
@@ -4122,9 +4151,10 @@ class VisibleDraftFlowTest {
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
                 error("completion capable send port required")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
-                onGestureCompleted: () -> Unit): ChatDraftInputResult {
+                onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 submitted++
-                completed = onGestureCompleted
+                completed = { onGestureResult(com.freedom.core.accessibility.gesture.GestureExecutionResult(
+                    "test-send-gesture", com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)) }
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
@@ -4687,7 +4717,7 @@ class DraftSegmentsTest {
     @Test
     fun keepsEveryNonSingletonSegmentBetweenTwoAndThreeGraphemes() {
         for (length in listOf(1, 2, 3, 4, 8)) {
-            val parts = DraftSegments.split("字".repeat(length))
+            val parts = DraftSegments.split("字".repeat(length)) { _, max -> max }
             assertEquals(length, parts.sumOf { it.codePointCount(0, it.length) })
             assertTrue(parts.all { it.codePointCount(0, it.length) == 1 || it.codePointCount(0, it.length) in 2..3 })
         }
@@ -4696,7 +4726,7 @@ class DraftSegmentsTest {
     @Test
     fun preservesEmojiAndCombiningGraphemes() {
         val text = "A👩‍🚀e\u0301。B"
-        val parts = DraftSegments.split(text)
+        val parts = DraftSegments.split(text) { _, max -> max }
         assertEquals(text, parts.joinToString(""))
         assertTrue(parts.none { it == "👩" || it == "‍" || it == "🚀" || it == "e" })
     }
