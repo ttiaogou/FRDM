@@ -2243,15 +2243,6 @@ internal object GoldenRuntimeFailureInjections {
             )
         }
 
-        private fun runUntilLog(scheduler: SharedRuntimeTestScheduler, logs: List<String>, marker: String) {
-            var steps = 0
-            while (logs.none { it.contains(marker) } && steps < 40 && scheduler.pendingCount() > 0) {
-                scheduler.runNext()
-                steps++
-            }
-            assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
-        }
-
         private fun runUntilShortestDelay(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
             var steps = 0
             while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
@@ -2307,7 +2298,8 @@ internal object GoldenRuntimeFailureInjections {
             // receipt, then the second successful reply. Neither observation nor a
             // duplicate receipt can use the remaining user quota.
             port.greetingVerifiedReturnReceipts = listOf("greeting-a")
-            runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2")
+            runUntil(fixture.scheduler, 40) { owner.greetingSliceQuota.completed >= 1 }
+            assertTrue(fixture.logs.any { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2") })
             assertEquals(1, owner.greetingSliceQuota.completed)
             assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
             assertEquals(0, port.receivedGreetingsPriorityReturns)
@@ -2316,7 +2308,8 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(1, owner.greetingSliceQuota.completed)
             assertEquals(0, port.receivedGreetingsPriorityReturns)
             port.greetingVerifiedReturnReceipts = listOf("greeting-a", "greeting-b")
-            runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+            runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
+            assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
             assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
             assertEquals(0, owner.greetingSliceQuota.completed)
             assertEquals(0, owner.privateSliceQuota.completed)

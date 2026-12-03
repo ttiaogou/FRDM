@@ -1292,7 +1292,8 @@ class AiReplyObservationRuntimeTest {
             pageKind = ChatPageKind.NON_CHAT, hasChatTab = false, chatListCandidates = emptyList()
         )
         port.greetingVerifiedReturnReceipts = listOf("greeting-first")
-        runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2")
+        runUntil(fixture.scheduler, 40) { owner.greetingSliceQuota.completed >= 1 }
+        assertTrue(fixture.logs.any { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2") })
         assertEquals(1, owner.greetingSliceQuota.completed)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(0, port.receivedGreetingsPriorityReturns)
@@ -1316,7 +1317,8 @@ class AiReplyObservationRuntimeTest {
             attemptsBeforeInboxProof, port.greetingReturnConfirmationAttempts)
         assertEquals(0, port.receivedGreetingsConfirmedReturns)
         assertEquals(2, owner.greetingSliceQuota.completed)
-        runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+        runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
+        assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
         assertEquals(0, owner.greetingSliceQuota.completed)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsPriorityReturns)
@@ -1378,7 +1380,8 @@ class AiReplyObservationRuntimeTest {
         // The quota is intentionally not installed: inject only the safe yield intent.
         assertTrue(flow.requestSafeHandoffReturn())
         port.greetingReturnConfirmationAccepted = false
-        runUntilLog(fixture.scheduler, fixture.logs, "收到的招呼任务[BACK_SUBMITTED]")
+        runUntil(fixture.scheduler, 40) { port.receivedGreetingsPriorityReturns > 0 }
+        assertTrue(fixture.logs.any { it.contains("收到的招呼任务[BACK_SUBMITTED]") })
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[INBOX_VERIFYING]")
@@ -1387,7 +1390,8 @@ class AiReplyObservationRuntimeTest {
         assertGreetingReturnStillBlocked(fixture)
 
         port.greetingReturnConfirmationAccepted = true
-        runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+        runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
+        assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         assertEquals(1, port.receivedGreetingsConfirmedReturns)
@@ -1438,7 +1442,8 @@ class AiReplyObservationRuntimeTest {
         runUntil(fixture.scheduler, 40) { port.greetingReturnConfirmationAttempts > 0 }
         assertGreetingReturnStillBlocked(fixture)
         port.greetingReturnConfirmationAccepted = true
-        runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
+        runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
+        assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsNavigationTaskStarts)
         assertEquals(1, port.receivedGreetingsPriorityReturns)
@@ -9278,7 +9283,8 @@ class AiReplyObservationRuntimeTest {
         assertEquals(nonChat, port.page)
 
         port.receivedGreetingsBackDeferred = false
-        runUntilLog(scheduler, logs, "收到的招呼任务[BACK_SUBMITTED]")
+        runUntil(scheduler, 40) { port.receivedGreetingsPriorityReturns > 0 }
+        assertTrue(logs.any { it.contains("收到的招呼任务[BACK_SUBMITTED]") })
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         assertTrue(port.receivedGreetingsBackAttempts >= 2)
         assertEquals(0, port.receivedGreetingsConfirmedReturns)
@@ -9461,7 +9467,8 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI 会话管理：已提交会话行点击")
+        runUntil(scheduler, 40) { actions.any { it == GestureKind.TAP } }
+        assertTrue(logs.any { it.contains("AI 会话管理：已提交会话行点击") })
 
         assertTrue(logs.any { it.contains("AI Reply 启动准入[UNREAD_LOCKING]") })
         assertEquals(listOf(GestureKind.TAP), actions.filter { it == GestureKind.TAP })
