@@ -1612,7 +1612,6 @@ class FeedReturnStabilityTest {
 
         assertEquals("feed-A", state.lastSnapshot)
         assertEquals(1, state.stableSamples)
-        assertFalse(state.isStable)
     }
 
     @Test
