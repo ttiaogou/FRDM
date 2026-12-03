@@ -266,3 +266,16 @@ CI #1395 的唯一 Kotlin 编译根因为跨文件搬移后仍引用 file-privat
 | 根因 | 本批源编辑的类体括号扫描从方法体开括号开始，导致嵌套 fixture 被截断，破坏 RunSession 与 ReplyLedger 测试源的 Kotlin 结构。属迁移脚本错误，不是断言/生产行为失败。 |
 | 修正 | 从上一个通过 CI 的提交恢复两份原测试源，再基于类声明自带的开括号完整配对；将完全相同的 fixture 放到同文件文件私有顶层。保留所有外层测试类、原KDoc归属和82项测试身份/断言。 |
 | 状态 | 修正提交 CI 待完成。未处理契约冲突；参数化与其他重复场景审计继续冻结，直至修正 CI 通过。 |
+
+
+### BGP-AUD-001：第五阶段第四批等效合并及夹具抽取（2026-12-03）
+
+| 项目 | 核验与处置 |
+|---|---|
+| 第三批修正验证 | CI #1400 / run 47029420219 完整成功：架构、全模块测试及两种 debug APK 通过；CodeQL/发布按 PP-DEV 条件跳过。此前 #1398 仅编译失败，已由修正提交解决，未出现断言失败。 |
+| Momo夹具 | 同文件完全相同的 `InMemoryRepository` 3→1、`FakeScheduler` 2→1。分别保留唯一文件私有实现；实例状态仍独立。 |
+| 私聊消息端口夹具 | B01现有两个文件共4份完全相同的 `TestMessagePort` 合为 `BusinessMessageSessionProtectionTest.kt` 中一个 `internal SharedTestMessagePort`；四个原测试类继续分别创建自己的实例，未改变端口行为。没有新增源码路径。 |
+| 等效测试合并 | 在同一 `AiReplyObservationRuntimeTest` 内合并3个完全重复的测试副本，原场景与 helper 断言均保留：两项三次UNKNOWN点击副本映射到 `threeUnknownClicksDoNotTriggerTaskProtection`；一项启动期文本变更/滚动副本映射到 `unknownStartupPageEventsDoNotCreateLegacyHold`。登记为 `EQUIVALENT_MERGED`，不混淆其他不同事件输入。 |
+| 数量与冲突 | 四文件测试标注总数747→744；只有3个完全重复副本移除。24项待裁决契约冲突保持原状。 |
+| CI效率 | `android-build.yml` 为全模块测试单次Gradle调用；架构门禁、测试和两APK保持并行。没有删除重复Gradle执行的安全证据，不改工作流调度。 |
+| 阶段状态 | 等待本批CI；参数化与其余相似场景、断言审查仍进行，未宣告第五阶段完成。 |

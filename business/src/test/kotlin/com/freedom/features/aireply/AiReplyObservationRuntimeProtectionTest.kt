@@ -3727,16 +3727,7 @@ class AiReplyObservationRuntimeTest {
         )
     }
 
-    @Test
-    fun unknownInteractionDoesNotStartManualHandoffEscalation() {
-        assertLegacySignalsDoNotControlPageSelectedTask(
-            listOf(
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN),
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN),
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN)
-            )
-        )
-    }
+    
 
     @Test
     fun unknownSignalsDoNotHoldPageTaskInManualResumeState() {
@@ -5272,26 +5263,9 @@ class AiReplyObservationRuntimeTest {
         )
     }
 
-    @Test
-    fun unknownPageEventsDoNotChangeTheCurrentTaskLease() {
-        assertLegacySignalsDoNotControlPageSelectedTask(
-            listOf(
-            eventWithOrigin(AccessibilityEventType.VIEW_TEXT_CHANGED, InputOrigin.UNKNOWN),
-            eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.UNKNOWN)
-            )
-        )
-    }
+    
 
-    @Test
-    fun eventBurstDoesNotCreateAQuietPeriodTaskGate() {
-        assertLegacySignalsDoNotControlPageSelectedTask(
-            listOf(
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN),
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN),
-            eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN)
-            )
-        )
-    }
+    
 
     @Test
     fun unknownClickDuringStartupDoesNotDeferPageReadiness() {

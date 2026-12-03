@@ -41,6 +41,37 @@ import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.core.runtime.UiWriteAuthorization
 import com.freedom.core.runtime.UiWriteScope
 
+private class FakeScheduler : MomoSayHiSnapshotTaskScheduler {
+    data class Scheduled(val task: Runnable, val delayMs: Long)
+    val scheduled = mutableListOf<Scheduled>()
+    val removed = mutableListOf<Runnable>()
+
+    override fun postDelayed(task: Runnable, delayMs: Long) {
+        scheduled += Scheduled(task, delayMs)
+    }
+
+    override fun remove(task: Runnable) {
+        removed += task
+        scheduled.removeAll { it.task === task }
+    }
+
+    fun runNext() {
+        val next = scheduled.removeAt(0)
+        next.task.run()
+    }
+}
+
+private class InMemoryRepository : MomoSayHiTraversalCheckpointRepository {
+    var value: MomoSayHiTraversalCheckpointRecord? = null
+    override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
+    override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
+        value = checkpoint
+    }
+    override fun clear() {
+        value = null
+    }
+}
+
 /** Platform-specific support for B02; not another business golden entry. */
 class MomoReceivedGreetingsProtectionTest {
 
@@ -623,25 +654,7 @@ class MomoReceivedGreetingsProtectionTest {
     fun gestureInFlightDefersReadOnlyPollWithoutInspectingOrChangingRetryBudget() = ListObservationFixture().gestureInFlightDefersReadOnlyPollWithoutInspectingOrChangingRetryBudget()
 
     private class ListObservationFixture {
-        private class FakeScheduler : MomoSayHiSnapshotTaskScheduler {
-            data class Scheduled(val task: Runnable, val delayMs: Long)
-            val scheduled = mutableListOf<Scheduled>()
-            val removed = mutableListOf<Runnable>()
 
-            override fun postDelayed(task: Runnable, delayMs: Long) {
-                scheduled += Scheduled(task, delayMs)
-            }
-
-            override fun remove(task: Runnable) {
-                removed += task
-                scheduled.removeAll { it.task === task }
-            }
-
-            fun runNext() {
-                val next = scheduled.removeAt(0)
-                next.task.run()
-            }
-        }
 
         fun pendingReadOnlyRecoveryCannotRunAfterTaskSwitchOrReset() {
             val scheduler = FakeScheduler()
@@ -716,16 +729,7 @@ class MomoReceivedGreetingsProtectionTest {
     fun missingOrAmbiguousAnchorReanchorsWithoutErasingWorkAndSurvivesAnotherHandoff() = TraversalCheckpointFixture().missingOrAmbiguousAnchorReanchorsWithoutErasingWorkAndSurvivesAnotherHandoff()
 
     private class TraversalCheckpointFixture {
-        private class InMemoryRepository : MomoSayHiTraversalCheckpointRepository {
-            var value: MomoSayHiTraversalCheckpointRecord? = null
-            override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
-            override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
-                value = checkpoint
-            }
-            override fun clear() {
-                value = null
-            }
-        }
+
 
         fun partialHandoffRetainsLogicalCursorAndDeferredBudgetAcrossReentry() {
             val repository = InMemoryRepository()
@@ -3208,25 +3212,7 @@ class MomoSayHiListReturnConfirmationPolicyTest {
 }
 
 class MomoSayHiListSnapshotCoordinatorTest {
-    private class FakeScheduler : MomoSayHiSnapshotTaskScheduler {
-        data class Scheduled(val task: Runnable, val delayMs: Long)
-        val scheduled = mutableListOf<Scheduled>()
-        val removed = mutableListOf<Runnable>()
 
-        override fun postDelayed(task: Runnable, delayMs: Long) {
-            scheduled += Scheduled(task, delayMs)
-        }
-
-        override fun remove(task: Runnable) {
-            removed += task
-            scheduled.removeAll { it.task === task }
-        }
-
-        fun runNext() {
-            val next = scheduled.removeAt(0)
-            next.task.run()
-        }
-    }
 
     @Test
     fun scheduledInspectionWaitsForGestureAndThenReacquiresFreshSnapshot() {
@@ -4518,16 +4504,7 @@ class MomoSayHiTapReadinessPolicyTest {
 }
 
 class MomoSayHiTraversalStateTest {
-    private class InMemoryRepository : MomoSayHiTraversalCheckpointRepository {
-        var value: MomoSayHiTraversalCheckpointRecord? = null
-        override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
-        override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
-            value = checkpoint
-        }
-        override fun clear() {
-            value = null
-        }
-    }
+
 
     @Test
     fun deferralUsesTheExistingBoundedBackoffAndPersistsRetryMetadata() {
@@ -5374,16 +5351,7 @@ class R02GreetingsTraceTest {
             "reentry:false:CONTINUE", "retained:true:true", "due:false:true"), trace)
     }
 
-    private class InMemoryRepository : MomoSayHiTraversalCheckpointRepository {
-        var value: MomoSayHiTraversalCheckpointRecord? = null
-        override fun load(nowEpochMs: Long): MomoSayHiTraversalCheckpointRecord? = value
-        override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
-            value = checkpoint
-        }
-        override fun clear() {
-            value = null
-        }
-    }
+
 }
 
 

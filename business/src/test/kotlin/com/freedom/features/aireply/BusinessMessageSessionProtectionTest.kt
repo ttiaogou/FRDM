@@ -144,6 +144,75 @@ import com.freedom.features.aireply.domain.message.ChatMessageStructureEvidence
 import com.freedom.features.recovery.RecoveryScheduler
 import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 
+internal class SharedTestMessagePort : ChatMessagePort {
+    var ocrReuseInvalidations = 0
+    override fun invalidateOcrRecognitionReuse() {
+        ocrReuseInvalidations++
+    }
+
+    var sendProofReads = 0
+    var workerAdmission: (() -> Boolean)? = null
+    var confirmedBaselineObservationId: String? = null
+
+    override fun readRecentMessagesForSendConfirmationAsync(
+        page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+        confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
+    ) {
+        this.confirmedBaselineObservationId = confirmedBaselineObservationId
+        readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
+    }
+
+    override fun readRecentMessagesAsync(
+        page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+        onResult: (ChatMessageBatch) -> Unit
+    ) {
+        workerAdmission = isRequestCurrent
+        readRecentMessagesAsync(page, limit, onResult)
+    }
+
+    override fun readRecentMessagesForSendConfirmationAsync(
+        page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+        onResult: (ChatMessageBatch) -> Unit
+    ) {
+        workerAdmission = isRequestCurrent
+        readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
+    }
+
+    override fun readRecentMessagesForSendConfirmationAsync(
+        page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
+    ) {
+        sendProofReads++
+        readRecentMessagesAsync(page, limit, onResult)
+    }
+
+    var synchronousResult: ChatMessageBatch? = null
+    var throwOnRead = false
+    var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
+    val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
+
+    override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
+        synchronousResult ?: ChatMessageBatch(
+            status = MessageReadStatus.EMPTY_CONFIRMED,
+            windowSessionKey = null,
+            messages = emptyList(),
+            scannedRowCount = 0,
+            candidateRowCount = 0,
+            truncated = false,
+            capturedAtMillis = 0L
+        )
+
+    override fun readRecentMessagesAsync(
+        page: ChatPageSnapshot,
+        limit: Int,
+        onResult: (ChatMessageBatch) -> Unit
+    ) {
+        requestedSnapshots += page
+        if (throwOnRead) throw IllegalStateException("test adapter failure")
+        val immediate = synchronousResult
+        if (immediate != null) onResult(immediate) else pendingCallback = onResult
+    }
+}
+
 class ChatMessageObservationIndexTest {
 
     @Test
@@ -5806,7 +5875,7 @@ class ChatMessageReadCoordinatorTest {
     fun newVisitAndReadInvalidationRejectPreviousWorkerEvenInSameWindow() {
         val scheduler = FakeScheduler()
         val page = snapshot("same-chat")
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
         val originalVisit = coordinator.draftVisitToken
         coordinator.deferredPrivateReadReturnVisit = originalVisit
@@ -5842,7 +5911,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun retryCleanupCancelsOriginalHandlesAndResetsOnlyTheirBudgets() {
         val page = snapshot("same-chat")
-        val coordinator = coordinator(FakeScheduler(), TestMessagePort(), inspect = { page })
+        val coordinator = coordinator(FakeScheduler(), SharedTestMessagePort(), inspect = { page })
         val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
             requestId = "failed-request",
             requestKey = "failed-key",
@@ -5891,7 +5960,7 @@ class ChatMessageReadCoordinatorTest {
     fun invalidationRevokesWorkerAdmissionForBothOcrPurposesAndNeverRevivesOldRead() {
         val scheduler = FakeScheduler()
         val page = snapshot("same-chat")
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
         assertTrue(coordinator.requestOcr(page, 10, onTimeout = {}, onFailure = {}) { _, _ ->
             error("invalidated read must not reach business")
@@ -5920,7 +5989,7 @@ class ChatMessageReadCoordinatorTest {
     fun onlySendConfirmationUsesTheDedicatedReadPurpose() {
         val scheduler = FakeScheduler()
         val page = snapshot("send-proof")
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
         assertTrue(coordinator.requestOcr(page, 10, onTimeout = {}, onFailure = {}) { _, _ -> })
         assertEquals(0, port.sendProofReads)
@@ -5938,7 +6007,7 @@ class ChatMessageReadCoordinatorTest {
     fun confirmedBaselineObservationIsForwardedOnlyForExplicitSegmentPreparation() {
         val scheduler = FakeScheduler()
         val page = snapshot("send-proof")
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
         assertTrue(coordinator.requestOcr(page, 10, onTimeout = {}, onFailure = {},
             sendConfirmation = true, confirmedBaselineObservationId = "confirmed-batch") { _, _ -> })
@@ -5957,7 +6026,7 @@ class ChatMessageReadCoordinatorTest {
     fun structuralContinuationOwnsOcrUntilSchedulerDeliveryWithoutReplayingPendingSnapshots() {
         val page = snapshot("same-chat")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         lateinit var coordinator: ChatMessageReadCoordinator
         coordinator = coordinator(scheduler, port, inspect = { page }, onResult = { requested, _, _ ->
@@ -5994,7 +6063,7 @@ class ChatMessageReadCoordinatorTest {
         val scheduler = FakeScheduler()
         val page = snapshot("original-detail")
         val refreshed = snapshot("fresh-detail")
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var validated = 0
         lateinit var coordinator: ChatMessageReadCoordinator
         coordinator = coordinator(scheduler, port, inspect = { refreshed },
@@ -6025,7 +6094,7 @@ class ChatMessageReadCoordinatorTest {
     fun ocrTimeoutAndLateCallbackCannotReleaseNewRead() {
         val page = snapshot("same-chat")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var timeouts = 0
         var delivered = 0
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -6050,7 +6119,7 @@ class ChatMessageReadCoordinatorTest {
     fun invalidatingOcrDropsAlreadyQueuedResultWithoutClosingReplacementRead() {
         val page = snapshot("same-chat")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(scheduler, port, inspect = { page })
         assertTrue(coordinator.requestOcr(page, 10, onTimeout = {}, onFailure = {}) { _, _ ->
@@ -6070,7 +6139,7 @@ class ChatMessageReadCoordinatorTest {
     fun synchronousAdapterCallbackRemainsSynchronous() {
         val snapshot = snapshot("sync")
         val batch = batch()
-        val port = TestMessagePort().apply { synchronousResult = batch }
+        val port = SharedTestMessagePort().apply { synchronousResult = batch }
         var delivered = 0
         var activePageInspections = 0
         val coordinator = coordinator(
@@ -6095,7 +6164,7 @@ class ChatMessageReadCoordinatorTest {
     fun asynchronousCallbackIsHandedToSchedulerAndCancelsTimeoutImmediately() {
         val snapshot = snapshot("async")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
             scheduler = scheduler,
@@ -6124,7 +6193,7 @@ class ChatMessageReadCoordinatorTest {
     fun timeoutInvalidatesLateCallbackAndRunsTimeoutHandlerOnce() {
         val snapshot = snapshot("timeout")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         var timeouts = 0
         val coordinator = coordinator(
@@ -6153,7 +6222,7 @@ class ChatMessageReadCoordinatorTest {
     fun adapterExceptionClosesRequestAndCancelsWatchdog() {
         val snapshot = snapshot("exception")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort().apply { throwOnRead = true }
+        val port = SharedTestMessagePort().apply { throwOnRead = true }
         var failures = 0
         val coordinator = coordinator(
             scheduler = scheduler,
@@ -6175,7 +6244,7 @@ class ChatMessageReadCoordinatorTest {
     fun invalidationRejectsCallbackFromPreviousTaskGeneration() {
         val snapshot = snapshot("invalidated")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
             scheduler = scheduler,
@@ -6199,7 +6268,7 @@ class ChatMessageReadCoordinatorTest {
         val requested = snapshot("requested")
         val active = snapshot("different-active-page")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
             scheduler = scheduler,
@@ -6221,7 +6290,7 @@ class ChatMessageReadCoordinatorTest {
         val first = snapshot("send-proof")
         val queued = snapshot("old-queued-page")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         var rejected = 0
         var delivered = 0
         val coordinator = coordinator(
@@ -6251,7 +6320,7 @@ class ChatMessageReadCoordinatorTest {
         val first = snapshot("greetings-detail")
         val pending = snapshot("private-detail")
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val coordinator = coordinator(
             scheduler = scheduler,
             port = port,
@@ -6270,7 +6339,7 @@ class ChatMessageReadCoordinatorTest {
 
     private fun coordinator(
         scheduler: FakeScheduler = FakeScheduler(),
-        port: TestMessagePort,
+        port: SharedTestMessagePort,
         inspect: () -> ChatPageSnapshot?,
         allowed: () -> Boolean = { true },
         current: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = { _, _, _ -> true },
@@ -6316,74 +6385,7 @@ class ChatMessageReadCoordinatorTest {
         capturedAtMillis = capturedAt
     )
 
-    private class TestMessagePort : ChatMessagePort {
-        var ocrReuseInvalidations = 0
-        override fun invalidateOcrRecognitionReuse() {
-            ocrReuseInvalidations++
-        }
 
-        var sendProofReads = 0
-        var workerAdmission: (() -> Boolean)? = null
-        var confirmedBaselineObservationId: String? = null
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
-        ) {
-            this.confirmedBaselineObservationId = confirmedBaselineObservationId
-            readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
-        }
-
-        override fun readRecentMessagesAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            workerAdmission = isRequestCurrent
-            readRecentMessagesAsync(page, limit, onResult)
-        }
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            workerAdmission = isRequestCurrent
-            readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
-        }
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
-        ) {
-            sendProofReads++
-            readRecentMessagesAsync(page, limit, onResult)
-        }
-
-        var synchronousResult: ChatMessageBatch? = null
-        var throwOnRead = false
-        var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
-        val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
-
-        override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
-            synchronousResult ?: ChatMessageBatch(
-                status = MessageReadStatus.EMPTY_CONFIRMED,
-                windowSessionKey = null,
-                messages = emptyList(),
-                scannedRowCount = 0,
-                candidateRowCount = 0,
-                truncated = false,
-                capturedAtMillis = 0L
-            )
-
-        override fun readRecentMessagesAsync(
-            page: ChatPageSnapshot,
-            limit: Int,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            requestedSnapshots += page
-            if (throwOnRead) throw IllegalStateException("test adapter failure")
-            val immediate = synchronousResult
-            if (immediate != null) onResult(immediate) else pendingCallback = onResult
-        }
-    }
 
     private class FakeScheduler : TaskScheduler {
         private data class Entry(
@@ -6427,7 +6429,7 @@ class R02MessageReadTraceTest {
     @Test
     fun timedOutReadLateCallbackAndDuplicateResultDoNotReachNewBusinessRead() {
         val scheduler = FakeScheduler()
-        val port = TestMessagePort()
+        val port = SharedTestMessagePort()
         val page = snapshot("fixture")
         val trace = mutableListOf<String>()
         val reader = coordinator(scheduler, port, { page },
@@ -6454,7 +6456,7 @@ class R02MessageReadTraceTest {
 
     private fun coordinator(
         scheduler: FakeScheduler = FakeScheduler(),
-        port: TestMessagePort,
+        port: SharedTestMessagePort,
         inspect: () -> ChatPageSnapshot?,
         allowed: () -> Boolean = { true },
         current: (ChatPageSnapshot, ChatMessageBatch, ChatPageSnapshot) -> Boolean = { _, _, _ -> true },
@@ -6500,74 +6502,7 @@ class R02MessageReadTraceTest {
         capturedAtMillis = capturedAt
     )
 
-    private class TestMessagePort : ChatMessagePort {
-        var ocrReuseInvalidations = 0
-        override fun invalidateOcrRecognitionReuse() {
-            ocrReuseInvalidations++
-        }
 
-        var sendProofReads = 0
-        var workerAdmission: (() -> Boolean)? = null
-        var confirmedBaselineObservationId: String? = null
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
-        ) {
-            this.confirmedBaselineObservationId = confirmedBaselineObservationId
-            readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
-        }
-
-        override fun readRecentMessagesAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            workerAdmission = isRequestCurrent
-            readRecentMessagesAsync(page, limit, onResult)
-        }
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            workerAdmission = isRequestCurrent
-            readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
-        }
-
-        override fun readRecentMessagesForSendConfirmationAsync(
-            page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
-        ) {
-            sendProofReads++
-            readRecentMessagesAsync(page, limit, onResult)
-        }
-
-        var synchronousResult: ChatMessageBatch? = null
-        var throwOnRead = false
-        var pendingCallback: ((ChatMessageBatch) -> Unit)? = null
-        val requestedSnapshots = mutableListOf<ChatPageSnapshot>()
-
-        override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
-            synchronousResult ?: ChatMessageBatch(
-                status = MessageReadStatus.EMPTY_CONFIRMED,
-                windowSessionKey = null,
-                messages = emptyList(),
-                scannedRowCount = 0,
-                candidateRowCount = 0,
-                truncated = false,
-                capturedAtMillis = 0L
-            )
-
-        override fun readRecentMessagesAsync(
-            page: ChatPageSnapshot,
-            limit: Int,
-            onResult: (ChatMessageBatch) -> Unit
-        ) {
-            requestedSnapshots += page
-            if (throwOnRead) throw IllegalStateException("test adapter failure")
-            val immediate = synchronousResult
-            if (immediate != null) onResult(immediate) else pendingCallback = onResult
-        }
-    }
 
     private class FakeScheduler : TaskScheduler {
         private data class Entry(

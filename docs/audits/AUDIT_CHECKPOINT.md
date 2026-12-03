@@ -135,3 +135,12 @@
 - CI #1398 / run 47028503705 在 `app:compileDebugUnitTestKotlin` 失败，未进入测试执行。架构检查及 OCR APK 已通过；Freedom APK 在该时点仍运行。
 - 根因是夹具抽取生成器定位错误：对已包含类开括号的匹配结果又向后查找了下一个 `{`，实际截断了嵌套 `FakeState`、`JvmCipher` 类体并留下错误结构。不是测试断言失败，也未涉及生产源码。
 - 后续修正从 CI 基线 `e0b6b23a3502c879b845da92a5d37cc7a320b292` 恢复原始两个测试文件，按类开括号配对完整提取，并保留原测试类边界与 KDoc 归属。测试方法与断言不变；RunSession 47项、ReplyLedger 35项。修正提交的 CI 待验证。
+
+
+### 第五阶段第四批等效收敛（2026-12-03）
+
+- 修正提交 `6cf0cda0a065df27584fb91aaf1eff5ff4ce08bf` 的 CI #1400 / run 47029420219 完整成功：架构边界、全模块测试、Freedom debug APK、OCR 插件 debug APK 均 PASS；CodeQL与发布按PP-DEV条件跳过。第三批夹具抽取编译/验证已修复。
+- 本批在现有职责文件内提取完全相同夹具：Momo招呼测试 `InMemoryRepository` 3份合1、`FakeScheduler` 2份合1；B01消息会话与私聊闭环中的 `TestMessagePort` 四份合为一个现存B01文件内 `internal` fixture，跨文件引用统一到该同一实现。对象实例仍由原测试分别创建，所有测试方法与断言保留。
+- 对全仓完全相同的测试方法体再次核验，确认同一 `AiReplyObservationRuntimeTest` 内三次UNKNOWN点击重复场景和启动期文本变更/滚动重复场景使用同一 helper、同一事件序列和同一断言。以 `EQUIVALENT_MERGED` 记录：`unknownInteractionDoesNotStartManualHandoffEscalation`、`eventBurstDoesNotCreateAQuietPeriodTaskGate` → `threeUnknownClicksDoNotTriggerTaskProtection`；`unknownPageEventsDoNotChangeTheCurrentTaskLease` → `unknownStartupPageEventsDoNotCreateLegacyHold`。共移除3个重复 `@Test` 副本；该源从230降至227，其余测试方法顺序不变。
+- 本批四个测试文件总计从747降至744个 `@Test` 标注；测试源文件数量不变，没有更改生产代码、三条闭环入口或24项待裁决冲突。待本提交CI复验。
+- CI审查确认：所有模块测试仍仅由一次Gradle调用执行；架构门禁与测试并行，两个APK构建并行。额外Gradle构建没有可证明的重复执行可删除；合并任务会牺牲并行及独立门禁且无测量数据支持，本轮不改工作流。参数化及其他相似但输入/失败边界不同的场景继续保留审查。
