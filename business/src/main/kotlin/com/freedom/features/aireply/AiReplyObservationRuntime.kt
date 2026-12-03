@@ -2827,13 +2827,18 @@ class AiReplyObservationRuntime(
                 }
                 reanchorRestoredMessageList(inspection)
                 pageObservationCoordinator.lastPageInspection = inspection
-                // A page recovery is not startup admission. If the startup probe was
-                // interrupted, it must collect its original three fresh samples first.
-                if (pageSelectedPrivateStartupVerificationPending &&
-                    startupReadinessCoordinator.initializationPending &&
-                    !startupReadinessCoordinator.workAreaConfirmed
+                // Page/lease recovery does not establish the independent startup work-area
+                // proof. A cold checkpoint load deliberately never arms the page-selected
+                // startup intent. Consult the existing startup owner, not that intent flag:
+                // otherwise the first list observation can run while every later observation
+                // is held by the still-unconfirmed startup gate.
+                if (startupReadinessCoordinator.initializationPending &&
+                    !startupReadinessCoordinator.workAreaConfirmed &&
+                    chatPagePort.supportsVerifiedMessageWorkAreaNavigation()
                 ) {
                     pageSelectedPrivateStartupVerificationPending = false
+                    onLog("AI 启动导航[CHECKPOINT_RECOVERY_HANDOFF]：列表检查点及原任务租约已复核；" +
+                        "启动工作区尚未确认，交回原启动验证器采集三次新鲜证据；保留原遍历游标，不直接执行列表动作")
                     if (!startupReadinessCoordinator.resumeAfterPageRecovery()) {
                         startupReadinessCoordinator.beginVerificationIfNeeded()
                     }

@@ -260,6 +260,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
@@ -1637,6 +1638,113 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(1, port.greetingDetailCompletionCalls)
             assertEquals(1, port.greetingDetailSuccessfulCompletions)
             assertEquals(0, port.greetingSendJournalWrites)
+        }
+
+        /** E1: real cold durable-list restore, not an injected startup/recovery flag. */
+        fun verifyColdCheckpointRecoveryRestartsPendingStartupProof() {
+            val scheduler = FakeScheduler()
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val manager = UnifiedRecoveryTransactionManager({ 0L })
+            val logs = ArrayList<String>()
+            val completed = sessionCandidate(rowIndex = 0, nameText = "Previously processed",
+                unreadStatus = ChatUnreadStatus.READ, completeBoundaryEvidence = true)
+            val next = sessionCandidate(rowIndex = 1, nameText = "Pending contact",
+                completeBoundaryEvidence = true)
+            val inbox = chatDetailSnapshot().copy(
+                activityClass = "com.immomo.momo.maintab.MaintabActivity",
+                pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
+                editableInputCount = 0, messageListCount = 0, sendActionCount = 0,
+                messageRelatedViewIdCount = 0, hasChatTab = true, chatTitleText = null,
+                messageListTarget = null, inputFieldTarget = null,
+                chatListViewport = ScreenRect(0, 120, 720, 1480),
+                chatListCandidates = listOf(completed, next), windowGeneration = 1L
+            )
+            val completedKey = ChatSessionManagementPolicy.stableSessionKey(completed)
+            val nextKey = ChatSessionManagementPolicy.stableSessionKey(next)
+            val saved = PrivateMessagesTraversalTaskExecutor().apply {
+                phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+                initialInboxPositionCheckCompleted = true
+                initialUnreadGateSwipeCompleted = true
+                lockedUnreadSetFinalized = true
+                normalInboxHadUnread = true
+                lockedUnreadSessionKeys += setOf(completedKey, nextKey)
+                attemptedSessionKeys += completedKey
+                checkpointLastSuccessfulTaskId = "prior-confirmed-receipt"
+                recordVerifiedViewport(inbox)
+            }.checkpoint()
+            var persisted: PrivateMessagesTraversalCheckpoint? = saved
+            val repository = object : PrivateMessagesTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long) = persisted
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) { persisted = checkpoint }
+                override fun clear() { persisted = null }
+            }
+            val port = FakeChatPort().apply {
+                sessionRunEnabled = true
+                verifiedMessageWorkAreaNavigationSupported = true
+                provideMessageTabPositionEvidence = true
+                resolvedTapBounds = next.rowBounds
+                deferSessionListSample = true
+                page = inbox
+            }
+            val commands = mutableListOf<GestureIntentRequest>()
+            val runtime = AiReplyObservationRuntime(
+                scheduler = scheduler, sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+                chatPagePort = port, chatMessagePort = port, chatSessionManagementPort = port,
+                gesturePolicy = object : TestGestureApi {
+                    override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
+                        // A genuine admission through the production row executor, not a
+                        // simulated successful business visit or receipt.
+                        assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
+                        commands += command
+                        return GestureSubmission.ACCEPTED
+                    }
+                },
+                taskCoordinator = tasks, recoveryTransactionManager = manager,
+                privateMessagesCheckpointRepository = repository,
+                targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
+                inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+                fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
+            )
+            assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(logs.any { it.contains("统一恢复[CHECKPOINT_LOADED]") })
+            assertTrue(commands.isEmpty())
+            assertEquals(0, port.sessionListSamples)
+            runUntil(scheduler, 80) { logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") } }
+            assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
+            assertTrue(logs.any { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
+            assertTrue(commands.isEmpty())
+            assertEquals("No list action before the independent startup proof", 0, port.sessionListSamples)
+            assertEquals(0, port.messageWorkAreaEntryAttempts)
+            assertFalse(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
+
+            // An ordinary observation while the three-snapshot proof is pending cannot
+            // duplicate the startup verifier or grant permission to open a conversation.
+            observeRecovery(runtime)
+            assertTrue(commands.isEmpty())
+            assertEquals(0, port.sessionListSamples)
+            runUntil(scheduler, 80) { port.pendingSessionListSample != null }
+            assertTrue(logs.any { it.contains("AI 启动导航[STABILITY_SAMPLE]") })
+            assertTrue(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
+            assertEquals(1, logs.count { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
+            assertEquals(0, port.messageWorkAreaEntryAttempts)
+            assertTrue(commands.isEmpty())
+            assertEquals(1, port.sessionListSamples)
+            assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
+            assertTrue(persisted?.attemptedSessionKeys?.contains(completedKey) == true)
+            assertFalse(persisted?.attemptedSessionKeys?.contains(nextKey) == true)
+            assertEquals(SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP.name, persisted?.phase)
+
+            // Exercise the existing asynchronous sample continuation; no manual page
+            // event or direct list handler is needed after the callback.
+            requireNotNull(port.pendingSessionListSample).invoke(null)
+            port.pendingSessionListSample = null
+            runUntil(scheduler, 80) { commands.isNotEmpty() }
+            assertEquals(GestureKind.TAP, commands.single().kind)
+            assertEquals(listOf(next.nameText), port.resolvedTapCandidateNames)
+            assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
+            assertTrue(persisted?.attemptedSessionKeys?.contains(completedKey) == true)
+            assertEquals(0, port.messageReads)
+            assertEquals(0, port.navigateBackCalls)
         }
 
         /** Ordinary list-origin identity capture (not the observed-detail startup path). */
