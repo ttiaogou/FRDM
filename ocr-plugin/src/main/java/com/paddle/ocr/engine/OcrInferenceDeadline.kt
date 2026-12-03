@@ -217,7 +217,7 @@ internal fun scheduleElapsedDeadlineWatchdog(
     val initialDelay = (dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)
     val task = Runnable {
         try {
-            if (nowMs() >= dueAtMs || recheckBeforeDue) onDue()
+            if (nowMs() >= dueAtMs) onDue() else if (recheckBeforeDue) onDue()
         } catch (failure: Throwable) {
             // ScheduledExecutorService suppresses all later runs when a periodic task throws.
             // Report best-effort and keep rechecking the same absolute deadline.

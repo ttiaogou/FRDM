@@ -2131,6 +2131,36 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
             cursor = index + len(token)
         return source
 
+    def callback_outside_guard_lock(start: str, end: str, callback: str) -> None:
+        body = section(hard, start, end)
+        source = mask_kotlin_non_code(body)
+        callback_at = source.find(callback)
+        if callback_at < 0:
+            issues.append(f"L10 recovery callback missing from {start}")
+            return
+        lock_positions = [match.start() for match in re.finditer(r"synchronized\s*\(lock\)", source)]
+        if not lock_positions:
+            issues.append(f"L10 recovery state claim missing from {start}")
+            return
+        for lock_at in lock_positions:
+            open_at = source.find("{", lock_at)
+            if open_at < 0:
+                issues.append(f"L10 malformed recovery lock in {start}")
+                return
+            depth = 0
+            close_at = -1
+            for index in range(open_at, len(source)):
+                if source[index] == "{":
+                    depth += 1
+                elif source[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        close_at = index
+                        break
+            if close_at < 0 or open_at < callback_at < close_at:
+                issues.append(f"L10 recovery callback must run outside guard lock: {start}")
+                return
+
     order(ort, "fun <T> withInferenceDeadline(", "fun checkInferenceDeadline(",
           "check(activeRequest == null)", "val options = OrtSession.RunOptions()",
           "options.setTerminate(true)", "activeRequest = scope", "scheduleElapsedDeadlineWatchdog(",
@@ -2153,7 +2183,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
         source = code_by_path.get(deadline, "") + code_by_path.get(service, "")
         if required not in source:
             issues.append(f"L10 OCR deadline contract missing: {required}")
-    if "if (!deadline.isHardExitDue()) return false" not in code_by_path.get(hard, ""):
+    if "if (!deadline.isHardExitDue()) return null" not in code_by_path.get(hard, ""):
         issues.append("L10 recovery guard must observe the shared inference deadline")
     if "EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS" not in code_by_path.get(manager, ""):
         issues.append("L10 OCR host request deadline must cross the plugin boundary")
@@ -2173,8 +2203,15 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "executor.scheduleWithFixedDelay(", "if (nowMs() >= dueAtMs) onDue()",
           "ELAPSED_DEADLINE_RECHECK_MS = 250L")
     order(deadline, "fun complete(", "fun hardDeadlineAtMs(", "checkActive()", "status = Status.COMPLETED", "retired = true")
-    order(hard, "fun escalateOnce(", "fun finish(",
-          "if (finished || escalated) return false", "escalated = true", "escalate(reason)")
+    order(hard, "fun escalateOnce(", "fun finish()",
+          "val claimed = synchronized(lock)", "if (finished || escalated) false",
+          "escalated = true", "if (!claimed) return false", "escalate(reason)")
+    order(hard, "fun escalateIfDue()", "fun observeInferenceDeadline(",
+          "val reason = synchronized(lock)", "if (finished || escalated) return false",
+          "dueReasonLocked()?.also { escalated = true }", "} ?: return false", "escalate(reason)")
+    callback_outside_guard_lock("fun escalateIfDue()", "fun observeInferenceDeadline(", "escalate(reason)")
+    callback_outside_guard_lock("private fun escalateOnce(", "fun finish()", "escalate(reason)")
+    callback_outside_guard_lock("fun finish()", "companion object", "reason?.let(escalate)")
     order(hard, "companion object", None,
           "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
     order(hard, "fun escalateIfDue(", "fun escalateReleaseFailure(",

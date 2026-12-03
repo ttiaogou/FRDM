@@ -41,7 +41,8 @@ internal class OcrEngineRecoveryGuard(
     private fun dueReasonLocked(): String? {
         val deadline = inferenceDeadline
         if (phase == Phase.INFERENCE && deadline != null) {
-            return if (deadline.isHardExitDue()) "EXIT_GRACE_EXPIRED" else null
+            if (!deadline.isHardExitDue()) return null
+            return "EXIT_GRACE_EXPIRED"
         }
         val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS
         if (nowMs() - startedAtMs < budgetMs) return null

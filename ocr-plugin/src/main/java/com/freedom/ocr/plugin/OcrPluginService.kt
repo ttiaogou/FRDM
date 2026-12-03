@@ -358,9 +358,7 @@ class OcrPluginService : Service() {
         }, phase, inferenceDeadline)
         val watchdog = try {
             scheduleElapsedDeadlineWatchdog(
-                RECOVERY_WATCHDOG,
-                SystemClock::elapsedRealtime,
-                dueAt,
+                RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt,
                 recheckBeforeDue = inferenceDeadline != null,
                 onFailure = { failure ->
                     recovery.escalateWatchdogFailure("WATCHDOG_TASK_FAILED_${failure.javaClass.simpleName}")
