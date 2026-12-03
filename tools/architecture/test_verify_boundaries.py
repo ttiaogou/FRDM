@@ -163,6 +163,17 @@ class ArchitectureVerifierUnitTest(unittest.TestCase):
             (runtime, "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "true"),
             (runtime, "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED", "false"),
             (runtime, "checkpointNextCursorKey = currentSessionKey", "checkpointNextCursorKey = null"),
+            (runtime, "if (!completePrivateBusinessObservation(", "if (completePrivateBusinessObservation("),
+            (runtime, "traversal.markCurrentUnfinishedReturnPending", "traversal.unprotectedTerminal"),
+            (runtime, "traversal.retireTerminalReturns", "traversal.unprotectedRetirement"),
+            (business + "PrivateMessagesTraversalTaskExecutor.kt",
+             "persist(before.copy(unfinishedSessions = before.unfinishedSessions.map {",
+             "skipSave(before.copy(unfinishedSessions = before.unfinishedSessions.map {"),
+            (business + "PrivateMessagesTraversalTaskExecutor.kt",
+             "persist(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys },",
+             "skipSave(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys },"),
+            (runtime, "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
+             "taskOwnership.clearPrivateQuotaReceipt()"),
         ):
             with self.subTest(path=path, old=old):
                 code = dict(self.recovery_code)

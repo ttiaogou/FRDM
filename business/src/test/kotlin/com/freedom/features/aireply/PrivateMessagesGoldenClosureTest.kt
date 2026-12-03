@@ -479,7 +479,8 @@ class PrivateMessagesGoldenClosureTest {
      * unfinished ledger, not a guessed successful navigation or a saved locator. */
     private fun verifyInterruptedTapAndTerminalReturnMemory() {
         val unread = candidate(0, "interrupted contact", ChatUnreadStatus.UNREAD)
-        val read = unread.copy(unreadStatus = ChatUnreadStatus.READ)
+        val read = candidate(0, "interrupted contact", ChatUnreadStatus.READ)
+        assertEquals(key(unread), key(read))
         val inbox = snapshot(read).copy(windowGeneration = 1L)
         val detail = inbox.copy(pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE,
             chatTitleText = "与${unread.nameText}对话", messageListTarget = unread.rowTarget)
