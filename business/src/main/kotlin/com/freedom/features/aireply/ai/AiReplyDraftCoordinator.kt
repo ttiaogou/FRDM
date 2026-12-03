@@ -1083,7 +1083,7 @@ class AiReplyDraftCoordinator(
                 return@schedule
             }
             // 消息边界由模型决定；现有输入节奏仍负责将每条消息按
-            // 2～3 个字素簇逐段写入。第一阶段在完整草稿验证后停止，
+            // 1～3 个字素簇随机分段写入。第一阶段在完整草稿验证后停止，
             // 不得在该阶段提交发送手势。
             val parsedMessages = ReplyMessageSegments.parse(decision.draft)
             onLog(
@@ -1233,7 +1233,7 @@ class AiReplyDraftCoordinator(
     private fun writeMessageSegment(target: ChatDraftInputTarget, segmentIndex: Int, requestGeneration: Long) {
         val message = activeMessageSegments.getOrNull(segmentIndex).orEmpty()
         if (message.isBlank()) { finish("DRAFT_SEGMENT_EMPTY", requestGeneration); return }
-        writeMessageChunk(target, segmentIndex, DraftSegments.split(message), 0, "", requestGeneration)
+        writeMessageChunk(target, segmentIndex, DraftSegments.split(message, chooseRandomInt), 0, "", requestGeneration)
     }
 
     private fun writeMessageChunk(target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
@@ -1340,7 +1340,7 @@ class AiReplyDraftCoordinator(
         }
         updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.DRAFT_APPLIED)
         updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
-        sendMessageSegment(target, message, segmentIndex, requestGeneration)
+        sendMessageSegment(target, message, segmentIndex, requestGeneration, verifiedChunks = chunks)
     }
 
     /** The original request owns one continuation. Re-read the exact composer via the
@@ -1413,18 +1413,20 @@ class AiReplyDraftCoordinator(
         return true
     }
 
-    private fun sendMessageSegment(target: ChatDraftInputTarget, message: String, segmentIndex: Int, requestGeneration: Long) {
+    private fun sendMessageSegment(target: ChatDraftInputTarget, message: String, segmentIndex: Int,
+                                   requestGeneration: Long, verifiedChunks: List<String>? = null) {
         if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
         if (synchronized(lock) { pendingSendConfirmation != null }) return
         if (!isAiReplyActive()) {
             if (retainedDraftLease(target, requestGeneration)) {
                 if (synchronized(lock) { pendingSendControl != null }) schedulePendingSendControlRetry()
-                else {
-                    val chunks = DraftSegments.split(message)
-                    if (chunks.isNotEmpty())
-                        recoverMessageChunk(target, segmentIndex, chunks, chunks.lastIndex,
-                            chunks.dropLast(1).joinToString(""), requestGeneration,
-                            writeUnconfirmed = false, attempt = 1)
+                else if (!verifiedChunks.isNullOrEmpty()) {
+                    // The just-verified write transaction already owns its random boundaries.
+                    // A restored PENDING_SEND is read-only and uses its existing retry path;
+                    // neither case may create a second random chunk plan for the same draft.
+                    recoverMessageChunk(target, segmentIndex, verifiedChunks, verifiedChunks.lastIndex,
+                        verifiedChunks.dropLast(1).joinToString(""), requestGeneration,
+                        writeUnconfirmed = false, attempt = 1)
                 }
             }
             return

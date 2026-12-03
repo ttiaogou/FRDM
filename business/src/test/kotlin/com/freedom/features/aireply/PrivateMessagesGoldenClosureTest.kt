@@ -263,6 +263,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
+        GoldenRuntimeFailureInjections.verifyDraftSegmentationBoundaries()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
@@ -888,11 +889,58 @@ internal object GoldenRuntimeFailureInjections {
             }
         }
 
+        /** Real shared segmenter: force every eligible length without statistical/flaky assertions. */
+        fun verifyDraftSegmentationBoundaries() {
+            val matcher = java.util.regex.Pattern.compile("\\X")
+            fun graphemes(value: String): List<String> {
+                val matches = matcher.matcher(value)
+                val result = mutableListOf<String>()
+                while (matches.find()) result += matches.group()
+                return result
+            }
+            val samples = listOf(
+                listOf("你", "好", "呀", "今", "天", "见"),
+                listOf("e\u0301", "👩‍👩‍👧‍👦", "👍🏽", "🇨🇳", "✈️", "1️⃣"),
+                listOf("a", "\r\n", "b", "c", "d"),
+                listOf("a", "b"), listOf("a", "b", "c"),
+                listOf("👩🏽‍💻"), listOf("e\u0301"), listOf("🇨🇳")
+            )
+            for (units in samples) {
+                val message = units.joinToString("")
+                assertEquals(units, graphemes(message))
+                for (choice in 0..2) {
+                    val chunks = DraftSegments.split(message) { min, max ->
+                        assertTrue(min <= max)
+                        (min + choice).coerceAtMost(max)
+                    }
+                    assertEquals(message, chunks.joinToString(""))
+                    assertEquals(units, chunks.flatMap(::graphemes))
+                    assertTrue(chunks.all { graphemes(it).size in 1..3 })
+                    assertEquals(units.size == 1, chunks.size == 1)
+                }
+            }
+            val plain = "abcdefghijk"
+            assertEquals(1, DraftSegments.split(plain) { min, _ -> min }.first().length)
+            assertEquals(2, DraftSegments.split(plain) { min, max -> (min + 1).coerceAtMost(max) }.first().length)
+            assertEquals(3, DraftSegments.split(plain) { _, max -> max }.first().length)
+            for (choice in 0..2) {
+                assertEquals("ab，", DraftSegments.split("ab，cdef") { min, max ->
+                    (min + choice).coerceAtMost(max)
+                }.first())
+                assertEquals("go", DraftSegments.split("go cat") { min, _ -> min }.first())
+                // A word longer than three clusters must still respect the hard bound.
+                assertTrue(DraftSegments.split("abcdefgh") { _, max -> max }.all { it.length <= 3 })
+            }
+            var draws = 0
+            assertEquals(listOf("👍🏽"), DraftSegments.split("👍🏽") { _, _ -> draws++; 0 })
+            assertEquals(0, draws)
+        }
+
         fun verifyDraftChunkRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
             val secondAnswer = "明天再聊呀"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
-                    "MODEL_READY_LOST", "RUNTIME_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
+                    "MODEL_READY_LOST", "RUNTIME_READY_LOST", "FINAL_VERIFY_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
                     "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")) {
                 val multiSegment = scenario in setOf("NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED")
                 val modelDraft = if (multiSegment) "$answer\\n$secondAnswer" else answer
@@ -915,6 +963,17 @@ internal object GoldenRuntimeFailureInjections {
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
+                var splitDraws = 0
+                var fullDraftReads = 0
+                var finalReadyLossInjected = false
+                val dwellDraws = mutableListOf<Long>()
+                val chooseLength: (Int, Int) -> Int = { min, _ -> min }
+                val expectedChunks = DraftSegments.split(answer, chooseLength)
+                val expectedSplitDraws = run {
+                    var count = 0
+                    DraftSegments.split(answer) { min, _ -> count++; min }
+                    count
+                }
                 var privateBaselineCaptures = 0
                 var greetingBaselineCaptures = 0
                 val historicalOutgoing = batch.messages.single().copy(
@@ -959,9 +1018,18 @@ internal object GoldenRuntimeFailureInjections {
                                 ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED, "INPUT_SET_TEXT_REJECTED")
                             else ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
                         }
-                        override fun verifyDraft(target: ChatDraftInputTarget, text: String) = ChatDraftInputResult(
-                            if (!ready) ChatDraftInputStatus.STALE_CHAT
-                            else if (composer == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
+                        override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult {
+                            val verified = ready && composer == text
+                            if (verified && text == answer) {
+                                fullDraftReads++
+                                if (scenario == "FINAL_VERIFY_READY_LOST" && fullDraftReads == 2 && !finalReadyLossInjected) {
+                                    finalReadyLossInjected = true
+                                    runtimeReady = false
+                                }
+                            }
+                            return ChatDraftInputResult(if (!ready) ChatDraftInputStatus.STALE_CHAT
+                                else if (verified) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
+                        }
                     },
                     scheduler = scheduler, isAiReplyActive = { runtimeReady }, onLog = {},
                     createGateway = { EngineBackedAiDecisionGateway(object : AiModelProvider {
@@ -972,7 +1040,18 @@ internal object GoldenRuntimeFailureInjections {
                                 "fake", "fake", TokenUsage(10, 20), "stop")
                         }
                     }, AiModelCloudConsent { true }) },
-                    backgroundExecutor = Executor { it.run() }, nowMillis = { 1L }, chooseRandomInt = { min, _ -> min },
+                    backgroundExecutor = Executor { it.run() }, nowMillis = { 1L }, chooseRandomInt = { min, max ->
+                        if (min == 500 && max == 900) {
+                            // Exercise both actual dwell endpoints without wall-clock sleep.
+                            val selected = if (dwellDraws.size % 2 == 0) min else max
+                            dwellDraws += selected.toLong()
+                            selected
+                        } else {
+                            assertTrue(min == 0 && max in 1..2)
+                            splitDraws++
+                            chooseLength(min, max)
+                        }
+                    },
                     sendPort = object : ChatDraftSendPort {
                         override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
                             assertEquals(lease, target.taskLease)
@@ -1007,6 +1086,20 @@ internal object GoldenRuntimeFailureInjections {
                     continue
                 }
                 runUntil(scheduler, 30) { writes.size == 1 }
+                assertEquals(expectedChunks.first(), writes.single())
+                assertEquals(expectedSplitDraws, splitDraws)
+                if (scenario != "WRITE_APPLIED_UNKNOWN") {
+                    assertTrue(scheduler.hasPendingDelay(500L))
+                    assertEquals(0, sendCalls)
+                }
+                if (scenario == "FINAL_VERIFY_READY_LOST") {
+                    runUntil(scheduler, 30) { finalReadyLossInjected }
+                    assertEquals(answer, composer)
+                    assertEquals(0, sendCalls)
+                    assertEquals(expectedSplitDraws, splitDraws)
+                    assertTrue(coordinator.isPending)
+                    runtimeReady = true
+                }
                 if (scenario == "RUNTIME_READY_LOST") {
                     runtimeReady = false
                     repeat(7) { scheduler.runNext() }
@@ -1054,7 +1147,12 @@ internal object GoldenRuntimeFailureInjections {
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
                 assertEquals(1, modelCalls)
-                assertEquals(DraftSegments.split(answer).size, writes.size)
+                assertEquals(expectedChunks.size, writes.size)
+                assertEquals(expectedChunks.indices.map { expectedChunks.take(it + 1).joinToString("") }, writes)
+                assertEquals(expectedSplitDraws, splitDraws)
+                assertTrue(dwellDraws.size >= writes.size)
+                assertTrue(dwellDraws.all { it in 500L..900L })
+                assertTrue(dwellDraws.containsAll(listOf(500L, 900L)))
                 assertEquals(answer, composer)
                 assertEquals(if (scenario == "SEND_UNKNOWN") 1 else 2, sendCalls)
                 // The other business's baseline cannot be borrowed, including on a retry.
