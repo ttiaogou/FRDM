@@ -144,7 +144,7 @@ class BrowseGoldenClosureTest {
         assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, returned)
 
         assertEquals(
-            listOf("TARGET:opened:object-1", "DETAIL:confirmed", "IMAGES:3-confirmed",
+            listOf("TARGET:opened:object-1", "DETAIL:confirmed", "IMAGES:confirmed",
                 "BACK:position-verified", "TARGET:opened:object-2"),
             runProductionBrowseRuntimeClosure()
         )
@@ -160,6 +160,7 @@ class BrowseGoldenClosureTest {
         val events = mutableListOf<String>()
         val targets = listOf("object-1", "object-2")
         var targetIndex = 0
+        var plannedSwipeCount = 0
         lateinit var runtime: AccountBrowseRuntime
         val noAction: () -> Unit = {}
         runtime = AccountBrowseRuntime(
@@ -208,6 +209,7 @@ class BrowseGoldenClosureTest {
                         navigationActionVerifyTimeoutMs = 100L,
                         addLog = {}
                     )
+                    plannedSwipeCount = requireNotNull(runtime.session.imagePagingProgress?.plan).swipeCount
                     runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
                 },
                 returnFromDetailPage = {
@@ -229,7 +231,8 @@ class BrowseGoldenClosureTest {
                 },
                 waitForImageBrowserReturn = {
                     val confirmedSwipes = requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes
-                    events += "IMAGES:$confirmedSwipes-confirmed"
+                    assertEquals(plannedSwipeCount, confirmedSwipes)
+                    events += "IMAGES:confirmed"
                     runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE)
                 },
                 waitForDetailRestabilize = {
