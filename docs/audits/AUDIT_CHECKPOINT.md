@@ -144,3 +144,10 @@
 - 对全仓完全相同的测试方法体再次核验，确认同一 `AiReplyObservationRuntimeTest` 内三次UNKNOWN点击重复场景和启动期文本变更/滚动重复场景使用同一 helper、同一事件序列和同一断言。以 `EQUIVALENT_MERGED` 记录：`unknownInteractionDoesNotStartManualHandoffEscalation`、`eventBurstDoesNotCreateAQuietPeriodTaskGate` → `threeUnknownClicksDoNotTriggerTaskProtection`；`unknownPageEventsDoNotChangeTheCurrentTaskLease` → `unknownStartupPageEventsDoNotCreateLegacyHold`。共移除3个重复 `@Test` 副本；该源从230降至227，其余测试方法顺序不变。
 - 本批四个测试文件总计从747降至744个 `@Test` 标注；测试源文件数量不变，没有更改生产代码、三条闭环入口或24项待裁决冲突。待本提交CI复验。
 - CI审查确认：所有模块测试仍仅由一次Gradle调用执行；架构门禁与测试并行，两个APK构建并行。额外Gradle构建没有可证明的重复执行可删除；合并任务会牺牲并行及独立门禁且无测量数据支持，本轮不改工作流。参数化及其他相似但输入/失败边界不同的场景继续保留审查。
+
+
+### 第五阶段第四批 CI 门禁映射修正（2026-12-03）
+
+- CI #1402 / run 47030646366 对 HEAD `c74dbd6f9d3ff0a7a651a0199b200888e9c84f03` 的架构检测、全模块 Gradle 测试及 Freedom/OCR debug APK 均通过；业务证据门禁失败。失败不是测试断言或执行失败，而是 `component_cases` 仍要求三项已合并副本的方法名。
+- 三项原方法与现存代表用例位于同一 `AiReplyObservationRuntimeTest`，逐项使用相同 helper、事件序列和断言：两项映射至 `threeUnknownClicksDoNotTriggerTaskProtection`，一项映射至 `unknownStartupPageEventsDoNotCreateLegacyHold`。两个代表用例已在 component evidence 中要求并通过执行。
+- 修正只从 `business_capability_evidence.json` 移除三个已删除的重复方法名；代表用例要求保持，CI 验证器、测试、断言、生产代码和24项契约冲突均未改。修正后的全量 CI 待执行。
