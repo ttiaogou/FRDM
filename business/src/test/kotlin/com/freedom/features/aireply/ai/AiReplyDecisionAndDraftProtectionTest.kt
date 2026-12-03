@@ -37,6 +37,7 @@ import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 private class Scheduler : TaskScheduler {
     val tasks = mutableListOf<() -> Unit>()
