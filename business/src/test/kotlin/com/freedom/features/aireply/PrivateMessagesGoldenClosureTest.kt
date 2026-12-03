@@ -265,6 +265,9 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
+        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(historicalRead = true)
+        GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(
+            historicalRead = true, historicalLinkAvailable = true)
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
         GoldenRuntimeFailureInjections.verifyDraftSegmentationBoundaries()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
@@ -1235,6 +1238,11 @@ internal object GoldenRuntimeFailureInjections {
                         val unlinked = coordinator.confirmSendTransaction(fresh, snapshot, 1L, "wrong-request")
                         assertEquals(SendConfirmationResult.UNKNOWN, unlinked.status)
                         assertFalse(coordinator.isSendConfirmationPending)
+                        assertTrue(coordinator.isConversationReturnBlocked)
+                        assertTrue(coordinator.needsHistoricalSendRead(snapshot))
+                        assertFalse(coordinator.needsHistoricalSendRead(snapshot.copy(chatTitleText = "与其他联系人对话")))
+                        assertFalse(coordinator.generateVisibleDraft(batch, snapshot, taskId = taskId))
+                        assertEquals(1, modelCalls)
                         assertEquals(previousWrites, writes)
                         assertEquals(2, sendCalls)
                         val rebuilt = coordinator.confirmSendTransaction(
@@ -1243,6 +1251,7 @@ internal object GoldenRuntimeFailureInjections {
                         assertEquals(SendConfirmationResult.WAITING, rebuilt.status)
                         assertNull(rebuilt.finalSendConfirmationId)
                         assertTrue(coordinator.isSendConfirmationPending)
+                        assertFalse(coordinator.needsHistoricalSendRead())
                         assertNull(coordinator.nextSegmentConfirmedObservationId)
                         assertEquals(previousWrites, writes)
                         assertEquals(first, segments[first.taskId])
@@ -1419,7 +1428,13 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, port.navigateBackCalls)
         }
 
-        fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {
+        fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(
+            historicalRead: Boolean = false, historicalLinkAvailable: Boolean = false
+        ) {
+            var historicalHeld = false
+            var historicalConversation: String? = null
+            val originalRequestKey = "a".repeat(64)
+            var historicalRechecks = 0
             val scheduler = FakeScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             val diagnostics = mutableListOf<RunDiagnosticInput>()
@@ -1437,6 +1452,19 @@ internal object GoldenRuntimeFailureInjections {
                 gesturePolicy = NoOpGestureApi, taskCoordinator = coordinator,
                 recoveryTransactionManager = manager, targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true }, onLog = logs::add,
+                isConversationDraftPending = { historicalHeld },
+                isHistoricalSendReadPending = { snapshot ->
+                    historicalHeld && (snapshot == null || snapshot.conversationIdentityKey() == historicalConversation)
+                },
+                observedPrivateJournalAdmitted = { _, _, _, key ->
+                    historicalHeld && historicalLinkAvailable && key == originalRequestKey
+                },
+                onRecoveredPrivateSendTransaction = { _, _, _, key ->
+                    assertTrue(historicalHeld && historicalLinkAvailable)
+                    assertEquals(originalRequestKey, key)
+                    historicalRechecks++
+                    ReplySendTransactionOutcome(SendConfirmationResult.UNKNOWN, null)
+                },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
@@ -1485,6 +1513,13 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.any { it.contains("OBSERVED_PRIVATE_BUSINESS_ADMITTED") })
             val gate = recoveryWriteGate(runtime, coordinator, PrivateMessagesTaskController.TASK_ID)
             assertTrue(gate.permits(UiWriteScope.AI_COMPOSER))
+            historicalConversation = original.conversationIdentityKey()
+            if (historicalLinkAvailable) {
+                val executor = AiReplyObservationRuntime::class.java.getDeclaredField("privateMessagesTraversalTaskExecutor")
+                    .apply { isAccessible = true }.get(runtime) as PrivateMessagesTraversalTaskExecutor
+                assertTrue(executor.recordVerifiedVisitReplyRequestKey(originalRequestKey))
+            }
+            historicalHeld = historicalRead
             assertTrue(requestRecovery(runtime, PrivateMessagesTaskController.TASK_ID, "OBSERVED_DETAIL_DEPARTED"))
             assertReplyWritesBlocked(gate, coordinator, UiWriteScope.AI_COMPOSER)
             val pending = requireNotNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
@@ -1513,6 +1548,28 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.any { it.contains("AI 聊天详情恢复[RECOVERY_VERIFIED]") })
             assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.currentLease()?.taskId)
             assertEquals(0, port.navigateBackCalls)
+            if (historicalRead) {
+                assertTrue(logs.any { it.contains("AI 历史事务恢复[PAGE_VERIFIED_ONLY]") })
+                // A missing link blocks the matcher, not the read. An exact linked visit
+                // with unresolved send evidence retries the same read, not page recovery.
+                assertTrue(logs.any { it.contains("AI 历史事务读取[READ_ONLY_RECHECK]") })
+                if (historicalLinkAvailable) {
+                    assertTrue(historicalRechecks > 0)
+                    assertTrue(logs.any { it.contains("UNKNOWN_PROOF_ONLY") })
+                } else {
+                    assertEquals(0, historicalRechecks)
+                    assertTrue(logs.any { it.contains("AI 历史事务读取[ORIGINAL_JOURNAL_WAIT]") })
+                }
+                assertTrue(logs.any { it.contains("READ_ONLY_RETRY_SCHEDULED") })
+                val readCount = port.messageReads
+                val recheckCount = historicalRechecks
+                observeRecovery(runtime)
+                assertTrue(port.messageReads > readCount)
+                if (historicalLinkAvailable) assertTrue(historicalRechecks > recheckCount)
+                assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
+                assertEquals(0, port.navigateBackCalls)
+                assertTrue(historicalHeld)
+            }
         }
 
         /** A route hold during entry search retains the task and only wakes a fresh read. */

@@ -158,6 +158,13 @@ class AiReplyDraftCoordinator(
     // 回复尝试应保留当前聊天页，直到新发出的消息得到确认。
     // 清除模型或输入的 pending 标志不代表消息发送成功。
     private var replyAwaitingConfirmedSend = false
+    /** Read-only scope for an obligation that has not yet been rehydrated. Never a send permit. */
+    private data class HistoricalReadScope(
+        val conversationKey: String,
+        val observationTaskId: String?,
+        val knownObligation: Boolean
+    )
+    private var historicalReadScope: HistoricalReadScope? = null
     private var sendConfirmationChecks = 0
     private var lastConfirmedSendId: String? = null
     private var activeMessageSegments: List<String> = emptyList()
@@ -265,6 +272,23 @@ class AiReplyDraftCoordinator(
     val isSendConfirmationPending: Boolean get() = synchronized(lock) {
         pendingSendConfirmation != null || pendingNextMessageSegment != null
     }
+    /**
+     * Distinct from isSendConfirmationPending: an unresolved journal needs observations
+     * before any executable transaction exists. The task identifies the current read
+     * route, not the historical business owner. Runtime still verifies the live binding.
+     */
+    fun needsHistoricalSendRead(snapshot: ChatPageSnapshot? = null): Boolean {
+        val taskId = captureTaskLease()?.taskId
+        return synchronized(lock) {
+            val scope = historicalReadScope ?: return@synchronized false
+            replyAwaitingConfirmedSend && pendingSendConfirmation == null &&
+                pendingNextMessageSegment == null && pendingSendControl == null &&
+                !pending.get() && !awaitingUserSend.get() && scope.observationTaskId == taskId &&
+                (snapshot == null || (snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.conversationIdentityKey() == scope.conversationKey))
+        }
+    }
+
     /** Only a durably confirmed preceding segment may authorize cached outgoing baseline evidence. */
     val nextSegmentConfirmedObservationId: String? get() = synchronized(lock) {
         pendingNextMessageSegment?.takeIf {
@@ -291,6 +315,7 @@ class AiReplyDraftCoordinator(
         pendingSendControl = null
         pending.set(false)
         awaitingUserSend.set(false)
+        historicalReadScope = null
         replyAwaitingConfirmedSend = false
         sendConfirmationChecks = 0
         onLog("收到招呼未确认发送[MANUAL_RETURN_DEFERRED]：保留SENT_UNCONFIRMED记录；释放当前聊天页，不重发")
@@ -398,6 +423,7 @@ class AiReplyDraftCoordinator(
             pendingSendConfirmation = null
             pendingNextMessageSegment = null
             readOnlyRecoveredMatch = null
+            historicalReadScope = null
             replyAwaitingConfirmedSend = false
             sendConfirmationChecks = 0
             lastConfirmedSendId = null
@@ -471,6 +497,8 @@ class AiReplyDraftCoordinator(
         },
         recoveredPrivateRequestKey: String? = null
     ): Boolean {
+        if (synchronized(lock) { historicalReadScope != null })
+            return reject("HISTORY_SEND_READ_REQUIRED")
         val policy = policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }
             ?: return reject("AI_TASK_POLICY_NOT_REGISTERED")
         // A greeting must remain current-window-only even if a caller supplies history
@@ -599,7 +627,8 @@ class AiReplyDraftCoordinator(
                 .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
             if (!composerVerified) return reject("PENDING_SEND_RESTORE_REQUIRES_VERIFIED_COMPOSER")
             synchronized(lock) {
-                if (pendingSendConfirmation != null || pending.get()) return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
+                if (pendingSendConfirmation != null || pending.get() || historicalReadScope != null)
+                    return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
                 activeMessageKey = dedupeKey
                 activeRequestId = current.requestId
                 activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
@@ -653,6 +682,7 @@ class AiReplyDraftCoordinator(
             userId = contactId
         )
         val requestGeneration = synchronized(lock) {
+            if (historicalReadScope != null) return reject("HISTORY_SEND_READ_REQUIRED")
             if (awaitingUserSend.get()) return reject("DRAFT_AWAITING_USER_SEND")
             if (pending.get()) return reject("DRAFT_REQUEST_ALREADY_PENDING")
             if (dedupeKey in processedMessageKeys) return reject("DUPLICATE_INCOMING_MESSAGE")
@@ -1799,16 +1829,44 @@ class AiReplyDraftCoordinator(
         return true
     }
 
+    private fun holdHistoricalRead(scope: HistoricalReadScope, observationGeneration: Long): Boolean =
+        synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration)) return@synchronized false
+            val previous = historicalReadScope
+            if (previous != null && (previous.conversationKey != scope.conversationKey ||
+                    previous.observationTaskId != scope.observationTaskId)) return@synchronized false
+            // Never replace a live model/input/control/confirmation transaction with a read intent.
+            if (!pending.get() && !awaitingUserSend.get() && pendingSendControl == null &&
+                pendingSendConfirmation == null && pendingNextMessageSegment == null
+            ) historicalReadScope = scope.copy(knownObligation = scope.knownObligation ||
+                previous?.knownObligation == true)
+            replyAwaitingConfirmedSend = true
+            true
+        }
+
     private fun restoreUncertainSendConfirmation(
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
         recoveredPrivateOpenedAtMillis: Long? = null,
         recoveredPrivateRequestKey: String? = null
     ): SendConfirmationResult {
         val observationGeneration = generation.get()
-        val conversationKey = snapshot.conversationIdentityKey() ?: return SendConfirmationResult.NOT_PENDING
-        val repository = replySegmentTaskRepository ?: return SendConfirmationResult.NOT_PENDING
+        val previousScope = synchronized(lock) { historicalReadScope }
+        val conversationKey = snapshot.conversationIdentityKey()
+            ?: return if (previousScope != null) SendConfirmationResult.UNKNOWN else SendConfirmationResult.NOT_PENDING
+        val scope = HistoricalReadScope(conversationKey, captureTaskLease()?.taskId, knownObligation = false)
+        if (previousScope != null && (previousScope.conversationKey != scope.conversationKey ||
+                previousScope.observationTaskId != scope.observationTaskId)) {
+            onLog("AI 历史事务读取[ORIGINAL_SCOPE_WAIT]：原会话或读取业务未复核；不读取其他事务、不重发")
+            return SendConfirmationResult.UNKNOWN
+        }
+        val repository = replySegmentTaskRepository ?: return if (previousScope != null)
+            SendConfirmationResult.UNKNOWN else SendConfirmationResult.NOT_PENDING
         val all = runCatching { repository.findByConversation(conversationKey) }.getOrNull()
-            ?: return SendConfirmationResult.UNKNOWN
+        if (all == null) {
+            if (holdHistoricalRead(scope, observationGeneration))
+                onLog("AI 历史事务读取[LEDGER_UNAVAILABLE]：账本不可用并非无任务；等待只读复核")
+            return SendConfirmationResult.UNKNOWN
+        }
         if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
         val uncertain = all.filter { it.status.requiresReadOnlySendVerification }
         if (uncertain.isEmpty()) {
@@ -1819,6 +1877,8 @@ class AiReplyDraftCoordinator(
                     group.any { it.status == ReplySegmentTaskStatus.SENT }
                 }
                 if (startedGroups.isNotEmpty()) {
+                    if (!holdHistoricalRead(scope.copy(knownObligation = true), observationGeneration))
+                        return SendConfirmationResult.UNKNOWN
                     val group = startedGroups.singleOrNull()?.sortedBy { it.segmentIndex }
                     val last = group?.lastOrNull()
                     val receipt = last?.confirmationId
@@ -1834,6 +1894,7 @@ class AiReplyDraftCoordinator(
                         synchronized(lock) {
                             if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
                             lastConfirmedSendId = receipt
+                            historicalReadScope = null
                             replyAwaitingConfirmedSend = false
                         }
                         return SendConfirmationResult.CONFIRMED
@@ -1850,19 +1911,32 @@ class AiReplyDraftCoordinator(
                         rebuildConfirmedPrefix(batch, snapshot, group, linkedOwner, recoveredPrivateRequestKey, observationGeneration)
                     ) return SendConfirmationResult.WAITING
                     // A partial queue is not permission to start a different model reply.
-                    synchronized(lock) {
-                        if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
-                        replyAwaitingConfirmedSend = true
-                    }
-                    onLog("AI 私聊业务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；不生成新草稿、不重发")
+                    onLog("AI 私聊业务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；" +
+                        "reason=${kind.name}；nextAction=READ_ONLY_HISTORY_RECHECK；不生成新草稿、不重发")
                     return SendConfirmationResult.UNKNOWN
+                }
+            }
+            synchronized(lock) {
+                if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+                // A successful read can release a transient lookup failure, but missing
+                // records cannot discharge a previously established historical obligation.
+                val waiting = historicalReadScope
+                if (waiting?.knownObligation == true) return SendConfirmationResult.UNKNOWN
+                if (waiting != null) {
+                    historicalReadScope = null
+                    replyAwaitingConfirmedSend = false
+                    onLog("AI 历史事务读取[LEDGER_AVAILABLE]：账本复核成功，未发现待确认历史发送")
                 }
             }
             return SendConfirmationResult.NOT_PENDING
         }
-        synchronized(lock) {
-            if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
-            replyAwaitingConfirmedSend = true
+        if (!holdHistoricalRead(scope.copy(knownObligation = true), observationGeneration))
+            return SendConfirmationResult.UNKNOWN
+        if (previousScope != null && scope.observationTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES &&
+            recoveredPrivateOpenedAtMillis == null
+        ) {
+            onLog("AI 历史事务读取[ORIGINAL_PRIVATE_VISIT_REQUIRED]：保留原发送义务；未确认原访问，不重建、不发送")
+            return SendConfirmationResult.UNKNOWN
         }
         val candidate = uncertain.singleOrNull()
         val segments = candidate?.let { current ->
@@ -1939,6 +2013,7 @@ class AiReplyDraftCoordinator(
             activeMessageKey = requestKey
             activeMessageSegments = segments.map { it.segmentContent }
             activeExistingOutgoingKeys = emptySet()
+            historicalReadScope = null
             replyAwaitingConfirmedSend = true
             readOnlyRecoveredMatch = null
             pendingSendConfirmation = PendingSendConfirmation(
@@ -2042,6 +2117,7 @@ class AiReplyDraftCoordinator(
                 activeLocalConservativeFallback = false
                 readOnlyRecoveredMatch = null
                 lastConfirmedSendId = null
+                historicalReadScope = null
                 replyAwaitingConfirmedSend = true
                 pendingNextMessageSegment = PendingNextMessageSegment(
                     owner.requestId, nextIndex, observationGeneration, batch.capturedAtMillis,

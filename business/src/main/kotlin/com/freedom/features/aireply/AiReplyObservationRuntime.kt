@@ -59,6 +59,7 @@ import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpoint
 import com.freedom.features.aireply.ports.PrivateMessagesTraversalCheckpointRepository
 import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
+import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRecord
 import com.freedom.features.aireply.ports.MomoSayHiTraversalCheckpointRepository
 import com.freedom.features.recovery.RecoveryCheckpointRestoreSource
@@ -108,6 +109,8 @@ class AiReplyObservationRuntime(
     private val isConversationDraftPending: () -> Boolean = { false },
     /** Read-only proof that an already submitted send still needs confirmation. */
     private val isSendConfirmationPending: () -> Boolean = { false },
+    /** Only the existing draft owner may request a scoped historical read before rehydration. */
+    private val isHistoricalSendReadPending: (ChatPageSnapshot?) -> Boolean = { false },
     /** Existing draft coordinator owns the confirmed segment and its exact observation ID. */
     private val nextSegmentConfirmedObservationId: () -> String? = { null },
     /** Releases only a greeting chat hold after a user-returned list; durable proof remains. */
@@ -425,14 +428,14 @@ class AiReplyObservationRuntime(
                     "AI 模式消息读取超时：异步适配器未在 ${timeoutMs}ms 内返回；" +
                         "已丢弃该读取代次并安排新鲜页面复核"
                 )
-                if (sessionRunStarted && isSendConfirmationPending()) {
+                if (sessionRunStarted && hasSendReadObligation()) {
                     scheduleDeferredSendProofRecheck("STRUCTURE_CALLBACK_TIMEOUT")
                 } else scheduleMessageListRetry()
             },
             onAdapterFailure = {
                 onLog("AI 模式消息读取失败：读取适配器异常；未保留消息正文")
                 cancelMessageReadRetry()
-                if (sessionRunStarted && isSendConfirmationPending()) {
+                if (sessionRunStarted && hasSendReadObligation()) {
                     scheduleDeferredSendProofRecheck("STRUCTURE_REQUEST_FAILED")
                 } else scheduleOcrReadRecheck("MESSAGE_READ_ADAPTER_FAILURE")
             },
@@ -2814,6 +2817,9 @@ class AiReplyObservationRuntime(
                 } else {
                     onLog("AI 发送恢复[RECOVERY_VERIFIED]：聊天详情页已连续双快照确认；重新读取消息，仅核验既有发送，不重发")
                 }
+                if (isHistoricalSendReadPending(inspection)) {
+                    onLog("AI 历史事务恢复[PAGE_VERIFIED_ONLY]：页面及租约已恢复；历史发送仍待只读核验")
+                }
                 readVisibleMessages(inspection) { result ->
                     completedRecoveryIdentity?.let { identity ->
                         recoveryTransactionManager?.recordBusinessRecovery(
@@ -2824,7 +2830,11 @@ class AiReplyObservationRuntime(
                         )
                     }
                 }
-                if (greetingDetailRecovery && isConversationDraftPending()) {
+                if (isHistoricalSendReadPending(null) && !messageReadCoordinator.isInFlight &&
+                    messageReadCoordinator.ocrAdmissionRetryTask == null
+                ) {
+                    scheduleDeferredSendProofRecheck("HISTORY_READ_AFTER_PAGE_RECOVERY")
+                } else if (greetingDetailRecovery && isConversationDraftPending()) {
                     scheduleReceivedGreetingsRecoveryRetry("原招呼草稿或发送事务仍待核验")
                 }
             } else if (targetTaskId == PRIVATE_MESSAGES_TASK_ID) {
@@ -2904,12 +2914,12 @@ class AiReplyObservationRuntime(
             return
         }
 
-        // A submitted send holds the page, but must not suppress read-only proof collection.
-        // The normal draft/gesture path remains blocked until the existing matcher confirms it.
-        if (isSendConfirmationPending()) {
+        // Both a submitted send and an unrehydrated historical obligation may require reads.
+        // Only the existing matcher/transaction may authorize progress, never this read gate.
+        if (hasSendReadObligation()) {
             pageObservationCoordinator.lastPageInspection = inspection
             val boundDetail = observation.status == ObservationStatus.CONFIRMED_PAGE &&
-                sessionRunStarted && if (receivedGreetingsTaskActive) {
+                hasSendReadObligation(inspection) && sessionRunStarted && if (receivedGreetingsTaskActive) {
                     ownsTask(RECEIVED_GREETINGS_TASK_ID) && greetingBindingRejectReason(inspection) == null
                 } else {
                     sessionManagerState == SessionManagerState.READING_SESSION &&
@@ -2923,8 +2933,12 @@ class AiReplyObservationRuntime(
                     onLog("AI 发送确认[READ_ONLY_RECHECK]：当前目标聊天与任务租约已验证；重新读取消息，不发送")
                 }
                 readVisibleMessages(inspection)
+                if (isHistoricalSendReadPending(null) && !messageReadCoordinator.isInFlight &&
+                    messageReadCoordinator.ocrAdmissionRetryTask == null
+                ) scheduleDeferredSendProofRecheck("HISTORY_READ_STILL_PENDING")
             } else {
-                val reason = sendConfirmationReadDeferredReason(
+                val reason = if (!hasSendReadObligation(inspection)) "HISTORY_ORIGINAL_SCOPE_WAIT"
+                else sendConfirmationReadDeferredReason(
                     inspection, observation.status == ObservationStatus.CONFIRMED_PAGE
                 )
                 onLog("AI 发送确认[READ_DEFERRED] reason=$reason；聊天页面或任务租约未验证；保留发送检查点，不重发")
@@ -5449,7 +5463,12 @@ class AiReplyObservationRuntime(
             return
         }
         if (sessionRunStarted) {
-            if (!receivedGreetingsTaskActive && continueDeferredPrivateReadReturn(snapshot)) return
+            if (isHistoricalSendReadPending(null) && !hasSendReadObligation(snapshot)) {
+                scheduleDeferredSendProofRecheck("HISTORY_ORIGINAL_SCOPE_WAIT")
+                return
+            }
+            if (!receivedGreetingsTaskActive && !isHistoricalSendReadPending(null) &&
+                continueDeferredPrivateReadReturn(snapshot)) return
             if (!receivedGreetingsTaskActive && privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed &&
                 sessionManagerState == SessionManagerState.READING_SESSION
             ) {
@@ -5461,7 +5480,7 @@ class AiReplyObservationRuntime(
                     observedPrivateDetailVerified(snapshot) &&
                     sessionManagerState == SessionManagerState.READING_SESSION &&
                     !privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed && messageReadCoordinator.ocrAdmissionRetryTask == null &&
-                    (!isConversationDraftPending() || isSendConfirmationPending() || isSendControlRecoveryPending())
+                    (!isConversationDraftPending() || hasSendReadObligation(snapshot) || isSendControlRecoveryPending())
                 ) messageReadCoordinator.request(snapshot, onRecoveryReadEvidence)
                 return
             }
@@ -5475,7 +5494,7 @@ class AiReplyObservationRuntime(
             if (receivedGreetingsTaskActive) {
                 // The region-refresh path reaches this entry too. Apply the same draft hold
                 // as full observation, while preserving pending-send and confirmed-return proof.
-                if (isConversationDraftPending() && !isSendConfirmationPending() &&
+                if (isConversationDraftPending() && !hasSendReadObligation(snapshot) &&
                     !isSendControlRecoveryPending() && receivedGreetingsTaskFlow.confirmedGreetingSend == null
                 ) return
                 // The authoritative entry includes task ownership, profile identity, header,
@@ -5606,7 +5625,7 @@ class AiReplyObservationRuntime(
      * This callback only requests a fresh snapshot; it never replays a gesture or draft.
      */
     private fun scheduleDeferredSendProofRecheck(reason: String) {
-        if (!isAiReplyActive() || !sessionRunStarted || !isSendConfirmationPending() ||
+        if (!isAiReplyActive() || !sessionRunStarted || !hasSendReadObligation() ||
             recoveryContext.pending
         ) return
         // Preserve an already queued proof read; repeated passive events or failures must
@@ -5623,7 +5642,8 @@ class AiReplyObservationRuntime(
      * same-conversation and same-task check before giving it to the unchanged send matcher.
      */
     private fun requestPendingSendConfirmationOcr(snapshot: ChatPageSnapshot) {
-        val confirmedBaselineId = nextSegmentConfirmedObservationId()
+        val historicalRead = isHistoricalSendReadPending(snapshot)
+        val confirmedBaselineId = if (historicalRead) null else nextSegmentConfirmedObservationId()
         val visit = messageReadCoordinator.draftVisitToken
         val runGeneration = currentRunGeneration()
         val greetingBinding = receivedGreetingsTaskFlow.greetingChatBinding.takeIf { receivedGreetingsTaskActive }
@@ -5642,7 +5662,8 @@ class AiReplyObservationRuntime(
                 scheduleDeferredSendProofRecheck("OCR_REQUEST_FAILED")
             }
         ) sendOcr@{ ocrBatch, _ ->
-            if (!isAiReplyActive() || !isSendConfirmationPending() || recoveryContext.pending ||
+            if (!isAiReplyActive() || !hasSendReadObligation() || recoveryContext.pending ||
+                (historicalRead && !isHistoricalSendReadPending(snapshot)) ||
                 visit != messageReadCoordinator.draftVisitToken || (sessionRunStarted && runGeneration != currentRunGeneration())
             ) {
                 onLog("AI 发送确认[OCR_STALE_IGNORED]：原发送事务或运行代次已变化")
@@ -5662,7 +5683,7 @@ class AiReplyObservationRuntime(
                 sessionManagerState == SessionManagerState.READING_SESSION &&
                     canPerformPrivateMessagesUiAction() && isVerifiedRecoveredPrivateDetail(fresh)
             }
-            if (!boundDetail || fresh == null ||
+            if (!boundDetail || fresh == null || (historicalRead && !isHistoricalSendReadPending(fresh)) ||
                 !isMessageReadResultCurrent(snapshot, ocrBatch, fresh)
             ) {
                 val reason = sendConfirmationOcrRejectionReason(
@@ -5693,33 +5714,54 @@ class AiReplyObservationRuntime(
             } else {
                 onLog("AI 消息段基线[REVALIDATED]：新鲜聊天与任务租约已验证；仅准备下一段，不确认新发送")
             }
-            val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
-            val transaction = if (observedBinding != null) {
-                val entry = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
-                val key = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact(observedBinding.observedVerifiedIdentity?.contactId)
-                if (entry == null || entry.replyRequestKey == null || entry.verifiedKey != key ||
-                    entry.conversationKey != fresh.conversationIdentityKey() || !observedPrivateDetailVerified(fresh) ||
-                    !runCatching { observedPrivateJournalAdmitted(ocrBatch, fresh, entry.openedAtMillis, entry.replyRequestKey) }.getOrDefault(false)
-                ) {
-                    scheduleDeferredSendProofRecheck("OBSERVED_PRIVATE_JOURNAL_WAIT")
-                    return@sendOcr
-                }
-                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, entry.openedAtMillis, entry.replyRequestKey)
-            } else if (recoveredVisit != null) {
-                val traversal = privateMessagesTraversalTaskExecutor
-                val candidate = currentSessionCandidate
-                if (traversal.currentUnfinishedSession() != recoveredVisit || candidate == null ||
-                    recoveredVisit.conversationKey != fresh.conversationIdentityKey() ||
-                    privateMessagesTraversalTaskExecutor.currentSessionBinding?.matchesRestoredChatSurface(fresh) != true ||
-                    !traversal.verifyUnfinishedIdentity(candidate)
-                ) {
-                    onLog("AI 私聊历史发送[STALE_REVISIT_IGNORED]：原访问或平台身份未重新确认；不补登记")
-                    scheduleDeferredSendProofRecheck("UNFINISHED_SESSION_IDENTITY_WAIT")
-                    return@sendOcr
-                }
-                onRecoveredPrivateSendTransaction(ocrBatch, snapshot, recoveredVisit.openedAtMillis, recoveredVisit.replyRequestKey)
-            } else onSendTransaction(ocrBatch, snapshot)
-            handleSendConfirmationResult(transaction, ocrBatch, snapshot)
+            dispatchBoundSendRead(ocrBatch, snapshot, fresh, recoveredVisit, historicalRead)
+        }
+    }
+
+    /** Existing source-specific journal/visit checks, shared by OCR and complete structure reads. */
+    private fun dispatchBoundSendRead(
+        batch: ChatMessageBatch,
+        snapshot: ChatPageSnapshot,
+        fresh: ChatPageSnapshot,
+        recoveredVisit: UnfinishedPrivateSession?,
+        historicalRead: Boolean
+    ) {
+        val observedBinding = privateMessagesTraversalTaskExecutor.currentSessionBinding?.takeIf { it.observedBusinessAdmitted }
+        val transaction = if (observedBinding != null) {
+            val entry = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
+            val key = ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact(observedBinding.observedVerifiedIdentity?.contactId)
+            if (entry == null || entry.replyRequestKey == null || entry.verifiedKey != key ||
+                entry.conversationKey != fresh.conversationIdentityKey() || !observedPrivateDetailVerified(fresh) ||
+                !runCatching { observedPrivateJournalAdmitted(batch, fresh, entry.openedAtMillis, entry.replyRequestKey) }.getOrDefault(false)
+            ) {
+                if (historicalRead) onLog("AI 历史事务读取[ORIGINAL_JOURNAL_WAIT]：原访问或请求关联证据不足；只读等待")
+                scheduleDeferredSendProofRecheck("OBSERVED_PRIVATE_JOURNAL_WAIT")
+                return
+            }
+            onRecoveredPrivateSendTransaction(batch, snapshot, entry.openedAtMillis, entry.replyRequestKey)
+        } else if (recoveredVisit != null) {
+            val traversal = privateMessagesTraversalTaskExecutor
+            val candidate = currentSessionCandidate
+            if (traversal.currentUnfinishedSession() != recoveredVisit || candidate == null ||
+                recoveredVisit.conversationKey != fresh.conversationIdentityKey() ||
+                privateMessagesTraversalTaskExecutor.currentSessionBinding?.matchesRestoredChatSurface(fresh) != true ||
+                !traversal.verifyUnfinishedIdentity(candidate)
+            ) {
+                onLog("AI 私聊历史发送[STALE_REVISIT_IGNORED]：原访问或平台身份未重新确认；不补登记")
+                scheduleDeferredSendProofRecheck("UNFINISHED_SESSION_IDENTITY_WAIT")
+                return
+            }
+            onRecoveredPrivateSendTransaction(batch, snapshot, recoveredVisit.openedAtMillis, recoveredVisit.replyRequestKey)
+        } else onSendTransaction(batch, snapshot)
+        val handled = handleSendConfirmationResult(transaction, batch, snapshot)
+        if (!handled && historicalRead) {
+            if (isHistoricalSendReadPending(null)) {
+                scheduleDeferredSendProofRecheck("HISTORY_READ_NOT_RESOLVED")
+            } else if (isAiReplyActive() && sessionRunStarted && !recoveryContext.pending) {
+                // A transient ledger lookup failure cleared with no known send obligation.
+                // Re-enter ordinary admission from an independently fresh observation.
+                scheduleFullInspectionAfter(0L, AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
+            }
         }
     }
 
@@ -6080,7 +6122,7 @@ class AiReplyObservationRuntime(
                     if (isAiReplyActive() && sessionRunStarted && !recoveryContext.pending &&
                         ownsTask(RECEIVED_GREETINGS_TASK_ID)
                     ) {
-                        if (isSendConfirmationPending()) {
+                        if (hasSendReadObligation()) {
                             scheduleDeferredSendProofRecheck("GREETING_SEND_CONFIRMATION_EVIDENCE_UNAVAILABLE")
                         } else {
                             scheduleFullInspectionAfter(GREETING_UNKNOWN_SEND_READ_ONLY_RECHECK_DELAY_MS)
@@ -6093,14 +6135,14 @@ class AiReplyObservationRuntime(
                 // original conversation, window and lease still hold.
                 if (!isAiReplyActive() || !sessionRunStarted) return true
                 if (recoveryContext.pending) return true
-                if (isSendConfirmationPending()) {
+                if (hasSendReadObligation()) {
                     val visit = messageReadCoordinator.draftVisitToken
                     val runGeneration = currentRunGeneration()
                     val fresh = runCatching {
                         readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
                     }.getOrNull()
                     if (!isAiReplyActive() || !sessionRunStarted || recoveryContext.pending ||
-                        !isSendConfirmationPending() || receivedGreetingsTaskActive ||
+                        !hasSendReadObligation() || receivedGreetingsTaskActive ||
                         visit != messageReadCoordinator.draftVisitToken || runGeneration != currentRunGeneration()
                     ) return true
                     if (fresh != null && !userInteractionActive &&
@@ -6109,21 +6151,25 @@ class AiReplyObservationRuntime(
                         isVerifiedRecoveredPrivateDetail(fresh) &&
                         currentSessionWindowKey != null &&
                         currentSessionWindowKey == windowSessionKey(fresh) &&
-                        hasSameWindowSession(snapshot, fresh)
+                        hasSameWindowSession(snapshot, fresh) && hasSendReadObligation(fresh)
                     ) {
                         onLog("AI 发送确认[UNKNOWN_PROOF_ONLY]：原聊天、窗口和任务租约仍有效；仅等待新鲜发送证据，不创建页面恢复、不重发")
                         scheduleDeferredSendProofRecheck("SEND_CONFIRMATION_EVIDENCE_UNAVAILABLE")
                         return true
                     }
                 }
-                // Missing binding/page evidence or a historical obligation that has not
-                // yet been rehydrated still follows the existing checkpoint route.
+                // Only a missing binding/page proof needs the existing page checkpoint route.
+                // Unrehydrated history on a verified surface uses bounded read-only retry above.
                 if (!requestSendConfirmationRecovery("SEND_CONFIRMATION_UNKNOWN")) {
                     onLog("AI 发送结果核验：UNKNOWN；恢复事务已在等待新鲜页面证据；不返回列表、不重发")
                 }
                 return true
             }
             com.freedom.features.aireply.ai.SendConfirmationResult.WAITING -> {
+                if (isHistoricalSendReadPending(null) && !isSendConfirmationPending()) {
+                    scheduleDeferredSendProofRecheck("HISTORY_READ_WAITING")
+                    return true
+                }
                 messageReadCoordinator.deferredSendProofRetryAttempt = 0
                 if (isSendConfirmationPending() && isAiReplyActive() && sessionRunStarted && !recoveryContext.pending) {
                     onLog("AI 发送确认[RECHECK_SCHEDULED]：等待下一次新鲜聊天快照和只读消息核验；不重发")
@@ -6362,7 +6408,7 @@ class AiReplyObservationRuntime(
         }
         if (isPrivateFollowUpActive() || isPrivateDetailSearchInFlight()) return
         if (batch.status == MessageReadStatus.WINDOW_STALE) {
-            if (isSendConfirmationPending()) {
+            if (hasSendReadObligation()) {
                 scheduleDeferredSendProofRecheck("OCR_READ_INVALIDATED")
             } else {
                 scheduleOcrReadRecheck("OCR_READ_INVALIDATED")
@@ -6405,6 +6451,33 @@ class AiReplyObservationRuntime(
                 !observedPrivateDetailVerified(snapshot) || batch.windowSessionKey != windowSessionKey(snapshot))) return
         if (!receivedGreetingsTaskActive && privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed) {
             continueConfirmedPrivateCompletion(snapshot)
+            return
+        }
+        // An unresolved historical journal must never fall into ordinary draft admission,
+        // unread search gestures, or an unrelated visit's completion path.
+        if (isHistoricalSendReadPending(null) && !isSendConfirmationPending()) {
+            val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY) }.getOrNull()
+            val bound = fresh != null && if (receivedGreetingsTaskActive) {
+                ownsTask(RECEIVED_GREETINGS_TASK_ID) && greetingBindingRejectReason(fresh) == null
+            } else {
+                sessionManagerState == SessionManagerState.READING_SESSION &&
+                    canPerformPrivateMessagesUiAction() && isVerifiedRecoveredPrivateDetail(fresh)
+            }
+            if (!bound || fresh == null || !isHistoricalSendReadPending(snapshot) ||
+                !isHistoricalSendReadPending(fresh) || !isMessageReadResultCurrent(snapshot, batch, fresh)
+            ) {
+                scheduleDeferredSendProofRecheck("HISTORY_READ_BINDING_WAIT")
+                return
+            }
+            onLog("AI 历史事务读取[READ_ONLY_RECHECK]：原页面及读取业务已复核；禁止新草稿和返回")
+            if (!batch.ocrAttempted && batch.ocrTargets.isNotEmpty()) {
+                requestPendingSendConfirmationOcr(snapshot)
+                return
+            }
+            val recoveredVisit = if (!receivedGreetingsTaskActive &&
+                privateMessagesTraversalTaskExecutor.recoveringUnfinishedSession
+            ) privateMessagesTraversalTaskExecutor.currentUnfinishedSession() else null
+            dispatchBoundSendRead(batch, snapshot, fresh, recoveredVisit, historicalRead = true)
             return
         }
         // A successful unread-row tap is enough to perform one read-only search before
@@ -10105,10 +10178,14 @@ class AiReplyObservationRuntime(
         return pageObservationCoordinator.pendingPageReadPurpose == AiReplyPageReadPurpose.SCROLL_AFTER || gestureRecovery
     }
 
+    /** Read intent only; never substitute this predicate for send or navigation authorization. */
+    private fun hasSendReadObligation(snapshot: ChatPageSnapshot? = null): Boolean =
+        isSendConfirmationPending() || isHistoricalSendReadPending(snapshot)
+
     /** Passive events may not replace an already queued send-proof read with debounce. */
     private fun hasProtectedSendInspection(): Boolean =
         pageObservationCoordinator.hasExplicitInspection() && sessionRunStarted && !recoveryContext.pending &&
-            isSendConfirmationPending() && pageObservationCoordinator.pendingPageReadPurpose == AiReplyPageReadPurpose.MESSAGE_READ_RETRY
+            hasSendReadObligation() && pageObservationCoordinator.pendingPageReadPurpose == AiReplyPageReadPurpose.MESSAGE_READ_RETRY
 
     private fun scheduleFullInspection() {
         scheduleFullInspectionAfter(fullInspectionDebounceMs, AiReplyPageReadPurpose.FULL_INSPECTION)
@@ -10329,7 +10406,7 @@ class AiReplyObservationRuntime(
             )
         ) return
         onLog("AI OCR[READ_ONLY_RECHECK]：reason=$reason；保留原会话")
-        if (isSendConfirmationPending()) {
+        if (hasSendReadObligation()) {
             scheduleDeferredSendProofRecheck(reason)
         } else if (receivedGreetingsTaskActive) {
             scheduleReceivedGreetingsRecoveryRetry(reason)
