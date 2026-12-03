@@ -47,7 +47,8 @@ class ORTSessionManager(
         val initial = deadline.snapshot()
         val scope = RequestScope(requestId, options, deadline)
         val dueAt = initial.softDeadlineAtMs
-        deadline.setTerminationHandler {
+        try {
+            deadline.setTerminationHandler {
             val signalStartedElapsed = SystemClock.elapsedRealtime()
             val signalStartedUptime = SystemClock.uptimeMillis()
             val state = deadline.snapshot()
@@ -59,8 +60,13 @@ class ORTSessionManager(
             runCatching {
                 Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL;totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs};signalStartedElapsedMs=$signalStartedElapsed;signalStartedUptimeMs=$signalStartedUptime;signalExitedElapsedMs=$signalExitedElapsed;signalExitedUptimeMs=$signalExitedUptime;signalDurationMs=${(signalExitedElapsed - signalStartedElapsed).coerceAtLeast(0L)};lateMs=${(signalStartedElapsed - state.softDeadlineAtMs).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;accepted=${termination.isSuccess};type=${termination.exceptionOrNull()?.javaClass?.simpleName ?: "NONE"}")
             }
+            }
+        } catch (failure: Throwable) {
+            closeOcrNativeResource("RUN_OPTIONS", failure) { options.close() }
+            throw failure
         }
         activeRequest = scope
+        var primaryFailure: Throwable? = null
         try {
             val watchdog = try {
                 scheduleElapsedDeadlineWatchdog(
@@ -99,10 +105,13 @@ class ORTSessionManager(
                 deadline.retire()
                 watchdog.cancel(false)
             }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
             deadline.retire()
             activeRequest = null
-            closeOcrNativeResource("RUN_OPTIONS") { options.close() }
+            closeOcrNativeResource("RUN_OPTIONS", primaryFailure) { options.close() }
             Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=REQUEST_EXITED;durationMs=${SystemClock.elapsedRealtime() - initial.startedAtMs};status=${deadline.snapshot().status}")
         }
     }
@@ -116,11 +125,11 @@ class ORTSessionManager(
     fun loadModels(detAssetPath: String, recAssetPath: String) {
         val loadStart = SystemClock.elapsedRealtime()
         env = OrtEnvironment.getEnvironment()
-        val opts = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(config.numThreads)
-        }
+        val opts = OrtSession.SessionOptions()
+        var primaryFailure: Throwable? = null
         try {
+            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            opts.setIntraOpNumThreads(config.numThreads)
             val ortEnv = env ?: throw OCRError.ModelLoadFailed("OCR", Exception("Environment not initialized"))
             val detBytes = timedLoadStage("DETECTION_FILE_READ") { readModel(detAssetPath) }
             val recBytes = timedLoadStage("RECOGNITION_FILE_READ") { readModel(recAssetPath) }
@@ -132,9 +141,11 @@ class ORTSessionManager(
             try {
                 recSession = timedLoadStage("RECOGNITION_SESSION_CREATE") { ortEnv.createSession(recBytes, opts) }
             } catch (t: Throwable) {
-                detSession?.close()
+                val modelFailure = OCRError.ModelLoadFailed("recognition", t)
+                val detection = detSession
                 detSession = null
-                throw OCRError.ModelLoadFailed("recognition", t)
+                if (detection != null) closeOcrNativeResource("DETECTION_SESSION", modelFailure) { detection.close() }
+                throw modelFailure
             }
             detInputName = try {
                 detSession!!.inputNames.iterator().next()
@@ -147,8 +158,11 @@ class ORTSessionManager(
                 throw OCRError.ModelLoadFailed("recognition", t)
             }
             coldLoadTimeMs = SystemClock.elapsedRealtime() - loadStart
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            opts.close()
+            closeOcrNativeResource("SESSION_OPTIONS", primaryFailure) { opts.close() }
         }
     }
 
@@ -182,17 +196,24 @@ class ORTSessionManager(
     }
 
     fun release() {
-        try {
-            detSession?.close()
-        } finally {
-            detSession = null
+        val detection = detSession
+        val recognition = recSession
+        // Clear ownership before close: an unknown native state must never be retried.
+        detSession = null
+        recSession = null
+        env = null
+        var cleanupFailure: OcrNativeCleanupFailure? = null
+        fun closeSession(name: String, session: OrtSession?) {
+            if (session == null) return
             try {
-                recSession?.close()
-            } finally {
-                recSession = null
-                env = null
+                closeOcrNativeResource(name) { session.close() }
+            } catch (failure: OcrNativeCleanupFailure) {
+                if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure?.addSuppressed(failure)
             }
         }
+        closeSession("DETECTION_SESSION", detection)
+        closeSession("RECOGNITION_SESSION", recognition)
+        cleanupFailure?.let { throw it }
     }
 
     /** Prefer an absolute file path; retain asset lookup for bundled SDK/demo compatibility. */
@@ -221,6 +242,7 @@ class ORTSessionManager(
         } catch (t: Throwable) {
             throw OCRError.InferenceFailed(modelName, t)
         }
+        var runFailure: Throwable? = null
         val result = try {
             try {
                 scope.deadline.checkActive()
@@ -235,9 +257,13 @@ class ORTSessionManager(
                 scope.deadline.checkActive()
                 throw OCRError.InferenceFailed(modelName, t)
             }
+        } catch (failure: Throwable) {
+            runFailure = failure
+            throw failure
         } finally {
-            closeOcrNativeResource("INPUT_TENSOR") { tensor.close() }
+            closeOcrNativeResource("INPUT_TENSOR", runFailure) { tensor.close() }
         }
+        var outputFailure: Throwable? = null
         val output = try {
             try {
                 scope.deadline.checkActive()
@@ -252,8 +278,11 @@ class ORTSessionManager(
                 scope.deadline.checkActive()
                 throw OCRError.InferenceFailed(modelName, t)
             }
+        } catch (failure: Throwable) {
+            outputFailure = failure
+            throw failure
         } finally {
-            closeOcrNativeResource("INFERENCE_RESULT") { result.close() }
+            closeOcrNativeResource("INFERENCE_RESULT", outputFailure) { result.close() }
         }
         scope.deadline.checkActive()
         val progressSequence = ++scope.progressSequence

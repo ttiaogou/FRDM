@@ -18,7 +18,10 @@ import com.paddle.ocr.engine.OcrInferenceTimeout
 import com.paddle.ocr.engine.OcrInferenceDeadline
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
 import com.paddle.ocr.engine.scheduleElapsedDeadlineWatchdog
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.common.api.PluginInfo
@@ -43,6 +46,9 @@ class OcrPluginService : Service() {
     private val modelManager by lazy { OcrModelManager(this) }
     private val engineHolder by lazy { OcrEngineHolder(this) }
     private val engineLock = Any()
+    // Lifecycle callbacks only invalidate old release requests and enqueue cleanup.
+    private val lifecycleGeneration = AtomicLong(0L)
+    private val lifecycleReleaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Limit live decoded images without holding the engine lifecycle lock during FD reads.
     private val imageRequestLock = Any()
     private val requestSequence = AtomicLong(0L)
@@ -167,7 +173,7 @@ class OcrPluginService : Service() {
             val status = modelManager.status(modelId, selectedModelId())
             check(status.installed) { "模型尚未安装：$modelId" }
             synchronized(engineLock) {
-                if (selectedModelId() != modelId) engineHolder.release("MODEL_SWITCH")
+                if (selectedModelId() != modelId) releaseEngineWithRecovery("MODEL_SWITCH")
                 preferences.edit().putString(KEY_SELECTED_MODEL, modelId).apply()
             }
             JSONObject().put("ok", true).put("selectedModelId", modelId).toString()
@@ -192,21 +198,57 @@ class OcrPluginService : Service() {
         }.getOrElse { errorPayload(it) }
 
         override fun releaseEngine() {
-            synchronized(engineLock) { engineHolder.release("EXPLICIT") }
+            synchronized(engineLock) { releaseEngineWithRecovery("EXPLICIT") }
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder =
-        if (intent?.action == OcrPluginContract.ACTION_OCR) autoJsBinder else legacyBinder
+    override fun onBind(intent: Intent?): IBinder {
+        lifecycleGeneration.incrementAndGet()
+        return if (intent?.action == OcrPluginContract.ACTION_OCR) autoJsBinder else legacyBinder
+    }
+
+    override fun onRebind(intent: Intent?) {
+        lifecycleGeneration.incrementAndGet()
+        super.onRebind(intent)
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        synchronized(engineLock) { engineHolder.release("UNBIND") }
+        scheduleLifecycleRelease("UNBIND")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        synchronized(engineLock) { engineHolder.release("DESTROY") }
+        scheduleLifecycleRelease("DESTROY")
         super.onDestroy()
+    }
+
+    /** Must not wait on engineLock or native cleanup from Android's main lifecycle thread. */
+    private fun scheduleLifecycleRelease(reason: String) {
+        val token = lifecycleGeneration.incrementAndGet()
+        val expectedCreation = engineHolder.currentCreationCount
+        val requestId = nextRequestId("lifecycle")
+        lifecycleReleaseScope.launch {
+            try {
+                synchronized(engineLock) {
+                    if (token != lifecycleGeneration.get() ||
+                        expectedCreation != engineHolder.currentCreationCount
+                    ) {
+                        logStage(requestId, "ENGINE_RELEASE_SKIPPED", "reason=$reason;cause=STALE_LIFECYCLE_OR_ENGINE_GENERATION")
+                        return@synchronized
+                    }
+                    releaseEngineWithRecovery(reason)
+                }
+            } catch (failure: Throwable) {
+                logFailure(requestId, "LIFECYCLE_ENGINE_RELEASE", failure)
+            }
+        }
+    }
+
+    /** Called with engineLock held by an IPC worker or the lifecycle cleanup dispatcher. */
+    private fun releaseEngineWithRecovery(reason: String) {
+        withColdLoadRecovery(nextRequestId("release")) {
+            engineHolder.release(reason)
+        }
     }
 
     private fun createPluginInfo(): PluginInfo {
@@ -336,6 +378,10 @@ class OcrPluginService : Service() {
         try {
             logStage(requestId, "COLD_LOAD_GUARD_ARMED", "budgetMs=${OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS}")
             return acquire()
+        } catch (cleanup: OcrNativeCleanupFailure) {
+            logStage(requestId, "ENGINE_CLEANUP_FAILED", "resource=${cleanup.resource};nextAction=PROCESS_RESTART")
+            recovery.escalateReleaseFailure()
+            throw OcrColdLoadTimeout()
         } finally {
             val safeExit = try { recovery.finish() } finally { coldWatchdog.cancel(false) }
             if (!safeExit) throw OcrColdLoadTimeout()

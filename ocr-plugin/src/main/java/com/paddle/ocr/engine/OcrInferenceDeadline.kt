@@ -21,6 +21,20 @@ internal fun closeOcrNativeResource(resource: String, close: () -> Unit) {
     }
 }
 
+/** Preserve the operation failure while ensuring an uncertain native close remains fatal. */
+internal fun closeOcrNativeResource(
+    resource: String,
+    primaryFailure: Throwable?,
+    close: () -> Unit,
+) {
+    try {
+        closeOcrNativeResource(resource, close)
+    } catch (cleanupFailure: OcrNativeCleanupFailure) {
+        primaryFailure?.let(cleanupFailure::addSuppressed)
+        throw cleanupFailure
+    }
+}
+
 /**
  * The single monotonic deadline state for one image inference.
  *

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import com.freedom.ocr.plugin.runtime.OcrPluginDiagnosticRelay as Log
 import com.freedom.ocr.plugin.model.OcrModelManager
+import com.paddle.ocr.engine.OcrNativeCleanupFailure
 import com.paddle.ocr.EngineConfig
 import com.paddle.ocr.PaddleOCR
 import com.paddle.ocr.PaddleOCRConfig
@@ -24,7 +25,11 @@ internal class OcrEngineHolder(context: Context) {
 
     @Volatile private var cachedKey: EngineKey? = null
     @Volatile private var cachedEngine: PaddleOCR? = null
-    private var engineCreateCount = 0L
+    @Volatile private var engineCreateCount = 0L
+    @Volatile private var releaseFailed = false
+
+    /** Lock-free snapshot for lifecycle callbacks; it never waits on inference ownership. */
+    val currentCreationCount: Long get() = engineCreateCount
     @Volatile var isLoaded: Boolean = false
         private set
 
@@ -52,6 +57,7 @@ internal class OcrEngineHolder(context: Context) {
         )
         val key = EngineKey.from(files.modelId, files.version, options.cpuThreadNum.coerceAtLeast(1), requestConfig)
         synchronized(lock) {
+            if (releaseFailed) throw OcrNativeCleanupFailure("ENGINE_STATE", IllegalStateException("Engine health is unknown after failed native release"))
             cachedEngine?.let {
                 if (cachedKey == key) {
                     Log.i(LOG_TAG, "OCR_ENGINE_CACHE_HIT modelId=${files.modelId};version=${files.version};creationCount=$engineCreateCount;requestMaxSide=$requestLimit")
@@ -119,7 +125,7 @@ internal class OcrEngineHolder(context: Context) {
         check(cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount) {
             "Timed-out OCR acquisition is not the current engine"
         }
-        releaseLocked("INFERENCE_TIMEOUT")
+        runCatching { releaseLocked("INFERENCE_TIMEOUT") }.isSuccess
     }
 
     private fun releaseLocked(reason: String): Boolean {
@@ -132,6 +138,12 @@ internal class OcrEngineHolder(context: Context) {
             Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_START;reason=$reason;creationCount=$engineCreateCount;thread=${Thread.currentThread().name}")
             val released = runCatching { runBlocking(Dispatchers.IO) { old.release() } }
             Log.i(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_END;reason=$reason;success=${released.isSuccess};durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+            if (released.isFailure) {
+                releaseFailed = true
+                val failure = requireNotNull(released.exceptionOrNull())
+                Log.e(LOG_TAG, "OCR_ENGINE_STAGE stage=ENGINE_RELEASE_FAILED;reason=$reason;state=QUARANTINED", failure)
+                throw if (failure is OcrNativeCleanupFailure) failure else OcrNativeCleanupFailure("ENGINE", failure)
+            }
             return released.isSuccess
         }
         return true

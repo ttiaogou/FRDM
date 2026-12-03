@@ -44,7 +44,12 @@ class OCREngine(
             val recModelConfig = ModelConfig.parse(context, recConfigAsset)
             recModelConfig
         } catch (t: Throwable) {
-            ortManager.release()
+            try {
+                ortManager.release()
+            } catch (cleanup: OcrNativeCleanupFailure) {
+                cleanup.addSuppressed(t)
+                throw cleanup
+            }
             throw t
         }
         detectionEngine = DetectionEngine(ortManager, config)
@@ -73,7 +78,7 @@ class OCREngine(
         ortManager.withInferenceDeadline("sdk-bytes") {
             val srcMat = BitmapUtils.imdecodeBGR(imageBytes)
             if (srcMat.empty()) {
-                srcMat.release()
+                closeOcrNativeResource("SOURCE_MAT") { srcMat.release() }
                 throw OCRError.InvalidImage()
             }
             runWithOwnedMat(srcMat)
@@ -83,11 +88,15 @@ class OCREngine(
         srcMat: org.opencv.core.Mat,
         detMaxSideLimit: Int = config.detMaxSideLimit,
     ): OCREngineResult {
+        var primaryFailure: Throwable? = null
         return try {
             ortManager.checkInferenceDeadline()
             run(srcMat, detMaxSideLimit)
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            srcMat.release()
+            closeOcrNativeResource("SOURCE_MAT", primaryFailure) { srcMat.release() }
         }
     }
 
@@ -138,11 +147,12 @@ class OCREngine(
                     batchCrops.add(crop)
                     batchBoxIndices.add(next)
                 } else {
-                    crop.release()
+                    closeOcrNativeResource("EMPTY_RECOGNITION_CROP") { crop.release() }
                 }
                 next++
             }
 
+            var batchFailure: Throwable? = null
             try {
                 ortManager.checkInferenceDeadline()
                 if (batchCrops.isNotEmpty()) {
@@ -171,8 +181,19 @@ class OCREngine(
                         }
                     }
                 }
+            } catch (failure: Throwable) {
+                batchFailure = failure
+                throw failure
             } finally {
-                batchCrops.forEach { it.release() }
+                var cleanupFailure: OcrNativeCleanupFailure? = null
+                batchCrops.forEachIndexed { index, crop ->
+                    try {
+                        closeOcrNativeResource("RECOGNITION_CROP_$index", batchFailure) { crop.release() }
+                    } catch (failure: OcrNativeCleanupFailure) {
+                        if (cleanupFailure == null) cleanupFailure = failure else cleanupFailure?.addSuppressed(failure)
+                    }
+                }
+                cleanupFailure?.let { throw it }
             }
             i = next
         }
