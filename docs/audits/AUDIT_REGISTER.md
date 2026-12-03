@@ -354,3 +354,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | 7-08 | 240/434 工程导出、194 固定 blob 补取核验；未获独立 workflow 修改授权。 | OPEN |
 | 7-14 / OWN-21/31 / BGP-AUD-001 | 恢复原组合导出/清理、拦截 policy+授权完整轨迹、联系人业务账本失败持久化断言至既有测试文件；保留历史断言，新增损坏回读拒清理。Android 实际 SharedPreferences/MediaStore/节点/配置 UI/SAF/拦截控制链仍未验，不将测试端口当平台。 | VERIFY_PENDING，新提交 CI 待验；BGP-AUD-001 OPEN |
 | D3/D4/D5 | #1404 基线 CI/XML 通过；本批回归新增，需核对实际报告，CodeQL 依策略 skipped；无最新真机。 | 新 CI PENDING；设备 NOT_RUN；5F/5G/5H DEFERRED |
+
+## 第七阶段 7-08 专项验收（2026-12-02）
+
+- 用户独立授权仅修改 PP 的 `.github/workflows/export-pp-source-txt.yml`，另明确要求验收后更新本审计台账；施工基线 `0f2e30f90bfe30b5fef95b47d2bcd2ec27bb27dd`，修复及验收 SHA `3ba81c80730a7257db9dc00a5ff8e530db71b9bf`。修复提交仅变更该 workflow，生产代码、其他 CI、测试及 APP 运行日志导出均未修改。
+- 根因：原分类无法匹配时返回 None，源码直接遗漏；最低数量检查无法阻止缺失。原覆盖 240/434 Kotlin（55.3%）。修复：Git HEAD 与 index 生产源码集合一致性核对；原四类分类保留，未匹配归系统运行；完整相对路径、原始字节、每段 SHA-256 和长度、提交 SHA；逐段回读并与对应 HEAD Git blob 比较，严格拒绝遗漏、重复、额外数据及内容差异。生产源码定义为 Git 跟踪的 src/main 下 Kotlin/Java/AIDL 及常见 C/C++ 源码与头文件；本基线实际 434 Kotlin + 6 AIDL = 440，资源、测试和构建配置不纳入本指标。
+- 实际 [PP Source TXT Export #269](https://github.com/ttiaogou/FRDM/actions/runs/47035622834) success；日志 `files=440 expected=440 missing=0 duplicate=0 content_mismatch=0 coverage=100%`。四 TXT 分别 117/259/42/22 段。
+- 下载 [实际 artifact 15685552682](https://github.com/ttiaogou/FRDM/actions/runs/47035622834/artifacts/15685552682)，ZIP SHA-256 `14803d4ac76c6eacfa727566502a8b7513e4b087c5e1ac132d90776bbfea7692`，独立复验四个 TXT、统一提交头、440 个完整路径、原始字节长度、每段 SHA-256、UTF-8 与终止边界全部通过。独立计算每段 Git blob SHA-1，按完整路径排序拼接 path + NUL + blob SHA + LF；ZIP 清单和固定提交的完整 Git tree 清单摘要均为 `414c62ed95b664c80f748480a1781e3befd2a8b3`（440 项、54262 字节）；路径和原文 Git blob 集合一致。
+- **7-08：CLOSED（工程导出专项验收通过）**；原 C/D 历史记录保留，现状态以本条为准。独立 Freedom CI [#1406](https://github.com/ttiaogou/FRDM/actions/runs/47035622887) 登记时状态 in_progress，不以导出专项代替业务 CI 或真机验收。此前 D 批 #1405 已 success，其他第七阶段问题及延期专项状态不因 7-08 关闭而变更。
