@@ -143,19 +143,16 @@ internal class MomoPrivateFollowUpController(
         privateFollowUp = null
     }
 
-    /** Both READY recovery and step admission recheck the same live bound authority. */
-    private fun lacksBoundWriteOwnership(child: PrivateFollowUpTransaction): Boolean =
-        !isBoundAiReplyUiOperationOwned(child.target.taskLease)
-
     /** The caller delivers the existing exact-lease READY recovery notification.
-     * Only a proven unsubmitted navigation may retire its admission backoff. */
+     * Only a proven unsubmitted navigation may retire its admission backoff.
+     * This is a read-only wake, not UI write admission. followUpCurrent rechecks the
+     * live parent transaction; submitPrivateFollowUpStep independently gates every write. */
     fun onPageRouteReady(): Boolean {
         val child = privateFollowUp ?: return false
         if (child.interception || !followUpCurrent(child) || child.inFlight ||
             child.image.sendAttempt != null ||
             child.image.deferredAdmissionStage != child.stage ||
-            child.image.navigationAdmissionNotBefore <= nowUptimeMs() ||
-            lacksBoundWriteOwnership(child)) return false
+            child.image.navigationAdmissionNotBefore <= nowUptimeMs()) return false
         child.image.deferredAdmissionStage = null
         child.image.navigationAdmissionNotBefore = 0L
         child.image.navigationAttempt = 0
@@ -169,7 +166,7 @@ internal class MomoPrivateFollowUpController(
         next: PrivateFollowUpStage,
         action: ((GestureExecutionStatus) -> Unit) -> GestureSubmission
     ) {
-        if (!followUpCurrent(child) || child.inFlight || lacksBoundWriteOwnership(child)) {
+        if (!followUpCurrent(child) || child.inFlight || !isBoundAiReplyUiOperationOwned(child.target.taskLease)) {
             followUpWait(child, "PAGE_WRITE_LEASE_WAIT")
             return
         }

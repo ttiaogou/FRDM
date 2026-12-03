@@ -25,6 +25,7 @@ class MomoPrivateFollowUpRecoveryTest {
         var live: WindowRef? = original
         var now = 1000L
         var checkpointAccepted = false
+        var writeAllowed = true
         var opens = 0
         val callbacks = mutableListOf<(GestureExecutionStatus) -> Unit>()
         val anomalies = mutableListOf<String>()
@@ -37,7 +38,7 @@ class MomoPrivateFollowUpRecoveryTest {
             if (method.name == "currentGestureWindow") live else error("Unexpected gateway call: ${method.name}")
         } as AccessibilityGateway
         val controller = MomoPrivateFollowUpController(gateway, pkg, {},
-            { it == lease && task.isCurrent(lease) },
+            { writeAllowed && it == lease && task.isCurrent(lease) },
             { t, id, _ -> MomoImageSendBaseline(id, t.nodeTarget.window, t.conversationIdentityKey, lease, 1) },
             { _, reason -> anomalies += reason }, { now })
         val image = MomoImageSendTransactionController(
@@ -132,6 +133,27 @@ class MomoPrivateFollowUpRecoveryTest {
         assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
         assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
         assertFalse(f.controller.onPageRouteReady())
+    }
+
+    @Test fun readOnlyReadyWakeCannotAuthorizeWriteWhenBoundAuthorityIsLost() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        f.writeAllowed = false
+        assertTrue(f.controller.onPageRouteReady())
+        var writes = 0
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            writes++
+            GestureSubmission.ACCEPTED
+        }
+        assertEquals(0, writes)
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        assertFalse(f.child.inFlight)
+        assertTrue(f.anomalies.contains("PAGE_WRITE_LEASE_WAIT"))
     }
 
     @Test fun readyDoesNotRetireCheckpointFailureOrUncertainGestureWait() {
