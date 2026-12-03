@@ -131,22 +131,70 @@ class MomoIdentityProfileRecoveryTest {
         assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
             normal.observeVerifiedViewport(listOf(c, d, e)))
 
-        fun mustReanchor(fresh: List<String>, processed: Boolean = true) {
-            val (state, _) = fixture(processed)
+        // Authorized normal-handoff order changes, not the coverage obligation:
+        // every formerly unproven case still requires a fresh boundary and revisit.
+        fun mustRevisitAfterForwardBoundary(fresh: List<String>, processed: Boolean = true) {
+            val (state, repo) = fixture(processed)
             state.suspendTraversal(true)
             state.prepareForListReentry()
-            assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
                 state.observeVerifiedViewport(fresh))
+            assertFalse(state.isReverseTraversal)
+            assertTrue(state.reanchorToTopPending)
+            assertEquals(true, repo.saved?.reanchorToTopPending)
+            assertTrue(state.isDeferredRow(e))
+            assertEquals(processed, state.isProcessedRow(a))
+            assertFalse(state.isProcessedRow(d))
+            assertFalse(state.completeTopReanchor())
+            // A second verified quota handoff must not erase debt or force a new
+            // upfront top swipe while the forward pass is still incomplete.
+            state.suspendTraversal(true)
+            state.prepareForListReentry()
+            assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
+                state.observeVerifiedViewport(listOf(d, e)))
+            assertFalse(state.isReverseTraversal)
+            assertTrue(state.reanchorToTopPending)
+            assertTrue(state.beginPendingTopReanchorAtForwardBoundary())
             assertTrue(state.isReverseTraversal)
+            assertFalse(state.beginPendingTopReanchorAtForwardBoundary())
+            assertTrue(state.completeTopReanchor())
+            assertFalse(state.reanchorToTopPending)
+            assertFalse(state.isReverseTraversal)
             assertTrue(state.isDeferredRow(e))
         }
-        mustReanchor(after, processed = false) // omitted unfinished row
-        mustReanchor(listOf(c, d, e)) // single old anchor
-        mustReanchor(listOf(b, d, c)) // interior gap
-        mustReanchor(listOf(c, b, d)) // reordered anchors
-        mustReanchor(listOf(b, c, c)) // ambiguous keys
-        mustReanchor(listOf(d, e)) // lost viewport
-        mustReanchor(listOf(b, "invalid", c)) // incomplete identity
+        mustRevisitAfterForwardBoundary(after, processed = false) // omitted unfinished row
+        mustRevisitAfterForwardBoundary(listOf(c, d, e)) // single old anchor
+        mustRevisitAfterForwardBoundary(listOf(b, d, c)) // interior gap
+        mustRevisitAfterForwardBoundary(listOf(c, b, d)) // reordered anchors
+        mustRevisitAfterForwardBoundary(listOf(b, c, c)) // ambiguous keys
+        mustRevisitAfterForwardBoundary(listOf(d, e)) // lost viewport
+        mustRevisitAfterForwardBoundary(listOf(b, "invalid", c)) // incomplete identity
+
+        // Process recreation retains the durable obligation, never the run-local
+        // verified handoff ordering privilege.
+        val (pending, pendingRepo) = fixture()
+        pending.suspendTraversal(true)
+        pending.prepareForListReentry()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
+            pending.observeVerifiedViewport(listOf(d, e)))
+        val pendingRestored = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(pendingRepo))
+        pendingRestored.restore()
+        assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            pendingRestored.observeVerifiedViewport(listOf(d, e)))
+        assertTrue(pendingRestored.isReverseTraversal)
+        assertTrue(pendingRestored.isDeferredRow(e))
+
+        // A failed durable coverage save cannot publish the forward-first decision.
+        val (failed, failedRepo) = fixture()
+        failed.suspendTraversal(true)
+        failed.prepareForListReentry()
+        failedRepo.failSave = true
+        assertTrue(runCatching { failed.observeVerifiedViewport(listOf(d, e)) }.isFailure)
+        assertFalse(failed.reanchorToTopPending)
+        assertEquals(before, failedRepo.saved?.lastVisibleRowKeys)
+        failedRepo.failSave = false
+        assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
+            failed.observeVerifiedViewport(listOf(d, e)))
 
         val (reverse, _) = fixture()
         reverse.setDeferredReturnToTopActive(true)
@@ -177,6 +225,45 @@ class MomoIdentityProfileRecoveryTest {
         retryRepo.failSave = false
         assertEquals(MomoSayHiTraversalState.ViewportResume.CONTINUE_VERIFIED_HANDOFF,
             retry.observeVerifiedViewport(after))
+    }
+
+    @Test
+    fun dispatchedGreetingEntryHoldsBlankActivityOnlyForOriginalBoundedReadOnlyArrival() {
+        val controller = MomoSayHiNavigationFlowController()
+        val card = MomoSayHiPageContract.CARD_ACTIVITY
+        val list = MomoSayHiPageContract.LIST_ACTIVITY
+        fun held(activity: String, now: Long, fresh: Boolean = true) =
+            controller.isAwaitingEntryTransitionEvidence(activity, card, list, fresh, now, 5_000L)
+        assertFalse(held("", 1_000L))
+        controller.beginEntrySearch()
+        assertEquals(EntryTargetStabilityResult.WAITING_FOR_STABLE_SAMPLE,
+            controller.observeStableEntryTarget("window", "target", 1_000L))
+        assertEquals(EntryTargetStabilityResult.STABLE,
+            controller.observeStableEntryTarget("window", "target", 1_250L))
+        assertTrue(controller.reserveEntryTap("entry"))
+        assertFalse(held("", 1_300L))
+        assertFalse(held(card, 1_300L))
+        assertTrue(controller.recordEntryDispatch("entry", 1_400L))
+        assertTrue(held("", 1_500L))
+        assertTrue(held(list, 1_500L))
+        assertTrue(held(card, 1_500L))
+        assertFalse(held("", 1_500L, fresh = false))
+        assertFalse(held("OtherActivity", 1_500L))
+        assertFalse(held("", 1_399L))
+        assertFalse(held("", 6_400L))
+        assertEquals(MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD, controller.phase)
+        assertFalse(controller.markCardListTapSubmitted())
+        assertTrue(controller.finishEntryTap("entry", true, 1_800L))
+        assertTrue(held("", 6_799L))
+        assertFalse(held("", 6_800L))
+        assertFalse(controller.isEntryRequestCurrent("entry"))
+        controller.beginEntrySearch()
+        assertFalse(held("", 2_000L))
+        controller.observeStableEntryTarget("window", "target", 2_000L)
+        controller.observeStableEntryTarget("window", "target", 2_250L)
+        assertTrue(controller.reserveEntryTap("rejected"))
+        assertTrue(controller.finishEntryTap("rejected", false, 2_300L))
+        assertFalse(held("", 2_400L))
     }
 
     @Test

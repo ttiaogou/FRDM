@@ -362,3 +362,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 实际 [PP Source TXT Export #269](https://github.com/ttiaogou/FRDM/actions/runs/47035622834) success；日志 `files=440 expected=440 missing=0 duplicate=0 content_mismatch=0 coverage=100%`。四 TXT 分别 117/259/42/22 段。
 - 下载 [实际 artifact 15685552682](https://github.com/ttiaogou/FRDM/actions/runs/47035622834/artifacts/15685552682)，ZIP SHA-256 `14803d4ac76c6eacfa727566502a8b7513e4b087c5e1ac132d90776bbfea7692`，独立复验四个 TXT、统一提交头、440 个完整路径、原始字节长度、每段 SHA-256、UTF-8 与终止边界全部通过。独立计算每段 Git blob SHA-1，按完整路径排序拼接 path + NUL + blob SHA + LF；ZIP 清单和固定提交的完整 Git tree 清单摘要均为 `414c62ed95b664c80f748480a1781e3befd2a8b3`（440 项、54262 字节）；路径和原文 Git blob 集合一致。
 - **7-08：CLOSED（工程导出专项验收通过）**；原 C/D 历史记录保留，现状态以本条为准。独立 Freedom CI [#1406](https://github.com/ttiaogou/FRDM/actions/runs/47035622887) 登记时状态 in_progress，不以导出专项代替业务 CI 或真机验收。此前 D 批 #1405 已 success，其他第七阶段问题及延期专项状态不因 7-08 关闭而变更。
+ 
+## 最新真机修复批次 A（E-01～E-03）
+
+- 基线 PP `68da1001226505f345f42d126a2ee697b5323d2a`，真机运行归档 20261203-125658-369，12:53:49–12:54:07 正常交接后先反向定位顶部；12:51:00 incident-2870 在入口资料卡过渡、Activity 为空时进入 UNKNOWN_PAGE。普通消息列表寻找招呼入口是合法业务，不列为缺陷。
+- E-01：正常已验证交接优先当前视口和正向未读搜索；缺少连续性证明时保留原 durable reanchorToTopPending 覆盖义务，在现有正向边界确认后回访；真正恢复、已有反向回访及跨进程恢复仍走原保守路径。原行去重、身份、延期、返回、边界判定及操作权不变。
+- E-02：外层 listview 请求方向及目的固定为同一请求证据，提交/回调/拒绝/延期记录一致；不改手势几何、时长、算法。
+- E-03：原入口实际派发后的目标应用新鲜窗口短暂缺 Activity，走原有有界只读到达等待，不授予操作权、不修改指纹和超时；普通消息源页暂态 UNKNOWN 复用现有同任务 READY 唤醒渠道。超时、无真实派发、外部路由仍按原路径处理。
+- 回归：在现有 MomoIdentityProfileRecoveryTest（共享 G-PRIVATE/G-GREETINGS 支撑测试）中覆盖原七个未证明锚点情形、跨交替持久覆盖义务、保存失败、进程恢复及入口实际派发/无派发/到期/无新窗口/其他 Activity。保留旧业务安全断言，按明确授权调整正常交接方向预期；既有 CI 和三条黄金入口不变。状态 PENDING（待本提交 CI 与真机复测），E-04～E-07 不在本批范围。

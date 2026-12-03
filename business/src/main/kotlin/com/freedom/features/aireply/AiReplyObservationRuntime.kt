@@ -2199,7 +2199,15 @@ class AiReplyObservationRuntime(
         val awaitingGreetingsNavigationRoute = matchedRouteId == null ||
             (matchedRouteId == chatDetailRecoveryRoute.routeId &&
                 inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE)
-        if (awaitingGreetingsNavigationRoute && !receivedGreetingsWorkflowTransition &&
+        // A blank Activity on a fresh target-app observation during the dispatched
+        // entry attempt must still reach the adapter's bounded read-only gate, even
+        // if the legacy inbox -> NON_CHAT transition hint is present. It is not a
+        // confirmed card, and recognized unrelated routes keep precedence.
+        val incompleteEntryArrival = matchedRouteId == null && !verifiedEntryCardTransition &&
+            inspection.activityClass.isBlank() &&
+            inspection.pageKind in setOf(ChatPageKind.NON_CHAT, ChatPageKind.UNKNOWN) &&
+            chatPagePort.isReceivedGreetingsEntryNavigationPending()
+        if (awaitingGreetingsNavigationRoute && (!receivedGreetingsWorkflowTransition || incompleteEntryArrival) &&
             previous != null && previous.packageName == targetPackage() &&
             pageIdentityChanged(previous, inspection) &&
             waitForPendingGreetingsNavigationEvidence(inspection)
@@ -2224,7 +2232,10 @@ class AiReplyObservationRuntime(
             previous != null && previous.packageName == inspection.packageName &&
             previous.activityClass == inspection.activityClass
         ) {
-            scheduleReceivedGreetingsRecoveryRetry("入口源页面暂不可确认；仅重新读取，保留导航意图")
+            scheduleReceivedGreetingsRecoveryRetry(
+                "入口源页面暂不可确认；仅重新读取，保留导航意图",
+                AiReplyPageReadPurpose.GREETING_ENTRY_ROUTE_RETRY
+            )
             return
         }
         val verifiedEntrySource = awaitingEntrySource &&

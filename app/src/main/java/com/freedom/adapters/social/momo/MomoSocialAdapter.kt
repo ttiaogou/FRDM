@@ -4422,19 +4422,22 @@ internal class MomoSocialAdapter(
     }
 
     override fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean {
-        // The dispatched entry may expose the list host before the card Activity. Hold
-        // only this exact transaction and its original deadline; never extend it or
-        // authorize writes from an Activity hint.
+        // A dispatched entry can expose a target-app window before its Activity label
+        // arrives (device evidence incident-2870). Preserve only the existing bounded
+        // read-only arrival wait. A missing Activity is not a card/list fingerprint.
         if (snapshot.packageName == targetPackage &&
             snapshot.pageKind in setOf(ChatPageKind.NON_CHAT, ChatPageKind.UNKNOWN) &&
-            snapshot.activityClass in setOf(MomoSayHiPageContract.LIST_ACTIVITY, MomoSayHiPageContract.CARD_ACTIVITY) &&
             completionBackStage == CompletionBackStage.NONE && sayHiReadOnlyStage == SayHiReadOnlyStage.IDLE &&
-            sayHiSelectedGreeting == null && sayHiNavigationFlowController.isWaitingForCard() &&
-            sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs > 0L
-        ) {
-            val elapsedMs = System.currentTimeMillis() - sayHiNavigationFlowController.receivedGreetingsEntryTapAtMs
-            if (elapsedMs >= 0L && elapsedMs < RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS) return true
-        }
+            sayHiSelectedGreeting == null &&
+            sayHiNavigationFlowController.isAwaitingEntryTransitionEvidence(
+                activityClass = snapshot.activityClass,
+                cardActivityClass = MomoSayHiPageContract.CARD_ACTIVITY,
+                listActivityClass = MomoSayHiPageContract.LIST_ACTIVITY,
+                freshTargetWindowObserved = snapshot.windowGeneration > 0L && snapshot.scannedNodeCount > 0,
+                nowMs = System.currentTimeMillis(),
+                timeoutMs = RECEIVED_GREETINGS_ENTRY_VERIFY_TIMEOUT_MS
+            )
+        ) return true
         if (snapshot.packageName != targetPackage ||
             sayHiSelectedGreeting == null || sayHiReadOnlyStageStartedAtMs <= 0L
         ) return false
@@ -5131,6 +5134,8 @@ internal class MomoSocialAdapter(
                         onLog("收到招呼检查点恢复[REANCHOR]：原视口未证明或仍在重新定位；保留业务记录，使用新鲜列表继续")
                     MomoSayHiTraversalState.ViewportResume.CONTINUE_VERIFIED_HANDOFF ->
                         onLog("收到招呼检查点续接[VERIFIED_HANDOFF_CONTINUE]：正常交接；连续行锚点已复核；未保留的前缀行均已处理；使用当前列表，不重新定位顶部")
+                    MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT ->
+                        onLog("收到招呼检查点续接[CURRENT_UNREAD_FIRST]：正常交接；优先当前视口及正向未读搜索；未证明覆盖区保留回访义务，正向边界确认后再回访")
                     else -> Unit
                 }
             }
@@ -5278,6 +5283,9 @@ internal class MomoSocialAdapter(
                 return
             }
             if (sayHiTraversalState.reanchorToTopPending) {
+                // Two complete non-scrollable samples prove both boundaries; the pending
+                // forward-first obligation can be settled without issuing a reverse swipe.
+                sayHiTraversalState.beginPendingTopReanchorAtForwardBoundary()
                 if (!completeSayHiTopReanchor()) return
                 // A verified non-scrollable list is already at both boundaries.
                 sayHiAutonomousBrowseController.reset()
@@ -5303,6 +5311,12 @@ internal class MomoSocialAdapter(
             return
         }
         if (sayHiAutonomousBrowseController.isFinished() && sayHiTraversalState.reanchorToTopPending) {
+            if (sayHiTraversalState.beginPendingTopReanchorAtForwardBoundary()) {
+                sayHiAutonomousBrowseController.reset()
+                onLog("收到招呼覆盖回访[COVERAGE_REVISIT]：正向边界已确认；仅因未证明覆盖区域启动反向回访")
+                scheduleSayHiListSnapshotInspection(350L, "COVERAGE_REVISIT_FORWARD_BOUNDARY", retry = false)
+                return
+            }
             if (!completeSayHiTopReanchor()) return
             sayHiAutonomousBrowseController.reset()
             onLog("收到招呼检查点恢复[TOP_REANCHORED]：新鲜边界已确认，继续原业务未处理记录")
@@ -5358,7 +5372,13 @@ internal class MomoSocialAdapter(
         }
         if (!sayHiAutonomousBrowseController.shouldScroll(signature, now, list.scrollable)) {
             if (sayHiAutonomousBrowseController.isFinished()) {
-                if (!sayHiTraversalState.hasDeferredRows) {
+                if (sayHiTraversalState.reanchorToTopPending) {
+                    // shouldScroll may establish the boundary on this very snapshot.
+                    // Do not report completion or clear the coverage debt before the
+                    // existing boundary handler advances the traversal phase.
+                    scheduleSayHiListSnapshotInspection(350L, "COVERAGE_BOUNDARY_CONFIRMED", retry = false)
+                    onLog("收到招呼列表边界已确认：仍有覆盖回访义务；等待新鲜快照续接，不报告 COMPLETE")
+                } else if (!sayHiTraversalState.hasDeferredRows) {
                     onLog("收到招呼自主浏览完成：连续页面内容无变化，停止继续滚动")
                 } else {
                     onLog("收到招呼自主浏览未完成：列表边界候选已达到，但仍有 ${sayHiTraversalState.deferredRowCount} 个用户处于待恢复状态；不报告 COMPLETE，保留行键和重试记录")
@@ -5403,14 +5423,23 @@ internal class MomoSocialAdapter(
             )
             return
         }
+        val scrollDirection = if (sayHiTraversalState.isReverseTraversal) VerticalSwipeDirection.DOWN else VerticalSwipeDirection.UP
+        val scrollPurpose = when {
+            scrollDirection == VerticalSwipeDirection.UP -> "FORWARD_UNREAD_SEARCH"
+            sayHiTraversalState.reanchorToTopPending -> "TOP_REANCHOR"
+            else -> "DEFERRED_ROW_REVISIT"
+        }
+        // The immutable request direction/purpose also drives every submission and
+        // terminal log; a later traversal-state change cannot rewrite this evidence.
+        val scrollEvidence = "direction=$scrollDirection;purpose=$scrollPurpose"
         val request = GestureIntentRequest(
             id = "momo-sayhi-list-scroll-${System.nanoTime()}",
             intent = GestureIntent.VerticalSwipe(
                 viewport = visibleListBounds,
-                direction = if (sayHiTraversalState.isReverseTraversal) VerticalSwipeDirection.DOWN else VerticalSwipeDirection.UP,
+                direction = scrollDirection,
                 durationMs = 520L
             ),
-            description = "陌陌收到招呼列表安全上滑",
+            description = "陌陌收到招呼列表安全滑动；$scrollEvidence",
             executionContext = executionContext
         )
         if (!sayHiListSnapshotRecoveryPolicy.tryBeginGesture(SystemClock.elapsedRealtime())) {
@@ -5440,7 +5469,7 @@ internal class MomoSocialAdapter(
                 if (result.status == GestureExecutionStatus.DEFERRED) {
                     sayHiAutonomousBrowseController.onGestureDeferred()
                     sayHiListSnapshotRecoveryPolicy.onGestureDeferred()
-                    onLog("收到招呼自主浏览[DEFERRED]：平台未派发滑动；不记失败、不开启布局静默期，重新获取列表快照")
+                    onLog("收到招呼自主浏览[DEFERRED]：$scrollEvidence；平台未派发滑动；不记失败、不开启布局静默期，重新获取列表快照")
                     scheduleSayHiListSnapshotInspection(
                         delayMs = 500L,
                         reason = "LIST_SCROLL_CALLBACK_DEFERRED",
@@ -5453,8 +5482,8 @@ internal class MomoSocialAdapter(
                         SystemClock.elapsedRealtime()
                     )
                     onLog(
-                        if (completed) "收到招呼自主浏览：外层 listview 上滑手势完成；等待=${settleDelayMs}ms 后采集快照"
-                        else "收到招呼自主浏览：协调器手势未完成；status=${result.status}；reason=${result.reason}"
+                        if (completed) "收到招呼自主浏览：外层 listview 滑动手势完成；$scrollEvidence；等待=${settleDelayMs}ms 后采集快照"
+                        else "收到招呼自主浏览：协调器手势未完成；$scrollEvidence；status=${result.status}；reason=${result.reason}"
                     )
                     scheduleSayHiListSnapshotInspection(
                         delayMs = settleDelayMs,
@@ -5471,7 +5500,7 @@ internal class MomoSocialAdapter(
                 SystemClock.elapsedRealtime()
             )
             onLog(
-                "收到招呼自主浏览：手势协调器抛出异常；type=${failure.javaClass.simpleName}；" +
+                "收到招呼自主浏览：手势协调器抛出异常；$scrollEvidence；type=${failure.javaClass.simpleName}；" +
                     "释放手势状态并等待=${settleDelayMs}ms 后重新采集"
             )
             scheduleSayHiListSnapshotInspection(
@@ -5491,7 +5520,7 @@ internal class MomoSocialAdapter(
                 reason = "LIST_SCROLL_DEFERRED_NOT_READY",
                 retry = false
             )
-            onLog("收到招呼自主浏览[DEFERRED_NOT_READY]：弹窗/窗口准入暂未放行；未派发滑动、不计失败、不消耗滚动机会；等待新快照")
+            onLog("收到招呼自主浏览[DEFERRED_NOT_READY]：$scrollEvidence；弹窗/窗口准入暂未放行；未派发滑动、不计失败、不消耗滚动机会；等待新快照")
         } else if (submission != GestureSubmission.ACCEPTED) {
             sayHiNonSearchGestureInFlight = false
             sayHiAutonomousBrowseController.onGestureCompleted(false)
@@ -5503,9 +5532,9 @@ internal class MomoSocialAdapter(
                 reason = "GESTURE_SUBMISSION_REJECTED",
                 retry = false
             )
-            onLog("收到招呼自主浏览：统一手势协调器拒绝外层 listview 上滑手势")
+            onLog("收到招呼自主浏览：统一手势协调器拒绝外层 listview 滑动手势；$scrollEvidence")
         } else {
-            onLog("收到招呼自主浏览：已向外层 listview 提交上滑；不触碰用户行及资料卡按钮")
+            onLog("收到招呼自主浏览：已向外层 listview 提交滑动；$scrollEvidence；不触碰用户行及资料卡按钮")
         }
     }
 
