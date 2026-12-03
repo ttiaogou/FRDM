@@ -106,7 +106,9 @@ class OcrManager(context: android.content.Context) : Closeable {
             scheduleIdleUnbind()
             return@withLock plugin.descriptor
         } catch (failure: Exception) {
-            val typed = failure.asOcrPluginException()
+            val typed = if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
+                    OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                } else failure.asOcrPluginException()
             val state = when (typed.failureKind) {
                 OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
                 OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
@@ -127,9 +129,23 @@ class OcrManager(context: android.content.Context) : Closeable {
         observation: com.freedom.core.logging.OcrObservationContext? = null,
         standaloneTest: Boolean = false,
         isRequestCurrent: () -> Boolean = { true }
+    ): List<OcrLineResult> = recognize(bitmap, modelId, observation, standaloneTest, null, isRequestCurrent)
+
+    fun recognize(
+        bitmap: Bitmap,
+        modelId: String? = null,
+        observation: com.freedom.core.logging.OcrObservationContext? = null,
+        standaloneTest: Boolean = false,
+        requestDeadlineElapsedMs: Long?,
+        isRequestCurrent: () -> Boolean = { true }
     ): List<OcrLineResult> = operationLock.withLock {
+        val requestStartedAt = SystemClock.elapsedRealtime()
+        val hostDeadlineElapsedMs = minOf(requestDeadlineElapsedMs ?: (requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS), requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS)
         fun requireCurrentRead() {
             if (!isRequestCurrent()) throw CancellationException("OCR_READ_INVALIDATED")
+            if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) {
+                throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+            }
         }
         requireCurrentRead()
         require(modelId.isNullOrBlank()) {
@@ -140,7 +156,6 @@ class OcrManager(context: android.content.Context) : Closeable {
         // coincidentally active run's ID for their plugin evidence.
         val diagnosticRunId = if (standaloneTest) null else
             observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
-        val requestStartedAt = SystemClock.elapsedRealtime()
         var attemptsUsed = 0
         var requestOutcome = "FAILED"
         val options = OcrOptions().apply {
@@ -153,6 +168,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                 putString(PaddleOcrOptionExtraKeys.IMAGE_FORMAT, "png")
                 putInt(PaddleOcrOptionExtraKeys.IMAGE_QUALITY, 100)
                 putString(OcrPluginContract.EXTRA_DIAGNOSTIC_REQUEST_ID, requestId)
+                putLong(OcrPluginContract.EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS, hostDeadlineElapsedMs)
             }
         }
         emitDiagnostic("OCR 请求开始：requestId=$requestId;bitmap=${bitmap.width}x${bitmap.height}")
@@ -336,6 +352,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                     "TIMEOUT" else typed.failureKind.name
                 val nextState = when {
                     alreadyTimedOut -> OcrLifecycleState.OCR_TIMEOUT
+                    typed.failureKind == OcrPluginFailureKind.OCR_TIMEOUT -> OcrLifecycleState.OCR_TIMEOUT
                     phase == RequestPhase.BIND && typed.failureKind in setOf(
                         OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
                         OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
@@ -376,7 +393,12 @@ class OcrManager(context: android.content.Context) : Closeable {
                         "OCR 自动恢复：requestId=$requestId;attempt=$attempt;" +
                             "failure=${typed.failureKind};delayMs=$REQUEST_RETRY_DELAY_MS;重新发现并绑定"
                     )
-                    SystemClock.sleep(REQUEST_RETRY_DELAY_MS)
+                    val retryRemainingMs = hostDeadlineElapsedMs - SystemClock.elapsedRealtime()
+                    if (retryRemainingMs <= 0L) {
+                        throw OcrPluginException("OCR 宿主请求期限已到", failureKind = OcrPluginFailureKind.OCR_TIMEOUT)
+                    }
+                    SystemClock.sleep(minOf(REQUEST_RETRY_DELAY_MS.toLong(), retryRemainingMs))
+                    requireCurrentRead()
                     continue
                 }
                 throw typed

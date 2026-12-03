@@ -11,6 +11,7 @@ internal class OcrEngineRecoveryGuard(
     private val nowMs: () -> Long,
     private val escalate: (String) -> Unit,
     private val phase: Phase = Phase.INFERENCE,
+    private var inferenceDeadline: OcrInferenceDeadline? = null,
 ) {
     enum class Phase { INFERENCE, COLD_LOAD }
 
@@ -19,9 +20,19 @@ internal class OcrEngineRecoveryGuard(
 
     @Synchronized
     fun escalateIfDue(): Boolean {
+        if (phase == Phase.INFERENCE && inferenceDeadline != null) {
+            if (!inferenceDeadline.isHardExitDue()) return false
+            return escalateOnce("EXIT_GRACE_EXPIRED")
+        }
         val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS
         if (nowMs() - startedAtMs < budgetMs) return false
         return escalateOnce(if (phase == Phase.COLD_LOAD) "COLD_LOAD_DEADLINE_EXPIRED" else "EXIT_GRACE_EXPIRED")
+    }
+
+    @Synchronized
+    fun observeInferenceDeadline(deadline: OcrInferenceDeadline) {
+        check(phase == Phase.INFERENCE && inferenceDeadline == null)
+        inferenceDeadline = deadline
     }
 
     @Synchronized

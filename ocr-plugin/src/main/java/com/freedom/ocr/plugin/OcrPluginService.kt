@@ -15,6 +15,7 @@ import com.freedom.ocr.plugin.runtime.OcrEngineRecoveryGuard
 import com.freedom.ocr.plugin.runtime.OcrImageFdDecoder
 import com.paddle.ocr.model.OCRRunResult
 import com.paddle.ocr.engine.OcrInferenceTimeout
+import com.paddle.ocr.engine.OcrInferenceDeadline
 import com.paddle.ocr.engine.OcrNativeCleanupFailure
 import com.paddle.ocr.engine.scheduleElapsedDeadlineWatchdog
 import kotlinx.coroutines.Dispatchers
@@ -242,10 +243,20 @@ class OcrPluginService : Service() {
         requestId: String,
         timings: MutableMap<String, Long>? = null,
     ): OCRRunResult {
+        val requestNow = SystemClock.elapsedRealtime()
+        val requestedHostDeadline = options.extras
+            ?.takeIf { it.containsKey(OcrPluginContract.EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS) }
+            ?.getLong(OcrPluginContract.EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS)
+        val hostDeadlineElapsedMs = minOf(
+            requestedHostDeadline?.takeIf { it > 0L } ?: (requestNow + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS),
+            requestNow + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS,
+        )
+        if (hostDeadlineElapsedMs - requestNow <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout()
         val lockWaitStartedAt = SystemClock.elapsedRealtime()
         logStage(requestId, "ENGINE_LOCK_WAIT_START")
         synchronized(engineLock) {
             check(!PROCESS_QUARANTINED.get()) { "OCR plugin process is quarantined" }
+            if (SystemClock.elapsedRealtime() >= hostDeadlineElapsedMs) throw OcrInferenceTimeout()
             return Log.withEngineRequest(requestId) {
                 val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
                 timings?.put(OcrPluginContract.EXTRA_ENGINE_LOCK_WAIT_MS, lockWaitMs)
@@ -269,14 +280,20 @@ class OcrPluginService : Service() {
                 timings?.put(OcrPluginContract.EXTRA_DET_MAX_SIDE_LIMIT, acquisition.detMaxSideLimit.toLong())
                 logStage(requestId, "ENGINE_REUSE", "cacheHit=${acquisition.cacheHit};creationCount=${acquisition.creationCount};detMaxSideLimit=${acquisition.detMaxSideLimit}")
                 val inferenceStartedAt = SystemClock.elapsedRealtime()
-                // A separate watchdog must still run if RunOptions.setTerminate or native cleanup hangs.
+                if (hostDeadlineElapsedMs - inferenceStartedAt <= OcrInferenceDeadline.EXIT_GRACE_MS) throw OcrInferenceTimeout()
+                val inferenceDeadline = OcrInferenceDeadline(
+                    SystemClock::elapsedRealtime,
+                    startedAtMs = inferenceStartedAt,
+                    hostDeadlineElapsedMs = hostDeadlineElapsedMs,
+                )
+                // The hard guard observes the same state as the ONNX watchdog.
                 val (recovery, hardWatchdog) = armRecoveryWatchdog(
-                    requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE,
+                    requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE, inferenceDeadline,
                 )
                 try {
                     return@withEngineRequest traceStage(requestId, "INFERENCE", "image=${bitmap.width}x${bitmap.height}") {
                         runBlocking(Dispatchers.IO) {
-                            acquisition.engine.recognize(bitmap, acquisition.detMaxSideLimit, requestId, inferenceStartedAt)
+                            acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)
                         }
                     }.let { result ->
                         timings?.put(OcrPluginContract.EXTRA_INFERENCE_WALL_TIME_MS, SystemClock.elapsedRealtime() - inferenceStartedAt)
@@ -329,17 +346,18 @@ class OcrPluginService : Service() {
         requestId: String,
         startedAt: Long,
         phase: OcrEngineRecoveryGuard.Phase,
+        inferenceDeadline: OcrInferenceDeadline? = null,
     ): Pair<OcrEngineRecoveryGuard, java.util.concurrent.ScheduledFuture<*>> {
         val budgetMs = if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD)
             OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS else OcrEngineRecoveryGuard.HARD_EXIT_BUDGET_MS
         val armedElapsed = SystemClock.elapsedRealtime()
         val armedUptime = SystemClock.uptimeMillis()
-        val dueAt = startedAt + budgetMs
+        val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)
         val recovery = OcrEngineRecoveryGuard(startedAt, SystemClock::elapsedRealtime, { reason ->
-            restartOcrPluginProcess(requestId, reason, phase, dueAt, armedElapsed, armedUptime)
-        }, phase)
+            restartOcrPluginProcess(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
+        }, phase, inferenceDeadline)
         val watchdog = scheduleElapsedDeadlineWatchdog(
-            RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt,
+            RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt, recheckBeforeDue = inferenceDeadline != null,
         ) { recovery.escalateIfDue() }
         return try {
             logStage(requestId, "RECOVERY_WATCHDOG_ARMED",

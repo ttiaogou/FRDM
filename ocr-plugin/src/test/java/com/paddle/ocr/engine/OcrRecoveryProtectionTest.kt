@@ -19,8 +19,9 @@ class OcrRecoveryProtectionTest {
         val retired = CountDownLatch(1)
         val escalated = AtomicInteger()
         val failure = AtomicReference<Throwable?>()
-        val deadline = OcrInferenceDeadline(clock::get, { entered.countDown(); release.await() })
-        val guard = OcrEngineRecoveryGuard(0, clock::get, { escalated.incrementAndGet() })
+        val deadline = OcrInferenceDeadline(clock::get)
+        deadline.setTerminationHandler { entered.countDown(); release.await() }
+        val guard = OcrEngineRecoveryGuard(0, clock::get, { escalated.incrementAndGet() }).apply { observeInferenceDeadline(deadline) }
         clock.set(5_000)
         val terminator = thread(isDaemon = true) { deadline.requestTerminationIfDue() }
         var owner: Thread? = null
@@ -54,24 +55,22 @@ class OcrRecoveryProtectionTest {
 
     @Test fun lateOwnerRejectsResultWithoutCallingNativeTermination() {
         val clock = AtomicLong(0)
-        val calls = AtomicInteger()
-        val deadline = OcrInferenceDeadline(clock::get, { calls.incrementAndGet() })
+        val deadline = OcrInferenceDeadline(clock::get, totalBudgetMs = 5_000L)
         clock.set(5_000)
         check(runCatching { deadline.complete() }.exceptionOrNull() is OcrInferenceTimeout)
         deadline.retire()
-        check(calls.get() == 0 && !deadline.requestTerminationIfDue())
+        check(!deadline.requestTerminationIfDue())
     }
 
     @Test fun normalCompletionRetiresWithoutLateNativeSignal() {
         val clock = AtomicLong(0)
-        val calls = AtomicInteger()
-        val deadline = OcrInferenceDeadline(clock::get, { calls.incrementAndGet() })
+        val deadline = OcrInferenceDeadline(clock::get, totalBudgetMs = 30_000L, noProgressBudgetMs = 5_000L)
         clock.set(4_999)
         check(!deadline.requestTerminationIfDue())
         deadline.complete()
         deadline.retire()
         clock.set(8_000)
-        check(!deadline.requestTerminationIfDue() && calls.get() == 0)
+        check(!deadline.requestTerminationIfDue())
     }
 
     @Test fun elapsedClockJumpIsObservedByBothRecoveryPhases() {
@@ -99,8 +98,58 @@ class OcrRecoveryProtectionTest {
         val clock = AtomicLong(0)
         val count = AtomicInteger()
         val guard = OcrEngineRecoveryGuard(0, clock::get, { count.incrementAndGet() })
-        clock.set(21_210)
+        clock.set(7_000)
         check(!guard.finish() && !guard.escalateIfDue() && count.get() == 1)
+    }
+
+    @Test fun completedProgressExtendsNoProgressWindowButNeverTotalBudget() {
+        val clock = AtomicLong(0)
+        val deadline = OcrInferenceDeadline(clock::get)
+        clock.set(4_000)
+        check(deadline.recordCompletedProgress(1, "detection"))
+        check(deadline.snapshot().softDeadlineAtMs == 9_000L)
+        clock.set(8_999)
+        check(!deadline.requestTerminationIfDue())
+        clock.set(9_000)
+        check(deadline.requestTerminationIfDue())
+        check(deadline.snapshot().hardDeadlineAtMs == 11_000L)
+    }
+
+    @Test fun progressingInferenceCannotExceedTotalBudgetAndLateProgressCannotReviveIt() {
+        val clock = AtomicLong(0)
+        val deadline = OcrInferenceDeadline(clock::get)
+        for (sequence in 1L..7L) {
+            clock.set(sequence * 4_000L)
+            check(deadline.recordCompletedProgress(sequence, "stage"))
+        }
+        check(deadline.snapshot().softDeadlineAtMs == 30_000L)
+        clock.set(30_000L)
+        check(runCatching { deadline.recordCompletedProgress(8L, "late") }.exceptionOrNull() is OcrInferenceTimeout)
+        check(deadline.snapshot().status == OcrInferenceDeadline.Status.TIMED_OUT)
+        check(deadline.snapshot().hardDeadlineAtMs == 32_000L)
+    }
+
+    @Test fun duplicateOrRegressingProgressDoesNotRefreshDeadline() {
+        val clock = AtomicLong(0)
+        val deadline = OcrInferenceDeadline(clock::get)
+        clock.set(2_000L)
+        check(deadline.recordCompletedProgress(2L, "stage"))
+        clock.set(3_000L)
+        check(!deadline.recordCompletedProgress(2L, "duplicate"))
+        check(!deadline.recordCompletedProgress(1L, "regressing"))
+        check(deadline.snapshot().softDeadlineAtMs == 7_000L)
+    }
+
+    @Test fun hostDeadlineCapsInferenceAndReservesExitGrace() {
+        val clock = AtomicLong(0)
+        val deadline = OcrInferenceDeadline(clock::get, hostDeadlineElapsedMs = 10_000L)
+        clock.set(4_000L)
+        check(deadline.recordCompletedProgress(1L, "detection"))
+        check(deadline.snapshot().softDeadlineAtMs == 9_000L)
+        clock.set(7_000L)
+        check(deadline.recordCompletedProgress(2L, "recognition"))
+        check(deadline.snapshot().softDeadlineAtMs == 8_000L)
+        check(deadline.snapshot().hardDeadlineAtMs == 10_000L)
     }
 
     @Test fun failedNativeCleanupIsTypedAndEscalatesOnlyOnce() {

@@ -15,6 +15,7 @@ object OcrPluginContract {
     const val MAX_IMAGE_DIMENSION = 12_000
     const val MAX_IMAGE_BYTES = 128 * 1024 * 1024
     const val MAX_IMAGE_READ_MS = 30_000L
+    const val MAX_HOST_REQUEST_BUDGET_MS = 60_000L
     const val ENGINE_PADDLE = "paddle-ocr"
     const val EXTRA_QUAD = "quad"
     const val EXTRA_TOTAL_TIME_MS = "totalTimeMs"
@@ -44,6 +45,7 @@ object OcrPluginContract {
     const val INFERENCE_TIMEOUT_SIGNAL = "FREEDOM_OCR_INFERENCE_TIMEOUT"
     const val COLD_LOAD_TIMEOUT_SIGNAL = "FREEDOM_OCR_COLD_LOAD_TIMEOUT"
     const val EXTRA_DIAGNOSTIC_REQUEST_ID = "com.freedom.ocr.extra.DIAGNOSTIC_REQUEST_ID"
+    const val EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS = "com.freedom.ocr.extra.HOST_REQUEST_DEADLINE_ELAPSED_MS"
     const val CAPABILITY_DIAGNOSTIC_PIPE = "com.freedom.ocr.capability.DIAGNOSTIC_PIPE"
     const val EXTRA_DIAGNOSTIC_WRITE_FD = "com.freedom.ocr.extra.DIAGNOSTIC_WRITE_FD"
 }

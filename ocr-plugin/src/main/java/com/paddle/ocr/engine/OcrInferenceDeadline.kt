@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.min
 
 internal class OcrInferenceTimeout : IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)
 
@@ -21,48 +22,145 @@ internal fun closeOcrNativeResource(resource: String, close: () -> Unit) {
 }
 
 /**
- * One image, one monotonic deadline. Only the owner may retire this token, after all native
- * work returns. The watchdog may request termination but must never close native resources.
+ * The single monotonic deadline state for one image inference.
+ *
+ * A completed, strictly increasing progress sequence moves the soft deadline to
+ * min(total deadline, progress time + no-progress budget). Once soft time expires,
+ * the deadline freezes and the hard exit time is frozen-soft-time + exit grace.
+ * The optional host deadline caps inference plus exit grace and can never extend
+ * the plugin's own total budget.
  */
 internal class OcrInferenceDeadline(
     private val nowMs: () -> Long,
-    private val terminate: () -> Unit,
-    private val budgetMs: Long = HOT_INFERENCE_BUDGET_MS,
-    private val startedAtMs: Long = nowMs(),
+    private var terminate: () -> Unit = {},
+    val totalBudgetMs: Long = TOTAL_BUDGET_MS,
+    val noProgressBudgetMs: Long = NO_PROGRESS_BUDGET_MS,
+    val exitGraceMs: Long = EXIT_GRACE_MS,
+    val startedAtMs: Long = nowMs(),
+    private val hostDeadlineElapsedMs: Long? = null,
 ) {
-    init { require(budgetMs > 0L) }
-    private var terminationClaimed = false
+    enum class Status { ACTIVE, TIMED_OUT, COMPLETED }
+
+    data class Snapshot(
+        val status: Status,
+        val startedAtMs: Long,
+        val lastProgressAtMs: Long,
+        val lastProgressSequence: Long,
+        val softDeadlineAtMs: Long,
+        val hardDeadlineAtMs: Long,
+    )
+
+    init {
+        require(totalBudgetMs > 0L)
+        require(noProgressBudgetMs > 0L)
+        require(exitGraceMs >= 0L)
+    }
+
+    private val totalDeadlineAtMs: Long = run {
+        val localDeadline = saturatedAdd(startedAtMs, totalBudgetMs)
+        val hostSoftCap = hostDeadlineElapsedMs?.let {
+            (it - exitGraceMs).coerceAtLeast(startedAtMs)
+        } ?: Long.MAX_VALUE
+        min(localDeadline, hostSoftCap)
+    }
+    private var status = Status.ACTIVE
     private var retired = false
+    private var terminationClaimed = false
+    private var lastProgressAtMs = startedAtMs
+    private var lastProgressSequence = 0L
+    private var softDeadlineAtMs = min(totalDeadlineAtMs, saturatedAdd(startedAtMs, noProgressBudgetMs))
+    // Keep the existing elapsed-time guard shape while allowing completed stages to advance it.
+    private var budgetMs = (softDeadlineAtMs - startedAtMs).coerceAtLeast(0L)
+    private var frozenSoftDeadlineAtMs: Long? = null
     private val terminationExited = CountDownLatch(1)
 
+    fun setTerminationHandler(handler: () -> Unit) = synchronized(this) {
+        check(!terminationClaimed && !retired) { "OCR deadline termination handler is already retired" }
+        terminate = handler
+    }
+
+    /** Returns false for duplicate or regressing progress; neither refreshes the deadline. */
+    fun recordCompletedProgress(sequence: Long, stage: String): Boolean {
+        checkActive()
+        require(stage.isNotBlank())
+        return synchronized(this) {
+            val now = nowMs()
+            if (now - startedAtMs >= budgetMs) {
+                freezeTimeoutLocked()
+                throw OcrInferenceTimeout()
+            }
+            if (sequence <= lastProgressSequence) return@synchronized false
+            lastProgressSequence = sequence
+            lastProgressAtMs = now
+            softDeadlineAtMs = min(totalDeadlineAtMs, saturatedAdd(lastProgressAtMs, noProgressBudgetMs))
+            budgetMs = (softDeadlineAtMs - startedAtMs).coerceAtLeast(0L)
+            true
+        }
+    }
+
     fun requestTerminationIfDue(): Boolean {
-        synchronized(this) {
+        val claimed = synchronized(this) {
             if (retired || terminationClaimed || nowMs() - startedAtMs < budgetMs) return false
+            if (status == Status.ACTIVE) freezeTimeoutLocked()
             terminationClaimed = true
+            true
         }
-        // Native termination may itself stall. Publish the claim before calling it,
-        // never hold the deadline state monitor across the external call.
-        try {
-            terminate()
-        } finally {
-            terminationExited.countDown()
-        }
+        if (!claimed) return false
+        try { terminate() } finally { terminationExited.countDown() }
         return true
     }
 
-    @Synchronized
     fun checkActive() {
-        if (terminationClaimed) throw OcrInferenceTimeout()
-        check(!retired) { "OCR inference deadline already retired" }
-        // The inference owner only checks between native calls. A late owner must
-        // reject its result, not start another potentially blocking Native call.
-        if (nowMs() - startedAtMs >= budgetMs) throw OcrInferenceTimeout()
+        requestTerminationIfDue()
+        synchronized(this) {
+            if (terminationClaimed) throw OcrInferenceTimeout()
+            if (nowMs() - startedAtMs >= budgetMs) throw OcrInferenceTimeout()
+            if (status == Status.TIMED_OUT) throw OcrInferenceTimeout()
+            check(status == Status.ACTIVE && !retired) { "OCR inference deadline already retired" }
+        }
+    }
+
+    fun complete() {
+        checkActive()
+        synchronized(this) {
+            if (nowMs() - startedAtMs >= budgetMs) {
+                freezeTimeoutLocked()
+                throw OcrInferenceTimeout()
+            }
+            status = Status.COMPLETED
+            retired = true
+        }
+    }
+
+    /** Current dynamic hard deadline; freezes the soft deadline if it has elapsed. */
+    fun hardDeadlineAtMs(): Long? = synchronized(this) {
+        if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
+        when (status) {
+            Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
+            Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
+            Status.COMPLETED -> null
+        }
+    }
+
+    /** Whether the independently scheduled hard guard must isolate the plugin process now. */
+    fun isHardExitDue(): Boolean = synchronized(this) {
+        if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
+        if (status != Status.TIMED_OUT) return@synchronized false
+        val hardDeadline = frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
+            ?: return@synchronized false
+        nowMs() >= hardDeadline
     }
 
     @Synchronized
-    fun complete() {
-        checkActive()
-        retired = true
+    fun snapshot(): Snapshot {
+        if (status == Status.ACTIVE && nowMs() - startedAtMs >= budgetMs) freezeTimeoutLocked()
+        val hardDeadline = when (status) {
+            Status.ACTIVE -> saturatedAdd(softDeadlineAtMs, exitGraceMs)
+            Status.TIMED_OUT -> frozenSoftDeadlineAtMs?.let { saturatedAdd(it, exitGraceMs) }
+                ?: saturatedAdd(softDeadlineAtMs, exitGraceMs)
+            Status.COMPLETED -> Long.MAX_VALUE
+        }
+        return Snapshot(status, startedAtMs, lastProgressAtMs, lastProgressSequence, softDeadlineAtMs, hardDeadline)
     }
 
     fun retire() {
@@ -71,10 +169,6 @@ internal class OcrInferenceDeadline(
             terminationClaimed
         }
         if (!mustAwaitTermination) return
-
-        // RunOptions cannot be closed while the claimed termination may still use
-        // them. Wait outside the state monitor; the service's independent hard
-        // watchdog remains armed until the inference owner and cleanup exit.
         var interrupted = false
         try {
             while (true) {
@@ -90,27 +184,42 @@ internal class OcrInferenceDeadline(
         }
     }
 
+    private fun freezeTimeoutLocked() {
+        if (status != Status.ACTIVE) return
+        frozenSoftDeadlineAtMs = softDeadlineAtMs
+        status = Status.TIMED_OUT
+    }
+
     companion object {
+        const val TOTAL_BUDGET_MS = 30_000L
         const val HOT_INFERENCE_BUDGET_MS = 5_000L
+        const val NO_PROGRESS_BUDGET_MS = 5_000L
+        const val EXIT_GRACE_MS = 2_000L
     }
 }
 
+private fun saturatedAdd(left: Long, right: Long): Long =
+    if (right > 0L && left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
+
 /**
- * The executor's delay clock may stop in deep sleep while elapsedRealtime advances.
- * Recheck the absolute elapsed deadline on the existing executor, only while a phase
- * is live. This cannot wake a suspended process or guarantee real-time scheduling.
- * Each caller retains its own token, executor and cancellation responsibility.
+ * Recheck an absolute elapsed deadline on the existing executor. This cannot wake
+ * a suspended process or guarantee real-time scheduling. Each caller retains its
+ * own token, executor and cancellation responsibility.
  */
 internal fun scheduleElapsedDeadlineWatchdog(
     executor: ScheduledExecutorService,
     nowMs: () -> Long,
     dueAtMs: Long,
+    recheckBeforeDue: Boolean = false,
     onDue: () -> Unit,
 ): ScheduledFuture<*> {
     val initialDelay = (dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)
-    return executor.scheduleWithFixedDelay({
-        if (nowMs() >= dueAtMs) onDue()
-    }, initialDelay, ELAPSED_DEADLINE_RECHECK_MS, TimeUnit.MILLISECONDS)
+    return executor.scheduleWithFixedDelay(
+        { if (nowMs() >= dueAtMs) onDue() else if (recheckBeforeDue) onDue() },
+        initialDelay,
+        ELAPSED_DEADLINE_RECHECK_MS,
+        TimeUnit.MILLISECONDS,
+    )
 }
 
 private const val ELAPSED_DEADLINE_RECHECK_MS = 250L

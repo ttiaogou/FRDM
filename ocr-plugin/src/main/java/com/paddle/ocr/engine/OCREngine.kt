@@ -54,10 +54,20 @@ class OCREngine(
     // Freedom adaptation: only the request's detection resize limit changes here.
     fun run(bitmap: Bitmap, detMaxSideLimit: Int? = null, requestId: String = "sdk-bitmap",
         inferenceStartedAtMs: Long? = null): OCREngineResult =
-        ortManager.withInferenceDeadline(requestId, inferenceStartedAtMs) {
-            val srcMat = BitmapUtils.bitmapToBGRMat(bitmap)
-            runWithOwnedMat(srcMat, detMaxSideLimit ?: config.detMaxSideLimit)
-        }
+        run(bitmap, detMaxSideLimit, requestId, OcrInferenceDeadline(
+            android.os.SystemClock::elapsedRealtime,
+            startedAtMs = inferenceStartedAtMs ?: android.os.SystemClock.elapsedRealtime(),
+        ))
+
+    internal fun run(
+        bitmap: Bitmap,
+        detMaxSideLimit: Int?,
+        requestId: String,
+        inferenceDeadline: OcrInferenceDeadline,
+    ): OCREngineResult = ortManager.withInferenceDeadline(requestId, inferenceDeadline) {
+        val srcMat = BitmapUtils.bitmapToBGRMat(bitmap)
+        runWithOwnedMat(srcMat, detMaxSideLimit ?: config.detMaxSideLimit)
+    }
 
     fun run(imageBytes: ByteArray): OCREngineResult =
         ortManager.withInferenceDeadline("sdk-bytes") {

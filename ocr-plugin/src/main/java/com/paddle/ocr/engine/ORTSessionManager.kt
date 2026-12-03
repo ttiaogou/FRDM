@@ -30,32 +30,40 @@ class ORTSessionManager(
         val requestId: String,
         val options: OrtSession.RunOptions,
         val deadline: OcrInferenceDeadline,
+        var progressSequence: Long = 0L,
     )
 
     private var activeRequest: RequestScope? = null
 
-    internal fun <T> withInferenceDeadline(requestId: String, inferenceStartedAtMs: Long? = null, run: () -> T): T {
+    internal fun <T> withInferenceDeadline(
+        requestId: String,
+        deadline: OcrInferenceDeadline = OcrInferenceDeadline(SystemClock::elapsedRealtime),
+        run: () -> T,
+    ): T {
         check(activeRequest == null) { "OCR engine already has an inference owner" }
         val options = OrtSession.RunOptions()
-        val startedAt = inferenceStartedAtMs ?: SystemClock.elapsedRealtime()
         val armedElapsed = SystemClock.elapsedRealtime()
         val armedUptime = SystemClock.uptimeMillis()
-        val dueAt = startedAt + OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS
-        val deadline = OcrInferenceDeadline(SystemClock::elapsedRealtime, {
+        val initial = deadline.snapshot()
+        val scope = RequestScope(requestId, options, deadline)
+        val dueAt = initial.softDeadlineAtMs
+        deadline.setTerminationHandler {
             val actualElapsed = SystemClock.elapsedRealtime()
             val actualUptime = SystemClock.uptimeMillis()
-            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_REQUESTED;budgetMs=${OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS};dueElapsedMs=$dueAt;actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - dueAt).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime")
+            val state = deadline.snapshot()
+            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_REQUESTED;totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs};actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - state.softDeadlineAtMs).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime")
             val termination = runCatching { options.setTerminate(true) }
             Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL;accepted=${termination.isSuccess};type=${termination.exceptionOrNull()?.javaClass?.simpleName ?: "NONE"}")
-        }, startedAtMs = startedAt)
-        val scope = RequestScope(requestId, options, deadline)
+        }
         activeRequest = scope
         try {
             val watchdog = scheduleElapsedDeadlineWatchdog(
-                DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt,
-            ) { deadline.requestTerminationIfDue() }
+                DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt, recheckBeforeDue = true,
+            ) {
+                deadline.requestTerminationIfDue()
+            }
             try {
-                Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_ARMED;dueElapsedMs=$dueAt;armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")
+                Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_ARMED;startedElapsedMs=${initial.startedAtMs};softDueElapsedMs=${initial.softDeadlineAtMs};hardDueElapsedMs=${initial.hardDeadlineAtMs};totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};exitGraceMs=${deadline.exitGraceMs};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")
                 val result = run()
                 // A late success must never publish even if native code ignored termination.
                 deadline.complete()
@@ -75,7 +83,7 @@ class ORTSessionManager(
             deadline.retire()
             activeRequest = null
             closeOcrNativeResource("RUN_OPTIONS") { options.close() }
-            Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=REQUEST_EXITED;durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+            Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=REQUEST_EXITED;durationMs=${SystemClock.elapsedRealtime() - initial.startedAtMs};status=${deadline.snapshot().status}")
         }
     }
 
@@ -210,7 +218,7 @@ class ORTSessionManager(
         } finally {
             closeOcrNativeResource("INPUT_TENSOR") { tensor.close() }
         }
-        return try {
+        val output = try {
             try {
                 scope.deadline.checkActive()
                 val outputName = session.outputNames.iterator().next()
@@ -227,6 +235,14 @@ class ORTSessionManager(
         } finally {
             closeOcrNativeResource("INFERENCE_RESULT") { result.close() }
         }
+        scope.deadline.checkActive()
+        val progressSequence = ++scope.progressSequence
+        check(scope.deadline.recordCompletedProgress(progressSequence, modelName)) {
+            "Completed OCR progress sequence was not monotonic"
+        }
+        val state = scope.deadline.snapshot()
+        Log.i("FreedomOcrEngine", "OCR_INFERENCE_PROGRESS requestId=${scope.requestId};sequence=$progressSequence;stage=$modelName;lastProgressElapsedMs=${state.lastProgressAtMs};softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs}")
+        return output
     }
 
     companion object {
