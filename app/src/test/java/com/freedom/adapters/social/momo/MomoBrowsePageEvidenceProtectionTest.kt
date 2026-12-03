@@ -62,10 +62,15 @@ class MomoDynamicDetailFingerprintPolicyTest {
 
     @Test fun everyOneOfTheFourControlsIsMandatory() {
         val valid = complete()
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(valid.copy(authorAvatarEntry = false)))
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(valid.copy(followAction = false)))
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(valid.copy(overflowAction = false)))
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(valid.copy(fixedBottomCommentAction = false)))
+        val missingControls = listOf(
+            "author avatar" to valid.copy(authorAvatarEntry = false),
+            "follow action" to valid.copy(followAction = false),
+            "overflow action" to valid.copy(overflowAction = false),
+            "fixed bottom comment action" to valid.copy(fixedBottomCommentAction = false)
+        )
+        for ((caseName, signals) in missingControls) {
+            assertFalse(caseName, MomoDynamicDetailFingerprintPolicy.isConfirmed(signals))
+        }
     }
 
     @Test fun headerControlsMustBelongToTheSameHeaderShell() {
@@ -93,8 +98,13 @@ class MomoDynamicDetailFingerprintPolicyTest {
     }
 
     @Test fun incompleteSnapshotOrWrongPackageFailsClosed() {
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(complete().copy(snapshotComplete = false)))
-        assertFalse(MomoDynamicDetailFingerprintPolicy.isConfirmed(complete().copy(packageMatches = false)))
+        val invalidSnapshots = listOf(
+            "incomplete snapshot" to complete().copy(snapshotComplete = false),
+            "wrong package" to complete().copy(packageMatches = false)
+        )
+        for ((caseName, signals) in invalidSnapshots) {
+            assertFalse(caseName, MomoDynamicDetailFingerprintPolicy.isConfirmed(signals))
+        }
     }
 
     @Test fun postAndCommentPayloadAreNotFingerprintInputs() {

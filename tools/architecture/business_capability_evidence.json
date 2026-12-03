@@ -55,7 +55,7 @@
       "GestureRuntimeProtectionTest",
       "GestureDynamicsBoundaryTest",
       "GestureGeometryBoundaryTest",
-      "HorizontalSwipeBoundaryTest",
+      "HorizontalSwipePolicyTest",
       "GestureCommandCompilerTest",
       "GestureExecutionCoordinatorTest",
       "GesturePolicyManagerTest",
@@ -1125,9 +1125,10 @@
       "swipeStartAndEndVaryAcrossPlans",
       "sampledFeedCurveIsConvertedToCubicSegments"
     ],
-    "HorizontalSwipeBoundaryTest": [
-      "bothDirectionsProduceBoundedContinuousCubicGeometry",
-      "invalidConfigurationIsRejectedAndSeededGeometryIsRepeatable"
+    "HorizontalSwipePolicyTest": [
+      "bothDirectionsStayBoundedAndMeetMinimumDistance",
+      "invalidConfigurationIsRejectedWithoutFallbackGeometry",
+      "seededHorizontalGeometryIsRepeatable"
     ],
     "GestureCommandCompilerTest": [
       "compilesOnlyAValidatedTapRequestIntoAnImmutableCommand",
@@ -2829,6 +2830,7 @@
       "conservativeFallbackUsesExistingFailureCapBeforeRejectingCurrentUser",
       "contextDiagnosticsExplainRejectedRowsWithoutChangingModelInput",
       "deepSeekEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing",
+      "openAiEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing",
       "emptyOutputWithLengthFinishReasonDoesNotRetry",
       "emptyTransportOutputIsClassifiedWithoutChangingRetry",
       "existingInputIsPreserved",

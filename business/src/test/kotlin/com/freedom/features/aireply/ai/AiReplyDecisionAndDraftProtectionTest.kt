@@ -2573,7 +2573,15 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun deepSeekEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing() {
-        val greeting = Fixture()
+        assertEmptyOutputRecoveryContract(AiModelServiceProvider.DEEPSEEK)
+    }
+
+    @Test fun openAiEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing() {
+        assertEmptyOutputRecoveryContract(AiModelServiceProvider.OPENAI)
+    }
+
+    private fun assertEmptyOutputRecoveryContract(provider: AiModelServiceProvider) {
+        val greeting = Fixture().apply { configuredProvider = provider }
         greeting.emptyFailuresRemaining = 3
         assertTrue(greeting.coordinator.generateVisibleDraft(
             greeting.batch, greeting.snapshot, taskId = AiDecisionTaskIds.RECEIVED_GREETINGS

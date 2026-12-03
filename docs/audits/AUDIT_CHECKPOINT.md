@@ -6,8 +6,8 @@
 
 ## 当前治理任务
 
-- 当前工作仍属第五阶段收敛：AI 回复同体用例的意图已核实、两个不同保护已补实并由 CI #1438 验证，详见[审计台账 BGP-AUD-001](AUDIT_REGISTER.md)。第五阶段参数化、重复断言与剩余重复场景审计仍未完成。
-- BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，待逐项映射和验证（C05 OpenAI 专属协议尚未单独明确）；主 Library TSV 持久化仍未完成。不得将契约冲突登记视为保护核销。
+- 当前工作仍属第五阶段收敛：AI 回复同体用例的意图已核实、两个不同保护已补实并由 CI #1438 验证，详见[审计台账 BGP-AUD-001](AUDIT_REGISTER.md)。本批基线 `6e19db12359aecdd599e321e3f6ca2918ddd1deb`（[CI #1443 / 47079537458](https://github.com/ttiaogou/FRDM/actions/runs/47079537458) 成功）；完成横向滑动重复场景源码映射、两组非法/缺失输入表驱动断言及 OpenAI/DeepSeek 共用恢复测试，具体见 BGP-AUD-001。新提交 CI PENDING，剩余全仓参数化、重复断言与场景审计仍未完成。
+- BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；待逐项映射和验证；主 Library TSV 持久化仍未完成。不得将契约冲突登记视为保护核销。
 
 ## 未结边界
 
