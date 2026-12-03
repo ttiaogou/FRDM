@@ -1,5 +1,9 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.recovery.SharedRecoveryScheduleRepository
+
+import com.freedom.features.recovery.SharedRecoveryTestScheduler
+
 import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.features.aireply.ports.ChatPageKind
@@ -230,7 +234,7 @@ class ReceivedGreetingsGoldenClosureTest {
 
     private class HandoffFixture {
         fun deferredYieldPreservesCheckpointAndCannotBeOverwrittenByExhaustion() {
-            val port = FakePagePort()
+            val port = SharedGreetingsFlowPagePort()
             val flow = createFlow(port)
             assertTrue(flow.claimOwnership("start"))
             assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -247,7 +251,7 @@ class ReceivedGreetingsGoldenClosureTest {
         }
 
         fun retainedLeaseCannotAdvanceSuspendedOrReturningTask() {
-            val port = FakePagePort()
+            val port = SharedGreetingsFlowPagePort()
             val flow = createFlow(port)
             assertTrue(flow.claimOwnership("test"))
             assertFalse(flow.performInitialIdleStep())
@@ -270,7 +274,7 @@ class ReceivedGreetingsGoldenClosureTest {
             assertEquals(1, port.idleSteps)
         }
 
-        private fun createFlow(port: FakePagePort): ReceivedGreetingsTaskFlowController {
+        private fun createFlow(port: SharedGreetingsFlowPagePort): ReceivedGreetingsTaskFlowController {
             val ownership = AiReplyTaskOwnership(
                 coordinator = TaskCoordinator(UiOperationOwnershipCoordinator()),
                 currentRunGeneration = { 1L },
@@ -280,43 +284,6 @@ class ReceivedGreetingsGoldenClosureTest {
             return ReceivedGreetingsTaskFlowController(ownership, port)
         }
 
-        private class FakePagePort : ChatPagePort {
-            var navigationStarts = 0
-            var idleSteps = 0
-            var currentListStarts = 0
-            var confirmedReturns = 0
-            var preservedTraversal = false
-            var backCalls = 0
-            var status = ReceivedGreetingsTraversalStatus.SCANNING
-            var stepAccepted = true
-            var workflowSupported = true
-            var currentListStartAccepted = true
-
-            override fun supportsTargetPackage(packageName: String): Boolean = true
-            override fun inspectChatPage(): ChatPageSnapshot = error("not used")
-            override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot = error("not used")
-            override fun supportsReceivedGreetingsIdleWorkflow(): Boolean = workflowSupported
-            override fun beginReceivedGreetingsNavigationTask() { navigationStarts++ }
-            override fun performReceivedGreetingsIdleStep(): Boolean { idleSteps++; return stepAccepted }
-            override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean {
-                currentListStarts++
-                return currentListStartAccepted
-            }
-            override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
-                backCalls++
-                return ReceivedGreetingsBackResult.BACK_SUBMITTED
-            }
-            override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean {
-                confirmedReturns++
-                preservedTraversal = preserveTraversal
-                return true
-            }
-            override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = true
-            override fun observeManuallyOpenedReceivedGreetingsPage(): ReceivedGreetingsPageArrivalStatus =
-                ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED
-            override fun observeReceivedGreetingsPage(): Boolean = true
-            override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus = status
-        }
     }
 
     // Shared ownership and recovery boundaries are tested in their primary behavior responsibility.
@@ -394,8 +361,8 @@ class ReceivedGreetingsGoldenClosureTest {
         )
 
         fun mismatchedCheckpointCannotRestoreOldBackoffOrObservationCount() {
-            val scheduler = FakeScheduler()
-            val repository = FakeRecoveryScheduleRepository()
+            val scheduler = SharedRecoveryTestScheduler()
+            val repository = SharedRecoveryScheduleRepository()
             val original = identity()
             repository.save(
                 RecoveryScheduleSnapshot("TASK", "ROUTE", 7L, "OLD", "WRONG_CHECKPOINT",
@@ -410,8 +377,8 @@ class ReceivedGreetingsGoldenClosureTest {
         }
 
         fun disconnectCancelsStaleTimerAndReconnectRebindsReadOnlyObservation() {
-            val scheduler = FakeScheduler()
-            val repository = FakeRecoveryScheduleRepository()
+            val scheduler = SharedRecoveryTestScheduler()
+            val repository = SharedRecoveryScheduleRepository()
             val observations = mutableListOf<RecoveryScheduleSnapshot>()
             val recovery = RecoveryScheduler(scheduler, { 1_000L }, observations::add, scheduleRepository = repository)
             val oldIdentity = identity()
@@ -436,56 +403,7 @@ class ReceivedGreetingsGoldenClosureTest {
          * UNKNOWN 未被验证时，统一恢复必须始终保留下一次只读观察。
          */
 
-        private class FakeRecoveryScheduleRepository : RecoveryScheduleRepository {
-            private var current: RecoveryScheduleSnapshot? = null
-            var saveCount: Int = 0
-                private set
-            var clearCount: Int = 0
-                private set
 
-            override fun load(): RecoveryScheduleSnapshot? = current
-
-            override fun save(snapshot: RecoveryScheduleSnapshot) {
-                current = snapshot
-                saveCount++
-            }
-
-            override fun clear() {
-                current = null
-                clearCount++
-            }
-        }
-
-        private class FakeScheduler : TaskScheduler {
-            private data class Entry(
-                val delayMs: Long,
-                val task: () -> Unit,
-                var cancelled: Boolean = false
-            )
-
-            private val entries = mutableListOf<Entry>()
-
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                val entry = Entry(delayMillis, task)
-                entries += entry
-                return ScheduledTask { entry.cancelled = true }
-            }
-
-            fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMs }
-
-            fun runCancelled(delayMs: Long) {
-                val entry = entries.firstOrNull { it.cancelled && it.delayMs == delayMs }
-                    ?: error("No cancelled task with delay=$delayMs")
-                entry.task()
-            }
-
-            fun runNext(delayMs: Long) {
-                val entry = entries.firstOrNull { !it.cancelled && it.delayMs == delayMs }
-                    ?: error("No pending task with delay=$delayMs")
-                entry.cancelled = true
-                entry.task()
-            }
-        }
     }
 }
 
@@ -1545,7 +1463,7 @@ class ReceivedGreetingsRetryScheduleTest {
 class ReceivedGreetingsTaskFlowControllerTest {
     @Test
     fun replacingVisitRetiresOnlyPriorReceiptBeforeCreatingNewBinding() {
-        val flow = createFlow(FakePagePort())
+        val flow = createFlow(SharedGreetingsFlowPagePort())
         val first = GreetingChatBinding("row-a", "id-a", "Alice", "chat-a", "window-a", 1L, "visit-a", null)
         val second = first.copy(rowKeyHash = "row-b", contactId = "id-b", visitToken = "visit-b")
         flow.replaceGreetingVisit { first }
@@ -1570,7 +1488,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun clearingVisitDropsInMemoryReceiptWithoutCompletingAdapterRow() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         val binding = GreetingChatBinding("row", "id", "Alice", "chat", "window", 1L, "visit", null)
         flow.replaceGreetingVisit { binding }
@@ -1584,7 +1502,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun navigationStartAndConfirmedListStartKeepLifecycleTransitionsInOneOwner() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
 
         assertTrue(flow.claimOwnership("start greetings"))
@@ -1601,7 +1519,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun unsupportedCapabilitiesAreReportedBeforeAdapterStart() {
-        val port = FakePagePort().apply { workflowSupported = false }
+        val port = SharedGreetingsFlowPagePort().apply { workflowSupported = false }
         val flow = createFlow(port)
 
         assertTrue(flow.claimOwnership("start greetings"))
@@ -1615,7 +1533,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun failedConfirmedListStartDoesNotMarkTaskStarted() {
-        val port = FakePagePort().apply { currentListStartAccepted = false }
+        val port = SharedGreetingsFlowPagePort().apply { currentListStartAccepted = false }
         val flow = createFlow(port)
 
         assertTrue(flow.claimOwnership("confirmed list"))
@@ -1629,7 +1547,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun classifiedPageSnapshotProducesStableProgressDecisions() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1659,7 +1577,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun classifiedPageStepMapsAdapterOutcomesWithoutOwningRecoveryRetryLedger() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1687,7 +1605,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun classifiedMissingEntryAndUnclassifiedMissingEntryKeepTheirDifferentSemantics() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1706,7 +1624,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun unclassifiedListProgressNeverExecutesBusinessStepOrAdvancesTraversal() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("test"))
 
@@ -1726,7 +1644,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun lifecycleOwnsReturnPendingIndependentlyOfRecoveryScheduling() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("start"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1753,7 +1671,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun confirmedInboxCleanupIsIdempotentUntilLeaseHandoffCompletes() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("start"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1773,7 +1691,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun safeHandoffReturnsWhileStillScanningWithoutFakingTraversalCompletion() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertTrue(flow.claimOwnership("start"))
         assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
@@ -1802,7 +1720,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
 
     @Test
     fun safeHandoffRequiresActiveLeaseAndIdleListProgress() {
-        val port = FakePagePort()
+        val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
         assertFalse(flow.requestSafeHandoffReturn())
         assertTrue(flow.claimOwnership("start"))
@@ -1823,7 +1741,7 @@ class ReceivedGreetingsTaskFlowControllerTest {
         assertFalse(flow.requestSafeHandoffReturn())
     }
 
-    private fun createFlow(port: FakePagePort): ReceivedGreetingsTaskFlowController {
+    private fun createFlow(port: SharedGreetingsFlowPagePort): ReceivedGreetingsTaskFlowController {
         val ownership = AiReplyTaskOwnership(
             coordinator = TaskCoordinator(UiOperationOwnershipCoordinator()),
             currentRunGeneration = { 1L },
@@ -1833,41 +1751,42 @@ class ReceivedGreetingsTaskFlowControllerTest {
         return ReceivedGreetingsTaskFlowController(ownership, port)
     }
 
-    private class FakePagePort : ChatPagePort {
-        var navigationStarts = 0
-        var idleSteps = 0
-        var currentListStarts = 0
-        var confirmedReturns = 0
-        var preservedTraversal = false
-        var backCalls = 0
-        var status = ReceivedGreetingsTraversalStatus.SCANNING
-        var stepAccepted = true
-        var workflowSupported = true
-        var currentListStartAccepted = true
+}
 
-        override fun supportsTargetPackage(packageName: String): Boolean = true
-        override fun inspectChatPage(): ChatPageSnapshot = error("not used")
-        override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot = error("not used")
-        override fun supportsReceivedGreetingsIdleWorkflow(): Boolean = workflowSupported
-        override fun beginReceivedGreetingsNavigationTask() { navigationStarts++ }
-        override fun performReceivedGreetingsIdleStep(): Boolean { idleSteps++; return stepAccepted }
-        override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean {
-            currentListStarts++
-            return currentListStartAccepted
-        }
-        override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
-            backCalls++
-            return ReceivedGreetingsBackResult.BACK_SUBMITTED
-        }
-        override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean {
-            confirmedReturns++
-            preservedTraversal = preserveTraversal
-            return true
-        }
-        override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = true
-        override fun observeManuallyOpenedReceivedGreetingsPage(): ReceivedGreetingsPageArrivalStatus =
-            ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED
-        override fun observeReceivedGreetingsPage(): Boolean = true
-        override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus = status
+private class SharedGreetingsFlowPagePort : ChatPagePort {
+    var navigationStarts = 0
+    var idleSteps = 0
+    var currentListStarts = 0
+    var confirmedReturns = 0
+    var preservedTraversal = false
+    var backCalls = 0
+    var status = ReceivedGreetingsTraversalStatus.SCANNING
+    var stepAccepted = true
+    var workflowSupported = true
+    var currentListStartAccepted = true
+
+    override fun supportsTargetPackage(packageName: String): Boolean = true
+    override fun inspectChatPage(): ChatPageSnapshot = error("not used")
+    override fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot = error("not used")
+    override fun supportsReceivedGreetingsIdleWorkflow(): Boolean = workflowSupported
+    override fun beginReceivedGreetingsNavigationTask() { navigationStarts++ }
+    override fun performReceivedGreetingsIdleStep(): Boolean { idleSteps++; return stepAccepted }
+    override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean {
+        currentListStarts++
+        return currentListStartAccepted
     }
+    override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
+        backCalls++
+        return ReceivedGreetingsBackResult.BACK_SUBMITTED
+    }
+    override fun confirmReceivedGreetingsCompletionReturn(preserveTraversal: Boolean): Boolean {
+        confirmedReturns++
+        preservedTraversal = preserveTraversal
+        return true
+    }
+    override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = true
+    override fun observeManuallyOpenedReceivedGreetingsPage(): ReceivedGreetingsPageArrivalStatus =
+        ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED
+    override fun observeReceivedGreetingsPage(): Boolean = true
+    override fun receivedGreetingsTraversalStatus(): ReceivedGreetingsTraversalStatus = status
 }

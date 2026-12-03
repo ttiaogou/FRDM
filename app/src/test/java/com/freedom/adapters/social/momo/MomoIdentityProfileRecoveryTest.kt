@@ -2880,20 +2880,9 @@ class MomoNodeTreeCapturePriorityPolicyTest {
 }
 
 class R05AvatarTransactionMigrationTest {
-    private class Repository : ConversationRepository {
-        val contacts = LinkedHashMap<String, ContactProfile>()
-        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
-            contacts.values.filter { it.identityKeyHash == identityKeyHash }
-        override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
-        override fun persistMessages(contactId: String, conversationId: String,
-            identityConfidence: String, capturedAtMillis: Long, messages: List<ConversationMessageInput>) =
-            MessageStoreResult()
-        override fun contactsSnapshot() = contacts.values.toList()
-        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
-    }
 
     @Test fun callbackIsNotProfileProofAndLateResultsCannotReleaseNewCapture() {
-        val repo = Repository()
+        val repo = SharedIdentityCaptureRepository()
         val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repo) { "fixture" })
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
         val key = row.opaqueKey()
@@ -2932,7 +2921,7 @@ class R05AvatarTransactionMigrationTest {
     }
 
     @Test fun cacheAdmissionAndReturnSignalsStayIndependentOfProfileGesture() {
-        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(Repository()) { "fixture" })
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(SharedIdentityCaptureRepository()) { "fixture" })
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
         val key = row.opaqueKey()
         val log: (String) -> Unit = {}
@@ -2961,20 +2950,9 @@ class R05AvatarTransactionMigrationTest {
 }
 
 class R05InboxIdentityStateTest {
-    private class Repository : ConversationRepository {
-        val contacts = LinkedHashMap<String, ContactProfile>()
-        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
-            contacts.values.filter { it.identityKeyHash == identityKeyHash }
-        override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
-        override fun persistMessages(contactId: String, conversationId: String,
-            identityConfidence: String, capturedAtMillis: Long, messages: List<ConversationMessageInput>) =
-            MessageStoreResult()
-        override fun contactsSnapshot() = contacts.values.toList()
-        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
-    }
 
     @Test fun rowIdentityAndObservedDetailHaveSeparateCacheScopeAndLateCompletionIsIgnored() {
-        val repository = Repository()
+        val repository = SharedIdentityCaptureRepository()
         var next = 0
         val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "fixture-${++next}" })
         val logs = mutableListOf<String>()
@@ -3005,7 +2983,7 @@ class R05InboxIdentityStateTest {
     }
 
     @Test fun missingIdRemainsRetryableAndRunResetClearsOnlyTransientState() {
-        val repo = Repository()
+        val repo = SharedIdentityCaptureRepository()
         val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repo) { "fixture" })
         val row = InboxIdentityRowAnchor(1, listOf(0, 1), "Fixture", ScreenRect(0, 0, 100, 100))
         val key = row.opaqueKey()
@@ -3108,8 +3086,14 @@ class MomoFreedomAlbumInspectorTest {
     )
 }
 
-
-
-
-
-
+private class SharedIdentityCaptureRepository : ConversationRepository {
+    val contacts = LinkedHashMap<String, ContactProfile>()
+    override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
+        contacts.values.filter { it.identityKeyHash == identityKeyHash }
+    override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
+    override fun persistMessages(contactId: String, conversationId: String,
+        identityConfidence: String, capturedAtMillis: Long, messages: List<ConversationMessageInput>) =
+        MessageStoreResult()
+    override fun contactsSnapshot() = contacts.values.toList()
+    override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
+}

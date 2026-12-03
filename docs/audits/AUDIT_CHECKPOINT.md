@@ -2,12 +2,12 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。本批施工前基线 `811df4770f49a8e059fde593cc35991b89ebb47e` 已由 [CI #1451 / 47087219178](https://github.com/ttiaogou/FRDM/actions/runs/47087219178) 验证成功。新提交 CI PENDING；真机 NOT_RUN。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。本批施工前基线 `70a27b277607d91ea286a7f6fda97c1c34e8be5e` 已由 [CI #1452 / 47089774399](https://github.com/ttiaogou/FRDM/actions/runs/47089774399) 验证成功（架构、业务、两 debug APK；CodeQL/发布条件跳过），真机 NOT_RUN。5.3 第一批新提交 CI PENDING。
 
 ## 当前治理任务
 
-- 第五阶段按现行五级测试架构治理，以保护契约、职责唯一与可维护性为验收，不以文件/用例数量为目标。5.1 全仓静态候选已盘点；当前5.2已登记 C01–C24 逐项现行映射，补强 B01 AI 请求及收据恢复、B06 独立阈值边界；第一批 CI #1451 PASS；第二批新增 C11 A05 接线保护、C21 混合分类/预算、C22 同一新鲜气泡重建收据、C24 运行时独立阈值测试，新 CI PENDING。C11 直接 Android 回调、C21 混合终态裁决、C22 原气泡证据丢失后的原收据保留限制仍未结，详见冲突清单。5.3–5.7 尚未完成。
-- BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；待逐项映射和验证；主 Library TSV 持久化仍未完成。不得将契约冲突登记视为保护核销。
+- 第五阶段以现行五级测试架构及职责为基准，不以数量为目标。5.1 已盘点；5.2 已完成24项映射，21项历史契约迁移范围核销，C11/C21/C22 独立限制仍 OPEN（见冲突清单核销复核），BGP-AUD-001 不关闭。依用户指示进入5.3：第一批 F01–F06 逐声明比对相同、调用范围核对后提取共享夹具（14份→6份，测试入口及断言不变），新 CI PENDING；F02 本轮实际核对3份，原盘点第四份未确认，F07/F08 及61组初始化候选待复核，5.4–5.7 未完成。
+- BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；21项局部核销、3项独立边界 OPEN；主 Library TSV 持久化仍未完成，历史分类留至5.6对账。
 
 ## 未结边界
 

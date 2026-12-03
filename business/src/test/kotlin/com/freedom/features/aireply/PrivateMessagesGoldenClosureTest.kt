@@ -1,5 +1,7 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.ai.SharedDecisionTestProvider
+
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
@@ -1089,7 +1091,7 @@ class PrivateMessagesGoldenClosureTest {
 
     private class ReadArbitrationFixture {
         fun ordinaryReadRetryCleanupDoesNotErasePendingSendProofBackoff() {
-            val coordinator = coordinator(FakeScheduler(), SharedTestMessagePort(), inspect = { snapshot("chat") })
+            val coordinator = coordinator(SharedMessageReadScheduler(), SharedTestMessagePort(), inspect = { snapshot("chat") })
             coordinator.deferredSendProofRetryAttempt = 3
             coordinator.renewVisit()
             coordinator.invalidateMessageReadTransaction()
@@ -1099,7 +1101,7 @@ class PrivateMessagesGoldenClosureTest {
 
         fun duplicateAdapterCallbacksDeliverOnlyTheFirstBatch() {
             val snapshot = snapshot("duplicate")
-            val scheduler = FakeScheduler()
+            val scheduler = SharedMessageReadScheduler()
             val port = SharedTestMessagePort()
             var deliveredIds = mutableListOf<Long>()
             val coordinator = coordinator(
@@ -1122,7 +1124,7 @@ class PrivateMessagesGoldenClosureTest {
             val first = snapshot("first")
             val stalePending = snapshot("stale-pending")
             val newestPending = snapshot("newest-pending")
-            val scheduler = FakeScheduler()
+            val scheduler = SharedMessageReadScheduler()
             val port = SharedTestMessagePort()
             val coordinator = coordinator(
                 scheduler = scheduler,
@@ -1144,7 +1146,7 @@ class PrivateMessagesGoldenClosureTest {
         }
 
         private fun coordinator(
-            scheduler: FakeScheduler = FakeScheduler(),
+            scheduler: SharedMessageReadScheduler = SharedMessageReadScheduler(),
             port: SharedTestMessagePort,
             inspect: () -> ChatPageSnapshot?,
             allowed: () -> Boolean = { true },
@@ -1193,30 +1195,6 @@ class PrivateMessagesGoldenClosureTest {
 
 
 
-        private class FakeScheduler : TaskScheduler {
-            private data class Entry(
-                val delayMillis: Long,
-                val callback: () -> Unit,
-                var cancelled: Boolean = false
-            )
-
-            private val entries = mutableListOf<Entry>()
-
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                val entry = Entry(delayMillis, task)
-                entries += entry
-                return ScheduledTask { entry.cancelled = true }
-            }
-
-            fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
-
-            fun runNext(delayMillis: Long) {
-                val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
-                    ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
-                entry.cancelled = true
-                entry.callback()
-            }
-        }
     }
 
     @Test
@@ -1285,16 +1263,6 @@ class PrivateMessagesGoldenClosureTest {
     fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() = ModelAdmissionFixture().finalOutboundGateRefusesContextWithOnlyVisualPlaceholders()
 
     private class ModelAdmissionFixture {
-        private class FakeProvider(private val output: String) : AiModelProvider {
-            var callCount = 0
-            var lastRequest: AiModelRequest? = null
-
-            override fun generate(request: AiModelRequest): AiModelResult {
-                callCount++
-                lastRequest = request
-                return AiModelResult(output, "fake", "test")
-            }
-        }
 
         private val grantedConsent = AiModelCloudConsent { true }
 
@@ -1305,7 +1273,7 @@ class PrivateMessagesGoldenClosureTest {
         )
 
         fun unverifiedIdentityRequiresHumanReview() {
-            val provider = FakeProvider(replyJson("你好"))
+            val provider = SharedDecisionTestProvider(replyJson("你好"))
             val engine = AiReplyDecisionEngine(provider, grantedConsent)
             val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = false, requestId = "r1"))
             assertEquals(AiReplyExecutionStatus.IDENTITY_RETRYABLE, execution(result).status)
@@ -1313,7 +1281,7 @@ class PrivateMessagesGoldenClosureTest {
         }
 
         fun cloudProcessingIsDeniedUntilUserConsentIsGranted() {
-            val provider = FakeProvider(replyJson("你好"))
+            val provider = SharedDecisionTestProvider(replyJson("你好"))
             val engine = AiReplyDecisionEngine(provider)
             val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r2"))
             assertEquals(AiReplyExecutionStatus.CLOUD_CONSENT_REQUIRED, execution(result).status)
@@ -1325,7 +1293,7 @@ class PrivateMessagesGoldenClosureTest {
             val unknown = """{"action":"REPLY","reason":"OK","draft":"hi","extra":true}"""
             val duplicate = """{"action":"REPLY","action":"WAIT","reason":"OK","draft":null}"""
             listOf(unknown, duplicate).forEachIndexed { index, output ->
-                val result = AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
+                val result = AiReplyDecisionEngine(SharedDecisionTestProvider(output), grantedConsent).decide(
                     AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r6-$index")
                 )
                 assertEquals(AiReplyExecutionStatus.MODEL_OUTPUT_INVALID, execution(result).status)
@@ -1340,7 +1308,7 @@ class PrivateMessagesGoldenClosureTest {
             """{"action":"REPLY","reason":"GREETING","draft":"${draft.replace("\\", "\\\\").replace("\"", "\\\"")}"}"""
 
         fun finalOutboundGateRefusesContextWithOnlyVisualPlaceholders() {
-            val provider = FakeProvider(replyJson("你好"))
+            val provider = SharedDecisionTestProvider(replyJson("你好"))
             val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
                 AiReplyDecisionInput(context("[图形/符号内容待确认] 在吗a"),
                     true, requestId = "p3-no-unverified")

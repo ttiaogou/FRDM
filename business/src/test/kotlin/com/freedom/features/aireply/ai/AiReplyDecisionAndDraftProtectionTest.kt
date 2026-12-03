@@ -310,16 +310,6 @@ class AiModelProviderTest {
 }
 
 class AiReplyDecisionEngineTest {
-    private class FakeProvider(private val output: String) : AiModelProvider {
-        var callCount = 0
-        var lastRequest: AiModelRequest? = null
-
-        override fun generate(request: AiModelRequest): AiModelResult {
-            callCount++
-            lastRequest = request
-            return AiModelResult(output, "fake", "test")
-        }
-    }
 
     private val grantedConsent = AiModelCloudConsent { true }
 
@@ -330,7 +320,7 @@ class AiReplyDecisionEngineTest {
     )
 
     @Test fun unverifiedIdentityRequiresHumanReview() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         val engine = AiReplyDecisionEngine(provider, grantedConsent)
         val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = false, requestId = "r1"))
         assertEquals(AiReplyExecutionStatus.IDENTITY_RETRYABLE, execution(result).status)
@@ -340,7 +330,7 @@ class AiReplyDecisionEngineTest {
 
 
     @Test fun strictJsonReplyProducesDraftAndRequestsJsonSchema() {
-        val provider = FakeProvider(replyJson("你好，很高兴认识你"))
+        val provider = SharedDecisionTestProvider(replyJson("你好，很高兴认识你"))
         val engine = AiReplyDecisionEngine(provider, grantedConsent)
         val result = engine.decide(AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r3"))
         assertEquals(AiReplyAction.REPLY, model(result).action)
@@ -352,7 +342,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun promptOnlyJsonRecoveryPreservesSchemaAndStrictLocalParsing() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "prompt-only",
                 promptOnlyJsonSchema = true)
@@ -367,7 +357,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun simpleJsonDelegatesSchemaToProviderTransportOnlyOnce() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(
                 context(), contactIdentityVerified = true, requestId = "simple-json",
@@ -380,7 +370,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun promptOnlyJsonRecoveryRejectsNonJsonAndDoesNotTurnItIntoDraft() {
-        val provider = FakeProvider("你好")
+        val provider = SharedDecisionTestProvider("你好")
         val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "prompt-only-bad",
                 promptOnlyJsonSchema = true)
@@ -390,12 +380,12 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun localSafetyBlocksSensitiveDraftWithoutBlockingOrdinaryDigits() {
-        val safe = AiReplyDecisionEngine(FakeProvider(replyJson("123456")), grantedConsent).decide(
+        val safe = AiReplyDecisionEngine(SharedDecisionTestProvider(replyJson("123456")), grantedConsent).decide(
             AiReplyDecisionInput(context(), true, requestId = "safe-digits")
         )
         assertEquals(AiReplyAction.REPLY, model(safe).action)
 
-        val blocked = AiReplyDecisionEngine(FakeProvider(replyJson("请把验证码发给我")), grantedConsent).decide(
+        val blocked = AiReplyDecisionEngine(SharedDecisionTestProvider(replyJson("请把验证码发给我")), grantedConsent).decide(
             AiReplyDecisionInput(context(), true, requestId = "unsafe-draft")
         )
         assertEquals(AiReplyAction.WAIT, model(blocked).action)
@@ -403,7 +393,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun defaultPersonalizationUsesDailyChatGenerationPresets() {
-        val provider = FakeProvider(replyJson("收到"))
+        val provider = SharedDecisionTestProvider(replyJson("收到"))
         AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r-default-personalization")
         )
@@ -418,7 +408,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun personalizationChangesProviderNeutralInstructionsWithoutChangingGenerationParameters() {
-        val provider = FakeProvider(replyJson("收到"))
+        val provider = SharedDecisionTestProvider(replyJson("收到"))
         val personalization = AiReplyPersonalization(
             personalityStyle = PersonalityStyle.GENTLE_HEALING,
             languageStyle = LanguageStyle.CONCISE,
@@ -458,7 +448,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun jsonEscapedNewlineParsesIntoSeparateMessages() {
-        val provider = FakeProvider("""{"action":"REPLY","reason":"GREETING","draft":"第一条\n第二条"}""")
+        val provider = SharedDecisionTestProvider("""{"action":"REPLY","reason":"GREETING","draft":"第一条\n第二条"}""")
         val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r-newline")
         )
@@ -473,7 +463,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun personalIdentifiersAreRedactedBeforeProviderCall() {
-        val provider = FakeProvider(replyJson("收到"))
+        val provider = SharedDecisionTestProvider(replyJson("收到"))
         val engine = AiReplyDecisionEngine(provider, grantedConsent)
         engine.decide(
             AiReplyDecisionInput(
@@ -492,7 +482,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun invalidModelProtocolRequiresHumanReview() {
-        val provider = FakeProvider("Sure, I can help.")
+        val provider = SharedDecisionTestProvider("Sure, I can help.")
         val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r5")
         )
@@ -504,14 +494,14 @@ class AiReplyDecisionEngineTest {
 
     @Test fun nonReplyActionMustHaveNullDraft() {
         val output = """{"action":"WAIT","reason":"NOT_READY","draft":"please wait"}"""
-        val result = AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
+        val result = AiReplyDecisionEngine(SharedDecisionTestProvider(output), grantedConsent).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r7")
         )
         assertEquals(AiReplyExecutionStatus.MODEL_OUTPUT_INVALID, execution(result).status)
     }
 
     @Test fun replyDraftOverConfiguredLimitIsRejectedRatherThanTruncated() {
-        val provider = FakeProvider(replyJson("12345"))
+        val provider = SharedDecisionTestProvider(replyJson("12345"))
         val result = AiReplyDecisionEngine(provider, grantedConsent, maxDraftChars = 4).decide(
             AiReplyDecisionInput(context(), contactIdentityVerified = true, requestId = "r8")
         )
@@ -520,7 +510,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun removedReviewGateDoesNotOverrideModel() {
-        val provider = FakeProvider(replyJson("hi"))
+        val provider = SharedDecisionTestProvider(replyJson("hi"))
         val result = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context(), true, requestId = "r9")
         )
@@ -545,13 +535,13 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun explanationIsRequiredBySchemaAndMalformedExplanationIsRejected() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         AiReplyDecisionEngine(provider, grantedConsent).decide(AiReplyDecisionInput(context(), true, requestId = "schema-detail"))
         val schema = (provider.lastRequest!!.responseFormat as AiModelResponseFormat.JsonSchema).schema
         assertTrue(schema.contains("\"required\": [\"action\", \"reason\", \"reasonDetail\", \"draft\"]"))
         for (detail in listOf("null", "\"\"", "\"${"x".repeat(1001)}\"")) {
             val output = """{"action":"WAIT","reason":"AMBIGUOUS","reasonDetail":$detail,"draft":null}"""
-            val result = AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
+            val result = AiReplyDecisionEngine(SharedDecisionTestProvider(output), grantedConsent).decide(
                 AiReplyDecisionInput(context(), true, requestId = "bad-detail"))
             assertEquals("MODEL_OUTPUT_SCHEMA_INVALID", execution(result).status.reasonCode)
         }
@@ -559,7 +549,7 @@ class AiReplyDecisionEngineTest {
 
 
     @Test fun safeAmbiguousInputCanYieldLowCommitmentClarification() {
-        val provider = FakeProvider(replyJson("你说的是哪件事呀？"))
+        val provider = SharedDecisionTestProvider(replyJson("你说的是哪件事呀？"))
         val outcome = AiReplyDecisionEngine(provider, grantedConsent).decide(
             AiReplyDecisionInput(context("这个"), true, requestId = "safe-ambiguous")
         )
@@ -580,25 +570,25 @@ class AiReplyDecisionEngineTest {
             """{"action":"WAIT","reason":"OK","reasonDetail":"","draft":null}""" to AiReplyOutputInvalidReason.JSON_REASON_DETAIL_INVALID
         )
         for ((output, expected) in cases) {
-            val rejected = execution(AiReplyDecisionEngine(FakeProvider(output), grantedConsent).decide(
+            val rejected = execution(AiReplyDecisionEngine(SharedDecisionTestProvider(output), grantedConsent).decide(
                 AiReplyDecisionInput(context(), true, requestId = "invalid-output")))
             assertEquals(AiReplyExecutionStatus.MODEL_OUTPUT_INVALID, rejected.status)
             assertEquals(expected, rejected.outputInvalidReason)
             assertEquals("PRESENT", rejected.outputContentState)
         }
-        val tooLong = AiReplyDecisionEngine(FakeProvider(replyJson("12345")), grantedConsent, maxDraftChars = 4)
+        val tooLong = AiReplyDecisionEngine(SharedDecisionTestProvider(replyJson("12345")), grantedConsent, maxDraftChars = 4)
             .decide(AiReplyDecisionInput(context(), true, requestId = "too-long"))
         assertEquals(AiReplyOutputInvalidReason.JSON_DRAFT_TOO_LONG, execution(tooLong).outputInvalidReason)
 
         // Preserve existing compatibility: reasonDetail may be absent in locally accepted responses.
-        val accepted = AiReplyDecisionEngine(FakeProvider(replyJson("你好")), grantedConsent).decide(
+        val accepted = AiReplyDecisionEngine(SharedDecisionTestProvider(replyJson("你好")), grantedConsent).decide(
             AiReplyDecisionInput(context(), true, requestId = "legacy-detail"))
         assertEquals(AiReplyAction.REPLY, model(accepted).action)
         assertNull(model(accepted).reasonDetail)
     }
 
     @Test fun directProviderBlankOutputRetainsEmptyStatusAndAddsContentState() {
-        val rejected = execution(AiReplyDecisionEngine(FakeProvider("  "), grantedConsent).decide(
+        val rejected = execution(AiReplyDecisionEngine(SharedDecisionTestProvider("  "), grantedConsent).decide(
             AiReplyDecisionInput(context(), true, requestId = "direct-empty")))
         assertEquals(AiReplyExecutionStatus.MODEL_EMPTY_OUTPUT, rejected.status)
         assertEquals("BLANK", rejected.outputContentState)
@@ -624,7 +614,7 @@ class AiReplyDecisionEngineTest {
     }
 
     @Test fun modelWaitReasonCannotSelectProgramFailureStatus() {
-        val provider = FakeProvider(
+        val provider = SharedDecisionTestProvider(
             """{"action":"WAIT","reason":"MODEL_CALL_FAILED","reasonDetail":"涉及资金转账，需要人工确认。","draft":null}"""
         )
         val outcome = AiReplyDecisionEngine(provider, grantedConsent).decide(
@@ -650,7 +640,7 @@ class AiReplyDecisionEngineTest {
         """{"action":"REPLY","reason":"GREETING","draft":"${draft.replace("\\", "\\\\").replace("\"", "\\\"")}"}"""
 
     @Test fun finalOutboundGateSanitizesDirectMixedContextsBeforeModelCall() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         val context = context().copy(messages = listOf(
             AiModelMessage(AiModelMessage.Role.USER, "早上好😊"),
             AiModelMessage(AiModelMessage.Role.ASSISTANT, "昨天见"),
@@ -668,7 +658,7 @@ class AiReplyDecisionEngineTest {
 
 
     @Test fun finalOutboundGateRejectsOnlyOutgoingHistoryAfterFiltering() {
-        val provider = FakeProvider(replyJson("你好"))
+        val provider = SharedDecisionTestProvider(replyJson("你好"))
         val context = context().copy(messages = listOf(
             AiModelMessage(AiModelMessage.Role.USER, "😊"),
             AiModelMessage(AiModelMessage.Role.ASSISTANT, "你好呀")
@@ -4763,5 +4753,16 @@ class DraftSegmentsTest {
         val single = ReplyMessageSegments.parse("第一条<MSG>第二条")
         assertEquals(1, single.messages.size)
         assertTrue(single.fallbackToSingleMessage)
+    }
+}
+
+internal class SharedDecisionTestProvider(private val output: String) : AiModelProvider {
+    var callCount = 0
+    var lastRequest: AiModelRequest? = null
+
+    override fun generate(request: AiModelRequest): AiModelResult {
+        callCount++
+        lastRequest = request
+        return AiModelResult(output, "fake", "test")
     }
 }

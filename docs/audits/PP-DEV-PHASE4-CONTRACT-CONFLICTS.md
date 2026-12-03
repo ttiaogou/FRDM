@@ -115,3 +115,16 @@ CI #1388 / run `46976383724` 针对 PP-DEV HEAD `485070766321820675f87f63cd674c5
 | C24 | B01 `AiReplyObservationRuntimeTest#imageOnlyFollowUpNeverStartsDisabledInterception`、`#imageDueBeforeInterceptionDoesNotTriggerLaterThresholdEarly`、`#interceptionDueBeforeImageDoesNotWaitForLaterImageThreshold` 复用真实 observation runtime 与 ledger；在受控平台端口上验证三种阈值组合、独立 child、收据与检查点。AppCompositionRoot 939–945 分别从 launch parameters 读取两阈值并接入同一 MomoSocialAdapter；runtime recordSuccessfulSend 4832–4841 分别传入账本，followUpEnabled 5575–5583 按 action 各自开关；runPrivateFollowUpObservation 持久化确认后才读取下一 pending action。相同 1/1 与图片未确认已有 runtime 测试，两者关闭已有 ledger 测试。 | 平台端口受控，不是真机；阈值动态变更时已有未决子任务的策略不在本裁决中，不擅改。 |
 
 第二批提交后的验证仍待 CI。5.2 不提前关闭：C11 直接 Android 回调仍缺，C21 混合业务终态待裁决，C22 非持久化收据在缺少原气泡证据时不能声称完全恢复；历史主 TSV 不提前核销。C24 的运行时接线及受控端口验证已补齐，待本批 CI。
+
+### 5.2 核销复核（固定证据 `70a27b277607d91ea286a7f6fda97c1c34e8be5e`）
+
+[CI #1452 / 47089774399](https://github.com/ttiaogou/FRDM/actions/runs/47089774399) 完成 SUCCESS：架构、动作安全与业务闭环、Freedom/OCR debug APK 均 PASS；CodeQL 与发布按分支条件跳过，真机 NOT_RUN。上表历史 PENDING 是当时记录，现按此固定证据更新如下（仅核销历史契约迁移范围，不等于全业务真机验收或主 TSV 写回）。
+
+| 核销状态 | 契约 | 依据及剩余边界 |
+|---|---|---|
+| CLOSED（21项） | C01–C10、C12–C20、C23–C24 | 第5.2首批与第二批表列测试映射及 CI #1451、#1452；保留所有既有独立安全断言。C23 只核销截图引用真实性原契约，不承诺全场景截图；C24 只核销已裁决固定阈值独立与同阈值顺序，不扩大到动态设置变更或真机验收。 |
+| OPEN | C11 | gate/guard 组件与 A05 双调用者接线 PASS，真实 Android Adapter 旧回调故障注入仍无直接证据。 |
+| OPEN | C21 | 混合20场景预算、分类、隐私 PASS；技术结果→合法不回复与反向组合的终态不同，非 retryable/排程失败单次兜底待独立裁决。 |
+| OPEN | C22 | 当前运行 WAITING 原收据、同一气泡重建回归 PASS；未落盘收据在原证据丢失后不能保证恢复原 ID，持久化契约未变。 |
+
+21项局部核销、3项保留 OPEN；BGP-AUD-001 仍 OPEN，历史2651项主 TSV 原分类不变，5.6 对账时按此固定证据进行持久化，不伪报历史台账已同步。依用户指示进入5.3 公共夹具及初始化收敛，以上3项继续追踪，不因切换施工而豁免。

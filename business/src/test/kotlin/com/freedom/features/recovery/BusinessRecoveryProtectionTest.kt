@@ -30,7 +30,7 @@ import com.freedom.core.runtime.UiWriteScope
 class R02RecoveryTraceTest {
     @Test
     fun boundedBackoffContinuesUntilMatchingUserStop() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val observations = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { 1_000L }, observations::add)
         val id = identity()
@@ -59,36 +59,6 @@ class R02RecoveryTraceTest {
         unknownReason = "UNKNOWN_PAGE"
     )
 
-    private class FakeScheduler : TaskScheduler {
-        private data class Entry(
-            val delayMs: Long,
-            val task: () -> Unit,
-            var cancelled: Boolean = false
-        )
-
-        private val entries = mutableListOf<Entry>()
-
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            entries += entry
-            return ScheduledTask { entry.cancelled = true }
-        }
-
-        fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMs }
-
-        fun runCancelled(delayMs: Long) {
-            val entry = entries.firstOrNull { it.cancelled && it.delayMs == delayMs }
-                ?: error("No cancelled task with delay=$delayMs")
-            entry.task()
-        }
-
-        fun runNext(delayMs: Long) {
-            val entry = entries.firstOrNull { !it.cancelled && it.delayMs == delayMs }
-                ?: error("No pending task with delay=$delayMs")
-            entry.cancelled = true
-            entry.task()
-        }
-    }
 }
 
 class R09dRecoveryIsolationTest {
@@ -910,7 +880,7 @@ class RecoverySchedulerTest {
 
     @Test
     fun beginsWithAQueryableFastObservationPlanAndContinuesWithoutRetryLimit() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val observations = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { 1_000L }, observations::add)
 
@@ -939,7 +909,7 @@ class RecoverySchedulerTest {
 
     @Test
     fun touchUsesLowFrequencyObservationThenAutomaticallyRestoresFastCadence() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val recovery = RecoveryScheduler(scheduler, { 100L }, {})
         val id = identity()
         recovery.begin(id)
@@ -957,7 +927,7 @@ class RecoverySchedulerTest {
 
     @Test
     fun onlyCurrentTransactionCanBeStoppedByUser() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val recovery = RecoveryScheduler(scheduler, { 0L }, {})
         val id = identity()
         recovery.begin(id)
@@ -970,8 +940,8 @@ class RecoverySchedulerTest {
 
     @Test
     fun persistsInitialAndBackoffPlansWhenRecoveryObservationsAdvance() {
-        val scheduler = FakeScheduler()
-        val repository = FakeRecoveryScheduleRepository()
+        val scheduler = SharedRecoveryTestScheduler()
+        val repository = SharedRecoveryScheduleRepository()
         val recovery = RecoveryScheduler(scheduler, { 1_000L }, {}, scheduleRepository = repository)
 
         val initial = recovery.begin(identity())
@@ -988,8 +958,8 @@ class RecoverySchedulerTest {
 
     @Test
     fun persistsTouchCadenceChangesWithoutChangingRecoveryAlgorithm() {
-        val scheduler = FakeScheduler()
-        val repository = FakeRecoveryScheduleRepository()
+        val scheduler = SharedRecoveryTestScheduler()
+        val repository = SharedRecoveryScheduleRepository()
         val recovery = RecoveryScheduler(scheduler, { 100L }, {}, scheduleRepository = repository)
         val id = identity()
         recovery.begin(id)
@@ -1009,8 +979,8 @@ class RecoverySchedulerTest {
 
     @Test
     fun clearsOnlyAfterAcceptedStopOrVerifiedRecoveryAndReplacesOlderPlan() {
-        val scheduler = FakeScheduler()
-        val repository = FakeRecoveryScheduleRepository()
+        val scheduler = SharedRecoveryTestScheduler()
+        val repository = SharedRecoveryScheduleRepository()
         val recovery = RecoveryScheduler(scheduler, { 0L }, {}, scheduleRepository = repository)
         val original = identity()
         recovery.begin(original)
@@ -1032,7 +1002,7 @@ class RecoverySchedulerTest {
 
     @Test
     fun missingDurablePlanDoesNotResetTheActiveSameTransactionBackoff() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val recovery = RecoveryScheduler(scheduler, { 1_000L }, {})
         val id = identity()
         recovery.begin(id)
@@ -1050,8 +1020,8 @@ class RecoverySchedulerTest {
 
     @Test
     fun p3SameTransactionRebindDoesNotReloadStaleDurablePlanOrPostponeDeadline() {
-        val scheduler = FakeScheduler()
-        val repository = FakeRecoveryScheduleRepository()
+        val scheduler = SharedRecoveryTestScheduler()
+        val repository = SharedRecoveryScheduleRepository()
         var now = 1_000L
         val recovery = RecoveryScheduler(scheduler, { now }, {}, scheduleRepository = repository)
         val id = identity()
@@ -1075,7 +1045,7 @@ class RecoverySchedulerTest {
 
     @Test
     fun p3SuspendedSameCheckpointRearmsRemainingDelayWithoutReset() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         var now = 1_000L
         val observed = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { now }, observed::add)
@@ -1099,8 +1069,8 @@ class RecoverySchedulerTest {
 
     @Test
     fun restoresSavedBackoffWithNewRunGenerationOnlyForMatchingRouteAndCheckpoint() {
-        val scheduler = FakeScheduler()
-        val repository = FakeRecoveryScheduleRepository()
+        val scheduler = SharedRecoveryTestScheduler()
+        val repository = SharedRecoveryScheduleRepository()
         val initial = identity()
         repository.save(
             RecoveryScheduleSnapshot(
@@ -1135,7 +1105,7 @@ class RecoverySchedulerTest {
      */
     @Test
     fun legacyManualHandoffExhaustionIsReplacedByUnboundedReadOnlyBackoff() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val observed = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { 0L }, observed::add)
         val id = identity()
@@ -1164,7 +1134,7 @@ class RecoverySchedulerTest {
      */
     @Test
     fun legacyManualInteractionRestartBecomesAutomaticFastRetryWithoutStaleCallbacks() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val observed = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { 10L }, observed::add)
         val id = identity()
@@ -1203,7 +1173,7 @@ class RecoverySchedulerTest {
      */
     @Test
     fun legacyManualRetryExhaustionBecomesExplicitUserStopAndFreshTransaction() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRecoveryTestScheduler()
         val observed = mutableListOf<RecoveryScheduleSnapshot>()
         val recovery = RecoveryScheduler(scheduler, { 50L }, observed::add)
         val id = identity()
@@ -1238,56 +1208,7 @@ class RecoverySchedulerTest {
         assertEquals(nextRun.runGeneration, observed.last().runGeneration)
     }
 
-    private class FakeRecoveryScheduleRepository : RecoveryScheduleRepository {
-        private var current: RecoveryScheduleSnapshot? = null
-        var saveCount: Int = 0
-            private set
-        var clearCount: Int = 0
-            private set
 
-        override fun load(): RecoveryScheduleSnapshot? = current
-
-        override fun save(snapshot: RecoveryScheduleSnapshot) {
-            current = snapshot
-            saveCount++
-        }
-
-        override fun clear() {
-            current = null
-            clearCount++
-        }
-    }
-
-    private class FakeScheduler : TaskScheduler {
-        private data class Entry(
-            val delayMs: Long,
-            val task: () -> Unit,
-            var cancelled: Boolean = false
-        )
-
-        private val entries = mutableListOf<Entry>()
-
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            entries += entry
-            return ScheduledTask { entry.cancelled = true }
-        }
-
-        fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMs }
-
-        fun runCancelled(delayMs: Long) {
-            val entry = entries.firstOrNull { it.cancelled && it.delayMs == delayMs }
-                ?: error("No cancelled task with delay=$delayMs")
-            entry.task()
-        }
-
-        fun runNext(delayMs: Long) {
-            val entry = entries.firstOrNull { !it.cancelled && it.delayMs == delayMs }
-                ?: error("No pending task with delay=$delayMs")
-            entry.cancelled = true
-            entry.task()
-        }
-    }
 }
 
 class RecoveryTransactionStateTest {
@@ -1919,5 +1840,56 @@ class UnifiedRecoveryTransactionManagerTest {
         dispatcher.dispatch(RecoveryTransactionEvent.UnknownPage("NO_ACTIVE_TASK"))
         assertTrue(manager.trackedTaskIds().isEmpty())
         assertTrue(seen.any { it.contains("recoveryManager=unbound_observation") })
+    }
+}
+
+internal class SharedRecoveryTestScheduler : TaskScheduler {
+    private data class Entry(
+        val delayMs: Long,
+        val task: () -> Unit,
+        var cancelled: Boolean = false
+    )
+
+    private val entries = mutableListOf<Entry>()
+
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        val entry = Entry(delayMillis, task)
+        entries += entry
+        return ScheduledTask { entry.cancelled = true }
+    }
+
+    fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMs }
+
+    fun runCancelled(delayMs: Long) {
+        val entry = entries.firstOrNull { it.cancelled && it.delayMs == delayMs }
+            ?: error("No cancelled task with delay=$delayMs")
+        entry.task()
+    }
+
+    fun runNext(delayMs: Long) {
+        val entry = entries.firstOrNull { !it.cancelled && it.delayMs == delayMs }
+            ?: error("No pending task with delay=$delayMs")
+        entry.cancelled = true
+        entry.task()
+    }
+}
+
+internal class SharedRecoveryScheduleRepository : RecoveryScheduleRepository {
+    private var current: RecoveryScheduleSnapshot? = null
+    var saveCount: Int = 0
+        private set
+    var clearCount: Int = 0
+        private set
+
+    override fun load(): RecoveryScheduleSnapshot? = current
+
+    override fun save(snapshot: RecoveryScheduleSnapshot) {
+        current = snapshot
+        saveCount++
+    }
+
+    override fun clear() {
+        current = null
+        clearCount++
     }
 }

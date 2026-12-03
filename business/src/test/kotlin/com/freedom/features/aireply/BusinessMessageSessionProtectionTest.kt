@@ -5854,7 +5854,7 @@ class ChatMessageReadCoordinatorTest {
 
     @Test
     fun newVisitAndReadInvalidationRejectPreviousWorkerEvenInSameWindow() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val page = snapshot("same-chat")
         val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -5892,7 +5892,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun retryCleanupCancelsOriginalHandlesAndResetsOnlyTheirBudgets() {
         val page = snapshot("same-chat")
-        val coordinator = coordinator(FakeScheduler(), SharedTestMessagePort(), inspect = { page })
+        val coordinator = coordinator(SharedMessageReadScheduler(), SharedTestMessagePort(), inspect = { page })
         val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
             requestId = "failed-request",
             requestKey = "failed-key",
@@ -5939,7 +5939,7 @@ class ChatMessageReadCoordinatorTest {
 
     @Test
     fun invalidationRevokesWorkerAdmissionForBothOcrPurposesAndNeverRevivesOldRead() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val page = snapshot("same-chat")
         val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -5968,7 +5968,7 @@ class ChatMessageReadCoordinatorTest {
 
     @Test
     fun onlySendConfirmationUsesTheDedicatedReadPurpose() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val page = snapshot("send-proof")
         val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -5986,7 +5986,7 @@ class ChatMessageReadCoordinatorTest {
 
     @Test
     fun confirmedBaselineObservationIsForwardedOnlyForExplicitSegmentPreparation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val page = snapshot("send-proof")
         val port = SharedTestMessagePort()
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -6006,7 +6006,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun structuralContinuationOwnsOcrUntilSchedulerDeliveryWithoutReplayingPendingSnapshots() {
         val page = snapshot("same-chat")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         lateinit var coordinator: ChatMessageReadCoordinator
@@ -6041,7 +6041,7 @@ class ChatMessageReadCoordinatorTest {
 
     @Test
     fun timedOutOcrCanStartFreshStructuralObservationAndRejectLateOcrResult() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val page = snapshot("original-detail")
         val refreshed = snapshot("fresh-detail")
         val port = SharedTestMessagePort()
@@ -6074,7 +6074,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun ocrTimeoutAndLateCallbackCannotReleaseNewRead() {
         val page = snapshot("same-chat")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var timeouts = 0
         var delivered = 0
@@ -6099,7 +6099,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun invalidatingOcrDropsAlreadyQueuedResultWithoutClosingReplacementRead() {
         val page = snapshot("same-chat")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(scheduler, port, inspect = { page })
@@ -6144,7 +6144,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun asynchronousCallbackIsHandedToSchedulerAndCancelsTimeoutImmediately() {
         val snapshot = snapshot("async")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
@@ -6173,7 +6173,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun timeoutInvalidatesLateCallbackAndRunsTimeoutHandlerOnce() {
         val snapshot = snapshot("timeout")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         var timeouts = 0
@@ -6202,7 +6202,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun adapterExceptionClosesRequestAndCancelsWatchdog() {
         val snapshot = snapshot("exception")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort().apply { throwOnRead = true }
         var failures = 0
         val coordinator = coordinator(
@@ -6224,7 +6224,7 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun invalidationRejectsCallbackFromPreviousTaskGeneration() {
         val snapshot = snapshot("invalidated")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
@@ -6248,7 +6248,7 @@ class ChatMessageReadCoordinatorTest {
     fun staleActivePageCannotReachBusinessResultCallback() {
         val requested = snapshot("requested")
         val active = snapshot("different-active-page")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var delivered = 0
         val coordinator = coordinator(
@@ -6270,7 +6270,7 @@ class ChatMessageReadCoordinatorTest {
     fun rejectedStructureReadRetiresQueuedSnapshotWhenOwnerRequestsFreshProof() {
         val first = snapshot("send-proof")
         val queued = snapshot("old-queued-page")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         var rejected = 0
         var delivered = 0
@@ -6300,7 +6300,7 @@ class ChatMessageReadCoordinatorTest {
     fun receivedGreetingsReadOnlyResultDoesNotDrainQueuedPrivateSnapshotWhenOwnerSaysHold() {
         val first = snapshot("greetings-detail")
         val pending = snapshot("private-detail")
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         val coordinator = coordinator(
             scheduler = scheduler,
@@ -6319,7 +6319,7 @@ class ChatMessageReadCoordinatorTest {
     }
 
     private fun coordinator(
-        scheduler: FakeScheduler = FakeScheduler(),
+        scheduler: SharedMessageReadScheduler = SharedMessageReadScheduler(),
         port: SharedTestMessagePort,
         inspect: () -> ChatPageSnapshot?,
         allowed: () -> Boolean = { true },
@@ -6368,30 +6368,6 @@ class ChatMessageReadCoordinatorTest {
 
 
 
-    private class FakeScheduler : TaskScheduler {
-        private data class Entry(
-            val delayMillis: Long,
-            val callback: () -> Unit,
-            var cancelled: Boolean = false
-        )
-
-        private val entries = mutableListOf<Entry>()
-
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            entries += entry
-            return ScheduledTask { entry.cancelled = true }
-        }
-
-        fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
-
-        fun runNext(delayMillis: Long) {
-            val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
-                ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
-            entry.cancelled = true
-            entry.callback()
-        }
-    }
 }
 
 
@@ -6409,7 +6385,7 @@ class ChatMessageReadCoordinatorTest {
 class R02MessageReadTraceTest {
     @Test
     fun timedOutReadLateCallbackAndDuplicateResultDoNotReachNewBusinessRead() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedMessageReadScheduler()
         val port = SharedTestMessagePort()
         val page = snapshot("fixture")
         val trace = mutableListOf<String>()
@@ -6436,7 +6412,7 @@ class R02MessageReadTraceTest {
     }
 
     private fun coordinator(
-        scheduler: FakeScheduler = FakeScheduler(),
+        scheduler: SharedMessageReadScheduler = SharedMessageReadScheduler(),
         port: SharedTestMessagePort,
         inspect: () -> ChatPageSnapshot?,
         allowed: () -> Boolean = { true },
@@ -6485,28 +6461,29 @@ class R02MessageReadTraceTest {
 
 
 
-    private class FakeScheduler : TaskScheduler {
-        private data class Entry(
-            val delayMillis: Long,
-            val callback: () -> Unit,
-            var cancelled: Boolean = false
-        )
+}
 
-        private val entries = mutableListOf<Entry>()
+internal class SharedMessageReadScheduler : TaskScheduler {
+    private data class Entry(
+        val delayMillis: Long,
+        val callback: () -> Unit,
+        var cancelled: Boolean = false
+    )
 
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            entries += entry
-            return ScheduledTask { entry.cancelled = true }
-        }
+    private val entries = mutableListOf<Entry>()
 
-        fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        val entry = Entry(delayMillis, task)
+        entries += entry
+        return ScheduledTask { entry.cancelled = true }
+    }
 
-        fun runNext(delayMillis: Long) {
-            val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
-                ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
-            entry.cancelled = true
-            entry.callback()
-        }
+    fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
+
+    fun runNext(delayMillis: Long) {
+        val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }
+            ?: error("No pending scheduled task with delay=$delayMillis; pending=${pendingDelays()}")
+        entry.cancelled = true
+        entry.callback()
     }
 }
