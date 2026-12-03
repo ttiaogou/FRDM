@@ -3509,6 +3509,7 @@ class MomoSayHiNavigationFlowControllerTest {
         controller.beginEntryNavigation()
         assertTrue(controller.isWaitingForCard())
         assertFalse(controller.isReceivedListConfirmed())
+        assertEquals(MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD, controller.phase)
 
         assertTrue(
             controller.shouldAwaitProfileCardActivity(
@@ -3557,16 +3558,22 @@ class MomoSayHiNavigationFlowControllerTest {
 
     @Test
     fun cardTargetMustRemainStableAcrossSpacedSnapshotsBeforeTapCanBeSubmitted() {
-        val changedTargetController = MomoSayHiNavigationFlowController(
-            requiredStableSamples = 2,
-            minimumStableSampleIntervalMs = 250L
-        )
-        changedTargetController.beginEntryNavigation()
-
-        assertFalse(changedTargetController.observeStableCardTarget("card-window-a", "target-a", 900L))
-        assertFalse(changedTargetController.observeStableCardTarget("card-window-b", "target-a", 1_000L))
-        assertFalse(changedTargetController.observeStableCardTarget("card-window-b", "target-b", 1_100L))
-        assertTrue(changedTargetController.observeStableCardTarget("card-window-b", "target-b", 1_400L))
+        // Keep the short-interval case and the historical fully spaced case.
+        // Otherwise an insufficient interval could mask a missing window/target reset.
+        for (samples in listOf(
+            listOf(900L, 1_000L, 1_100L, 1_400L),
+            listOf(1_000L, 1_300L, 1_600L, 1_900L)
+        )) {
+            val changedTargetController = MomoSayHiNavigationFlowController(
+                requiredStableSamples = 2,
+                minimumStableSampleIntervalMs = 250L
+            )
+            changedTargetController.beginEntryNavigation()
+            assertFalse(changedTargetController.observeStableCardTarget("card-window-a", "target-a", samples[0]))
+            assertFalse(changedTargetController.observeStableCardTarget("card-window-b", "target-a", samples[1]))
+            assertFalse(changedTargetController.observeStableCardTarget("card-window-b", "target-b", samples[2]))
+            assertTrue(changedTargetController.observeStableCardTarget("card-window-b", "target-b", samples[3]))
+        }
 
         controller.beginEntryNavigation()
 
@@ -3597,19 +3604,19 @@ class MomoSayHiNavigationFlowControllerTest {
         val controller = MomoSayHiNavigationFlowController()
         controller.beginEntryNavigation()
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
-        assertFalse(controller.observeStableReceivedList("list-window", "listview", 900L))
+        assertFalse(controller.observeStableReceivedList("list-window", "list@0,100", 1_000L))
         assertFalse(controller.isReceivedListConfirmed())
 
-        assertFalse(controller.observeStableCardTarget("card-window", "close-list", 1_100L))
+        assertFalse(controller.observeStableCardTarget("card-window", "close/list", 1_100L))
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
-        assertTrue(controller.observeStableCardTarget("card-window", "close-list", 1_400L))
+        assertTrue(controller.observeStableCardTarget("card-window", "close/list", 1_400L))
         assertTrue(controller.markCardListTapSubmitted())
         assertTrue(controller.shouldUseDedicatedReceivedListInspector(true))
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
 
-        assertFalse(controller.observeStableReceivedList("list-window", "listview", 1_500L))
+        assertFalse(controller.observeStableReceivedList("list-window", "list@0,100", 1_500L))
         assertFalse(controller.isReceivedListConfirmed())
-        assertTrue(controller.observeStableReceivedList("list-window", "listview", 1_800L))
+        assertTrue(controller.observeStableReceivedList("list-window", "list@0,100", 1_800L))
         assertTrue(controller.isReceivedListConfirmed())
         assertTrue(controller.shouldUseDedicatedReceivedListInspector(true))
         assertFalse(controller.shouldUseDedicatedReceivedListInspector(false))
