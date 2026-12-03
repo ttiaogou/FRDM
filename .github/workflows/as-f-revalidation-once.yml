@@ -10,7 +10,8 @@ concurrency:
 jobs:
   verification:
     name: AS-F final (${{ matrix.group }})
-    if: ${{ github.repository == 'ttiaogou/FRDM' && github.ref == 'refs/heads/PP-DEV' && github.event.head_commit.message == 'ci(PP-DEV): run final bounded AS-F mutation verification' }}
+    if: >-
+      ${{ github.repository == 'ttiaogou/FRDM' && github.ref == 'refs/heads/PP-DEV' && github.event.head_commit.message == 'ci(PP-DEV): run final bounded AS-F mutation verification' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -22,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -140,7 +141,8 @@ jobs:
               if not clean(): raise RuntimeError("tracked source not restored")
               return result
           try:
-              assert git("rev-parse","HEAD^").decode().strip()==cfg["base"]
+              assert git("rev-parse","HEAD^").decode().strip()=="c03915fe08a230e63d04da67772f2e9854354e27"
+              assert git("rev-parse","HEAD^^").decode().strip()==cfg["base"]
               assert clean()
               for path,blob in cfg["tests"].items():
                   assert git("hash-object",path).decode().strip()==blob,path
