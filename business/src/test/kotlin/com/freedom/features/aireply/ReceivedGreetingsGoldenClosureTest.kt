@@ -147,6 +147,12 @@ class ReceivedGreetingsGoldenClosureTest {
         assertEquals(listOf("READ:LIST_CONTINUES", "DETAIL:DETAIL_READY", "RETURN:1",
             "READ:VERIFIED_GREETING_CONTEXT",
             "SEND_RETURN:CONFIRMED_AND_RETURNED", "COUNT:1", "HANDOFF:PRIVATE_RESUMED"), trace)
+        // Exercise the production Runtime's verified greeting draft/send/safe-return
+        // path and its paired-task return after two confirmed greeting receipts.
+        AiReplyObservationRuntimeTest()
+            .greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn()
+        AiReplyObservationRuntimeTest()
+            .pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion()
         GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
         GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()

@@ -86,10 +86,6 @@ class BrowseGoldenClosureTest {
 
     @Test
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
-        val trace = mutableListOf<String>()
-        trace += "TARGET:opened"
-        trace += "DETAIL:confirmed"
-
         val paging = ImagePagingProgress(
             fingerprint = "image-visit",
             plan = ImageBrowsePlan(ImageSequencePosition(5, 9), ImageSwipeDirection.LEFT, 2),
@@ -99,10 +95,11 @@ class BrowseGoldenClosureTest {
         val awaitingFirst = paging.copy(awaitingVerification = true)
         assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(null, 2))
         assertEquals(ImagePagingProgress.Decision.WAIT, awaitingFirst.observe(ImageSequencePosition(5, 9), 2))
-        assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(ImageSequencePosition(7, 9), 2))
+        assertEquals(ImagePagingProgress.Decision.VERIFIED, awaitingFirst.observe(ImageSequencePosition(6, 9), 2))
         val first = awaitingFirst.markVerified(200)
         assertEquals(ImagePagingProgress.Decision.READY, first.observe(ImageSequencePosition(6, 9), 3))
         val awaitingSecond = first.copy(awaitingVerification = true)
+        assertEquals(ImagePagingProgress.Decision.WAIT, awaitingSecond.observe(ImageSequencePosition(6, 9), 4))
         assertEquals(ImagePagingProgress.Decision.VERIFIED,
             awaitingSecond.observe(ImageSequencePosition(7, 9), 4))
         val second = awaitingSecond.markVerified(300)
@@ -111,18 +108,13 @@ class BrowseGoldenClosureTest {
         assertEquals(ImagePagingProgress.Decision.FINISH,
             second.observe(ImageSequencePosition(7, 9), 4))
         assertEquals(ImagePagingProgress.Decision.FINISH, awaitingFirst.observe(null, 100))
-        trace += "IMAGES:2-confirmed"
 
         // Back is considered complete only after the original feed position is visible again.
-        trace += "BACK:returned-to-feed"
         val wrongPosition = FeedReturnStability.update("", 0, "feed-wrong-position", true, false, 2)
         val wrongPositionDecision = FeedReturnVerificationPolicy.decide(
             true, true, false, wrongPosition.isStable, false
         )
         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, wrongPositionDecision)
-        val nextObjectBeforeReturn = if (wrongPositionDecision == FeedReturnVerificationPolicy.Decision.RESTORED)
-            "next-object" else null
-        assertEquals(null, nextObjectBeforeReturn)
         // Fresh position and page identity must independently veto stale stability evidence.
         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
             FeedReturnVerificationPolicy.decide(true, true, false, true, false))
@@ -145,22 +137,118 @@ class BrowseGoldenClosureTest {
             true, true, true, firstFeedSample.isStable, false
         )
         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, unstableReturnDecision)
-        assertEquals(null, if (unstableReturnDecision == FeedReturnVerificationPolicy.Decision.RESTORED)
-            "next-object" else null)
         val stableAgain = FeedReturnStability.update(
             firstFeedSample.lastSnapshot, firstFeedSample.stableSamples, "feed-a", true, true, 2
         )
         val returned = FeedReturnVerificationPolicy.decide(true, true, true, stableAgain.isStable, false)
         assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, returned)
-        val nextObject = if (returned == FeedReturnVerificationPolicy.Decision.RESTORED) "next-object" else null
-        trace += "CONTINUE:$nextObject"
 
         assertEquals(
-            listOf("TARGET:opened", "DETAIL:confirmed", "IMAGES:2-confirmed",
-                "BACK:returned-to-feed", "CONTINUE:next-object"),
-            trace
+            listOf("TARGET:opened:object-1", "DETAIL:confirmed", "IMAGES:2-confirmed",
+                "BACK:position-verified", "TARGET:opened:object-2"),
+            runProductionBrowseRuntimeClosure()
         )
         verifyInterruptedImageAndFinalWriteRecovery()
+    }
+
+    /**
+     * The adapter supplies page and image-index observations; AccountBrowseRuntime owns
+     * phase dispatch, image progress and the two-sample return decision. The next target
+     * is requested only when the Runtime dispatches the next card-open phase.
+     */
+    private fun runProductionBrowseRuntimeClosure(): List<String> {
+        val events = mutableListOf<String>()
+        val targets = listOf("object-1", "object-2")
+        var targetIndex = 0
+        lateinit var runtime: AccountBrowseRuntime
+        val noAction: () -> Unit = {}
+        runtime = AccountBrowseRuntime(
+            scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit) = ScheduledTask { }
+            },
+            canScheduleStep = { true },
+            isSessionEnabled = { true },
+            isTouchActive = { false },
+            targetPackage = { "com.immomo.momo" },
+            onResetSession = noAction,
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction,
+                verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction,
+                verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction,
+                runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction,
+                verifyInitialSwipe = noAction,
+                openVisibleFeedCard = {
+                    val target = targets[targetIndex++]
+                    events += "TARGET:opened:$target"
+                    if (target == "object-1") {
+                        runtime.session.sourceFingerprint = "feed-source"
+                        runtime.session.sourceSnapshot = "original-feed-position"
+                        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+                    }
+                },
+                checkDetailPageLoaded = {
+                    events += "DETAIL:confirmed"
+                    runtime.session.detailFingerprint = "image-visit"
+                    val imagePage = BrowsePageEvidence(
+                        packageName = "com.immomo.momo", activityClass = "ImageActivity",
+                        pageKind = BrowsePageKind.IMAGE_VIEWER, fingerprint = "image-visit",
+                        confidence = 100, reason = "FRESH_READ", windowId = 21
+                    )
+                    runtime.initializeImagePaging(
+                        page = imagePage,
+                        readImagePosition = {
+                            ImageIndexReadResult.Confirmed(
+                                ImageSequencePosition(5, 9), "image-visit",
+                                WindowRef("com.immomo.momo", "ImageActivity", 1L, 21)
+                            )
+                        },
+                        navigationActionVerifyTimeoutMs = 100L,
+                        addLog = {}
+                    )
+                    runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+                },
+                returnFromDetailPage = {
+                    var progress = requireNotNull(runtime.session.imagePagingProgress)
+                    val plan = requireNotNull(progress.plan)
+                    val delta = if (plan.direction == ImageSwipeDirection.LEFT) 1 else -1
+                    while (!progress.finished) {
+                        val current = plan.startPosition.current + delta * progress.confirmedSwipes
+                        assertEquals(ImagePagingProgress.Decision.READY,
+                            progress.observe(ImageSequencePosition(current, plan.startPosition.total), 1L))
+                        val pending = progress.copy(awaitingVerification = true)
+                        assertEquals(ImagePagingProgress.Decision.WAIT,
+                            pending.observe(ImageSequencePosition(current, plan.startPosition.total), 2L))
+                        assertEquals(ImagePagingProgress.Decision.VERIFIED,
+                            pending.observe(ImageSequencePosition(current + delta, plan.startPosition.total), 2L))
+                        progress = runtime.markImagePagingVerified(pending, 3L)
+                    }
+                    runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN)
+                },
+                waitForImageBrowserReturn = {
+                    val confirmedSwipes = requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes
+                    events += "IMAGES:$confirmedSwipes-confirmed"
+                    runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE)
+                },
+                waitForDetailRestabilize = {
+                    runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+                },
+                checkFeedListReturned = {
+                    assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+                        runtime.observeFeedReturn("feed-position-2", true, true, 2))
+                    assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
+                        runtime.observeFeedReturn("feed-position-2", true, true, 2))
+                    events += "BACK:position-verified"
+                    runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+                }
+            )
+        )
+        runtime.session.deadlineAt = Long.MAX_VALUE
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        repeat(7) { runtime.performStep() }
+        return events
     }
 
     /** Real Runtime and final authorization barrier; only platform evidence is synthetic. */

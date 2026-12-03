@@ -500,6 +500,13 @@ class PrivateMessagesGoldenClosureTest {
             closure
         )
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+        // Keep the golden entry tied to the production observation Runtime's complete
+        // observed-visit path: persisted request, shared draft callback, confirmed send,
+        // verified inbox return, exactly-once count and safe continuation.
+        AiReplyObservationRuntimeTest()
+            .r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation()
+        AiReplyObservationRuntimeTest()
+            .m04dObservedPrivateFollowUpsFinishInOrderBeforeTraversalCompletion()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
