@@ -1095,6 +1095,42 @@ class HistoricalArchitectureA05BoundaryTest(unittest.TestCase):
 
 
 class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
+    def test_profile_scroll_callbacks_preserve_both_transaction_owners_before_settlement(self):
+        # A05 structural wiring check, not an Android gesture execution test.
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        def body(start, end):
+            self.assertIn(start, adapter)
+            self.assertIn(end, adapter)
+            return adapter.split(start, 1)[1].split(end, 1)[0]
+        greeting = body("private fun dispatchSayHiProfileIdentityScroll(", "private fun isIdentityProfileActionWindow(")
+        self.assertIn("sayHiRunGenerationGuard.capture()", greeting)
+        self.assertIn("sayHiRunGenerationGuard.isCurrent(callbackGeneration)", greeting)
+        self.assertIn("sayHiSelectedGreeting?.rowKey == selected.rowKey", greeting)
+        self.assertIn("sayHiProfileScrollRequestId == request.id", greeting)
+        self.assertIn("gate = sayHiProfileDeferredRetryGate", greeting)
+        self.assertIn("sayHiProfileScrollAttempted = outcome == ProfileScrollOutcome.COMPLETED", greeting)
+        private = body("private fun dispatchInboxProfileIdentityScroll(", "private fun executeIdentityProfileScroll(")
+        self.assertIn("sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending", private)
+        self.assertIn("pending.profileScrollRequestId == request.id", private)
+        self.assertIn("gate = pending.profileDeferredRetryGate", private)
+        self.assertIn("pending.profileScrollAttempted = outcome == ProfileScrollOutcome.COMPLETED", private)
+        settle = body("private fun executeIdentityProfileScroll(", "private fun executeIdentityGesture(")
+        self.assertLess(settle.index("executeIdentityGesture(request, isCurrent)"), settle.index("gate.settle("))
+        self.assertLess(settle.index("gate.settle("), settle.index("onOutcome(settled)"))
+        terminal = body("private fun executeIdentityGesture(", "private fun recordIdentityAvatarResult(")
+        self.assertLess(terminal.index("if (!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()) return"),
+                        terminal.index("onOutcome(outcome, reason, dispatchObserved.get(), deferred)"))
+        self.assertIn("if (result.commandId != request.id) return", terminal)
+        reset = body("private fun resetReceivedGreetingsRunState(", "override fun beginSessionManagement(")
+        self.assertLess(reset.index("sayHiRunGenerationGuard.invalidatePreviousRun()"), reset.index("clearSayHiSelectedGreeting()"))
+        clear = body("private fun clearSayHiSelectedGreeting(", "private fun returnFromUnverifiedSayHiDetailNavigation(")
+        self.assertIn("sayHiProfileDeferredRetryGate.reset()", clear)
+        self.assertIn("sayHiProfileScrollRequestId = null", clear)
+        self.assertIn("sayHiProfileScrollAttempted = false", clear)
+        components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
+        inbox_reset = components.split("fun resetForRun() {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("pendingInboxIdentityCapture = null", inbox_reset)
+
     # ArchitectureBoundaryTest#serviceDelegatesConnectionRecoveryAndReceiverRegistrationLifecycle
     def test_serviceDelegatesConnectionRecoveryAndReceiverRegistrationLifecycle(self):
         service = (ROOT / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")

@@ -102,3 +102,16 @@ CI #1388 / run `46976383724` 针对 PP-DEV HEAD `485070766321820675f87f63cd674c5
 | C24 | PrivateMessagesGoldenClosureTest#readsConfirmsCountsReturnsAndContinuesToNextPrivateUser 新增图片成功后默认拦截 NOT_DUE、NONE、不得确认拦截；ContactMessageLedgerTest 新增 #imageOnlyThresholdNeverEnablesInterceptionWhenDefaultIsDisabled、#differentEnabledThresholdsTriggerIndependentlyAtTheirOwnCounts，保留 #equalThresholdRequiresConfirmedImageBeforeInterceptionAcrossRestart、#zeroImageThresholdDoesNotCreateAnImageConfirmation、强化 #zeroThresholdsDisableActionsAndImageThresholdIsReportedOnce。独立阈值不意味着拦截已启用后可以绕过原联系人发送上限。 | PENDING；现行 runtime 实际接线及更广泛阈值变化仍需核对 |
 
 本批不修改生产代码、算法、默认配置、CI、规范或既有断言预期；不删除任何测试/文件。已有 CI PASS 的行代表固定基线中所列现行测试存在并由全量入口验证，不代表历史主 TSV 已核销，也不代表真机验收。剩余直接 callback、混合输出、跨运行持久化恢复及阈值运行时接线不能提前宣称完成。第五阶段5.2保持 OPEN。
+
+### 5.2 第二批剩余保护复核（基线 `811df4770f49a8e059fde593cc35991b89ebb47e`）
+
+[CI #1451 / 47087219178](https://github.com/ttiaogou/FRDM/actions/runs/47087219178) 已成功，第一批新增断言与现有工程门禁通过。第二批只修改已有测试文件与证据映射，新增断言 PENDING；不改生产、配置、门禁规则或原有预期。
+
+| ID | 第二批新增验证及源码事实 | 未结限制 |
+|---|---|---|
+| C11 | A05 `HistoricalAdapterA05BoundaryTest#test_profile_scroll_callbacks_preserve_both_transaction_owners_before_settlement` 检查真实调用者绑定、单终态、commandId、回调先校验后 settle、招呼 run reset 与私聊 pending reset；保留既有实际 gate/guard 组件测试。 | app JVM 仅 JUnit、无 Android/Robolectric 运行夹具，未直接执行 MomoSocialAdapter 的 Android 回调；不得冒充端到端故障注入。 |
+| C21 | B01 `VisibleDraftFlowTest#mixedModelOutcomesKeepOneSharedRetryBudgetAndNeverAdmitInvalidPayload` 两业务覆盖空输出/无效协议双向组合及 WAIT/DO_NOT_REPLY 与两种技术结果的双向组合；一次退避、两次调用、唯一身份、分类及原始内容隔离。现行协调器 generateOnBackground 在技术失败→合法不回复时不进入 validNoSendRetryAttempt 分支，结束为合法无发送；合法不回复→空/无效则进入技术结果分支并本地兜底。两个技术无内容结果耗尽按现行兜底。 | 混合合法/技术终态存在方向差异，未获明确业务裁决，测试仅锁定安全与预算而非授权该终态；另发现非 retryable 技术失败及重试排程失败可直接进入本地保守策略（协调器 875–966），不能据此宣称所有兜底均发生在两次实际请求后。 |
+| C22 | B01 `VisibleDraftFlowTest#rejectedReceiptWriteSurvivesCoordinatorRecreationWithoutResending` 模拟有/无显式 reset 的协调器重建，持久化拒绝后原发送证明仍在，两次新鲜同一气泡证据恢复同一可重算 confirmationId；拒绝期间 WAITING、无输入/发送/计数，恢复后唯一收据。 | 被拒的收据及 matchedKey 只在 pending 内存中，reset 清除；不是已经落盘的收据。进程死亡后若原气泡不可再确认，必须保持未知、不得重发；不能保证无原证据仍保留原 confirmationId。不改变持久化契约。 |
+| C24 | B01 `AiReplyObservationRuntimeTest#imageOnlyFollowUpNeverStartsDisabledInterception`、`#imageDueBeforeInterceptionDoesNotTriggerLaterThresholdEarly`、`#interceptionDueBeforeImageDoesNotWaitForLaterImageThreshold` 复用真实 observation runtime 与 ledger；在受控平台端口上验证三种阈值组合、独立 child、收据与检查点。AppCompositionRoot 939–945 分别从 launch parameters 读取两阈值并接入同一 MomoSocialAdapter；runtime recordSuccessfulSend 4832–4841 分别传入账本，followUpEnabled 5575–5583 按 action 各自开关；runPrivateFollowUpObservation 持久化确认后才读取下一 pending action。相同 1/1 与图片未确认已有 runtime 测试，两者关闭已有 ledger 测试。 | 平台端口受控，不是真机；阈值动态变更时已有未决子任务的策略不在本裁决中，不擅改。 |
+
+第二批提交后的验证仍待 CI。5.2 不提前关闭：C11 直接 Android 回调仍缺，C21 混合业务终态待裁决，C22 非持久化收据在缺少原气泡证据时不能声称完全恢复；历史主 TSV 不提前核销。C24 的运行时接线及受控端口验证已补齐，待本批 CI。

@@ -2176,12 +2176,18 @@ class VisibleDraftFlowTest {
     private class SegmentLedger : ReplySegmentTaskRepository {
         val records = linkedMapOf<String, ReplySegmentTaskRecord>()
         var failUnknownUpdate = false
+        var rejectSentUpdate = false
+        val attemptedSentReceipts = mutableListOf<String?>()
         override fun find(taskId: String) = records[taskId]
         override fun findByRequest(requestId: String) = records.values.filter { it.requestId == requestId }
         override fun findByConversation(conversationKey: String) = records.values.filter { it.conversationKey == conversationKey }
         override fun save(record: ReplySegmentTaskRecord) { records[record.taskId] = record }
         override fun update(record: ReplySegmentTaskRecord): Boolean {
             if (failUnknownUpdate && record.status == ReplySegmentTaskStatus.UNKNOWN) error("journal temporarily unavailable")
+            if (record.status == ReplySegmentTaskStatus.SENT) {
+                attemptedSentReceipts += record.confirmationId
+                if (rejectSentUpdate) return false
+            }
             val before = records[record.taskId] ?: return false
             if (!ReplySegmentTaskTransitions.isAllowed(before.status, record.status)) return false
             records[record.taskId] = record
@@ -2494,6 +2500,65 @@ class VisibleDraftFlowTest {
         assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
         assertFalse(f.scheduledDelays.contains(6_000L))
         assertFalse(f.text.contains(secret))
+    }
+
+    @Test fun mixedModelOutcomesKeepOneSharedRetryBudgetAndNeverAdmitInvalidPayload() {
+        val invalidPayload = "invalid_private_payload"
+        val invalid = """{"action":"REPLY","reason":"OK","draft":"$invalidPayload","extra":"private"}"""
+        fun Fixture.prepareOutcome(outcome: String) {
+            emptyFailuresRemaining = if (outcome == "EMPTY_MODEL_OUTPUT") 1 else 0
+            modelOutput = when (outcome) {
+                "MODEL_OUTPUT_INVALID" -> invalid
+                "EMPTY_MODEL_OUTPUT" -> ""
+                else -> """{"action":"$outcome","reason":"BUSINESS_DECISION","draft":null}"""
+            }
+        }
+        val technical = listOf("EMPTY_MODEL_OUTPUT", "MODEL_OUTPUT_INVALID")
+        val mixed = listOf(technical[0] to technical[1], technical[1] to technical[0]) +
+            technical.flatMap { failure ->
+                listOf("WAIT", "DO_NOT_REPLY").flatMap { decision ->
+                    listOf(failure to decision, decision to failure)
+                }
+            }
+        fun category(outcome: String) = if (outcome in technical) outcome else "VALID_DECISION"
+        for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+            for ((first, second) in mixed) {
+                val f = Fixture()
+                f.prepareOutcome(first)
+                assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, taskId = taskId))
+                assertEquals(1, f.calls)
+                assertTrue(f.inputWriteTargets.isEmpty())
+                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertNull(f.coordinator.consumeConfirmedSendId())
+                assertEquals(listOf(2_500L), f.scheduledDelays)
+                f.prepareOutcome(second)
+                f.step()
+                assertEquals(2, f.calls)
+                assertTrue(f.inputWriteTargets.isEmpty())
+                assertFalse(f.coordinator.isSendConfirmationPending)
+                f.drain()
+                assertEquals(2, f.calls)
+                assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
+                assertTrue(f.decisionRequests.all { it.taskId == taskId })
+                assertFalse(f.scheduledDelays.contains(6_000L))
+                val logs = f.logs.filter { it.startsWith("AI 模型结果分类：") }
+                assertEquals(2, logs.size)
+                assertTrue(logs[0].contains("outcomeCategory=${category(first)}"))
+                assertTrue(logs[1].contains("outcomeCategory=${category(second)}"))
+                val retry = lifecycleEvents(f).single { lifecycleField(it, "eventType") == "MODEL_RETRY_SCHEDULED" }
+                assertEquals(first !in technical, lifecycleField(retry, "reasonCode") == "VALID_NO_SEND_DECISION")
+                assertFalse(f.logs.joinToString("\n").contains(invalidPayload))
+                assertFalse(f.text.contains(invalidPayload))
+                if (first in technical && second in technical) {
+                    assertEquals("？？？", f.text)
+                }
+                // Mixed legal/technical exhaustion remains a separately documented contract
+                // decision; this test protects classification, bounded calls and invalid data
+                // isolation without silently authorizing a new business outcome.
+                assertNull(f.coordinator.consumeConfirmedSendId())
+                assertFalse(f.coordinator.isSendConfirmationPending)
+            }
+        }
     }
 
     @Test fun p3StructuredTraceRejectsMultilineIdentifiersAndKeepsBoundedSize() {
@@ -4164,6 +4229,69 @@ class VisibleDraftFlowTest {
         assertEquals("READ_ONLY_RECOVERY", traceField(recovered, "reasonCode"))
         assertEquals(1, recoveryEvents.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
         assertTrue(recoveryEvents.all { traceField(it, "requestId") == segments.records.values.single().requestId })
+    }
+
+    @Test fun rejectedReceiptWriteSurvivesCoordinatorRecreationWithoutResending() {
+        for (orderlyReset in listOf(false, true)) {
+            val segments = SegmentLedger().apply { rejectSentUpdate = true }
+            val tasks = TaskLedger()
+            var submitted = 0
+            val first = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    submitted++
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, segments, tasks)
+            assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
+            first.drain()
+            assertEquals(1, submitted)
+            val outgoing = ChatMessage("original-receipt-bubble", ChatMessageDirection.OUTGOING,
+                ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
+                DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
+            val original = first.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)
+            val refused = first.coordinator.confirmSendTransaction(original, first.snapshot)
+            assertEquals(SendConfirmationResult.WAITING, refused.status)
+            assertNull(refused.finalSendConfirmationId)
+            assertTrue(first.coordinator.isConversationReturnBlocked)
+            val originalReceipt = requireNotNull(segments.attemptedSentReceipts.single())
+            assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
+            assertNull(segments.records.values.single().confirmationId)
+            if (orderlyReset) first.coordinator.resetForRuntimeReset()
+
+            var replayed = 0
+            val restored = Fixture(object : ChatDraftSendPort {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    replayed++
+                    return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                }
+            }, segments, tasks)
+            for (time in 3L..5L) {
+                val waiting = restored.coordinator.confirmSendTransaction(
+                    restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = time), restored.snapshot)
+                assertEquals(SendConfirmationResult.WAITING, waiting.status)
+                assertNull(waiting.finalSendConfirmationId)
+                assertTrue(restored.coordinator.isConversationReturnBlocked)
+                assertEquals(0, restored.calls)
+                assertTrue(restored.inputWriteTargets.isEmpty())
+                assertEquals(0, replayed)
+            }
+            assertTrue(segments.attemptedSentReceipts.size >= 2)
+            assertTrue(segments.attemptedSentReceipts.all { it == originalReceipt })
+            segments.rejectSentUpdate = false
+            val terminal = restored.coordinator.confirmSendTransaction(
+                restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 6L), restored.snapshot)
+            assertEquals(SendConfirmationResult.CONFIRMED, terminal.status)
+            assertEquals(originalReceipt, terminal.finalSendConfirmationId)
+            assertEquals(originalReceipt, segments.records.values.single().confirmationId)
+            assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
+            assertEquals(ReplyTaskStatus.SENT, tasks.records.values.single().status)
+            assertNull(restored.coordinator.consumeConfirmedSendId())
+            assertFalse(restored.coordinator.isConversationReturnBlocked)
+            assertEquals(1, submitted)
+            assertEquals(0, replayed)
+            assertEquals(0, restored.calls)
+            assertTrue(restored.inputWriteTargets.isEmpty())
+        }
     }
 
     @Test fun recoveredUnknownCannotConfirmIdenticalOutgoingPresentBeforeOriginalSend() {

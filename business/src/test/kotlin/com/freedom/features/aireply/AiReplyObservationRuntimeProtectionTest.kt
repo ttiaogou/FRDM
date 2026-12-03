@@ -4246,12 +4246,29 @@ class AiReplyObservationRuntimeTest {
         assertM04dPrivateFollowUp(imageConfirmed = true, interceptionOnly = true)
     }
 
+    @Test
+    fun imageOnlyFollowUpNeverStartsDisabledInterception() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionThreshold = 0)
+    }
+
+    @Test
+    fun imageDueBeforeInterceptionDoesNotTriggerLaterThresholdEarly() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionThreshold = 2)
+    }
+
+    @Test
+    fun interceptionDueBeforeImageDoesNotWaitForLaterImageThreshold() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionOnly = true, imageThreshold = 2)
+    }
+
     private fun assertM04dPrivateFollowUp(
         imageConfirmed: Boolean,
         retryInterception: Boolean = false,
         retryCompletion: Boolean = false,
         verifyWrongReturn: Boolean = false,
-        interceptionOnly: Boolean = false
+        interceptionOnly: Boolean = false,
+        imageThreshold: Int = if (interceptionOnly) 0 else 1,
+        interceptionThreshold: Int = 1
     ) {
         val scheduler = FakeScheduler()
         val port = FakeChatPort().apply {
@@ -4350,8 +4367,8 @@ class AiReplyObservationRuntimeTest {
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             privateMessagesCheckpointRepository = repository,
             contactMessageLedgerRepository = ledgerRepo,
-            imageSendThreshold = { if (interceptionOnly) 0 else 1 },
-            messageInterceptionThreshold = { 1 },
+            imageSendThreshold = { imageThreshold },
+            messageInterceptionThreshold = { interceptionThreshold },
             privateImageResourceCount = { 1 },
             privateChatFollowUpPort = media,
             observedPrivateJournalAdmitted = { _, _, _, _ -> true },
@@ -4492,6 +4509,23 @@ class AiReplyObservationRuntimeTest {
         assertEquals(1, requireNotNull(saved).unfinishedSessions.size)
         assertEquals(0, port.navigateBackCalls)
         result = imageConfirmed
+        if (interceptionThreshold != 1) {
+            assertTrue(imageConfirmed)
+            runUntilShortestDelay(scheduler, 40) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            val state = ledgerRepo.loadAll().single()
+            assertEquals(listOf(false), actions)
+            assertEquals(1, state.confirmedTextCount)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactImageSendStatus.SENT_CONFIRMED, state.imageStatus)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactInterceptionStatus.NOT_DUE, state.interceptionStatus)
+            assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.NONE, state.pendingRecoveryAction)
+            assertFalse(logs.any { it.contains("PRIVATE_FOLLOW_UP BEGIN;action=ENABLE_INTERCEPTION") })
+            assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+            assertEquals(before.nextCursorKey, saved?.nextCursorKey)
+            assertEquals(1, draftCalls)
+            runtime.reset("test stop")
+            assertNull(tasks.currentLease())
+            return
+        }
         runUntilShortestDelay(scheduler, 30) {
             actions.size == 2 || logs.any { it.contains("PRIVATE_FOLLOW_UP RESULT_UNCONFIRMED") }
         }
