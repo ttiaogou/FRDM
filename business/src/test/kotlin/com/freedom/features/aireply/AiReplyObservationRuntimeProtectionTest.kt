@@ -1331,6 +1331,12 @@ class AiReplyObservationRuntimeTest {
         assertEquals(setOf("done"), requireNotNull(fixture.checkpoint()).attemptedSessionKeys)
     }
 
+    private fun assertGreetingReturnStillBlocked(fixture: PreScrollPageRecoveryFixture) {
+        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
+        assertEquals(0, fixture.port.receivedGreetingsConfirmedReturns)
+        assertEquals(0, fixture.dispatchedGestures())
+    }
+
     @Test
     fun l06SafeBoundaryRoundTripPreservesPrivateCursorAndWaitsForAdapterAcknowledgement() {
         val fixture = preScrollPageRecoveryFixture()
@@ -1361,9 +1367,7 @@ class AiReplyObservationRuntimeTest {
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[INBOX_VERIFYING]")
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         runUntil(fixture.scheduler, 40) { port.greetingReturnConfirmationAttempts > 0 }
-        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
-        assertEquals(0, port.receivedGreetingsConfirmedReturns)
-        assertEquals(0, fixture.dispatchedGestures())
+        assertGreetingReturnStillBlocked(fixture)
 
         port.greetingReturnConfirmationAccepted = true
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
@@ -1415,9 +1419,7 @@ class AiReplyObservationRuntimeTest {
         assertTrue(flow.requestSafeHandoffReturn())
         port.greetingReturnConfirmationAccepted = false
         runUntil(fixture.scheduler, 40) { port.greetingReturnConfirmationAttempts > 0 }
-        assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
-        assertEquals(0, port.receivedGreetingsConfirmedReturns)
-        assertEquals(0, fixture.dispatchedGestures())
+        assertGreetingReturnStillBlocked(fixture)
         port.greetingReturnConfirmationAccepted = true
         runUntilLog(fixture.scheduler, fixture.logs, "跨任务交接[PRIVATE_LEASE_TRANSFERRED]")
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
@@ -10016,6 +10018,16 @@ class AiReplyObservationRuntimeTest {
         assertEquals(2, port.messageReads)
     }
 
+    private fun assertMessageListRetryExhausted(
+        port: FakeChatPort,
+        scheduler: SharedRuntimeTestScheduler,
+        logs: List<String>
+    ) {
+        assertEquals(3, port.messageReads)
+        assertEquals(0, scheduler.pendingCount())
+        assertTrue(logs.any { it.contains("已完成 2 次延迟重试") })
+    }
+
     @Test
     fun messageListRetryRemainsBoundedWhenFreshPageStructureChanges() {
         val scheduler = SharedRuntimeTestScheduler()
@@ -10042,9 +10054,7 @@ class AiReplyObservationRuntimeTest {
         scheduler.runNext()
         scheduler.runNext()
 
-        assertEquals(3, port.messageReads)
-        assertEquals(0, scheduler.pendingCount())
-        assertTrue(logs.any { it.contains("已完成 2 次延迟重试") })
+        assertMessageListRetryExhausted(port, scheduler, logs)
     }
 
 
@@ -10170,9 +10180,7 @@ class AiReplyObservationRuntimeTest {
         scheduler.runNext()
         scheduler.runNext()
 
-        assertEquals(3, port.messageReads)
-        assertEquals(0, scheduler.pendingCount())
-        assertTrue(logs.any { it.contains("已完成 2 次延迟重试") })
+        assertMessageListRetryExhausted(port, scheduler, logs)
     }
 
     @Test

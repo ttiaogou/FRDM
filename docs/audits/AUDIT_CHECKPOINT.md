@@ -2,11 +2,11 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。施工前基线 `d68d1f39052205396add8ecd688fa30742d7e678` 已由 [CI 47099023905](https://github.com/ttiaogou/FRDM/actions/runs/47099023905) 验证成功（架构、业务、两debug APK；CodeQL/发布按条件跳过），真机 NOT_RUN。5.4 第二批 CI PENDING。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。施工前基线 `c3ec9a6fdaf32bbcca568e15e72546ac7210d430` 已由 [CI 47100882479](https://github.com/ttiaogou/FRDM/actions/runs/47100882479) 验证成功（架构、业务、两debug APK；CodeQL/发布按条件跳过），真机 NOT_RUN。5.4 第三批 CI PENDING。
 
 ## 当前治理任务
 
-- 第五阶段以现行五级测试架构及职责为基准，不以数量为目标。5.1 已完成；5.2 契约迁移21项核销、C11/C21/C22独立 OPEN；5.3 工程范围 CLOSED（F01–F08、60组初始化处置，原F02第四份及初始化第61组盘点差异独立保留，固定基线CI PASS）。5.4 第一批3组参数辅助CI PASS；第二批8组共性断言/参数辅助34次原断言执行、原测试入口保持。P01/P05/P08及P04已有辅助或不同保护边界保留；原17组逐项标识与202处断言位置未恢复，继续对账，5.4 OPEN，第二批CI PENDING，5.5–5.7待施工。详见 BGP-AUD-001。
+- 第五阶段以现行五级测试架构及职责为基准，不以数量为目标。5.1 已完成；5.2 契约迁移21项核销、C11/C21/C22独立 OPEN；5.3 工程范围 CLOSED（F01–F08、60组初始化处置，原F02第四份及初始化第61组盘点差异独立保留，固定基线CI PASS）。5.4 第一批3组、第二批8组共性断言/参数辅助均CI PASS。第三批已完成54份源码显式断言词法盘点（14426调用，1549同形组，3592额外出现；近似同方法657组/837额外出现），8对相邻有状态断言逐项保留，收敛招呼资料卡重复夹具与AI runtime两组共性断言；原17组/202处历史精确对账仍缺原始位置，其他候选尚未逐项语义核销，5.4 OPEN，第三批CI PENDING，5.5–5.7待施工。详见 BGP-AUD-001。
 - BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；21项局部核销、3项独立边界 OPEN；主 Library TSV 持久化仍未完成，历史分类留至5.6对账。
 
 ## 未结边界
