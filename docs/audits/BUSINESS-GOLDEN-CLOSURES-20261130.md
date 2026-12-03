@@ -259,3 +259,9 @@
 - 基线 `789e4815f1fff9f806280998cdf527638da6aa23`，CI 47080329862 全部必需检查/发布通过。承接 PP-20261203-COLD-CHECKPOINT-E1：原启动 gate 只依赖首次 intent，已开始但无待执行回调时无法续接；连续变化但单次合法的稳定快照也未消耗既有有限重检预算。取消后的旧定时回调可能清掉新任务句柄。保留 E1 正常交接，只有新鲜普通列表/现有租约、无其他任务/恢复门禁时才由原启动验证器接续；不重置实际导航额度，不复用历史节点，保留三次稳定证据、既有300/400/900ms节律与75次预算。预算耗尽进入原检查点持续只读恢复，未取消用户停止门禁。
 - `PRIVATE_STARTUP_BLOCKED` 记录 UNKNOWN_STARTUP_CONTINUATION_LOST / UNKNOWN_STARTUP_PROOF_EXHAUSTED、实际阶段/次数/租约及新鲜窗口身份；通过批次 C 的精确 trigger sequence 捕获节点树及原统一 Incident 截图；无可信窗口时明确缺失，不补用其他页面。无独立调度器、看门狗、取证导出或资源配额变更。
 - 回归映射：既有 `PrivateMessagesGoldenClosureTest` E1 场景原样保留，并复用同一真实检查点夹具注入取消回调及76次持续结构变动，检查错误诊断、旧回调隔离、原预算耗尽后恢复、无提前点击、无虚假完成、持久记录保留、无重复标签导航，最终原业务点击。CI PENDING，真机 NOT_RUN。范围仅私聊启动准入及其列表检查点交接；招呼/浏览使用独立已有启动和恢复所有者，不改动；不声称全仓所有静默返回已覆盖，D2 仍待施工。
+
+## 2026-12-03 目标应用 READY 与私聊子事务续接（批次 D2）
+
+- 基线 `1a014d239ebbc4a756b5007086e743484159da3b`；CI 47081942764 成功。承接真机 ZIP 171550-691：17:15:34.286 入口 DEFERRED_NOT_READY，34.682 目标应用 READY，但父 routeRevision=1 未变化，直到36.417才重新提交（额外1.735s）。原统一入口调用 `inspectRecoveryReadiness()` 后丢弃返回值，仅请求普通观察；D 的精确任务路由恢复通知没有产生。
+- 复用统一入口已存在的 ownedNestedPage 证明和 Android 只读 readiness；前后窗口一致、原 READY route 与确切 lease 仍有效时，传递独立 `targetAppReadyForPrivateFollowUp` 信号，业务仍检查当前 child/租约/接触/恢复门禁，复用 A/D 的 `onPageRouteReady()`，只解除明确未派发的图片导航/拦截准入等待。未知发送结果、已派发动作、检查点失败及正常节律保持原规则。不修改 routeRevision，不生成虚假 PAGE_RECOVERY_HANDOFF；日志 READY_OBSERVATION_WAKE 区分 TARGET_APP_READY/TASK_ROUTE_RECOVERED。没有新增调度器/指纹/操作许可/导出路径。若原窗口或租约变化，走原只读观察和任务路由恢复，不伪造同路由信号。
+- 回归：现有 `PageRecoveryHandoffTest` 验证不变化 route 内真实 READY 与错误 Activity/窗口/代次/包名/模式/替换租约/路由变化/用户停止的隔离；原 `MomoPrivateFollowUpRecoveryTest` 继续保护图片/拦截 deferred-only、未知结果、开关状态及持久化门禁。CI PENDING，设备 NOT_RUN。D2 不扩大其他业务即时唤醒范围；新鲜 READY 是观察提示而非几何可用性保证，后续仍须通过实时定位和原有手势门禁。

@@ -4981,15 +4981,22 @@ class AiReplyObservationRuntime(
         }
     }
 
-    fun requestPageRouteObservation(recoveredTaskId: String? = null): Boolean {
+    fun requestPageRouteObservation(
+        recoveredTaskId: String? = null,
+        targetAppReadyForPrivateFollowUp: Boolean = false
+    ): Boolean {
         if (!isAiReplyActive() || !sessionRunStarted) return false
         if (isPrivateFollowUpActive()) {
             val child = privateMessagesTraversalTaskExecutor.activePrivateFollowUp
-            if (recoveredTaskId == PRIVATE_MESSAGES_TASK_ID && child != null &&
+            if ((recoveredTaskId == PRIVATE_MESSAGES_TASK_ID || targetAppReadyForPrivateFollowUp) && child != null &&
                 ownsPrivateFollowUp(child) && !isPrivateFollowUpWriteBlocked() &&
                 privateChatFollowUpPort?.onPageRouteReady() == true) {
-                // The existing route recovery notification only wakes a fresh read.
+                // Both exact-owner notifications wake the same existing fresh read.
+                // Only the child may retire proven non-dispatch admission backoff.
                 // Checkpoint, target and final write admission still apply.
+                onLog("PRIVATE_FOLLOW_UP READY_OBSERVATION_WAKE;source=" +
+                    (if (targetAppReadyForPrivateFollowUp) "TARGET_APP_READY" else "TASK_ROUTE_RECOVERED") +
+                    ";action=${child.checkpoint.step.action};writeGranted=false")
                 scheduleFullInspectionAfter(0L)
             } else if (!pageObservationCoordinator.hasExplicitInspection()) {
                 scheduleFullInspectionAfter(fullInspectionDebounceMs)

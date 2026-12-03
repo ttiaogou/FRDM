@@ -372,6 +372,13 @@ internal class AccessibilityServiceDependencies internal constructor(
                     }
                     val generation = runSessionCoordinator.currentRunGeneration()
                     val currentTaskId = runSessionCoordinator.currentPageRuntimeSession()?.taskId
+                    // Capture the original exact owner/window before the nested-page read.
+                    // A later route recovery or lease replacement is a different notification.
+                    val privateChildRoute = runSessionCoordinator.currentWriteRoute()?.takeIf {
+                        it.taskId == "AI_REPLY_PRIVATE_MESSAGES" && aiReplyObservationRuntime.isPrivateFollowUpActive()
+                    }
+                    val privateChildLease = privateChildRoute?.let { root.taskCoordinator.currentLease() }
+                    val privateChildWindow = privateChildRoute?.let { accessibilityGateway.currentGestureWindow() }
                     var ownedNestedPage = false
                     var greetingNavigationAwaitingHandoff = false
                     val recognized = runCatching {
@@ -433,8 +440,19 @@ internal class AccessibilityServiceDependencies internal constructor(
                         session?.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
                         runSessionCoordinator.isPageObservationAllowed()) {
                         // Unknown is also an observation signal, never a write grant.
-                        if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness()
-                        aiReplyObservationRuntime.requestPageRouteObservation()
+                        // The target application's READY can recover inside an unchanged
+                        // task route. Do not discard the live readiness result or pretend
+                        // that the task route went through UNCLASSIFIED.
+                        val readiness = if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness() else null
+                        val targetAppReadyForPrivateFollowUp = privateChildRoute != null &&
+                            privateChildLease != null && privateChildWindow != null && readiness != null &&
+                            accessibilityGateway.currentGestureWindow() == privateChildWindow &&
+                            runSessionCoordinator.isCurrentPrivateChildReadiness(
+                                privateChildRoute, privateChildLease, privateChildWindow, readiness
+                            )
+                        aiReplyObservationRuntime.requestPageRouteObservation(
+                            targetAppReadyForPrivateFollowUp = targetAppReadyForPrivateFollowUp
+                        )
                     }
                     // Keep the independent observation alive even in READY. Unknown,
                     // startup, cleanup and a protected greeting handoff use the existing

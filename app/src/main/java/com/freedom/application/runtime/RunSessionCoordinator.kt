@@ -11,6 +11,8 @@ import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.TaskLease
+import com.freedom.core.runtime.TargetAppReadinessSnapshot
+import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 
 /**
@@ -90,6 +92,26 @@ class RunSessionCoordinator(
     fun isRuntimeObserving(mode: RunMode): Boolean = activeMode() == mode
 
     fun isRuntimeReady(mode: RunMode): Boolean = currentWriteRoute()?.mode == mode
+
+    /**
+     * Read-only notification scope for an already verified nested private page.
+     * The caller supplies its before/after matched live window and fresh Android
+     * readiness evaluation; this owner checks the unchanged route and exact lease.
+     * No lifecycle publication, recovery revision, lease acquisition or write permit.
+     */
+    internal fun isCurrentPrivateChildReadiness(
+        expectedRoute: PageRuntimeSessionState,
+        expectedLease: TaskLease,
+        window: WindowRef,
+        readiness: TargetAppReadinessSnapshot
+    ): Boolean =
+        expectedRoute.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
+            expectedRoute.mode == RunMode.AI_REPLY &&
+            expectedLease.taskId == expectedRoute.taskId &&
+            expectedLease.runGeneration == expectedRoute.runGeneration &&
+            readiness.isReadyForWindow(window, RunMode.AI_REPLY) &&
+            currentWriteRoute() == expectedRoute &&
+            taskCoordinator?.isCurrent(expectedLease) == true
 
     private fun finishPageUserRun(stopped: Boolean, reason: String) {
         cancelCurrentPageObservation()
