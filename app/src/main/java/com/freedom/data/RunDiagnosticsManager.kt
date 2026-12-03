@@ -342,10 +342,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     override fun recordInput(input: RunDiagnosticInput) {
         recordTypedInput(input,
-            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL &&
-                !(input.component == "UnifiedRecovery" && input.eventType in setOf(
-                    "RECOVERY_TRANSACTION_OPENED", "RECOVERY_TRANSACTION_PROGRESS",
-                    "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED")))
+            allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
     }
 
     @Synchronized
@@ -438,10 +435,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
             } ?: input
         } else input
-        val event = scopedInput.toEvent(
-            current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
-            processSessionId = current.processSessionId
-        )
+        val event = scopedInput.let { input ->
+            input.toEvent(
+                current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+                processSessionId = current.processSessionId
+            )
+        }
         recordInternal(current, event, allowDedup = allowDedup)
     }
 
@@ -978,7 +977,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             }
             val mergeableTrigger = RunIncidentEvidencePolicy.triggerLevel(event) != null &&
                 RunIncidentEvidencePolicy.transactionKey(event) != null
-            if (allowDedup && !mergeableTrigger) {
+            val recoveryLifecycleProof = event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                event.component == "UnifiedRecovery" && event.eventType in setOf(
+                    "RECOVERY_TRANSACTION_OPENED", "RECOVERY_TRANSACTION_PROGRESS",
+                    "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED")
+            if (allowDedup && !mergeableTrigger && !recoveryLifecycleProof) {
                 val signature = "${event.level}|${event.category}|${event.eventType}|${event.taskId}|${event.traceId}|${event.actionId}|${event.windowId}|${event.pageGeneration}|${event.requestGeneration}|${event.result}|${event.reason}|${event.message}"
                 val now = event.timestampEpochMs
                 if (signature == state.lastSignature && now - state.lastEventAt in 0..DEDUP_WINDOW_MS) {
@@ -1075,9 +1078,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             event.component == "UnifiedRecovery" && event.eventType in setOf(
                 "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED") ->
             RunEventRollingStore.Lane.CRITICAL
-        event.level == RunLogLevel.WARN ||
-            (event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
-                event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_PROGRESS") ->
+        event.level == RunLogLevel.WARN -> RunEventRollingStore.Lane.WARNING
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_PROGRESS" ->
             RunEventRollingStore.Lane.WARNING
         else -> RunEventRollingStore.Lane.NORMAL
     }
