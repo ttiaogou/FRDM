@@ -2031,7 +2031,7 @@ class PrivateMessagesGoldenClosureTest {
 
 internal object GoldenRuntimeFailureInjections {
         private data class PreScrollPageRecoveryFixture(
-            val scheduler: FakeScheduler,
+            val scheduler: SharedRuntimeTestScheduler,
             val runtime: AiReplyObservationRuntime,
             val port: FakeChatPort,
             val listPage: ChatPageSnapshot,
@@ -2047,7 +2047,7 @@ internal object GoldenRuntimeFailureInjections {
             checkpointSaveAllowed: () -> Boolean = { true },
             foregroundQuietRemainingMs: () -> Long = { 0L }
         ): PreScrollPageRecoveryFixture {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val listPage = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
                 activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -2153,7 +2153,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         private data class CapturedScrollRecoveryFixture(
-            val scheduler: FakeScheduler,
+            val scheduler: SharedRuntimeTestScheduler,
             val runtime: AiReplyObservationRuntime,
             val logs: MutableList<String>,
             val request: GestureIntentRequest,
@@ -2168,7 +2168,7 @@ internal object GoldenRuntimeFailureInjections {
         )
 
         private fun capturedScrollRecoveryFixture(observedDetail: Boolean = false): CapturedScrollRecoveryFixture {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val viewport = ScreenRect(0, 120, 720, 1480)
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
@@ -2242,7 +2242,7 @@ internal object GoldenRuntimeFailureInjections {
             )
         }
 
-        private fun runUntilLog(scheduler: FakeScheduler, logs: List<String>, marker: String) {
+        private fun runUntilLog(scheduler: SharedRuntimeTestScheduler, logs: List<String>, marker: String) {
             var steps = 0
             while (logs.none { it.contains(marker) } && steps < 40 && scheduler.pendingCount() > 0) {
                 scheduler.runNext()
@@ -2251,7 +2251,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
         }
 
-        private fun runUntilShortestDelay(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+        private fun runUntilShortestDelay(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
             var steps = 0
             while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
                 scheduler.runNextShortestDelay()
@@ -2482,7 +2482,7 @@ internal object GoldenRuntimeFailureInjections {
             chatTitleText = "与Sample Contact对话"
         )
 
-        private fun runUntil(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+        private fun runUntil(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
             var steps = 0
             while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
                 scheduler.runNext()
@@ -2510,7 +2510,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         private fun greetingRuntimeFixture(
-            scheduler: FakeScheduler,
+            scheduler: SharedRuntimeTestScheduler,
             port: FakeChatPort,
             logs: MutableList<String>,
             greetingDraft: (ChatMessageBatch) -> Boolean,
@@ -2617,7 +2617,7 @@ internal object GoldenRuntimeFailureInjections {
 
         /** G-PRIVATE: reproduce the manual detail admission boundary without raw device data. */
         fun verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             val logs = ArrayList<String>()
             val port = FakeChatPort().apply {
@@ -2707,7 +2707,7 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyDraftChunkRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
             for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN")) {
-                val scheduler = FakeScheduler()
+                val scheduler = SharedRuntimeTestScheduler()
                 val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
                 val lease = requireNotNull(tasks.tryAcquire(taskId, 1L))
                 val window = WindowRef("pkg", "activity", 7L, 21)
@@ -2869,7 +2869,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyUnboundPrivateRecoveryVetoesFinalWrites() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
             val port = FakeChatPort().apply { sessionRunEnabled = true }
             val runtime = AiReplyObservationRuntime(
@@ -2892,7 +2892,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             val diagnostics = mutableListOf<RunDiagnosticInput>()
             val manager = UnifiedRecoveryTransactionManager({ 0L }, onDiagnosticLog = { diagnostics.add(it) })
@@ -2988,7 +2988,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyGreetingDetailRecoveryRetainsVisit() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val coordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             val diagnostics = mutableListOf<RunDiagnosticInput>()
             val manager = UnifiedRecoveryTransactionManager({ 0L }, onDiagnosticLog = { diagnostics.add(it) })
@@ -3107,7 +3107,7 @@ internal object GoldenRuntimeFailureInjections {
 
         /** Ordinary list-origin identity capture (not the observed-detail startup path). */
         fun verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
             val manager = UnifiedRecoveryTransactionManager({ 0L })
             val logs = ArrayList<String>()
@@ -3193,7 +3193,7 @@ internal object GoldenRuntimeFailureInjections {
 
         /** Greeting profile-scroll uncertainty must not replace its original navigation. */
         fun verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
             val manager = UnifiedRecoveryTransactionManager({ 0L })
             val logs = ArrayList<String>()
@@ -3263,7 +3263,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyPrivateOcrFailureDoesNotReturnOrCount() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -3322,7 +3322,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyGreetingPersistenceFailureBlocksReturn() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply { greetingSendJournalAccepted = false }
             var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -3351,7 +3351,7 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyVerifiedGreetingInboxReturnCanTransferPrivateLease() {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
             val runtime = greetingRuntimeFixture(scheduler, port, logs, greetingDraft = { true })
@@ -3883,57 +3883,13 @@ internal object GoldenRuntimeFailureInjections {
             }
         }
 
-        private class FakeScheduler : TaskScheduler {
-            private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
-            private val entries = ArrayList<Entry>()
-
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                val entry = Entry(delayMillis, task)
-                entries += entry
-                return ScheduledTask { entry.cancelled = true }
+        /** Deliver ready async callbacks in FIFO order; never advance a delayed timer. */
+        private fun SharedRuntimeTestScheduler.drainImmediateTasks() {
+            var remaining = 32
+            while (hasPendingDelay(0L) && remaining-- > 0) {
+                runNextWithDelay(0L)
             }
-
-            fun pendingCount(): Int = entries.count { !it.cancelled }
-            fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
-            fun hasPendingDelay(delayMillis: Long): Boolean =
-                entries.any { !it.cancelled && it.delay == delayMillis }
-
-            fun runNext() {
-                val entry = entries.firstOrNull { !it.cancelled } ?: error("No pending task")
-                entry.cancelled = true
-                entry.block()
-            }
-
-            /** New recovery tests model delay ordering; the legacy FIFO fixture remains unchanged. */
-            fun runNextShortestDelay() {
-                val entry = entries.filterNot { it.cancelled }.minByOrNull { it.delay }
-                    ?: error("No pending task")
-                entry.cancelled = true
-                entry.block()
-            }
-
-            /** Deliver ready async callbacks in FIFO order; never advance a delayed timer. */
-            fun drainImmediateTasks() {
-                var remaining = 32
-                while (hasPendingDelay(0L) && remaining-- > 0) {
-                    runNextWithDelay(0L)
-                }
-                assertFalse("Immediate callback queue did not quiesce", hasPendingDelay(0L))
-            }
-
-            fun runNextWithDelay(delayMillis: Long) {
-                while (entries.none { !it.cancelled && it.delay == delayMillis }) {
-                    val prerequisite = entries.firstOrNull {
-                        !it.cancelled && it.delay <= delayMillis && it.delay in setOf(0L, 180L)
-                    } ?: error("No pending task with delay=$delayMillis")
-                    prerequisite.cancelled = true
-                    prerequisite.block()
-                }
-                val entry = entries.firstOrNull { !it.cancelled && it.delay == delayMillis }
-                    ?: error("No pending task with delay=$delayMillis")
-                entry.cancelled = true
-                entry.block()
-            }
+            assertFalse("Immediate callback queue did not quiesce", hasPendingDelay(0L))
         }
 
         fun verifyLateOcrCannotCloseFreshRead() {

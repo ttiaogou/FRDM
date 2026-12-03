@@ -189,7 +189,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun serviceDisconnectPreservesDurableRecoveryPlansButExplicitRunStopClearsBoth() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort()
         var messageClears = 0
         var greetingsClears = 0
@@ -232,7 +232,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun pageSelectedStartupLoadsOnlyTheSelectedCheckpointAndRetriesConfigurationAndArchiveAdmission() {
         for (selected in listOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val port = FakeChatPort().apply { receivedGreetingsWorkflowEnabled = true }
             val logs = ArrayList<String>()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
@@ -300,7 +300,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun revokedGreetingsLeaseDoesNotPreventFreshReadAndSchedulesRecoveryWithoutGesture() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
         val port = FakeChatPort().apply {
@@ -337,7 +337,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingsRestoredCheckpointRequiresSharedProofAndAdapterConfirmation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -424,7 +424,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedGreetingsArrivalEventCannotStarvePendingCheckpointVerification() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -508,7 +508,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun processRestartWaitsForAndroidReadyBeforeTwoFreshCheckpointSnapshots() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         var androidStatus = TargetAppReadinessStatus.STARTING
         val port = FakeChatPort().apply {
@@ -588,7 +588,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun serviceInterruptionSavesCurrentCheckpointOnceAndResetDoesNotDeleteIt() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { sessionRunEnabled = true }
         val logs = ArrayList<String>()
         var saved: PrivateMessagesTraversalCheckpoint? = null
@@ -632,7 +632,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun ordinaryPagePauseSavesProgressWithoutServiceRecoveryAndPreservesDurableRecord() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { sessionRunEnabled = true }
         val logs = ArrayList<String>()
         var saved: PrivateMessagesTraversalCheckpoint? = null
@@ -674,7 +674,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun pagePauseRetiresRuntimeEvenWhenArchiveAndCleanupDiagnosticsFail() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { sessionRunEnabled = true }
         val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
         val shared = PageObservationCoordinator(scheduler)
@@ -740,7 +740,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     private data class PreScrollPageRecoveryFixture(
-        val scheduler: FakeScheduler,
+        val scheduler: SharedRuntimeTestScheduler,
         val runtime: AiReplyObservationRuntime,
         val port: FakeChatPort,
         val listPage: ChatPageSnapshot,
@@ -756,7 +756,7 @@ class AiReplyObservationRuntimeTest {
         checkpointSaveAllowed: () -> Boolean = { true },
         foregroundQuietRemainingMs: () -> Long = { 0L }
     ): PreScrollPageRecoveryFixture {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val listPage = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -886,8 +886,7 @@ class AiReplyObservationRuntimeTest {
     fun p4UnassociatedViewportPreservesOriginalCheckpointBeforeSafeRescan() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.initialInboxPositionCheckCompleted = true
         executor.initialUnreadGateSwipeCompleted = true
         executor.lockedUnreadSetFinalized = true
@@ -925,8 +924,7 @@ class AiReplyObservationRuntimeTest {
     fun l07dRestoredReadBoundaryWaitsWithoutAnotherDownwardSearch() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.initialInboxPositionCheckCompleted = true
         executor.initialUnreadGateSwipeCompleted = true
         executor.lockedUnreadSetFinalized = true
@@ -958,8 +956,7 @@ class AiReplyObservationRuntimeTest {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
         fixture.port.receivedGreetingsWorkflowEnabled = true
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         val damaged = sessionCandidate(0, "Incomplete A", completeBoundaryEvidence = true, previewBoundsValid = false)
         val healthy = sessionCandidate(1, "Healthy B", ChatUnreadStatus.READ, true)
         val mixed = fixture.listPage.copy(chatListCandidates = listOf(damaged, healthy))
@@ -1041,9 +1038,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun p0PendingNamedAnomalyCannotCompletePrivateScanOrHandoff() {
         val fixture = preScrollPageRecoveryFixture()
-        val executor = fixture.runtime.javaClass.getDeclaredField(
-            "privateMessagesTraversalTaskExecutor"
-        ).apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         val damaged = sessionCandidate(0, "Incomplete A", completeBoundaryEvidence = true,
             previewBoundsValid = false)
         executor.initialUnreadGateSwipeCompleted = true
@@ -1068,8 +1063,7 @@ class AiReplyObservationRuntimeTest {
     fun p5TopWithUnvisitedUnreadCannotHandoffAndKeepsOriginalRound() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.initialInboxPositionCheckCompleted = true
         executor.initialUnreadGateSwipeCompleted = true
         executor.lockedUnreadSetFinalized = true
@@ -1107,8 +1101,7 @@ class AiReplyObservationRuntimeTest {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
         fixture.port.receivedGreetingsWorkflowEnabled = true
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         executor.atTop = false
         executor.lockedUnreadSetFinalized = false
@@ -1152,8 +1145,7 @@ class AiReplyObservationRuntimeTest {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
         fixture.port.receivedGreetingsWorkflowEnabled = true
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.pendingScrollBaseline = listOf("pending-scroll")
         invokeSafeSessionBoundaryHandoff(fixture)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
@@ -1322,8 +1314,7 @@ class AiReplyObservationRuntimeTest {
         val fixture = preScrollPageRecoveryFixture(checkpointSaveAllowed = { allowSave })
         cancelFixtureStartupObservation(fixture)
         fixture.port.receivedGreetingsWorkflowEnabled = true
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "pending"
         executor.attemptedSessionKeys += "done"
         allowSave = false
@@ -1349,8 +1340,7 @@ class AiReplyObservationRuntimeTest {
         port.provideMessageTabPositionEvidence = true
         port.pageAfterReceivedGreetingsReturn = fixture.listPage
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.SCANNING
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "offscreen-pending"
         executor.attemptedSessionKeys += "done"
         executor.checkpointNextCursorKey = "offscreen-pending"
@@ -1398,8 +1388,7 @@ class AiReplyObservationRuntimeTest {
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.NAVIGATING
         port.receivedGreetingsIdleStepAccepted = false
         port.pageAfterReceivedGreetingsReturn = fixture.listPage
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "offscreen-pending"
         executor.attemptedSessionKeys += "done"
         executor.checkpointNextCursorKey = "offscreen-pending"
@@ -1474,9 +1463,7 @@ class AiReplyObservationRuntimeTest {
         // The startup observation and the relocation timer both use 500ms. Isolate
         // the manually constructed top-of-list state from the fixture's startup probe.
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField(
-            "privateMessagesTraversalTaskExecutor"
-        ).apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         val damaged = sessionCandidate(0, "Incomplete A", completeBoundaryEvidence = true,
             previewBoundsValid = false)
         val healthy = sessionCandidate(1, "Healthy B", ChatUnreadStatus.READ, true)
@@ -1566,9 +1553,7 @@ class AiReplyObservationRuntimeTest {
     fun p1RelocationCannotReuseExpiredWindowIntent() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField(
-            "privateMessagesTraversalTaskExecutor"
-        ).apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         fun page(generation: Long) = fixture.listPage.copy(
             windowGeneration = generation,
             chatListCandidates = listOf(
@@ -1713,8 +1698,7 @@ class AiReplyObservationRuntimeTest {
     fun l04BothDeferredWaitWithoutRetiringPrivateCursor() {
         val fixture = preScrollPageRecoveryFixture()
         cancelFixtureStartupObservation(fixture)
-        val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "pending"
         executor.attemptedSessionKeys += "done"
         val privateReason = AiReplyTaskYieldReason::class.java
@@ -1733,9 +1717,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun p6TimedPollingCannotHandoffBeforeReadViewportIsConfirmed() {
         val fixture = preScrollPageRecoveryFixture()
-        val executor = fixture.runtime.javaClass.getDeclaredField(
-            "privateMessagesTraversalTaskExecutor"
-        ).apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
+        val executor = privateVisitOwner(fixture.runtime)
 
         // The timed round begins after the verified inbox wakeup in production.
         // Recreate an admitted round before any stable read-viewport boundary proof.
@@ -2075,7 +2057,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun restoredMessageListWaitsForSharedCheckpointVerificationBeforeExistingTraversal() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -2181,7 +2163,7 @@ class AiReplyObservationRuntimeTest {
 
     private data class CrossTaskRecoveryFixture(
         val runtime: AiReplyObservationRuntime,
-        val scheduler: FakeScheduler,
+        val scheduler: SharedRuntimeTestScheduler,
         val port: FakeChatPort,
         val ownership: TaskCoordinator,
         val manager: UnifiedRecoveryTransactionManager,
@@ -2194,7 +2176,7 @@ class AiReplyObservationRuntimeTest {
         arrivalStatus: ReceivedGreetingsPageArrivalStatus = ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED,
         adapterConfirmation: Boolean = true
     ): CrossTaskRecoveryFixture {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = mutableListOf<String>()
         val original = PrivateMessagesTraversalCheckpoint(
             attemptedSessionKeys = setOf("processed-before-handoff"),
@@ -2680,7 +2662,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun manuallyOpenedReceivedGreetingsListTakesPriorityOverMessageTabRecovery() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -2769,7 +2751,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedGreetingsListRequiresAdapterRecheckBeforeRetainingTaskOwnership() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -2897,7 +2879,7 @@ class AiReplyObservationRuntimeTest {
         conflictingHeaderAfterDeferral: Boolean = false,
         unresolvedTailBeforeOcr: Boolean = false
     ) {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val listActivity = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity"
         val verified = ContactRowIdentity(
             snapshotId = "greeting-avatar-proof",
@@ -3212,7 +3194,7 @@ class AiReplyObservationRuntimeTest {
         stage: ReceivedGreetingsTraversalStatus,
         resolvePendingArrival: Boolean? = null
     ): GreetingProfileRouteCaseResult {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val listActivity = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiSessionListActivity"
         val profileActivity = "com.immomo.momo.personalprofile.presentation.activity.PersonalProfileActivityK"
         val port = FakeChatPort().apply {
@@ -3322,7 +3304,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun manuallyOpenedReceivedGreetingsListCanStartWithoutLegacyMessageTabGuard() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -3392,7 +3374,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun pageSelectedGreetingsStartupRunsFirstTraversalWithoutAnotherTargetEvent() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             verifiedMessageWorkAreaNavigationSupported = true
@@ -3467,7 +3449,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun confirmedGreetingsListWaitsForFreshAndroidReadyBeforeFirstTraversal() {
         for (pageSelected in listOf(false, true)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 verifiedMessageWorkAreaNavigationSupported = true
@@ -3561,7 +3543,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun receivedGreetingsWatcherAcceptsPageChangeEventsRegardlessOfInputOrigin() {
         InputOrigin.values().forEach { origin ->
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 receivedGreetingsWorkflowEnabled = true
@@ -3619,7 +3601,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun lowFrequencyFallbackCanDiscoverAndStartTheListWithoutAnotherPageEvent() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -3674,7 +3656,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun repeatedUnknownAndSelfInjectedPageEventsAreCoalescedIntoOneReadOnlyProbe() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -3751,22 +3733,8 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun recognizedInboxPageReacquiresLeaseAfterAnIntermediatePageTransition() {
-        val scheduler = FakeScheduler()
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(sessionCandidate())
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val inbox = ordinaryInboxWithDefaultCandidate()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -3813,22 +3781,8 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun unknownPageArrivalResultDoesNotReleaseARecognizedInboxTaskLease() {
-        val scheduler = FakeScheduler()
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(sessionCandidate())
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val inbox = ordinaryInboxWithDefaultCandidate()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -3862,7 +3816,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun startupSearchesReadBoundaryFromCurrentViewportWithoutTopPositioning() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val inbox = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -3929,7 +3883,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun r04aSelectedPrivateStartupAdmitsDetailLeaseOnlyAfterTwoFreshSamples() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -4007,7 +3961,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun r04bObservedDetailUsesRealWindowIdentityAndSharedMessageAdmissionWithoutSend() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -4082,7 +4036,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun r04cObservedVisitPersistsExactRequestBeforeSharedDraftAndConfirmation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -4270,7 +4224,7 @@ class AiReplyObservationRuntimeTest {
         imageThreshold: Int = if (interceptionOnly) 0 else 1,
         interceptionThreshold: Int = 1
     ) {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -4638,7 +4592,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     private fun assertR03e3ObservedUnknown(changeChat: Boolean = false, stopAfterUnknown: Boolean = false) {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -4773,7 +4727,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.navigateBackCalls)
         assertFalse(logs.drop(beforeUnknown).any { it.contains("PAUSED_CHECKPOINT_SAVED") ||
             it.contains("AI 发送恢复[RECOVERY_VERIFIED]") })
-        // FakeScheduler orders relative delays, not absolute deadlines. A periodic
+        // SharedRuntimeTestScheduler orders relative delays, not absolute deadlines. A periodic
         // shorter observation can starve a queued 1000ms task in this fixture.
         // Advance the already asserted proof-only timer explicitly, then drain
         // its fresh page/OCR callbacks without injecting a new observation.
@@ -4795,7 +4749,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun pageSelectedPrivateStartupRunsOriginalWorkAreaProofBeforeFirstGesture() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val inbox = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -4879,7 +4833,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun startupUnknownUnreadStateIsCheckedInCurrentViewportWithoutProbeSwipe() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val inbox = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -4942,7 +4896,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun startupNoUnreadConfirmsReadViewportWithoutAdmissionSwipe() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val inbox = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.MaintabActivity",
@@ -5005,7 +4959,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun startupWaitsForMainActivityThenVerifiesMessageTabBeforeUnreadAdmission() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val splash = ChatPageSnapshot(
             packageName = "com.immomo.momo",
             activityClass = "com.immomo.momo.maintab.SplashActivity",
@@ -5108,25 +5062,8 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun p4StartupRecoveryReverifiesThreeSamplesWithoutRefundingUnconfirmedTap() {
-        val scheduler = FakeScheduler()
-        val feed = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.NON_CHAT,
-            scannedNodeCount = 60,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            screenBounds = ScreenRect(0, 0, 720, 1600),
-            sessionListNavigationTarget = testNavigationTarget(
-                "com.immomo.momo.maintab.MaintabActivity", generation = 5L
-            ),
-            windowGeneration = 5L
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val feed = feedWithMessageTabAtGenerationFive()
         val inbox = feed.copy(
             pageKind = ChatPageKind.CHAT_LIST,
             chatListViewport = ScreenRect(0, 120, 720, 1480),
@@ -5174,25 +5111,8 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun startupQuietWaitDoesNotSubmitMessageTabGestureUntilExistingGateOpens() {
-        val scheduler = FakeScheduler()
-        val feed = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.NON_CHAT,
-            scannedNodeCount = 60,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            screenBounds = ScreenRect(0, 0, 720, 1600),
-            sessionListNavigationTarget = testNavigationTarget(
-                "com.immomo.momo.maintab.MaintabActivity", generation = 5L
-            ),
-            windowGeneration = 5L
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val feed = feedWithMessageTabAtGenerationFive()
         val port = FakeChatPort().apply {
             page = feed
             provideMessageTabPositionEvidence = true
@@ -5228,25 +5148,8 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun deferredMessageTabGestureDoesNotConsumeTapLimitOrAcceptOldCallback() {
-        val scheduler = FakeScheduler()
-        val feed = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.NON_CHAT,
-            scannedNodeCount = 60,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            screenBounds = ScreenRect(0, 0, 720, 1600),
-            sessionListNavigationTarget = testNavigationTarget(
-                "com.immomo.momo.maintab.MaintabActivity", generation = 5L
-            ),
-            windowGeneration = 5L
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val feed = feedWithMessageTabAtGenerationFive()
         val port = FakeChatPort().apply {
             page = feed
             provideMessageTabPositionEvidence = true
@@ -5429,7 +5332,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun unavailableSafeSwipeViewportIsRecomputedUntilAFreshGestureCanBeSubmitted() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ
         )
@@ -5591,7 +5494,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerRetriesTransientEmptyListWithFreshSnapshotBeforePausing() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val emptyListPage = ChatPageSnapshot(
             packageName = "com.immomo.momo",
@@ -5657,7 +5560,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerRevalidatesAndSubmitsOnlyTheTopmostSessionRowTap() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -5722,7 +5625,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun p3DelayedVisualEvidenceReacquiresMovedRowAndVerifiedViewportDoesNotWaitForScreenshot() {
         for (verified in listOf(false, true)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true).apply {
                 if (verified) contactIdentity = ContactRowIdentity(
                     snapshotId = "sample", temporaryUserId = "temp",
@@ -5804,24 +5707,9 @@ class AiReplyObservationRuntimeTest {
     /** A no-op gesture must not poison the traverser's attempted-session checkpoint. */
     @Test
     fun acceptedTapThatNeverNavigatesRetriesSameUnreadSessionAfterFreshListRecovery() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val inbox = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -5879,7 +5767,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun p6cCancelledTapReacquiresOriginalRowAfterReorderWithoutLosingRound() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val original = sessionCandidate(1, "Sample Contact", completeBoundaryEvidence = true)
         val other = sessionCandidate(0, "Other Contact", completeBoundaryEvidence = true)
         val moved = sessionCandidate(0, "Sample Contact", completeBoundaryEvidence = true)
@@ -5955,7 +5843,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun repeatedNoOpSessionTapsUseIncreasingRecoveryBackoff() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -6015,7 +5903,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun openedPrivateSessionBuildsBindingForBothEventAndDelayedVerification() {
         for (eventFirst in listOf(false, true)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
@@ -6086,24 +5974,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun pendingPrivateSendRouteChangeKeepsDetailRecoveryUntilOriginalChatIsVerified() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val inbox = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -6202,7 +6075,7 @@ class AiReplyObservationRuntimeTest {
         assertPrivateSendOcrRecovery(true)
 
     private fun assertPrivateSendOcrRecovery(completeAfterRecovery: Boolean) {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -6340,8 +6213,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.navigateBackCalls)
 
         if (completeAfterRecovery) {
-            val traversal = runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-                .apply { isAccessible = true }.get(runtime) as PrivateMessagesTraversalTaskExecutor
+            val traversal = privateVisitOwner(runtime)
             val originalCursor = requireNotNull(traversal.currentSessionKey)
             val originalUnfinished = traversal.checkpoint().unfinishedSessions
             assertTrue(pendingSend)
@@ -6370,7 +6242,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun boundPrivateDetailManualReturnRebindsToFreshInboxWithoutCompletingOldRoute() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -6476,8 +6348,7 @@ class AiReplyObservationRuntimeTest {
         freshInspection.invoke(runtime)
         assertTrue(logs.any { it.contains("AI 聊天详情恢复[ROUTE_SELECTED]") })
         val readsBeforeRecovery = port.messageReads
-        val traversal = runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(runtime) as PrivateMessagesTraversalTaskExecutor
+        val traversal = privateVisitOwner(runtime)
         val originalUnfinished = traversal.checkpoint().unfinishedSessions.single()
 
         val originalIdentity = manager.snapshot(PrivateMessagesTaskController.TASK_ID)
@@ -6544,7 +6415,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     private fun assertR03aSubmittedSendReturnsToInbox(emptyFirst: Boolean) {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -6648,8 +6519,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(0, deferCalls)
         }
         val readsBeforeRecovery = port.messageReads
-        val traversal = runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
-            .apply { isAccessible = true }.get(runtime) as PrivateMessagesTraversalTaskExecutor
+        val traversal = privateVisitOwner(runtime)
         val originalUnfinished = traversal.checkpoint().unfinishedSessions.single()
 
         // A stale row generation cannot release the hold or authorize the inbox.
@@ -6718,7 +6588,7 @@ class AiReplyObservationRuntimeTest {
     fun unreadCardOnlyDetailSearchesOnceBeforeIdentityOrOcrAndReobservesAfterCallback() {
         // Exercise a new contact, an M02-reused contact, and a completed but no-progress swipe.
         for ((reuseIdentity, revealMessages) in listOf(false to true, true to true, false to false)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true).apply {
                 if (reuseIdentity) contactIdentity = ContactRowIdentity(
                     "fixture", "temporary", "local-contact", ContactIdentityConfidence.PLATFORM_ID_VERIFIED,
@@ -6821,7 +6691,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun boundPrivateDetailEmptySnapshotRecoversOnlyAfterFreshTargetAndIdentityReturnProof() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -6984,7 +6854,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun identityReturnKeepsReceiptUntilSelectedChatIsIndependentlyVerified() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -7098,7 +6968,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun failedOrUnboundIdentityUsesOnlyVerifiedCurrentWindowWithoutNameHistoryLookup() {
         for (mode in listOf("FAILED", "UNBOUND", "UNSAFE_FRESH_PAGE")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val verified = ContactRowIdentity(
                 snapshotId = "test-platform-id",
@@ -7211,7 +7081,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun retryLaterDoesNotDraftBeforeIdentityTimeoutThenFallsBackToCurrentWindow() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -7278,7 +7148,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerInspectsEachNewViewportBeforeContinuingUpward() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val bottomUnknown = sessionCandidate(
             nameText = "Bottom Contact",
             completeBoundaryEvidence = true,
@@ -7380,7 +7250,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerDoesNotConfirmBottomUntilDelayedFreshSnapshotsRemainStable() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val first = sessionCandidate(
             nameText = "First Viewport",
             completeBoundaryEvidence = true,
@@ -7456,7 +7326,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerDoesNotConfirmBoundaryWhenVisibleRowEvidenceIsIncomplete() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val completeStartupCandidate = sessionCandidate(
             nameText = "Partially Observed Contact",
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNREAD,
@@ -7526,7 +7396,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerDoesNotConfirmBoundaryWithoutWindowIdentity() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val visibleCandidate = sessionCandidate(
             nameText = "Visible Contact",
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNREAD,
@@ -7599,7 +7469,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerPausesBoundaryConfirmationWhenWindowGenerationChanges() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val first = sessionCandidate(
             nameText = "First Viewport",
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNREAD,
@@ -7677,7 +7547,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerContinuesScanWhenReturnedListViewportChangesAfterSession() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val firstCandidate = sessionCandidate(nameText = "First Contact", completeBoundaryEvidence = true)
         val externallyVisibleRead = sessionCandidate(nameText = "Other Contact", completeBoundaryEvidence = true, unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ)
         fun listPage(candidate: ChatListCandidateSnapshot) = ChatPageSnapshot(
@@ -7741,7 +7611,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerRejectsHeaderMismatchAndSchedulesSafeReturn() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -7804,7 +7674,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerSkipsHeaderMismatchAndContinuesWithNextPrivateSession() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val first = sessionCandidate(
             rowIndex = 0,
             nameText = "Sample Contact",
@@ -7888,7 +7758,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiReplyChecksCurrentPositionBeforeAnySwipeAndDoesNotTreatUnknownAsNoUnread() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNKNOWN,
             completeBoundaryEvidence = true
@@ -7960,27 +7830,12 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedNoUnreadOrdinaryInboxTransitionsToReceivedGreetingsOnce() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val readCandidate = sessionCandidate(
             completeBoundaryEvidence = true,
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ
         )
-        val listPage = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(readCandidate),
-            windowGeneration = 1L
-        )
+        val listPage = inboxWithSingleCandidateAtGenerationOne(readCandidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -8043,7 +7898,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingsDraftUsesCurrentIdentityWithoutStoredHistoryAndPreservesSample() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val verified = ContactRowIdentity(
             snapshotId = "greeting-avatar-proof",
@@ -8135,7 +7990,7 @@ class AiReplyObservationRuntimeTest {
         for (scenario in listOf("DETAIL_NOT_READY", "IDENTITY_UNVERIFIED", "SOURCE_ROW_MISSING",
             "HEADER_MISMATCH", "WINDOW_MISMATCH")
         ) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
             when (scenario) {
@@ -8168,7 +8023,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun repeatedGreetingObservationsDoNotRestartOcrBeforeCallbackDelivery() {
         for (sendPending in listOf(false, true)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply { deferNextOcrRead = true }
             var drafts = 0
@@ -8202,7 +8057,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun busyGreetingOcrIsDeferredWithoutFailureBudgetOrSendProof() {
         for (sendPending in listOf(false, true)) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort().apply { deferNextOcrAdmission = true }
             var drafts = 0
@@ -8238,7 +8093,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun greetingDetailBindingIsEstablishedOnceBeforeOcrAndReusedForSameWindow() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { deferNextOcrRead = true }
         var drafts = 0
@@ -8269,7 +8124,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingBindsBeforeOcrAndKeepsSameChatWhenDetailStatusTemporarilyChanges() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val verified = ContactRowIdentity(
             snapshotId = "verified-profile",
@@ -8343,7 +8198,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun receivedGreetingLateOcrRejectsChangedRowIdWindowHeaderOrTaskLease() {
         for (change in listOf("ROW", "ID", "TITLE", "WINDOW", "LEASE", "RUN")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val taskCoordinator = TaskCoordinator(UiOperationOwnershipCoordinator())
             var runGeneration = 12L
@@ -8418,7 +8273,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun l08cGreetingStableVisualTailDefersWithoutDraftOrSendReceipt() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { visualOnlyMessages = true }
         var drafts = 0
@@ -8435,7 +8290,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun greetingOcrSavedWithoutDraftNeverCompletesOrReturns() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         val runtime = greetingRuntimeFixture(
@@ -8454,7 +8309,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun submittedGreetingSendRequiresOcrBeforeConfirmationAndSchedulesNextRead() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         var confirmationCalls = 0
@@ -8480,7 +8335,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun l10cGreetingEngineFaultKeepsPendingSendUntilFreshProofAndSingleSafeReturn() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { invalidateNextOcrRead = true }
         var pending = true
@@ -8524,7 +8379,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun sendConfirmationReadDeferredExplainsPageAndTaskLeaseWithoutChangingGate() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         val runtime = greetingRuntimeFixture(
@@ -8548,7 +8403,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun sendConfirmationOcrRejectedLogsPreciseBindingReasonAndPreservesSendGate() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { deferNextOcrRead = true }
         var confirmationCalls = 0
@@ -8576,7 +8431,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun sendConfirmationOcrBatchDiagnosticsDistinguishWindowGenerationAndBatchKey() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         val runtime = greetingRuntimeFixture(scheduler, port, logs, greetingDraft = { false })
@@ -8598,7 +8453,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun greetingConfirmedSendArchivesFinalChatAndUsesOnlyGreetingSafeReturn() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -8636,7 +8491,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun unmatchedGreetingDetailBackKeepsOnlyTheVerifiedBusinessReturnInItsOriginalTask() {
         for (scenario in listOf("VERIFIED_RETURN", "NO_RETURN_PROOF", "WRONG_ROUTE")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
             var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -8708,7 +8563,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun greetingSendWaitingUnknownAndAbsentIdNeverMarkRowProcessed() {
         for (scenario in listOf("WAITING", "UNKNOWN", "NO_ID")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
             val port = greetingDraftTestPort()
             val result = if (scenario == "WAITING") {
@@ -8745,7 +8600,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun greetingConfirmedSendRetainsProofWhenSafeReturnRejectedAndNeverResends() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { greetingDetailReturnAccepted = false }
         var sendOutcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -8776,7 +8631,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun greetingCannotRequestBackUntilConfirmedSendIsDurablyRecorded() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { greetingSendJournalAccepted = false }
         var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -8828,7 +8683,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test fun greetingTechnicalModelFailureRetriesThenDefersWithoutMarkingSendSuccess() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         var deferredCallbacks = 0
@@ -8854,7 +8709,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test fun greetingFailedDraftNeverReturnsWhenComposerOrSafeBackIsNotVerified() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort().apply { greetingModelFailureDeferralAccepted = false }
         var composerSafe = false
@@ -8879,7 +8734,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test fun staleGreetingModelFailureCallbackCannotDeferAfterTaskRelease() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         val runtime = greetingRuntimeFixture(
@@ -8897,7 +8752,7 @@ class AiReplyObservationRuntimeTest {
 
 
     @Test fun greetingUnknownSendBlocksConcurrentModelFailureDeferralEvenWithValidComposer() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         var pendingUnconfirmedSend = true
@@ -8925,7 +8780,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test fun modelFailureRecoveryScheduledBeforeLeaseReleaseCannotNavigateAfterRevocation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         val runtime = greetingRuntimeFixture(
@@ -8946,7 +8801,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test fun staleGreetingVisitFailureCannotDeferOrSuppressExistingSendReceipt() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()
         val port = greetingDraftTestPort()
         var confirmation = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
@@ -8990,7 +8845,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     private fun greetingRuntimeFixture(
-        scheduler: FakeScheduler,
+        scheduler: SharedRuntimeTestScheduler,
         port: FakeChatPort,
         logs: MutableList<String>,
         greetingDraft: (ChatMessageBatch) -> Boolean,
@@ -9059,27 +8914,12 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingsNavigationPhaseDefersStaleMainInboxSnapshots() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val readCandidate = sessionCandidate(
             completeBoundaryEvidence = true,
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ
         )
-        val ordinaryList = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(readCandidate),
-            windowGeneration = 1L
-        )
+        val ordinaryList = inboxWithSingleCandidateAtGenerationOne(readCandidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -9296,27 +9136,12 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingsProfileCardRetriesVerifiedListControlNavigation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val readCandidate = sessionCandidate(
             completeBoundaryEvidence = true,
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ
         )
-        val ordinaryList = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(readCandidate),
-            windowGeneration = 1L
-        )
+        val ordinaryList = inboxWithSingleCandidateAtGenerationOne(readCandidate)
         val profileCard = ordinaryList.copy(
             activityClass = "com.immomo.momo.message.sayhi.activity.reflect.NewSayHiCardActivity",
             pageKind = ChatPageKind.NON_CHAT,
@@ -9367,27 +9192,12 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun receivedGreetingsListTraversalCompletesAndRequestsReturn() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val readCandidate = sessionCandidate(
             completeBoundaryEvidence = true,
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.READ
         )
-        val ordinaryList = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(readCandidate),
-            windowGeneration = 1L
-        )
+        val ordinaryList = inboxWithSingleCandidateAtGenerationOne(readCandidate)
         val nonChat = ordinaryList.copy(
             activityClass = "com.immomo.momo.newsayhi.NewSayHiListActivity",
             pageKind = ChatPageKind.NON_CHAT,
@@ -9517,7 +9327,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun unknownUnreadRowsPauseInsteadOfBeingReportedAsNoUnread() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val unknownCandidate = sessionCandidate(
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNKNOWN,
             completeBoundaryEvidence = true
@@ -9581,7 +9391,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun normalUnreadCandidateRemainsInBottomToTopOrdinaryTraversal() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val unreadCandidate = sessionCandidate(
             unreadStatus = com.freedom.features.aireply.ports.ChatUnreadStatus.UNREAD,
             completeBoundaryEvidence = true
@@ -9644,7 +9454,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun unsafeSessionTapBoundsDoNotConsumeAttemptAndCanBeRetriedWithFreshSnapshot() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val listPage = ChatPageSnapshot(
             packageName = "com.immomo.momo",
@@ -9703,7 +9513,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerDoesNotBackOutOfChangedWindowAfterHeaderMismatch() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val listPage = ChatPageSnapshot(
             packageName = "com.immomo.momo",
@@ -9765,7 +9575,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun aiSessionManagerPersistsHeaderDiagnosticWhenWindowEventBeatsDelayedVerification() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val headerDiagnostic = ChatHeaderNodeDiagnostic(
             found = true,
@@ -9855,7 +9665,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun initialInspectionUsesConfiguredPageDebounce() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort()
         val runtime = runtime(scheduler, port)
 
@@ -9869,7 +9679,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun knownChatDetailRoutineChangeRefreshesOnlyKnownRegions() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { page = chatDetailSnapshot() }
         val runtime = runtime(scheduler, port)
         runtime.scheduleInitialObservation()
@@ -9886,7 +9696,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun chatNavigationSignalSchedulesFullInspectionWhenPageIsNotKnown() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -9912,7 +9722,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun clickFromKnownChatListTriggersFullInspectionWithoutTextSignal() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -9942,7 +9752,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun structureDiagnosticsAreRedactedAndBounded() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot().copy(
                 nodeTreeProbeVisitedNodeCount = 120,
@@ -9999,7 +9809,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun invalidKnownPathsClearLocatorsAndQueueFullInspection() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             regionResult = ChatRegionSnapshot(true, 0, 0, 0, 0, false)
@@ -10024,7 +9834,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun selectedPackageMustBeSupportedByTheActiveSocialAdapter() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort()
         val runtime = AiReplyObservationRuntime(
             scheduler = scheduler,
@@ -10050,7 +9860,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedChatDetailReadsOnlyBoundedVisibleMessagesAndDeliversEphemeralBatch() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { page = chatDetailSnapshot() }
         val observed = ArrayList<ChatMessageBatch>()
         val logs = ArrayList<String>()
@@ -10083,24 +9893,10 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun asynchronousMessageReadRevalidatesActiveChatBeforeDeliveringOcrBatch() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = DeferredChatPort().apply { page = chatDetailSnapshot() }
         val observed = ArrayList<ChatMessageBatch>()
-        val runtime = AiReplyObservationRuntime(
-            scheduler = scheduler,
-            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
-            chatPagePort = port,
-            chatMessagePort = port,
-            chatSessionManagementPort = port,
-            gesturePolicy = NoOpGestureApi,
-            targetPackage = { "com.immomo.momo" },
-            isAiReplyActive = { true },
-            onLog = {},
-            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
-            fullInspectionDebounceMs = 300L,
-            regionRefreshDebounceMs = 500L,
-            onMessagesObserved = observed::add
-        )
+        val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
         runtime.scheduleInitialObservation()
         scheduler.runNext()
@@ -10118,25 +9914,11 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun asynchronousMessageReadWithoutCallbackTimesOutAndAllowsFreshRetry() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = DeferredChatPort().apply { page = chatDetailSnapshot() }
         val observed = ArrayList<ChatMessageBatch>()
         val logs = ArrayList<String>()
-        val runtime = AiReplyObservationRuntime(
-            scheduler = scheduler,
-            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
-            chatPagePort = port,
-            chatMessagePort = port,
-            chatSessionManagementPort = port,
-            gesturePolicy = NoOpGestureApi,
-            targetPackage = { "com.immomo.momo" },
-            isAiReplyActive = { true },
-            onLog = logs::add,
-            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
-            fullInspectionDebounceMs = 300L,
-            regionRefreshDebounceMs = 500L,
-            onMessagesObserved = observed::add
-        )
+        val runtime = deferredMessageReadRuntime(scheduler, port, observed, logs::add)
 
         runtime.scheduleInitialObservation()
         scheduler.runNext()
@@ -10160,24 +9942,10 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun asynchronousMessageReadResultIsDroppedAfterNavigatingAwayFromChat() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = DeferredChatPort().apply { page = chatDetailSnapshot() }
         val observed = ArrayList<ChatMessageBatch>()
-        val runtime = AiReplyObservationRuntime(
-            scheduler = scheduler,
-            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
-            chatPagePort = port,
-            chatMessagePort = port,
-            chatSessionManagementPort = port,
-            gesturePolicy = NoOpGestureApi,
-            targetPackage = { "com.immomo.momo" },
-            isAiReplyActive = { true },
-            onLog = {},
-            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
-            fullInspectionDebounceMs = 300L,
-            regionRefreshDebounceMs = 500L,
-            onMessagesObserved = observed::add
-        )
+        val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
         runtime.scheduleInitialObservation()
         scheduler.runNext()
@@ -10194,7 +9962,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun asynchronousMessageReadResultIsDroppedWhenWindowGenerationChangesInSameActivity() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val original = chatDetailSnapshot()
         val port = DeferredChatPort().apply {
             page = original
@@ -10202,21 +9970,7 @@ class AiReplyObservationRuntimeTest {
         }
         val observed = ArrayList<ChatMessageBatch>()
         val logs = ArrayList<String>()
-        val runtime = AiReplyObservationRuntime(
-            scheduler = scheduler,
-            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
-            chatPagePort = port,
-            chatMessagePort = port,
-            chatSessionManagementPort = port,
-            gesturePolicy = NoOpGestureApi,
-            targetPackage = { "com.immomo.momo" },
-            isAiReplyActive = { true },
-            onLog = logs::add,
-            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
-            fullInspectionDebounceMs = 300L,
-            regionRefreshDebounceMs = 500L,
-            onMessagesObserved = observed::add
-        )
+        val runtime = deferredMessageReadRuntime(scheduler, port, observed, logs::add)
 
         runtime.scheduleInitialObservation()
         scheduler.runNext()
@@ -10231,24 +9985,10 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun windowTransitionInvalidatesInflightReadBeforeDebouncedPageInspection() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = DeferredChatPort().apply { page = chatDetailSnapshot() }
         val observed = ArrayList<ChatMessageBatch>()
-        val runtime = AiReplyObservationRuntime(
-            scheduler = scheduler,
-            sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
-            chatPagePort = port,
-            chatMessagePort = port,
-            chatSessionManagementPort = port,
-            gesturePolicy = NoOpGestureApi,
-            targetPackage = { "com.immomo.momo" },
-            isAiReplyActive = { true },
-            onLog = {},
-            inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
-            fullInspectionDebounceMs = 300L,
-            regionRefreshDebounceMs = 500L,
-            onMessagesObserved = observed::add
-        )
+        val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
         runtime.scheduleInitialObservation()
         scheduler.runNext()
@@ -10262,7 +10002,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun routineMessageChangesRefreshKnownRegionThenReadMessagesAgain() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { page = chatDetailSnapshot() }
         val runtime = runtime(scheduler, port)
         runtime.scheduleInitialObservation()
@@ -10278,7 +10018,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun messageListRetryRemainsBoundedWhenFreshPageStructureChanges() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val initial = chatDetailSnapshot()
         val port = FakeChatPort().apply {
             page = initial
@@ -10310,7 +10050,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun readsVisibleMessagesWhenComposerNodeIsNotExposed() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot().copy(
                 editableInputCount = 0,
@@ -10328,7 +10068,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun messageReadFailureDoesNotLeakExceptionOrStopPageObservation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             throwOnMessageRead = true
@@ -10343,7 +10083,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun transientUnavailableMessageListIsRetriedAsynchronouslyWithFreshSnapshot() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             messageReadStatuses = listOf(
@@ -10369,7 +10109,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun messageListRetryStopsWhenFreshSnapshotIsNoLongerChatDetail() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             messageReadStatuses = listOf(MessageReadStatus.MESSAGE_LIST_UNAVAILABLE)
@@ -10393,7 +10133,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun newerChatContentEventSupersedesPendingMessageListRetry() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             messageReadStatuses = listOf(
@@ -10418,7 +10158,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun messageListRetryIsBoundedToTwoAdditionalAttempts() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             messageReadStatuses = List(3) { MessageReadStatus.MESSAGE_LIST_UNAVAILABLE }
@@ -10437,7 +10177,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun acceptedOcrDebugTextIsLoggedWithDirectionAndDeduplicated() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             ocrDebugTextByRowIndex = mapOf(1 to "人工校验\n收到的消息\tOK")
@@ -10462,7 +10202,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun enabledOcrDebugLoggingRecordsEmptyRecognitionForEachCandidate() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             ocrDebugTextByRowIndex = emptyMap()
@@ -10482,7 +10222,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun normalBatchWithoutDebugPayloadDoesNotWriteOcrTextLogs() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             simulateOcrWithoutDebugPayload = true
@@ -10499,7 +10239,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun ocrDebugPayloadIsRemovedBeforeObserverCallback() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             page = chatDetailSnapshot()
             ocrDebugTextByRowIndex = mapOf(1 to "仅供人工校验的正文")
@@ -10534,22 +10274,8 @@ class AiReplyObservationRuntimeTest {
     }
 
     private fun assertLegacySignalsDoNotControlPageSelectedTask(events: List<AccessibilityEventEnvelope>) {
-        val scheduler = FakeScheduler()
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(sessionCandidate())
-        )
+        val scheduler = SharedRuntimeTestScheduler()
+        val inbox = ordinaryInboxWithDefaultCandidate()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             page = inbox
@@ -10588,7 +10314,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     private data class CapturedScrollRecoveryFixture(
-        val scheduler: FakeScheduler,
+        val scheduler: SharedRuntimeTestScheduler,
         val runtime: AiReplyObservationRuntime,
         val logs: MutableList<String>,
         val request: GestureIntentRequest,
@@ -10603,7 +10329,7 @@ class AiReplyObservationRuntimeTest {
     )
 
     private fun capturedScrollRecoveryFixture(observedDetail: Boolean = false): CapturedScrollRecoveryFixture {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val viewport = ScreenRect(0, 120, 720, 1480)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
@@ -10677,8 +10403,81 @@ class AiReplyObservationRuntimeTest {
         )
     }
 
+    private fun ordinaryInboxWithDefaultCandidate() = ChatPageSnapshot(
+        packageName = "com.immomo.momo",
+        activityClass = "com.immomo.momo.maintab.MaintabActivity",
+        pageKind = ChatPageKind.CHAT_LIST,
+        scannedNodeCount = 80,
+        editableInputCount = 0,
+        messageListCount = 0,
+        sendActionCount = 0,
+        messageRelatedViewIdCount = 0,
+        hasChatTab = true,
+        messageListTarget = null,
+        inputFieldTarget = null,
+        chatListViewport = ScreenRect(0, 120, 720, 1480),
+        chatListCandidates = listOf(sessionCandidate())
+    )
+
+    private fun feedWithMessageTabAtGenerationFive() = ChatPageSnapshot(
+        packageName = "com.immomo.momo",
+        activityClass = "com.immomo.momo.maintab.MaintabActivity",
+        pageKind = ChatPageKind.NON_CHAT,
+        scannedNodeCount = 60,
+        editableInputCount = 0,
+        messageListCount = 0,
+        sendActionCount = 0,
+        messageRelatedViewIdCount = 0,
+        hasChatTab = true,
+        messageListTarget = null,
+        inputFieldTarget = null,
+        screenBounds = ScreenRect(0, 0, 720, 1600),
+        sessionListNavigationTarget = testNavigationTarget(
+            "com.immomo.momo.maintab.MaintabActivity", generation = 5L
+        ),
+        windowGeneration = 5L
+    )
+
+    private fun inboxWithSingleCandidateAtGenerationOne(candidate: ChatListCandidateSnapshot) = ChatPageSnapshot(
+        packageName = "com.immomo.momo",
+        activityClass = "com.immomo.momo.maintab.MaintabActivity",
+        pageKind = ChatPageKind.CHAT_LIST,
+        scannedNodeCount = 80,
+        editableInputCount = 0,
+        messageListCount = 0,
+        sendActionCount = 0,
+        messageRelatedViewIdCount = 0,
+        hasChatTab = true,
+        messageListTarget = null,
+        inputFieldTarget = null,
+        chatListViewport = ScreenRect(0, 120, 720, 1480),
+        chatListCandidates = listOf(candidate),
+        windowGeneration = 1L
+    )
+
+    private fun deferredMessageReadRuntime(
+        scheduler: SharedRuntimeTestScheduler,
+        port: DeferredChatPort,
+        observed: MutableList<ChatMessageBatch>,
+        onLog: (String) -> Unit = {}
+    ) = AiReplyObservationRuntime(
+        scheduler = scheduler,
+        sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
+        chatPagePort = port,
+        chatMessagePort = port,
+        chatSessionManagementPort = port,
+        gesturePolicy = NoOpGestureApi,
+        targetPackage = { "com.immomo.momo" },
+        isAiReplyActive = { true },
+        onLog = onLog,
+        inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
+        fullInspectionDebounceMs = 300L,
+        regionRefreshDebounceMs = 500L,
+        onMessagesObserved = observed::add
+    )
+
     private fun runtime(
-        scheduler: FakeScheduler,
+        scheduler: SharedRuntimeTestScheduler,
         port: FakeChatPort,
         onLog: (String) -> Unit = {}
     ) = AiReplyObservationRuntime(
@@ -10713,7 +10512,7 @@ class AiReplyObservationRuntimeTest {
         bounds = bounds
     )
 
-    private fun runUntilLog(scheduler: FakeScheduler, logs: List<String>, marker: String) {
+    private fun runUntilLog(scheduler: SharedRuntimeTestScheduler, logs: List<String>, marker: String) {
         var steps = 0
         while (logs.none { it.contains(marker) } && steps < 40 && scheduler.pendingCount() > 0) {
             scheduler.runNext()
@@ -10722,7 +10521,7 @@ class AiReplyObservationRuntimeTest {
         assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
     }
 
-    private fun runUntilShortestDelay(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+    private fun runUntilShortestDelay(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
         var steps = 0
         while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
             scheduler.runNextShortestDelay()
@@ -10731,7 +10530,7 @@ class AiReplyObservationRuntimeTest {
         assertTrue("Condition not reached after $steps delay-ordered scheduler steps", condition())
     }
 
-    private fun runUntil(scheduler: FakeScheduler, maxSteps: Int, condition: () -> Boolean) {
+    private fun runUntil(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
         var steps = 0
         while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
             scheduler.runNext()
@@ -10743,7 +10542,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun l08cPrivateVisualVisitSavesUnfinishedCheckpointBeforeBackAndDoesNotCount() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
             receivedGreetingsWorkflowEnabled = true
@@ -10816,24 +10615,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun privateOcrFailureAfterFastRetriesSchedulesFreshReadOnlyObservation() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val inbox = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -10876,7 +10660,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun privateUnresolvedTailAndRejectedDraftContinueWithoutFalseCompletion() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
         val inbox = ChatPageSnapshot(
             packageName = "com.immomo.momo",
@@ -10943,24 +10727,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun privateTechnicalModelFailureWaitsForFreshComposerThenRestartsOcrWithoutBack() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val inbox = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -11046,24 +10815,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun retryableOcrFailureAfterBoundedReadsNeverCompletesSessionOrNavigatesBack() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val listPage = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val listPage = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -11108,7 +10862,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun confirmedPrivateSendReturnsEvenWhenSamplePersistenceFails() {
         for (confirmationId in listOf<String?>(null, "confirmed-private-send-id")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -11192,7 +10946,7 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun confirmedPrivateBackRecoversFromRejectedOrNoOpNavigationWithoutResending() {
         for (scenario in listOf("REJECTED", "ACCEPTED_NO_NAVIGATION")) {
-            val scheduler = FakeScheduler()
+            val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -11270,24 +11024,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedPrivateBackOnDifferentChatRoutesToCheckpointWithoutSecondBack() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val inbox = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val inbox = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -11344,24 +11083,9 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun delayedBackRechecksDraftTransactionBeforeDispatch() {
-        val scheduler = FakeScheduler()
+        val scheduler = SharedRuntimeTestScheduler()
         val candidate = sessionCandidate(completeBoundaryEvidence = true)
-        val listPage = ChatPageSnapshot(
-            packageName = "com.immomo.momo",
-            activityClass = "com.immomo.momo.maintab.MaintabActivity",
-            pageKind = ChatPageKind.CHAT_LIST,
-            scannedNodeCount = 80,
-            editableInputCount = 0,
-            messageListCount = 0,
-            sendActionCount = 0,
-            messageRelatedViewIdCount = 0,
-            hasChatTab = true,
-            messageListTarget = null,
-            inputFieldTarget = null,
-            chatListViewport = ScreenRect(0, 120, 720, 1480),
-            chatListCandidates = listOf(candidate),
-            windowGeneration = 1L
-        )
+        val listPage = inboxWithSingleCandidateAtGenerationOne(candidate)
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             resolvedTapBounds = candidate.rowBounds
@@ -11470,7 +11194,7 @@ class AiReplyObservationRuntimeTest {
         }
     }
 
-    private fun runMessageTabProbeFlow(scheduler: FakeScheduler) {
+    private fun runMessageTabProbeFlow(scheduler: SharedRuntimeTestScheduler) {
         scheduler.runNextWithDelay(180L)
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(900L)
@@ -12045,47 +11769,49 @@ class AiReplyObservationRuntimeTest {
         }
     }
 
-    private class FakeScheduler : TaskScheduler {
-        private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
-        private val entries = ArrayList<Entry>()
 
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            entries += entry
-            return ScheduledTask { entry.cancelled = true }
+}
+
+internal class SharedRuntimeTestScheduler : TaskScheduler {
+    private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
+    private val entries = ArrayList<Entry>()
+
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        val entry = Entry(delayMillis, task)
+        entries += entry
+        return ScheduledTask { entry.cancelled = true }
+    }
+
+    fun pendingCount(): Int = entries.count { !it.cancelled }
+    fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
+    fun hasPendingDelay(delayMillis: Long): Boolean =
+        entries.any { !it.cancelled && it.delay == delayMillis }
+
+    fun runNext() {
+        val entry = entries.firstOrNull { !it.cancelled } ?: error("No pending task")
+        entry.cancelled = true
+        entry.block()
+    }
+
+    /** New recovery tests model delay ordering; the legacy FIFO fixture remains unchanged. */
+    fun runNextShortestDelay() {
+        val entry = entries.filterNot { it.cancelled }.minByOrNull { it.delay }
+            ?: error("No pending task")
+        entry.cancelled = true
+        entry.block()
+    }
+
+    fun runNextWithDelay(delayMillis: Long) {
+        while (entries.none { !it.cancelled && it.delay == delayMillis }) {
+            val prerequisite = entries.firstOrNull {
+                !it.cancelled && it.delay <= delayMillis && it.delay in setOf(0L, 180L)
+            } ?: error("No pending task with delay=$delayMillis")
+            prerequisite.cancelled = true
+            prerequisite.block()
         }
-
-        fun pendingCount(): Int = entries.count { !it.cancelled }
-        fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
-        fun hasPendingDelay(delayMillis: Long): Boolean =
-            entries.any { !it.cancelled && it.delay == delayMillis }
-
-        fun runNext() {
-            val entry = entries.firstOrNull { !it.cancelled } ?: error("No pending task")
-            entry.cancelled = true
-            entry.block()
-        }
-
-        /** New recovery tests model delay ordering; the legacy FIFO fixture remains unchanged. */
-        fun runNextShortestDelay() {
-            val entry = entries.filterNot { it.cancelled }.minByOrNull { it.delay }
-                ?: error("No pending task")
-            entry.cancelled = true
-            entry.block()
-        }
-
-        fun runNextWithDelay(delayMillis: Long) {
-            while (entries.none { !it.cancelled && it.delay == delayMillis }) {
-                val prerequisite = entries.firstOrNull {
-                    !it.cancelled && it.delay <= delayMillis && it.delay in setOf(0L, 180L)
-                } ?: error("No pending task with delay=$delayMillis")
-                prerequisite.cancelled = true
-                prerequisite.block()
-            }
-            val entry = entries.firstOrNull { !it.cancelled && it.delay == delayMillis }
-                ?: error("No pending task with delay=$delayMillis")
-            entry.cancelled = true
-            entry.block()
-        }
+        val entry = entries.firstOrNull { !it.cancelled && it.delay == delayMillis }
+            ?: error("No pending task with delay=$delayMillis")
+        entry.cancelled = true
+        entry.block()
     }
 }
