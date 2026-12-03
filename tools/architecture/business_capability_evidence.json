@@ -8,7 +8,8 @@
       "BrowseGoldenClosureTest"
     ],
     "ownership": [
-      "ReceivedGreetingsGoldenClosureTest"
+      "ReceivedGreetingsGoldenClosureTest",
+      "PageRecoveryHandoffTest"
     ],
     "private": [
       "PrivateMessagesGoldenClosureTest"
@@ -25,27 +26,34 @@
       "MomoIdentityProfileRecoveryTest"
     ],
     "ocr": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "OcrProtectionTest"
     ],
     "reply": [
       "PrivateMessagesGoldenClosureTest"
     ],
     "media": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "MomoPrivateFollowUpRecoveryTest"
     ],
     "recovery": [
       "PrivateMessagesGoldenClosureTest",
       "ReceivedGreetingsGoldenClosureTest",
       "BrowseGoldenClosureTest",
-      "MomoIdentityProfileRecoveryTest"
+      "MomoIdentityProfileRecoveryTest",
+      "PageRecoveryHandoffTest",
+      "MomoPrivateFollowUpRecoveryTest"
     ],
     "storage": [
-      "PrivateMessagesGoldenClosureTest"
+      "PrivateMessagesGoldenClosureTest",
+      "ReplyLedgerPersistenceTest"
     ],
     "diagnostics": [
       "ReceivedGreetingsGoldenClosureTest",
       "PrivateMessagesGoldenClosureTest",
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "RunDiagnosticsStabilityTest",
+      "OcrProtectionTest"
     ]
   },
   "trace_suites": [

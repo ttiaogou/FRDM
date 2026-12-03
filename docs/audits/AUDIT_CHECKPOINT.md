@@ -245,7 +245,7 @@
 
 - MainActivity 94a8c122f60d52f24d59b4edb96d212a7d6a295d → 099ca52fb0d6dcf1ae9d394fa624725f5d233a3c；综合范围默认全部已封存样本，选择等待封存时复用原确认、轮询，保留原归档选择路径。诊断、归档、综合共用 createExportBundle、SAF、回读和保护性清理；未改请求码及保存事务。
 - SessionSampleArchiveManager 7840a6f0f279bd4b6f33bc6814c6e053eed059ae → c1527cfb178dffd2b429924f0a245cb6327edde3；只修正关联历史报告兼容条件，排除 active/finalizing、未关联历史封存要求与删除授权不变。
-- [D01-C 精确迁移测试](../../tools/architecture/test_pp_d01c_combined_export_migration.py) 接入原 R00/R01/D01-B/R08-D 历史链；[组合导出测试](../../app/src/test/java/com/freedom/ui/logs/D01cCombinedExportTest.kt) 覆盖双样本共享关联诊断、未封存、旧关联与未关联历史、独立异常、无样本情形、清理保护。新 CI 待验证，未本地构建/真机测试。
+- [D01-C 精确迁移测试](../../tools/architecture/test_pp_d01c_combined_export_migration.py) 接入原 R00/R01/D01-B/R08-D 历史链；[组合导出测试（历史）](https://github.com/ttiaogou/FRDM/blob/5454508c90b1f979e42287edfafca2d1ffcdf43b/app/src/test/java/com/freedom/ui/logs/D01cCombinedExportTest.kt) 覆盖双样本共享关联诊断、未封存、旧关联与未关联历史、独立异常、无样本情形、清理保护。新 CI 待验证，未本地构建/真机测试。
 
 ## D01-D1 本轮证据
 
@@ -629,3 +629,214 @@ L10-001/002/003 与消息拦截真机正向验收（2026-11-29）：PP 工程基
 | 7-06 | recycle 属于各节点资源所有者；两类 checkpoint clear 各管自己的存储；两处 SHA-256 分属主 APK 与插件；两个 checkpoint reset 归属不同任务；NodeDumpFormatter 的 bool/int 为类型输出；intersect 属于独立几何模块。 | 前五组保留；intersect 留作纯函数候选。showNodeMoreMenu 在生产仅命中私有声明，架构测试仍引用该声明；留作独立 UI 候选。 |
 
 设备上的窗口、输入与交接结果须独立复核。CI 结果以本批提交对应的实际运行记录为准。
+
+## 第七阶段 C 批：审计证据覆盖与治理台账收口（2026-12-02，PP）
+
+- 仓库 `ttiaogou/FRDM`，授权分支 PP；reviewedHead `c8adccede769e60194b3a94ac8858d60409d23f7`，reviewedTree `f076ee952dfff9dea9733c1627e064c698d14325`（707 个 tracked blob；434 个生产 Kotlin 文件；完整 tree 未截断）。A 批 `397c747d2c23220d83d3ad8ea8fc42a311bd7737` / [CI #1399](https://github.com/ttiaogou/FRDM/actions/runs/47028929759) success；B 批 `c8adccede769e60194b3a94ac8858d60409d23f7` / [CI #1401](https://github.com/ttiaogou/FRDM/actions/runs/47030437942) success。A/B 合计 2 个提交、14 个修改路径、无新增或删除文件。B 的内部 Boolean BACK、孤立草稿链退出和招呼观察租约接线见上节；自动化通过不替代 D 批最终引用复查或真机验收。
+- #1401 架构 173 tests OK、ARCHITECTURE CHECK PASSED；业务/动作组、Freedom APK、OCR APK、verified APK 发布成功；CodeQL 按现有 PP push 条件 skipped（不是 PASS）。实际 [Gradle XML artifact](https://github.com/ttiaogou/FRDM/actions/runs/47030437942/artifacts/15683777396) SHA-256 `31f30ae895c61fe42310461600cf1362c49a5b67766871c15dc19d5e615901c6` 已校验：13 suite、76 tests、0 failure/error/skip（其中 OCR 插件单独 6 项；业务验证器现有扫描范围 12 suite、70 项）。三条黄金主入口各执行 1 次；平台输入为夹具，不是真机操作。
+- C1 / 7-07：G01A 当前 11 处缺失候选（职责表 10、历史检查点 1）；历史路径均在固定 commit `5454508c90b1f979e42287edfafca2d1ffcdf43b` 完整 tree 中存在。只更新失效职责关联及历史链接，不改原验收事实或历史测试内容。职责表现行证据链接核对到实际源码与 XML；已批准能力编号和三条主入口不改。现有 `business_capability_evidence.json` 增补已实际执行的独立组件支撑套件：ownership→PageRecoveryHandoffTest、ocr→OcrProtectionTest、media→MomoPrivateFollowUpRecoveryTest、recovery→PageRecoveryHandoffTest/MomoPrivateFollowUpRecoveryTest、storage→ReplyLedgerPersistenceTest、diagnostics→RunDiagnosticsStabilityTest/OcrProtectionTest。原 13 组、原 trace_suites 和 accepted_cases 保留；不把组件测试冒充新的设备验收。验证器/CI 触发策略不改。新映射要求对应 suite 有真实通过报告且不得有跳过；当前 baseline 的实际报告包含全部套件，C 新提交仍待 CI。
+- 当前支撑证据（#1401）：MomoIdentityProfileRecoveryTest 16/16（bothProductionProfileCaptureLanesShareScrollSettlementAndRejectStaleCallbacks、dispatchAndClickSourceFactsDoNotInventSuccessOrFailure、delayedGreetingSnapshotBelongsToOriginalRunAndLease）；MomoPrivateFollowUpRecoveryTest 4/4（checkpointFailureAndTimeoutRetainChildAndRetryOnlyAfterSourceProof、ambiguousSendDoesNotReopenAlbumEvenAfterTimeout、provenUnsubmittedSendReturnsToVerifiedSelectionInsteadOfWaitingForAnImpossibleReceipt、selectionRecoveryRequiresPositiveZeroAndInterceptionKeepsVerifiedOn）；PageRecoveryHandoffTest 7/7（lateNoticeCannotUseAReplacedLeaseEvenWhenTaskAndGenerationAreUnchanged、heldPageObservationRequestIsReadOnlyAndScopedToCurrentTask）；ReplyLedgerPersistenceTest 7/7（migratesBothLegacyLedgersAndPreservesEverySendField、newWritesAndTransitionsRemainEncryptedAndDurable、failedEncryptionAndAtomicPublishDoNotDestroyExistingData）；RunDiagnosticsStabilityTest 11/11（sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot、ocrNodeEvidenceRequiresOriginalRunGenerationAndSeparatesSourceFromLiveExport、pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal）；OcrProtectionTest 16/16（globalExportIncludesStandaloneLogsWithoutRequiringARunAndOmitsAbsentLogs、standaloneDiagnosticDrainPreservesNativeStageAndTerminalFrame）；手势策略三套共 6/6；OCR 插件 OcrRecoveryProtectionTest 6/6。
+- C3 / 7-14：R09B inventory 434 文件、4063 simple_functions、98 interface_types、1 单引用私有候选、6 相同方法体组。advisory 不证明语义重复或动态不可达；原安全、架构、回归与发布门禁维持。历史设备行为仍是契约；11 处链接修订不等于逐断言替代证明。OWN-21 的实际联系人账本存储失败边界、OWN-22 图片池资源导入/发布/移除、OWN-23 平台节点完整寿命/兼容端口、OWN-31 配置 UI/原完整组合导出（双样本、未封存、旧关联与未关联历史、清理保护）、实际完整拦截控制链及设备行为均保留 VERIFY_PENDING/NOT_RUN；现行测试只证明列出的边界，不关闭 GOV-001、BGP-AUD-001、R09G-G06/G09。未对其执行新的生产改动或测试删除；缺少等效保护证据交 D/独立授权核查。5F/5G/5H 仍延期专项。
+- C2 / 7-08：工程源码归档 [#266](https://github.com/ttiaogou/FRDM/actions/runs/47030437878)，[artifact](https://github.com/ttiaogou/FRDM/actions/runs/47030437878/artifacts/15681969249) SHA-256 `979470c8392f5f01389bfb33887cf529a0abc6de66aa885d8148db01a5cbb3a8` 已核验；四 TXT 的 commit header 一致，111/65/42/22 共 240 个源码段 SHA-256 均正确且文件名唯一。依据现行 workflow 分类与完整 tree 交叉核对，434-240=194 个生产 Kotlin 未纳入（覆盖 55.3%）。现有导出不保留原路径，不是全仓源码。依 C 批任务书的独立 workflow 授权边界，本批不改 `.github/workflows/export-pp-source-txt.yml`；下列补取清单固定为 B 基线，工程导出覆盖缺口仍 OPEN，若另获授权才改为互斥穷尽分类及 manifest。Manifest、AIDL、构建/CI 配置、资源另依完整 tree 按需审计，不将 434 Kotlin 的覆盖定义冒充所有 tracked 文件。运行日志唯一用户导出不变。
+- C4：本次仅更新现有治理文档、原设备契约的历史映射说明及已有能力证据 JSON，不改生产、测试实现、原断言、配置、运行日志或 CI workflow；无新增/删除文件。记录的是已验证 B 基线和候选 C 差异；C 提交 CI 以实际结果为准，D 批最终全仓复查与真机独立验收尚未完成。
+
+### C2 固定 SHA 工程源码补取清单（194 项）
+
+每行是当前 Git blob SHA 与相对于仓库根目录的原始路径。通过 GitHub 授权接口按固定 reviewedHead 读取并核对 blob；这是本次审计的补取索引，不是新的运行时导出或新的规则，也不声明已执行逐行语义核验。未来 HEAD 变化时应重新生成差集。
+
+```text
+7db3e331e630cdb5808728c41f972a39bddc0c5a  app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt
+6efd132c1cd74f6da19da2c49b25b3685b2eb9e1  app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationHost.kt
+2464e472d89a0473ef971fedbf8358c131ff310b  app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseGesturePortAdapter.kt
+613b7ccdaa34d084a7bea09e558f29f31a6edaec  app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseNavigationExecutor.kt
+59e7cb48b300fdd4f7256a78a4e37e811782b6f8  app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowsePopupExecutor.kt
+2ae8b8633539b060ff62524ff2f7c94defee7603  app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseScrollExecutor.kt
+4f554b193371269082187a5fc2bf7744c86effeb  app/src/main/java/com/freedom/adapters/ai/AiHttpTransportSupport.kt
+8af8c4772b2415924e64d63cdd47a5e37bb5dea8  app/src/main/java/com/freedom/adapters/ai/DeepSeekAiModelTransport.kt
+70e73359219880554132f75f193749ac9d81288b  app/src/main/java/com/freedom/adapters/ai/OpenAiCompatibleAiModelTransport.kt
+a3bff1917154989972fc159fd5b63a94545a4a18  app/src/main/java/com/freedom/adapters/android/AndroidAppLabelResolver.kt
+6ac976566d337e328c13c1e46a43d14cbcec76f6  app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationHost.kt
+5c1c3c1a5a964ac47ac84db0867a5955072c5a0a  app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationPresentationAdapter.kt
+2a7369896c6ae6d1eabc1d275c36c90edf9199c8  app/src/main/java/com/freedom/adapters/android/gestures/GestureTuning.kt
+6497f3253c1aa7a289c8645d8c863d76ec28b77b  app/src/main/java/com/freedom/adapters/android/gestures/MomoGesturePolicySettingsProvider.kt
+b51aff6f0811536b34ca50525cb07aa34ea4980d  app/src/main/java/com/freedom/adapters/social/momo/AccountBrowseAndroidModels.kt
+608de5bd4f7b8219bbced92096446f8e7a8eb0a9  app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumGesturePermit.kt
+c947c3e0c87e32f8fedf5b76b746791ded1e6785  app/src/main/java/com/freedom/adapters/social/momo/MomoAlternativeFingerprintPolicy.kt
+4895a4b7a2704cd5dc719b0a7ed46b2d25defa13  app/src/main/java/com/freedom/adapters/social/momo/MomoAppDescriptor.kt
+45b5272e75cb4fe7063e4b4e7bbdecb231a0858a  app/src/main/java/com/freedom/adapters/social/momo/MomoAvatarClickTransactionState.kt
+38213acdb5353e60329e4c02d62ca500edc959bf  app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionExtractor.kt
+d680b3b6d3cd3f4e90cc76336ab35fef2e7d8b6b  app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicy.kt
+c66778aec008f16a078d7dcaacd2f75b0c216f48  app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageDirectionPolicy.kt
+830a1a38d32b76c75d07977890501c8bed662eb2  app/src/main/java/com/freedom/adapters/social/momo/MomoChatPageModels.kt
+eebc458000b99ec5e467df31da4c7ea3f10b3ad5  app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt
+2261d8c4b9ab63a4904169c31560b2b001e39297  app/src/main/java/com/freedom/adapters/social/momo/MomoChatTextContainerPolicy.kt
+157669228410b8cc13d1bb167d3e20114c610658  app/src/main/java/com/freedom/adapters/social/momo/MomoChatUiTextFilter.kt
+43a0ec1c3447c4d29cdb2a716b70c7eb236b7026  app/src/main/java/com/freedom/adapters/social/momo/MomoDraftInputController.kt
+5c49f1cea40303952b9fa4d35358dff6d6938165  app/src/main/java/com/freedom/adapters/social/momo/MomoDraftTransactionController.kt
+b460ca9bcdf793a9f261cf25493b36b16e8f0010  app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicCardSelector.kt
+1bf7f3846eccd32f0c689e2ef044ed03ae2ed5bb  app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicDetailFingerprintPolicy.kt
+1e81684859164a92d6de98a55dc560dd4f190576  app/src/main/java/com/freedom/adapters/social/momo/MomoFeedGestureController.kt
+1cb75c2b95b260d2a12274d9d0a555dc03851d02  app/src/main/java/com/freedom/adapters/social/momo/MomoIdentityVerificationResult.kt
+fcd3241e3120968db29061d3b195e84021aa0bc0  app/src/main/java/com/freedom/adapters/social/momo/MomoImageEntryPolicy.kt
+371732c70674705290a80e4065adb65f47b187c5  app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendTransactionController.kt
+5ff5a8e2e2dc52f9ed2d0572e6a9b01fdda152d4  app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionTransactionController.kt
+5fdacef82d4831da9a2a11833b0bd24e54f36129  app/src/main/java/com/freedom/adapters/social/momo/MomoMessageTabAnchorResolver.kt
+5b8876812b6ddabfad826f30cb0e614409d61230  app/src/main/java/com/freedom/adapters/social/momo/MomoNavigationController.kt
+df39945103fb16e193cefcdac85a5bf84162b382  app/src/main/java/com/freedom/adapters/social/momo/MomoNodeReadFallbacks.kt
+d4d19a43298c69de3edfc610b0c9a536c1b080fb  app/src/main/java/com/freedom/adapters/social/momo/MomoPageIdentityMemory.kt
+0e39f64739084707bf56dc68da4ca5e4d240ab5c  app/src/main/java/com/freedom/adapters/social/momo/MomoPopupCandidatePolicy.kt
+fc6cb97492673d604c667782805b22372689bf5e  app/src/main/java/com/freedom/adapters/social/momo/MomoPopupScanDepthPolicy.kt
+b38815ffb4e76a73cc5afb39a9eacf0a062b939d  app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt
+239198300ed50d3bbe24aa1f5ff2dbe098fdecae  app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemory.kt
+d41d70af4fd507dec8f82e4404699c5c10c9467f  app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchController.kt
+946467e8eec070ac6cc226e845f1ff3b1a88f1e7  app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryTapPolicy.kt
+530256f13b8f444928a49d997cf3e80a959016b8  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiActiveCardResolver.kt
+662b4d61b70fcbceeb57ac247161826afe0a8d52  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAutonomousBrowseController.kt
+2571b4c6719caab7fa956a8a32fcd3614cab0b1b  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAvatarTargetPolicy.kt
+428eca8f5fa6c1b849858f3dd67d0a51a2184140  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiCardListTapPolicy.kt
+4f9094a13631680ac5a37c631c0d28e1b37486af  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiIdentityFingerprintPolicy.kt
+c4b221e433c7650239206eb7e0235966d0291952  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListReturnConfirmationPolicy.kt
+2bb16e669010c5fc4d11061f484b09179a7f07cd  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt
+e57c3ea4faee6ccd08429855a87f55790b28c146  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNicknameClickHitPolicy.kt
+0bdcaac1d7520f7e08afc213b138e2fe05d21ae6  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiPlatformIdentityParser.kt
+cae7e92c8ecc5a2ca0a065e3adbcc423859581db  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfile.kt
+fdd7f61ff1109a9eabd9bd94b59fa08995894657  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileScrollPolicy.kt
+4743a8859c615cdabfc783f751bf3159cb38e067  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRowClickHitPolicy.kt
+c050ebb558a022d99d1a7f9e922e20e4da58aa2f  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRunGenerationGuard.kt
+946ffe3e5afd1e72675f7fbb48aad55c98b3f071  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalCheckpointStore.kt
+68fefa1c46b1ae2d67f63501f7285673a29ce990  app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt
+3e0a9a3d4d144c5ad916f7f417bc0fb5ec156d8c  app/src/main/java/com/freedom/adapters/social/momo/MomoSendControlEligibility.kt
+c36fe4bde5c61f3eb4bc7c4d4afb45540dfd1848  app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt
+a8219bdbcdf2ac78fd40ecac8e0c3a574d155ec5  app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt
+b812edf273cf0c45af16e80ae1a3e41bdb8085e8  app/src/main/java/com/freedom/adapters/social/momo/MomoWindowPageFingerprint.kt
+60ecc9f35866340a357ee2bbe1cf22d0e4650950  app/src/main/java/com/freedom/app/AppCompositionRoot.kt
+9a42f2f9634210353bcd2504c93ff75e785f330c  app/src/main/java/com/freedom/application/ports/AiModelCloudConsentSettings.kt
+aa70a138126b2dd0f2de521feb709021eb7d618e  app/src/main/java/com/freedom/application/ports/AppLabelResolver.kt
+16ca435bad96fe59a0bebb08e9b02396e7f8b83d  app/src/main/java/com/freedom/application/ports/GestureCalibrationPresentationPort.kt
+6ccb54636ca6d055ee130365ee48d1976f628538  app/src/main/java/com/freedom/application/ports/GestureSettingsRepository.kt
+b3d1767983be971bedc70250f56aa8b35e074cce  app/src/main/java/com/freedom/application/ports/ImagePoolResourcePort.kt
+463c50a89feced5717bb880d2f262c7d267e97a7  app/src/main/java/com/freedom/application/ports/TaskLaunchParametersRepository.kt
+e1cdfc78732cd5ac4ccb4eec57207a0b54c208d9  app/src/main/java/com/freedom/application/TaskLaunchParameters.kt
+91857ea9a292a3ad35e027f521e0485997fbb4f0  app/src/main/java/com/freedom/data/AccountBrowseCheckpointDataStore.kt
+63c933319dbc48fd903093f60adb2bab1d1b03ed  app/src/main/java/com/freedom/data/ai/AiReplyPersonalizationStore.kt
+a8755a7098ed50fe6b4b63d45b257000916712fe  app/src/main/java/com/freedom/data/ai/EncryptedAiModelConfigurationRepository.kt
+29da586a6723ef2ca1d515abcdef8a112415d351  app/src/main/java/com/freedom/data/ContactMessageLedgerDataStore.kt
+f68af490e9b6b39743ba6c79b255dafd07259a34  app/src/main/java/com/freedom/data/database/AndroidKeystoreConversationStoreCipher.kt
+f2618d06d816034d0e10d4ddc47a72a2d606144a  app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt
+80946108b50c240d6e3a29346125c87b7b3b57a6  app/src/main/java/com/freedom/data/database/LocalReplySegmentTaskRepository.kt
+791da89ad43e35cf8b0bb4e4cec8551a0d1ea044  app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt
+20499e63d963c82df780539a4e8987cd323e9ec3  app/src/main/java/com/freedom/data/ImagePoolMediaStore.kt
+a8efab7b9b685547c36fe9543a50a658f4eb81f6  app/src/main/java/com/freedom/data/PrivateMessagesTraversalCheckpointDataStore.kt
+f54a6671dcb240c9379ed43ceac8840301b1a55d  app/src/main/java/com/freedom/data/RunEventRollingStore.kt
+05b5d2de4d01d66cca58688eb8d1e2377139a70d  app/src/main/java/com/freedom/data/RunModePreferences.kt
+a49b15470d29582e4aa7abfc0e98b8e1effa98e7  app/src/main/java/com/freedom/data/SharedPreferencesAiModelCloudConsent.kt
+c957b087cdbd953b50f565b8e1a86a79ccbedf1c  app/src/main/java/com/freedom/data/SharedPreferencesGestureSettingsRepository.kt
+47f8b2ddc868199c26e82c7698474bc941d8ed11  app/src/main/java/com/freedom/data/social/momo/MomoSayHiTraversalCheckpointDataStore.kt
+3d19c73d564da97591f161e99406fdadf5d29ce3  app/src/main/java/com/freedom/data/social/momo/ReceivedGreetingsSendReturnDataStore.kt
+6394df949793585cf638077838651c4ffde2aa05  app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt
+0cafcf9980b7d16398ccbb439b9f0f42dd2ababf  app/src/main/java/com/freedom/MainActivity.kt
+e7455b15d6b449baf2f30126c92777231ae340a6  app/src/main/java/com/freedom/ui/calibration/GestureCalibrationUiController.kt
+c344c1cbd829b5cc9e7f52a7d431eec1dba254cd  app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt
+fd98273cab4808aa616d7bb8c2640034dd576d97  app/src/main/java/com/freedom/ui/config/ConfigPanel.kt
+c1b611d60f0384c44ca38691fbead5699f5abc35  app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt
+6834b537c96366a4f3324c030748d71199b64ff0  app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt
+1d0267fa657791b560fc1ecdb8632c003ba65036  app/src/main/java/com/freedom/ui/config/TargetAppEditor.kt
+d075657f38c77163ab579f091e3746bad8eb520b  app/src/main/java/com/freedom/ui/theme/FreedomUi.kt
+440861bfdb904933971306a053087f7fda9b4983  business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEventClassifier.kt
+4f67c1281bf0603bf3468caf7a23816d65979381  business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionPolicy.kt
+f97aa233c5ea257bf4c91836d529be5c54a02bbd  business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseModels.kt
+9710bdfde43a0269aadd309013577e89c7a6f1b6  business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseScheduler.kt
+03dab0b716daf5ea85fa064026a8ef348a3ee70d  business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt
+6398f1e1e35c435ce11002961261218a7a36c249  business/src/main/kotlin/com/freedom/features/accountbrowse/DetailDwellScrollPolicy.kt
+0f965a6cd6d6e030504e070fed6900e67b61107c  business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicTabStartupScrollPolicy.kt
+e9159842496a7c387fc0544136c8e4c47daeb321  business/src/main/kotlin/com/freedom/features/accountbrowse/FeedPositionMatcher.kt
+d4fc526beb7143f4578b7cedd5057da45556b1f6  business/src/main/kotlin/com/freedom/features/accountbrowse/FeedRefreshVerificationPolicy.kt
+1b763f9ed76b6517e3fefe4d931f22bd653db058  business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnStability.kt
+1e5595b60d497acc75e1a2d5ce13a6da89dd8c5c  business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnVerificationPolicy.kt
+c05ed245d756d4a860e12c453c91c5a7069a8f2b  business/src/main/kotlin/com/freedom/features/accountbrowse/ImageBrowsePlanningPolicy.kt
+0430080f5d540828291d72e6db7120f3c997fe54  business/src/main/kotlin/com/freedom/features/accountbrowse/ImagePagingProgress.kt
+4c1dea548f40224cb595b0c736d7ca71028d6466  business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseCheckpoint.kt
+6f471e32d41323b3aae5b8158a67c4cd3a1aa7bb  business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseGesturePort.kt
+25b4a75ce5095f00b4d3446b0a8e94dfb6cfacd1  business/src/main/kotlin/com/freedom/features/accountbrowse/ports/ImageIndexReadResult.kt
+e721bb27cc4083863ba072153dd130ff2a6aff5d  business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt
+53cbccb8f3643ab1fe28b4e6f26319bd34431dd4  business/src/main/kotlin/com/freedom/features/aireply/ai/AiDecisionGateway.kt
+0aea35ca03b6a3f197d639f2ac71077a91897c83  business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelConfiguration.kt
+8014a81dcd56b50a488169351f1c3c57531a870b  business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelPrivacy.kt
+57eaa4d59b0a1196cd56b920aa18c5a9c11d1e1b  business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelProvider.kt
+b7c24de27f7c0a5510d98260d391ef326a4157cc  business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionEngine.kt
+24481d057024d1411e5598be7c4c90f904e776f5  business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionJsonParser.kt
+4b5c6fe706e23209ca5258be4b39307e8f290c25  business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyPersonalization.kt
+f47446bea85e655691bc17d4228aadc6bab3dcf1  business/src/main/kotlin/com/freedom/features/aireply/ai/AiSafeConversationText.kt
+bc1d72b7f0a1f00aca902373179a54ab035a5c89  business/src/main/kotlin/com/freedom/features/aireply/ai/ConversationContextManager.kt
+eee83c8ba9c23986dbb74749d68cd32329e79dbe  business/src/main/kotlin/com/freedom/features/aireply/ai/DraftHistoryMerger.kt
+a70177c3bc0654fc75bf225d8c28c5b11c4a4450  business/src/main/kotlin/com/freedom/features/aireply/ai/DraftSegments.kt
+67c3d1b8d22882193545f10c8fa6b59845e54b02  business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt
+e3335ed3a56faf4a1107dd50a66e5d23ae6c00df  business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyMessageSegments.kt
+54601e6c6aee78b15c196ad335248d8e3401979e  business/src/main/kotlin/com/freedom/features/aireply/ai/ReplySegmentTask.kt
+80273f9cc435784d53d5072bc204619c0d76d049  business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyTaskRepository.kt
+5fb688bde2b959698ecf4a0d9eb02be09473fe3c  business/src/main/kotlin/com/freedom/features/aireply/ai/VisibleDraftContext.kt
+b0c48012c0d3020b1fac02931e6f0757a84cb6ca  business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt
+430362a567faf16a43722dca2fd467060dcf6d82  business/src/main/kotlin/com/freedom/features/aireply/application/message/ChatMessageParser.kt
+68b95c9e13707cddce7ea0f636c9e4db88290409  business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt
+8c6fe8425be052d39c714bd9a9e873931f38d0c8  business/src/main/kotlin/com/freedom/features/aireply/domain/contact/ContactMessageLedgerRepository.kt
+00ac4f03c230f8bd9a30a4bd1b5f6e8594d05df3  business/src/main/kotlin/com/freedom/features/aireply/domain/contact/TemporaryContactMessageLedger.kt
+fb0f8d7449f6e102c5d9ddc48b1d4a0d5f99a456  business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt
+e950605d18135082dcc9608540e3da9accc27d61  business/src/main/kotlin/com/freedom/features/aireply/MomoInboxPageRecognizer.kt
+e59b8e20cacc9e47ed603cf3cb589e66ecf6bdd2  business/src/main/kotlin/com/freedom/features/aireply/MomoReceivedGreetingsPageRecognizer.kt
+f374873984e5f28f93e496d331aaf5944e22559a  business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyPolicyRegistry.kt
+40eafe2b8de5b4490e08a0b9acac42ce296fbf50  business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyTaskPolicyDefaults.kt
+d7c71e8846e7a9600f1ff0d822e91eba4db62767  business/src/main/kotlin/com/freedom/features/aireply/policy/ConversationFilterPolicy.kt
+17bce36ed02bf31b84dd22bffe4925f0d1361a82  business/src/main/kotlin/com/freedom/features/aireply/policy/PolicyRegistry.kt
+edec90ba4670cc4ae9d6b8d80a0619f5902d2041  business/src/main/kotlin/com/freedom/features/aireply/policy/PrivateMessagesPolicy.kt
+3832d82055ed3ca88d23afebc4d91aaef38b56da  business/src/main/kotlin/com/freedom/features/aireply/policy/ReceivedGreetingsPolicy.kt
+38a6b5c265984f510d87bb75a0fffe378a6f75c9  business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt
+86307fc20f6523d8797577e30720eb1b584ea6e9  business/src/main/kotlin/com/freedom/features/aireply/ports/ChatDraftInputPort.kt
+fe80d9e3ac1a73522735e3ff036772d6a79a5f6f  business/src/main/kotlin/com/freedom/features/aireply/ports/ChatMessagePort.kt
+44b46982e47f0c9fb4773ff218fcc65b7cdf5eb3  business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPagePort.kt
+bd4a945fd3c7835704e7731f7f1c862f18ff4b7f  business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPolicy.kt
+9fcc3aa15bf671f73301b8aa5cccf9a40d3bef2b  business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPort.kt
+c6653d897158fe6191aec37bffe250e2e730716c  business/src/main/kotlin/com/freedom/features/aireply/ports/MomoSayHiTraversalCheckpointRepository.kt
+54644c8ae2066ff0e0918916d52f72223ea4d992  business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateChatFollowUpPort.kt
+189e7ff7c7997fba0d36777534aa50f4a69e1e90  business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateMessagesTraversalCheckpointRepository.kt
+86c43de8c9dde406aa65ee93f9352dd852d92221  business/src/main/kotlin/com/freedom/features/aireply/ports/ReceivedGreetingsSendReturnJournal.kt
+f5795ece6266638e803e339928fb8a13599ed889  business/src/main/kotlin/com/freedom/features/aireply/PrivateDetailMessageSearchPolicy.kt
+df242c8133111979df32315f550068383d5a9538  business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskController.kt
+f5caf89f4052c3d35c5f4e8ac08527c5bb7aabb2  business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskExecutor.kt
+a28a33cd55188a5bcd9eec719ca173c5ce57d9d2  business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt
+e313a29018b7a10d25b21e78fb196c24a538fe19  business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt
+1be48a0e165b443db5ad70bd333043f6e35c8e1e  business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt
+23975608390623262815fe280a33f878945c1a21  business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskController.kt
+e0d69de1cc526b07714ecb0e6bd8b5650f89a761  business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskExecutor.kt
+3fa119f83a6222edd6c96cb537e25247c479af2c  business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt
+f0609031962c7c8639ef013c81987d86656d8d94  business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactHistoryResolver.kt
+2c48d95e4654dfcb949c1e18e47a551970c36650  business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentity.kt
+7bc64ad3952220596bb27fe3a7a4e3d58baf1060  business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt
+4e08b57c811186e3e8efc108c7322c4cedf521ae  business/src/main/kotlin/com/freedom/features/conversation/ports/ConversationRepository.kt
+7666459c17a4bd72665989c46a17791b6f30fe51  business/src/main/kotlin/com/freedom/features/gesture/GestureChoreographyRunner.kt
+c78229ae09128ff98249658af72ef44d9d82879c  core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt
+d906eb5c635823b0526f2b114e8ced214480dac2  core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsContracts.kt
+a4a4d6c0cdef3056bfdb5092813bd8a905259bf7  core/src/main/kotlin/com/freedom/core/accessibility/gesture/GesturePolicyPort.kt
+3b5dcd043216e3ab09bba86178239558beeb662d  core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTimeDistributionPolicy.kt
+3da1e93cef79a7298cb9528d4fabcea44fa6ef5a  core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPlacement.kt
+406d93c78fcbd6f79cb98a23e26df29cb6858c22  core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPosition.kt
+1f56b0908852c4203b8c75ada13086c994f4ced7  core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHighlightPlan.kt
+8cbd0d711ebe51f9c29a2181722333f50b665835  core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHitTester.kt
+5dc975ea5960abe7b4bce5ce2d736cffc3132b2b  core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt
+c2f9023f9c8cc9a4085f21037438feeece3eeab8  core/src/main/kotlin/com/freedom/core/accessibility/overlay/RadialMenuGeometry.kt
+96b076ba73a19b70e07b2330d5532a2551ea6c21  gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt
+6e9f71c410c8b6591cf150c2d73f352ad0cff0dd  gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt
+0b97639806e1d5927e142a78329e0bb972166afb  gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureVisualizer.kt
+68622a872be2515fac4fc87d81d1d3a31ea24d6d  gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt
+56679828deb3a71c06d03dffc1a489e4b372ae07  gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureIntent.kt
+071af62b11b3667e0cdaad896e8dd7184776a03b  gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTypes.kt
+cb7b809b68fc27676ab606f8c034a333f816e4f7  gesture/gesture-api/src/main/kotlin/com/freedom/gesture/api/GestureApi.kt
+cecd55bd1faf08cd6853178ba6b9ea1a722d3f95  gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt
+87b6a804b7a9406d2417d59e6738543b8df20a39  gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt
+dc85bd3f305e0994255c82ed052bd3ef2060e129  gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipeConfig.kt
+514747f5be49abe44ed38fc8e7c9aa01a64e46a1  gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicy.kt
+ba4ef6a5d5706abecf4a632a0f6c0c6aaad7eef6  gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt
+ddb4c0c5cca20c1dd7c1eb484ffd4dcaa20902cd  gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyManager.kt
+fdd9cfae14fcfc67b88d12918ee94291e3653a92  gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt
+5c08bdfa24c8ca640550e1983b3df6871298618e  gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureValidationTypes.kt
+9024d04a3c71305c12cd5417b5d098db8aad2d70  gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt
+```

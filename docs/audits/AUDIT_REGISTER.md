@@ -325,3 +325,18 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 源码确定性缺陷：MomoSayHiTraversalState 正常保留检查点的交接与异常恢复原先仅使用完全相同的有序视口判定。已完成前缀行离开视口、后续连续锚点不变也会触发反向扫描。现有遍历所有者将原重入 pending 改为唯一重入分类（NONE/VERIFIED_HANDOFF/RECOVERY），只有已验证普通列表返回、preserveTraversal=true 且检查点保存成功授予本次内存许可；restore 撤销许可。原页指纹、完整树、READY、租约和候选准入不变。仅前向正常续接且至少两条旧唯一有序锚点形成连续后缀、所有缺失前缀已处理且非延期，才继续当前新鲜列表；缺后缀、内部断裂、乱序、重复、单锚点、真实重连及耗尽后新扫描保留旧安全回顶。已有反向任务不被取消。保持原行哈希、持久化结构及手势参数，新增日志 VERIFIED_HANDOFF_CONTINUE，不输出用户身份内容。
 - 同类审计：私聊已有 hasRestoredViewportContinuity/reanchorRestoredMessageList、独立边界证据，5A 正常续接已接入；浏览走原 AccountBrowseRuntime / DynamicPageRecovery 和独立 feed return，不存在本次完全相同的招呼回顶条件；不统一不同遍历策略、不顺手改动。行哈希含时间/距离等可能变化字段，未授权改身份键；若实际视口没有足够连续锚点仍应回顶。入口搜索及目标头像可见性滑动属于不同事务，本批不改。
 - G-GREETINGS 适配层现有 MomoIdentityProfileRecoveryTest 中追加生产遍历状态回归：正常移出已处理前缀续接、保留延期、未读新行不标记完成、恢复权限非持久化、错误/不完整证据回顶、反向/耗尽/重连保持原保护、保存失败保留重试；不新增测试文件、不改既有断言。自动化 PENDING，设备 NOT_RUN；需以最新安装版本多轮交接证据验证实际回顶减少，不宣称原真机每次回顶根因均已确定。
+
+## 第七阶段 C 批证据核销（关联原编号）
+
+- 基线 PP `c8adccede769e60194b3a94ac8858d60409d23f7`；A [CI #1399](https://github.com/ttiaogou/FRDM/actions/runs/47028929759) 与 B [CI #1401](https://github.com/ttiaogou/FRDM/actions/runs/47030437942) success。完整实际证据、固定 SHA 补取清单见 [AUDIT_CHECKPOINT](AUDIT_CHECKPOINT.md)。本节不新设施工规则、不关闭其他原有待验问题。
+
+| 任务书编号 / 原台账关联 | 实际证据和处置 | 状态 |
+| --- | --- | --- |
+| 7-01/02/09 / R09G-G06 | A 批动作事实、同一请求一次结算、招呼行来源关联；浏览/招呼黄金入口及现有身份组件回归。A/B CI 均成功；Android 实际派发与跨窗口现场仍待独立设备验收。 | VERIFY_PENDING（工程回归通过，D/真机待验） |
+| 7-03/10/12 / R09G-G04/G06 | B 批内部 Boolean BACK、孤立旧草稿发送链移除；延迟招呼快照经原统一只读观察并绑定请求/原租约。B CI 成功，D 最终全仓引用复查尚待执行。 | VERIFY_PENDING |
+| 7-04/05/06/11/13 / R09G-G01/G03/G04、GOV-001 | 原图片/拦截子事务和不同 lane 保留；旧 SPI 的 fixture/default 与实际完整生产接线区别，词法相同 6 组及单引用 UI 候选按 B 检查点处置。没有新增可直接删除文件的证明。 | RETAINED / 候选单列 |
+| 7-07 / DOC-007、GOV-001 | 当前 #1401 的 11 个 G01A 失效链接已逐项映射现行实际执行证据或固定历史 commit；OWN-11/13/18–23/30/31 更新，原 A/B/C 建档等级保持；C 新 CI 与链接回读待验。 | VERIFY_PENDING（链接修复）；GOV-001 原状态保留 |
+| 7-08 / DOC-007 | #266 四 TXT 只含 240/434 Kotlin；194 项固定 SHA 原路径/blob 补取索引已写检查点。工程导出 workflow 独立授权未给出，不变更；全量导出缺口尚在。 | OPEN |
+| 7-14 / BGP-AUD-001/002、R09G-G09 | 实际 XML 13 套件/76 项全通过（含插件 6）；三条黄金入口及 13 组不变；新增 5 个已执行的支撑 suite 至原能力映射（覆盖 ownership/ocr/media/recovery/storage/diagnostics），C CI 待验。无证据证明图片池资源生命周期、实际联系人账本 DataStore、完整原组合导出与清理保护、配置 UI/节点资源寿命/平台拦截均等效；登记独立缺口，不删历史契约、不把组件或 CodeQL skipped 冒充设备/扫描通过。 | VERIFY_PENDING；BGP-AUD-001 OPEN，真机 NOT_RUN |
+
+5F OCR 连接/推理异常、5G 非正常退出、5H 故障现场优先取证继续作为后续专项，本次没有修改其运行逻辑。
