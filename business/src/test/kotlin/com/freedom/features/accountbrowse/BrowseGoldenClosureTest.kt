@@ -104,6 +104,7 @@ class BrowseGoldenClosureTest {
         val targets = listOf("object-1", "object-2")
         var targetIndex = 0
         var plannedSwipeCount = 0
+        var returnSampleIndex = 0
         lateinit var runtime: AccountBrowseRuntime
         val noAction: () -> Unit = {}
         runtime = AccountBrowseRuntime(
@@ -182,18 +183,32 @@ class BrowseGoldenClosureTest {
                     runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
                 },
                 checkFeedListReturned = {
-                    assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-                        runtime.observeFeedReturn("feed-position-2", true, true, 2))
-                    assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
-                        runtime.observeFeedReturn("feed-position-2", true, true, 2))
-                    events += "BACK:position-verified"
-                    runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+                    // A matching sample followed by a different feed position is not stable.
+                    // Each step provides one new synthetic adapter observation to the Runtime.
+                    val originalPosition = runtime.session.sourceSnapshot
+                    val positionMatches = returnSampleIndex != 1
+                    val currentPosition = if (positionMatches) originalPosition else "wrong-feed-position"
+                    val decision = runtime.observeFeedReturn(currentPosition, true, positionMatches, 2)
+                    returnSampleIndex++
+                    if (returnSampleIndex < 4) {
+                        assertEquals(FeedReturnVerificationPolicy.Decision.WAIT, decision)
+                    } else {
+                        assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED, decision)
+                        events += "BACK:position-verified"
+                        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+                    }
                 }
             )
         )
         runtime.session.deadlineAt = Long.MAX_VALUE
         runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
-        repeat(7) { runtime.performStep() }
+        repeat(5) { runtime.performStep() }
+        repeat(3) {
+            runtime.performStep()
+            assertEquals(1, targetIndex)
+        }
+        runtime.performStep() // Second consecutive matching position: return verified.
+        runtime.performStep() // Only now may the next card be opened.
         return events
     }
 

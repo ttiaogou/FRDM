@@ -3295,6 +3295,8 @@ internal object GoldenRuntimeFailureInjections {
                 page = inbox
             }
             val logs = ArrayList<String>()
+            val ledger = InMemoryContactMessageLedgerRepository()
+            var draftRequests = 0
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler,
                 sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -3311,6 +3313,8 @@ internal object GoldenRuntimeFailureInjections {
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { true },
                 onLog = logs::add,
+                contactMessageLedgerRepository = ledger,
+                onDraftConversationObserved = { _, _, _, _ -> draftRequests++; false },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
@@ -3325,6 +3329,9 @@ internal object GoldenRuntimeFailureInjections {
             runUntil(scheduler, 160) { port.messageReads > earlierReads }
             assertTrue(port.messageReads > earlierReads)
             assertEquals(0, port.navigateBackCalls)
+            // Check the business effects, not only the absence of a success log.
+            assertEquals(0, draftRequests)
+            assertEquals(0, ledger.loadAll().sumOf { it.confirmedTextCount })
             assertTrue(logs.none { it.contains("AI 发送成功记录") })
         }
 
@@ -3345,6 +3352,7 @@ internal object GoldenRuntimeFailureInjections {
             outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
             val batch = requireNotNull(port.lastPersistedBatch)
             handleGreetingTestBatch(runtime, batch, port.page)
+            assertEquals(1, port.greetingSendJournalWrites)
             assertEquals(0, port.greetingDetailCompletionCalls)
             assertEquals(0, port.navigateBackCalls)
             assertEquals(1, port.persistedChatSamples)
@@ -3352,6 +3360,7 @@ internal object GoldenRuntimeFailureInjections {
             port.greetingSendJournalAccepted = true
             handleGreetingTestBatch(runtime, batch, port.page)
             assertEquals(1, port.greetingDetailCompletionCalls)
+            assertEquals(1, port.greetingDetailSuccessfulCompletions)
             assertEquals(2, port.persistedChatSamples)
             assertEquals(1, consumed)
             assertEquals(2, port.greetingSendJournalWrites)
