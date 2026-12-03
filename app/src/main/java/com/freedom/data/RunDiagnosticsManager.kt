@@ -25,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
@@ -52,6 +54,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private const val MARKER_FILE = "active_run.json"
     private const val AI_CONTEXT_RECORD_LIMIT = 512 * 1024
     private const val AI_CONTEXT_RUN_LIMIT = 2L * 1024L * 1024L
+    private const val MAX_OCR_TEST_ARCHIVES = 3
+    private const val MAX_OCR_TEST_TOTAL_BYTES = 200L * 1024L * 1024L
+    private const val MAX_OCR_TEST_TRANSACTION_BYTES = 66L * 1024L * 1024L
+    private const val MAX_OCR_TEST_INPUT_BYTES = 34 * 1024 * 1024
+    private const val MAX_OCR_TEST_ARTIFACT_BYTES = 8 * 1024 * 1024
+    private const val MAX_OCR_TEST_EVENT_BYTES = 16 * 1024
+    private const val MAX_OCR_TEST_EVENTS = 1024
+    private const val MAX_OCR_TEST_EVENT_TOTAL_BYTES = 8L * 1024L * 1024L
 
     @Volatile private var instance: RunDiagnosticsManager? = null
 
@@ -81,6 +91,27 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             }
         }
     }
+
+    private data class OcrTestTransaction(
+        val testId: String,
+        val directory: File,
+        val startedAtEpochMs: Long,
+        var nextSequence: Long = 1L,
+        var admittedEvents: Int = 0,
+        var admittedEventBytes: Long = 0L,
+        var droppedEvents: Int = 0,
+        var writeFailures: Int = 0,
+        var inputWritePending: Boolean = false,
+        val inputLatch: CountDownLatch = CountDownLatch(1),
+        @Volatile var inputWriteSucceeded: Boolean = false,
+        var inputWidth: Int = 0,
+        var inputHeight: Int = 0,
+        var inputSha256: String? = null,
+        val requestIds: LinkedHashSet<String> = LinkedHashSet(),
+        var finishRequested: Boolean = false,
+        val sealLatch: CountDownLatch = CountDownLatch(1),
+        @Volatile var sealSucceeded: Boolean = false
+    )
 
     private data class ActiveRun(
         val runId: String,
@@ -143,6 +174,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val processSessionId = UUID.randomUUID().toString()
     private val rootDirectory = File(appContext.filesDir, "freedom_diagnostics")
     private val runsDirectory = File(rootDirectory, "runs")
+    private val ocrTestRoot = File(rootDirectory, "ocr_tests")
+    private val ocrTests = LinkedHashMap<String, OcrTestTransaction>()
     private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
     private val markerFile = File(rootDirectory, MARKER_FILE)
     private val historyLock = Any()
@@ -167,7 +200,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     init {
         rootDirectory.mkdirs()
         runsDirectory.mkdirs()
+        ocrTestRoot.mkdirs()
         recoverPreviousRunIfNeeded()
+        runCatching { writer.execute { recoverInterruptedOcrTests() } }
     }
 
     /** Returns the diagnostic run currently accepting events, for pairing with sample archives. */
@@ -578,6 +613,352 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             state.pageAnomalyWritePending = false
             state.incidentQueueRejected++
             triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITER_QUEUE_REJECTED") }
+        }
+    }
+
+    @Synchronized
+    override fun beginOcrTest(testId: String): Boolean {
+        if (!Regex("[A-Za-z0-9._-]{1,120}").matches(testId) || testId == "." || testId == "..") return false
+        if (ocrTests.containsKey(testId) || ocrTests.isNotEmpty()) return false
+        val existing = ocrTestRoot.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        val existingBytes = existing.sumOf { directory ->
+            directory.walkTopDown().filter(File::isFile).sumOf(File::length)
+        }
+        val sealedCount = existing.count { runCatching {
+            JSONObject(File(it, "manifest.json").readText(Charsets.UTF_8)).optString("state") == "SEALED"
+        }.getOrDefault(false) }
+        if (sealedCount >= MAX_OCR_TEST_ARCHIVES || existingBytes + (ocrTests.size + 1L) * MAX_OCR_TEST_TRANSACTION_BYTES >= MAX_OCR_TEST_TOTAL_BYTES) return false
+        val directory = File(ocrTestRoot, testId)
+        if (directory.exists()) return false
+        val transaction = OcrTestTransaction(testId, directory, System.currentTimeMillis())
+        ocrTests[testId] = transaction
+        return try {
+            writer.execute {
+                try {
+                    check(directory.mkdirs() || directory.isDirectory)
+                    writeOcrTestManifest(transaction, "ACTIVE", "PENDING", emptyList())
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            ocrTests.remove(testId)
+            false
+        }
+    }
+
+    @Synchronized
+    override fun recordOcrTestInput(
+        testId: String,
+        png: ByteArray,
+        width: Int,
+        height: Int,
+        sha256: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (png.isEmpty() || png.size > MAX_OCR_TEST_INPUT_BYTES ||
+            width !in 1..12_000 || height !in 1..12_000 ||
+            !Regex("[a-f0-9]{64}").matches(sha256) || sha256Bytes(png) != sha256 ||
+            transaction.inputWritePending || transaction.inputSha256 != null
+        ) return false
+        val bytes = png.copyOf()
+        transaction.inputWritePending = true
+        transaction.inputWidth = width
+        transaction.inputHeight = height
+        transaction.inputSha256 = sha256
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    writeOcrTestBytes(File(transaction.directory, "input.png"), bytes)
+                    writeOcrTestManifest(transaction, "ACTIVE", "PENDING", emptyList())
+                    transaction.inputWriteSucceeded = true
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                    transaction.inputWriteSucceeded = false
+                } finally {
+                    synchronized(this) {
+                        transaction.inputWritePending = false
+                        transaction.inputLatch.countDown()
+                    }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.inputWritePending = false
+            transaction.inputSha256 = null
+            transaction.writeFailures++
+            false
+        }
+    }
+
+    override fun awaitOcrTestInputStored(testId: String, timeoutMillis: Long): Boolean {
+        require(timeoutMillis >= 0L)
+        check(Looper.myLooper() != Looper.getMainLooper()) { "OCR 输入证据等待必须在工作线程执行" }
+        val transaction = synchronized(this) { ocrTests[testId] } ?: return false
+        val completed = try {
+            transaction.inputLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        return completed && transaction.inputWriteSucceeded
+    }
+
+    @Synchronized
+    override fun recordOcrTestEvent(
+        testId: String,
+        requestId: String?,
+        attempt: Int?,
+        eventType: String,
+        level: String,
+        message: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(eventType) ||
+            level !in setOf("INFO", "WARN", "ERROR") ||
+            (requestId != null && !Regex("[A-Za-z0-9_.:-]{1,120}").matches(requestId)) ||
+            (attempt != null && attempt !in 1..100)
+        ) {
+            transaction.droppedEvents++
+            return false
+        }
+        val redactedMessage = RunLogBudgetPolicy.redactSensitivePayload(message)
+        val messageTruncated = redactedMessage.length > 8_192
+        val safeMessage = redactedMessage.take(8_192)
+        val line = JSONObject()
+            .put("schemaVersion", 1)
+            .put("testId", testId)
+            .put("requestId", requestId ?: JSONObject.NULL)
+            .put("attempt", attempt ?: JSONObject.NULL)
+            .put("sequence", transaction.nextSequence)
+            .put("timestampEpochMs", System.currentTimeMillis())
+            .put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
+            .put("eventType", eventType)
+            .put("level", level)
+            .put("message", safeMessage)
+            .put("messageTruncated", messageTruncated)
+            .put("messageTruncatedReason", if (messageTruncated) "OCR_TEST_EVENT_MESSAGE_LIMIT" else JSONObject.NULL)
+            .toString()
+        val bytes = line.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_OCR_TEST_EVENT_BYTES || transaction.admittedEvents >= MAX_OCR_TEST_EVENTS ||
+            transaction.admittedEventBytes + bytes.size > MAX_OCR_TEST_EVENT_TOTAL_BYTES
+        ) {
+            transaction.droppedEvents++
+            return false
+        }
+        if (requestId != null) transaction.requestIds += requestId
+        transaction.nextSequence++
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    File(transaction.directory, "events.jsonl").appendBytes(bytes + byteArrayOf(10))
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++; transaction.droppedEvents++ }
+                }
+            }
+            transaction.admittedEvents++
+            transaction.admittedEventBytes += bytes.size
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.droppedEvents++
+            false
+        }
+    }
+
+    @Synchronized
+    override fun finishOcrTest(
+        testId: String,
+        outcome: String,
+        resultJson: String,
+        performanceJson: String,
+        recoveryJson: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(outcome)) return false
+        transaction.finishRequested = true
+        val result = boundedOcrTestJson(resultJson, "RESULT_JSON_INVALID_OR_OVER_BUDGET")
+        val performance = boundedOcrTestJson(performanceJson, "PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET")
+        val recovery = boundedOcrTestJson(recoveryJson, "RECOVERY_JSON_INVALID_OR_OVER_BUDGET")
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    writeOcrTestText(File(transaction.directory, "result.json"), result)
+                    writeOcrTestText(File(transaction.directory, "performance.json"), performance)
+                    writeOcrTestText(File(transaction.directory, "recovery.json"), recovery)
+                    val missing = mutableListOf<String>()
+                    if (!File(transaction.directory, "input.png").isFile) missing += "INPUT_IMAGE_NOT_PERSISTED"
+                    if (transaction.droppedEvents > 0) missing += "EVENTS_DROPPED_${transaction.droppedEvents}"
+                    if (transaction.writeFailures > 0) missing += "EVIDENCE_WRITE_FAILURES_${transaction.writeFailures}"
+                    if (result.contains("RESULT_JSON_INVALID_OR_OVER_BUDGET")) missing += "RESULT_JSON_INVALID_OR_OVER_BUDGET"
+                    if (performance.contains("PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET")) missing += "PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET"
+                    if (recovery.contains("RECOVERY_JSON_INVALID_OR_OVER_BUDGET")) missing += "RECOVERY_JSON_INVALID_OR_OVER_BUDGET"
+                    val events = File(transaction.directory, "events.jsonl")
+                    if (!events.exists()) events.writeBytes(ByteArray(0))
+                    writeOcrTestManifest(transaction, "SEALED", outcome, missing)
+                    transaction.sealSucceeded = JSONObject(
+                        File(transaction.directory, "manifest.json").readText(Charsets.UTF_8)
+                    ).optString("state") == "SEALED"
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                    transaction.sealSucceeded = false
+                } finally {
+                    transaction.sealLatch.countDown()
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.finishRequested = false
+            ocrTests.remove(testId, transaction)
+            false
+        }
+    }
+
+    override fun awaitOcrTestSealed(testId: String, timeoutMillis: Long): Boolean {
+        require(timeoutMillis >= 0L)
+        check(Looper.myLooper() != Looper.getMainLooper()) { "OCR 测试证据封存等待必须在工作线程执行" }
+        val transaction = synchronized(this) { ocrTests[testId] }
+        if (transaction == null) {
+            val manifest = File(File(ocrTestRoot, testId), "manifest.json")
+            return runCatching { JSONObject(manifest.readText(Charsets.UTF_8)).optString("state") == "SEALED" }
+                .getOrDefault(false)
+        }
+        val completed = try {
+            transaction.sealLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        synchronized(this) { ocrTests.remove(testId, transaction) }
+        return completed && transaction.sealSucceeded
+    }
+
+    private fun boundedOcrTestJson(raw: String, missingReason: String): String {
+        if (raw.toByteArray(Charsets.UTF_8).size > MAX_OCR_TEST_ARTIFACT_BYTES) {
+            return JSONObject().put("status", "MISSING").put("reason", missingReason).toString()
+        }
+        return runCatching { JSONObject(raw).toString() }.getOrElse {
+            JSONObject().put("status", "MISSING").put("reason", missingReason).toString()
+        }
+    }
+
+    private fun writeOcrTestManifest(
+        transaction: OcrTestTransaction,
+        state: String,
+        outcome: String,
+        missingReasons: List<String>
+    ) {
+        val files = JSONArray()
+        listOf("input.png", "events.jsonl", "result.json", "performance.json", "recovery.json")
+            .map { File(transaction.directory, it) }
+            .filter(File::isFile)
+            .forEach { file ->
+                files.put(JSONObject()
+                    .put("path", file.name)
+                    .put("sizeBytes", file.length())
+                    .put("sha256", sha256(file)))
+            }
+        val missing = JSONArray().apply { missingReasons.forEach { put(it) } }
+        val manifest = JSONObject()
+            .put("schemaVersion", 1)
+            .put("testId", transaction.testId)
+            .put("state", state)
+            .put("outcome", outcome)
+            .put("startedAtEpochMs", transaction.startedAtEpochMs)
+            .put("finishedAtEpochMs", if (state == "SEALED") System.currentTimeMillis() else JSONObject.NULL)
+            .put("requestIds", JSONArray().apply { transaction.requestIds.forEach { put(it) } })
+            .put("attemptedEvents", transaction.admittedEvents)
+            .put("admittedEventBytes", transaction.admittedEventBytes)
+            .put("droppedEvents", transaction.droppedEvents)
+            .put("writeFailures", transaction.writeFailures)
+            .put("input", JSONObject()
+                .put("status", if (File(transaction.directory, "input.png").isFile) "CAPTURED" else "MISSING")
+                .put("width", transaction.inputWidth.takeIf { it > 0 } ?: JSONObject.NULL)
+                .put("height", transaction.inputHeight.takeIf { it > 0 } ?: JSONObject.NULL)
+                .put("sha256", transaction.inputSha256 ?: JSONObject.NULL))
+            .put("missingReasons", missing)
+            .put("files", files)
+        writeOcrTestText(File(transaction.directory, "manifest.json"), manifest.toString(2))
+    }
+
+    private fun writeOcrTestText(target: File, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        check(bytes.size <= MAX_OCR_TEST_ARTIFACT_BYTES)
+        writeOcrTestBytes(target, bytes)
+    }
+
+    private fun writeOcrTestBytes(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: throw IllegalStateException("OCR test evidence parent is missing")
+        check(parent.isDirectory || parent.mkdirs())
+        val temporary = File(parent, target.name + ".tmp")
+        temporary.writeBytes(bytes)
+        try {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun sha256Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+    private fun recoverInterruptedOcrTests() {
+        val directories = ocrTestRoot.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        for (directory in directories) {
+            val manifestFile = File(directory, "manifest.json")
+            val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            if (manifest?.optString("state") != "ACTIVE") continue
+            val testId = directory.name
+            if (!Regex("[A-Za-z0-9._-]{1,120}").matches(testId)) continue
+            val now = System.currentTimeMillis()
+            val events = File(directory, "events.jsonl")
+            val event = JSONObject()
+                .put("schemaVersion", 1)
+                .put("testId", testId)
+                .put("requestId", JSONObject.NULL)
+                .put("attempt", JSONObject.NULL)
+                .put("sequence", events.takeIf(File::isFile)?.readLines()?.size?.plus(1) ?: 1)
+                .put("timestampEpochMs", now)
+                .put("eventType", "PROCESS_INTERRUPTED")
+                .put("level", "ERROR")
+                .put("message", "OCR 测试进程在事务封存前退出；本次证据标记为部分")
+            events.appendText(event.toString() + "\n", Charsets.UTF_8)
+            writeOcrTestText(File(directory, "result.json"),
+                JSONObject().put("status", "FAILED").put("failureKind", "PROCESS_INTERRUPTED")
+                    .put("missingReason", "PROCESS_EXIT_BEFORE_TEST_SEAL").toString())
+            writeOcrTestText(File(directory, "performance.json"),
+                JSONObject().put("status", "MISSING").put("reason", "PROCESS_EXIT_BEFORE_PERFORMANCE_SEAL").toString())
+            writeOcrTestText(File(directory, "recovery.json"),
+                JSONObject().put("status", "PROCESS_INTERRUPTED")
+                    .put("screenshotStatus", "NOT_APPLICABLE")
+                    .put("screenshotReason", "STANDALONE_IMAGE_TEST_HAS_NO_LIVE_PAGE_CONTEXT")
+                    .put("nodeTreeStatus", "NOT_APPLICABLE")
+                    .put("nodeTreeReason", "STANDALONE_IMAGE_TEST_HAS_NO_ACCESSIBILITY_PAGE_CONTEXT").toString())
+            val transaction = OcrTestTransaction(
+                testId = testId,
+                directory = directory,
+                startedAtEpochMs = manifest.optLong("startedAtEpochMs", directory.lastModified()),
+                admittedEvents = events.takeIf(File::isFile)?.readLines()?.size ?: 1,
+                admittedEventBytes = events.takeIf(File::isFile)?.length() ?: 0L,
+                droppedEvents = manifest.optInt("droppedEvents"),
+                writeFailures = manifest.optInt("writeFailures"),
+                inputWidth = manifest.optJSONObject("input")?.optInt("width") ?: 0,
+                inputHeight = manifest.optJSONObject("input")?.optInt("height") ?: 0,
+                inputSha256 = manifest.optJSONObject("input")?.optString("sha256")?.takeIf { it != "null" },
+                requestIds = manifest.optJSONArray("requestIds")?.let { ids ->
+                    LinkedHashSet<String>().apply {
+                        for (index in 0 until ids.length()) ids.optString(index).takeIf {
+                            Regex("[A-Za-z0-9_.:-]{1,120}").matches(it)
+                        }?.let { add(it) }
+                    }
+                } ?: LinkedHashSet()
+            )
+            writeOcrTestManifest(transaction, "SEALED", "PROCESS_INTERRUPTED", listOf("PROCESS_EXIT_BEFORE_TEST_SEAL"))
         }
     }
 

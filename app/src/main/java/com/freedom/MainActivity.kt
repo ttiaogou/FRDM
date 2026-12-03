@@ -52,6 +52,11 @@ import com.freedom.ocr.OcrPluginHost
 import com.freedom.ocr.OcrManager
 
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
+import android.os.SystemClock
 
 class MainActivity : Activity() {
 
@@ -1114,29 +1119,44 @@ class MainActivity : Activity() {
             .create()
         progress.show()
         val manager = OcrManager.shared(applicationContext)
-        val diagnostics = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val logRepository = monitorRepository
+        val testDiagnostics = java.util.Collections.synchronizedList(mutableListOf<String>())
         val testId = java.util.UUID.randomUUID().toString()
-        // Record on arrival, not via an Activity-liveness/UI callback. No business run is
-        // invented for this test; the existing bounded display history is globally exportable.
-        fun recordTestDiagnostic(line: String) {
-            diagnostics += line
-            logRepository.addDisplayLog(timestamp() + "  OCR 独立测试：testId=$testId;$line")
+        fun recordTestDiagnostic(line: String, level: String = "INFO") {
+            synchronized(testDiagnostics) { testDiagnostics += line }
+            val type = Regex("^[A-Za-z0-9_]{1,80}").find(line)?.value ?: "OCR_TEST_STAGE"
+            diagnostics.recordOcrTestEvent(testId, null, null, type, level, line)
         }
-        val subscription = manager.addDiagnosticListener(::recordTestDiagnostic)
+        val subscription = manager.addDiagnosticListener { line ->
+            if (line.contains(";testId=$testId")) {
+                synchronized(testDiagnostics) { testDiagnostics += line }
+            }
+        }
         Thread({
             var bitmap: Bitmap? = null
+            var evidenceStarted = false
+            var evidenceSealed = false
+            var pluginMetadata: JSONObject? = null
+            val testStartedElapsedMs = SystemClock.elapsedRealtime()
+            if (!diagnostics.beginOcrTest(testId)) {
+                subscription.close()
+                runOnUiThread {
+                    progress.dismiss()
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "OCR 测试证据容量已满或写入队列繁忙；请先导出已有测试", Toast.LENGTH_LONG).show()
+                    }
+                }
+                return@Thread
+            }
+            evidenceStarted = true
+            recordTestDiagnostic("OCR_STANDALONE_TEST_STARTED testId=$testId")
             val outcome = runCatching {
-                recordTestDiagnostic("OCR_STANDALONE_TEST_STARTED")
                 // ACTION_OPEN_DOCUMENT returns a content:// URI. Its read grant is retained in
                 // onActivityResult when the provider offers a persistable permission.
-                // Important: decodeStream() is expected to return null when inJustDecodeBounds=true;
-                // the dimensions are reported through Options and null must not be treated as I/O failure.
+                // Bounds-only decoding intentionally returns no Bitmap.
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 val boundsRead = runCatching {
                     contentResolver.openInputStream(uri)?.use { input ->
                         BitmapFactory.decodeStream(input, null, bounds)
-                        // Bounds-only decoding intentionally returns no Bitmap.
                         bounds.outWidth > 0 && bounds.outHeight > 0
                     } ?: false
                 }.getOrElse { failure ->
@@ -1151,8 +1171,7 @@ class MainActivity : Activity() {
                         "IMAGE_DECODE_FAILED：无法读取图片尺寸，可能是 URI 授权失效、文件不存在或格式不受支持"
                     )
                 }
-
-                recordTestDiagnostic("OCR_IMAGE_BOUNDS：${bounds.outWidth}x${bounds.outHeight}")
+                recordTestDiagnostic("OCR_IMAGE_BOUNDS testId=$testId;${bounds.outWidth}x${bounds.outHeight}")
                 val maxDimension = maxOf(bounds.outWidth, bounds.outHeight)
                 val sample = if (maxDimension > 2400) {
                     ((maxDimension + 2399) / 2400).coerceAtLeast(1)
@@ -1172,13 +1191,43 @@ class MainActivity : Activity() {
                             (failure.message ?: "无详细信息") + "）",
                         failure,
                     )
-                } ?: throw IllegalStateException(
-                    "IMAGE_DECODE_FAILED：图片流已打开，但 BitmapFactory 无法解码该图片"
-                )
+                } ?: throw IllegalStateException("IMAGE_DECODE_FAILED：图片流已打开，但 BitmapFactory 无法解码该图片")
                 require(bitmap!!.width > 0 && bitmap!!.height > 0) { "IMAGE_DECODE_FAILED：图片尺寸无效" }
-                recordTestDiagnostic("OCR_IMAGE_DECODED：${bitmap!!.width}x${bitmap!!.height};sample=$sample")
-                val plugin = manager.preflight(allowActivityWake = ::canExplicitlyActivateOcrPlugin)
-                val lines = manager.recognize(bitmap!!, standaloneTest = true)
+                recordTestDiagnostic("OCR_IMAGE_DECODED testId=$testId;${bitmap!!.width}x${bitmap!!.height};sample=$sample")
+                val inputPng = ByteArrayOutputStream().use { output ->
+                    check(bitmap!!.compress(Bitmap.CompressFormat.PNG, 100, output)) { "INPUT_EVIDENCE_ENCODE_FAILED" }
+                    output.toByteArray()
+                }
+                val inputHash = MessageDigest.getInstance("SHA-256").digest(inputPng)
+                    .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+                check(diagnostics.recordOcrTestInput(testId, inputPng, bitmap!!.width, bitmap!!.height, inputHash)) {
+                    "INPUT_EVIDENCE_ADMISSION_FAILED"
+                }
+                inputPng.fill(0)
+                check(diagnostics.awaitOcrTestInputStored(testId)) { "INPUT_EVIDENCE_WRITE_FAILED" }
+                recordTestDiagnostic("OCR_INPUT_EVIDENCE_STORED testId=$testId;sha256=$inputHash;bytes=${inputPng.size}")
+                val plugin = manager.preflight(
+                    allowActivityWake = ::canExplicitlyActivateOcrPlugin,
+                    standaloneTestId = testId
+                )
+                val apkVersion = runCatching {
+                    @Suppress("DEPRECATION")
+                    val packageInfo = packageManager.getPackageInfo(plugin.packageName, 0)
+                    val versionCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else {
+                        @Suppress("DEPRECATION")
+                        packageInfo.versionCode.toLong()
+                    }
+                    "${packageInfo.versionName ?: "UNKNOWN"}($versionCode)"
+                }.getOrDefault("UNAVAILABLE")
+                pluginMetadata = JSONObject()
+                    .put("name", plugin.info.name.ifBlank { plugin.packageName })
+                    .put("packageName", plugin.packageName)
+                    .put("pluginVersion", plugin.versionName)
+                    .put("apkVersion", apkVersion)
+                recordTestDiagnostic(
+                    "OCR_PLUGIN_INFO testId=$testId;package=${plugin.packageName};pluginVersion=${plugin.versionName};apkVersion=$apkVersion"
+                )
+                val lines = manager.recognize(bitmap!!, standaloneTest = true, standaloneTestId = testId)
                 OcrImageTestResult(
                     pluginName = plugin.info.name.ifBlank { plugin.packageName },
                     imageWidth = bitmap!!.width,
@@ -1186,19 +1235,136 @@ class MainActivity : Activity() {
                     recognizedText = lines.joinToString("\n") { it.text }.trim(),
                     lineCount = lines.size,
                     finalState = manager.currentState().name,
+                    lines = lines,
+                    pluginPackage = plugin.packageName,
+                    pluginVersion = plugin.versionName,
+                    apkVersion = apkVersion,
+                    inputSha256 = inputHash,
                 )
             }
             bitmap?.recycle()
             subscription.close()
-            outcome.fold(
-                onSuccess = { result ->
-                    recordTestDiagnostic("OCR_STANDALONE_TEST_FINISHED result=SUCCESS;state=${result.finalState};lineCount=${result.lineCount}")
-                },
-                onFailure = { failure ->
-                    val kind = (failure as? com.freedom.ocr.OcrPluginException)?.failureKind?.name ?: "UNCLASSIFIED"
-                    recordTestDiagnostic("OCR_STANDALONE_TEST_FINISHED result=FAILED;state=${manager.currentState().name};failureKind=$kind;type=${failure.javaClass.simpleName}")
+            if (evidenceStarted) {
+                val finishedElapsedMs = SystemClock.elapsedRealtime()
+                val diagnosticSnapshot = synchronized(testDiagnostics) { testDiagnostics.toList() }
+                val resultJson = outcome.fold(
+                    onSuccess = { result ->
+                        JSONObject()
+                            .put("schemaVersion", 1)
+                            .put("testId", testId)
+                            .put("status", "SUCCESS")
+                            .put("finalState", result.finalState)
+                            .put("plugin", JSONObject()
+                                .put("name", result.pluginName)
+                                .put("packageName", result.pluginPackage)
+                                .put("pluginVersion", result.pluginVersion)
+                                .put("apkVersion", result.apkVersion))
+                            .put("input", JSONObject()
+                                .put("width", result.imageWidth)
+                                .put("height", result.imageHeight)
+                                .put("sha256", result.inputSha256))
+                            .put("lineCount", result.lines.size)
+                            .put("lines", JSONArray().apply {
+                                result.lines.forEachIndexed { index, line ->
+                                    put(JSONObject()
+                                        .put("order", index)
+                                        .put("text", line.text)
+                                        .put("confidence", line.confidence.toDouble().takeIf { it.isFinite() } ?: JSONObject.NULL)
+                                        .put("points", JSONArray().apply {
+                                            line.points.forEach { (x, y) ->
+                                                put(JSONArray()
+                                                    .put(x.toDouble().takeIf { it.isFinite() } ?: JSONObject.NULL)
+                                                    .put(y.toDouble().takeIf { it.isFinite() } ?: JSONObject.NULL))
+                                            }
+                                        }))
+                                }
+                            }).toString()
+                    },
+                    onFailure = { failure ->
+                        val typed = failure as? com.freedom.ocr.OcrPluginException
+                        JSONObject()
+                            .put("schemaVersion", 1)
+                            .put("testId", testId)
+                            .put("status", "FAILED")
+                            .put("failureKind", typed?.failureKind?.name ?: "UNCLASSIFIED")
+                            .put("failureType", failure.javaClass.name)
+                            .put("failureMessage", failure.message ?: "NO_MESSAGE")
+                            .put("finalState", manager.currentState().name)
+                            .put("plugin", pluginMetadata ?: JSONObject()
+                                .put("status", "MISSING")
+                                .put("reason", "PLUGIN_PREFLIGHT_DID_NOT_COMPLETE"))
+                            .put("input", JSONObject()
+                                .put("status", "MISSING_OR_PARTIAL")
+                                .put("testId", testId))
+                            .toString()
+                    }
+                )
+                val modelId = diagnosticSnapshot.firstNotNullOfOrNull { line ->
+                    Regex("(?:^|[; ])model=([^; ]+)").find(line)?.groupValues?.getOrNull(1)
                 }
-            )
+                val timingEvents = JSONArray().apply {
+                    diagnosticSnapshot.filter { it.contains("OCR_CLIENT_PLUGIN_TIMINGS") }.forEach { put(it) }
+                }
+                val attemptCount = diagnosticSnapshot.mapNotNull {
+                    Regex("(?:^|[; ])attempt=(\\d+)").find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                }.maxOrNull() ?: 0
+                val performanceJson = JSONObject()
+                    .put("schemaVersion", 1)
+                    .put("testId", testId)
+                    .put("status", if (timingEvents.length() > 0) "CAPTURED" else "PARTIAL")
+                    .put("startedElapsedRealtimeMs", testStartedElapsedMs)
+                    .put("finishedElapsedRealtimeMs", finishedElapsedMs)
+                    .put("totalDurationMs", (finishedElapsedMs - testStartedElapsedMs).coerceAtLeast(0L))
+                    .put("attemptCount", attemptCount)
+                    .put("modelId", modelId ?: JSONObject.NULL)
+                    .put("modelIdStatus", if (modelId == null) "MISSING" else "CAPTURED")
+                    .put("modelIdMissingReason", if (modelId == null) "PLUGIN_DID_NOT_REPORT_MODEL_ID" else JSONObject.NULL)
+                    .put("pluginReportedAttemptMetrics", timingEvents)
+                    .put("missingReason", if (timingEvents.length() > 0) JSONObject.NULL else "PLUGIN_TIMINGS_UNAVAILABLE")
+                    .toString()
+                val recoveryEvents = JSONArray().apply {
+                    diagnosticSnapshot.filter {
+                        it.contains("OCR_BINDER_RECOVERY") || it.contains("ENGINE_CHANNEL_RETIRED") ||
+                            it.contains("RECOVERY") || it.contains("WATCHDOG") ||
+                            it.contains("TIMEOUT") || it.contains("DIAGNOSTIC_CHANNEL")
+                    }.forEach { put(it) }
+                }
+                val generationEvidence = JSONArray().apply {
+                    diagnosticSnapshot.filter {
+                        it.contains("registrationGeneration=") || it.contains("proxyGeneration=") ||
+                            it.contains("engineGeneration=")
+                    }.forEach { put(it) }
+                }
+                val recoveryJson = JSONObject()
+                    .put("schemaVersion", 1)
+                    .put("testId", testId)
+                    .put("status", if (outcome.isSuccess) "NO_RECOVERY_REQUIRED" else "FAILURE_CAPTURED")
+                    .put("events", recoveryEvents)
+                    .put("generationEvidence", generationEvidence)
+                    .put("generationEvidenceMissingReason",
+                        if (generationEvidence.length() > 0) JSONObject.NULL else "NO_GENERATION_TRANSITION_REPORTED")
+                    .put("screenshotStatus", "NOT_APPLICABLE")
+                    .put("screenshotReason", "STANDALONE_IMAGE_TEST_HAS_NO_LIVE_PAGE_CONTEXT")
+                    .put("nodeTreeStatus", "NOT_APPLICABLE")
+                    .put("nodeTreeReason", "STANDALONE_IMAGE_TEST_HAS_NO_ACCESSIBILITY_PAGE_CONTEXT")
+                    .put("diagnosticEventsObserved", diagnosticSnapshot.size)
+                    .toString()
+                recordTestDiagnostic(
+                    "OCR_STANDALONE_TEST_FINISHED testId=$testId;result=${if (outcome.isSuccess) "SUCCESS" else "FAILED"}",
+                    if (outcome.isSuccess) "INFO" else "ERROR"
+                )
+                val sealed = diagnostics.finishOcrTest(
+                    testId = testId,
+                    outcome = if (outcome.isSuccess) "SUCCESS" else "FAILED",
+                    resultJson = resultJson,
+                    performanceJson = performanceJson,
+                    recoveryJson = recoveryJson
+                ) && diagnostics.awaitOcrTestSealed(testId)
+                evidenceSealed = sealed
+                if (!sealed) {
+                    recordTestDiagnostic("OCR_TEST_EVIDENCE_SEAL_FAILED testId=$testId", "ERROR")
+                }
+            }
             runOnUiThread {
                 progress.dismiss()
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -1209,9 +1375,10 @@ class MainActivity : Activity() {
                             append("\n图片：").append(result.imageWidth).append('×').append(result.imageHeight)
                             append("\n最终状态：").append(result.finalState)
                             append("\n识别行数：").append(result.lineCount)
+                            append("\n专项证据：").append(if (evidenceSealed) "已封存 testId=$testId" else "封存失败，请重试导出核查")
                             append("\n\n识别文本：\n")
                             append(result.recognizedText.ifBlank { "（插件调用成功，但没有识别到文字）" })
-                            val recent = synchronized(diagnostics) { diagnostics.takeLast(8) }
+                            val recent = synchronized(testDiagnostics) { testDiagnostics.takeLast(8) }
                             if (recent.isNotEmpty()) {
                                 append("\n\n状态机诊断：\n")
                                 append(recent.joinToString("\n"))
@@ -1224,9 +1391,10 @@ class MainActivity : Activity() {
                             append(failure.javaClass.simpleName).append(": ")
                                 .append(failure.message ?: "无详细错误信息")
                             append("\n当前状态：").append(manager.currentState().name)
-                            val (stages, recent) = synchronized(diagnostics) {
-                                diagnostics.filter { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(24) to
-                                    diagnostics.filterNot { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(8)
+                            append("\n专项证据：").append(if (evidenceSealed) "请在综合导出 ZIP 中核验 testId=$testId" else "部分证据可能未封存")
+                            val (stages, recent) = synchronized(testDiagnostics) {
+                                testDiagnostics.filter { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(24) to
+                                    testDiagnostics.filterNot { it.startsWith("OCR_PLUGIN_DIAGNOSTIC ") }.takeLast(8)
                             }
                             if (stages.isNotEmpty()) {
                                 append("\n\n插件阶段诊断：\n")
@@ -1255,6 +1423,11 @@ class MainActivity : Activity() {
         val recognizedText: String,
         val lineCount: Int,
         val finalState: String,
+        val lines: List<com.freedom.ocr.OcrLineResult>,
+        val pluginPackage: String,
+        val pluginVersion: String,
+        val apkVersion: String,
+        val inputSha256: String,
     )
 
     private fun showOcrPluginActions(item: OcrPluginMenuItem) {
@@ -2036,7 +2209,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("综合导出 ZIP")
             .setMessage(
-                "全部可用已封存采集归档（${archives.size} 条）、运行诊断、异常证据和最近展示日志将合并为一个 ZIP。\n\n" +
+                "全部可用已封存采集归档（${archives.size} 条）、OCR 独立测试事务、运行诊断、异常证据和最近展示日志将合并为一个 ZIP。\n\n" +
                     "正在运行或尚未封存的目录不会打包；没有采集归档时仍可导出运行诊断。\n\n" +
                     "内容可能包含聊天文本、截图及其他个人信息。保存并回读校验成功后，仅清理符合保护条件的源数据及已导出的展示日志；取消或保存失败保留原始数据。"
             )

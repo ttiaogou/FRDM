@@ -23,6 +23,7 @@ import org.autojs.plugin.paddle.ocr.api.PaddleOcrOptionExtraKeys
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
@@ -85,6 +86,8 @@ class OcrManager(context: android.content.Context) : Closeable {
     private val operationLock = ReentrantLock(true)
     private val idleHandler = Handler(Looper.getMainLooper())
     private val diagnosticListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    private val testIdByRequestId = ConcurrentHashMap<String, String>()
+    @Volatile private var currentDiagnosticRequestId: String? = null
     private var idleUnbindRunnable: Runnable? = null
     private val requestSequence = AtomicLong(0L)
 
@@ -117,8 +120,13 @@ class OcrManager(context: android.content.Context) : Closeable {
      * Must be called from a worker thread; the Android ServiceConnection callback is delivered on
      * the main thread and this method waits for it.
      */
-    fun preflight(allowActivityWake: () -> Boolean = { false }): InstalledOcrPlugin = operationLock.withLock {
+    fun preflight(
+        allowActivityWake: () -> Boolean = { false },
+        standaloneTestId: String? = null
+    ): InstalledOcrPlugin = operationLock.withLock {
         val requestId = "preflight-${requestSequence.incrementAndGet()}"
+        standaloneTestId?.let { testIdByRequestId[requestId] = it }
+        currentDiagnosticRequestId = requestId
         try {
             if (activePlugin == null) {
                 transition(OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
@@ -128,7 +136,10 @@ class OcrManager(context: android.content.Context) : Closeable {
             val plugin = getOrBindPlugin(requestId, 1, allowActivityWake)
             transition(OcrLifecycleState.SERVICE_READY, requestId, packageName = plugin.descriptor.packageName, reason = "Binder 已连接且 PluginInfo 已验证")
             scheduleIdleUnbind()
-            return@withLock plugin.descriptor
+            val descriptor = plugin.descriptor
+            testIdByRequestId.remove(requestId)
+            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
+            return@withLock descriptor
         } catch (failure: Exception) {
             val typed = failure.asOcrPluginException()
             val state = when (typed.failureKind) {
@@ -141,6 +152,8 @@ class OcrManager(context: android.content.Context) : Closeable {
             }
             transition(state, requestId, reason = typed.message ?: typed.javaClass.simpleName)
             releaseBinding()
+            testIdByRequestId.remove(requestId)
+            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
             throw typed
         }
     }
@@ -150,8 +163,9 @@ class OcrManager(context: android.content.Context) : Closeable {
         modelId: String? = null,
         observation: com.freedom.core.logging.OcrObservationContext? = null,
         standaloneTest: Boolean = false,
-        isRequestCurrent: () -> Boolean = { true }
-    ): List<OcrLineResult> = recognize(bitmap, modelId, observation, standaloneTest, null, isRequestCurrent)
+        isRequestCurrent: () -> Boolean = { true },
+        standaloneTestId: String? = null
+    ): List<OcrLineResult> = recognize(bitmap, modelId, observation, standaloneTest, null, isRequestCurrent, standaloneTestId)
 
     fun recognize(
         bitmap: Bitmap,
@@ -159,7 +173,8 @@ class OcrManager(context: android.content.Context) : Closeable {
         observation: com.freedom.core.logging.OcrObservationContext? = null,
         standaloneTest: Boolean = false,
         requestDeadlineElapsedMs: Long?,
-        isRequestCurrent: () -> Boolean = { true }
+        isRequestCurrent: () -> Boolean = { true },
+        standaloneTestId: String? = null
     ): List<OcrLineResult> = operationLock.withLock {
         val requestStartedAt = SystemClock.elapsedRealtime()
         val hostDeadlineElapsedMs = minOf(requestDeadlineElapsedMs ?: (requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS), requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS)
@@ -186,9 +201,11 @@ class OcrManager(context: android.content.Context) : Closeable {
             throw OcrPluginException("OCR 输入图片无效或超出传输预算", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID)
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
-        // Explicit independent tests have a display-history consumer, never borrow a
-        // coincidentally active run's ID for their plugin evidence.
-        val diagnosticRunId = if (standaloneTest) null else
+        standaloneTestId?.let { testIdByRequestId[requestId] = it }
+        currentDiagnosticRequestId = requestId
+        // Explicit independent tests have an isolated OCR test transaction, never borrow a
+        // coincidentally active business run's ID for plugin evidence.
+        val diagnosticRunId = if (standaloneTest || standaloneTestId != null) null else
             observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
         var attemptsUsed = 0
         var requestOutcome = "FAILED"
@@ -541,6 +558,8 @@ class OcrManager(context: android.content.Context) : Closeable {
                 "outcome=$requestOutcome;durationMs=$requestMs;" +
                 "slow=${requestMs >= OcrPerformanceDiagnostics.SLOW_REQUEST_MS};diagnosticOnly=true")
             scheduleIdleUnbind()
+            testIdByRequestId.remove(requestId)
+            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
         }
     }
 
@@ -798,7 +817,23 @@ class OcrManager(context: android.content.Context) : Closeable {
     }
 
     private fun emitDiagnostic(message: String) {
-        diagnosticListeners.forEach { listener -> runCatching { listener(message) } }
+        val explicitRequestId = Regex("(?:^|[; ])requestId=([^; ]+)").find(message)?.groupValues?.getOrNull(1)
+        val requestId = explicitRequestId ?: currentDiagnosticRequestId
+        val testId = requestId?.let(testIdByRequestId::get)
+        val delivered = if (testId == null || message.contains("testId=$testId")) message else "$message;testId=$testId"
+        if (testId != null) {
+            val eventType = Regex("^[A-Z][A-Z0-9_]{1,80}").find(message)?.value ?: "OCR_DIAGNOSTIC"
+            val level = when {
+                Regex("FAILED|FAILURE|ERROR|TIMEOUT|REJECTED|DROPPED|失效|失败|拒绝").containsMatchIn(message) -> "ERROR"
+                Regex("WARN|SLOW|DELAY").containsMatchIn(message) -> "WARN"
+                else -> "INFO"
+            }
+            val attempt = Regex("(?:^|[; ])attempt=(\\d+)").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            runCatching {
+                diagnostics.recordOcrTestEvent(testId, requestId, attempt, eventType, level, message)
+            }
+        }
+        diagnosticListeners.forEach { listener -> runCatching { listener(delivered) } }
     }
 
     private fun Exception.asOcrPluginException(): OcrPluginException {

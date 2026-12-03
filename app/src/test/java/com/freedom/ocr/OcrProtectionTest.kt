@@ -248,6 +248,96 @@ class OcrProtectionTest {
     }
 
 
+    @Test fun sealedStandaloneOcrTestsExportAsVerifiedTransactionsAndKeepActiveTestsOut() {
+        val root = temporary.newFolder("standalone-ocr-transactions")
+        val diagnosticsRuns = File(root, "runs").apply { mkdirs() }
+        val sampleRoot = File(root, "samples").apply { mkdirs() }
+        val ocrRoot = File(root, "ocr_tests").apply { mkdirs() }
+
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+        val sealed = File(ocrRoot, "test-1").apply { mkdirs() }
+        val artifactBytes = linkedMapOf(
+            "input.png" to byteArrayOf(1, 2, 3, 4),
+            "events.jsonl" to """{"testId":"test-1","requestId":"ocr-1","attempt":1}""".toByteArray(),
+            "result.json" to """{"status":"FAILED","failureKind":"OCR_NO_PROGRESS"}""".toByteArray(),
+            "performance.json" to """{"status":"PARTIAL","missingReason":"PLUGIN_TIMINGS_UNAVAILABLE"}""".toByteArray(),
+            "recovery.json" to """{"status":"FAILURE_CAPTURED","nodeTreeStatus":"NOT_APPLICABLE"}""".toByteArray(),
+        )
+        val files = org.json.JSONArray()
+        artifactBytes.forEach { (name, bytes) ->
+            File(sealed, name).writeBytes(bytes)
+            files.put(org.json.JSONObject()
+                .put("path", name)
+                .put("sizeBytes", bytes.size)
+                .put("sha256", sha256(bytes)))
+        }
+        File(sealed, "manifest.json").writeText(
+            org.json.JSONObject()
+                .put("schemaVersion", 1)
+                .put("testId", "test-1")
+                .put("state", "SEALED")
+                .put("outcome", "FAILED")
+                .put("missingReasons", org.json.JSONArray().put("PLUGIN_TIMINGS_UNAVAILABLE"))
+                .put("files", files)
+                .toString()
+        )
+        File(File(ocrRoot, "test-active").apply { mkdirs() }, "manifest.json")
+            .writeText("""{"schemaVersion":1,"testId":"test-active","state":"ACTIVE"}""")
+
+        val destination = File(root, "combined.zip")
+        val receipt = com.freedom.ui.logs.SessionSampleArchiveManager.createExportBundle(
+            archives = emptyList(),
+            diagnosticsRunsDirectory = diagnosticsRuns,
+            destination = destination,
+            includeAllDiagnostics = true,
+        )
+        assertTrue(receipt.sources.any {
+            it.kind == com.freedom.ui.logs.SessionSampleArchiveManager.SourceKind.OCR_TEST &&
+                it.runId == "test-1"
+        })
+        java.util.zip.ZipFile(destination).use { zip ->
+            val input = requireNotNull(zip.getEntry("ocr_tests/test-1/input.png"))
+            assertEquals(4L, input.size)
+            val failure = requireNotNull(zip.getEntry("ocr_tests/test-1/result.json"))
+            assertTrue(zip.getInputStream(failure).bufferedReader().use { it.readText() }.contains("OCR_NO_PROGRESS"))
+            assertNull(zip.getEntry("ocr_tests/test-active/manifest.json"))
+            val manifest = zip.getInputStream(requireNotNull(zip.getEntry("EXPORT-MANIFEST.txt")))
+                .bufferedReader().use { it.readText() }
+            assertTrue(manifest.contains("OCR 测试=test-1"))
+            assertTrue(manifest.contains("活动或未封存事务未打包"))
+        }
+
+        var rejectedTamperedZip = false
+        try {
+            com.freedom.ui.logs.SessionSampleArchiveManager.cleanupAfterVerifiedExport(
+                receipt = receipt,
+                savedZip = java.io.ByteArrayInputStream("not the exported archive".toByteArray()),
+                sampleRoot = sampleRoot,
+                diagnosticsRunsDirectory = diagnosticsRuns,
+                withSealedHistory = { copy -> copy(emptySet()) },
+            )
+        } catch (_: IllegalStateException) {
+            rejectedTamperedZip = true
+        }
+        assertTrue(rejectedTamperedZip)
+        assertTrue("tampered external copy must preserve original OCR evidence", sealed.isDirectory)
+
+        val cleanup = com.freedom.ui.logs.SessionSampleArchiveManager.cleanupAfterVerifiedExport(
+            receipt = receipt,
+            savedZip = destination.inputStream(),
+            sampleRoot = sampleRoot,
+            diagnosticsRunsDirectory = diagnosticsRuns,
+            withSealedHistory = { copy -> copy(emptySet()) },
+        )
+        assertEquals(1, cleanup.deleted)
+        assertFalse(sealed.exists())
+        assertTrue("unsealed OCR transaction remains untouched",
+            File(ocrRoot, "test-active").isDirectory)
+    }
+
     @Test fun stablePluginSignalsMapToExactFailureKinds() {
         val signals = mapOf(
             OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TIMEOUT,

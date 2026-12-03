@@ -27,6 +27,20 @@ interface RunDiagnosticsPort {
     fun recordOcrSourceTree(source: com.freedom.core.logging.OcrObservationContext,
                             snapshot: AccessibilityTreeSnapshot) {}
 
+    /** Begin an independent, app-private OCR image-test evidence transaction; never opens a business run. */
+    fun beginOcrTest(testId: String): Boolean = false
+    /** Transfers the exact decoded image sent to OCR into the bounded test transaction. */
+    fun recordOcrTestInput(testId: String, png: ByteArray, width: Int, height: Int, sha256: String): Boolean = false
+    fun awaitOcrTestInputStored(testId: String, timeoutMillis: Long = 15_000L): Boolean = false
+    /** Request-scoped OCR diagnostics; callers must provide the original testId and requestId. */
+    fun recordOcrTestEvent(testId: String, requestId: String?, attempt: Int?, eventType: String,
+                           level: String, message: String): Boolean = false
+    /** Seal complete result, performance and recovery evidence through the shared diagnostics writer. */
+    fun finishOcrTest(testId: String, outcome: String, resultJson: String,
+                      performanceJson: String, recoveryJson: String): Boolean = false
+    /** Wait only from a background test/export worker; never blocks recognition or the UI. */
+    fun awaitOcrTestSealed(testId: String, timeoutMillis: Long = 15_000L): Boolean = false
+
     /** Read-only, run-scoped anomaly evidence; no task or UI authority. */
     fun pendingPageAnomaly(window: WindowRef, taskId: String): String? = null
     fun claimPageAnomaly(runId: String): Boolean = false
