@@ -48,19 +48,39 @@ class ORTSessionManager(
         val scope = RequestScope(requestId, options, deadline)
         val dueAt = initial.softDeadlineAtMs
         deadline.setTerminationHandler {
-            val actualElapsed = SystemClock.elapsedRealtime()
-            val actualUptime = SystemClock.uptimeMillis()
+            val signalStartedElapsed = SystemClock.elapsedRealtime()
+            val signalStartedUptime = SystemClock.uptimeMillis()
             val state = deadline.snapshot()
-            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_REQUESTED;totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs};actualElapsedMs=$actualElapsed;lateMs=${(actualElapsed - state.softDeadlineAtMs).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;actualUptimeMs=$actualUptime")
+            // Attempt cancellation before diagnostic I/O. The independent hard watchdog
+            // remains responsible for isolation if this native signal blocks or is ignored.
             val termination = runCatching { options.setTerminate(true) }
-            Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL;accepted=${termination.isSuccess};type=${termination.exceptionOrNull()?.javaClass?.simpleName ?: "NONE"}")
+            val signalExitedElapsed = SystemClock.elapsedRealtime()
+            val signalExitedUptime = SystemClock.uptimeMillis()
+            runCatching {
+                Log.w("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=TERMINATION_SIGNAL;totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};softDueElapsedMs=${state.softDeadlineAtMs};hardDueElapsedMs=${state.hardDeadlineAtMs};signalStartedElapsedMs=$signalStartedElapsed;signalStartedUptimeMs=$signalStartedUptime;signalExitedElapsedMs=$signalExitedElapsed;signalExitedUptimeMs=$signalExitedUptime;signalDurationMs=${(signalExitedElapsed - signalStartedElapsed).coerceAtLeast(0L)};lateMs=${(signalStartedElapsed - state.softDeadlineAtMs).coerceAtLeast(0L)};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime;accepted=${termination.isSuccess};type=${termination.exceptionOrNull()?.javaClass?.simpleName ?: "NONE"}")
+            }
         }
         activeRequest = scope
         try {
-            val watchdog = scheduleElapsedDeadlineWatchdog(
-                DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt, recheckBeforeDue = true,
-            ) {
-                deadline.requestTerminationIfDue()
+            val watchdog = try {
+                scheduleElapsedDeadlineWatchdog(
+                    DEADLINE_WATCHDOG,
+                    SystemClock::elapsedRealtime,
+                    dueAt,
+                    recheckBeforeDue = true,
+                    onFailure = { failure ->
+                        runCatching {
+                            Log.e("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_TASK_FAILED;dueElapsedMs=$dueAt;actualElapsedMs=${SystemClock.elapsedRealtime()};type=${failure.javaClass.simpleName}")
+                        }
+                    },
+                ) {
+                    deadline.requestTerminationIfDue()
+                }
+            } catch (failure: Throwable) {
+                runCatching {
+                    Log.e("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_SCHEDULE_FAILED;dueElapsedMs=$dueAt;actualElapsedMs=${SystemClock.elapsedRealtime()};type=${failure.javaClass.simpleName}")
+                }
+                throw failure
             }
             try {
                 Log.i("FreedomOcrEngine", "OCR_INFERENCE_DEADLINE requestId=$requestId;phase=WATCHDOG_ARMED;startedElapsedMs=${initial.startedAtMs};softDueElapsedMs=${initial.softDeadlineAtMs};hardDueElapsedMs=${initial.hardDeadlineAtMs};totalBudgetMs=${deadline.totalBudgetMs};noProgressBudgetMs=${deadline.noProgressBudgetMs};exitGraceMs=${deadline.exitGraceMs};armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")

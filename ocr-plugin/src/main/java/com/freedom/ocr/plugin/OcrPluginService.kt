@@ -356,9 +356,22 @@ class OcrPluginService : Service() {
         val recovery = OcrEngineRecoveryGuard(startedAt, SystemClock::elapsedRealtime, { reason ->
             restartOcrPluginProcess(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)
         }, phase, inferenceDeadline)
-        val watchdog = scheduleElapsedDeadlineWatchdog(
-            RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt, recheckBeforeDue = inferenceDeadline != null,
-        ) { recovery.escalateIfDue() }
+        val watchdog = try {
+            scheduleElapsedDeadlineWatchdog(
+                RECOVERY_WATCHDOG,
+                SystemClock::elapsedRealtime,
+                dueAt,
+                recheckBeforeDue = inferenceDeadline != null,
+                onFailure = { failure ->
+                    recovery.escalateWatchdogFailure("WATCHDOG_TASK_FAILED_${failure.javaClass.simpleName}")
+                },
+            ) { recovery.escalateIfDue() }
+        } catch (failure: Throwable) {
+            // Without the hard watchdog, continuing acquisition or inference is unsafe.
+            // The isolation callback records the failure type and due/actual times before exit.
+            recovery.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED_${failure.javaClass.simpleName}")
+            throw if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD) OcrColdLoadTimeout() else OcrInferenceTimeout()
+        }
         return try {
             logStage(requestId, "RECOVERY_WATCHDOG_ARMED",
                 "guardPhase=$phase;budgetMs=$budgetMs;dueElapsedMs=$dueAt;armedElapsedMs=$armedElapsed;armedUptimeMs=$armedUptime")

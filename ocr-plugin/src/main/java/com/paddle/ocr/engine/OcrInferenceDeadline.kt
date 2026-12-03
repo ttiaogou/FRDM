@@ -211,11 +211,21 @@ internal fun scheduleElapsedDeadlineWatchdog(
     nowMs: () -> Long,
     dueAtMs: Long,
     recheckBeforeDue: Boolean = false,
+    onFailure: (Throwable) -> Unit = {},
     onDue: () -> Unit,
 ): ScheduledFuture<*> {
     val initialDelay = (dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)
+    val task = Runnable {
+        try {
+            if (nowMs() >= dueAtMs || recheckBeforeDue) onDue()
+        } catch (failure: Throwable) {
+            // ScheduledExecutorService suppresses all later runs when a periodic task throws.
+            // Report best-effort and keep rechecking the same absolute deadline.
+            runCatching { onFailure(failure) }
+        }
+    }
     return executor.scheduleWithFixedDelay(
-        { if (nowMs() >= dueAtMs) onDue() else if (recheckBeforeDue) onDue() },
+        task,
         initialDelay,
         ELAPSED_DEADLINE_RECHECK_MS,
         TimeUnit.MILLISECONDS,

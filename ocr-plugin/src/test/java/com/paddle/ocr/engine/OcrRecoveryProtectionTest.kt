@@ -152,6 +152,72 @@ class OcrRecoveryProtectionTest {
         check(deadline.snapshot().hardDeadlineAtMs == 10_000L)
     }
 
+    @Test fun hardEscalationCallbackRunsOutsideGuardLockAndIsClaimedOnce() {
+        val clock = AtomicLong(7_000L)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val failure = AtomicReference<Throwable?>()
+        val guard = OcrEngineRecoveryGuard(0L, clock::get, {
+            calls.incrementAndGet()
+            entered.countDown()
+            release.await()
+        })
+        val escalator = thread(isDaemon = true) {
+            runCatching { guard.escalateIfDue() }.exceptionOrNull()?.let(failure::set)
+        }
+        try {
+            check(entered.await(5, TimeUnit.SECONDS))
+            val result = AtomicReference<Boolean?>()
+            val finisher = thread(isDaemon = true) { result.set(guard.finish()) }
+            finisher.join(1_000L)
+            check(!finisher.isAlive) { "finish waited for the external isolation callback" }
+            check(result.get() == false)
+            check(!guard.escalateIfDue() && calls.get() == 1)
+        } finally {
+            release.countDown()
+            escalator.join(5_000L)
+        }
+        failure.get()?.let { throw it }
+    }
+
+    @Test fun periodicWatchdogSurvivesCallbackFailure() {
+        val clock = AtomicLong(0L)
+        val failures = AtomicInteger()
+        val attempts = AtomicInteger()
+        val completed = CountDownLatch(1)
+        val executor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+        val task = scheduleElapsedDeadlineWatchdog(
+            executor,
+            clock::get,
+            dueAtMs = 0L,
+            onFailure = { failures.incrementAndGet() },
+        ) {
+            if (attempts.incrementAndGet() == 1) error("injected watchdog callback failure")
+            completed.countDown()
+        }
+        try {
+            check(completed.await(5, TimeUnit.SECONDS))
+            check(attempts.get() >= 2 && failures.get() == 1)
+        } finally {
+            task.cancel(false)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test fun watchdogSchedulingFailureHasAnExplicitOneShotEscalation() {
+        val calls = AtomicInteger()
+        val reason = AtomicReference<String?>()
+        val guard = OcrEngineRecoveryGuard(0L, { 0L }, {
+            calls.incrementAndGet()
+            reason.set(it)
+        })
+        check(guard.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED"))
+        check(!guard.escalateWatchdogFailure("WATCHDOG_SCHEDULE_FAILED"))
+        check(calls.get() == 1 && reason.get() == "WATCHDOG_SCHEDULE_FAILED")
+        check(!guard.finish())
+    }
+
     @Test fun failedNativeCleanupIsTypedAndEscalatesOnlyOnce() {
         val cause = IllegalStateException("fixture close failure")
         val failure = runCatching { closeOcrNativeResource("RUN_OPTIONS") { throw cause } }.exceptionOrNull()
