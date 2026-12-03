@@ -2491,7 +2491,8 @@ class AiReplyObservationRuntimeTest {
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
 
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.COMPLETE
-        runUntilLog(scheduler, logs, "收到的招呼任务[RETURN_PENDING]")
+        runUntil(scheduler, 40) { port.receivedGreetingsPriorityReturns > 0 }
+        assertTrue(logs.any { it.contains("收到的招呼任务[RETURN_PENDING]") })
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
         assertEquals(0, port.receivedGreetingsConfirmedReturns)
@@ -2539,7 +2540,8 @@ class AiReplyObservationRuntimeTest {
         runUntilLog(scheduler, logs, "跨任务交接[INBOX_VERIFYING]")
         assertEquals(0, port.receivedGreetingsConfirmedReturns)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
-        runUntilLog(scheduler, logs, "跨任务恢复[PRIVATE_CHECKPOINT_REARMED]")
+        runUntil(scheduler, 40) { port.receivedGreetingsConfirmedReturns > 0 }
+        assertTrue(logs.any { it.contains("跨任务恢复[PRIVATE_CHECKPOINT_REARMED]") })
         assertEquals(1, port.receivedGreetingsConfirmedReturns)
         assertEquals(null, ownership.activeTaskId())
         assertEquals(original, repository.load())
@@ -4182,7 +4184,8 @@ class AiReplyObservationRuntimeTest {
         runUntilLog(scheduler, logs, "AI 启动导航[STABILITY_SAMPLE]")
         assertEquals(0, quotaOwner.privateSliceQuota.completed)
         runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
-        runUntilLog(scheduler, logs, "PAIRED_QUOTA[COUNT] task=PRIVATE")
+        runUntil(scheduler, 40) { quotaOwner.privateSliceQuota.completed >= 1 }
+        assertTrue(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertTrue(logs.indexOfFirst { it.contains("AI 启动导航[CONFIRMED]") } <
             logs.indexOfFirst { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals("Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}",
@@ -4467,7 +4470,8 @@ class AiReplyObservationRuntimeTest {
             assertTrue(logs.any { it.contains("AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]") })
             assertEquals(0, quota.privateSliceQuota.completed)
             runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
-            runUntilLog(scheduler, logs, "PAIRED_QUOTA[COUNT] task=PRIVATE")
+            runUntil(scheduler, 40) { quota.privateSliceQuota.completed >= 1 }
+            assertTrue(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
             assertEquals(1, quota.privateSliceQuota.completed)
             assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
             assertEquals(1, draftCalls)
@@ -7684,7 +7688,8 @@ class AiReplyObservationRuntimeTest {
 
         runtime.scheduleInitialObservation()
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
-        runUntilLog(scheduler, logs, "聊天页顶部名称校验未通过")
+        runUntil(scheduler, 40) { port.headerValidationDiagnostics > 0 }
+        assertTrue(logs.any { it.contains("聊天页顶部名称校验未通过") })
 
         assertEquals(0, port.messageReads)
         assertEquals(1, port.headerValidationDiagnostics)
@@ -7895,7 +7900,8 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI Reply：切换收到的招呼自动回复任务")
+        runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
+        assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
 
         val directions = submittedCommands.mapNotNull {
             (it.intent as? GestureIntent.VerticalSwipe)?.direction
@@ -8689,15 +8695,13 @@ class AiReplyObservationRuntimeTest {
         val flow = AiReplyObservationRuntime::class.java.getDeclaredField("receivedGreetingsTaskFlow")
             .apply { isAccessible = true }.get(runtime) as ReceivedGreetingsTaskFlowController
         val binding = flow.greetingChatBinding ?: error("Greeting binding was not established")
-        fun bindingField(name: String): Any? =
-            binding.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(binding)
         return com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
             requestId = "greeting-model-test-request-${attempts}",
             requestKey = "greeting-model-test-request-key",
-            conversationKey = bindingField("chatTitleKey") as String,
-            windowSessionKey = bindingField("windowSessionKey") as String,
-            visitToken = bindingField("visitToken") as String,
-            taskLease = bindingField("taskLease") as? com.freedom.core.runtime.TaskLease,
+            conversationKey = binding.chatTitleKey,
+            windowSessionKey = binding.windowSessionKey,
+            visitToken = binding.visitToken,
+            taskLease = binding.taskLease,
             reasonCode = "MODEL_DECISION_MODEL_CALL_FAILED",
             attempts = attempts,
             retryDelayMs = 30_000L,
@@ -8975,7 +8979,8 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI Reply：切换收到的招呼自动回复任务")
+        runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
+        assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         val idleStepsAfterEntryTap = port.receivedGreetingsIdleSteps
         val ordinaryInboxSamplesBeforeTransition = port.sessionListSamples
         // The ordinary CHAT_LIST can remain visible while the adapter is still searching for
@@ -9203,7 +9208,8 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI Reply：切换收到的招呼自动回复任务")
+        runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
+        assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         port.page = profileCard
         port.receivedGreetingsTraversalStatusValue = ReceivedGreetingsTraversalStatus.PROFILE_CARD
         runUntilLog(scheduler, logs, "等待 NewSayHiSessionListActivity")
@@ -9263,7 +9269,8 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI Reply：切换收到的招呼自动回复任务")
+        runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
+        assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         port.page = nonChat
         scheduler.runNext()
         assertTrue(logs.any { it.contains("依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认") })
@@ -9504,6 +9511,7 @@ class AiReplyObservationRuntimeTest {
             resolveTapBoundsFromCandidate = true
         }
         val logs = ArrayList<String>()
+        val submittedTaps = ArrayList<GestureIntentRequest>()
         val runtime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -9515,6 +9523,7 @@ class AiReplyObservationRuntimeTest {
                     command: GestureIntentRequest,
                     listener: GestureExecutionListener
                 ): GestureSubmission {
+                    if (command.kind == GestureKind.TAP) submittedTaps += command
                     listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
                     return GestureSubmission.ACCEPTED
                 }
@@ -9529,7 +9538,9 @@ class AiReplyObservationRuntimeTest {
         )
 
         runtime.scheduleInitialObservation()
-        runUntilLog(scheduler, logs, "AI 会话管理：已提交会话行点击")
+        runUntil(scheduler, 40) { submittedTaps.isNotEmpty() }
+        assertEquals(1, submittedTaps.size)
+        assertTrue(logs.any { it.contains("AI 会话管理：已提交会话行点击") })
 
         assertEquals(2, port.sessionTapResolutions)
         assertTrue(logs.any { it.contains("点击未派发、不消耗会话尝试次数") })
@@ -9588,7 +9599,8 @@ class AiReplyObservationRuntimeTest {
 
         runtime.scheduleInitialObservation()
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
-        runUntilLog(scheduler, logs, "聊天页顶部名称校验未通过")
+        runUntil(scheduler, 40) { port.headerValidationDiagnostics > 0 }
+        assertTrue(logs.any { it.contains("聊天页顶部名称校验未通过") })
         port.page = chatDetailSnapshot(windowGeneration = 2L).copy(chatTitleText = "与Another Window对话")
         runUntil(scheduler, 8) { logs.any { it.contains("返回前复核失败；不执行全局返回") } }
 
@@ -10745,7 +10757,8 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.navigateBackCalls)
         assertEquals(0, port.persistedChatSamples)
         port.classifiedTailKind = ChatMessageRowKind.NON_MESSAGE
-        runUntil(scheduler, 160) { logs.any { it.contains("UNFINISHED_DRAFT_NOT_ADMITTED") } }
+        runUntil(scheduler, 160) { draftCalls > 0 }
+        assertTrue(logs.any { it.contains("UNFINISHED_DRAFT_NOT_ADMITTED") })
         assertEquals(1, draftCalls)
         assertEquals(0, port.navigateBackCalls)
         assertEquals(0, port.persistedChatSamples)
@@ -10796,7 +10809,8 @@ class AiReplyObservationRuntimeTest {
             }
         )
         runtime.scheduleInitialObservation()
-        runUntil(scheduler, 180) { logs.any { it.contains("聊天样本已保存") } }
+        runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
+        assertTrue(logs.any { it.contains("聊天样本已保存") })
         assertEquals(1, draftCalls)
         val originalChat = port.page
         val window = requireNotNull(originalChat.inputFieldTarget).window
@@ -11029,7 +11043,8 @@ class AiReplyObservationRuntimeTest {
                 onDraftConversationObserved = { _, _, _, _ -> true }
             )
             runtime.scheduleInitialObservation()
-            runUntil(scheduler, 180) { logs.any { it.contains("聊天样本已保存") } }
+            runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
+            assertTrue(logs.any { it.contains("聊天样本已保存") })
             val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleSendConfirmationResult",
                 com.freedom.features.aireply.ai.ReplySendTransactionOutcome::class.java,
@@ -11090,7 +11105,8 @@ class AiReplyObservationRuntimeTest {
             onDraftConversationObserved = { _, _, _, _ -> true }
         )
         runtime.scheduleInitialObservation()
-        runUntil(scheduler, 180) { logs.any { it.contains("聊天样本已保存") } }
+        runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
+        assertTrue(logs.any { it.contains("聊天样本已保存") })
         val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
             "handleSendConfirmationResult",
             com.freedom.features.aireply.ai.ReplySendTransactionOutcome::class.java,
