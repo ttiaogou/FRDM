@@ -284,3 +284,14 @@ CI #1395 的唯一 Kotlin 编译根因为跨文件搬移后仍引用 file-privat
 ### BGP-AUD-001：第四批 CI 门禁映射修正（2026-12-03）
 
 CI #1402 的唯一失败为业务证据 manifest 仍登记三个已合并的重复方法身份；全模块测试本身通过。已确认三项由同一测试类中的代表用例覆盖相同输入序列及 helper 断言，因此仅移除 manifest 中过期的三个方法名，保留并继续要求两个代表用例。不改门禁验证器或测试断言；新提交完整 CI 待验。原747→744测试标注统计及三项 `EQUIVALENT_MERGED` 结论不变。
+
+
+### BGP-AUD-001：第五批重复夹具复核与抽取（2026-12-03）
+
+| 项目 | 核验与处置 |
+|---|---|
+| 分支基线 | `PP-DEV` HEAD `d64bccd935e81115ea3e5e1ac4a15ab0d66f929d`；父提交 #1403 全量 CI success。 |
+| 逐项复核 | 10组重复声明逐类体比较，去除行首缩进后完全相同；均无外层状态捕获，实例由各原测试分别创建，显式事件/构造参数仍按原测试传入。 |
+| 夹具收敛 | `MomoPrivateFollowUpRecoveryTest.kt`：`Field` 2→1；`BrowseGoldenClosureTest.kt`：`ManualTaskScheduler` 2→1（保留 `Entry` 类型及取消行为）；`BusinessMessageSessionProtectionTest.kt`：`FakeRepository` 2→1；`AiReplyDecisionAndDraftProtectionTest.kt`：`Scheduler`、`Input`、`Send` 各 2→1；`GestureRuntimeProtectionTest.kt`：`RecordingExecutor`、`FakeTaskScheduler`、`FakeDispatcher`、`FakeVisualizer` 各 2→1。所有提取均留在原测试文件内、保持 `private`；Browse `ManualTaskScheduler.Entry` 仍为该 scheduler 的嵌套类型。 |
+| 保护核验 | 五文件共745个静态 `@Test` 标注，逐文件92/132/245/199/77，前后不变；测试方法身份、输入和断言不变。测试源码路径数不变，无生产源码和门禁改动。 |
+| 状态 | 等待本批完整 CI。阶段余下参数化、重复断言及剩余场景审计；24项契约冲突未触及。 |

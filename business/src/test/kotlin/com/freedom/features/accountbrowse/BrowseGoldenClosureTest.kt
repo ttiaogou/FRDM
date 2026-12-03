@@ -36,6 +36,27 @@ import com.freedom.features.recovery.RecoveryCheckpoint
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.recovery.RecoveryScheduleSnapshot
 
+private class ManualTaskScheduler : TaskScheduler {
+    data class Entry(
+        val delayMillis: Long,
+        val callback: () -> Unit,
+        var cancelled: Boolean = false
+    )
+
+    val tasks = mutableListOf<Entry>()
+
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        val entry = Entry(delayMillis, task)
+        tasks += entry
+        return ScheduledTask { entry.cancelled = true }
+    }
+
+    fun run(index: Int, evenIfCancelled: Boolean = false) {
+        val entry = tasks[index]
+        if (!entry.cancelled || evenIfCancelled) entry.callback()
+    }
+}
+
 /** The single primary business entry for the browse/detail/return closure. */
 class BrowseGoldenClosureTest {
     @Test
@@ -319,26 +340,6 @@ class BrowseGoldenClosureTest {
             assertEquals(2, steps)
         }
 
-        private class ManualTaskScheduler : TaskScheduler {
-            data class Entry(
-                val delayMillis: Long,
-                val callback: () -> Unit,
-                var cancelled: Boolean = false
-            )
-
-            val tasks = mutableListOf<Entry>()
-
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                val entry = Entry(delayMillis, task)
-                tasks += entry
-                return ScheduledTask { entry.cancelled = true }
-            }
-
-            fun run(index: Int, evenIfCancelled: Boolean = false) {
-                val entry = tasks[index]
-                if (!entry.cancelled || evenIfCancelled) entry.callback()
-            }
-        }
     }
 
     @Test
@@ -1208,26 +1209,6 @@ class AccountBrowseSchedulerTest {
 
 
 
-    private class ManualTaskScheduler : TaskScheduler {
-        data class Entry(
-            val delayMillis: Long,
-            val callback: () -> Unit,
-            var cancelled: Boolean = false
-        )
-
-        val tasks = mutableListOf<Entry>()
-
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            val entry = Entry(delayMillis, task)
-            tasks += entry
-            return ScheduledTask { entry.cancelled = true }
-        }
-
-        fun run(index: Int, evenIfCancelled: Boolean = false) {
-            val entry = tasks[index]
-            if (!entry.cancelled || evenIfCancelled) entry.callback()
-        }
-    }
 }
 
 class AccountBrowseStateMachineTest {

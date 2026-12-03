@@ -39,6 +39,20 @@ import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 
+private class Field(var text: String = "") : MomoDraftInputController.Field {
+    var focused = true
+    var acceptsWrite = true
+    var writes = 0
+    var onFocus: () -> Unit = {}
+    override fun readText() = text
+    override fun focus(): Boolean { onFocus(); return focused }
+    override fun setText(text: String): Boolean {
+        writes++
+        if (acceptsWrite) this.text = text
+        return acceptsWrite
+    }
+}
+
 /** Adapter-level evidence tests shared by the private-message child flows. */
 class MomoPrivateFollowUpRecoveryTest {
     private class Fixture {
@@ -183,19 +197,6 @@ class MomoPrivateFollowUpRecoveryTest {
     fun greetingCallbackCannotReuseLeaseAfterTaskSwitchDuringFocus() = LiveComposerFixture().greetingCallbackCannotReuseLeaseAfterTaskSwitchDuringFocus()
 
     private class LiveComposerFixture {
-        private class Field(var text: String = "") : MomoDraftInputController.Field {
-            var focused = true
-            var acceptsWrite = true
-            var writes = 0
-            var onFocus: () -> Unit = {}
-            override fun readText() = text
-            override fun focus(): Boolean { onFocus(); return focused }
-            override fun setText(text: String): Boolean {
-                writes++
-                if (acceptsWrite) this.text = text
-                return acceptsWrite
-            }
-        }
         // 故意使用旧窗口、无效标题元数据和不存在的路径；当前正确输入框仍应可写。
 
         private val target = ChatDraftInputTarget("old", "oldActivity", "", "", "",
@@ -538,19 +539,6 @@ class MomoAlbumSelectorInspectorTest {
 }
 
 class MomoDraftInputControllerTest {
-    private class Field(var text: String = "") : MomoDraftInputController.Field {
-        var focused = true
-        var acceptsWrite = true
-        var writes = 0
-        var onFocus: () -> Unit = {}
-        override fun readText() = text
-        override fun focus(): Boolean { onFocus(); return focused }
-        override fun setText(text: String): Boolean {
-            writes++
-            if (acceptsWrite) this.text = text
-            return acceptsWrite
-        }
-    }
     // 故意使用旧窗口、无效标题元数据和不存在的路径；当前正确输入框仍应可写。
     private val target = ChatDraftInputTarget("old", "oldActivity", "", "", "",
         NodeTarget(WindowRef("old", "oldActivity", -10, -1), NodePath(listOf(99))))

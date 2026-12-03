@@ -151,3 +151,17 @@
 - CI #1402 / run 47030646366 对 HEAD `c74dbd6f9d3ff0a7a651a0199b200888e9c84f03` 的架构检测、全模块 Gradle 测试及 Freedom/OCR debug APK 均通过；业务证据门禁失败。失败不是测试断言或执行失败，而是 `component_cases` 仍要求三项已合并副本的方法名。
 - 三项原方法与现存代表用例位于同一 `AiReplyObservationRuntimeTest`，逐项使用相同 helper、事件序列和断言：两项映射至 `threeUnknownClicksDoNotTriggerTaskProtection`，一项映射至 `unknownStartupPageEventsDoNotCreateLegacyHold`。两个代表用例已在 component evidence 中要求并通过执行。
 - 修正只从 `business_capability_evidence.json` 移除三个已删除的重复方法名；代表用例要求保持，CI 验证器、测试、断言、生产代码和24项契约冲突均未改。修正后的全量 CI 待执行。
+
+
+### 第五阶段第五批重复夹具收敛（2026-12-03）
+
+- 基线：仓库 `ttiaogou/FRDM`，仅操作 `PP-DEV`，HEAD `d64bccd935e81115ea3e5e1ac4a15ab0d66f929d`。该基线相对上一已验证提交只增加规范文件，测试候选未变。
+- 对10组同文件夹具逐一提取完整类体并按行首缩进规范化比较；每组两个定义的类体一致，无外层状态捕获。状态字段仍由各测试单独创建的夹具实例持有；显式输入（Gesture 的事件列表、visualizer 参数）仍由调用测试提供。Browse scheduler 内部 `Entry` 类型及取消/回放实现保留。
+- 收敛内容：
+  - `MomoPrivateFollowUpRecoveryTest.kt`：`Field` 2→1。
+  - `BrowseGoldenClosureTest.kt`：`ManualTaskScheduler` 2→1（保留 `Entry` 类型及取消行为）。
+  - `BusinessMessageSessionProtectionTest.kt`：`FakeRepository` 2→1。
+  - `AiReplyDecisionAndDraftProtectionTest.kt`：`Scheduler`、`Input`、`Send` 各 2→1。
+  - `GestureRuntimeProtectionTest.kt`：`RecordingExecutor`、`FakeTaskScheduler`、`FakeDispatcher`、`FakeVisualizer` 各 2→1。
+- 每份文件只保留一个文件私有顶层实现，移除重复嵌套声明；没有增加或删除测试源码路径。五个文件的 `@Test` 标注数分别保持 92、132、245、199、77（合计745，静态标记数量，不冒充实际执行用例数）；测试方法名、场景、输入、断言及各自新建夹具实例均未改。
+- 未修改生产代码、CI 验证器、黄金闭环或24项待裁决冲突。CI #1403 对父提交 `b4d6c2083a01eb5928e09f960de3990e500a299b` 完整通过；本批新提交的完整 CI 待验证。参数化、重复断言及其余场景审计未完成，阶段未宣告结束。

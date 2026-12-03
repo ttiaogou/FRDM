@@ -38,6 +38,41 @@ import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import java.util.concurrent.Executor
 
+private class Scheduler : TaskScheduler {
+    val tasks = mutableListOf<() -> Unit>()
+    val delays = mutableListOf<Long>()
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        delays.add(delayMillis); tasks.add(task)
+        return ScheduledTask { tasks.remove(task) }
+    }
+    fun next() = tasks.removeAt(0).invoke()
+}
+
+private class Input : ChatDraftInputPort {
+    var text = ""
+    var failure: ChatDraftInputStatus? = null
+    val writes = mutableListOf<Pair<String, String>>()
+    val reads = mutableListOf<String>()
+    override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
+        if (failure != null) return ChatDraftInputResult(failure!!)
+        if (this.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
+        writes.add(expectedText to text); this.text = text
+        return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
+    }
+    override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult {
+        reads.add(text)
+        return ChatDraftInputResult(failure ?: if (this.text == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
+    }
+}
+
+private class Send : ChatDraftSendPort {
+    var calls = 0
+    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+        calls++
+        return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+    }
+}
+
 class AiDecisionGatewayContractTest {
     private val context = ConversationContext(
         contactId = "verified-contact",
@@ -1369,38 +1404,6 @@ class DraftHistoryMergerTest {
 }
 
 class DraftInputFlowTest {
-    private class Scheduler : TaskScheduler {
-        val tasks = mutableListOf<() -> Unit>()
-        val delays = mutableListOf<Long>()
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            delays.add(delayMillis); tasks.add(task)
-            return ScheduledTask { tasks.remove(task) }
-        }
-        fun next() = tasks.removeAt(0).invoke()
-    }
-    private class Input : ChatDraftInputPort {
-        var text = ""
-        var failure: ChatDraftInputStatus? = null
-        val writes = mutableListOf<Pair<String, String>>()
-        val reads = mutableListOf<String>()
-        override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
-            if (failure != null) return ChatDraftInputResult(failure!!)
-            if (this.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
-            writes.add(expectedText to text); this.text = text
-            return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
-        }
-        override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult {
-            reads.add(text)
-            return ChatDraftInputResult(failure ?: if (this.text == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
-        }
-    }
-    private class Send : ChatDraftSendPort {
-        var calls = 0
-        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-            calls++
-            return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }
-    }
     private val window = WindowRef("pkg", "activity", 1, 1)
     private val target = ChatDraftInputTarget("pkg", "activity", "w", "c", "s", NodeTarget(window, NodePath(emptyList())))
     private fun coordinator(input: Input, scheduler: Scheduler) = AiReplyDraftCoordinator(
@@ -1896,38 +1899,6 @@ class R02DraftInputTraceTest {
         assertTrue(other.tasks.isEmpty())
     }
 
-    private class Scheduler : TaskScheduler {
-        val tasks = mutableListOf<() -> Unit>()
-        val delays = mutableListOf<Long>()
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            delays.add(delayMillis); tasks.add(task)
-            return ScheduledTask { tasks.remove(task) }
-        }
-        fun next() = tasks.removeAt(0).invoke()
-    }
-    private class Input : ChatDraftInputPort {
-        var text = ""
-        var failure: ChatDraftInputStatus? = null
-        val writes = mutableListOf<Pair<String, String>>()
-        val reads = mutableListOf<String>()
-        override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult {
-            if (failure != null) return ChatDraftInputResult(failure!!)
-            if (this.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
-            writes.add(expectedText to text); this.text = text
-            return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
-        }
-        override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult {
-            reads.add(text)
-            return ChatDraftInputResult(failure ?: if (this.text == text) ChatDraftInputStatus.VERIFIED else ChatDraftInputStatus.TEXT_MISMATCH)
-        }
-    }
-    private class Send : ChatDraftSendPort {
-        var calls = 0
-        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
-            calls++
-            return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
-        }
-    }
     private val window = WindowRef("pkg", "activity", 1, 1)
     private val target = ChatDraftInputTarget("pkg", "activity", "w", "c", "s", NodeTarget(window, NodePath(emptyList())))
     private fun coordinator(input: Input, scheduler: Scheduler) = AiReplyDraftCoordinator(

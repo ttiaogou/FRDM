@@ -44,6 +44,98 @@ import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import org.junit.Assert.assertNotNull
 import com.freedom.core.accessibility.api.GestureDispatchPurpose
 
+private class RecordingExecutor : InterruptibleGestureExecutor {
+    var lastCommand: GestureCommand? = null
+    var lastApprovedCommand: ApprovedGestureCommand? = null
+    var executeCount: Int = 0
+    var cancelledCommandId: String? = null
+    var cancelReason: String? = null
+
+    override fun execute(
+        approvedCommand: ApprovedGestureCommand,
+        listener: com.freedom.core.accessibility.gesture.GestureExecutionListener
+    ): GestureSubmission {
+        executeCount++
+        lastApprovedCommand = approvedCommand
+        lastCommand = approvedCommand.command
+        return GestureSubmission.ACCEPTED
+    }
+
+    override fun cancelActive(commandId: String?, reason: String): Boolean {
+        cancelledCommandId = commandId
+        cancelReason = reason
+        return true
+    }
+}
+
+private class FakeTaskScheduler : TaskScheduler {
+    private val pending = mutableListOf<() -> Unit>()
+    val pendingCount: Int get() = pending.size
+
+    override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        pending += task
+        return ScheduledTask { pending.remove(task) }
+    }
+
+    fun runNext() {
+        check(pending.isNotEmpty()) { "No scheduled task" }
+        pending.removeAt(0).invoke()
+    }
+
+    fun runAll() {
+        while (pending.isNotEmpty()) runNext()
+    }
+}
+
+private class FakeDispatcher(private val events: MutableList<String>) :
+    com.freedom.core.accessibility.api.GestureExecutionPort {
+    val callbacks = mutableListOf<GestureResultListener>()
+    val callback: GestureResultListener? get() = callbacks.lastOrNull()
+
+    override fun dispatchGesture(
+        spec: GestureSpec,
+        listener: GestureResultListener
+    ): GestureSubmission {
+        events += "dispatch"
+        callbacks += listener
+        return GestureSubmission.ACCEPTED
+    }
+}
+
+private class FakeVisualizer(
+    private val events: MutableList<String>,
+    private val canShow: Boolean = true
+) : GestureVisualizationPort {
+    var lastTerminalState: String? = null
+    var lastCommandId: String? = null
+    val shownCommandIds = mutableListOf<String>()
+
+    override fun show(command: GestureCommand): Boolean {
+        events += "show"
+        lastCommandId = command.id
+        shownCommandIds += command.id
+        return canShow
+    }
+
+    override fun onCompleted(command: GestureCommand) {
+        lastTerminalState = "completed"
+    }
+
+    override fun onCancelled(command: GestureCommand) {
+        lastTerminalState = "cancelled"
+    }
+
+    override fun onRejected(command: GestureCommand, reason: String) {
+        lastTerminalState = "rejected"
+    }
+
+    override fun onFailed(command: GestureCommand, reason: String) {
+        lastTerminalState = "failed"
+    }
+
+    override fun clear() = Unit
+}
+
 /** Runtime behavior protection within the existing gesture module. */
 class GestureRuntimeProtectionTest {
     @Test
@@ -193,29 +285,6 @@ class GestureRuntimeProtectionTest {
             currentCoordinateContext = { displayMetrics().toGestureCoordinateContext() }
         )
 
-        private class RecordingExecutor : InterruptibleGestureExecutor {
-            var lastCommand: GestureCommand? = null
-            var lastApprovedCommand: ApprovedGestureCommand? = null
-            var executeCount: Int = 0
-            var cancelledCommandId: String? = null
-            var cancelReason: String? = null
-
-            override fun execute(
-                approvedCommand: ApprovedGestureCommand,
-                listener: com.freedom.core.accessibility.gesture.GestureExecutionListener
-            ): GestureSubmission {
-                executeCount++
-                lastApprovedCommand = approvedCommand
-                lastCommand = approvedCommand.command
-                return GestureSubmission.ACCEPTED
-            }
-
-            override fun cancelActive(commandId: String?, reason: String): Boolean {
-                cancelledCommandId = commandId
-                cancelReason = reason
-                return true
-            }
-        }
     }
 
     @Test
@@ -782,73 +851,8 @@ class GestureRuntimeProtectionTest {
             )
         }
 
-        private class FakeTaskScheduler : TaskScheduler {
-            private val pending = mutableListOf<() -> Unit>()
-            val pendingCount: Int get() = pending.size
 
-            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-                pending += task
-                return ScheduledTask { pending.remove(task) }
-            }
 
-            fun runNext() {
-                check(pending.isNotEmpty()) { "No scheduled task" }
-                pending.removeAt(0).invoke()
-            }
-
-            fun runAll() {
-                while (pending.isNotEmpty()) runNext()
-            }
-        }
-
-        private class FakeDispatcher(private val events: MutableList<String>) :
-            com.freedom.core.accessibility.api.GestureExecutionPort {
-            val callbacks = mutableListOf<GestureResultListener>()
-            val callback: GestureResultListener? get() = callbacks.lastOrNull()
-
-            override fun dispatchGesture(
-                spec: GestureSpec,
-                listener: GestureResultListener
-            ): GestureSubmission {
-                events += "dispatch"
-                callbacks += listener
-                return GestureSubmission.ACCEPTED
-            }
-        }
-
-        private class FakeVisualizer(
-            private val events: MutableList<String>,
-            private val canShow: Boolean = true
-        ) : GestureVisualizationPort {
-            var lastTerminalState: String? = null
-            var lastCommandId: String? = null
-            val shownCommandIds = mutableListOf<String>()
-
-            override fun show(command: GestureCommand): Boolean {
-                events += "show"
-                lastCommandId = command.id
-                shownCommandIds += command.id
-                return canShow
-            }
-
-            override fun onCompleted(command: GestureCommand) {
-                lastTerminalState = "completed"
-            }
-
-            override fun onCancelled(command: GestureCommand) {
-                lastTerminalState = "cancelled"
-            }
-
-            override fun onRejected(command: GestureCommand, reason: String) {
-                lastTerminalState = "rejected"
-            }
-
-            override fun onFailed(command: GestureCommand, reason: String) {
-                lastTerminalState = "failed"
-            }
-
-            override fun clear() = Unit
-        }
     }
 }
 
@@ -1822,73 +1826,8 @@ class GestureExecutionCoordinatorTest {
         )
     }
 
-    private class FakeTaskScheduler : TaskScheduler {
-        private val pending = mutableListOf<() -> Unit>()
-        val pendingCount: Int get() = pending.size
 
-        override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
-            pending += task
-            return ScheduledTask { pending.remove(task) }
-        }
 
-        fun runNext() {
-            check(pending.isNotEmpty()) { "No scheduled task" }
-            pending.removeAt(0).invoke()
-        }
-
-        fun runAll() {
-            while (pending.isNotEmpty()) runNext()
-        }
-    }
-
-    private class FakeDispatcher(private val events: MutableList<String>) :
-        com.freedom.core.accessibility.api.GestureExecutionPort {
-        val callbacks = mutableListOf<GestureResultListener>()
-        val callback: GestureResultListener? get() = callbacks.lastOrNull()
-
-        override fun dispatchGesture(
-            spec: GestureSpec,
-            listener: GestureResultListener
-        ): GestureSubmission {
-            events += "dispatch"
-            callbacks += listener
-            return GestureSubmission.ACCEPTED
-        }
-    }
-
-    private class FakeVisualizer(
-        private val events: MutableList<String>,
-        private val canShow: Boolean = true
-    ) : GestureVisualizationPort {
-        var lastTerminalState: String? = null
-        var lastCommandId: String? = null
-        val shownCommandIds = mutableListOf<String>()
-
-        override fun show(command: GestureCommand): Boolean {
-            events += "show"
-            lastCommandId = command.id
-            shownCommandIds += command.id
-            return canShow
-        }
-
-        override fun onCompleted(command: GestureCommand) {
-            lastTerminalState = "completed"
-        }
-
-        override fun onCancelled(command: GestureCommand) {
-            lastTerminalState = "cancelled"
-        }
-
-        override fun onRejected(command: GestureCommand, reason: String) {
-            lastTerminalState = "rejected"
-        }
-
-        override fun onFailed(command: GestureCommand, reason: String) {
-            lastTerminalState = "failed"
-        }
-
-        override fun clear() = Unit
-    }
 }
 
 class GesturePolicyManagerTest {
@@ -2721,29 +2660,6 @@ class GesturePolicyPipelineTest {
         currentCoordinateContext = { displayMetrics().toGestureCoordinateContext() }
     )
 
-    private class RecordingExecutor : InterruptibleGestureExecutor {
-        var lastCommand: GestureCommand? = null
-        var lastApprovedCommand: ApprovedGestureCommand? = null
-        var executeCount: Int = 0
-        var cancelledCommandId: String? = null
-        var cancelReason: String? = null
-
-        override fun execute(
-            approvedCommand: ApprovedGestureCommand,
-            listener: com.freedom.core.accessibility.gesture.GestureExecutionListener
-        ): GestureSubmission {
-            executeCount++
-            lastApprovedCommand = approvedCommand
-            lastCommand = approvedCommand.command
-            return GestureSubmission.ACCEPTED
-        }
-
-        override fun cancelActive(commandId: String?, reason: String): Boolean {
-            cancelledCommandId = commandId
-            cancelReason = reason
-            return true
-        }
-    }
 }
 
 /** Records actual preview, platform request and completion, with a fixed safe tap fixture. */

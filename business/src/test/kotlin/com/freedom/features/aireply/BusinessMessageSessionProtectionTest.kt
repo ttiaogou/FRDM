@@ -144,6 +144,27 @@ import com.freedom.features.aireply.domain.message.ChatMessageStructureEvidence
 import com.freedom.features.recovery.RecoveryScheduler
 import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 
+private class FakeRepository : ConversationRepository {
+    val contacts = LinkedHashMap<String, ContactProfile>()
+    override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
+        contacts.values.filter { it.identityKeyHash == identityKeyHash }
+
+    override fun upsertContact(profile: ContactProfile) {
+        contacts[profile.contactId] = profile
+    }
+
+    override fun persistMessages(
+        contactId: String,
+        conversationId: String,
+        identityConfidence: String,
+        capturedAtMillis: Long,
+        messages: List<ConversationMessageInput>
+    ) = MessageStoreResult()
+
+    override fun contactsSnapshot() = contacts.values.toList()
+    override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
+}
+
 internal class SharedTestMessagePort : ChatMessagePort {
     var ocrReuseInvalidations = 0
     override fun invalidateOcrRecognitionReuse() {
@@ -1361,26 +1382,6 @@ class ContactIdentityManagerTest {
         assertEquals(0, repository.contacts.size)
     }
 
-    private class FakeRepository : ConversationRepository {
-        val contacts = LinkedHashMap<String, ContactProfile>()
-        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
-            contacts.values.filter { it.identityKeyHash == identityKeyHash }
-
-        override fun upsertContact(profile: ContactProfile) {
-            contacts[profile.contactId] = profile
-        }
-
-        override fun persistMessages(
-            contactId: String,
-            conversationId: String,
-            identityConfidence: String,
-            capturedAtMillis: Long,
-            messages: List<ConversationMessageInput>
-        ) = MessageStoreResult()
-
-        override fun contactsSnapshot() = contacts.values.toList()
-        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
-    }
 }
 
 class M02PrivateInboxIdentityReuseTest {
@@ -1519,26 +1520,6 @@ class R02IdentityTraceTest {
             "PLATFORM_ID_VERIFIED:true:2", "reordered:true:true"), trace)
     }
 
-    private class FakeRepository : ConversationRepository {
-        val contacts = LinkedHashMap<String, ContactProfile>()
-        override fun findContactsByIdentityKeyHash(identityKeyHash: String) =
-            contacts.values.filter { it.identityKeyHash == identityKeyHash }
-
-        override fun upsertContact(profile: ContactProfile) {
-            contacts[profile.contactId] = profile
-        }
-
-        override fun persistMessages(
-            contactId: String,
-            conversationId: String,
-            identityConfidence: String,
-            capturedAtMillis: Long,
-            messages: List<ConversationMessageInput>
-        ) = MessageStoreResult()
-
-        override fun contactsSnapshot() = contacts.values.toList()
-        override fun messagesForContact(contactId: String): List<StoredConversationMessage> = emptyList()
-    }
 }
 
 class ContactHistoryResolverTest {
