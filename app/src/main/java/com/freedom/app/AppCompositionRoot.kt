@@ -372,6 +372,13 @@ internal class AccessibilityServiceDependencies internal constructor(
                     }
                     val generation = runSessionCoordinator.currentRunGeneration()
                     val currentTaskId = runSessionCoordinator.currentPageRuntimeSession()?.taskId
+                    // Capture the original exact owner/window before the nested-page read.
+                    // A later route recovery or lease replacement is a different notification.
+                    val privateChildRoute = runSessionCoordinator.currentWriteRoute()?.takeIf {
+                        it.taskId == "AI_REPLY_PRIVATE_MESSAGES" && aiReplyObservationRuntime.isPrivateFollowUpActive()
+                    }
+                    val privateChildLease = privateChildRoute?.let { root.taskCoordinator.currentLease() }
+                    val privateChildWindow = privateChildRoute?.let { accessibilityGateway.currentGestureWindow() }
                     var ownedNestedPage = false
                     var greetingNavigationAwaitingHandoff = false
                     val recognized = runCatching {
@@ -433,8 +440,22 @@ internal class AccessibilityServiceDependencies internal constructor(
                         session?.taskId == "AI_REPLY_PRIVATE_MESSAGES" &&
                         runSessionCoordinator.isPageObservationAllowed()) {
                         // Unknown is also an observation signal, never a write grant.
-                        if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness()
-                        aiReplyObservationRuntime.requestPageRouteObservation()
+                        // The target application's READY can recover inside an unchanged
+                        // task route. Do not discard the live readiness result or pretend
+                        // that the task route went through UNCLASSIFIED.
+                        val readiness = if (ownedNestedPage) accessibilityGateway.inspectRecoveryReadiness() else null
+                        val targetAppReadyForPrivateFollowUp = privateChildRoute != null &&
+                            privateChildLease != null && privateChildWindow != null && readiness != null &&
+                            runSessionCoordinator.isCurrentPrivateChildReadiness(
+                                expectedRouteRevision = privateChildRoute.routeRevision,
+                                expectedLease = privateChildLease,
+                                window = privateChildWindow,
+                                readiness = readiness,
+                                currentWindow = accessibilityGateway.currentGestureWindow()
+                            )
+                        aiReplyObservationRuntime.requestPageRouteObservation(
+                            targetAppReadyForPrivateFollowUp = targetAppReadyForPrivateFollowUp
+                        )
                     }
                     // Keep the independent observation alive even in READY. Unknown,
                     // startup, cleanup and a protected greeting handoff use the existing
@@ -536,7 +557,21 @@ internal class AccessibilityServiceDependencies internal constructor(
 
     @Volatile private var incidentCaptureReleased = false
     private val incidentScreenshotSubscription =
-        RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture capture@{ event: RunDiagnosticEvent ->
+        RunDiagnosticsManager.get(root.appContext).registerIncidentScreenshotCapture(
+            contextAtTrigger = { input ->
+                // Reuse the existing gateway's lightweight current-window identity
+                // at the actual incident ingress. No fingerprint inference or UI grant.
+                val generation = root.runGenerationClock.current()
+                val lease = root.taskCoordinator.currentLease()
+                if (incidentCaptureReleased || input.requestGeneration != generation ||
+                    lease == null || lease.taskId != input.taskId || lease.runGeneration != generation
+                ) null else accessibilityGateway.currentGestureWindow()?.takeIf { window ->
+                    window.packageName == monitorRepository.targetPackage() && window.windowId >= 0 &&
+                        root.runGenerationClock.current() == generation &&
+                        root.taskCoordinator.currentLease() == lease
+                }
+            }
+        ) capture@{ event: RunDiagnosticEvent ->
             val diagnostics = RunDiagnosticsManager.get(root.appContext)
             fun unavailable(reason: String): Nothing =
                 throw com.freedom.data.RunIncidentEvidenceStore.ScreenshotUnavailable(reason)
@@ -554,7 +589,10 @@ internal class AccessibilityServiceDependencies internal constructor(
                 unavailable("TARGET_WINDOW_NOT_CONFIRMED")
             val expectedPackage = currentWindow.packageName
             val expectedActivity = currentWindow.activityClass
-            if (expectedPackage.isBlank() || expectedActivity.isBlank()) unavailable("ACTIVITY_NOT_CONFIRMED")
+            val windowOnlyRecovery =
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event)
+            if (expectedPackage.isBlank() || (expectedActivity.isBlank() && !windowOnlyRecovery))
+                unavailable("ACTIVITY_NOT_CONFIRMED")
             val runGeneration = root.runGenerationClock.current()
             if (event.packageName?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedPackage } == true ||
                 event.activityClass?.takeIf { it.isNotBlank() && it != "UNKNOWN" }?.let { it != expectedActivity } == true ||
@@ -562,6 +600,19 @@ internal class AccessibilityServiceDependencies internal constructor(
                 event.pageGeneration?.let { it != currentWindow.generation } == true ||
                 event.windowGeneration?.let { it != currentWindow.generation } == true
             ) unavailable("TRIGGER_WINDOW_CHANGED")
+            val recoveryOpening = com.freedom.core.logging.RunIncidentEvidencePolicy.isRecoveryOpening(event)
+            if (recoveryOpening && event.requestGeneration != runGeneration)
+                unavailable("TRIGGER_RUN_GENERATION_CHANGED")
+
+            // Try the existing text-free anomaly capture while the fault window still
+            // matches, rather than waiting for an unrelated later page event. The same
+            // admission throttle and exact trigger sequence prevent duplicate reads.
+            if (recoveryOpening && event.requestGeneration == runGeneration &&
+                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow) == event.sequence
+            ) runCatching {
+                momoSocialAdapter.captureAnomalyPage(event.taskId, runGeneration,
+                    "INCIDENT_TRIGGER", expectedTriggerSequence = event.sequence)
+            }
 
             val latch = CountDownLatch(1)
             val frameLock = Any()
@@ -666,6 +717,7 @@ internal class AccessibilityServiceDependencies internal constructor(
     }
     val momoSocialAdapterDelegate: Lazy<MomoSocialAdapter> = lazy(LazyThreadSafetyMode.NONE) {
         MomoSocialAdapter(
+            scheduleReadOnlyObservation = pageObservationCoordinator::scheduleReadOnlyObservation,
             context = service,
             rootAccess = accessibilityGateway,
             accessibilityGateway = accessibilityGateway,
@@ -694,7 +746,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             isBoundAiReplyUiOperationOwned = { lease ->
                 uiWriteAuthorization.permitsBound(UiWriteScope.AI_COMPOSER, lease) ||
                     uiWriteAuthorization.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease)
-            }
+            },
+            captureOcrTaskLease = { root.taskCoordinator.currentLease() }
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
@@ -795,6 +848,30 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             onLog = addLog,
             onDiagnosticLog = addDiagnosticLog,
+            onStartupPageFault = { input ->
+                // Use the same run-scoped typed ingress and exact trigger capture as
+                // the private follow-up fault path. Never substitute the latest window.
+                val runId = diagnostics.activeRunId()
+                val taskId = input.taskId
+                val generation = input.requestGeneration
+                if (runId != null && taskId != null && generation != null &&
+                    generation == runSessionCoordinator.currentRunGeneration()
+                ) {
+                    val sequence = diagnostics.recordPageAnomalyTrigger(runId, input)
+                    if (sequence != null) {
+                        if ((input.windowId ?: -1) < 0 || (input.pageGeneration ?: -1L) < 0L) {
+                            diagnostics.recordPageAnomalyUnavailable(runId, taskId, null, sequence,
+                                "NODE_TRIGGER_WINDOW_UNCONFIRMED")
+                        } else {
+                            momoSocialAdapter.captureAnomalyPage(taskId, generation,
+                                "PRIVATE_STARTUP_BLOCKED:${input.reason}", expectedTriggerSequence = sequence)
+                        }
+                    }
+                }
+            },
+            onVerifiedGreetingEntryRouteRecheck = {
+                runSessionCoordinator.requestHeldPageObservation("AI_REPLY_RECEIVED_GREETINGS")
+            },
             fullInspectionDebounceMs = FreedomAccessibilityService.AI_CHAT_INSPECT_DEBOUNCE_MS,
             regionRefreshDebounceMs = FreedomAccessibilityService.AI_CHAT_REGION_DEBOUNCE_MS,
             draftStartupFailure = { aiReplyDraftCoordinator.startupFailure() },
@@ -834,7 +911,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                     taskId = privatePolicy.taskId
                 )
             },
-            onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken ->
+            onGreetingDraftConversationObserved = { batch, snapshot, _, visitToken, source ->
                 // Greeting contacts are new conversations: use the verified current-window OCR
                 // only. Never reuse a private-chat preload or query stored contact history.
                 draftHistoryPreload.clear()
@@ -850,7 +927,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                     snapshot,
                     visitToken = visitToken,
                     history = greetingPolicy.contextPolicy().selectHistory(null),
-                    taskId = greetingPolicy.taskId
+                    taskId = greetingPolicy.taskId,
+                    greetingSource = source
                 )
             },
             onSendTransaction = { batch, snapshot ->
@@ -862,11 +940,17 @@ internal class AccessibilityServiceDependencies internal constructor(
             greetingNoReplyCompleted = { visit, window ->
                 aiReplyDraftCoordinator.isGreetingNoReplyCompleted(visit, window)
             },
-            onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt ->
-                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt)
+            onRecoveredPrivateSendTransaction = { batch, snapshot, openedAt, requestKey ->
+                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, openedAt, requestKey)
+            },
+            onRecoveredGreetingSendTransaction = { batch, snapshot, source ->
+                aiReplyDraftCoordinator.confirmSendTransaction(batch, snapshot, greetingSource = source)
             },
             observedPrivateJournalAdmitted = { batch, snapshot, openedAt, requestKey ->
                 aiReplyDraftCoordinator.observedPrivateJournalAdmitted(batch, snapshot, openedAt, requestKey)
+            },
+            privateSettledVisitReceiptMatches = { visit, receipt ->
+                aiReplyDraftCoordinator.matchesSettledPrivateVisitReceipt(visit, receipt)
             },
             privateReplyRequestKey = { batch, snapshot ->
                 aiReplyDraftCoordinator.privateVisibleReplyRequestKey(batch, snapshot)
@@ -923,6 +1007,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             sharedPageObservationCoordinator = pageObservationCoordinator,
             isConversationDraftPending = { aiReplyDraftCoordinator.isConversationReturnBlocked },
             isSendConfirmationPending = { aiReplyDraftCoordinator.isSendConfirmationPending },
+            isHistoricalSendReadPending = { snapshot -> aiReplyDraftCoordinator.needsHistoricalSendRead(snapshot) },
             nextSegmentConfirmedObservationId = { aiReplyDraftCoordinator.nextSegmentConfirmedObservationId },
             deferGreetingSendForManualReturn = {
                 aiReplyDraftCoordinator.deferUnconfirmedSendForManualReturn()
@@ -975,7 +1060,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             recoveryScheduleRepository = root.recoveryScheduleRepository,
             recoveryTransactionManager = root.recoveryTransactionManager,
             currentRunGeneration = { runSessionCoordinator.currentRunGeneration() },
-            isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive }
+            isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
+            onDiagnosticLog = addDiagnosticLog
         )
     }
     val accountBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {
@@ -1024,7 +1110,11 @@ internal class AccessibilityServiceDependencies internal constructor(
                 root.receivedGreetingsRecoveryScheduleRepository.clear()
                 root.accountBrowseCheckpointRepository.clear()
             },
-            initiallyServiceConnected = false
+            initiallyServiceConnected = false,
+            scheduleRecoveryNotification = { notify ->
+                pageObservationCoordinator.scheduleReadOnlyObservation(0L, notify)
+            },
+            onDiagnosticLog = addDiagnosticLog
         )
     }
     // Service-scoped platform-neutral routing gateway. Existing runtime dispatch order

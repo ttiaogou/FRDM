@@ -1,16 +1,25 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.ActionTargetEvidence
 import java.util.Locale
 
 /** Result of verifying that a click event came from the row container, not a row sub-control. */
 internal sealed interface MomoSayHiRowClickHitResult {
+    val evidence: ActionTargetEvidence
     data class Accepted(
         val sourceViewId: String,
         /** True when the tap landed on the avatar; the Activity guard must handle profile return. */
         val avatarHit: Boolean = false
-    ) : MomoSayHiRowClickHitResult
-    data class Rejected(val reason: String, val sourceViewId: String) : MomoSayHiRowClickHitResult
+    ) : MomoSayHiRowClickHitResult {
+        override val evidence = ActionTargetEvidence.VERIFIED
+    }
+    data class Rejected(val reason: String, val sourceViewId: String) : MomoSayHiRowClickHitResult {
+        override val evidence = ActionTargetEvidence.CONFLICT
+    }
+    data class Inconclusive(val reason: String, val sourceViewId: String) : MomoSayHiRowClickHitResult {
+        override val evidence = ActionTargetEvidence.MISSING
+    }
 }
 
 /**
@@ -21,6 +30,11 @@ internal sealed interface MomoSayHiRowClickHitResult {
  * from without attempting chat OCR.
  */
 internal object MomoSayHiRowClickHitPolicy {
+    fun matchesDispatchWindow(source: Int, event: Int): Boolean = source >= 0 && source == event
+
+    fun mayAccept(previousConflict: Boolean, evidence: ActionTargetEvidence): Boolean =
+        !previousConflict && evidence == ActionTargetEvidence.VERIFIED
+
     fun evaluate(
         safeTapBounds: ScreenRect,
         sourceViewId: String?,
@@ -35,7 +49,7 @@ internal object MomoSayHiRowClickHitPolicy {
         val label = sourceContentDescription.orEmpty().lowercase(Locale.ROOT)
         if (isAvatarSource(localId, label)) {
             if (sourceBounds == null || sourceBounds.isEmpty) {
-                return MomoSayHiRowClickHitResult.Rejected("AVATAR_CLICK_SOURCE_UNAVAILABLE", localId)
+                return MomoSayHiRowClickHitResult.Inconclusive("AVATAR_CLICK_SOURCE_UNAVAILABLE", localId)
             }
             if (!overlaps(sourceBounds, safeTapBounds)) {
                 return MomoSayHiRowClickHitResult.Rejected("AVATAR_SOURCE_OUTSIDE_ROW_CANDIDATE", localId)
@@ -52,7 +66,7 @@ internal object MomoSayHiRowClickHitPolicy {
             return MomoSayHiRowClickHitResult.Rejected("INDEPENDENT_ROW_CONTROL", localId)
         }
         if (sourceBounds == null || sourceBounds.isEmpty) {
-            return MomoSayHiRowClickHitResult.Rejected("CLICK_SOURCE_UNAVAILABLE", localId)
+            return MomoSayHiRowClickHitResult.Inconclusive("CLICK_SOURCE_UNAVAILABLE", localId)
         }
         if (!contains(sourceBounds, safeTapBounds)) {
             return MomoSayHiRowClickHitResult.Rejected("CLICK_SOURCE_DOES_NOT_CONTAIN_SAFE_ROW_AREA", localId)

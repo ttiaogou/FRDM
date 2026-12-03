@@ -38,7 +38,8 @@ internal class ChatMessageReadCoordinator(
     private val onAdapterFailure: () -> Unit,
     private val timeoutMs: Long = DEFAULT_CALLBACK_TIMEOUT_MS,
     private val messageLimit: Int = DEFAULT_MESSAGE_LIMIT,
-    private val onRejectedResult: () -> Boolean = { false }
+    private val onRejectedResult: () -> Boolean = { false },
+    private val createTrace: (String, Long) -> (String, String) -> Unit = { _, _ -> { _, _ -> } }
 ) {
     companion object {
         const val DEFAULT_CALLBACK_TIMEOUT_MS = 65_000L
@@ -87,6 +88,21 @@ internal class ChatMessageReadCoordinator(
     var draftReadRetries = 0
     var draftRetryTask: ScheduledTask? = null
     var draftRetryGeneration = 0L
+    var draftRetryTrace: ((String, String) -> Unit)? = null
+    var messageReadRetryTrace: ((String, String) -> Unit)? = null
+    private var activeReadTrace: ((String, String) -> Unit)? = null
+
+    fun diagnosticState(): String =
+        "readInFlight=$requestInFlight;ocrInFlight=$ocrInFlight;readGeneration=$requestGeneration;" +
+            "queuedSnapshot=${pendingSnapshot != null};draftRetry=${draftRetryTask != null}:$draftRetryGeneration;" +
+            "listRetry=${messageReadRetryTask != null}:$messageReadRetryGeneration;" +
+            "ocrRetry=${ocrAdmissionRetryTask != null}:$ocrAdmissionRetryGeneration;" +
+            "privateModelRetry=${privateModelFailureRecoveryTask != null};greetingModelRetry=${greetingModelFailureRecoveryTask != null}"
+
+    fun recordDraftRetryCancellation(reason: String) {
+        if (draftRetryTask != null) draftRetryTrace?.invoke("CANCELLED", reason)
+        draftRetryTrace = null
+    }
     /** Private retry state never grants UI permission or counts as a send receipt. */
     var privateOcrRecoveryAttempt = 0
     var privateModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
@@ -112,6 +128,7 @@ internal class ChatMessageReadCoordinator(
         draftRetryGeneration++
         privateModelFailureRetryGeneration++
         draftReadRetries = 0
+        recordDraftRetryCancellation("VISIT_OR_RUNTIME_RETIRED")
         draftRetryTask?.cancel()
         draftRetryTask = null
         privateOcrRecoveryAttempt = 0
@@ -151,7 +168,9 @@ internal class ChatMessageReadCoordinator(
         invalidatePending()
     }
 
-    fun cancelMessageReadRetry() {
+    fun cancelMessageReadRetry(reason: String = "OWNER_CANCELLED") {
+        if (messageReadRetryTask != null) messageReadRetryTrace?.invoke("CANCELLED", reason)
+        messageReadRetryTrace = null
         messageReadRetryGeneration++
         messageReadRetryTask?.cancel()
         messageReadRetryTask = null
@@ -174,6 +193,7 @@ internal class ChatMessageReadCoordinator(
 
     fun request(snapshot: ChatPageSnapshot, onRecoveryEvidence: ((String) -> Unit)?) {
         if (!isReadRequestAllowed()) {
+            createTrace("STRUCTURE_READ_ADMISSION", requestGeneration)("GATE_REJECTED", "READ_NOT_ALLOWED")
             runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_DEFERRED_NOT_ALLOWED") }
             return
         }
@@ -182,7 +202,11 @@ internal class ChatMessageReadCoordinator(
             // The OCR stage owns the whole read until its result is delivered.
             // Never replay a queued structural snapshot after OCR; it can contain
             // transient overlay/layout changes and stale message geometry.
-            if (!ocrInFlight) pendingSnapshot = snapshot
+            if (!ocrInFlight) {
+                activeReadTrace?.invoke(if (pendingSnapshot == null) "SNAPSHOT_QUEUED" else "SNAPSHOT_REPLACED",
+                    "STRUCTURE_READ_IN_FLIGHT")
+                pendingSnapshot = snapshot
+            } else activeReadTrace?.invoke("SNAPSHOT_NOT_QUEUED", "OCR_READ_IN_FLIGHT")
             return
         }
         pendingSnapshot = null
@@ -227,7 +251,13 @@ internal class ChatMessageReadCoordinator(
         confirmedBaselineObservationId: String? = null,
         onResult: (ChatMessageBatch, Boolean) -> Unit
     ): Boolean {
-        if (!isReadRequestAllowed() || requestInFlight) return false
+        if (!isReadRequestAllowed() || requestInFlight) return false.also {
+            // Diagnostics must not change the admission result, even if the sink fails.
+            runCatching {
+                createTrace("OCR_READ_ADMISSION", requestGeneration)("GATE_REJECTED",
+                    if (requestInFlight) "READ_ALREADY_IN_FLIGHT" else "READ_NOT_ALLOWED")
+            }
+        }
         pendingSnapshot = null
         ocrInFlight = true
         startRead(
@@ -241,6 +271,8 @@ internal class ChatMessageReadCoordinator(
             failed = onFailure
         ) { batch, revalidate, generation ->
             if (generation == requestGeneration && requestInFlight) {
+                activeReadTrace?.invoke("BATCH_DELIVERED_FOR_VALIDATION", batch.status.name)
+                activeReadTrace = null
                 closeRead()
                 // The owning runtime applies the existing draft/send-specific page,
                 // identity and lease checks before accepting the batch.
@@ -266,6 +298,9 @@ internal class ChatMessageReadCoordinator(
     ) {
         requestInFlight = true
         val expectedGeneration = ++requestGeneration
+        val trace = createTrace(if (ocrInFlight) "OCR_READ" else "STRUCTURE_READ", expectedGeneration)
+        activeReadTrace = trace
+        trace("STARTED", "ADAPTER_REQUEST")
         timeoutTask?.cancel()
 
         // The adapter callback may run on a worker thread. The gate arbitrates callback, timeout
@@ -289,6 +324,8 @@ internal class ChatMessageReadCoordinator(
             }
 
             // Invalidate before reopening the in-flight gate; any late adapter callback becomes stale.
+            trace("TIMED_OUT", "ADAPTER_CALLBACK_TIMEOUT")
+            activeReadTrace = null
             requestGeneration += 1L
             closeRead()
             pendingSnapshot = null
@@ -318,7 +355,10 @@ internal class ChatMessageReadCoordinator(
                     val shouldRevalidateActivePage =
                         forceScheduledDelivery || callReturned.get() || Thread.currentThread() != callThread
                     val deliver = {
+                        trace(if (expectedGeneration == requestGeneration && requestInFlight) "CALLBACK_ENTERED"
+                            else "INVALIDATED", if (shouldRevalidateActivePage) "ASYNC_DELIVERY" else "INLINE_DELIVERY")
                         deliverResult(batch, shouldRevalidateActivePage, expectedGeneration)
+                        trace("CALLBACK_RETURNED", batch.status.name)
                     }
                     if (!shouldRevalidateActivePage) {
                         // Preserve synchronous adapter semantics. OCR/screenshot callbacks that
@@ -339,6 +379,8 @@ internal class ChatMessageReadCoordinator(
                 }
             }
             if (shouldHandleException && expectedGeneration == requestGeneration) {
+                trace("ADAPTER_FAILED", "ADAPTER_EXCEPTION")
+                activeReadTrace = null
                 requestGeneration += 1L
                 timeoutTaskRef.get()?.cancel()
                 closeRead()
@@ -353,6 +395,8 @@ internal class ChatMessageReadCoordinator(
 
     /** Invalidates the active callback and drops any queued snapshot at a task/runtime boundary. */
     fun invalidatePending() {
+        if (requestInFlight) activeReadTrace?.invoke("CANCELLED", "READ_TRANSACTION_INVALIDATED")
+        activeReadTrace = null
         requestGeneration += 1L
         closeRead()
         pendingSnapshot = null
@@ -368,6 +412,8 @@ internal class ChatMessageReadCoordinator(
     ) {
         if (expectedGeneration != requestGeneration || !requestInFlight) return
 
+        val trace = activeReadTrace
+        activeReadTrace = null
         closeRead()
         val mayDrainPending = shouldDrainPendingSnapshot()
 
@@ -378,17 +424,19 @@ internal class ChatMessageReadCoordinator(
                 requestedSnapshot
             }
             if (activeSnapshot != null && isResultCurrent(requestedSnapshot, batch, activeSnapshot)) {
+                trace?.invoke("CHECKPOINT_VERIFIED", batch.status.name)
                 onValidatedResult(requestedSnapshot, batch, activeSnapshot)
                 // The current structural callback passed the real window/task gate.
                 // This is not OCR success, a send receipt or a completed business visit.
                 runCatching { onRecoveryEvidence?.invoke("STRUCTURE_READ_VALIDATED_${batch.status.name}") }
             } else if (onRejectedResult()) {
+                trace?.invoke("CHECKPOINT_REJECTED", "OWNER_REQUESTED_FRESH_OBSERVATION")
                 // The owner requested an independent fresh observation. Never replay a
                 // queued snapshot into that recovery transaction.
                 pendingSnapshot = null
                 return
-            }
-        }
+            } else trace?.invoke("CHECKPOINT_REJECTED", "NO_OWNER_RECHECK_ACCEPTED")
+        } else trace?.invoke("RESULT_REJECTED", "READ_NOT_ALLOWED")
 
         // The validated structural callback may synchronously start OCR or a
         // replacement structure read. Do not drain stale snapshots into that transaction.

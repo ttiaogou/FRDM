@@ -1,9 +1,29 @@
 package com.freedom.features.aireply
 
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
+import com.freedom.features.aireply.ports.ChatHeaderMatchMode
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
+
+/** Shared destination evidence for a normal handoff or a recovery checkpoint.
+ * This predicate neither verifies consecutive samples nor admits any task or UI operation.
+ */
+internal fun isConfirmedPrivateInboxRoute(
+    observation: ObservationResult,
+    inspection: ChatPageSnapshot,
+    expectedPackage: String,
+    matchedRouteId: String?,
+    expectedRouteId: String
+): Boolean =
+    observation.status == ObservationStatus.CONFIRMED_PAGE &&
+        inspection.packageName == expectedPackage &&
+        inspection.pageKind == ChatPageKind.CHAT_LIST &&
+        matchedRouteId == expectedRouteId
 
 /** Pure page evidence only. No fresh reads, cache updates, task leases or recovery scheduling. */
 internal fun recoveryStructuralKey(snapshot: ChatPageSnapshot): String = listOf(
@@ -72,36 +92,58 @@ internal fun pageIdentityChanged(previous: ChatPageSnapshot, current: ChatPageSn
         previous.windowIdentityKey() != current.windowIdentityKey() ||
         previous.pageKind != current.pageKind
 
-internal fun hasSameWindowSession(
-    first: ChatPageSnapshot,
-    second: ChatPageSnapshot
-): Boolean {
-    val firstMessageWindow = first.messageListTarget?.window ?: return false
-    val firstInputWindow = first.inputFieldTarget?.window ?: return false
-    val secondMessageWindow = second.messageListTarget?.window ?: return false
-    val secondInputWindow = second.inputFieldTarget?.window ?: return false
-    fun sameWindowGeneration(left: com.freedom.core.accessibility.api.WindowRef,
-                             right: com.freedom.core.accessibility.api.WindowRef): Boolean =
-        left.packageName == right.packageName && left.windowId >= 0 && right.windowId >= 0 &&
-            left.windowId == right.windowId && left.generation == right.generation
-    return sameWindowGeneration(firstMessageWindow, firstInputWindow) &&
-        sameWindowGeneration(secondMessageWindow, secondInputWindow) &&
-        sameWindowGeneration(firstMessageWindow, secondMessageWindow) &&
-        first.conversationIdentityKey() != null &&
-        first.conversationIdentityKey() == second.conversationIdentityKey()
-}
+/** The same live window and conversation proof is used by both chat businesses.
+ * Surface keys deliberately have their old, weaker locator-only meaning; they never grant admission. */
+private fun sameChatWindowGeneration(left: WindowRef, right: WindowRef): Boolean =
+    left.packageName == right.packageName && left.windowId == right.windowId &&
+        left.generation == right.generation
 
-internal fun windowSessionKey(snapshot: ChatPageSnapshot): String? {
+private fun chatLocatorWindow(snapshot: ChatPageSnapshot): WindowRef? {
     val messageWindow = snapshot.messageListTarget?.window ?: return null
     val inputWindow = snapshot.inputFieldTarget?.window ?: return null
-    if (messageWindow.packageName != inputWindow.packageName ||
-        messageWindow.windowId < 0 || inputWindow.windowId < 0 ||
-        messageWindow.windowId != inputWindow.windowId ||
-        messageWindow.generation != inputWindow.generation
-    ) return null
-    val conversationIdentity = snapshot.conversationIdentityKey() ?: return null
-    return "${messageWindow.packageName}|${messageWindow.windowId}|${messageWindow.generation}|conversation=$conversationIdentity"
+    return messageWindow.takeIf { sameChatWindowGeneration(it, inputWindow) }
 }
+
+internal data class ChatWindowEvidence(val window: WindowRef, val chatTitleKey: String) {
+    val windowSessionKey: String
+        get() = "${window.packageName}|${window.windowId}|${window.generation}|conversation=$chatTitleKey"
+
+    fun matches(other: ChatWindowEvidence): Boolean =
+        sameChatWindowGeneration(window, other.window) && chatTitleKey == other.chatTitleKey
+}
+
+/** This is observation evidence, not identity admission, a lease or write authorization. */
+internal fun collectChatWindowEvidence(snapshot: ChatPageSnapshot): ChatWindowEvidence? {
+    val window = chatLocatorWindow(snapshot)?.takeIf { it.windowId >= 0 } ?: return null
+    val title = snapshot.conversationIdentityKey() ?: return null
+    return ChatWindowEvidence(window, title)
+}
+
+internal fun hasSameWindowSession(first: ChatPageSnapshot, second: ChatPageSnapshot): Boolean {
+    val firstEvidence = collectChatWindowEvidence(first) ?: return false
+    val secondEvidence = collectChatWindowEvidence(second) ?: return false
+    return firstEvidence.matches(secondEvidence)
+}
+
+internal fun windowSessionKey(snapshot: ChatPageSnapshot): String? =
+    collectChatWindowEvidence(snapshot)?.windowSessionKey
+
+internal fun isChatDetailForPackage(snapshot: ChatPageSnapshot, expectedPackage: String): Boolean =
+    snapshot.packageName == expectedPackage && snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE
+
+/** Shared strict window gate. A selected private visit may still perform its existing
+ * preparation before this proof exists; that is not a bound chat or OCR admission. */
+internal fun verifyChatWindowEvidence(
+    snapshot: ChatPageSnapshot, expectedPackage: String,
+    evidence: ChatWindowEvidence? = collectChatWindowEvidence(snapshot)
+): ChatWindowEvidence? = if (isChatDetailForPackage(snapshot, expectedPackage)) evidence else null
+
+internal fun chatHeaderMatchMode(snapshot: ChatPageSnapshot, expectedDisplayName: String?): ChatHeaderMatchMode? =
+    ChatSessionManagementPolicy.matchChatHeader(expectedDisplayName, snapshot.chatTitleText)
+
+internal fun verifiedPlatformContactId(identity: ContactRowIdentity?): String? =
+    identity?.takeIf { it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED }
+        ?.contactId?.takeIf(String::isNotBlank)
 
 /** Matches a generic navigation result to the current page without using business state. */
 internal fun selfNavigationMatchesInspection(
@@ -122,12 +164,7 @@ internal fun selfNavigationMatchesInspection(
 internal fun chatSurfaceKey(snapshot: ChatPageSnapshot): String? {
     val messageTarget = snapshot.messageListTarget ?: return null
     val inputTarget = snapshot.inputFieldTarget ?: return null
-    val window = messageTarget.window
-    val inputWindow = inputTarget.window
-    if (window.packageName != inputWindow.packageName ||
-        window.windowId != inputWindow.windowId ||
-        window.generation != inputWindow.generation
-    ) return null
+    val window = chatLocatorWindow(snapshot) ?: return null
     return listOf(
         window.packageName,
         window.windowId,

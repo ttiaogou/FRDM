@@ -20,6 +20,9 @@ interface PrivateChatFollowUpPort {
     /** Only independent external result evidence can confirm the business action. */
     fun privateFollowUpSucceeded(): Boolean
 
+    /** Exact-lease READY notification: retire only a proven unsubmitted admission wait. */
+    fun onPageRouteReady(): Boolean = false
+
     /** One fresh observation/at most one action. No separate timers or business counters. */
     fun observe()
     fun abort(reason: String)

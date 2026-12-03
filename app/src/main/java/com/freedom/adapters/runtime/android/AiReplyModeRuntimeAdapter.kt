@@ -33,6 +33,15 @@ internal class AiReplyModeRuntimeAdapter(
         runtime().requestPageRouteObservation()
     }
 
+    override fun pendingObservationDiagnostics(): String = runtime().pendingObservationDiagnostics()
+
+    override fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent()) return false
+        // The AI owner selects its current private/greeting checkpoint and preserves
+        // protected send/gesture verification reads. No startup/reset or lease claim.
+        return runtime().requestPageRouteObservation(recoveredTaskId = taskId)
+    }
+
     override fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) {
         runtime().persistTaskProgressBeforeExit(reason, serviceBoundary)
     }

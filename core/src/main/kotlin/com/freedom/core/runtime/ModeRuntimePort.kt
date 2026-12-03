@@ -13,6 +13,15 @@ interface ModeRuntimePort {
     /** Same-runtime task handoff: request verification without resetting existing transactions. */
     fun onPageTaskChanged(session: PageRuntimeSessionState) = Unit
 
+    /** Same-task READY recovery: request fresh evidence via the existing business owner.
+     * The predicate validates the exact recovered route, run and lease at delivery.
+     * Return true only if the observation request was accepted; never restart the task or
+     * grant a send/gesture capability. False leaves the notification eligible for recheck. */
+    fun onPageRecovered(taskId: String, isCurrent: () -> Boolean): Boolean = false
+
+    /** Diagnostic snapshot of existing pending handles; no scheduling or state mutation. */
+    fun pendingObservationDiagnostics(): String = "UNAVAILABLE"
+
     /** Save existing business progress, without activating recovery or granting UI authority. */
     fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) = Unit
 

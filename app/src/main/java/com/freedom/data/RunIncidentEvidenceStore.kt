@@ -78,7 +78,8 @@ internal class RunIncidentEvidenceStore(
         var afterRecords: Int = 0,
         var nearbyRecords: Int = 0,
         var nearbyBytes: Long = 0,
-        var afterBytes: Long = 0
+        var afterBytes: Long = 0,
+        var sourceNodeReason: String = "NO_VERIFIED_SOURCE_NODE_TREE"
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -105,7 +106,105 @@ internal class RunIncidentEvidenceStore(
     }
 
     private var pendingScreenshot: ScreenshotTicket? = null
+    // One higher-priority metadata ticket may wait for the current capture to settle.
+    // No screenshot bytes, platform work or unbounded backlog are queued here.
+    private var priorityScreenshot: ScreenshotTicket? = null
     private var screenshotBytes = 0L
+    // One writer-owned, bounded source frame. It is not a new screenshot capture or event buffer.
+    private data class OcrSourceFrame(
+        val context: com.freedom.core.logging.OcrObservationContext,
+        val png: ByteArray,
+        val capturedAtEpochMs: Long,
+    )
+    private var ocrSourceFrame: OcrSourceFrame? = null
+
+    private data class OcrSourceTree(
+        val context: com.freedom.core.logging.OcrObservationContext,
+        val snapshot: AccessibilityTreeSnapshot
+    )
+    private var ocrSourceTree: OcrSourceTree? = null
+    // Only the most recent explicit missing record; never a source tree fallback.
+    private var ocrSourceNodeMissing: RunDiagnosticEvent? = null
+
+    private fun sameOcrSourceContext(candidate: RunDiagnosticEvent, trigger: RunDiagnosticEvent): Boolean =
+        candidate.runId == trigger.runId && candidate.taskId == trigger.taskId &&
+            candidate.inputOrigin == "OCR_BATCH_HASH" && trigger.inputOrigin == "OCR_BATCH_HASH" &&
+            candidate.traceId == trigger.traceId && candidate.observationId == trigger.observationId &&
+            candidate.captureId == trigger.captureId && candidate.requestGeneration == trigger.requestGeneration &&
+            candidate.windowId == trigger.windowId && candidate.packageName == trigger.packageName &&
+            candidate.activityClass == trigger.activityClass && candidate.pageGeneration == trigger.pageGeneration &&
+            candidate.windowGeneration == trigger.windowGeneration
+
+    fun rememberOcrSourceTree(context: com.freedom.core.logging.OcrObservationContext,
+                              snapshot: AccessibilityTreeSnapshot) {
+        if (!RunIncidentEvidencePolicy.isValidOcrSourceTree(context, snapshot) || snapshot.windowId < 0) return
+        ocrSourceTree = OcrSourceTree(context, snapshot)
+    }
+
+    private fun writeOcrSourceTree(capture: OpenCapture) {
+        if (capture.key?.family != "OCR") return
+        val source = ocrSourceTree?.takeIf {
+            it.context.matches(capture.trigger) &&
+                it.snapshot.capturedAtEpochMs <= capture.trigger.timestampEpochMs
+        }
+        if (source == null) {
+            val missing = ocrSourceNodeMissing?.takeIf { sameOcrSourceContext(it, capture.trigger) }
+            if (missing != null) {
+                capture.sourceNodeReason = missing.evidenceMissingReason ?: "NO_VERIFIED_SOURCE_NODE_TREE"
+                ocrSourceNodeMissing = null
+            }
+            return
+        }
+        // Consume once; share the existing page evidence count/byte limits and writer.
+        ocrSourceTree = null
+        // Leave one existing evidence slot available for actual fault-time capture.
+        capture.sourceNodeReason = if (pageEvidenceCount >= MAX_PAGE_EVIDENCE - 1) "NODE_EVIDENCE_CAPACITY_REJECTED"
+        else if (recordPageEvidence(source.context.taskId, source.context.runGeneration,
+                "OCR_SOURCE_PAGE", source.snapshot, capture.trigger.sequence, source.context))
+            "EXACT_OCR_SOURCE_PAGE"
+        else "SOURCE_NODE_WRITE_REJECTED"
+    }
+
+    fun rememberOcrSourceScreenshot(context: com.freedom.core.logging.OcrObservationContext,
+                                    png: ByteArray, capturedAtEpochMs: Long) {
+        if (png.isEmpty() || png.size > MAX_SCREENSHOT_BYTES || capturedAtEpochMs <= 0L ||
+            !context.observationId.matches(Regex("[0-9a-f]{32}"))) return
+        // Caller transfers a read-only PNG. The single slot is replaced, never accumulated.
+        ocrSourceFrame = OcrSourceFrame(context, png, capturedAtEpochMs)
+    }
+
+    private fun writeOcrSourceScreenshot(capture: OpenCapture) {
+        if (capture.key?.family != "OCR") return
+        val frame = ocrSourceFrame?.takeIf {
+            it.context.matches(capture.trigger) && it.capturedAtEpochMs <= capture.trigger.timestampEpochMs
+        }
+        val metadata = org.json.JSONObject()
+            .put("schemaVersion", 1).put("phase", "LAST_KNOWN")
+            .put("observationId", capture.trigger.observationId)
+        val reason = when {
+            frame == null -> "NO_VERIFIED_SOURCE_FRAME"
+            // Share the existing run byte budget; preserve one maximum-sized live capture.
+            frame.png.size.toLong() > MAX_RUN_SCREENSHOT_BYTES - MAX_SCREENSHOT_BYTES - screenshotBytes ->
+                "SCREENSHOT_RUN_BYTE_BUDGET"
+            else -> {
+                val written = runCatching { writeAtomicBytes(File(capture.directory, SOURCE_SCREENSHOT), frame.png) }
+                if (written.isSuccess) {
+                    screenshotBytes += frame.png.size
+                    metadata.put("capturedAtEpochMs", frame.capturedAtEpochMs)
+                        .put("contextStatus", "EXACT_OCR_SOURCE_BATCH")
+                    "EXACT_OCR_SOURCE_FRAME"
+                } else {
+                    stats = stats.copy(writeFailures = stats.writeFailures + 1)
+                    "SOURCE_SCREENSHOT_WRITE_FAILED"
+                }
+            }
+        }
+        runCatching {
+            writeAtomic(File(capture.directory, SOURCE_SCREENSHOT_STATUS), metadata
+                .put("status", if (reason == "EXACT_OCR_SOURCE_FRAME") "CAPTURED" else "MISSING")
+                .put("reason", reason).toString())
+        }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
+    }
     private val linkedNodeIncidents = mutableSetOf<String>()
     private val open = mutableListOf<OpenCapture>()
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
@@ -117,6 +216,7 @@ internal class RunIncidentEvidenceStore(
     private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
+    private var contextWarningClaims = 0
     private var uncorrelatedWarningClaims = 0
     private var nonFatalClaims = 0
 
@@ -124,18 +224,31 @@ internal class RunIncidentEvidenceStore(
     private val pageSignatures = mutableSetOf<String>()
     private val promotedPageSignatures = mutableSetOf<String>()
     @Volatile private var pageEvidenceCount = 0
+    @Volatile private var contextPageEvidenceCount = 0
     val hasPageEvidenceCapacity: Boolean get() = pageEvidenceCount < MAX_PAGE_EVIDENCE
+
+    private fun highPriority(event: RunDiagnosticEvent?): Boolean =
+        event != null && RunIncidentEvidencePolicy.capturePriority(event) >
+            com.freedom.core.logging.RunIncidentCaptureTier.CONTEXT.ordinal
+
+    /** Reserve part of the existing ceiling for exact, fault-time UNKNOWN/severe evidence.
+     * Unlinked and source-only trees are context, not proof of a live incident. */
+    fun hasPageEvidenceCapacityFor(event: RunDiagnosticEvent?): Boolean =
+        hasPageEvidenceCapacity && (highPriority(event) || contextPageEvidenceCount < MAX_CONTEXT_PAGE_EVIDENCE)
 
     /** Same diagnostic writer; store structural JSON only, with the actual page and reason.
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
      * A partial bounded snapshot is useful evidence but never a business-success proof. */
     fun recordPageEvidence(taskId: String, runGeneration: Long, reason: String,
-                           snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null): Boolean {
+                           snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null,
+                           source: com.freedom.core.logging.OcrObservationContext? = null): Boolean {
         drainScreenshot()
         if (!hasPageEvidenceCapacity || snapshot.textCapture != NodeTextCapture.NONE ||
             snapshot.nodes.isEmpty() || snapshot.windowId < 0 || snapshot.window.windowId != snapshot.windowId ||
             !Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return false
+        if (source != null && (source.taskId != taskId || source.runGeneration != runGeneration ||
+                source.window != snapshot.window || source.window.windowId != snapshot.windowId)) return false
         return runCatching {
             val full = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
                 format = NodeDumpFormat.JSON, maxNodes = 480, includeText = false, indent = ""))
@@ -145,15 +258,26 @@ internal class RunIncidentEvidenceStore(
             val structure = full.content.replaceFirst(
                 "\"capturedAtEpochMs\": ${snapshot.capturedAtEpochMs}", "\"capturedAtEpochMs\": 0")
             val matched = transactions.asReversed().firstOrNull { previous ->
-                triggerSequence != null && previous.trigger.sequence == triggerSequence &&
+                triggerSequence != null && (previous.trigger.sequence == triggerSequence ||
+                    (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
+                        snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
+                    (previous.key?.family !in setOf("OCR", "RECOVERY") ||
+                        previous.trigger.requestGeneration == runGeneration) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
-                    !previous.trigger.activityClass.isNullOrBlank() &&
-                    previous.trigger.activityClass == snapshot.window.activityClass &&
+                    ((!previous.trigger.activityClass.isNullOrBlank() &&
+                        previous.trigger.activityClass == snapshot.window.activityClass) ||
+                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(previous.trigger)) &&
                     previous.trigger.windowId == snapshot.windowId &&
                     previous.trigger.pageGeneration == snapshot.window.generation &&
-                    snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS
+                    (if (source != null) previous.key?.family == "OCR" &&
+                        source.matches(previous.trigger) &&
+                        snapshot.capturedAtEpochMs in 1L..previous.trigger.timestampEpochMs
+                    else snapshot.capturedAtEpochMs - previous.trigger.timestampEpochMs in 0L..WINDOW_MS)
             }
+            if (source != null && matched == null) return false
+            val priorityEvent = matched?.trigger?.takeIf { source == null }
+            if (!hasPageEvidenceCapacityFor(priorityEvent)) return false
             val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
@@ -190,13 +314,14 @@ internal class RunIncidentEvidenceStore(
                 // platform-neutral so the existing local JVM evidence tests work.
                 val incidentJson = matched?.let { "\"" + it.directory.name + "\"" } ?: "null"
                 val delayJson = matched?.let {
-                    (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).coerceAtLeast(0L).toString()
+                    (snapshot.capturedAtEpochMs - it.trigger.timestampEpochMs).toString()
                 } ?: "null"
                 val windowChangedJson = latestSameTask?.let {
                     (it.trigger.windowId != snapshot.windowId ||
                         it.trigger.pageGeneration != snapshot.window.generation).toString()
                 } ?: "null"
                 val phase = when {
+                    source != null -> EvidencePhase.LAST_KNOWN
                     recoveryConfirmedAt != null -> EvidencePhase.POST_RECOVERY
                     matched == null -> EvidencePhase.LAST_KNOWN
                     snapshot.capturedAtEpochMs == matched.trigger.timestampEpochMs -> EvidencePhase.AT_TRIGGER
@@ -220,13 +345,18 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"observationId\":").append(observationId?.let { "\"$it\"" } ?: "null")
                     .append(",\"captureId\":").append(captureId?.let { "\"$it\"" } ?: "null")
                     .append(",\"observationIdSource\":\"")
-                    .append(if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
+                    .append(if (source != null) "OCR_SOURCE_PAGE_OBSERVATION"
+                        else if (observationId != null) "TRIGGER_EVENT_CONTEXT" else "MISSING")
                     .append("\"")
                     .append(",\"incidentId\":").append(incidentJson)
                     .append(",\"requestedTriggerSequence\":").append(triggerSequence?.toString() ?: "null")
                     .append(",\"triggerSequence\":").append(matched?.trigger?.sequence?.toString() ?: "null")
                     .append(",\"incidentLinkStatus\":\"")
-                    .append(if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
+                    .append(if (source != null) "EXACT_OCR_SOURCE_PAGE"
+                        else if (matched != null &&
+                            RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(matched.trigger))
+                            "EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE"
+                        else if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")
                     .append(",\"captureDelayMs\":").append(delayJson)
                     .append(",\"windowChanged\":").append(windowChangedJson)
@@ -239,7 +369,8 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"compactTree\":").append(compact.content)
                     .append(",\"screenshotStatus\":\"")
                     .append(when {
-                        matched != null && pendingScreenshot?.directory == matched.directory ->
+                        matched != null && (pendingScreenshot?.directory == matched.directory ||
+                            priorityScreenshot?.directory == matched.directory) ->
                             "PENDING_INCIDENT_CAPTURE"
                         matched?.let { capture ->
                             File(capture.directory, SCREENSHOT).isFile &&
@@ -267,7 +398,8 @@ internal class RunIncidentEvidenceStore(
             pageSignatures.add(signature)
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
-            matched?.let { linkedNodeIncidents.add(it.directory.name) }
+            if (!highPriority(priorityEvent)) contextPageEvidenceCount++
+            if (source == null) matched?.let { linkedNodeIncidents.add(it.directory.name) }
             stats = stats.copy(
                 pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
                 pageEvidenceCount = pageEvidenceCount.toLong()
@@ -285,6 +417,19 @@ internal class RunIncidentEvidenceStore(
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
         drainScreenshot()
+        if (event.eventType == "OCR_SOURCE_NODE_EVIDENCE" && event.result == "MISSING" &&
+            event.inputOrigin == "OCR_BATCH_HASH" && event.evidenceMissingReason?.let {
+                Regex("[A-Za-z0-9_.:-]{1,100}").matches(it)
+            } == true
+        ) {
+            ocrSourceNodeMissing = event
+            // A late admission failure may annotate only its exact already-open incident.
+            for (capture in transactions) {
+                if (capture.key?.family == "OCR" && sameOcrSourceContext(event, capture.trigger) &&
+                    capture.sourceNodeReason == "NO_VERIFIED_SOURCE_NODE_TREE"
+                ) capture.sourceNodeReason = event.evidenceMissingReason ?: "NO_VERIFIED_SOURCE_NODE_TREE"
+            }
+        }
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
         failureStreaks.entries.removeAll { (_, streak) ->
@@ -395,12 +540,16 @@ internal class RunIncidentEvidenceStore(
         }
 
         if (level == null || mergedTrigger) return
+        if (key?.family == "OCR" && transactions.any { it.key == key &&
+                Lifecycle.isTerminal(it.transaction.state) }) return
         // Preserve the existing total/WARN/error/fatal ceilings. Unattributed
         // context warnings cannot consume the last four WARN slots reserved for
         // explicitly keyed producer incidents. No signature-only merge is allowed.
         val uncorrelatedWarning = level == RunLogLevel.WARN && key == null
+        val contextWarning = level == RunLogLevel.WARN && !highPriority(event)
         if (claimed >= RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES ||
             (level == RunLogLevel.WARN && warningClaims >= MAX_WARNING_CAPTURES) ||
+            (contextWarning && contextWarningClaims >= MAX_CONTEXT_WARNING_CAPTURES) ||
             (uncorrelatedWarning && uncorrelatedWarningClaims >= MAX_UNCORRELATED_WARNINGS) ||
             (level != RunLogLevel.FATAL && nonFatalClaims >= MAX_NON_FATAL_CAPTURES)
         ) {
@@ -409,6 +558,7 @@ internal class RunIncidentEvidenceStore(
         }
         claimed++
         if (level == RunLogLevel.WARN) warningClaims++
+        if (contextWarning) contextWarningClaims++
         if (uncorrelatedWarning) uncorrelatedWarningClaims++
         if (level != RunLogLevel.FATAL) nonFatalClaims++
 
@@ -443,6 +593,8 @@ internal class RunIncidentEvidenceStore(
             transactions.add(capture)
             if (key != null) byKey[key] = capture
             writeIncidentScreenshot(directory, event)
+            writeOcrSourceScreenshot(capture)
+            writeOcrSourceTree(capture)
             stats = stats.copy(captured = stats.captured + 1,
                 triggerBytes = stats.triggerBytes + triggerBytes,
                 beforeBytes = stats.beforeBytes + beforeBytes)
@@ -498,15 +650,37 @@ internal class RunIncidentEvidenceStore(
             writeScreenshotStatus(directory, "CAPTURE_NOT_REGISTERED", "NO_ANDROID_CAPTURE_PROVIDER")
             return
         }
-        if (pendingScreenshot != null) {
-            writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
+        val ticket = ScreenshotTicket(directory, event)
+        val current = pendingScreenshot
+        if (current != null) {
+            val waiting = priorityScreenshot
+            val priority = RunIncidentEvidencePolicy.capturePriority(event)
+            if (priority > RunIncidentEvidencePolicy.capturePriority(current.event) &&
+                (waiting == null || priority > RunIncidentEvidencePolicy.capturePriority(waiting.event))
+            ) {
+                waiting?.let {
+                    it.take(sealing = true)
+                    writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PRIORITY_SUPERSEDED")
+                }
+                priorityScreenshot = ticket
+                writeScreenshotStatus(directory, "CAPTURE_PENDING", "PRIORITY_CAPTURE_WAITING")
+            } else writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
             return
         }
-        if (screenshotBytes >= MAX_RUN_SCREENSHOT_BYTES) {
+        startScreenshot(ticket)
+    }
+
+    private fun screenshotByteLimit(event: RunDiagnosticEvent): Long =
+        if (RunIncidentEvidencePolicy.capturePriority(event) <= 1)
+            MAX_RUN_SCREENSHOT_BYTES - MAX_SCREENSHOT_BYTES else MAX_RUN_SCREENSHOT_BYTES
+
+    private fun startScreenshot(ticket: ScreenshotTicket) {
+        val directory = ticket.directory
+        val event = ticket.event
+        if (screenshotBytes >= screenshotByteLimit(event)) {
             writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_RUN_BYTE_BUDGET")
             return
         }
-        val ticket = ScreenshotTicket(directory, event)
         pendingScreenshot = ticket
         writeScreenshotStatus(directory, "CAPTURE_PENDING", "CAPTURE_REQUEST_ADMITTED")
         val submitted = runCatching {
@@ -524,10 +698,31 @@ internal class RunIncidentEvidenceStore(
 
     /** Called only by the existing writer. A sealed ticket rejects every late result. */
     fun drainScreenshot(sealing: Boolean = false) {
+        if (sealing) {
+            priorityScreenshot?.let {
+                it.take(sealing = true)
+                writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
+            }
+            priorityScreenshot = null
+        }
         val ticket = pendingScreenshot ?: return
         val completion = ticket.take(sealing)
         if (completion == null && !sealing) return
         pendingScreenshot = null
+        try {
+            commitScreenshot(ticket, completion)
+        } finally {
+            if (!sealing) {
+                val next = priorityScreenshot
+                priorityScreenshot = null
+                // The existing registered provider checks the original trigger's time,
+                // run and live window again. Waiting never extends that deadline.
+                if (next != null) startScreenshot(next)
+            }
+        }
+    }
+
+    private fun commitScreenshot(ticket: ScreenshotTicket, completion: ScreenshotTicket.Completion?) {
         val directory = ticket.directory
         val event = ticket.event
         if (completion == null) {
@@ -538,7 +733,7 @@ internal class RunIncidentEvidenceStore(
         val png = result.getOrNull()
         val screenshot = File(directory, SCREENSHOT)
         if (png != null && png.isNotEmpty()) {
-            if (png.size > MAX_SCREENSHOT_BYTES || png.size.toLong() > MAX_RUN_SCREENSHOT_BYTES - screenshotBytes) {
+            if (png.size > MAX_SCREENSHOT_BYTES || png.size.toLong() > screenshotByteLimit(event) - screenshotBytes) {
                 writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_BYTE_BUDGET")
                 return
             }
@@ -556,7 +751,12 @@ internal class RunIncidentEvidenceStore(
                     !event.activityClass.isNullOrBlank() && event.activityClass != "UNKNOWN"
                 writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER",
                     phase = "POST_TRIGGER",
-                    contextStatus = if (completeContext) "TRIGGER_WINDOW_MATCHED" else "TRIGGER_CONTEXT_INCOMPLETE",
+                    contextStatus = when {
+                        completeContext -> "TRIGGER_WINDOW_MATCHED"
+                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event) ->
+                            "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE"
+                        else -> "TRIGGER_CONTEXT_INCOMPLETE"
+                    },
                     recordedAtEpochMs = completion.completedAt)
                 return
             }
@@ -676,6 +876,9 @@ internal class RunIncidentEvidenceStore(
         refreshOutcomes()
         byKey.clear()
         failureStreaks.clear()
+        ocrSourceFrame = null
+        ocrSourceTree = null
+        ocrSourceNodeMissing = null
     }
 
     /** Status is written after all admitted node writes, with exact incident identity. */
@@ -686,17 +889,23 @@ internal class RunIncidentEvidenceStore(
             val reason = when {
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
+                capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
+                    safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))
                 (trigger.windowId ?: -1) < 0 || trigger.pageGeneration == null ||
                     trigger.packageName.isNullOrBlank() || trigger.activityClass.isNullOrBlank() ->
                     "TRIGGER_CONTEXT_INCOMPLETE"
                 else -> "NO_VERIFIED_MATCHING_NODE_TREE"
             }
             runCatching {
-                writeAtomic(File(capture.directory, NODE_STATUS), org.json.JSONObject()
+                val status = org.json.JSONObject()
                     .put("schemaVersion", 1)
                     .put("triggerSequence", trigger.sequence)
                     .put("status", if (linked) "CAPTURED" else "MISSING")
-                    .put("reason", reason).toString())
+                    .put("reason", reason)
+                if (capture.key?.family == "OCR") status
+                    .put("lastKnownStatus", if (capture.sourceNodeReason == "EXACT_OCR_SOURCE_PAGE") "CAPTURED" else "MISSING")
+                    .put("lastKnownReason", capture.sourceNodeReason)
+                writeAtomic(File(capture.directory, NODE_STATUS), status.toString())
             }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
         }
     }
@@ -708,6 +917,7 @@ internal class RunIncidentEvidenceStore(
         private const val ROOT = "incidents"
         private const val PAGE_NODES = "page_nodes"
         internal const val MAX_PAGE_EVIDENCE = 16
+        private const val MAX_CONTEXT_PAGE_EVIDENCE = MAX_PAGE_EVIDENCE - 4
         internal const val MAX_PAGE_EVIDENCE_BYTES = 128L * 1024L
         private const val TIMELINE = "timeline.jsonl"
         private const val CAPTURE = "capture.json"
@@ -722,11 +932,14 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_OPEN = 8
         private const val MAX_OPEN_WARNINGS = 4
         private const val MAX_WARNING_CAPTURES = 16
+        private const val MAX_CONTEXT_WARNING_CAPTURES = MAX_WARNING_CAPTURES - 4
         private const val MAX_UNCORRELATED_WARNINGS = MAX_WARNING_CAPTURES - 4
         private const val MAX_OPEN_UNCORRELATED_WARNINGS = MAX_OPEN_WARNINGS - 1
         private const val MAX_NON_FATAL_CAPTURES = 28
         private const val SCREENSHOT = "screenshot.png"
         private const val SCREENSHOT_STATUS = "screenshot_status.json"
+        private const val SOURCE_SCREENSHOT = "last_known_screenshot.png"
+        private const val SOURCE_SCREENSHOT_STATUS = "last_known_screenshot_status.json"
 
         private fun bytes(value: String): Long = value.toByteArray(Charsets.UTF_8).size.toLong()
 
@@ -742,7 +955,8 @@ internal class RunIncidentEvidenceStore(
 
         fun files(runDirectory: File): List<File> =
             directories(runDirectory).flatMap { dir ->
-                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS, NODE_STATUS, "error_detail.txt",
+                listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS,
+                    SOURCE_SCREENSHOT, SOURCE_SCREENSHOT_STATUS, NODE_STATUS, "error_detail.txt",
                     "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json",
                     "change_evidence.json", "decision_trace_meta.json")
                     .map { File(dir, it) }.filter(File::isFile)

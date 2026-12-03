@@ -8,7 +8,6 @@ import com.freedom.application.ports.GestureSettingsRepository
 import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.RunDiagnosticsPort
 import com.freedom.application.ports.SessionSampleArchivePort
-import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
 import com.freedom.features.conversation.ports.ConversationRepository
@@ -24,12 +23,12 @@ import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
 import com.freedom.features.aireply.ports.ContactIdentityCaptureRequestResult
 import com.freedom.features.conversation.domain.contact.ContactIdentityObservation
+import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 
 /** Momo browse/navigation/page-inspection implementation group. */
 internal class MomoBrowseAdapterComponents(
     context: Context,
     dp: (Int) -> Int,
-    accessibilityGateway: AccessibilityGateway,
     onLog: (String) -> Unit,
     gestureSettingsRepository: GestureSettingsRepository,
     pageConfig: MomoPageInspector.Config,
@@ -43,11 +42,6 @@ internal class MomoBrowseAdapterComponents(
     val navigationController = MomoNavigationController(
         context = context,
         dp = dp,
-        performGlobalBack = {
-            accessibilityGateway.performGlobalAction(
-                com.freedom.core.accessibility.api.GlobalAccessibilityAction.BACK
-            )
-        },
         config = navigationConfig
     )
     val popupInspector = MomoPopupInspector(
@@ -89,7 +83,8 @@ internal class MomoMessageAdapterComponents(
     sampleStore: MomoChatSessionSampleStore,
     ocrReviewRepository: OcrReviewRepository,
     onLog: (String) -> Unit,
-    onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> }
+    onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
+    diagnostics: RunDiagnosticsPort? = null
 ) {
     val reader = MomoChatMessageReader(
         rootAccess = rootAccess,
@@ -103,7 +98,8 @@ internal class MomoMessageAdapterComponents(
             sampleStore,
             ocrReviewRepository,
             onLog,
-            onEvidence
+            onEvidence,
+            diagnostics
         )
     }
     val ocrProcessor by ocrProcessorDelegate
@@ -211,38 +207,161 @@ internal class PendingInboxIdentityCapture(
     stage: InboxIdentityCaptureStage,
     lastTransitionAtMs: Long,
     profileBackTimeoutMs: Long
-) {
+) : MomoInboxIdentityCaptureState.ProfileCapture(profileBackTimeoutMs) {
     @Volatile var stage: InboxIdentityCaptureStage = stage
     @Volatile var lastTransitionAtMs: Long = lastTransitionAtMs
     @Volatile var platformUserId: String? = null
-    @Volatile var profileReadCompleted: Boolean = false
     @Volatile var profileIdentityConflict: Boolean = false
     /** Set only after the unique platform ID has been read in the current transaction. */
     @Volatile var profileEntryVerified: Boolean = false
-    @Volatile var profileScrollAttempted: Boolean = false
-    /** No second swipe while the original movement may have occurred. Not a completed swipe. */
-    @Volatile var profileScrollOutcomeUnknown: Boolean = false
-    @Volatile var profileScrollInFlight: Boolean = false
-    @Volatile var profileScrollWindowId: Int = -1
-    @Volatile var profileScrollRequestId: String? = null
-    @Volatile var profileScrollSettledAtMs: Long = 0L
-    val profileDeferredRetryGate = MomoSayHiProfileDeferredRetryGate()
-    val profileBackRetryGate = MomoCompletionBackRetryGate(profileBackTimeoutMs)
-    @Volatile var profileBackDialogWindowId: Int = -1
-    @Volatile var profileBackWindowId: Int = -1
-    @Volatile var backAttempts: Int = 0
-    @Volatile var avatarClickState: MomoAvatarClickTransactionState =
-        MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
 }
 
-/** Sole run-local owner of the original private-chat identity transaction and caches.
- * UI orchestration stays in the facade; all compound transitions retain the original monitor.
- * Mutable members remain package-internal for the existing transaction callers during migration.
+/** Sole run-local owner of avatar/profile capture state for private chats and greetings.
+ * Source selection, original-return proof, task leases and business continuation stay with
+ * their existing callers. Each visit has its own state; neither visit may borrow the other ID.
  */
 internal class MomoInboxIdentityCaptureState(
     private val contactIdentityManager: ContactIdentityManager
 ) {
     val inboxIdentityCaptureLock = Any()
+
+    /** Shared visit state, not a second scheduler, lease owner or business state machine. */
+    internal open class ProfileCapture(profileBackTimeoutMs: Long) {
+        data class ScrollToken(val requestId: String, val window: WindowRef)
+        enum class ReadDecision { UNIQUE_ID, NEED_SCROLL, FINAL_UNVERIFIED }
+
+        @Volatile var profileReadCompleted = false
+        @Volatile var profileReadAttempts = 0
+        @Volatile var avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
+        @Volatile private var activeScroll: ScrollToken? = null
+        @Volatile private var scrollOutcome: ProfileScrollOutcome? = null
+        @Volatile var profileScrollSettledAtMs: Long = 0L
+            private set
+        private val profileDeferredRetryGate = MomoSayHiProfileDeferredRetryGate()
+        val profileBackRetryGate = MomoCompletionBackRetryGate(profileBackTimeoutMs)
+        @Volatile var profileBackDialogPending = false
+            private set
+        @Volatile var profileBackDialogWindowId: Int = -1
+            private set
+        @Volatile var profileBackWindowId: Int = -1
+            private set
+        @Volatile var backAttempts: Int = 0
+            private set
+
+        val profileScrollRequestId: String? get() = activeScroll?.requestId
+        val profileScrollWindowId: Int get() = activeScroll?.window?.windowId ?: -1
+        val profileScrollInFlight: Boolean get() = activeScroll != null
+        val profileScrollAttempted: Boolean get() = scrollOutcome == ProfileScrollOutcome.COMPLETED
+        val profileScrollOutcomeUnknown: Boolean get() = scrollOutcome == ProfileScrollOutcome.UNKNOWN
+
+        /** This is evidence classification only. Callers still verify the exact profile window. */
+        @Synchronized
+        fun decideRead(readout: MomoSayHiPlatformIdentityReadout): ReadDecision = when {
+            readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank() ->
+                ReadDecision.UNIQUE_ID
+            profileScrollAttempted || profileScrollOutcomeUnknown -> ReadDecision.FINAL_UNVERIFIED
+            else -> ReadDecision.NEED_SCROLL
+        }
+
+        @Synchronized
+        fun mayAttemptProfileScroll(window: WindowRef, nowUptimeMs: Long): Boolean =
+            !profileReadCompleted && !profileScrollInFlight && !profileScrollAttempted &&
+                !profileScrollOutcomeUnknown && profileDeferredRetryGate.mayAttempt(window, nowUptimeMs)
+
+        /** Reserve only the newly constructed command identity, never a node or coordinate. */
+        @Synchronized
+        fun reserveProfileScroll(requestId: String, window: WindowRef, nowUptimeMs: Long): Boolean {
+            if (requestId.isBlank() || !mayAttemptProfileScroll(window, nowUptimeMs)) return false
+            activeScroll = ScrollToken(requestId, window)
+            return true
+        }
+
+        /** A stale callback cannot change the state, gate or attempt budget of a new visit. */
+        @Synchronized
+        fun settleProfileScroll(requestId: String, outcome: ProfileScrollOutcome,
+                                nowWallMs: Long, nowUptimeMs: Long): Boolean {
+            val token = activeScroll?.takeIf { it.requestId == requestId } ?: return false
+            scrollOutcome = profileDeferredRetryGate.settle(outcome, requestId, token.window, nowUptimeMs)
+            profileScrollSettledAtMs = if (outcome == ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED) 0L else nowWallMs
+            profileReadAttempts = 0
+            activeScroll = null
+            return true
+        }
+
+        /** Callback timeout retires the exact request as UNKNOWN; never replays the swipe. */
+        @Synchronized
+        fun retireProfileScroll(nowWallMs: Long): ScrollToken? {
+            val token = activeScroll ?: return null
+            scrollOutcome = ProfileScrollOutcome.UNKNOWN
+            profileScrollSettledAtMs = nowWallMs
+            profileReadAttempts = 0
+            activeScroll = null
+            return token
+        }
+
+        @Synchronized
+        fun isProfileScrollSettling(nowWallMs: Long, settleMs: Long): Boolean =
+            profileScrollSettledAtMs > 0L && nowWallMs - profileScrollSettledAtMs < settleMs
+
+        /** Called only after a verified-source BACK may have reached Android. */
+        @Synchronized
+        fun recordProfileBackSubmission(windowId: Int, dialogPresent: Boolean, dialogWindowId: Int,
+                                        maxAttempts: Int, nowUptimeMs: Long) {
+            require(maxAttempts > 0)
+            backAttempts = backAttempts % maxAttempts + 1
+            profileBackWindowId = windowId
+            profileBackDialogWindowId = dialogWindowId
+            profileBackDialogPending = dialogPresent
+            profileBackRetryGate.onSubmitted(nowUptimeMs)
+        }
+
+        @Synchronized
+        fun observeProfileDialogGone() { profileBackDialogPending = false }
+
+        @Synchronized
+        fun observeProfileReturn() { profileBackWindowId = -1 }
+
+        @Synchronized
+        fun resetProfileCapture() {
+            profileReadCompleted = false
+            profileReadAttempts = 0
+            avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
+            activeScroll = null
+            scrollOutcome = null
+            profileScrollSettledAtMs = 0L
+            profileDeferredRetryGate.reset()
+            profileBackRetryGate.reset()
+            profileBackDialogPending = false
+            profileBackDialogWindowId = -1
+            profileBackWindowId = -1
+            backAttempts = 0
+        }
+    }
+
+    private var greetingProfile: ProfileCapture? = null
+
+    /** Preserve the greeting flow's existing return timeout, not the private-chat timeout. */
+    fun greetingProfileCapture(profileBackTimeoutMs: Long): ProfileCapture = synchronized(inboxIdentityCaptureLock) {
+        greetingProfile ?: ProfileCapture(profileBackTimeoutMs).also { greetingProfile = it }
+    }
+
+    /** Both sources use the same resolver; the caller decides when original-return proof permits
+     * publishing the result. No raw platform ID or display name is logged here. */
+    fun resolveCapturedProfileIdentity(snapshotId: String, displayName: String, platformUserId: String?,
+                                       anchorKey: String, taskId: String, onLog: (String) -> Unit): ContactRowIdentity? {
+        if (platformUserId.isNullOrBlank()) return null
+        return runCatching {
+            contactIdentityManager.resolveSnapshot(
+                snapshotId = snapshotId,
+                observations = listOf(ContactIdentityObservation(
+                    displayName = displayName, isPrivateChat = true, platformUserId = platformUserId
+                )),
+                observedAtMillis = System.currentTimeMillis()
+            ).singleOrNull()
+        }.onFailure {
+            onLog("IDENTITY_RESOLUTION_RETRYABLE task=$taskId;exception=${it.javaClass.simpleName};anchorHash=${anchorKey.take(12)}")
+        }.getOrNull()
+    }
     @Volatile var pendingInboxIdentityCapture: PendingInboxIdentityCapture? = null
     /** Original row's one-shot navigation receipt, independent of the identity result. */
     private var identityReturnReinspectionKey: String? = null
@@ -256,7 +375,9 @@ internal class MomoInboxIdentityCaptureState(
 
     fun resetForRun() {
         synchronized(inboxIdentityCaptureLock) {
+            pendingInboxIdentityCapture?.resetProfileCapture()
             pendingInboxIdentityCapture = null
+            greetingProfile?.resetProfileCapture()
             identityReturnReinspectionKey = null
             observedDetailIdentityReturnKey = null
             lastConfirmedChatDetailSnapshot = null
@@ -297,19 +418,14 @@ internal class MomoInboxIdentityCaptureState(
         if (pendingInboxIdentityCapture !== pending) return@synchronized null
         val anchorKey = pending.anchor.opaqueKey()
         val identity = if (identityVerified && !pending.platformUserId.isNullOrBlank()) {
-            runCatching {
-                contactIdentityManager.resolveSnapshot(
-                    snapshotId = "inbox-identity-${System.nanoTime()}",
-                    observations = listOf(ContactIdentityObservation(
-                        displayName = pending.anchor.displayName,
-                        isPrivateChat = true,
-                        platformUserId = pending.platformUserId
-                    )),
-                    observedAtMillis = System.currentTimeMillis()
-                ).singleOrNull()
-            }.onFailure {
-                onLog("IDENTITY_RESOLUTION_RETRYABLE exception=${it.javaClass.simpleName};anchorHash=${anchorKey.take(12)}")
-            }.getOrNull()
+            resolveCapturedProfileIdentity(
+                snapshotId = "inbox-identity-${System.nanoTime()}",
+                displayName = pending.anchor.displayName,
+                platformUserId = pending.platformUserId,
+                anchorKey = anchorKey,
+                taskId = "AI_REPLY_PRIVATE_MESSAGES",
+                onLog = onLog
+            )
         } else null
         val result = classifyMomoIdentityVerification(
             confidence = identity?.confidence,
@@ -366,7 +482,7 @@ internal class MomoInboxIdentityCaptureState(
         }
 
     fun transitionAvatarClickState(
-        pending: PendingInboxIdentityCapture?,
+        pending: ProfileCapture?,
         next: MomoAvatarClickTransactionState,
         reason: String,
         onLog: (String) -> Unit
@@ -535,25 +651,23 @@ internal class MomoInboxIdentityCaptureState(
         }
     }
 
+    /** Shared avatar outcome transition. A completed/unknown action requires fresh profile evidence. */
+    fun settleAvatarOutcome(capture: ProfileCapture, outcome: ProfileScrollOutcome, onLog: (String) -> Unit) {
+        val next = if (outcome == ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED)
+            MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING
+        else MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING
+        transitionAvatarClickState(capture, next, "avatarOutcome=${outcome.name}", onLog)
+    }
+
     fun applyAvatarGestureResult(pending: PendingInboxIdentityCapture, status: GestureExecutionStatus, onLog: (String) -> Unit) {
         synchronized(inboxIdentityCaptureLock) {
             if (pendingInboxIdentityCapture !== pending || pending.stage != InboxIdentityCaptureStage.AVATAR_TAP_PENDING) return@synchronized
-            if (MomoSayHiProfileDeferredRetryGate.classifyResult(status) != ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED) {
+            val outcome = MomoSayHiProfileDeferredRetryGate.classifyResult(status)
+            settleAvatarOutcome(pending, outcome, onLog)
+            if (outcome != ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED) {
                 pending.stage = InboxIdentityCaptureStage.WAITING_PROFILE
                 pending.lastTransitionAtMs = System.currentTimeMillis()
-                transitionAvatarClickState(
-                    pending,
-                    MomoAvatarClickTransactionState.AVATAR_ENTRY_VERIFYING,
-                    "头像手势已完成或结果未知，等待独立资料页页面确认",
-                    onLog
-                )
             } else {
-                transitionAvatarClickState(
-                    pending,
-                    MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING,
-                    "头像手势未完成；不将本次点击直接视为事务终止",
-                    onLog
-                )
                 pendingInboxIdentityCapture = null
             }
         }

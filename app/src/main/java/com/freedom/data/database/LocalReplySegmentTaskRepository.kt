@@ -32,14 +32,7 @@ internal class LocalReplySegmentTaskRepository(
 
     override fun update(record: ReplySegmentTaskRecord): Boolean = synchronized(lock) {
         val records = read(); val previous = records[record.taskId] ?: return false
-        // A state update may add send evidence, but cannot rebind the durable segment identity.
-        if (previous.requestId != record.requestId || previous.conversationKey != record.conversationKey ||
-            previous.segmentIndex != record.segmentIndex || previous.segmentCount != record.segmentCount ||
-            previous.segmentContentHash != record.segmentContentHash || previous.segmentContent != record.segmentContent ||
-            previous.createdAt != record.createdAt ||
-            !ReplySegmentTaskTransitions.isAllowed(previous.status, record.status)) return false
-        // A confirmed send is immutable; an exact retry is a successful no-op.
-        if (previous.status == com.freedom.features.aireply.ai.ReplySegmentTaskStatus.SENT) return previous == record
+        if (previous.requestId != record.requestId || !ReplySegmentTaskTransitions.isAllowed(previous.status, record.status)) return false
         records[record.taskId] = record; write(records); true
     }
 

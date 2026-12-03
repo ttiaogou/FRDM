@@ -1,8 +1,8 @@
 package com.freedom.adapters.social.momo
 
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
+import com.freedom.core.runtime.ScheduledTask
+import com.freedom.core.runtime.TaskLease
 
 /**
  * Owns delayed fresh-snapshot recovery for the received-greetings list.
@@ -10,24 +10,6 @@ import android.os.SystemClock
  * 本协调器只管理延迟调度与恢复门禁，不缓存无障碍根节点或行定位器；每次执行都要求 Adapter 重新读取快照。
  * Every scheduled pass reacquires a fresh snapshot after navigation, gesture, and settle guards pass.
  */
-internal interface MomoSayHiSnapshotTaskScheduler {
-    fun postDelayed(task: Runnable, delayMs: Long)
-    fun remove(task: Runnable)
-}
-
-/** Android main-thread scheduler adapter; the coordinator itself accepts a deterministic scheduler. */
-internal class HandlerMomoSayHiSnapshotTaskScheduler(
-    private val handler: Handler = Handler(Looper.getMainLooper())
-) : MomoSayHiSnapshotTaskScheduler {
-    override fun postDelayed(task: Runnable, delayMs: Long) {
-        handler.postDelayed(task, delayMs)
-    }
-
-    override fun remove(task: Runnable) {
-        handler.removeCallbacks(task)
-    }
-}
-
 internal class MomoSayHiListSnapshotCoordinator(
     private val recoveryPolicy: MomoSayHiListSnapshotRecoveryPolicy,
     private val isNavigationRelevant: () -> Boolean,
@@ -35,18 +17,26 @@ internal class MomoSayHiListSnapshotCoordinator(
     private val beforeFreshInspection: () -> Unit,
     private val inspectFreshSnapshot: () -> Unit,
     private val onLog: (String) -> Unit,
-    private val taskScheduler: MomoSayHiSnapshotTaskScheduler = HandlerMomoSayHiSnapshotTaskScheduler(),
+    private val scheduleReadOnlyObservation: (Long, () -> Unit) -> ScheduledTask,
+    private val currentGeneration: () -> Long,
+    private val currentLease: () -> TaskLease?,
     private val elapsedRealtimeMs: () -> Long = SystemClock::elapsedRealtime
 ) {
-    @Volatile private var inspectionTask: Runnable? = null
-    @Volatile private var retryPending = false
+    private class Inspection(val generation: Long, val lease: TaskLease?) {
+        var scheduled: ScheduledTask? = null
+    }
+
+    @Volatile private var pending: Inspection? = null
+
+    private fun isCurrent(inspection: Inspection): Boolean =
+        inspection.generation == currentGeneration() && inspection.lease == currentLease()
 
     /** The fallback bit selects a fresh full Momo window scan instead of the retained list subtree. */
     @Volatile
     var forceFullListSnapshot: Boolean = false
         private set
 
-    val isPending: Boolean get() = retryPending || inspectionTask != null
+    val isPending: Boolean get() = pending?.let(::isCurrent) == true
 
     fun requestFullListFallback() {
         forceFullListSnapshot = true
@@ -57,30 +47,34 @@ internal class MomoSayHiListSnapshotCoordinator(
     }
 
     fun reset() {
-        inspectionTask?.let(taskScheduler::remove)
-        inspectionTask = null
-        retryPending = false
+        cancelPending()
         forceFullListSnapshot = false
         recoveryPolicy.reset()
     }
 
+    private fun cancelPending() {
+        val previous = pending
+        pending = null
+        previous?.scheduled?.cancel()
+    }
+
     fun scheduleInspection(delayMs: Long, reason: String, retry: Boolean) {
         if (!isNavigationRelevant()) return
-        if (inspectionTask != null) return
-        if (retry) retryPending = true
-        lateinit var task: Runnable
-        task = Runnable {
-            if (inspectionTask !== task) return@Runnable
-            inspectionTask = null
-            if (retry) retryPending = false
-            if (!isNavigationRelevant()) return@Runnable
+        if (isPending) return
+        cancelPending()
+        val inspection = Inspection(currentGeneration(), currentLease())
+        pending = inspection
+        inspection.scheduled = scheduleReadOnlyObservation(delayMs) observe@{
+            if (pending !== inspection) return@observe
+            pending = null
+            if (!isCurrent(inspection) || !isNavigationRelevant()) return@observe
             if (isGestureBusy() || recoveryPolicy.isGestureInFlight()) {
                 scheduleInspection(
                     delayMs = 250L,
                     reason = "GESTURE_STILL_IN_FLIGHT",
                     retry = retry
                 )
-                return@Runnable
+                return@observe
             }
             val settleRemainingMs = recoveryPolicy.remainingSettleMs(elapsedRealtimeMs())
             if (settleRemainingMs > 0L) {
@@ -89,15 +83,13 @@ internal class MomoSayHiListSnapshotCoordinator(
                     reason = "POST_GESTURE_SETTLE_WINDOW",
                     retry = retry
                 )
-                return@Runnable
+                return@observe
             }
             // Every scheduled pass reacquires a fresh root. Event-owned node data is never reused.
             beforeFreshInspection()
-            onLog("收到招呼列表快照恢复：执行新鲜只读快照复核；来源=$reason；延迟=${delayMs}ms")
+            onLog("收到招呼列表快照恢复：执行新鲜只读快照复核；来源=$reason；retry=$retry；延迟=${delayMs}ms")
             inspectFreshSnapshot()
         }
-        inspectionTask = task
-        taskScheduler.postDelayed(task, delayMs)
     }
 
     fun handleIncompleteSnapshot(

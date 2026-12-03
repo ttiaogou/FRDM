@@ -3,6 +3,18 @@ package com.freedom.adapters.social.momo
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.domain.message.OcrContentToken
 import com.freedom.features.aireply.domain.message.OcrTextProjection
+import com.freedom.ocr.OcrPluginFailureKind
+
+internal enum class MomoChatOcrDisposition {
+    SUCCESS,
+    EMPTY_RESULT,
+    PARTIAL_FAILURE,
+    FAILED,
+    CANCELLED,
+    INVALIDATED,
+    RETRYABLE_FAILURE,
+    BUSY_DEFERRED,
+}
 
 /**
  * Short-lived local OCR outputs. The legacy chineseTextByRowIndex archive field now stores the
@@ -12,6 +24,7 @@ import com.freedom.features.aireply.domain.message.OcrTextProjection
 internal data class MomoChatOcrResult(
     val textByRowIndex: Map<Int, String>,
     val attemptedTargetCount: Int,
+    /** Targets with execution/input failures; a valid empty OCR result is not counted as failed. */
     val failedTargetCount: Int,
     val failureReason: String? = null,
     val chineseTextByRowIndex: Map<Int, String> = emptyMap(),
@@ -33,11 +46,40 @@ internal data class MomoChatOcrResult(
     val admissionDeferred: Boolean = false,
     /** The OCR transport/plugin failed transiently; the owning chat task must reacquire a fresh batch. */
     val retryableFailure: Boolean = false,
-    val invalidated: Boolean = false
+    val invalidated: Boolean = false,
+    val failureKind: OcrPluginFailureKind? = null,
+    /** True only after every requested crop completed normally and the engine returned no text. */
+    val emptyResult: Boolean = false
 ) {
+    val disposition: MomoChatOcrDisposition
+        get() = when {
+            admissionDeferred || failureKind == OcrPluginFailureKind.BUSY_DEFERRED ->
+                MomoChatOcrDisposition.BUSY_DEFERRED
+            invalidated || failureKind == OcrPluginFailureKind.REQUEST_INVALIDATED ->
+                MomoChatOcrDisposition.INVALIDATED
+            failureKind == OcrPluginFailureKind.REQUEST_CANCELLED ->
+                MomoChatOcrDisposition.CANCELLED
+            retryableFailure -> MomoChatOcrDisposition.RETRYABLE_FAILURE
+            failureKind != null -> if (textByRowIndex.values.any(String::isNotBlank))
+                MomoChatOcrDisposition.PARTIAL_FAILURE else MomoChatOcrDisposition.FAILED
+            textByRowIndex.values.any(String::isNotBlank) -> MomoChatOcrDisposition.SUCCESS
+            emptyResult -> MomoChatOcrDisposition.EMPTY_RESULT
+            else -> MomoChatOcrDisposition.FAILED
+        }
+
+    companion object {
+        fun hostBatchTimeout(targetCount: Int): MomoChatOcrResult = MomoChatOcrResult(
+            textByRowIndex = emptyMap(),
+            attemptedTargetCount = targetCount,
+            failedTargetCount = targetCount,
+            failureReason = "OCR 宿主批次期限已到；旧截图作废，需重新观察",
+            retryableFailure = true,
+            failureKind = OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+        )
+    }
     override fun toString(): String =
         "MomoChatOcrResult(recognizedRows=${textByRowIndex.values.count(String::isNotBlank)}," +
             "attemptedTargetCount=$attemptedTargetCount,failedTargetCount=$failedTargetCount," +
             "captureDescription=$captureDescription," +
-            "failureReason=$failureReason,chinese=[REDACTED],latin=[REDACTED],text=[REDACTED])"
+            "failureReason=$failureReason,disposition=$disposition,failureKind=$failureKind,chinese=[REDACTED],latin=[REDACTED],text=[REDACTED])"
 }

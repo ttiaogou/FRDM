@@ -11,37 +11,78 @@ internal class OcrEngineRecoveryGuard(
     private val nowMs: () -> Long,
     private val escalate: (String) -> Unit,
     private val phase: Phase = Phase.INFERENCE,
+    private var inferenceDeadline: OcrInferenceDeadline? = null,
 ) {
     enum class Phase { INFERENCE, COLD_LOAD }
 
+    private val lock = Any()
     private var finished = false
     private var escalated = false
+    private var escalationReason: String? = null
 
-    @Synchronized
     fun escalateIfDue(): Boolean {
-        val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS
-        if (nowMs() - startedAtMs < budgetMs) return false
-        return escalateOnce(if (phase == Phase.COLD_LOAD) "COLD_LOAD_DEADLINE_EXPIRED" else "EXIT_GRACE_EXPIRED")
-    }
-
-    @Synchronized
-    fun escalateReleaseFailure(): Boolean = escalateOnce("ENGINE_RELEASE_FAILED")
-
-    private fun escalateOnce(reason: String): Boolean {
-        if (finished || escalated) return false
-        escalated = true
+        val reason = synchronized(lock) {
+            if (finished || escalated) return false
+            dueReasonLocked()?.also { escalated = true; escalationReason = it }
+        } ?: return false
+        // Process isolation is an external side effect: never run it under the guard lock.
         escalate(reason)
         return true
     }
 
+    fun observeInferenceDeadline(deadline: OcrInferenceDeadline) = synchronized(lock) {
+        check(phase == Phase.INFERENCE && inferenceDeadline == null)
+        inferenceDeadline = deadline
+    }
+
+    fun escalateReleaseFailure(): Boolean = escalateOnce("ENGINE_RELEASE_FAILED")
+
+    fun escalateWatchdogFailure(reason: String): Boolean = escalateOnce(reason)
+
+    private fun dueReasonLocked(): String? {
+        val deadline = inferenceDeadline
+        if (phase == Phase.INFERENCE && deadline != null) {
+            if (!deadline.isHardExitDue()) return null
+            return "EXIT_GRACE_EXPIRED"
+        }
+        val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS
+        if (nowMs() - startedAtMs < budgetMs) return null
+        return if (phase == Phase.COLD_LOAD) "COLD_LOAD_DEADLINE_EXPIRED" else "EXIT_GRACE_EXPIRED"
+    }
+
+    private fun escalateOnce(reason: String): Boolean {
+        val claimed = synchronized(lock) {
+            if (finished || escalated) false else {
+                escalated = true
+                escalationReason = reason
+                true
+            }
+        }
+        if (!claimed) return false
+        // Claim first, then invoke outside the lock; competing callers cannot duplicate it.
+        escalate(reason)
+        return true
+    }
+
+    fun failureReason(): String? = synchronized(lock) { escalationReason }
+
     /** Only the actual service worker may finish this guard, after cleanup. */
-    @Synchronized
     fun finish(): Boolean {
-        // The scheduled callback may be delayed by the OS. Do not publish a
-        // late successful acquisition or inference before that callback runs.
-        if (!finished && !escalated) escalateIfDue()
-        finished = true
-        return !escalated
+        var reason: String? = null
+        val safeExit = synchronized(lock) {
+            if (!finished && !escalated) {
+                reason = dueReasonLocked()
+                if (reason != null) {
+                    escalated = true
+                    escalationReason = reason
+                }
+            }
+            finished = true
+            !escalated
+        }
+        // A delayed watchdog cannot authorize late success; keep the same one-shot claim.
+        reason?.let(escalate)
+        return safeExit
     }
 
     companion object {

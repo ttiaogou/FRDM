@@ -81,6 +81,16 @@ class PaddleOCR private constructor(
         return recognizeResult { engine.run(bitmap, detMaxSideLimit, requestId, inferenceStartedAtMs) }
     }
 
+    internal suspend fun recognizeWithDeadline(
+        bitmap: Bitmap,
+        detMaxSideLimit: Int?,
+        requestId: String,
+        inferenceDeadline: com.paddle.ocr.engine.OcrInferenceDeadline,
+    ): OCRRunResult {
+        if (bitmap.width == 0 || bitmap.height == 0) throw OCRError.InvalidImage()
+        return recognizeResult { engine.run(bitmap, detMaxSideLimit, requestId, inferenceDeadline) }
+    }
+
     suspend fun recognize(imageBytes: ByteArray): OCRRunResult {
         if (imageBytes.isEmpty()) {
             throw OCRError.InvalidImage()

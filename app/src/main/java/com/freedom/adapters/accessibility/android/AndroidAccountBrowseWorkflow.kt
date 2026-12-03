@@ -6,9 +6,12 @@ import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.features.accountbrowse.BrowseAttempt
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.api.GlobalAccessibilityAction
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.NodeActionRequest
 import com.freedom.core.accessibility.api.ScreenRect
@@ -65,7 +68,8 @@ internal class AndroidAccountBrowseWorkflow(
     private val recoveryScheduleRepository: RecoveryScheduleRepository? = null,
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     private val currentRunGeneration: () -> Long = { 0L },
-    private val isGlobalTouchActive: () -> Boolean = { false }
+    private val isGlobalTouchActive: () -> Boolean = { false },
+    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {}
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -193,6 +197,7 @@ internal class AndroidAccountBrowseWorkflow(
             pageSelectedStartup = true,
             onResetSession = ::resetAccountBrowseSession,
             onReadOnlyRecoveryObservation = ::observeAccountBrowseRecoveryReadOnly,
+            onDiagnosticLog = onDiagnosticLog,
             actions = AccountBrowseRuntime.Actions(
                 waitForDynamicTab = ::waitForMomoDynamicTab,
                 verifyNavigationAction = ::verifyNavigationAction,
@@ -226,6 +231,15 @@ internal class AndroidAccountBrowseWorkflow(
     private fun isCurrentBrowseCallback(generation: Long, epoch: Long): Boolean =
         generation == currentRunGeneration() && epoch == browseCallbackEpoch &&
             isMonitoringRunning() && isBrowseModeActive()
+
+    private fun beginBrowseGesture(commandId: String): GestureTerminalReceipt {
+        val generation = currentRunGeneration()
+        val epoch = browseCallbackEpoch
+        activeBrowseGestureRequestId = commandId
+        return GestureTerminalReceipt(commandId) {
+            isCurrentBrowseCallback(generation, epoch) && activeBrowseGestureRequestId == commandId
+        }
+    }
 
     private fun invalidateBrowseCallbacks() {
         browseCallbackEpoch++
@@ -414,6 +428,16 @@ internal class AndroidAccountBrowseWorkflow(
      * AccountBrowseScheduler keeps ownership of phase timing and does not replace an already
      * pending step, so event bursts cannot skip countdown, dwell, or gesture phases.
      */
+    /** A recovered route is a wake signal for the existing read-only recovery verifier,
+     * not a request to start a new visit or replace a pending dwell/gesture timer. */
+    internal fun pendingObservationDiagnostics(): String = accountBrowseRuntime.pendingObservationDiagnostics()
+
+    internal fun requestPageRecoveryObservation(isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent() || !isMonitoringRunning() || !isBrowseModeActive()) return false
+        observeAccountBrowseRecoveryReadOnly()
+        return true
+    }
+
     /** Scheduler callback: inspect fresh evidence only; never click, navigate or scroll here. */
     private fun observeAccountBrowseRecoveryReadOnly() {
         if (!isMonitoringRunning() || !isBrowseModeActive()) return
@@ -457,6 +481,7 @@ internal class AndroidAccountBrowseWorkflow(
                 routeVerified = verifiedRoute
             )
         }
+        accountBrowseRuntime.recordRecoveryObservation(page.pageKind.name, recovered)
         // Completing recovery is not enough: the phase must agree with the live page.
         // A feed return still has to pass the existing position/stability verifier.
         if (recovered && resumeFeedReturnIfConfirmed(page)) return
@@ -712,20 +737,24 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_TAP 弹窗关闭"
             accountBrowseSession.ignoreManualEventsUntil = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
             accountBrowseSession.gestureInFlight = true
+            fun deferBeforeDispatch() {
+                accountBrowseSession.gestureInFlight = false
+                accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.POPUP)
+                accountBrowseSession.programmaticActionLabel = ""
+                accountBrowseSession.ignoreManualEventsUntil = 0L
+                accountBrowseSession.popupNextAttemptAt = System.currentTimeMillis() + POPUP_RETRY_DELAY_MS
+                addLog("弹窗关闭手势因页面/窗口暂时不可操作而延期；未派发动作、不消耗关闭尝试次数，等待遮挡变化后重新扫描")
+                scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+            }
+            val receipt = beginBrowseGesture(tap.request.id)
             val submission = runCatching {
-                val callbackGeneration = currentRunGeneration()
-                val callbackEpoch = browseCallbackEpoch
-                activeBrowseGestureRequestId = tap.request.id
                 gesturePolicy.execute(tap.request) { result ->
-                    if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                        activeBrowseGestureRequestId != tap.request.id) return@execute
+                    if (!receipt.claimResult(result)) return@execute
                     activeBrowseGestureRequestId = null
                     accountBrowseSession.gestureInFlight = false
                     if (!isMonitoringRunning()) return@execute
                     if (result.status == GestureExecutionStatus.DEFERRED) {
-                        accountBrowseSession.popupNextAttemptAt = System.currentTimeMillis() + POPUP_RETRY_DELAY_MS
-                        addLog("弹窗关闭动作在平台派发前延期；不假定弹窗状态已变化，等待新快照后重新识别")
-                        scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+                        deferBeforeDispatch()
                     } else if (result.status == GestureExecutionStatus.COMPLETED) {
                         accountBrowseSession.popupDismissPending = true
                         accountBrowseSession.popupDismissDeadlineAt = System.currentTimeMillis() + POPUP_DISMISS_VERIFY_TIMEOUT_MS
@@ -740,16 +769,13 @@ internal class AndroidAccountBrowseWorkflow(
                     }
                 }
             }.getOrDefault(GestureSubmission.REJECTED)
+            if (submission != GestureSubmission.ACCEPTED) {
+                if (!receipt.claimSubmission(submission)) return true
+                activeBrowseGestureRequestId = null
+            }
 
             if (submission == GestureSubmission.DEFERRED_NOT_READY) {
-                accountBrowseSession.gestureInFlight = false
-                accountBrowseSession.popupActionAttempts =
-                    (accountBrowseSession.popupActionAttempts - 1).coerceAtLeast(0)
-                accountBrowseSession.programmaticActionLabel = ""
-                accountBrowseSession.ignoreManualEventsUntil = 0L
-                accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
-                addLog("弹窗关闭手势因页面/窗口暂时不可操作而延期；未派发动作、不消耗关闭尝试次数，等待遮挡变化后重新扫描")
-                scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+                deferBeforeDispatch()
             } else if (submission != GestureSubmission.ACCEPTED) {
                 accountBrowseSession.gestureInFlight = false
                 accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
@@ -1030,54 +1056,11 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.gestureInFlight = true
         accountBrowsePhase = AccountBrowsePhase.VERIFY_NAVIGATION_ACTION
 
-        val submission = runCatching {
-            val callbackGeneration = currentRunGeneration()
-            val callbackEpoch = browseCallbackEpoch
-            activeBrowseGestureRequestId = tap.request.id
-            gesturePolicy.execute(tap.request) { result ->
-                if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                    activeBrowseGestureRequestId != tap.request.id) return@execute
-                activeBrowseGestureRequestId = null
-                accountBrowseSession.gestureInFlight = false
-                if (accountBrowsePhase != AccountBrowsePhase.VERIFY_NAVIGATION_ACTION || !isMonitoringRunning()) {
-                    return@execute
-                }
-                if (result.status == GestureExecutionStatus.DEFERRED) {
-                    accountBrowseSession.navigationActionKey = ""
-                    accountBrowseSession.navigationBeforeActivity = ""
-                    accountBrowseSession.navigationBeforeFingerprint = ""
-                    accountBrowseSession.navigationActionDeadlineAt = 0L
-                    accountBrowseSession.programmaticActionLabel = ""
-                    accountBrowseSession.ignoreManualEventsUntil = 0L
-                    accountBrowsePhase = if (accountBrowseSession.feedRefreshRecoveryActive) {
-                        AccountBrowsePhase.REFRESH_DYNAMIC_FEED
-                    } else {
-                        AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB
-                    }
-                    addLog("‘$actionDescription’平台派发前延期；保留当前业务阶段和重试预算，等待新快照")
-                    scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-                    return@execute
-                }
-                if (result.status != GestureExecutionStatus.COMPLETED) {
-                    pauseAccountBrowse(
-                        "‘$actionDescription’坐标手势被系统或用户操作中断；停止本次自动导航"
-                    )
-                    return@execute
-                }
-                accountBrowseSession.touchStartedDuringGesture = false
-                accountBrowseSession.touchEndedDuringGesture = false
-                addLog("Android 已完成‘$actionDescription’的可视化坐标点击；目标边界=${(tap.request.intent as GestureIntent.Tap).targetBounds.toShortString()}；等待重新扫描页面验证导航结果")
-                scheduleAccountBrowseStep(NAVIGATION_ACTION_VERIFY_POLL_MS)
-            }
-        }.getOrDefault(GestureSubmission.REJECTED)
-
-        if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+        fun deferBeforeDispatch() {
             accountBrowseSession.gestureInFlight = false
             when (actionKey) {
-                NAV_ACTION_DYNAMIC_TAB -> accountBrowseSession.recoveryDynamicClickAttempts =
-                    (accountBrowseSession.recoveryDynamicClickAttempts - 1).coerceAtLeast(0)
-                NAV_ACTION_HOME_TAB -> accountBrowseSession.recoveryHomeClickAttempts =
-                    (accountBrowseSession.recoveryHomeClickAttempts - 1).coerceAtLeast(0)
+                NAV_ACTION_DYNAMIC_TAB -> accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.DYNAMIC_TAB)
+                NAV_ACTION_HOME_TAB -> accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.HOME_TAB)
             }
             accountBrowseSession.navigationActionKey = ""
             accountBrowseSession.navigationBeforeActivity = ""
@@ -1093,6 +1076,39 @@ internal class AndroidAccountBrowseWorkflow(
             }
             addLog("‘$actionDescription’因页面暂时被遮挡/尚未就绪而延期；没有派发点击、没有消耗重试次数，稍后重新识别同一业务页面")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+        }
+        val receipt = beginBrowseGesture(tap.request.id)
+        val submission = runCatching {
+            gesturePolicy.execute(tap.request) { result ->
+                if (!receipt.claimResult(result)) return@execute
+                activeBrowseGestureRequestId = null
+                accountBrowseSession.gestureInFlight = false
+                if (accountBrowsePhase != AccountBrowsePhase.VERIFY_NAVIGATION_ACTION || !isMonitoringRunning()) {
+                    return@execute
+                }
+                if (result.status == GestureExecutionStatus.DEFERRED) {
+                    deferBeforeDispatch()
+                    return@execute
+                }
+                if (result.status != GestureExecutionStatus.COMPLETED) {
+                    pauseAccountBrowse(
+                        "‘$actionDescription’坐标手势被系统或用户操作中断；停止本次自动导航"
+                    )
+                    return@execute
+                }
+                accountBrowseSession.touchStartedDuringGesture = false
+                accountBrowseSession.touchEndedDuringGesture = false
+                addLog("Android 已完成‘$actionDescription’的可视化坐标点击；目标边界=${(tap.request.intent as GestureIntent.Tap).targetBounds.toShortString()}；等待重新扫描页面验证导航结果")
+                scheduleAccountBrowseStep(NAVIGATION_ACTION_VERIFY_POLL_MS)
+            }
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (submission != GestureSubmission.ACCEPTED) {
+            if (!receipt.claimSubmission(submission)) return
+            activeBrowseGestureRequestId = null
+        }
+
+        if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+            deferBeforeDispatch()
             return
         }
         if (submission != GestureSubmission.ACCEPTED) {
@@ -1111,16 +1127,22 @@ internal class AndroidAccountBrowseWorkflow(
 
     private fun submitNavigationBack(beforeFingerprint: String) {
         val beforeActivity = accountBrowseSession.currentActivityClass
-        accountBrowseSession.recoveryBackAttempts++
+        val previousActionLabel = accountBrowseSession.programmaticActionLabel
+        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 页面层级返回"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + NAVIGATION_ACTION_EVENT_WINDOW_MS
-        val accepted = runCatching {
+        val receipt = NavigationTransactionPolicy.submitBack {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        }.getOrDefault(false)
-        if (!accepted) {
-            pauseAccountBrowse("当前已识别为陌陌子页面，但系统未接受返回操作；停止自动导航")
+        }
+        addLog("浏览 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            accountBrowseSession.programmaticActionLabel = previousActionLabel
+            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
+            addLog("浏览 BACK 未派发；不消耗导航次数，等待新鲜页面")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        accountBrowseSession.recoveryBackAttempts++
 
         accountBrowseSession.navigationActionKey = NAV_ACTION_BACK
         accountBrowseSession.navigationBeforeActivity = beforeActivity
@@ -1476,8 +1498,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.gestureInFlight = false
             accountBrowseSession.touchStartedDuringGesture = false
             accountBrowseSession.touchEndedDuringGesture = false
-            accountBrowseSession.feedRefreshAttempts =
-                (accountBrowseSession.feedRefreshAttempts - 1).coerceAtLeast(0)
+            accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.REFRESH)
             accountBrowseSession.feedRefreshBeforeSnapshot = ""
             accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
             accountBrowseSession.feedRefreshWaitReason = ""
@@ -1500,22 +1521,23 @@ internal class AndroidAccountBrowseWorkflow(
             description = "陌陌首页动态刷新",
             executionContext = executionContext
         )
+        fun deferBeforeDispatch() {
+            accountBrowseSession.gestureInFlight = false
+            accountBrowseSession.refundUndispatchedAttempt(BrowseAttempt.REFRESH)
+            accountBrowseSession.programmaticActionLabel = ""
+            accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
+            restoreMonitorOverlayTouchPassthrough("首页刷新因页面遮挡而延期")
+            accountBrowsePhase = AccountBrowsePhase.REFRESH_DYNAMIC_FEED
+            addLog("首页刷新手势因页面暂时不可操作而延期；没有派发手势或消耗刷新次数，等待遮挡消失后重新识别")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+        }
+        val receipt = beginBrowseGesture(gestureRequest.id)
         val submission = runCatching {
-            val callbackGeneration = currentRunGeneration()
-            val callbackEpoch = browseCallbackEpoch
-            activeBrowseGestureRequestId = gestureRequest.id
             gesturePolicy.execute(gestureRequest) { result ->
-                if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                    activeBrowseGestureRequestId != gestureRequest.id) return@execute
+                if (!receipt.claimResult(result)) return@execute
                 activeBrowseGestureRequestId = null
                 if (result.status == GestureExecutionStatus.DEFERRED) {
-                    accountBrowseSession.gestureInFlight = false
-                    accountBrowseSession.programmaticActionLabel = ""
-                    accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
-                    restoreMonitorOverlayTouchPassthrough("首页刷新在平台派发前延期")
-                    accountBrowsePhase = AccountBrowsePhase.REFRESH_DYNAMIC_FEED
-                    addLog("首页刷新在平台派发前延期；不判定刷新失败，等待重新识别后重试")
-                    scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+                    deferBeforeDispatch()
                 } else if (result.status == GestureExecutionStatus.COMPLETED) {
                     accountBrowseSession.gestureInFlight = false
                     accountBrowseSession.touchStartedDuringGesture = false
@@ -1550,16 +1572,12 @@ internal class AndroidAccountBrowseWorkflow(
                 }
             }
         }.getOrDefault(GestureSubmission.REJECTED)
+        if (submission != GestureSubmission.ACCEPTED) {
+            if (!receipt.claimSubmission(submission)) return
+            activeBrowseGestureRequestId = null
+        }
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
-            accountBrowseSession.gestureInFlight = false
-            accountBrowseSession.feedRefreshAttempts =
-                (accountBrowseSession.feedRefreshAttempts - 1).coerceAtLeast(0)
-            accountBrowseSession.programmaticActionLabel = ""
-            accountBrowseSession.feedRefreshVerificationDeadlineAt = 0L
-            restoreMonitorOverlayTouchPassthrough("首页刷新因页面遮挡而延期")
-            accountBrowsePhase = AccountBrowsePhase.REFRESH_DYNAMIC_FEED
-            addLog("首页刷新手势因页面暂时不可操作而延期；没有派发手势或消耗刷新次数，等待遮挡消失后重新识别")
-            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            deferBeforeDispatch()
             return
         }
         if (submission != GestureSubmission.ACCEPTED) {
@@ -1923,13 +1941,10 @@ internal class AndroidAccountBrowseWorkflow(
                 description = "陌陌动态列表滑动",
                 executionContext = executionContext
             )
+            val receipt = beginBrowseGesture(gestureRequest.id)
             val submission = runCatching {
-                val callbackGeneration = currentRunGeneration()
-                val callbackEpoch = browseCallbackEpoch
-                activeBrowseGestureRequestId = gestureRequest.id
                 gesturePolicy.execute(gestureRequest) { result ->
-                    if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                        activeBrowseGestureRequestId != gestureRequest.id) return@execute
+                    if (!receipt.claimResult(result)) return@execute
                     activeBrowseGestureRequestId = null
                     if (result.status == GestureExecutionStatus.DEFERRED) {
                         accountBrowseSession.gestureInFlight = false
@@ -1974,6 +1989,10 @@ internal class AndroidAccountBrowseWorkflow(
                     }
                 }
             }.getOrDefault(GestureSubmission.REJECTED)
+            if (submission != GestureSubmission.ACCEPTED) {
+                if (!receipt.claimSubmission(submission)) return@schedule
+                activeBrowseGestureRequestId = null
+            }
             addLog("dispatchGesture 返回：accepted=${submission == GestureSubmission.ACCEPTED}")
             if (submission == GestureSubmission.DEFERRED_NOT_READY) {
                 accountBrowseSession.gestureInFlight = false
@@ -2133,13 +2152,10 @@ internal class AndroidAccountBrowseWorkflow(
                     executionContext = executionContext
                 )
                 accountBrowseSession.gestureInFlight = true
+                val receipt = beginBrowseGesture(gestureRequest.id)
                 val submission = runCatching {
-                    val callbackGeneration = currentRunGeneration()
-                    val callbackEpoch = browseCallbackEpoch
-                    activeBrowseGestureRequestId = gestureRequest.id
                     gesturePolicy.execute(gestureRequest) { result ->
-                        if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                            activeBrowseGestureRequestId != gestureRequest.id) return@execute
+                        if (!receipt.claimResult(result)) return@execute
                         activeBrowseGestureRequestId = null
                         accountBrowseSession.gestureInFlight = false
                         accountBrowseSession.touchStartedDuringGesture = false
@@ -2166,6 +2182,10 @@ internal class AndroidAccountBrowseWorkflow(
                         }
                     }
                 }.getOrDefault(GestureSubmission.REJECTED)
+                if (submission != GestureSubmission.ACCEPTED) {
+                    if (!receipt.claimSubmission(submission)) return@schedule
+                    activeBrowseGestureRequestId = null
+                }
 
                 if (submission == GestureSubmission.DEFERRED_NOT_READY) {
                     accountBrowseSession.gestureInFlight = false
@@ -2263,13 +2283,10 @@ internal class AndroidAccountBrowseWorkflow(
         // platform ledger may identify this card click as our own action.
         accountBrowseSession.ignoreManualEventsUntil = 0L
         accountBrowseSession.gestureInFlight = true
+        val receipt = beginBrowseGesture(tap.request.id)
         val submission = runCatching {
-            val callbackGeneration = currentRunGeneration()
-            val callbackEpoch = browseCallbackEpoch
-            activeBrowseGestureRequestId = tap.request.id
             gesturePolicy.execute(tap.request) { result ->
-                if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch) ||
-                    activeBrowseGestureRequestId != tap.request.id) return@execute
+                if (!receipt.claimResult(result)) return@execute
                 activeBrowseGestureRequestId = null
                 accountBrowseSession.gestureInFlight = false
                 if (accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || !isMonitoringRunning()) {
@@ -2303,6 +2320,10 @@ internal class AndroidAccountBrowseWorkflow(
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             }
         }.getOrDefault(GestureSubmission.REJECTED)
+        if (submission != GestureSubmission.ACCEPTED) {
+            if (!receipt.claimSubmission(submission)) return
+            activeBrowseGestureRequestId = null
+        }
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
             accountBrowseSession.gestureInFlight = false
             accountBrowseSession.programmaticActionLabel = ""
@@ -2545,7 +2566,9 @@ internal class AndroidAccountBrowseWorkflow(
 
         val submission = runCatching {
             gesturePolicy.execute(request) { result ->
-                settle(result.status == GestureExecutionStatus.DEFERRED, result.status == GestureExecutionStatus.COMPLETED)
+                if (result.commandId == request.id) {
+                    settle(result.status == GestureExecutionStatus.DEFERRED, result.status == GestureExecutionStatus.COMPLETED)
+                }
             }
         }.getOrDefault(GestureSubmission.REJECTED)
         if (submission != GestureSubmission.ACCEPTED) {
@@ -2603,10 +2626,19 @@ internal class AndroidAccountBrowseWorkflow(
             )
             return
         }
+        val previousActionLabel = accountBrowseSession.programmaticActionLabel
+        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
         accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 返回详情"
         accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + 1_500L
-        if (!accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)) {
-            beginDynamicNavigationRecovery("详情页面身份已确认，但系统未接受返回操作")
+        val receipt = NavigationTransactionPolicy.submitBack {
+            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        }
+        addLog("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            accountBrowseSession.programmaticActionLabel = previousActionLabel
+            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
+            addLog("浏览详情 BACK 未派发；保留详情与原列表位置，等待新鲜页面")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN

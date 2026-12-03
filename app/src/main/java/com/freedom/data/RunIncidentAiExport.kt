@@ -108,7 +108,29 @@ internal object RunIncidentAiExport {
             }
             val linkedPages = pages.mapNotNull { file ->
                 val doc = jsonFile(file) ?: return@mapNotNull null
-                if (doc.optJSONObject("evidence")?.optString("incidentId") == incident.name) {
+                val node = doc.optJSONObject("evidence") ?: return@mapNotNull null
+                if (node.optString("incidentId") != incident.name) return@mapNotNull null
+                if (transactionKey?.family == "OCR") {
+                    val original = event ?: return@mapNotNull null
+                    val at = node.optLong("capturedAtEpochMs", -1L)
+                    val phase = node.optString("phase")
+                    val source = node.optString("observationIdSource") == "OCR_SOURCE_PAGE_OBSERVATION"
+                    val timeMatches = if (source) phase == "LAST_KNOWN" && at in 1L..timestamp &&
+                        node.optString("incidentLinkStatus") == "EXACT_OCR_SOURCE_PAGE"
+                    else phase in setOf("AT_TRIGGER", "POST_TRIGGER", "POST_RECOVERY") && at >= timestamp
+                    if (!timeMatches || doc.optString("taskId") != original.taskId ||
+                        doc.optLong("runGeneration", Long.MIN_VALUE) != original.requestGeneration ||
+                        node.optLong("triggerSequence", -1L) != original.sequence ||
+                        node.optString("observationId") != original.observationId ||
+                        node.optString("captureId") != original.captureId ||
+                        node.optInt("windowId", -1) != original.windowId ||
+                        node.optLong("pageGeneration", Long.MIN_VALUE) != original.pageGeneration ||
+                        node.optLong("windowGeneration", Long.MIN_VALUE) != original.windowGeneration ||
+                        doc.optJSONObject("manifest")?.optString("packageName") != original.packageName ||
+                        doc.optJSONObject("manifest")?.optString("activityClass") != original.activityClass
+                    ) return@mapNotNull null
+                }
+                run {
                     JSONObject()
                         .put("path", "../page_nodes/" + file.name)
                         .put("phase", doc.optJSONObject("evidence")?.optString("phase") ?: "UNKNOWN")
@@ -117,8 +139,13 @@ internal object RunIncidentAiExport {
                         .put("nodeEvidenceLevels", doc.optJSONObject("evidence")?.optJSONArray("levels") ?: JSONObject().put("status", "LEGACY"))
                         .put("observationId", doc.optJSONObject("evidence")?.opt("observationId") ?: JSONObject.NULL)
                         .put("observationIdSource", doc.optJSONObject("evidence")?.optString("observationIdSource") ?: "MISSING")
-                } else null
+                }
             }
+            val sourceNodePages = if (transactionKey?.family == "OCR") linkedPages.filter {
+                it.optString("phase") == "LAST_KNOWN" &&
+                    it.optString("observationIdSource") == "OCR_SOURCE_PAGE_OBSERVATION"
+            } else emptyList()
+            val liveNodePages = linkedPages.filterNot { it in sourceNodePages }
             val multimodal = collectMultimodalReferences(File(incident, "timeline.jsonl"),
                 timestamp, event?.traceId)
             val screenshotRefs = multimodal.first
@@ -139,6 +166,21 @@ internal object RunIncidentAiExport {
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
                     .put("attachmentStatus", if (screenshotVerified) "CAPTURED" else "CAPTURED_UNVERIFIED"))
             }
+            val sourceScreenshot = File(incident, "last_known_screenshot.png")
+            val sourceStatus = jsonFile(File(incident, "last_known_screenshot_status.json"))
+            val sourceAt = sourceStatus?.optLong("capturedAtEpochMs", 0L) ?: 0L
+            val sourceVerified = sourceScreenshot.isFile && sourceScreenshot.length() > 0L &&
+                transactionKey?.family == "OCR" && sourceStatus?.optString("status") == "CAPTURED" &&
+                sourceStatus.optString("phase") == "LAST_KNOWN" &&
+                sourceStatus.optString("contextStatus") == "EXACT_OCR_SOURCE_BATCH" &&
+                sourceStatus.optString("observationId") == event?.observationId &&
+                sourceAt in 1L..timestamp
+            if (sourceVerified) screenshotRefs.put(JSONObject()
+                .put("kind", "OCR_SOURCE_FRAME").put("phase", "LAST_KNOWN")
+                .put("observationId", event?.observationId)
+                .put("capturedAtEpochMs", sourceAt).put("captureDelayMs", sourceAt - timestamp)
+                .put("path", "last_known_screenshot.png").put("artifactStorage", "INCIDENT_DIRECTORY")
+                .put("attachmentStatus", "CAPTURED"))
             val screenshotStatus = when {
                 screenshotVerified -> "CAPTURED"
                 screenshotFilePresent -> "CAPTURED_UNVERIFIED"
@@ -153,13 +195,19 @@ internal object RunIncidentAiExport {
             val evidence = JSONObject()
                 .put("nodeTrees", org.json.JSONArray(linkedPages))
                 .put("nodeTree", JSONObject()
-                    .put("status", if (linkedPages.isNotEmpty()) "CAPTURED" else "MISSING")
+                    .put("status", if (liveNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
                     .put("reason", when {
-                        linkedPages.isNotEmpty() -> "EXACT_INCIDENT_NODE_LINK"
+                        liveNodePages.isNotEmpty() -> "EXACT_INCIDENT_NODE_LINK"
                         nodeStatus?.optString("status") == "CAPTURED" -> "NODE_ATTACHMENT_MISSING_OR_UNLINKED"
                         nodeStatus != null -> nodeStatus.optString("reason", "NO_VERIFIED_MATCHING_NODE_TREE")
                         else -> "NO_VERIFIED_NODE_LINK_OR_STATUS"
                     }))
+                .put("lastKnownNodeTree", JSONObject()
+                    .put("status", if (sourceNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
+                    .put("reason", if (sourceNodePages.isNotEmpty()) "EXACT_OCR_SOURCE_PAGE"
+                        else if (nodeStatus?.optString("lastKnownStatus") == "CAPTURED") "SOURCE_NODE_ATTACHMENT_UNVERIFIED"
+                        else nodeStatus?.optString("lastKnownReason")?.takeIf { it.isNotBlank() }
+                            ?: "NO_VERIFIED_SOURCE_NODE_TREE"))
                 .put("screenshotReferences", screenshotRefs)
                 .put("ocrReferences", ocrRefs)
                 .put("screenshot", JSONObject().put("status",
@@ -173,6 +221,11 @@ internal object RunIncidentAiExport {
                         else -> incidentScreenshotStatus?.optString("reason", "NO_VERIFIED_INCIDENT_LINK")
                             ?: "NO_SCREENSHOT_STATUS"
                     }))
+                .put("lastKnownScreenshot", JSONObject()
+                    .put("status", if (sourceVerified) "CAPTURED" else "MISSING")
+                    .put("reason", if (sourceVerified) "EXACT_OCR_SOURCE_FRAME"
+                        else if (sourceStatus?.optString("status") == "CAPTURED") "SOURCE_ATTACHMENT_UNVERIFIED"
+                        else sourceStatus?.optString("reason") ?: "NO_VERIFIED_SOURCE_FRAME"))
                 .put("ocr", JSONObject().put("status",
                     if (ocrRefs.length() > 0) "SOURCE_CALLBACK_REFERENCED" else "MISSING")
                     .put("reason", if (ocrRefs.length() > 0) "SOURCE_EVENT_LINKED"
@@ -180,7 +233,7 @@ internal object RunIncidentAiExport {
                 .put("unlinkedEvidenceMayExist", pages.isNotEmpty())
                 .put("unverifiedAttachmentCount", (if (!screenshotVerified) 1 else 0) +
                     (if (ocrRefs.length() == 0) 1 else 0) +
-                    (if (linkedPages.isEmpty()) 1 else 0))
+                    (if (liveNodePages.isEmpty()) 1 else 0))
                 .put("timestampStatus", if (timestamp > 0) "EVENT_TIMESTAMP" else "MISSING_TRIGGER")
             val incidentSignature = transaction?.optString("incidentSignature")
                 ?.takeIf { it.isNotBlank() }
@@ -435,8 +488,8 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                     .put("kind", if (target === screenshots) "SCREENSHOT" else "OCR")
                     .put("phase", phase)
                     .put("status", event.optString("result", "UNKNOWN"))
-                    .put("capturedAtEpochMs", event.optLong("timestampEpochMs"))
-                    .put("captureDelayMs", event.optLong("timestampEpochMs") - triggerAtEpochMs)
+                    .put("capturedAtEpochMs", event.optLong("capturedAtEpochMs", event.optLong("timestampEpochMs")))
+                    .put("captureDelayMs", event.optLong("capturedAtEpochMs", event.optLong("timestampEpochMs")) - triggerAtEpochMs)
                     .put("sampleArchiveFileName", saved ?: JSONObject.NULL)
                     .put("artifactStorage", if (saved != null) "SESSION_SAMPLE_ARCHIVE_REFERENCE_UNVERIFIED"
                         else "NOT_STORED_IN_DIAGNOSTIC_RUN")

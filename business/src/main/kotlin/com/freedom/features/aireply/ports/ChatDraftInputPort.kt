@@ -2,6 +2,7 @@ package com.freedom.features.aireply.ports
 
 import com.freedom.core.accessibility.api.NodeTarget
 import com.freedom.core.runtime.TaskLease
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
 
 /** Original request metadata for diagnostics; input uses a freshly located correct composer. */
 data class ChatDraftInputTarget(
@@ -61,10 +62,10 @@ interface ChatDraftInputPort {
 interface ChatDraftSendPort {
     fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult
 
-    /** Completion is only an observation signal, never evidence that a message was sent. */
+    /** Terminal action evidence is only an observation signal, never proof of a sent message. */
     fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
-        onGestureCompleted: () -> Unit
+        onGestureResult: (GestureExecutionResult) -> Unit
     ): ChatDraftInputResult = sendDraft(target, expectedText)
 }

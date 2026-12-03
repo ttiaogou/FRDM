@@ -16,7 +16,6 @@ import java.util.ArrayDeque
 internal class MomoNavigationController(
     private val context: Context,
     private val dp: (Int) -> Int,
-    private val performGlobalBack: () -> Boolean,
     private val config: Config
 ) {
     internal data class Config(
@@ -156,6 +155,4 @@ internal class MomoNavigationController(
         return null
     }
 
-    /** Submits the platform global Back action; callers retain their original error handling. */
-    fun performBack(): Boolean = performGlobalBack()
 }

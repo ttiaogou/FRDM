@@ -11,6 +11,9 @@ import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
 /** SharedPreferences storage for message-list traversal identity/state only. */
 internal class PrivateMessagesTraversalCheckpointDataStore(context: Context) : PrivateMessagesTraversalCheckpointRepository {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+    // Only changed business memory requires a synchronous disk barrier; unchanged
+    // scroll/viewport checkpoints keep the existing inexpensive apply path.
+    private var lastDurableBusinessMemory: Pair<String, String>? = null
 
     @Synchronized override fun load(nowEpochMs: Long): PrivateMessagesTraversalCheckpoint? {
         val raw = preferences.getString(KEY, null) ?: return null
@@ -75,10 +78,21 @@ internal class PrivateMessagesTraversalCheckpointDataStore(context: Context) : P
                     .put("disposition", entry.disposition.name)
                     .put("replyRequestKey", entry.replyRequestKey.orEmpty())
             }))
-        preferences.edit().putString(KEY, json.toString()).apply()
+        val businessMemory = json.getJSONArray("unfinishedSessions").toString() to
+            checkpoint.lastSuccessfulTaskId.orEmpty()
+        val editor = preferences.edit().putString(KEY, json.toString())
+        if (lastDurableBusinessMemory != businessMemory) {
+            check(editor.commit()) { "Private business memory could not be persisted" }
+            lastDurableBusinessMemory = businessMemory
+        } else {
+            editor.apply()
+        }
     }
 
-    @Synchronized override fun clear() { preferences.edit().remove(KEY).apply() }
+    @Synchronized override fun clear() {
+        lastDurableBusinessMemory = null
+        preferences.edit().remove(KEY).apply()
+    }
 
     private fun JSONObject.readUnfinishedSessions(): List<UnfinishedPrivateSession> {
         val array = optJSONArray("unfinishedSessions") ?: return emptyList()
@@ -88,12 +102,17 @@ internal class PrivateMessagesTraversalCheckpointDataStore(context: Context) : P
             val title = entry.optString("titleKey")
             val conversation = entry.optString("conversationKey")
             val opened = entry.optLong("openedAtMillis")
-            if (source.isBlank() || title.isBlank() || conversation.isBlank() || opened <= 0L) null
+            val disposition = runCatching { UnfinishedPrivateSessionDisposition.valueOf(entry.optString("disposition")) }
+                .getOrDefault(UnfinishedPrivateSessionDisposition.INTERRUPTED)
+            val request = entry.optString("replyRequestKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+            // A blank conversation is an explicitly unverified tap intent, never
+            // an eligible linked reply/terminal visit. Legacy nonblank entries still load.
+            if (source.isBlank() || title.isBlank() || opened <= 0L ||
+                (conversation.isBlank() && (!entry.has("conversationKey") ||
+                    disposition != UnfinishedPrivateSessionDisposition.INTERRUPTED || request != null))) null
             else UnfinishedPrivateSession(source, title,
                 entry.optString("verifiedKey").takeIf(String::isNotBlank), conversation, opened,
-                runCatching { UnfinishedPrivateSessionDisposition.valueOf(entry.optString("disposition")) }
-                    .getOrDefault(UnfinishedPrivateSessionDisposition.INTERRUPTED),
-                entry.optString("replyRequestKey").takeIf { it.matches(Regex("[0-9a-f]{64}")) })
+                disposition, request)
         }.distinctBy { it.sourceKey }
     }
 

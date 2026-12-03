@@ -158,7 +158,7 @@ internal class GesturePolicyPipeline(
 
     private fun reject(requestId: String, stage: String, reason: String): GestureSubmission {
         diagnostic("手势运行阶段拒绝：id=$requestId；stage=$stage；reason=$reason")
-        return GestureSubmission.REJECTED
+        return GestureSubmission.DEFERRED_NOT_READY
     }
 
     private fun diagnostic(message: String) {

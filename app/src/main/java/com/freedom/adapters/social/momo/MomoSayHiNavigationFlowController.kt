@@ -262,6 +262,28 @@ internal class MomoSayHiNavigationFlowController(
             phase == MomoSayHiNavigationPhase.WAITING_FOR_PROFILE_CARD &&
             currentActivityClass != profileCardActivityClass
 
+    /**
+     * A live target-app snapshot may temporarily lack its Activity label after dispatch.
+     * This is a bounded read-only hold for the existing entry attempt, never card proof,
+     * a lease grant, a fresh deadline, or permission to retry a click.
+     */
+    @Synchronized
+    fun isAwaitingEntryTransitionEvidence(
+        activityClass: String,
+        cardActivityClass: String,
+        listActivityClass: String,
+        freshTargetWindowObserved: Boolean,
+        nowMs: Long,
+        timeoutMs: Long
+    ): Boolean {
+        if (!isWaitingForCard() || receivedGreetingsEntryTapAtMs <= 0L || timeoutMs <= 0L) return false
+        if (activityClass != cardActivityClass && activityClass != listActivityClass &&
+            !(activityClass.isBlank() && freshTargetWindowObserved)
+        ) return false
+        val elapsedMs = nowMs - receivedGreetingsEntryTapAtMs
+        return elapsedMs >= 0L && elapsedMs < timeoutMs
+    }
+
     @Synchronized
     fun isWaitingForReceivedList(): Boolean =
         phase == MomoSayHiNavigationPhase.WAITING_FOR_RECEIVED_LIST

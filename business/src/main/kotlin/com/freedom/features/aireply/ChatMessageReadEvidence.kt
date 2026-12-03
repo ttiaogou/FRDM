@@ -1,6 +1,7 @@
 package com.freedom.features.aireply
 
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
@@ -8,13 +9,17 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
 /** Snapshot/batch comparison only: the caller owns fresh reads, task leases and binding checks. */
+internal fun matchesMessageReadBatchWindowEvidence(
+    batch: ChatMessageBatch,
+    expectedWindowSessionKey: String?
+): Boolean = expectedWindowSessionKey != null && batch.windowSessionKey == expectedWindowSessionKey
+
 internal fun matchesMessageReadWindowEvidence(
     snapshot: ChatPageSnapshot,
     batch: ChatMessageBatch,
     active: ChatPageSnapshot,
     expectedWindowSessionKey: String?
-): Boolean = expectedWindowSessionKey != null &&
-    batch.windowSessionKey == expectedWindowSessionKey &&
+): Boolean = matchesMessageReadBatchWindowEvidence(batch, expectedWindowSessionKey) &&
     hasSameWindowSession(snapshot, active)
 
 internal fun matchesPrivateMessageReadPageEvidence(
@@ -45,6 +50,23 @@ internal fun sendConfirmationBatchEvidenceRejectionReason(
     if (batch.windowSessionKey != sourceWindowKey) return "OCR_BATCH_WINDOW_MISMATCH"
     return "GATE_REJECTED_UNCLASSIFIED"
 }
+
+/** Shared outgoing evidence projection for pre-send, recovery and subsequent segments.
+ * Preserve the existing durable key format, including revision; no text, filtering by
+ * OCR quality or send success is inferred here. The caller owns observation admission. */
+internal fun sendMessageEvidenceKey(id: String, revision: String): String = "$id|$revision"
+
+internal fun outgoingSendEvidenceKeys(batch: ChatMessageBatch): Set<String> =
+    batch.messages.asSequence()
+        .filter { it.direction == ChatMessageDirection.OUTGOING }
+        .map { sendMessageEvidenceKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
+        .toCollection(LinkedHashSet())
+
+/** Missing/mismatched observation is not the same as a verified empty outgoing baseline. */
+internal fun captureOutgoingSendEvidenceKeys(
+    batch: ChatMessageBatch?, expectedWindowSessionKey: String
+): Set<String>? = batch?.takeIf { it.windowSessionKey == expectedWindowSessionKey }
+    ?.let(::outgoingSendEvidenceKeys)
 
 /** Diagnostic count only; no admission or interpretation of message content. */
 internal fun countMergedOcrTargets(batch: ChatMessageBatch): Int =

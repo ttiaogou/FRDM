@@ -52,6 +52,7 @@ internal class AiReplyPageReadCoordinator(
 internal enum class AiReplyPageReadPurpose {
     FULL_INSPECTION,
     RECEIVED_GREETINGS,
+    GREETING_ENTRY_ROUTE_RETRY,
     SCROLL_BEFORE,
     SCROLL_AFTER,
     SESSION_LIST_RETRY,

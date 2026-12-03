@@ -6,6 +6,10 @@ import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogSeveritySource
 import android.content.Context
+import android.app.ActivityManager
+import android.app.Application
+import android.os.Build
+import android.os.Process
 import android.os.SystemClock
 import com.freedom.core.logging.RunDiagnosticAnalyzer
 import com.freedom.core.logging.RunDiagnosticCounters
@@ -21,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
@@ -48,6 +54,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private const val MARKER_FILE = "active_run.json"
     private const val AI_CONTEXT_RECORD_LIMIT = 512 * 1024
     private const val AI_CONTEXT_RUN_LIMIT = 2L * 1024L * 1024L
+    private const val MAX_OCR_TEST_ARCHIVES = 3
+    private const val MAX_OCR_TEST_TOTAL_BYTES = 200L * 1024L * 1024L
+    private const val MAX_OCR_TEST_TRANSACTION_BYTES = 66L * 1024L * 1024L
+    private const val MAX_OCR_TEST_INPUT_BYTES = 34 * 1024 * 1024
+    private const val MAX_OCR_TEST_ARTIFACT_BYTES = 8 * 1024 * 1024
+    private const val MAX_OCR_TEST_EVENT_BYTES = 16 * 1024
+    private const val MAX_OCR_TEST_EVENTS = 1024
+    private const val MAX_OCR_TEST_EVENT_TOTAL_BYTES = 8L * 1024L * 1024L
 
     @Volatile private var instance: RunDiagnosticsManager? = null
 
@@ -59,16 +73,45 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     /** Registered by the Android composition root; data storage remains platform-agnostic. */
     @Volatile private var incidentScreenshotCapture: ((RunDiagnosticEvent) -> ByteArray?)? = null
+    private var incidentTriggerWindow: ((RunDiagnosticInput) -> WindowRef?)? = null
 
     @Synchronized
-    fun registerIncidentScreenshotCapture(capture: ((RunDiagnosticEvent) -> ByteArray?)?): java.io.Closeable {
+    fun registerIncidentScreenshotCapture(
+        contextAtTrigger: ((RunDiagnosticInput) -> WindowRef?)? = null,
+        capture: ((RunDiagnosticEvent) -> ByteArray?)?
+    ): java.io.Closeable {
         incidentScreenshotCapture = capture
+        incidentTriggerWindow = contextAtTrigger
         return java.io.Closeable {
             synchronized(this) {
-                if (incidentScreenshotCapture === capture) incidentScreenshotCapture = null
+                if (incidentScreenshotCapture === capture && incidentTriggerWindow === contextAtTrigger) {
+                    incidentScreenshotCapture = null
+                    incidentTriggerWindow = null
+                }
             }
         }
     }
+
+    private data class OcrTestTransaction(
+        val testId: String,
+        val directory: File,
+        val startedAtEpochMs: Long,
+        var nextSequence: Long = 1L,
+        var admittedEvents: Int = 0,
+        var admittedEventBytes: Long = 0L,
+        var droppedEvents: Int = 0,
+        var writeFailures: Int = 0,
+        var inputWritePending: Boolean = false,
+        val inputLatch: CountDownLatch = CountDownLatch(1),
+        @Volatile var inputWriteSucceeded: Boolean = false,
+        var inputWidth: Int = 0,
+        var inputHeight: Int = 0,
+        var inputSha256: String? = null,
+        val requestIds: LinkedHashSet<String> = LinkedHashSet(),
+        var finishRequested: Boolean = false,
+        val sealLatch: CountDownLatch = CountDownLatch(1),
+        @Volatile var sealSucceeded: Boolean = false
+    )
 
     private data class ActiveRun(
         val runId: String,
@@ -80,10 +123,13 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val rollingStore: RunEventRollingStore = RunEventRollingStore(directory),
         val incidentStore: RunIncidentEvidenceStore,
         var incidentQueueRejected: Long = 0,
-        var pendingPageAnomaly: RunDiagnosticEvent? = null,
+        // Bounded pending trigger references, not another event/evidence buffer.
+        val pendingPageAnomalies: LinkedHashMap<Long, RunDiagnosticEvent> = LinkedHashMap(),
         val nodeMissingReasons: LinkedHashMap<Long, String> = LinkedHashMap(),
         var lastPageAnomalyAttemptMs: Long = -1_000L,
         var pageAnomalyWritePending: Boolean = false,
+        var ocrSourceWritePending: Boolean = false,
+        var ocrSourceTreeWritePending: Boolean = false,
         var incidentUnexpectedFailures: Long = 0,
         var writtenEventBytes: Long = 0L,
         var normalEvictedEvents: Long = 0L,
@@ -128,6 +174,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val processSessionId = UUID.randomUUID().toString()
     private val rootDirectory = File(appContext.filesDir, "freedom_diagnostics")
     private val runsDirectory = File(rootDirectory, "runs")
+    private val ocrTestRoot = File(rootDirectory, "ocr_tests")
+    private val ocrTests = LinkedHashMap<String, OcrTestTransaction>()
     private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
     private val markerFile = File(rootDirectory, MARKER_FILE)
     private val historyLock = Any()
@@ -152,7 +200,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     init {
         rootDirectory.mkdirs()
         runsDirectory.mkdirs()
+        ocrTestRoot.mkdirs()
         recoverPreviousRunIfNeeded()
+        runCatching { writer.execute { recoverInterruptedOcrTests() } }
     }
 
     /** Returns the diagnostic run currently accepting events, for pairing with sample archives. */
@@ -268,6 +318,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     .put("runId", runId)
                     .put("mode", state.mode)
                     .put("startedAtEpochMs", state.startedAt)
+                    .put("processPid", Process.myPid())
+                    .put("processName", if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else appContext.packageName)
                     .put("directory", runId)
             )
             recordInternal(
@@ -328,16 +380,102 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             allowDedup = input.level != RunLogLevel.ERROR && input.level != RunLogLevel.FATAL)
     }
 
+    @Synchronized
+    override fun recordInputForRun(runId: String, input: RunDiagnosticInput) {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        recordInput(input)
+    }
+
+    @Synchronized
+    override fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
+                                           png: ByteArray, capturedAtEpochMs: Long) {
+        val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
+        if (png.isEmpty() || png.size > RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES ||
+            capturedAtEpochMs <= 0L || state.ocrSourceWritePending ||
+            !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+        state.ocrSourceWritePending = true
+        try {
+            writer.execute {
+                try {
+                    state.incidentStore.rememberOcrSourceScreenshot(source, png, capturedAtEpochMs)
+                } finally {
+                    synchronized(this) { state.ocrSourceWritePending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            state.ocrSourceWritePending = false
+            state.incidentQueueRejected++
+        }
+    }
+
+    @Synchronized
+    override fun recordOcrSourceTree(source: com.freedom.core.logging.OcrObservationContext,
+                                     snapshot: AccessibilityTreeSnapshot) {
+        val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
+        fun missing(reason: String) {
+            runCatching {
+                recordInputForRun(source.runId, source.input("OCR_SOURCE_NODE_EVIDENCE",
+                    RunLogLevel.INFO, "RunDiagnosticsManager", "OCR source node evidence not admitted")
+                    .copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
+                        capturedAtEpochMs = snapshot.capturedAtEpochMs))
+            }
+        }
+        if (!RunIncidentEvidencePolicy.isValidOcrSourceTree(source, snapshot)) {
+            missing("SOURCE_NODE_SNAPSHOT_INVALID")
+            return
+        }
+        if (state.ocrSourceTreeWritePending || !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) {
+            missing("SOURCE_NODE_QUEUE_ADMISSION_REJECTED")
+            return
+        }
+        state.ocrSourceTreeWritePending = true
+        try {
+            writer.execute {
+                try {
+                    state.incidentStore.rememberOcrSourceTree(source, snapshot)
+                } catch (_: Exception) {
+                    missing("SOURCE_NODE_WRITER_EXCEPTION")
+                } finally {
+                    synchronized(this) { state.ocrSourceTreeWritePending = false }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            state.ocrSourceTreeWritePending = false
+            state.incidentQueueRejected++
+            missing("SOURCE_NODE_WRITER_QUEUE_REJECTED")
+        }
+    }
+
     /** Single typed event conversion, identity allocation, and submission owner.
      *  Each public entry retains its original deduplication admission policy.
      */
     @Synchronized
     private fun recordTypedInput(input: RunDiagnosticInput, allowDedup: Boolean) {
         val current = activeRun ?: return
-        val event = input.toEvent(
-            current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
-            processSessionId = current.processSessionId
-        )
+        // A recovery opening used to carry only a checkpoint hash, leaving both
+        // screenshot and node evidence without a window. Ask the existing Android
+        // registration for a current, same-run/task window at ingress, never invent one
+        // from a later observation and never overwrite producer-supplied context.
+        val scopedInput = if (input.component == "UnifiedRecovery" &&
+            input.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+            input.requestGeneration != null && !input.taskId.isNullOrBlank() &&
+            input.windowId == null && input.pageGeneration == null &&
+            input.windowGeneration == null && input.packageName == null && input.activityClass == null &&
+            input.inputOrigin == null && input.inputOriginEvidence == null
+        ) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                input.copy(packageName = window.packageName, activityClass = window.activityClass,
+                    windowId = window.windowId, pageGeneration = window.generation,
+                    windowGeneration = window.generation, inputOrigin = "RECOVERY_TRIGGER_WINDOW",
+                    inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+            } ?: input
+        } else input
+        val event = scopedInput.let { input ->
+            input.toEvent(
+                current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+                processSessionId = current.processSessionId
+            )
+        }
         recordInternal(current, event, allowDedup = allowDedup)
     }
 
@@ -355,13 +493,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     private fun matchingPageTrigger(state: ActiveRun, taskId: String, window: WindowRef?): RunDiagnosticEvent? {
-        val event = state.pendingPageAnomaly ?: return null
-        if (event.taskId != taskId ||
-            SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L) return null
-        if (window != null && (event.packageName != window.packageName ||
-            event.windowId != window.windowId || event.pageGeneration != window.generation ||
-            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return null
-        return event
+        return selectPendingPageTrigger(state.pendingPageAnomalies.values, taskId, window,
+            SystemClock.elapsedRealtime())
     }
 
     private fun rememberNodeMissing(state: ActiveRun, sequence: Long, reason: String) {
@@ -379,12 +512,30 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     @Synchronized
+    override fun recordPageAnomalyTrigger(runId: String, input: RunDiagnosticInput): Long? {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return null
+        val sequence = state.nextSequence
+        recordInputForRun(runId, input)
+        return state.pendingPageAnomalies[sequence]?.sequence
+    }
+
+    @Synchronized
+    override fun matchingPageAnomalySequence(runId: String, taskId: String, window: WindowRef?,
+                                             expectedTriggerSequence: Long): Long? {
+        val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return null
+        return state.pendingPageAnomalies[expectedTriggerSequence]?.takeIf {
+            it.taskId == taskId && matchesRecentPageTrigger(it, window, SystemClock.elapsedRealtime())
+        }?.sequence
+    }
+
+    @Synchronized
     override fun recordPageAnomalyUnavailable(runId: String, taskId: String, window: WindowRef?,
                                               triggerSequence: Long?, reason: String) {
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
-        val trigger = matchingPageTrigger(state, taskId, window) ?: return
-        // Do not attribute a late missing result to a newer warning in the same window.
-        if (triggerSequence == null || trigger.sequence != triggerSequence) return
+        val trigger = state.pendingPageAnomalies[triggerSequence ?: return] ?: return
+        // Exact selected sequence, not whichever warning arrived most recently.
+        if (trigger.taskId != taskId ||
+            !matchesRecentPageTrigger(trigger, window, SystemClock.elapsedRealtime())) return
         rememberNodeMissing(state, trigger.sequence, reason)
     }
 
@@ -392,12 +543,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     override fun pendingPageAnomaly(window: WindowRef, taskId: String): String? {
         val state = activeRun?.takeUnless { it.finishRequested } ?: return null
-        val event = state.pendingPageAnomaly ?: return null
-        if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L ||
-            event.packageName != window.packageName || event.windowId != window.windowId ||
-            event.pageGeneration != window.generation ||
-            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass) ||
-            (event.taskId != "UNKNOWN" && event.taskId != state.runId && event.taskId != taskId)) return null
+        val event = matchingPageTrigger(state, taskId, window)
+            ?: state.pendingPageAnomalies.values.filter {
+                (it.taskId == "UNKNOWN" || it.taskId == state.runId) &&
+                    matchesRecentPageTrigger(it, window, SystemClock.elapsedRealtime())
+            }.maxWithOrNull(compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+                .thenBy { it.sequence }) ?: return null
         val code = Regex("[A-Za-z0-9_.:-]{1,100}")
         val component = event.component.takeIf { code.matches(it) } ?: "PAGE"
         val type = event.eventType.takeIf { code.matches(it) } ?: "ANOMALY"
@@ -432,6 +583,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
         if (!Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return
+        val trigger = triggerSequence?.let { state.pendingPageAnomalies[it] }
+        if (!state.incidentStore.hasPageEvidenceCapacityFor(trigger)) {
+            triggerSequence?.let { rememberNodeMissing(state, it, "NODE_PRIORITY_RESERVE") }
+            return
+        }
         try {
             if (!hasQueueRoom(RunEventRollingStore.Lane.WARNING)) throw RejectedExecutionException("page evidence queue reserve")
             state.pageAnomalyWritePending = true
@@ -441,6 +597,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         synchronized(this) {
                             triggerSequence?.let { rememberNodeMissing(state, it, "NODE_WRITE_REJECTED_OR_DUPLICATE") }
                         }
+                    } else synchronized(this) {
+                        triggerSequence?.let { state.pendingPageAnomalies.remove(it) }
                     }
                 } catch (_: Exception) {
                     synchronized(this) {
@@ -458,10 +616,364 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
     }
 
+    @Synchronized
+    override fun beginOcrTest(testId: String): Boolean {
+        if (!Regex("[A-Za-z0-9._-]{1,120}").matches(testId) || testId == "." || testId == "..") return false
+        if (ocrTests.containsKey(testId) || ocrTests.isNotEmpty()) return false
+        val existing = ocrTestRoot.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        val existingBytes = existing.sumOf { directory ->
+            directory.walkTopDown().filter(File::isFile).sumOf(File::length)
+        }
+        val sealedCount = existing.count { runCatching {
+            JSONObject(File(it, "manifest.json").readText(Charsets.UTF_8)).optString("state") == "SEALED"
+        }.getOrDefault(false) }
+        if (sealedCount >= MAX_OCR_TEST_ARCHIVES || existingBytes + (ocrTests.size + 1L) * MAX_OCR_TEST_TRANSACTION_BYTES >= MAX_OCR_TEST_TOTAL_BYTES) return false
+        val directory = File(ocrTestRoot, testId)
+        if (directory.exists()) return false
+        val transaction = OcrTestTransaction(testId, directory, System.currentTimeMillis())
+        ocrTests[testId] = transaction
+        return try {
+            writer.execute {
+                try {
+                    check(directory.mkdirs() || directory.isDirectory)
+                    writeOcrTestManifest(transaction, "ACTIVE", "PENDING", emptyList())
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            ocrTests.remove(testId)
+            false
+        }
+    }
+
+    @Synchronized
+    override fun recordOcrTestInput(
+        testId: String,
+        png: ByteArray,
+        width: Int,
+        height: Int,
+        sha256: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (png.isEmpty() || png.size > MAX_OCR_TEST_INPUT_BYTES ||
+            width !in 1..12_000 || height !in 1..12_000 ||
+            !Regex("[a-f0-9]{64}").matches(sha256) || sha256Bytes(png) != sha256 ||
+            transaction.inputWritePending || transaction.inputSha256 != null
+        ) return false
+        val bytes = png.copyOf()
+        transaction.inputWritePending = true
+        transaction.inputWidth = width
+        transaction.inputHeight = height
+        transaction.inputSha256 = sha256
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    writeOcrTestBytes(File(transaction.directory, "input.png"), bytes)
+                    writeOcrTestManifest(transaction, "ACTIVE", "PENDING", emptyList())
+                    transaction.inputWriteSucceeded = true
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                    transaction.inputWriteSucceeded = false
+                } finally {
+                    synchronized(this) {
+                        transaction.inputWritePending = false
+                        transaction.inputLatch.countDown()
+                    }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.inputWritePending = false
+            transaction.inputSha256 = null
+            transaction.writeFailures++
+            false
+        }
+    }
+
+    override fun awaitOcrTestInputStored(testId: String, timeoutMillis: Long): Boolean {
+        require(timeoutMillis >= 0L)
+        check(Looper.myLooper() != Looper.getMainLooper()) { "OCR 输入证据等待必须在工作线程执行" }
+        val transaction = synchronized(this) { ocrTests[testId] } ?: return false
+        val completed = try {
+            transaction.inputLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        return completed && transaction.inputWriteSucceeded
+    }
+
+    @Synchronized
+    override fun recordOcrTestEvent(
+        testId: String,
+        requestId: String?,
+        attempt: Int?,
+        eventType: String,
+        level: String,
+        message: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(eventType) ||
+            level !in setOf("INFO", "WARN", "ERROR") ||
+            (requestId != null && !Regex("[A-Za-z0-9_.:-]{1,120}").matches(requestId)) ||
+            (attempt != null && attempt !in 1..100)
+        ) {
+            transaction.droppedEvents++
+            return false
+        }
+        val redactedMessage = RunLogBudgetPolicy.redactSensitivePayload(message)
+        val messageTruncated = redactedMessage.length > 8_192
+        val safeMessage = redactedMessage.take(8_192)
+        val line = JSONObject()
+            .put("schemaVersion", 1)
+            .put("testId", testId)
+            .put("requestId", requestId ?: JSONObject.NULL)
+            .put("attempt", attempt ?: JSONObject.NULL)
+            .put("sequence", transaction.nextSequence)
+            .put("timestampEpochMs", System.currentTimeMillis())
+            .put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
+            .put("eventType", eventType)
+            .put("level", level)
+            .put("message", safeMessage)
+            .put("messageTruncated", messageTruncated)
+            .put("messageTruncatedReason", if (messageTruncated) "OCR_TEST_EVENT_MESSAGE_LIMIT" else JSONObject.NULL)
+            .toString()
+        val bytes = line.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_OCR_TEST_EVENT_BYTES || transaction.admittedEvents >= MAX_OCR_TEST_EVENTS ||
+            transaction.admittedEventBytes + bytes.size > MAX_OCR_TEST_EVENT_TOTAL_BYTES
+        ) {
+            transaction.droppedEvents++
+            return false
+        }
+        if (requestId != null) transaction.requestIds += requestId
+        transaction.nextSequence++
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    File(transaction.directory, "events.jsonl").appendBytes(bytes + byteArrayOf(10))
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++; transaction.droppedEvents++ }
+                }
+            }
+            transaction.admittedEvents++
+            transaction.admittedEventBytes += bytes.size
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.droppedEvents++
+            false
+        }
+    }
+
+    @Synchronized
+    override fun finishOcrTest(
+        testId: String,
+        outcome: String,
+        resultJson: String,
+        performanceJson: String,
+        recoveryJson: String
+    ): Boolean {
+        val transaction = ocrTests[testId]?.takeIf { !it.finishRequested } ?: return false
+        if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(outcome)) return false
+        transaction.finishRequested = true
+        val result = boundedOcrTestJson(resultJson, "RESULT_JSON_INVALID_OR_OVER_BUDGET")
+        val performance = boundedOcrTestJson(performanceJson, "PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET")
+        val recovery = boundedOcrTestJson(recoveryJson, "RECOVERY_JSON_INVALID_OR_OVER_BUDGET")
+        return try {
+            writer.execute {
+                try {
+                    check(transaction.directory.isDirectory || transaction.directory.mkdirs())
+                    writeOcrTestText(File(transaction.directory, "result.json"), result)
+                    writeOcrTestText(File(transaction.directory, "performance.json"), performance)
+                    writeOcrTestText(File(transaction.directory, "recovery.json"), recovery)
+                    val missing = mutableListOf<String>()
+                    if (!File(transaction.directory, "input.png").isFile) missing += "INPUT_IMAGE_NOT_PERSISTED"
+                    if (transaction.droppedEvents > 0) missing += "EVENTS_DROPPED_${transaction.droppedEvents}"
+                    if (transaction.writeFailures > 0) missing += "EVIDENCE_WRITE_FAILURES_${transaction.writeFailures}"
+                    if (result.contains("RESULT_JSON_INVALID_OR_OVER_BUDGET")) missing += "RESULT_JSON_INVALID_OR_OVER_BUDGET"
+                    if (performance.contains("PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET")) missing += "PERFORMANCE_JSON_INVALID_OR_OVER_BUDGET"
+                    if (recovery.contains("RECOVERY_JSON_INVALID_OR_OVER_BUDGET")) missing += "RECOVERY_JSON_INVALID_OR_OVER_BUDGET"
+                    val events = File(transaction.directory, "events.jsonl")
+                    if (!events.exists()) events.writeBytes(ByteArray(0))
+                    writeOcrTestManifest(transaction, "SEALED", outcome, missing)
+                    transaction.sealSucceeded = JSONObject(
+                        File(transaction.directory, "manifest.json").readText(Charsets.UTF_8)
+                    ).optString("state") == "SEALED"
+                } catch (_: Exception) {
+                    synchronized(this) { transaction.writeFailures++ }
+                    transaction.sealSucceeded = false
+                } finally {
+                    transaction.sealLatch.countDown()
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            transaction.finishRequested = false
+            ocrTests.remove(testId, transaction)
+            false
+        }
+    }
+
+    override fun awaitOcrTestSealed(testId: String, timeoutMillis: Long): Boolean {
+        require(timeoutMillis >= 0L)
+        check(Looper.myLooper() != Looper.getMainLooper()) { "OCR 测试证据封存等待必须在工作线程执行" }
+        val transaction = synchronized(this) { ocrTests[testId] }
+        if (transaction == null) {
+            val manifest = File(File(ocrTestRoot, testId), "manifest.json")
+            return runCatching { JSONObject(manifest.readText(Charsets.UTF_8)).optString("state") == "SEALED" }
+                .getOrDefault(false)
+        }
+        val completed = try {
+            transaction.sealLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        synchronized(this) { ocrTests.remove(testId, transaction) }
+        return completed && transaction.sealSucceeded
+    }
+
+    private fun boundedOcrTestJson(raw: String, missingReason: String): String {
+        if (raw.toByteArray(Charsets.UTF_8).size > MAX_OCR_TEST_ARTIFACT_BYTES) {
+            return JSONObject().put("status", "MISSING").put("reason", missingReason).toString()
+        }
+        return runCatching { JSONObject(raw).toString() }.getOrElse {
+            JSONObject().put("status", "MISSING").put("reason", missingReason).toString()
+        }
+    }
+
+    private fun writeOcrTestManifest(
+        transaction: OcrTestTransaction,
+        state: String,
+        outcome: String,
+        missingReasons: List<String>
+    ) {
+        val files = JSONArray()
+        listOf("input.png", "events.jsonl", "result.json", "performance.json", "recovery.json")
+            .map { File(transaction.directory, it) }
+            .filter(File::isFile)
+            .forEach { file ->
+                files.put(JSONObject()
+                    .put("path", file.name)
+                    .put("sizeBytes", file.length())
+                    .put("sha256", sha256(file)))
+            }
+        val missing = JSONArray().apply { missingReasons.forEach { put(it) } }
+        val manifest = JSONObject()
+            .put("schemaVersion", 1)
+            .put("testId", transaction.testId)
+            .put("state", state)
+            .put("outcome", outcome)
+            .put("startedAtEpochMs", transaction.startedAtEpochMs)
+            .put("finishedAtEpochMs", if (state == "SEALED") System.currentTimeMillis() else JSONObject.NULL)
+            .put("requestIds", JSONArray().apply { transaction.requestIds.forEach { put(it) } })
+            .put("attemptedEvents", transaction.admittedEvents)
+            .put("admittedEventBytes", transaction.admittedEventBytes)
+            .put("droppedEvents", transaction.droppedEvents)
+            .put("writeFailures", transaction.writeFailures)
+            .put("input", JSONObject()
+                .put("status", if (File(transaction.directory, "input.png").isFile) "CAPTURED" else "MISSING")
+                .put("width", transaction.inputWidth.takeIf { it > 0 } ?: JSONObject.NULL)
+                .put("height", transaction.inputHeight.takeIf { it > 0 } ?: JSONObject.NULL)
+                .put("sha256", transaction.inputSha256 ?: JSONObject.NULL))
+            .put("missingReasons", missing)
+            .put("files", files)
+        writeOcrTestText(File(transaction.directory, "manifest.json"), manifest.toString(2))
+    }
+
+    private fun writeOcrTestText(target: File, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        check(bytes.size <= MAX_OCR_TEST_ARTIFACT_BYTES)
+        writeOcrTestBytes(target, bytes)
+    }
+
+    private fun writeOcrTestBytes(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: throw IllegalStateException("OCR test evidence parent is missing")
+        check(parent.isDirectory || parent.mkdirs())
+        val temporary = File(parent, target.name + ".tmp")
+        temporary.writeBytes(bytes)
+        try {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun sha256Bytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+    private fun recoverInterruptedOcrTests() {
+        val directories = ocrTestRoot.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        for (directory in directories) {
+            val manifestFile = File(directory, "manifest.json")
+            val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            if (manifest?.optString("state") != "ACTIVE") continue
+            val testId = directory.name
+            if (!Regex("[A-Za-z0-9._-]{1,120}").matches(testId)) continue
+            val now = System.currentTimeMillis()
+            val events = File(directory, "events.jsonl")
+            val event = JSONObject()
+                .put("schemaVersion", 1)
+                .put("testId", testId)
+                .put("requestId", JSONObject.NULL)
+                .put("attempt", JSONObject.NULL)
+                .put("sequence", events.takeIf(File::isFile)?.readLines()?.size?.plus(1) ?: 1)
+                .put("timestampEpochMs", now)
+                .put("eventType", "PROCESS_INTERRUPTED")
+                .put("level", "ERROR")
+                .put("message", "OCR 测试进程在事务封存前退出；本次证据标记为部分")
+            events.appendText(event.toString() + "\n", Charsets.UTF_8)
+            writeOcrTestText(File(directory, "result.json"),
+                JSONObject().put("status", "FAILED").put("failureKind", "PROCESS_INTERRUPTED")
+                    .put("missingReason", "PROCESS_EXIT_BEFORE_TEST_SEAL").toString())
+            writeOcrTestText(File(directory, "performance.json"),
+                JSONObject().put("status", "MISSING").put("reason", "PROCESS_EXIT_BEFORE_PERFORMANCE_SEAL").toString())
+            writeOcrTestText(File(directory, "recovery.json"),
+                JSONObject().put("status", "PROCESS_INTERRUPTED")
+                    .put("screenshotStatus", "NOT_APPLICABLE")
+                    .put("screenshotReason", "STANDALONE_IMAGE_TEST_HAS_NO_LIVE_PAGE_CONTEXT")
+                    .put("nodeTreeStatus", "NOT_APPLICABLE")
+                    .put("nodeTreeReason", "STANDALONE_IMAGE_TEST_HAS_NO_ACCESSIBILITY_PAGE_CONTEXT").toString())
+            val transaction = OcrTestTransaction(
+                testId = testId,
+                directory = directory,
+                startedAtEpochMs = manifest.optLong("startedAtEpochMs", directory.lastModified()),
+                admittedEvents = events.takeIf(File::isFile)?.readLines()?.size ?: 1,
+                admittedEventBytes = events.takeIf(File::isFile)?.length() ?: 0L,
+                droppedEvents = manifest.optInt("droppedEvents"),
+                writeFailures = manifest.optInt("writeFailures"),
+                inputWidth = manifest.optJSONObject("input")?.optInt("width") ?: 0,
+                inputHeight = manifest.optJSONObject("input")?.optInt("height") ?: 0,
+                inputSha256 = manifest.optJSONObject("input")?.optString("sha256")?.takeIf { it != "null" },
+                requestIds = manifest.optJSONArray("requestIds")?.let { ids ->
+                    LinkedHashSet<String>().apply {
+                        for (index in 0 until ids.length()) ids.optString(index).takeIf {
+                            Regex("[A-Za-z0-9_.:-]{1,120}").matches(it)
+                        }?.let { add(it) }
+                    }
+                } ?: LinkedHashSet()
+            )
+            writeOcrTestManifest(transaction, "SEALED", "PROCESS_INTERRUPTED", listOf("PROCESS_EXIT_BEFORE_TEST_SEAL"))
+        }
+    }
+
     /** The plugin pipe is bound to the run that issued the OCR request, never a later run. */
     @Synchronized
-    internal fun recordOcrPluginDiagnostic(runId: String, requestId: String, attempt: Int, level: RunLogLevel, message: String) {
+    internal fun recordOcrPluginDiagnostic(runId: String, requestId: String, attempt: Int, level: RunLogLevel, message: String,
+                                           source: com.freedom.core.logging.OcrObservationContext? = null) {
         if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        if (source != null) {
+            if (source.runId != runId) return
+            recordTypedInput(source.input("ocr_plugin_diagnostic", level, "OcrPlugin",
+                "requestId=$requestId;attempt=$attempt;$message", "$requestId-attempt-$attempt"),
+                allowDedup = false)
+            return
+        }
         recordStructured(
             eventType = "ocr_plugin_diagnostic",
             category = RunLogCategory.COLLECTION,
@@ -751,7 +1263,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // failed: that would hide the original spool. Analyze surviving sources instead.
         val recoveryMarkerWritten = sealed && runCatching {
             if (readEvents(safeDirectory).none { it.eventType == "previous_run_recovered_uncleanly" }) {
-                appendRecoveryEvent(safeDirectory, runId, finishedAt)
+                appendRecoveryEvent(safeDirectory, runId, finishedAt, previousProcessExitEvidence(marker, startedAt, finishedAt))
             }
         }.isSuccess
         val recoveredEvents = readEvents(safeDirectory)
@@ -847,14 +1359,32 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             // Ordinary/legacy dedup remains unchanged.
             if ((event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
                 !event.packageName.isNullOrBlank() &&
-                event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
-                    RunLogCategory.TASK, RunLogCategory.INPUT) &&
+                (event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+                    RunLogCategory.TASK, RunLogCategory.INPUT) ||
+                    RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
                 RunIncidentEvidencePolicy.triggerLevel(event) != null) {
-                state.pendingPageAnomaly = event
+                val now = SystemClock.elapsedRealtime()
+                state.pendingPageAnomalies.entries.removeAll { (_, prior) ->
+                    !matchesRecentPageTrigger(prior, null, now)
+                }
+                state.pendingPageAnomalies[event.sequence] = event
+                if (state.pendingPageAnomalies.size > RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES) {
+                    val discard = state.pendingPageAnomalies.values.minWithOrNull(
+                        compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+                            .thenBy { it.sequence })
+                    discard?.let {
+                        state.pendingPageAnomalies.remove(it.sequence)
+                        rememberNodeMissing(state, it.sequence, "NODE_PENDING_PRIORITY_BUDGET")
+                    }
+                }
             }
             val mergeableTrigger = RunIncidentEvidencePolicy.triggerLevel(event) != null &&
                 RunIncidentEvidencePolicy.transactionKey(event) != null
-            if (allowDedup && !mergeableTrigger) {
+            val recoveryLifecycleProof = event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                event.component == "UnifiedRecovery" && event.eventType in setOf(
+                    "RECOVERY_TRANSACTION_OPENED", "RECOVERY_TRANSACTION_PROGRESS",
+                    "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED")
+            if (allowDedup && !mergeableTrigger && !recoveryLifecycleProof) {
                 val signature = "${event.level}|${event.category}|${event.eventType}|${event.taskId}|${event.traceId}|${event.actionId}|${event.windowId}|${event.pageGeneration}|${event.requestGeneration}|${event.result}|${event.reason}|${event.message}"
                 val now = event.timestampEpochMs
                 if (signature == state.lastSignature && now - state.lastEventAt in 0..DEDUP_WINDOW_MS) {
@@ -945,7 +1475,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             RunEventRollingStore.Lane.LIFECYCLE
         event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL ->
             RunEventRollingStore.Lane.CRITICAL
+        // Exact terminal recovery proofs must not compete with ordinary rotating
+        // INFO logs. This changes storage priority only, never severity/counters.
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType in setOf(
+                "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED") ->
+            RunEventRollingStore.Lane.CRITICAL
         event.level == RunLogLevel.WARN -> RunEventRollingStore.Lane.WARNING
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_PROGRESS" ->
+            RunEventRollingStore.Lane.WARNING
         else -> RunEventRollingStore.Lane.NORMAL
     }
 
@@ -968,6 +1507,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             synchronized(this) {
                 state.queueDroppedEvents++
                 if (RunIncidentEvidencePolicy.triggerLevel(event) != null) state.incidentQueueRejected++
+                state.pendingPageAnomalies.remove(event.sequence)
                 recordDroppedEvent(state, event)
             }
         }
@@ -1357,7 +1897,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun boundEventFields(event: RunDiagnosticEvent): RunDiagnosticEvent =
         RunDiagnosticEventJsonCodec.boundEventFields(event)
 
-    private fun appendRecoveryEvent(directory: File, runId: String, finishedAt: Long) {
+    /** Bounded OS exit-history lookup, not a guess based on the last page or action.
+     * Never read the platform trace stream or arbitrary description into the export. */
+    private fun previousProcessExitEvidence(marker: JSONObject, startedAt: Long, recoveredAt: Long): String {
+        if (Build.VERSION.SDK_INT < 30) return "exitEvidence=UNAVAILABLE_API_LEVEL"
+        val pid = marker.optInt("processPid", -1)
+        val processName = marker.optString("processName")
+        if (pid <= 0 || processName.isBlank()) return "exitEvidence=LEGACY_MARKER_NO_PROCESS_ID"
+        return runCatching {
+            val manager = appContext.getSystemService(ActivityManager::class.java)
+                ?: return "exitEvidence=ACTIVITY_MANAGER_UNAVAILABLE"
+            val records = manager.getHistoricalProcessExitReasons(appContext.packageName, pid, 4).filter {
+                matchesPreviousRunExit(pid, processName, startedAt, recoveredAt,
+                    it.pid, it.processName, it.timestamp)
+            }
+            val exit = records.singleOrNull()
+                ?: return if (records.isEmpty()) "exitEvidence=NO_MATCHING_SYSTEM_RECORD" else "exitEvidence=AMBIGUOUS_SYSTEM_RECORD"
+            "exitEvidence=SYSTEM_RECORD;reasonCode=${exit.reason};status=${exit.status};" +
+                "exitTimestampEpochMs=${exit.timestamp};importance=${exit.importance};pssKb=${exit.pss};rssKb=${exit.rss}"
+        }.getOrElse { "exitEvidence=QUERY_FAILED;type=${it.javaClass.simpleName}" }
+    }
+
+    private fun appendRecoveryEvent(directory: File, runId: String, finishedAt: Long, exitEvidence: String) {
         val event = RunDiagnosticEvent(
             sequence = (readEvents(directory).maxOfOrNull { it.sequence } ?: -1L) + 1L,
             eventId = UUID.randomUUID().toString(),
@@ -1370,7 +1931,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             category = RunLogCategory.LIFECYCLE,
             component = "ProcessRecovery",
             eventType = "previous_run_recovered_uncleanly",
-            message = "本次启动识别并恢复上一次未正常收尾的运行记录；上一进程终止前尚在异步队列中的少量记录可能未落盘",
+            message = "本次启动识别并恢复上一次未正常收尾的运行记录；上一进程终止前尚在异步队列中的少量记录可能未落盘；$exitEvidence",
             result = "ABORTED_UNCLEANLY"
         )
         File(directory, "events.jsonl").appendText(RunDiagnosticEventJsonCodec.encode(event) + "\n", Charsets.UTF_8)
@@ -1433,6 +1994,36 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
 
 /** Construction of the existing single diagnostic finalization scheduler. */
+/** Read-only trigger selection, not a verified incident link.
+ * A missing activity may select a capture candidate but cannot prove the final association.
+ * Callers keep their original strict/legacy task matching and optional-window policy.
+ */
+internal fun matchesRecentPageTrigger(
+    event: RunDiagnosticEvent, window: WindowRef?, nowElapsedMs: Long
+): Boolean {
+    if (nowElapsedMs - event.elapsedRealtimeMs !in 0L..5_000L) return false
+    if (window != null && (event.packageName != window.packageName ||
+            event.windowId != window.windowId || event.pageGeneration != window.generation ||
+            (!event.activityClass.isNullOrBlank() && event.activityClass != window.activityClass))) return false
+    return true
+}
+
+/** Select only the exact task/window and live time range. Low-priority observations
+ * cannot overwrite an unconsumed UNKNOWN/severe trigger on the same window. */
+internal fun selectPendingPageTrigger(
+    events: Collection<RunDiagnosticEvent>, taskId: String, window: WindowRef?, nowElapsedMs: Long
+): RunDiagnosticEvent? = events.filter {
+    it.taskId == taskId && matchesRecentPageTrigger(it, window, nowElapsedMs)
+}.maxWithOrNull(compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+    .thenBy { it.sequence })
+
+/** The original run's process identity and time range must match the system record. */
+internal fun matchesPreviousRunExit(
+    expectedPid: Int, expectedName: String, startedAt: Long, recoveredAt: Long,
+    pid: Int, processName: String?, exitAt: Long
+): Boolean = expectedPid > 0 && expectedName.isNotBlank() && startedAt > 0L &&
+    pid == expectedPid && processName == expectedName && exitAt in startedAt..recoveredAt
+
 internal fun createRunDiagnosticsFinishScheduler(): ScheduledThreadPoolExecutor =
     ScheduledThreadPoolExecutor(1) { runnable ->
         Thread(runnable, "Freedom-RunDiagnosticsFinish").apply { isDaemon = true }

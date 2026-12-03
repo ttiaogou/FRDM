@@ -1,5 +1,8 @@
 package com.freedom.core.logging
 
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeTextCapture
+
 /** Evidence association only: never authorizes a business operation or establishes causality. */
 object RunIncidentEvidencePolicy {
     enum class Relation { SAME_TRACE, SAME_ACTION, SAME_TASK_PAGE, NEARBY_UNCORRELATED }
@@ -21,6 +24,36 @@ object RunIncidentEvidencePolicy {
             else -> null
         }
     }
+
+    /** Same bounded evidence budgets, with actual UNKNOWN/severe incidents ahead of
+     * context-only warnings. Severity and task authority are never changed here. */
+    fun capturePriority(event: RunDiagnosticEvent): Int =
+        if (event.level == RunLogLevel.FATAL) RunIncidentCaptureTier.FULL.ordinal + 1
+        else RunIncidentClassificationPolicy.classify(event).captureTier.ordinal
+
+    /** Recovery opening uses the run generation; model/send requests have their own counters. */
+    fun isRecoveryOpening(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_OPENED"
+
+    /** Only a producer's complete recovery-window ingress observation can establish
+     * physical-window evidence when Activity is unavailable. It is not a page fingerprint. */
+    fun hasWindowOnlyRecoveryEvidence(event: RunDiagnosticEvent): Boolean =
+        isRecoveryOpening(event) &&
+            event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
+            event.requestGeneration != null && !event.packageName.isNullOrBlank() &&
+            event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
+            event.pageGeneration != null && event.pageGeneration == event.windowGeneration &&
+            event.activityClass.isNullOrBlank()
+
+    /** Source admission is identical before queueing and at the writer boundary.
+     * It is not incident linkage: capture time and exact transaction are checked separately.
+     */
+    fun isValidOcrSourceTree(source: OcrObservationContext, snapshot: AccessibilityTreeSnapshot): Boolean =
+        snapshot.textCapture == NodeTextCapture.NONE && snapshot.nodes.size in 1..480 &&
+            snapshot.window == source.window && snapshot.windowId == source.window.windowId &&
+            snapshot.capturedAtEpochMs > 0L &&
+            source.observationId.matches(Regex("[0-9a-f]{32}"))
 
     private fun known(value: String?, runId: String): String? =
         value?.takeUnless { it.isBlank() || it == runId ||
@@ -60,10 +93,20 @@ object RunIncidentEvidencePolicy {
                 event.requestGeneration != null -> "MODEL"
             event.component == "AiSend" && event.eventType.startsWith("MESSAGE_SEND_") &&
                 event.requestGeneration != null -> "SEND"
+            event.inputOrigin == "OCR_BATCH_HASH" && event.requestGeneration != null &&
+                trace.matches(Regex("[0-9a-f]{32}")) && event.observationId == trace &&
+                event.captureId == trace && event.windowGeneration == event.pageGeneration &&
+                event.windowId?.let { it >= 0 } == true && event.pageGeneration != null &&
+                !event.packageName.isNullOrBlank() && !event.activityClass.isNullOrBlank() &&
+                ((event.component == "OcrPlugin" && event.eventType == "ocr_plugin_diagnostic") ||
+                    (event.component == "OcrManager" && event.eventType == "OCR_CLIENT_BINDER_CALL_FAILED") ||
+                    (event.component == "ChatOcrEvidence" && event.eventType in setOf(
+                        "DIAGNOSTIC_SCREENSHOT_OBSERVED", "DIAGNOSTIC_OCR_OBSERVED"))) -> "OCR"
             else -> "EVENT:${event.component}:${event.eventType}"
         }
         return TransactionKey(event.runId, task, trace, event.requestGeneration, family,
-            event.reason.takeIf { family.startsWith("EVENT:") })
+            if (family == "OCR") "${event.packageName}|${event.activityClass}|${event.windowId}|${event.pageGeneration}"
+            else event.reason.takeIf { family.startsWith("EVENT:") })
     }
 
     /** A matching key is necessary but not sufficient: require an authoritative terminal event. */
@@ -84,6 +127,13 @@ object RunIncidentEvidencePolicy {
                 event.eventType in setOf("MODEL_RETRY_SCHEDULED", "MODEL_RETRY_EXECUTING", "MODEL_ATTEMPT_STARTED") -> Outcome.RECOVERING
                 else -> null
             }
+            "OCR" -> if (event.eventType == "DIAGNOSTIC_OCR_OBSERVED" &&
+                event.component == "ChatOcrEvidence") when (event.result) {
+                "SUCCEEDED" -> Outcome.RESOLVED
+                "FAILED", "PARTIAL" -> Outcome.UNRESOLVED
+                "INVALIDATED" -> Outcome.INTERRUPTED
+                else -> null
+            } else null
             "SEND" -> when {
                 event.eventType == "MESSAGE_SEND_COMPLETED" && event.result == "CONFIRMED" -> Outcome.RESOLVED
                 event.eventType in setOf("MESSAGE_SEND_SUBMITTED", "MESSAGE_SEND_REHYDRATED", "MESSAGE_SEND_CONFIRMED") -> Outcome.RECOVERING
@@ -107,6 +157,9 @@ object RunIncidentEvidencePolicy {
         if (generationConflict) return null
         // Explicitly different request traces cannot be silently associated by page proximity.
         if (trace != null && otherTrace != null && trace != otherTrace) return null
+        if (trace != null && trace == otherTrace &&
+            (transactionKey(trigger)?.family == "OCR" || transactionKey(candidate)?.family == "OCR") &&
+            transactionKey(trigger) != transactionKey(candidate)) return null
         if (trace != null && trace == otherTrace) return Relation.SAME_TRACE
         if (action != null && otherAction != null && action != otherAction) return null
         if (action != null && action == otherAction) return Relation.SAME_ACTION

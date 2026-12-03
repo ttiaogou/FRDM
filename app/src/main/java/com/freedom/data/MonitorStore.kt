@@ -217,6 +217,12 @@ object MonitorStore {
     fun addLog(context: Context, line: String, input: RunDiagnosticInput? = null) {
         val diagnostics = RunDiagnosticsManager.get(context)
         if (input == null) diagnostics.recordLog(line) else diagnostics.recordInput(input)
+        addDisplayLog(context, line)
+    }
+
+    /** Same display buffer and export watermark, without creating a business diagnostic event. */
+    @Synchronized
+    fun addDisplayLog(context: Context, line: String) {
         initializeDisplayLogs(context)
         appendDisplayLog(line)
     }

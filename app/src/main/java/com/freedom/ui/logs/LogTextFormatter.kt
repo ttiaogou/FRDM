@@ -4,6 +4,10 @@ package com.freedom.ui.logs
 internal object LogTextFormatter {
     private const val LOG_DETAIL_SEPARATOR = "\u001F"
 
+    /** Do not manufacture a log entry/file when the captured history is empty. */
+    fun buildOptionalLogExportContent(records: List<String>): String? =
+        records.takeIf { it.isNotEmpty() }?.let(::buildLogExportContent)
+
     fun buildLogExportContent(records: List<String>): String = buildString {
         append("Freedom 运行日志\n")
         append("导出时间：")

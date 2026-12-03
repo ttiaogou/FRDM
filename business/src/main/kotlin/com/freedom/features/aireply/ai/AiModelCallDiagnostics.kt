@@ -1,5 +1,6 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
@@ -189,7 +190,8 @@ internal object AiReplyTraceContract {
                 else -> RunLogLevel.WARN
             }
             "MODEL_RETRY_SCHEDULE_FAILED" -> RunLogLevel.ERROR
-            "MESSAGE_SEND_UNCERTAIN", "MESSAGE_SEND_REJECTED", "MESSAGE_SEND_DEFERRED" -> RunLogLevel.WARN
+            "MESSAGE_SEND_UNCERTAIN", "MESSAGE_SEND_REJECTED", "MESSAGE_SEND_DEFERRED",
+            "MESSAGE_SEND_HISTORY_HELD" -> RunLogLevel.WARN
             "MODEL_ATTEMPT_STARTED", "MODEL_RETRY_SCHEDULED", "MODEL_RETRY_EXECUTING",
             "MODEL_RETRY_CANCELLED", "MESSAGE_SEND_SUBMITTED", "MESSAGE_SEND_REHYDRATED",
             "MESSAGE_SEND_CONFIRMED", "MESSAGE_SEND_COMPLETED" -> RunLogLevel.INFO
@@ -235,6 +237,14 @@ internal class AiReplyRequestTrace(
     )
 
     private var modelLifecycleTrace: ModelLifecycleTrace? = null
+    /** Diagnostic-only original owner, bound only after an exact historical request link is verified. */
+    private data class RecoveredSendOrigin(val requestId: String, val taskId: String, val generation: Long)
+    private var recoveredSendOrigin: RecoveredSendOrigin? = null
+
+    fun bindRecoveredSendOriginLocked(requestId: String, taskId: String, generation: Long) {
+        recoveredSendOrigin = RecoveredSendOrigin(requestId, taskId, generation)
+    }
+
     /** Diagnostic-only de-duplication, never used to advance a send or release a gate. */
     private val emittedSendTraceKeys = LinkedHashSet<String>()
 
@@ -334,6 +344,7 @@ internal class AiReplyRequestTrace(
 
     fun beginLocked(requestId: String, taskId: String, requestGeneration: Long) {
         modelLifecycleTrace = ModelLifecycleTrace(requestId, taskId, requestGeneration)
+        recoveredSendOrigin = null
     }
 
     fun resetLocked(): List<RunDiagnosticInput> {
@@ -347,6 +358,7 @@ internal class AiReplyRequestTrace(
             )
         }
         modelLifecycleTrace = null
+        recoveredSendOrigin = null
         emittedSendTraceKeys.clear()
         return cancelledModelLogs
     }
@@ -383,7 +395,10 @@ internal class AiReplyRequestTrace(
         sendConfirmationId: String? = null,
         sendStatus: String = "UNKNOWN",
         reasonCode: String = "NONE",
-        recoveredFromLedger: Boolean = false
+        recoveredFromLedger: Boolean = false,
+        verifiedRecoveryTaskId: String? = null,
+        observedWindow: WindowRef? = null,
+        readRouteTaskId: String? = null
     ) {
         val log = synchronized(lock) {
             val terminal = eventType in setOf(
@@ -396,7 +411,9 @@ internal class AiReplyRequestTrace(
             }
             val taskId = modelLifecycleTrace?.takeIf {
                 it.requestId == requestId && it.requestGeneration == requestGeneration
-            }?.taskId
+            }?.taskId ?: recoveredSendOrigin?.takeIf {
+                it.requestId == requestId && it.generation == requestGeneration
+            }?.taskId ?: verifiedRecoveryTaskId
             AiReplyTraceContract.format(
                 component = "SEND", requestId = requestId, taskId = taskId,
                 generation = requestGeneration, eventType = eventType,
@@ -404,7 +421,19 @@ internal class AiReplyRequestTrace(
                 sendAttemptId = sendAttemptId, sendConfirmationId = sendConfirmationId,
                 sendStatus = sendStatus, reasonCode = reasonCode,
                 sendAttemptOrigin = if (recoveredFromLedger) "RECOVERED_SYNTHETIC" else "ORIGINAL"
-            )
+            ).let { event ->
+                if (readRouteTaskId == null && observedWindow == null) event else event.copy(
+                    packageName = observedWindow?.packageName,
+                    activityClass = observedWindow?.activityClass,
+                    windowId = observedWindow?.windowId,
+                    pageGeneration = observedWindow?.generation,
+                    windowGeneration = observedWindow?.generation,
+                    inputOrigin = "HISTORICAL_REPLY_LEDGER",
+                    inputOriginEvidence = "readRoute=${readRouteTaskId ?: "UNKNOWN"};" +
+                        "originalTaskVerified=${taskId != null};freshWindow=${observedWindow != null}",
+                    evidenceMissingReason = if (observedWindow == null) "HISTORY_WINDOW_NOT_VERIFIED" else null
+                )
+            }
         }
         // Logging is observational only: callback failure cannot affect send state.
         log?.let { runCatching { onDiagnosticLog(it) } }

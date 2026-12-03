@@ -1,7 +1,10 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogLevel
+import com.freedom.features.aireply.outgoingSendEvidenceKeys
+import com.freedom.features.aireply.sendMessageEvidenceKey
 import com.freedom.features.aireply.domain.message.ChatMessage
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
@@ -20,6 +23,7 @@ import com.freedom.features.aireply.ports.ChatDraftInputStatus
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
 import com.freedom.features.aireply.ports.ChatPageKind
 import com.freedom.features.aireply.ports.ChatPageSnapshot
+import com.freedom.features.aireply.ports.UnfinishedPrivateSession
 import com.freedom.features.aireply.policy.AiReplyPolicyRegistry
 import com.freedom.features.aireply.policy.PolicyRegistry
 import com.freedom.features.aireply.policy.TaskPolicy
@@ -119,7 +123,6 @@ class AiReplyDraftCoordinator(
     private val captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
     /** Private-message flow uses the same pre-send diff baseline contract. */
     private val capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
-    private val requestIdFactory: () -> UUID = UUID::randomUUID,
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) }
 ) {
     private val pending = AtomicBoolean(false)
@@ -156,6 +159,13 @@ class AiReplyDraftCoordinator(
     // 回复尝试应保留当前聊天页，直到新发出的消息得到确认。
     // 清除模型或输入的 pending 标志不代表消息发送成功。
     private var replyAwaitingConfirmedSend = false
+    /** Read-only scope for an obligation that has not yet been rehydrated. Never a send permit. */
+    private data class HistoricalReadScope(
+        val conversationKey: String,
+        val observationTaskId: String?,
+        val knownObligation: Boolean
+    )
+    private var historicalReadScope: HistoricalReadScope? = null
     private var sendConfirmationChecks = 0
     private var lastConfirmedSendId: String? = null
     private var activeMessageSegments: List<String> = emptyList()
@@ -180,7 +190,8 @@ class AiReplyDraftCoordinator(
         val requestGeneration: Long,
         val confirmedObservationAtMillis: Long,
         val confirmedObservationBatchId: String,
-        val previousTarget: ChatDraftInputTarget
+        val previousTarget: ChatDraftInputTarget,
+        val recoveredFromLedger: Boolean = false
     )
 
     private data class PendingSendConfirmation(
@@ -262,11 +273,28 @@ class AiReplyDraftCoordinator(
     val isSendConfirmationPending: Boolean get() = synchronized(lock) {
         pendingSendConfirmation != null || pendingNextMessageSegment != null
     }
+    /**
+     * Distinct from isSendConfirmationPending: an unresolved journal needs observations
+     * before any executable transaction exists. The task identifies the current read
+     * route, not the historical business owner. Runtime still verifies the live binding.
+     */
+    fun needsHistoricalSendRead(snapshot: ChatPageSnapshot? = null): Boolean {
+        val taskId = captureTaskLease()?.taskId
+        return synchronized(lock) {
+            val scope = historicalReadScope ?: return@synchronized false
+            replyAwaitingConfirmedSend && pendingSendConfirmation == null &&
+                pendingNextMessageSegment == null && pendingSendControl == null &&
+                !pending.get() && !awaitingUserSend.get() && scope.observationTaskId == taskId &&
+                (snapshot == null || (snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.conversationIdentityKey() == scope.conversationKey))
+        }
+    }
+
     /** Only a durably confirmed preceding segment may authorize cached outgoing baseline evidence. */
     val nextSegmentConfirmedObservationId: String? get() = synchronized(lock) {
         pendingNextMessageSegment?.takeIf {
-            pendingSendConfirmation == null && isCurrentGeneration(it.requestGeneration) &&
-                activeRequestId == it.requestId
+            pendingSendConfirmation == null && !it.recoveredFromLedger &&
+                isCurrentGeneration(it.requestGeneration) && activeRequestId == it.requestId
         }?.confirmedObservationBatchId
     }
     val isConversationReturnBlocked: Boolean get() = synchronized(lock) {
@@ -288,6 +316,7 @@ class AiReplyDraftCoordinator(
         pendingSendControl = null
         pending.set(false)
         awaitingUserSend.set(false)
+        historicalReadScope = null
         replyAwaitingConfirmedSend = false
         sendConfirmationChecks = 0
         onLog("收到招呼未确认发送[MANUAL_RETURN_DEFERRED]：保留SENT_UNCONFIRMED记录；释放当前聊天页，不重发")
@@ -314,8 +343,7 @@ class AiReplyDraftCoordinator(
                 record.segmentIndex == confirmation.segmentIndex &&
                 record.segmentCount == confirmation.segmentCount &&
                 record.segmentContentHash == confirmation.segmentContentHash &&
-                record.status in setOf(ReplySegmentTaskStatus.SENDING,
-                    ReplySegmentTaskStatus.SENT_UNCONFIRMED, ReplySegmentTaskStatus.UNKNOWN) &&
+                record.status.requiresReadOnlySendVerification &&
                 record.sendAttemptStartedAt != null &&
                 record.sendWindowSessionKey?.endsWith("|conversation=${confirmation.conversationKey}") == true &&
                 !record.sendChatTitleHash.isNullOrBlank() && record.sendRequestKey == requestKey &&
@@ -396,6 +424,7 @@ class AiReplyDraftCoordinator(
             pendingSendConfirmation = null
             pendingNextMessageSegment = null
             readOnlyRecoveredMatch = null
+            historicalReadScope = null
             replyAwaitingConfirmedSend = false
             sendConfirmationChecks = 0
             lastConfirmedSendId = null
@@ -433,7 +462,8 @@ class AiReplyDraftCoordinator(
                              visitToken: String = batch.windowSessionKey.orEmpty(),
                              history: VerifiedDraftHistory? = null,
                              taskId: String = AiDecisionTaskIds.PRIVATE_MESSAGES,
-                             recoveredPrivateRequestKey: String? = null): Boolean {
+                             recoveredPrivateRequestKey: String? = null,
+                             greetingSource: GreetingReplySource? = null): Boolean {
         val policy = policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }
             ?: return reject("AI_TASK_POLICY_NOT_REGISTERED")
         val visible = VisibleDraftContext.build(batch, visitToken) ?: run {
@@ -451,7 +481,7 @@ class AiReplyDraftCoordinator(
             ModelContextScope.CURRENT_WINDOW_ONLY
         }
         return generateAndFill(batch, null, snapshot, context, visitToken, taskId, contextScope,
-            recoveredPrivateRequestKey)
+            recoveredPrivateRequestKey, greetingSource)
     }
 
     /** 仅在平台身份和当前聊天标题均已验证后调用。 */
@@ -467,8 +497,11 @@ class AiReplyDraftCoordinator(
         } else {
             ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW
         },
-        recoveredPrivateRequestKey: String? = null
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null
     ): Boolean {
+        if (synchronized(lock) { historicalReadScope != null })
+            return reject("HISTORY_SEND_READ_REQUIRED")
         val policy = policyRegistry.resolve(taskId)?.takeIf { it.taskId == taskId }
             ?: return reject("AI_TASK_POLICY_NOT_REGISTERED")
         // A greeting must remain current-window-only even if a caller supplies history
@@ -534,6 +567,10 @@ class AiReplyDraftCoordinator(
             taskLease = captureTaskLease()
         )
         // 窗口代次用于防止旧回调继续执行，不代表新的模型任务身份。
+        val sourceHash = greetingSourceHash(greetingSource)
+        if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS && replyTaskRepository != null &&
+            (sourceHash == null || target.taskLease?.taskId != taskId)
+        ) return reject("GREETING_REPLY_SOURCE_UNVERIFIED")
         val dedupeConversationKey = conversationIdentity
         val currentDedupeKey = replyRequestKey(contactId, dedupeConversationKey, latestIncoming)
         val dedupeKey = if (recoveredPrivateRequestKey == null) currentDedupeKey else {
@@ -542,7 +579,8 @@ class AiReplyDraftCoordinator(
             if (original == null || original.conversationKey != dedupeConversationKey ||
                 original.logicalMessageId != latestIncoming.stableLogicalMessageId ||
                 original.contentRevision != latestIncoming.effectiveContentRevision ||
-                original.status != ReplyTaskStatus.PENDING_SEND
+                original.status != ReplyTaskStatus.PENDING_SEND ||
+                !historicalOwnerMatches(original, taskId, recoveredPrivateRequestKey, greetingSource)
             ) return reject("PRIVATE_PENDING_RESTORE_REQUEST_MISMATCH")
             recoveredPrivateRequestKey
         }
@@ -575,14 +613,13 @@ class AiReplyDraftCoordinator(
                 val sorted = records.sortedBy { it.segmentIndex }
                 val pendingRecords = sorted.filter { it.status == ReplySegmentTaskStatus.PENDING_SEND }
                 val pendingRecord = pendingRecords.singleOrNull() ?: return@mapNotNull null
-                if (sorted.size != pendingRecord.segmentCount ||
-                    sorted.indices.any { sorted[it].segmentIndex != it } ||
-                    sorted.take(pendingRecord.segmentIndex).any { !hasConfirmedSendReceipt(it) } ||
-                    sorted.any { it.status in setOf(ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.UNKNOWN, ReplySegmentTaskStatus.SENT_UNCONFIRMED) } ||
-                    sorted.any { it.segmentContent.isBlank() || fingerprint(it.segmentContent) != it.segmentContentHash }
+                if (classifyHistoricalQueue(sorted, pendingRecord.requestId, dedupeConversationKey) !=
+                    HistoricalQueueKind.PENDING_SEND
                 ) return@mapNotNull null
                 val owner = replyTaskRepository?.find(dedupeKey)
-                if (owner?.requestId != pendingRecord.requestId) return@mapNotNull null
+                if (owner?.requestId != pendingRecord.requestId ||
+                    !historicalOwnerMatches(owner, taskId, dedupeKey, greetingSource)
+                ) return@mapNotNull null
                 if (pendingRecord.segmentIndex == 0 && owner?.status != ReplyTaskStatus.PENDING_SEND) return@mapNotNull null
                 if (batch.messages.any {
                         it.direction == ChatMessageDirection.OUTGOING &&
@@ -600,11 +637,13 @@ class AiReplyDraftCoordinator(
                 .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
             if (!composerVerified) return reject("PENDING_SEND_RESTORE_REQUIRES_VERIFIED_COMPOSER")
             synchronized(lock) {
-                if (pendingSendConfirmation != null || pending.get()) return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
+                if (pendingSendConfirmation != null || pending.get() || historicalReadScope != null)
+                    return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
                 activeMessageKey = dedupeKey
                 activeRequestId = current.requestId
-                activeExistingOutgoingKeys = batch.messages.filter { it.direction == ChatMessageDirection.OUTGOING }
-                    .mapTo(LinkedHashSet()) { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
+                activeTaskId = taskId
+                activeDraftTarget = target
+                activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
                 activeMessageSegments = savedPending.map { it.segmentContent }
                 replyAwaitingConfirmedSend = true
                 pending.set(true)
@@ -625,7 +664,7 @@ class AiReplyDraftCoordinator(
         // outgoing bubble is not proof the send gesture was never submitted.
         // Resume only by read-only send verification; never recreate draft chunks here.
         val uncertainSend = replySegmentTaskRepository?.findByConversation(dedupeConversationKey)
-            ?.firstOrNull { it.status in setOf(ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.UNKNOWN, ReplySegmentTaskStatus.SENT_UNCONFIRMED) }
+            ?.firstOrNull { it.status.requiresReadOnlySendVerification }
         if (uncertainSend != null) {
             onLog("AI 段任务恢复[READ_ONLY_REQUIRED]：requestId=${uncertainSend.requestId.take(12)}；" +
                 "segmentIndex=${uncertainSend.segmentIndex}；status=${uncertainSend.status.name}；禁止重新输入或发送")
@@ -636,17 +675,14 @@ class AiReplyDraftCoordinator(
         // messages and an empty, freshly located composer.
         val verifiedRetry = synchronized(lock) { verifiedEmptyInputRetries[dedupeKey] }
         if (verifiedRetry != null) {
-            val outgoingNow = batch.messages.asSequence()
-                .filter { it.direction == ChatMessageDirection.OUTGOING }
-                .map { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
-                .toSet()
+            val outgoingNow = outgoingSendEvidenceKeys(batch)
             if (verifiedRetry.windowSessionKey != batch.windowSessionKey ||
                 batch.capturedAtMillis <= verifiedRetry.observationAtMillis ||
                 outgoingNow != verifiedRetry.outgoingMessageKeys ||
                 runCatching { inputPort.verifyDraft(target, "") }.getOrNull()?.status != ChatDraftInputStatus.VERIFIED
             ) return reject("DRAFT_INPUT_RETRY_REQUIRES_FRESH_EMPTY_UNCHANGED_CHAT")
         }
-        val requestId = requestIdFactory().toString()
+        val requestId = UUID.randomUUID().toString()
         val taskRecord = ReplyTaskRecord(
             requestKey = dedupeKey,
             conversationKey = dedupeConversationKey,
@@ -655,9 +691,12 @@ class AiReplyDraftCoordinator(
             status = ReplyTaskStatus.REQUESTED,
             requestId = requestId,
             updatedAtMillis = nowMillis(),
-            userId = contactId
+            userId = contactId,
+            originTaskId = taskId,
+            greetingSourceHash = if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS) sourceHash.orEmpty() else ""
         )
         val requestGeneration = synchronized(lock) {
+            if (historicalReadScope != null) return reject("HISTORY_SEND_READ_REQUIRED")
             if (awaitingUserSend.get()) return reject("DRAFT_AWAITING_USER_SEND")
             if (pending.get()) return reject("DRAFT_REQUEST_ALREADY_PENDING")
             if (dedupeKey in processedMessageKeys) return reject("DUPLICATE_INCOMING_MESSAGE")
@@ -682,9 +721,7 @@ class AiReplyDraftCoordinator(
             activeMessageSegments = emptyList()
             activeInputObservationAtMillis = batch.capturedAtMillis
             verifiedEmptyInputRetries.remove(dedupeKey)
-            activeExistingOutgoingKeys = batch.messages
-                .filter { it.direction == ChatMessageDirection.OUTGOING }
-                .mapTo(LinkedHashSet()) { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
+            activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
             processedMessageKeys += dedupeKey
             while (processedMessageKeys.size > MAX_PROCESSED_KEYS) {
                 val oldest = processedMessageKeys.firstOrNull() ?: break
@@ -772,7 +809,7 @@ class AiReplyDraftCoordinator(
         validNoSendRetryAttempt: Boolean = false
     ) {
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_BEFORE_REQUEST", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
             return
         }
         val callStartedAt = nowMillis()
@@ -826,6 +863,12 @@ class AiReplyDraftCoordinator(
             )
             throw error
         }
+        if (!isCurrentGeneration(requestGeneration) ||
+            synchronized(lock) { activeRequestId != requestId }) return
+        if (!isAiReplyActive()) {
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_AFTER_REQUEST")
+            return
+        }
         fun safeLog(value: String?): String = AiModelDataRedactor.redact(value.orEmpty())
             .replace(Regex("[\\r\\n\\t\\p{Cntrl}]"), " ").take(1_000)
         if (evaluation is AiReplyEvaluation.Execution) {
@@ -864,8 +907,7 @@ class AiReplyDraftCoordinator(
                     "reason=${evaluation.status.reasonCode}；draftPresent=false"
             )
             evaluation.callDiagnostics?.let { diagnostics ->
-                // Locally generated UUID, not provider/user text. Preserve the trace join key.
-                onLog("AI 模型调用失败：requestId=$requestId；" +
+                onLog("AI 模型调用失败：requestId=${safeLog(requestId)}；" +
                     "provider=${safeLog(configuration.provider.name)}；modelHash=${diagnosticHash(configuration.modelName)}；" +
                     "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}")
             }
@@ -911,6 +953,7 @@ class AiReplyDraftCoordinator(
                                 requestTrace.completeModelLifecycle(
                                     requestId, requestGeneration, "CANCELLED", "RETRY_GATE_CHANGED", retryState
                                 )
+                                finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
                                 return@schedule
                             }
                             // 等待期间用户可能切换了会话或自行输入文字。
@@ -1027,6 +1070,7 @@ class AiReplyDraftCoordinator(
             "reasonHash=${diagnosticHash(decision.reason)}；" +
             "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
             "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
+            "rawReason=${decision.reason}；rawReasonDetail=${decision.reasonDetail.orEmpty()}；" +
             "provider=${safeLog(decision.provider)}；modelHash=${diagnosticHash(decision.model)}；" +
             "finishReason=${AiModelCallDiagnostics.safeFinishReason(decision.finishReason)}；" +
             "contextMessages=${context.messages.size}；" +
@@ -1038,9 +1082,7 @@ class AiReplyDraftCoordinator(
             val noSendReason = "MODEL_BUSINESS_${decision.action.name}"
             onLog(
                 "AI 模型有效无发送决策：requestId=$requestId；action=${decision.action.name}；" +
-                    "reasonHash=${diagnosticHash(decision.reason)}；" +
-                    "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
-                    "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
+                    "reason=${decision.reason}；reasonDetail=${decision.reasonDetail.orEmpty()}；" +
                     "draftPresent=${!decision.draft.isNullOrBlank()}；attempt=$emptyRetryAttempt"
             )
             if (!validNoSendRetryAttempt && emptyRetryAttempt == 0 &&
@@ -1056,7 +1098,7 @@ class AiReplyDraftCoordinator(
                 requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
             )
             if (validNoSendRetryAttempt && noUsableDraft) {
-                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reasonHash=${diagnosticHash(decision.reason)}；触发既有三问号兜底")
+                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reason=${decision.reason}；触发既有三问号兜底")
                 startLocalConservativeReply(
                     target = target,
                     requestGeneration = requestGeneration,
@@ -1073,17 +1115,17 @@ class AiReplyDraftCoordinator(
             requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
         )
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_AFTER_REQUEST", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_AFTER_REQUEST")
             return
         }
         updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
         scheduler.schedule(0L) {
             if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-                finish("AI_REPLY_STATE_CHANGED_BEFORE_INPUT", requestGeneration)
+                finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_INPUT")
                 return@schedule
             }
             // 消息边界由模型决定；现有输入节奏仍负责将每条消息按
-            // 2～3 个字素簇逐段写入。第一阶段在完整草稿验证后停止，
+            // 1～3 个字素簇随机分段写入。第一阶段在完整草稿验证后停止，
             // 不得在该阶段提交发送手势。
             val parsedMessages = ReplyMessageSegments.parse(decision.draft)
             onLog(
@@ -1093,12 +1135,20 @@ class AiReplyDraftCoordinator(
                     "messageLengths=${parsedMessages.messages.joinToString(",", prefix="[", postfix="]") { it.codePointCount(0, it.length).toString() }}；" +
                     "fallbackToSingleMessage=${parsedMessages.fallbackToSingleMessage}"
             )
-            persistMessageSegmentTasks(
-                requestId = requestId,
-                conversationKey = target.conversationIdentityKey,
-                messages = parsedMessages.messages
-            )
-            activeMessageSegments = parsedMessages.messages.map(String::trim).filter(String::isNotEmpty)
+            if (!persistMessageSegmentTasks(
+                    requestId = requestId,
+                    conversationKey = target.conversationIdentityKey,
+                    messages = parsedMessages.messages,
+                    requestGeneration = requestGeneration
+                )
+            ) {
+                finish("SEGMENT_QUEUE_NOT_DURABLE", requestGeneration)
+                return@schedule
+            }
+            synchronized(lock) {
+                if (!isCurrentGeneration(requestGeneration) || activeRequestId != requestId) return@schedule
+                activeMessageSegments = parsedMessages.messages.map(String::trim).filter(String::isNotEmpty)
+            }
             writeMessageSegment(target, 0, requestGeneration)
         }
     }
@@ -1120,7 +1170,10 @@ class AiReplyDraftCoordinator(
         val delayMs = FIRST_EMPTY_MODEL_RETRY_DELAY_MS
         val scheduled = runCatching {
             scheduler.schedule(delayMs) {
-                if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) return@schedule
+                if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
+                    finishInterruptedModel(target, requestGeneration, requestId, "AI_REPLY_STATE_CHANGED_BEFORE_REQUEST")
+                    return@schedule
+                }
                 val composerReady = runCatching { inputPort.verifyDraft(target, "") }
                     .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
                 if (!composerReady) {
@@ -1179,7 +1232,7 @@ class AiReplyDraftCoordinator(
         trigger: String
     ) {
         if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-            finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
+            finishInterruptedModel(target, requestGeneration, requestId, "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
             return
         }
         val conservativeDraft = "？？？"
@@ -1194,28 +1247,23 @@ class AiReplyDraftCoordinator(
             finish("LOCAL_CONSERVATIVE_REPLY_EMPTY", requestGeneration)
             return
         }
-        // The local fallback supplies a usable reply without a successful remote
-        // model result. Enter the same durable draft-ready state as the normal
-        // path, while preserving the separately recorded model failure outcome.
-        val ledgerReady = runCatching {
-            updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
-        }.getOrDefault(false)
-        if (!ledgerReady) {
-            onLog("AI 本地保守策略[LEDGER_NOT_READY]：回复任务状态未持久化；禁止写入和发送")
-            finish("LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY", requestGeneration)
+        if (!persistMessageSegmentTasks(
+                requestId = requestId,
+                conversationKey = target.conversationIdentityKey,
+                messages = parsedMessages,
+                requestGeneration = requestGeneration
+            )
+        ) {
+            finish("SEGMENT_QUEUE_NOT_DURABLE", requestGeneration)
             return
         }
-        persistMessageSegmentTasks(
-            requestId = requestId,
-            conversationKey = target.conversationIdentityKey,
-            messages = parsedMessages
-        )
-        activeMessageSegments = parsedMessages
+        synchronized(lock) {
+            if (!isCurrentGeneration(requestGeneration) || activeRequestId != requestId) return
+            activeMessageSegments = parsedMessages
+        }
         scheduler.schedule(0L) {
-            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) {
-                finish("LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED", requestGeneration)
-                return@schedule
-            }
+            if (!isCurrentGeneration(requestGeneration) ||
+                synchronized(lock) { activeRequestId != requestId }) return@schedule
             writeMessageSegment(target, 0, requestGeneration)
         }
     }
@@ -1226,30 +1274,52 @@ class AiReplyDraftCoordinator(
     private fun persistMessageSegmentTasks(
         requestId: String,
         conversationKey: String,
-        messages: List<String>
-    ) {
-        val repository = replySegmentTaskRepository ?: return
+        messages: List<String>,
+        requestGeneration: Long
+    ): Boolean = synchronized(lock) {
+        if (!isCurrentGeneration(requestGeneration) || activeRequestId != requestId) return@synchronized false
+        val repository = replySegmentTaskRepository ?: return@synchronized true
         val records = ReplySegmentTaskFactory.create(requestId, conversationKey, messages, nowMillis())
-        records.forEach { record ->
-            runCatching {
+        val durable = runCatching {
+            // A previously saved record is never overwritten. Incomplete writes remain evidence,
+            // but no composer write or send is permitted until the entire original queue reads back.
+            records.forEach { record ->
                 if (repository.find(record.taskId) == null) repository.save(record)
-            }.onFailure { error ->
-                onLog("AI 消息段任务持久化失败：requestId=$requestId；segmentIndex=${record.segmentIndex}；error=${error.javaClass.simpleName}")
             }
+            val saved = repository.findByRequest(requestId).sortedBy { it.segmentIndex }
+            completeSegmentQueue(saved, requestId, conversationKey) &&
+                saved.size == records.size && saved.zip(records).all { (actual, expected) ->
+                    actual.status == ReplySegmentTaskStatus.CREATED &&
+                        actual.segmentContent == expected.segmentContent &&
+                        actual.segmentContentHash == expected.segmentContentHash &&
+                        actual.sentAt == null && actual.confirmationId == null &&
+                        actual.sendAttemptStartedAt == null && actual.sendRequestKey == null
+                }
+        }.getOrDefault(false)
+        if (durable) {
+            onLog("AI 消息段任务已建立：requestId=${requestId.take(12)}；conversationKeyHash=${diagnosticHash(conversationKey)}；segmentCount=${records.size}；queueReadback=VERIFIED")
+        } else {
+            onLog("AI 消息段任务[QUEUE_NOT_DURABLE]：requestId=${requestId.take(12)}；segmentCount=${records.size}；保留账本；禁止输入和发送")
         }
-        onLog("AI 消息段任务已建立：requestId=$requestId；conversationKeyHash=${diagnosticHash(conversationKey)}；segmentCount=${records.size}；输入片段仍由 DraftSegments 独立处理")
+        durable
     }
 
     private fun writeMessageSegment(target: ChatDraftInputTarget, segmentIndex: Int, requestGeneration: Long) {
         val message = activeMessageSegments.getOrNull(segmentIndex).orEmpty()
         if (message.isBlank()) { finish("DRAFT_SEGMENT_EMPTY", requestGeneration); return }
-        writeMessageChunk(target, segmentIndex, DraftSegments.split(message), 0, "", requestGeneration)
+        writeMessageChunk(target, segmentIndex, DraftSegments.split(message, chooseRandomInt), 0, "", requestGeneration)
     }
 
     private fun writeMessageChunk(target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
                                   chunkIndex: Int, confirmed: String, requestGeneration: Long,
                                   recoveryAttempt: Int = 1) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration))
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = true, attempt = recoveryAttempt)
+            return
+        }
         val expected = confirmed + chunks[chunkIndex]
         val result = runCatching { inputPort.writeDraft(target, confirmed, expected) }
             .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED) }
@@ -1313,7 +1383,13 @@ class AiReplyDraftCoordinator(
         target: ChatDraftInputTarget, segmentIndex: Int, chunks: List<String>,
         chunkIndex: Int, confirmed: String, requestGeneration: Long
     ) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration))
+                recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                    writeUnconfirmed = false, attempt = 1)
+            return
+        }
         val expected = confirmed + chunks[chunkIndex]
         val checked = readChunkEvidence(target, expected)
         if (checked.status != ChatDraftInputStatus.VERIFIED) {
@@ -1338,7 +1414,7 @@ class AiReplyDraftCoordinator(
         }
         updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.DRAFT_APPLIED)
         updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
-        sendMessageSegment(target, message, segmentIndex, requestGeneration)
+        sendMessageSegment(target, message, segmentIndex, requestGeneration, verifiedChunks = chunks)
     }
 
     /** The original request owns one continuation. Re-read the exact composer via the
@@ -1353,9 +1429,16 @@ class AiReplyDraftCoordinator(
         val delay = com.freedom.features.recovery.RecoveryScheduler.readOnlyRetryDelayMs(attempt)
         onLog("DRAFT_CHUNK_RECOVERY_WAIT segment=$segmentIndex;chunk=$chunkIndex;attempt=$attempt;delayMs=$delay;writeUnconfirmed=$writeUnconfirmed")
         scheduler.schedule(delay) {
-            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() ||
+            if (!isCurrentGeneration(requestGeneration) ||
                 synchronized(lock) { activeRequestId != requestId || pendingSendConfirmation != null ||
                     pendingSendControl != null }) return@schedule
+            if (target.taskLease != null && captureTaskLease() != target.taskLease) return@schedule
+            if (!isAiReplyActive()) {
+                if (retainedDraftLease(target, requestGeneration))
+                    recoverMessageChunk(target, segmentIndex, chunks, chunkIndex, confirmed, requestGeneration,
+                        writeUnconfirmed, (attempt + 1).coerceAtMost(com.freedom.features.recovery.RecoveryScheduler.fastRetryCount + 1))
+                return@schedule
+            }
             val expected = confirmed + chunks[chunkIndex]
             val current = readChunkEvidence(target, expected)
             if (current.status == ChatDraftInputStatus.VERIFIED) {
@@ -1386,32 +1469,43 @@ class AiReplyDraftCoordinator(
         }
     }
 
-    private fun sendMessageSegment(target: ChatDraftInputTarget, message: String, segmentIndex: Int, requestGeneration: Long) {
-        if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return
-        if (synchronized(lock) { pendingSendConfirmation != null }) return
-        var capturedOutgoingBaseline = false
-        // For received greetings, refresh the outgoing baseline immediately before the
-        // local gesture. The model-request observation may be stale while the remote call
-        // was in flight; only messages appearing after this baseline can prove this send.
-        if (synchronized(lock) { activeTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS }) {
-            captureGreetingPreSendOutgoingKeys(target)?.let { keys ->
-                capturedOutgoingBaseline = true
-                synchronized(lock) {
-                    activeExistingOutgoingKeys = if (segmentIndex == 0) keys.toSet()
-                        else activeExistingOutgoingKeys + keys
-                }
-                onLog("收到招呼发送前快照[BASELINE_CAPTURED]：己方消息=${keys.size}；发送前重新建立差分基线")
-            }
-        } else if (synchronized(lock) { activeTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES }) {
-            capturePrivatePreSendOutgoingKeys(target)?.let { keys ->
-                capturedOutgoingBaseline = true
-                synchronized(lock) {
-                    activeExistingOutgoingKeys = if (segmentIndex == 0) keys.toSet()
-                        else activeExistingOutgoingKeys + keys
-                }
-                onLog("私聊发送前快照[BASELINE_CAPTURED]：己方消息=${keys.size}；发送前重新建立差分基线")
-            }
+    /** Both reply lanes refresh the same diff baseline immediately before the durable
+     * send attempt. Their source callbacks retain their own task/window admission. */
+    private fun refreshPreSendOutgoingBaseline(target: ChatDraftInputTarget, segmentIndex: Int): Boolean {
+        val taskId = synchronized(lock) { activeTaskId }
+        val keys = when (taskId) {
+            AiDecisionTaskIds.RECEIVED_GREETINGS -> captureGreetingPreSendOutgoingKeys(target)
+            AiDecisionTaskIds.PRIVATE_MESSAGES -> capturePrivatePreSendOutgoingKeys(target)
+            else -> null
+        } ?: return false
+        synchronized(lock) {
+            activeExistingOutgoingKeys = if (segmentIndex == 0) keys.toSet()
+                else activeExistingOutgoingKeys + keys
         }
+        val label = if (taskId == AiDecisionTaskIds.RECEIVED_GREETINGS) "收到招呼" else "私聊"
+        onLog("${label}发送前快照[BASELINE_CAPTURED]：己方消息=${keys.size}；发送前重新建立差分基线")
+        return true
+    }
+
+    private fun sendMessageSegment(target: ChatDraftInputTarget, message: String, segmentIndex: Int,
+                                   requestGeneration: Long, verifiedChunks: List<String>? = null) {
+        if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) return
+        if (synchronized(lock) { pendingSendConfirmation != null }) return
+        if (!isAiReplyActive()) {
+            if (retainedDraftLease(target, requestGeneration)) {
+                if (synchronized(lock) { pendingSendControl != null }) schedulePendingSendControlRetry()
+                else if (!verifiedChunks.isNullOrEmpty()) {
+                    // The just-verified write transaction already owns its random boundaries.
+                    // A restored PENDING_SEND is read-only and uses its existing retry path;
+                    // neither case may create a second random chunk plan for the same draft.
+                    recoverMessageChunk(target, segmentIndex, verifiedChunks, verifiedChunks.lastIndex,
+                        verifiedChunks.dropLast(1).joinToString(""), requestGeneration,
+                        writeUnconfirmed = false, attempt = 1)
+                }
+            }
+            return
+        }
+        val capturedOutgoingBaseline = refreshPreSendOutgoingBaseline(target, segmentIndex)
         updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.PENDING_SEND)
         if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
         // 保留手势提交前持久化的 SENDING 安全标记；只有明确返回
@@ -1545,20 +1639,23 @@ class AiReplyDraftCoordinator(
      * record. A duplicate/old completion cannot wake a different send attempt.
      * No confirmation, count, retry-send or UI permission is granted here.
      */
-    private fun sendCompletionObservation(sendAttemptId: String, requestGeneration: Long): () -> Unit {
+    private fun sendCompletionObservation(sendAttemptId: String, requestGeneration: Long): (GestureExecutionResult) -> Unit {
         val delivered = AtomicBoolean(false)
-        return {
+        return { result ->
             if (delivered.compareAndSet(false, true)) {
                 runCatching {
                     scheduler.schedule(0L) {
-                        if (!isAiReplyActive() || !isCurrentGeneration(requestGeneration)) return@schedule
+                        if (!isCurrentGeneration(requestGeneration)) return@schedule
                         val matches = synchronized(lock) {
                             pendingSendConfirmation?.let {
-                                it.sendAttemptId == sendAttemptId && it.requestGeneration == requestGeneration
+                                it.sendAttemptId == sendAttemptId && it.requestGeneration == requestGeneration &&
+                                    (it.target.taskLease == null || it.target.taskLease == captureTaskLease())
                             } == true
                         }
                         if (!matches) return@schedule
-                        onLog("AI 发送确认[GESTURE_COMPLETED_RECHECK]：sendAttemptId=${sendAttemptId.take(12)}；主动请求新鲜只读观察；不标记发送成功")
+                        val tag = if (result.status == com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)
+                            "GESTURE_COMPLETED_RECHECK" else "GESTURE_TERMINAL_RECHECK"
+                        onLog("AI 发送确认[$tag]：sendAttemptId=${sendAttemptId.take(12)}；fact=${result.dispatchFact}；主动请求新鲜只读观察；不标记发送成功")
                         onSendConfirmationObservationRequested()
                     }
                 }.onFailure {
@@ -1593,11 +1690,23 @@ class AiReplyDraftCoordinator(
                         pendingSendControl
                     }
                 } ?: return@schedule
-                if (!isCurrentGeneration(pendingControl.requestGeneration) || !isAiReplyActive()) return@schedule
+                if (!isCurrentGeneration(pendingControl.requestGeneration)) return@schedule
                 if (synchronized(lock) {
                         pendingSendConfirmation != null || activeRequestId != pendingControl.requestId
                     }
                 ) return@schedule
+                if (pendingControl.target.taskLease != null && captureTaskLease() != pendingControl.target.taskLease)
+                    return@schedule
+                if (!isAiReplyActive()) {
+                    if (retainedDraftLease(pendingControl.target, pendingControl.requestGeneration)) {
+                        synchronized(lock) {
+                            if (pendingSendControl == pendingControl)
+                                pendingSendControl = pendingControl.copy(observations = pendingControl.observations + 1)
+                        }
+                        schedulePendingSendControlRetry()
+                    }
+                    return@schedule
+                }
                 val verified = runCatching { inputPort.verifyDraft(pendingControl.target, pendingControl.message) }
                     .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
                 if (!verified) {
@@ -1625,226 +1734,37 @@ class AiReplyDraftCoordinator(
     }
 
     private fun updateSegmentStatus(requestGeneration: Long, segmentIndex: Int, status: ReplySegmentTaskStatus, sentAt: Long? = null, confirmationId: String? = null) {
-        val requestId = synchronized(lock) { activeRequestId } ?: return
-        val repo = replySegmentTaskRepository ?: return
-        val record = repo.find("$requestId:segment:$segmentIndex") ?: return
-        if (record.status != status) repo.update(record.copy(status = status, sentAt = sentAt ?: record.sentAt, confirmationId = confirmationId ?: record.confirmationId))
-    }
-
-    internal fun writeNext(target: ChatDraftInputTarget, draft: String, segments: List<String>,
-                          index: Int, confirmed: String, requestGeneration: Long) {
-        if (!isCurrentGeneration(requestGeneration)) return
-        if (!isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_BEFORE_INPUT", requestGeneration)
-            return
-        }
-        val expected = confirmed + segments[index]
-        onLog(
-            "AI 草稿输入段：segmentIndex=$index；segmentCount=${segments.size}；" +
-                "当前段字符数=${segments[index].codePointCount(0, segments[index].length)}；" +
-                "requestGeneration=$requestGeneration"
-        )
-        val result = synchronized(lock) {
-            if (!isCurrentGeneration(requestGeneration) || !isAiReplyActive()) return
-            runCatching { inputPort.writeDraft(target, confirmed, expected) }
-                .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.ACTION_REJECTED) }
-        }
-        if (!result.succeeded) {
-            val inputNotReady = result.status in setOf(
-                ChatDraftInputStatus.STALE_CHAT,
-                ChatDraftInputStatus.INPUT_NOT_FOUND,
-                ChatDraftInputStatus.INPUT_NOT_EDITABLE,
-                ChatDraftInputStatus.ACTION_REJECTED
-            )
-            onLog(
-                if (inputNotReady) {
-                    "AI 草稿状态：INPUT_BOX_NOT_READY；输入框未就绪；中文原因=${result.reasonCode}"
-                } else {
-                    "AI 草稿状态：LOCAL_DRAFT_VALIDATION_REJECTED；本地草稿校验未通过；中文原因=${result.reasonCode}"
+        synchronized(lock) {
+            if (!isCurrentGeneration(requestGeneration)) return
+            val requestId = activeRequestId ?: return
+            val repo = replySegmentTaskRepository ?: return
+            val record = repo.find("$requestId:segment:$segmentIndex") ?: return
+            if (record.requestId != requestId || record.segmentIndex != segmentIndex) return
+            if (record.status != status) {
+                val updated = record.copy(status = status, sentAt = sentAt ?: record.sentAt,
+                    confirmationId = confirmationId ?: record.confirmationId)
+                if (!repo.update(updated) || repo.find(record.taskId) != updated) {
+                    onLog("AI 消息段状态持久化[NOT_VERIFIED]：requestId=${requestId.take(12)}；segmentIndex=$segmentIndex；status=${status.name}")
                 }
-            )
-            finish("DRAFT_INPUT_${result.reasonCode}", requestGeneration)
-            return
-        }
-        val dwell = chooseRandomInt(MIN_VERIFY_DWELL_DELAY_MS, MAX_VERIFY_DWELL_DELAY_MS)
-            .coerceIn(MIN_VERIFY_DWELL_DELAY_MS, MAX_VERIFY_DWELL_DELAY_MS)
-        scheduler.schedule(dwell.toLong()) {
-            if (!isCurrentGeneration(requestGeneration)) return@schedule
-            if (!isAiReplyActive()) {
-                finish("AI_REPLY_STATE_CHANGED_BEFORE_VERIFY", requestGeneration)
-                return@schedule
             }
-            verifySegment(
-                target = target,
-                draft = draft,
-                segments = segments,
-                index = index,
-                expected = expected,
-                requestGeneration = requestGeneration,
-                attempt = 0
-            )
-        }
-    }
-
-    private fun verifySegment(
-        target: ChatDraftInputTarget,
-        draft: String,
-        segments: List<String>,
-        index: Int,
-        expected: String,
-        requestGeneration: Long,
-        attempt: Int
-    ) {
-        if (!isCurrentGeneration(requestGeneration)) return
-        if (!isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_BEFORE_VERIFY", requestGeneration)
-            return
-        }
-        val checked = runCatching { inputPort.verifyDraft(target, expected) }
-            .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.VERIFICATION_FAILED) }
-        if (checked.status == ChatDraftInputStatus.VERIFIED) {
-            if (index + 1 < segments.size) {
-                writeNext(target, draft, segments, index + 1, expected, requestGeneration)
-            } else {
-                verifyAndFinish(target, draft, segments, index, requestGeneration)
-            }
-            return
-        }
-
-        if (attempt < MAX_RECOVERY_VERIFY_RETRIES && isTransientVerificationFailure(checked.status)) {
-            val nextAttempt = attempt + 1
-            onLog(
-                "AI 草稿复核暂未完成：${checked.reasonCode}；" +
-                    "将在 ${RECOVERY_VERIFY_RETRY_DELAY_MS}ms 后进行第 ${nextAttempt + 1} 次复核；" +
-                    "当前段不推进"
-            )
-            scheduler.schedule(RECOVERY_VERIFY_RETRY_DELAY_MS) {
-                verifySegment(
-                    target, draft, segments, index, expected, requestGeneration, nextAttempt
-                )
-            }
-            return
-        }
-
-        onLog(
-            "AI 草稿状态：LOCAL_DRAFT_VALIDATION_REJECTED；本地回读校验未通过；" +
-                "中文原因=${checked.reasonCode}；复核次数=${attempt + 1}；安全停止"
-        )
-        finish("DRAFT_VERIFY_${checked.reasonCode}", requestGeneration)
-    }
-
-    private fun isTransientVerificationFailure(status: ChatDraftInputStatus): Boolean =
-        status in setOf(
-            // 输入节点缺失或发生变化时，必须重新获得工作流准入许可；
-            // 直接重试旧草稿回调可能误操作已过期的会话。
-            ChatDraftInputStatus.VERIFICATION_FAILED
-        )
-
-    private fun verifyAndFinish(
-        target: ChatDraftInputTarget,
-        draft: String,
-        segments: List<String>,
-        segmentIndex: Int,
-        requestGeneration: Long
-    ) {
-        if (!isCurrentGeneration(requestGeneration)) return
-        if (!isAiReplyActive()) {
-            finish("AI_REPLY_STATE_CHANGED_BEFORE_VERIFY", requestGeneration)
-            return
-        }
-        val result = runCatching { inputPort.verifyDraft(target, draft) }
-            .getOrElse { ChatDraftInputResult(ChatDraftInputStatus.VERIFICATION_FAILED) }
-        if (result.status == ChatDraftInputStatus.VERIFIED) {
-            // 第二阶段处理 PENDING_SEND；只有适配器重新确认当前聊天页及发送控件后，
-            // 才能调用已有的发送端口。
-            synchronized(lock) {
-                if (!isCurrentGeneration(requestGeneration)) return
-                awaitingUserSend.set(true)
-            }
-            updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
-            updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
-            val configuredSendPort = sendPort
-            if (configuredSendPort == null) {
-                awaitingUserSend.set(true)
-                onLog("AI 草稿状态：PENDING_SEND；发送端口不可用；保留当前草稿等待人工处理")
-                finish("DRAFT_ENTERED_USER_CONTENT_REVIEW_AND_SEND_REQUIRED", requestGeneration)
-                return
-            }
-            updateTaskStatus(ReplyTaskStatus.SENDING, requestGeneration)
-            awaitingUserSend.set(true)
-            if (!isCurrentGeneration(requestGeneration) || !hasActiveTaskOwner()) {
-                updateTaskStatus(ReplyTaskStatus.FAILED_FINAL, requestGeneration)
-                onLog("AI 回复状态：发送前任务校验失败；status=FAILED_FINAL；reason=REQUEST_GENERATION_INVALID")
-                finish("DRAFT_SEND_REQUEST_GENERATION_INVALID", requestGeneration)
-                return
-            }
-            val sendAttemptId = UUID.randomUUID().toString()
-            val completion = sendCompletionObservation(sendAttemptId, requestGeneration)
-            val sent = runCatching { configuredSendPort.sendDraft(target, draft, completion) }
-                .getOrElse {
-                    ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "SEND_PORT_EXCEPTION")
-                }
-            if (sent.status == ChatDraftInputStatus.SEND_SUBMITTED) {
-                val submittedAt = nowMillis()
-                synchronized(lock) {
-                    pendingSendConfirmation = PendingSendConfirmation(
-                        sendAttemptId = sendAttemptId,
-                        requestId = activeRequestId.orEmpty(),
-                        conversationKey = target.conversationIdentityKey,
-                        segmentIndex = segmentIndex,
-                        segmentCount = segments.size,
-                        segmentContentHash = fingerprint(draft),
-                        submittedAt = submittedAt,
-                        confirmationDeadline = submittedAt + SEND_CONFIRMATION_TIMEOUT_MILLIS,
-                        requestGeneration = requestGeneration,
-                        target = target,
-                        draft = draft,
-                        existingOutgoingKeys = activeExistingOutgoingKeys
-                    )
-                    sendConfirmationChecks = 0
-                }
-                synchronized(lock) { pendingSendConfirmation }?.let {
-                    recordSendTrace("MESSAGE_SEND_SUBMITTED", it, "SENT_UNCONFIRMED")
-                }
-                onLog("AI 回复状态：SENT_UNCONFIRMED；发送按钮手势已被接受；" +
-                    "不代表 Momo 已产生己方消息；等待后续结果核验；" +
-                    "sendAttemptId=${sendAttemptId.take(12)}；requestId=${activeRequestId?.take(12)}")
-                pending.set(false)
-            } else {
-                val finalFailure = sent.status in setOf(
-                    ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND,
-                    ChatDraftInputStatus.SEND_CONTROL_AMBIGUOUS,
-                    ChatDraftInputStatus.SEND_PRECONDITION_FAILED,
-                    ChatDraftInputStatus.SEND_GESTURE_REJECTED
-                ) && sent.reasonCode in setOf(
-                    "CHAT_IDENTITY_CONFLICT",
-                    "TASK_OWNERSHIP_LOST",
-                    "REQUEST_GENERATION_INVALID",
-                    "DRAFT_CHANGED_BEFORE_SEND",
-                    "SEND_CONTROL_AMBIGUOUS",
-                    "SEND_CONTROL_BOUNDS_INVALID"
-                )
-                val failureStatus = if (finalFailure) ReplyTaskStatus.FAILED_FINAL else ReplyTaskStatus.FAILED_RETRYABLE
-                updateTaskStatus(failureStatus, requestGeneration)
-                recordSendTrace(
-                    "MESSAGE_SEND_REJECTED", synchronized(lock) { activeRequestId }.orEmpty(),
-                    requestGeneration, segmentIndex, segments.size,
-                    sendStatus = "NOT_SUBMITTED", reasonCode = sent.status.name
-                )
-                onLog("AI 回复状态：发送手势未提交；status=${failureStatus.name}；reason=${sent.reasonCode}")
-                finish("DRAFT_SEND_${sent.reasonCode}", requestGeneration)
-            }
-        } else {
-            onLog(
-                "AI 草稿状态：LOCAL_DRAFT_VALIDATION_REJECTED；最终回读校验未通过；" +
-                    "中文原因=${result.reasonCode}"
-            )
-            finish("DRAFT_VERIFY_${result.reasonCode}", requestGeneration)
         }
     }
 
     private fun isCurrentGeneration(requestGeneration: Long): Boolean =
         generation.get() == requestGeneration
+
+    private fun retainedDraftLease(target: ChatDraftInputTarget, requestGeneration: Long): Boolean =
+        isCurrentGeneration(requestGeneration) && target.taskLease != null &&
+            captureTaskLease() == target.taskLease && hasActiveTaskOwner()
+
+    private fun finishInterruptedModel(
+        target: ChatDraftInputTarget, requestGeneration: Long, requestId: String, reason: String
+    ) {
+        if (!isCurrentGeneration(requestGeneration) ||
+            synchronized(lock) { activeRequestId != requestId }) return
+        finish(if (retainedDraftLease(target, requestGeneration)) "MODEL_PAGE_REVALIDATION_REQUIRED"
+            else reason, requestGeneration)
+    }
 
     private fun hasActiveTaskOwner(): Boolean = synchronized(lock) {
         activeMessageKey != null && activeRequestId != null
@@ -1873,10 +1793,7 @@ class AiReplyDraftCoordinator(
         val latest = VisibleDraftContext.replyTarget(batch)
         val linkedOwner = visitRequestKey?.let { replyTaskRepository?.find(it) }
         for (group in groups) {
-            val started = group.any { it.status in setOf(
-                ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.SENT_UNCONFIRMED,
-                ReplySegmentTaskStatus.UNKNOWN, ReplySegmentTaskStatus.SENT
-            ) }
+            val started = group.any { it.status.hasStartedSend }
             val unsent = group.any { it.status in setOf(
                 ReplySegmentTaskStatus.CREATED, ReplySegmentTaskStatus.DRAFT_APPLIED,
                 ReplySegmentTaskStatus.PENDING_SEND
@@ -1884,8 +1801,10 @@ class AiReplyDraftCoordinator(
             if (!started && !unsent) continue
             val fullyConfirmed = group.sortedBy { it.segmentIndex }.let { records ->
                 val last = records.last()
-                hasExpectedSegmentGroup(records, last.requestId, conversation, last.segmentCount) &&
-                    hasUniqueConfirmedReceipts(records) && last.sendRequestKey?.let { key ->
+                records.size == last.segmentCount && records.indices.all { index ->
+                    records[index].segmentIndex == index && records[index].segmentCount == records.size &&
+                        hasConfirmedSendReceipt(records[index])
+                } && last.sendRequestKey?.let { key ->
                     replyTaskRepository?.find(key)?.let { it.requestId == last.requestId &&
                         it.conversationKey == conversation && it.status == ReplyTaskStatus.SENT }
                 } == true
@@ -1905,9 +1824,9 @@ class AiReplyDraftCoordinator(
             if (old || visitRequestKey.isNullOrBlank() || linkedOwner == null ||
                 linkedOwner.requestId != group.first().requestId || linkedOwner.conversationKey != conversation ||
                 linkedOwner.requestKey != visitRequestKey ||
+                !historicalOwnerMatches(linkedOwner, AiDecisionTaskIds.PRIVATE_MESSAGES, visitRequestKey, null) ||
                 group.any { it.sendRequestKey != null && it.sendRequestKey != visitRequestKey } ||
-                group.any { it.status in setOf(ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.SENT_UNCONFIRMED,
-                    ReplySegmentTaskStatus.UNKNOWN, ReplySegmentTaskStatus.SENT) && it.sendRequestKey != visitRequestKey }
+                group.any { it.status.hasStartedSend && it.sendRequestKey != visitRequestKey }
             ) return false
             if (fullyConfirmed) continue
             if (!started && unsent) {
@@ -1925,56 +1844,245 @@ class AiReplyDraftCoordinator(
         return true
     }
 
-    private fun restoreUncertainSendConfirmation(
+    private fun greetingSourceHash(source: GreetingReplySource?): String? =
+        source?.takeIf { it.rowKeyHash.isNotBlank() && it.platformContactId.isNotBlank() }?.let {
+            fingerprint("greeting:${it.rowKeyHash.length}:${it.rowKeyHash}:${it.platformContactId.length}:${it.platformContactId}")
+        }
+
+    /** The journal owner is not inferred from the current page route. Legacy private rows
+     * require the independently verified original visit request link; legacy greeting rows
+     * have no source proof and cannot be promoted to a greeting transaction. */
+    private fun historicalOwnerMatches(
+        owner: ReplyTaskRecord?, taskId: String?, linkedRequestKey: String?, greetingSource: GreetingReplySource?
+    ): Boolean {
+        if (owner == null) return false
+        return when (taskId) {
+            AiDecisionTaskIds.PRIVATE_MESSAGES ->
+                owner.greetingSourceHash.isBlank() &&
+                    (owner.originTaskId == taskId ||
+                        (owner.originTaskId.isBlank() && linkedRequestKey == owner.requestKey)) &&
+                    (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
+            AiDecisionTaskIds.RECEIVED_GREETINGS ->
+                owner.originTaskId == taskId && owner.greetingSourceHash.isNotBlank() &&
+                    owner.greetingSourceHash == greetingSourceHash(greetingSource) &&
+                    (linkedRequestKey == null || linkedRequestKey == owner.requestKey)
+            else -> false
+        }
+    }
+
+    private fun holdHistoricalRead(scope: HistoricalReadScope, observationGeneration: Long): Boolean =
+        synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration)) return@synchronized false
+            val previous = historicalReadScope
+            if (previous != null && (previous.conversationKey != scope.conversationKey ||
+                    previous.observationTaskId != scope.observationTaskId)) return@synchronized false
+            // Never replace a live model/input/control/confirmation transaction with a read intent.
+            if (!pending.get() && !awaitingUserSend.get() && pendingSendControl == null &&
+                pendingSendConfirmation == null && pendingNextMessageSegment == null
+            ) historicalReadScope = scope.copy(knownObligation = scope.knownObligation ||
+                previous?.knownObligation == true)
+            replyAwaitingConfirmedSend = true
+            true
+        }
+
+    /**
+     * History observations use the same AiSend producer and existing incident/export
+     * pipeline. The live read route is not proof of the original business owner.
+     * A window is recorded only when the current snapshot and batch agree.
+     */
+    private fun recordHistoricalSendObservation(
+        eventType: String, reason: String, status: String,
         batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
-        recoveredPrivateOpenedAtMillis: Long? = null
-    ): SendConfirmationResult {
-        val conversationKey = snapshot.conversationIdentityKey() ?: return SendConfirmationResult.NOT_PENDING
-        val repository = replySegmentTaskRepository ?: return SendConfirmationResult.NOT_PENDING
-        val all = runCatching { repository.findByConversation(conversationKey) }.getOrNull()
-            ?: return SendConfirmationResult.UNKNOWN
-        val uncertain = all.filter {
-            it.status in setOf(
-                ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.SENT_UNCONFIRMED,
-                ReplySegmentTaskStatus.UNKNOWN
+        observationGeneration: Long, record: ReplySegmentTaskRecord?,
+        linkedOwner: ReplyTaskRecord? = null, originalRequestKey: String? = null,
+        finalReceipt: String? = null, sendAttemptId: String? = null,
+        greetingSource: GreetingReplySource? = null
+    ) {
+        runCatching {
+            if (!isCurrentGeneration(observationGeneration)) return@runCatching
+            val route = captureTaskLease()?.taskId?.takeIf {
+                it == AiDecisionTaskIds.PRIVATE_MESSAGES || it == AiDecisionTaskIds.RECEIVED_GREETINGS
+            }
+            val conversation = snapshot.conversationIdentityKey()
+            val node = snapshot.inputFieldTarget
+            val window = node?.window?.takeIf {
+                snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.windowIdentityKey() != null &&
+                    snapshot.packageName == it.packageName &&
+                    snapshot.activityClass == it.activityClass &&
+                    snapshot.messageListTarget?.window == it &&
+                    conversation != null && batch.status != MessageReadStatus.WINDOW_STALE &&
+                    batch.windowSessionKey ==
+                        "${it.packageName}|${it.windowId}|${it.generation}|conversation=$conversation"
+            }
+            val verifiedTask = route?.takeIf {
+                linkedOwner != null && linkedOwner.requestId == record?.requestId &&
+                    linkedOwner.conversationKey == conversation &&
+                    (it == AiDecisionTaskIds.RECEIVED_GREETINGS || originalRequestKey != null) &&
+                    historicalOwnerMatches(linkedOwner, it, originalRequestKey, greetingSource)
+            }
+            requestTrace.recordSendTrace(
+                eventType, record?.requestId ?: "UNKNOWN", observationGeneration,
+                record?.segmentIndex, record?.segmentCount, sendAttemptId = sendAttemptId,
+                sendConfirmationId = finalReceipt, sendStatus = status, reasonCode = reason,
+                recoveredFromLedger = true, verifiedRecoveryTaskId = verifiedTask,
+                observedWindow = window, readRouteTaskId = route ?: "UNKNOWN"
             )
         }
+    }
+
+    private fun restoreUncertainSendConfirmation(
+        batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
+        recoveredPrivateOpenedAtMillis: Long? = null,
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null
+    ): SendConfirmationResult {
+        val observationGeneration = generation.get()
+        val previousScope = synchronized(lock) { historicalReadScope }
+        val conversationKey = snapshot.conversationIdentityKey()
+            ?: return if (previousScope != null) SendConfirmationResult.UNKNOWN else SendConfirmationResult.NOT_PENDING
+        val scope = HistoricalReadScope(conversationKey, captureTaskLease()?.taskId, knownObligation = false)
+        if (previousScope != null && (previousScope.conversationKey != scope.conversationKey ||
+                previousScope.observationTaskId != scope.observationTaskId)) {
+            onLog("AI 历史事务读取[ORIGINAL_SCOPE_WAIT]：原会话或读取业务未复核；不读取其他事务、不重发")
+            return SendConfirmationResult.UNKNOWN
+        }
+        val repository = replySegmentTaskRepository ?: return if (previousScope != null)
+            SendConfirmationResult.UNKNOWN else SendConfirmationResult.NOT_PENDING
+        val all = runCatching { repository.findByConversation(conversationKey) }.getOrNull()
+        if (all == null) {
+            if (holdHistoricalRead(scope, observationGeneration)) {
+                onLog("AI 历史事务读取[LEDGER_UNAVAILABLE]：账本不可用并非无任务；等待只读复核")
+                recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "LEDGER_UNAVAILABLE", "UNKNOWN",
+                    batch, snapshot, observationGeneration, null)
+            }
+            return SendConfirmationResult.UNKNOWN
+        }
+        if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+        val uncertain = all.filter { it.status.requiresReadOnlySendVerification }
         if (uncertain.isEmpty()) {
-            if (recoveredPrivateOpenedAtMillis != null) {
-                val originalGroups = all.filter { it.createdAt >= recoveredPrivateOpenedAtMillis }
-                    .groupBy { it.requestId }.values
+            val greetingRoute = scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS
+            if (recoveredPrivateOpenedAtMillis != null || greetingRoute) {
+                val originalGroups = all.filter {
+                    greetingRoute || (recoveredPrivateOpenedAtMillis != null && it.createdAt >= recoveredPrivateOpenedAtMillis)
+                }.groupBy { it.requestId }.values
                 val startedGroups = originalGroups.filter { group ->
-                    group.any { it.status == ReplySegmentTaskStatus.SENT }
+                    if (group.none { it.status == ReplySegmentTaskStatus.SENT }) false
+                    else if (!greetingRoute) true
+                    else {
+                        val sorted = group.sortedBy { it.segmentIndex }
+                        val last = sorted.last()
+                        val key = sorted.firstNotNullOfOrNull { it.sendRequestKey }
+                        val owner = key?.let { replyTaskRepository?.find(it) }
+                        historicalOwnerMatches(owner, scope.observationTaskId, key, greetingSource) ||
+                            owner == null || owner.status != ReplyTaskStatus.SENT ||
+                            last.confirmationId.isNullOrBlank() ||
+                            !verifiedGroupReceipts(sorted, owner.requestId, conversationKey,
+                                last.segmentCount, owner.requestKey, last.confirmationId)
+                    }
                 }
                 if (startedGroups.isNotEmpty()) {
+                    if (!holdHistoricalRead(scope.copy(knownObligation = true), observationGeneration))
+                        return SendConfirmationResult.UNKNOWN
                     val group = startedGroups.singleOrNull()?.sortedBy { it.segmentIndex }
                     val last = group?.lastOrNull()
                     val receipt = last?.confirmationId
+                    val originalRequestKey = if (greetingRoute) group?.firstNotNullOfOrNull { it.sendRequestKey }
+                        else recoveredPrivateRequestKey
                     val owner = last?.sendRequestKey?.let { replyTaskRepository?.find(it) }
-                    val complete = group != null && last != null &&
-                        hasExpectedSegmentGroup(group, last.requestId, conversationKey, last.segmentCount) &&
-                        hasUniqueConfirmedReceipts(group) &&
-                        owner != null && owner.requestId == last.requestId &&
-                        owner.conversationKey == conversationKey && owner.status == ReplyTaskStatus.SENT
-                    if (complete && !receipt.isNullOrBlank()) {
-                        synchronized(lock) { lastConfirmedSendId = receipt; replyAwaitingConfirmedSend = false }
-                        return SendConfirmationResult.CONFIRMED
+                    if (group != null && last != null && owner != null && !receipt.isNullOrBlank() &&
+                        owner.requestId == last.requestId && owner.conversationKey == conversationKey &&
+                        historicalOwnerMatches(owner, scope.observationTaskId, originalRequestKey, greetingSource) &&
+                        verifiedGroupReceipts(group, owner.requestId, conversationKey, last.segmentCount,
+                            owner.requestKey, receipt)
+                    ) {
+                        // A complete, already settled legacy visit keeps its existing read-only
+                        // receipt handoff. A NEW settlement requires the exact original request
+                        // link and a fresh, independently verified private visit.
+                        val settled = if (owner.status == ReplyTaskStatus.SENT) true else
+                            recoverGroupSettlement(batch, snapshot, group, owner,
+                                originalRequestKey, observationGeneration, greetingSource)
+                        if (settled) {
+                            synchronized(lock) {
+                                if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+                                lastConfirmedSendId = receipt
+                                historicalReadScope = null
+                                replyAwaitingConfirmedSend = false
+                            }
+                            recordHistoricalSendObservation("MESSAGE_SEND_COMPLETED", "HISTORICAL_ALL_SEGMENTS_CONFIRMED",
+                                "CONFIRMED", batch, snapshot, observationGeneration, last, owner,
+                                originalRequestKey, receipt, greetingSource = greetingSource)
+                            onLog("AI 历史整组结算[RECEIPT_READY]：requestId=${owner.requestId.take(12)}；" +
+                                "segmentCount=${group.size}；复用原最终收据，不输入、不发送")
+                            return SendConfirmationResult.CONFIRMED
+                        }
+                        recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", "GROUP_SETTLEMENT_UNVERIFIED",
+                            "UNKNOWN", batch, snapshot, observationGeneration, last, owner, originalRequestKey,
+                            greetingSource = greetingSource)
+                        onLog("AI 历史整组结算[WAIT]：原请求关联、收据回读或整组落盘未确认；不计数、不重发")
+                        return SendConfirmationResult.UNKNOWN
                     }
+                    val linkedOwner = originalRequestKey?.let { replyTaskRepository?.find(it) }
+                    val kind = if (group != null && last != null)
+                        classifyHistoricalQueue(group, last.requestId, conversationKey)
+                    else HistoricalQueueKind.LEDGER_INCONSISTENT
+                    onLog("AI 历史消息段分类：requestId=${last?.requestId?.take(12) ?: "UNKNOWN"}；" +
+                        "kind=${kind.name}；linked=${linkedOwner != null}；segmentCount=${group?.size ?: 0}")
+                    // Only the already-verified original private visit may reconstruct a write-capable
+                    // continuation. A title-derived conversation key and timestamp alone are not proof.
+                    if (kind == HistoricalQueueKind.PARTIAL_CONFIRMED && group != null && linkedOwner != null &&
+                        rebuildConfirmedPrefix(batch, snapshot, group, linkedOwner, originalRequestKey,
+                            observationGeneration, greetingSource)
+                    ) {
+                        recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "HISTORICAL_PREFIX_REBUILT",
+                            "WAITING", batch, snapshot, observationGeneration,
+                            group.firstOrNull { !hasConfirmedSendReceipt(it) }, linkedOwner, originalRequestKey,
+                            greetingSource = greetingSource)
+                        return SendConfirmationResult.WAITING
+                    }
+                    val holdReason = if (linkedOwner != null &&
+                        !historicalOwnerMatches(linkedOwner, scope.observationTaskId, originalRequestKey, greetingSource)
+                    ) "HISTORICAL_ORIGIN_UNVERIFIED" else "HISTORICAL_QUEUE_${kind.name}"
+                    recordHistoricalSendObservation("MESSAGE_SEND_HISTORY_HELD", holdReason,
+                        "UNKNOWN", batch, snapshot, observationGeneration, last, linkedOwner, originalRequestKey,
+                        greetingSource = greetingSource)
                     // A partial queue is not permission to start a different model reply.
-                    synchronized(lock) { replyAwaitingConfirmedSend = true }
-                    onLog("AI 私聊业务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；不生成新草稿、不重发")
+                    onLog("AI 历史事务[PARTIAL_SEND_HELD]：原消息段队列未取得完整发送收据；" +
+                        "reason=${kind.name}；nextAction=READ_ONLY_HISTORY_RECHECK；不生成新草稿、不重发")
                     return SendConfirmationResult.UNKNOWN
+                }
+            }
+            synchronized(lock) {
+                if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+                // A successful read can release a transient lookup failure, but missing
+                // records cannot discharge a previously established historical obligation.
+                val waiting = historicalReadScope
+                if (waiting?.knownObligation == true) return SendConfirmationResult.UNKNOWN
+                if (waiting != null) {
+                    historicalReadScope = null
+                    replyAwaitingConfirmedSend = false
+                    onLog("AI 历史事务读取[LEDGER_AVAILABLE]：账本复核成功，未发现待确认历史发送")
                 }
             }
             return SendConfirmationResult.NOT_PENDING
         }
-        synchronized(lock) { replyAwaitingConfirmedSend = true }
+        if (!holdHistoricalRead(scope.copy(knownObligation = true), observationGeneration))
+            return SendConfirmationResult.UNKNOWN
+        if (previousScope != null && scope.observationTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES &&
+            recoveredPrivateOpenedAtMillis == null
+        ) {
+            onLog("AI 历史事务读取[ORIGINAL_PRIVATE_VISIT_REQUIRED]：保留原发送义务；未确认原访问，不重建、不发送")
+            return SendConfirmationResult.UNKNOWN
+        }
         val candidate = uncertain.singleOrNull()
         val segments = candidate?.let { current ->
             all.filter { it.requestId == current.requestId }.sortedBy { it.segmentIndex }
         }
         val startedAt = candidate?.sendAttemptStartedAt
         val requestKey = candidate?.sendRequestKey
+        val linkedOwner = requestKey?.let { replyTaskRepository?.find(it) }
+        val originalRequestKey = if (scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS)
+            requestKey else recoveredPrivateRequestKey
         val targetNode = snapshot.inputFieldTarget
         val windowIdentity = snapshot.windowIdentityKey()
         val session = targetNode?.window
@@ -1989,8 +2097,9 @@ class AiReplyDraftCoordinator(
             windowIdentity != null && batch.windowSessionKey == currentWindowKey &&
             batch.capturedAtMillis > startedAt &&
             fingerprint(normalizeTitle(snapshot.chatTitleText)) == candidate.sendChatTitleHash &&
-            hasExpectedSegmentGroup(segments, candidate.requestId, conversationKey, candidate.segmentCount) &&
-            hasUniqueConfirmedReceipts(segments.take(candidate.segmentIndex)) &&
+            classifyHistoricalQueue(segments, candidate.requestId, conversationKey) ==
+                HistoricalQueueKind.SEND_UNCERTAIN &&
+            segments.size == candidate.segmentCount &&
             segments.indices.all { index ->
                 val record = segments[index]
                 record.segmentIndex == index && record.segmentCount == candidate.segmentCount &&
@@ -2001,8 +2110,9 @@ class AiReplyDraftCoordinator(
                         else -> record.status == ReplySegmentTaskStatus.CREATED
                     })
             } &&
-            replyTaskRepository?.find(requestKey)?.let {
+            linkedOwner?.let {
                 it.requestId == candidate.requestId && it.conversationKey == conversationKey &&
+                    historicalOwnerMatches(it, scope.observationTaskId, originalRequestKey, greetingSource) &&
                     it.status in setOf(
                         ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING,
                         ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN
@@ -2014,13 +2124,12 @@ class AiReplyDraftCoordinator(
         ) {
             // Insufficient proof never manufactures a success receipt. Keep the
             // original journal untouched and non-replayable for a later observation.
-            candidate?.let {
-                recordSendTrace(
-                    "MESSAGE_SEND_UNCERTAIN", it.requestId, generation.get(),
-                    it.segmentIndex, it.segmentCount, sendStatus = "UNKNOWN",
-                    reasonCode = "RECOVERY_EVIDENCE_INSUFFICIENT", recoveredFromLedger = true
-                )
-            }
+            val reason = if (linkedOwner != null &&
+                !historicalOwnerMatches(linkedOwner, scope.observationTaskId, originalRequestKey, greetingSource)
+            ) "HISTORICAL_ORIGIN_UNVERIFIED" else "RECOVERY_EVIDENCE_INSUFFICIENT"
+            recordHistoricalSendObservation("MESSAGE_SEND_UNCERTAIN", reason,
+                "UNKNOWN", batch, snapshot, observationGeneration, candidate, linkedOwner, originalRequestKey,
+                greetingSource = greetingSource)
             onLog("AI 发送只读恢复[UNRESOLVED_EVIDENCE]：原发送基线、身份、持久化队列或新鲜页面证据不足；禁止重发")
             return SendConfirmationResult.UNKNOWN
         }
@@ -2035,13 +2144,20 @@ class AiReplyDraftCoordinator(
             taskLease = captureTaskLease()
         )
         synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
             if (pendingSendConfirmation != null || pendingNextMessageSegment != null ||
                 pending.get() || awaitingUserSend.get()
             ) return SendConfirmationResult.WAITING
             activeRequestId = candidate.requestId
             activeMessageKey = requestKey
+            activeTaskId = target.taskLease?.taskId
+            activeDraftTarget = target
+            if (activeTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS || originalRequestKey != null) {
+                activeTaskId?.let { requestTrace.bindRecoveredSendOriginLocked(candidate.requestId, it, observationGeneration) }
+            }
             activeMessageSegments = segments.map { it.segmentContent }
             activeExistingOutgoingKeys = emptySet()
+            historicalReadScope = null
             replyAwaitingConfirmedSend = true
             readOnlyRecoveredMatch = null
             pendingSendConfirmation = PendingSendConfirmation(
@@ -2062,15 +2178,195 @@ class AiReplyDraftCoordinator(
             )
             sendConfirmationChecks = 0
         }
-        synchronized(lock) { pendingSendConfirmation }?.let {
-            recordSendTrace(
-                "MESSAGE_SEND_REHYDRATED", it, "WAITING",
-                reasonCode = "READ_ONLY_RECOVERY"
-            )
+        synchronized(lock) { pendingSendConfirmation }?.takeIf { it.requestId == candidate.requestId }?.let {
+            recordHistoricalSendObservation("MESSAGE_SEND_REHYDRATED", "READ_ONLY_RECOVERY",
+                "WAITING", batch, snapshot, observationGeneration, candidate, linkedOwner, originalRequestKey,
+                sendAttemptId = it.sendAttemptId, greetingSource = greetingSource)
         }
         onLog("AI 发送只读恢复[REHYDRATED]：requestId=${candidate.requestId.take(12)}；" +
             "segmentIndex=${candidate.segmentIndex}；仅核验新鲜己方气泡，不重新输入或发送")
         return SendConfirmationResult.WAITING
+    }
+
+    /**
+     * Restore only the existing next-segment transaction. The original visit supplies the
+     * durable request key or original greeting source; the caller has reverified its binding.
+     * This method performs no input, send, settlement or navigation.
+     */
+    private fun rebuildConfirmedPrefix(
+        batch: ChatMessageBatch,
+        snapshot: ChatPageSnapshot,
+        records: List<ReplySegmentTaskRecord>,
+        owner: ReplyTaskRecord,
+        linkedRequestKey: String?,
+        observationGeneration: Long,
+        greetingSource: GreetingReplySource?
+    ): Boolean {
+        val first = records.first()
+        val nextIndex = records.takeWhile(::hasConfirmedSendReceipt).size
+        val previous = records.getOrNull(nextIndex - 1) ?: return false
+        val sentAt = previous.sentAt ?: return false
+        if (linkedRequestKey.isNullOrBlank() || owner.requestKey != linkedRequestKey ||
+            owner.requestId != first.requestId || owner.conversationKey != first.conversationKey ||
+            owner.status !in setOf(ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING,
+                ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN) ||
+            records.take(nextIndex).any { it.sendRequestKey != linkedRequestKey } ||
+            records.drop(nextIndex).any { it.sendRequestKey != null } ||
+            nextIndex !in 1 until records.size
+        ) return false
+        val repo = replySegmentTaskRepository ?: return false
+        if (repo.findByRequest(first.requestId).sortedBy { it.segmentIndex } != records ||
+            replyTaskRepository?.find(linkedRequestKey) != owner
+        ) return false
+        val node = snapshot.inputFieldTarget ?: return false
+        val window = node.window
+        val windowIdentity = snapshot.windowIdentityKey() ?: return false
+        val windowKey = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${first.conversationKey}"
+        val lease = captureTaskLease() ?: return false
+        if (!historicalOwnerMatches(owner, lease.taskId, linkedRequestKey, greetingSource) || !isAiReplyActive() ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.conversationIdentityKey() != first.conversationKey ||
+            snapshot.packageName != window.packageName ||
+            previous.sendChatTitleHash != fingerprint(normalizeTitle(snapshot.chatTitleText)) ||
+            batch.windowSessionKey != windowKey || batch.capturedAtMillis <= sentAt ||
+            batch.status == MessageReadStatus.WINDOW_STALE
+        ) return false
+        // This is reconstruction only. Even a structural message batch can establish
+        // the current observation boundary; it cannot authorize the next composer write.
+        // A later complete, independently fresh OCR batch establishes the new baseline.
+        val target = ChatDraftInputTarget(
+            packageName = snapshot.packageName,
+            activityClass = snapshot.activityClass,
+            windowIdentityKey = windowIdentity,
+            conversationIdentityKey = first.conversationKey,
+            windowSessionKey = windowKey,
+            nodeTarget = node,
+            expectedChatTitle = snapshot.chatTitleText,
+            taskLease = lease
+        )
+        val rebuilt = synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration) || captureTaskLease() != lease || !isAiReplyActive() ||
+                pending.get() || awaitingUserSend.get() || pendingSendControl != null ||
+                pendingSendConfirmation != null || pendingNextMessageSegment != null ||
+                (activeRequestId != null && activeRequestId != owner.requestId)
+            ) false else {
+                activeRequestId = owner.requestId
+                activeMessageKey = owner.requestKey
+                activeMessageSegments = records.map { it.segmentContent }
+                activeTaskId = lease.taskId
+                requestTrace.bindRecoveredSendOriginLocked(owner.requestId, lease.taskId, observationGeneration)
+                activeDraftTarget = target
+                activeDraftVisitToken = null // A new live visit is not the historical visit token.
+                activeInputObservationAtMillis = batch.capturedAtMillis
+                activeExistingOutgoingKeys = emptySet() // No old or structural OCR baseline is reused.
+                activeLocalConservativeFallback = false
+                readOnlyRecoveredMatch = null
+                lastConfirmedSendId = null
+                historicalReadScope = null
+                replyAwaitingConfirmedSend = true
+                pendingNextMessageSegment = PendingNextMessageSegment(
+                    owner.requestId, nextIndex, observationGeneration, batch.capturedAtMillis,
+                    batch.effectiveObservationBatchId, target, recoveredFromLedger = true
+                )
+                true
+            }
+        }
+        if (rebuilt) onLog("AI 历史事务重建[PARTIAL_CONFIRMED]：requestId=${owner.requestId.take(12)}；" +
+            "taskId=${lease.taskId}；nextIndex=$nextIndex；" +
+            "segmentCount=${records.size}；等待下一次新鲜消息及空输入框核验")
+        return rebuilt
+    }
+
+    /**
+     * All segment receipts are already durable. Only the verified original business
+     * visit or greeting source may repair the group journal. No composer, gesture, OCR match or count
+     * operation is performed here. The caller owns business completion.
+     */
+    private fun recoverGroupSettlement(
+        batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
+        records: List<ReplySegmentTaskRecord>, owner: ReplyTaskRecord,
+        linkedRequestKey: String?, observationGeneration: Long,
+        greetingSource: GreetingReplySource?
+    ): Boolean {
+        if (linkedRequestKey.isNullOrBlank() || linkedRequestKey != owner.requestKey ||
+            owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
+        ) return false
+        val lease = captureTaskLease() ?: return false
+        val node = snapshot.inputFieldTarget ?: return false
+        val window = node.window
+        val windowKey = "${window.packageName}|${window.windowId}|${window.generation}|conversation=${owner.conversationKey}"
+        val lastSentAt = records.mapNotNull { it.sentAt }.maxOrNull() ?: return false
+        if (!historicalOwnerMatches(owner, lease.taskId, linkedRequestKey, greetingSource) || !isAiReplyActive() ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.conversationIdentityKey() != owner.conversationKey ||
+            snapshot.packageName != window.packageName || snapshot.windowIdentityKey() == null ||
+            batch.windowSessionKey != windowKey || batch.capturedAtMillis <= lastSentAt ||
+            batch.status == MessageReadStatus.WINDOW_STALE ||
+            records.any { it.sendChatTitleHash != fingerprint(normalizeTitle(snapshot.chatTitleText)) }
+        ) return false
+        val repo = replySegmentTaskRepository ?: return false
+        val taskRepo = replyTaskRepository ?: return false
+        return synchronized(lock) {
+            if (!isCurrentGeneration(observationGeneration) || captureTaskLease() != lease ||
+                !isAiReplyActive() || pending.get() || awaitingUserSend.get() ||
+                pendingSendControl != null || pendingSendConfirmation != null || pendingNextMessageSegment != null ||
+                (activeRequestId != null && activeRequestId != owner.requestId)
+            ) return@synchronized false
+            val readback = runCatching { repo.findByRequest(owner.requestId).sortedBy { it.segmentIndex } }.getOrNull()
+            if (readback != records || runCatching { taskRepo.find(owner.requestKey) }.getOrNull() != owner)
+                return@synchronized false
+            val receipt = records.last().confirmationId ?: return@synchronized false
+            if (!verifiedGroupReceipts(records, owner.requestId, owner.conversationKey,
+                    records.size, owner.requestKey, receipt)) return@synchronized false
+            persistConfirmedTaskSent(owner.requestKey, owner.requestId, owner.conversationKey)
+        }
+    }
+
+    /** The queue is evidence, not a new state owner or an authorization to send. */
+    private fun completeSegmentQueue(
+        records: List<ReplySegmentTaskRecord>,
+        requestId: String,
+        conversationKey: String
+    ): Boolean = records.isNotEmpty() && records.indices.all { index ->
+        val record = records[index]
+        record.requestId == requestId && record.conversationKey == conversationKey &&
+            record.taskId == "${requestId}:segment:$index" &&
+            record.segmentIndex == index && record.segmentCount == records.size &&
+            record.segmentContent.isNotBlank() &&
+            fingerprint(record.segmentContent) == record.segmentContentHash
+    }
+
+    private enum class HistoricalQueueKind {
+        UNSTARTED, DRAFT_APPLIED, PENDING_SEND, SEND_UNCERTAIN, PARTIAL_CONFIRMED,
+        ALL_SEGMENTS_CONFIRMED, RETRYABLE_FAILURE, FINAL_FAILURE, EVIDENCE_INSUFFICIENT,
+        LEDGER_INCONSISTENT
+    }
+
+    private fun classifyHistoricalQueue(
+        records: List<ReplySegmentTaskRecord>, requestId: String, conversationKey: String
+    ): HistoricalQueueKind {
+        if (!completeSegmentQueue(records, requestId, conversationKey)) return HistoricalQueueKind.LEDGER_INCONSISTENT
+        if (records.any { it.status == ReplySegmentTaskStatus.SENT && !hasConfirmedSendReceipt(it) })
+            return HistoricalQueueKind.EVIDENCE_INSUFFICIENT
+        val prefix = records.takeWhile(::hasConfirmedSendReceipt).size
+        if (prefix == records.size) return HistoricalQueueKind.ALL_SEGMENTS_CONFIRMED
+        val current = records[prefix]
+        if (records.drop(prefix + 1).any { it.status != ReplySegmentTaskStatus.CREATED ||
+                it.sendAttemptStartedAt != null || it.confirmationId != null || it.sentAt != null })
+            return HistoricalQueueKind.LEDGER_INCONSISTENT
+        return when (current.status) {
+            ReplySegmentTaskStatus.CREATED -> if (current.sendAttemptStartedAt != null ||
+                current.confirmationId != null || current.sentAt != null)
+                HistoricalQueueKind.EVIDENCE_INSUFFICIENT
+                else if (prefix == 0) HistoricalQueueKind.UNSTARTED else HistoricalQueueKind.PARTIAL_CONFIRMED
+            ReplySegmentTaskStatus.DRAFT_APPLIED -> HistoricalQueueKind.DRAFT_APPLIED
+            ReplySegmentTaskStatus.PENDING_SEND -> HistoricalQueueKind.PENDING_SEND
+            ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.SENT_UNCONFIRMED,
+            ReplySegmentTaskStatus.UNKNOWN -> HistoricalQueueKind.SEND_UNCERTAIN
+            ReplySegmentTaskStatus.FAILED_RETRYABLE -> HistoricalQueueKind.RETRYABLE_FAILURE
+            ReplySegmentTaskStatus.FAILED_FINAL -> HistoricalQueueKind.FINAL_FAILURE
+            ReplySegmentTaskStatus.SENT -> HistoricalQueueKind.EVIDENCE_INSUFFICIENT
+        }
     }
 
     /** Legacy UNCERTAIN_ARCHIVED was stored as SENT only to suppress replay, not as proof. */
@@ -2079,26 +2375,29 @@ class AiReplyDraftCoordinator(
             !record.confirmationId.isNullOrBlank() &&
             record.confirmationId != fingerprint("${record.requestId}|${record.conversationKey}|UNCERTAIN_ARCHIVED")
 
-    /** A count is not a receipt group: the original request, conversation and every index must agree. */
-    private fun hasExpectedSegmentGroup(
-        records: List<ReplySegmentTaskRecord>, requestId: String, conversationKey: String, expectedCount: Int
-    ): Boolean = expectedCount > 0 && records.size == expectedCount &&
-        records.sortedBy { it.segmentIndex }.withIndex().all { (index, record) ->
-            record.requestId == requestId && record.conversationKey == conversationKey &&
-                record.segmentIndex == index && record.segmentCount == expectedCount &&
-                record.taskId == "$requestId:segment:$index"
-        }
-
-    private fun hasUniqueConfirmedReceipts(records: List<ReplySegmentTaskRecord>): Boolean =
-        records.all(::hasConfirmedSendReceipt) && records.map { it.confirmationId }.distinct().size == records.size
-
     fun confirmSendResult(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
-                          recoveredPrivateOpenedAtMillis: Long? = null): SendConfirmationResult {
+                          recoveredPrivateOpenedAtMillis: Long? = null,
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null): SendConfirmationResult {
         val pending = synchronized(lock) { pendingSendConfirmation }
         if (pending == null) {
             val next = synchronized(lock) { pendingNextMessageSegment }
-            if (next != null) return resumeConfirmedNextMessageSegment(batch, snapshot, next)
-            return restoreUncertainSendConfirmation(batch, snapshot, recoveredPrivateOpenedAtMillis)
+            if (next != null) return resumeConfirmedNextMessageSegment(batch, snapshot, next,
+                recoveredPrivateRequestKey, greetingSource)
+            return restoreUncertainSendConfirmation(batch, snapshot, recoveredPrivateOpenedAtMillis,
+                recoveredPrivateRequestKey, greetingSource)
+        }
+        if (pending.target.taskLease != null && captureTaskLease() != pending.target.taskLease) {
+            return SendConfirmationResult.WAITING
+        }
+        if (pending.recoveredFromLedger) {
+            val key = synchronized(lock) { activeMessageKey } ?: return SendConfirmationResult.UNKNOWN
+            val owner = replyTaskRepository?.find(key)
+            val route = pending.target.taskLease?.taskId
+            val link = if (route == AiDecisionTaskIds.RECEIVED_GREETINGS) key else recoveredPrivateRequestKey
+            if (owner?.requestId != pending.requestId || owner.conversationKey != pending.conversationKey ||
+                !historicalOwnerMatches(owner, route, link, greetingSource)
+            ) return SendConfirmationResult.UNKNOWN
         }
         val strictReadOnlyProof = pending.recoveredFromLedger || pending.dispatchUncertain
         if (generation.get() != pending.requestGeneration) {
@@ -2144,15 +2443,15 @@ class AiReplyDraftCoordinator(
             logicalBaselineMarker() !in pending.previousOutgoingKeyHashes) emptyList()
         else batch.messages.filter { message ->
             message.direction == ChatMessageDirection.OUTGOING &&
-                messageKey(message.stableLogicalMessageId, message.effectiveContentRevision) !in pending.existingOutgoingKeys &&
-                fingerprint(messageKey(message.stableLogicalMessageId, message.effectiveContentRevision)) !in pending.previousOutgoingKeyHashes
+                sendMessageEvidenceKey(message.stableLogicalMessageId, message.effectiveContentRevision) !in pending.existingOutgoingKeys &&
+                fingerprint(sendMessageEvidenceKey(message.stableLogicalMessageId, message.effectiveContentRevision)) !in pending.previousOutgoingKeyHashes
                 && (liveDiffTransaction || matchesStrictSendEvidence(batch, message, pending))
         }
         // A reconstructed transaction needs a single, stable bubble on two fresh reads;
         // a matching string on one OCR pass is never sufficient proof.
         val matched = pending.confirmedMessageKey?.let { confirmedKey ->
             eligibleMatches.firstOrNull {
-                messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) == confirmedKey
+                sendMessageEvidenceKey(it.stableLogicalMessageId, it.effectiveContentRevision) == confirmedKey
             }
         } ?: if (strictReadOnlyProof) eligibleMatches.singleOrNull() else eligibleMatches.firstOrNull()
         if (matched != null) {
@@ -2160,7 +2459,7 @@ class AiReplyDraftCoordinator(
                 onLog("AI 发送结果核验[OCR_LINE_WRAP_MATCHED]：同一完整己方消息行；原正文Hash一致；继续原发送核验门禁")
             }
             if (strictReadOnlyProof) {
-                val matchKey = messageKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
+                val matchKey = sendMessageEvidenceKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
                 val prior = synchronized(lock) { readOnlyRecoveredMatch }
                 if (prior == null || prior.requestId != pending.requestId ||
                     prior.segmentIndex != pending.segmentIndex ||
@@ -2178,7 +2477,7 @@ class AiReplyDraftCoordinator(
             val confirmationId = pending.confirmationId ?: fingerprint(
                 "${pending.requestId}|${pending.segmentIndex}|${pending.segmentContentHash}|${matched.stableLogicalMessageId}|${matched.effectiveContentRevision}"
             )
-            val matchedKey = messageKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
+            val matchedKey = sendMessageEvidenceKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
             val receiptPending = pending.copy(confirmedMessageKey = matchedKey, confirmationId = confirmationId)
             synchronized(lock) {
                 if (pendingSendConfirmation?.sendAttemptId == pending.sendAttemptId) {
@@ -2211,15 +2510,15 @@ class AiReplyDraftCoordinator(
                     awaitingUserSend.set(false)
                     // A later segment with identical text must never match this earlier bubble.
                     activeExistingOutgoingKeys = if (strictReadOnlyProof) {
-                        batch.messages.filter { it.direction == ChatMessageDirection.OUTGOING }
-                            .mapTo(LinkedHashSet()) { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
+                        outgoingSendEvidenceKeys(batch)
                     } else activeExistingOutgoingKeys +
-                        messageKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
+                        sendMessageEvidenceKey(matched.stableLogicalMessageId, matched.effectiveContentRevision)
                     readOnlyRecoveredMatch = null
                     if (nextIndex < activeMessageSegments.size) {
                         pendingNextMessageSegment = PendingNextMessageSegment(
                             pending.requestId, nextIndex, pending.requestGeneration,
-                            batch.capturedAtMillis, batch.effectiveObservationBatchId, pending.target
+                            batch.capturedAtMillis, batch.effectiveObservationBatchId, pending.target,
+                            recoveredFromLedger = pending.recoveredFromLedger
                         )
                     }
                 }
@@ -2269,13 +2568,28 @@ class AiReplyDraftCoordinator(
     private fun resumeConfirmedNextMessageSegment(
         batch: ChatMessageBatch,
         snapshot: ChatPageSnapshot,
-        next: PendingNextMessageSegment
+        next: PendingNextMessageSegment,
+        recoveredPrivateRequestKey: String?,
+        greetingSource: GreetingReplySource?
     ): SendConfirmationResult {
         if (!isCurrentGeneration(next.requestGeneration) || !isAiReplyActive() ||
             !hasActiveTaskOwner() || synchronized(lock) { activeRequestId != next.requestId }
         ) {
             onLog("AI 消息段推进[STALE_REQUEST]：发送任务或运行代次已变化；不提交后续消息")
             return SendConfirmationResult.UNKNOWN
+        }
+        // A current window and empty composer do not make a failed OCR observation
+        // a usable pre-send baseline. Keep the confirmed receipt and unstarted segment.
+        if (batch.ocrAdmissionDeferred || batch.ocrRetryableFailure ||
+            batch.status != MessageReadStatus.SUCCESS || batch.ocrFailedTargetCount != 0 ||
+            batch.messages.isEmpty() ||
+            (next.recoveredFromLedger && (batch.truncated || !batch.coordinateSpaceReliable ||
+                (batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted)))
+        ) {
+            onLog("AI 消息段推进[BASELINE_RETRY_REQUIRED]：status=${batch.status};" +
+                "retryable=${batch.ocrRetryableFailure};failedTargets=${batch.ocrFailedTargetCount}；" +
+                "保留已确认收据和未提交段，仅等待新鲜消息观察")
+            return SendConfirmationResult.WAITING
         }
         val targetBefore = next.previousTarget
         val currentInput = snapshot.inputFieldTarget
@@ -2295,15 +2609,39 @@ class AiReplyDraftCoordinator(
             return SendConfirmationResult.WAITING
         }
         val target = targetBefore.copy(windowIdentityKey = currentWindowIdentity, nodeTarget = currentInput)
+        if (next.recoveredFromLedger &&
+            (target.taskLease == null || captureTaskLease() != target.taskLease)
+        ) return SendConfirmationResult.WAITING
+        if (next.recoveredFromLedger) {
+            val key = synchronized(lock) { activeMessageKey } ?: return SendConfirmationResult.UNKNOWN
+            val owner = replyTaskRepository?.find(key)
+            val route = target.taskLease?.taskId
+            val link = if (route == AiDecisionTaskIds.RECEIVED_GREETINGS) key else recoveredPrivateRequestKey
+            if (owner == null || owner.requestId != next.requestId ||
+                owner.conversationKey != target.conversationIdentityKey ||
+                link != key || !historicalOwnerMatches(owner, route, link, greetingSource) ||
+                owner.status !in setOf(ReplyTaskStatus.PENDING_SEND, ReplyTaskStatus.SENDING,
+                    ReplyTaskStatus.SENT_UNCONFIRMED, ReplyTaskStatus.UNKNOWN)
+            ) {
+                onLog("AI 历史事务重建[OWNER_REVALIDATION_FAILED]：保留原收据和剩余段，禁止输入发送")
+                return SendConfirmationResult.UNKNOWN
+            }
+        }
         val repo = replySegmentTaskRepository
         if (repo != null) {
             val records = repo.findByRequest(next.requestId).sortedBy { it.segmentIndex }
             val segment = records.getOrNull(next.segmentIndex)
-            val valid = hasExpectedSegmentGroup(records, next.requestId, target.conversationIdentityKey,
-                activeMessageSegments.size) &&
-                hasUniqueConfirmedReceipts(records.take(next.segmentIndex)) &&
+            val valid = records.size == activeMessageSegments.size &&
+                completeSegmentQueue(records, next.requestId, target.conversationIdentityKey) &&
+                records.take(next.segmentIndex).all(::hasConfirmedSendReceipt) &&
                 segment?.status == ReplySegmentTaskStatus.CREATED &&
-                segment?.segmentContentHash == activeMessageSegments.getOrNull(next.segmentIndex)?.let(::fingerprint)
+                segment?.segmentContentHash == activeMessageSegments.getOrNull(next.segmentIndex)?.let(::fingerprint) &&
+                (!next.recoveredFromLedger ||
+                    (classifyHistoricalQueue(records, next.requestId, target.conversationIdentityKey) ==
+                        HistoricalQueueKind.PARTIAL_CONFIRMED &&
+                        records.map { it.segmentContent } == activeMessageSegments &&
+                        records.take(next.segmentIndex).all { it.sendRequestKey == activeMessageKey } &&
+                        records.drop(next.segmentIndex).all { it.sendRequestKey == null }))
             if (!valid) {
                 onLog("AI 消息段推进[CHECKPOINT_CONFLICT]：持久化队列与待发送段不一致；禁止下一条发送")
                 return SendConfirmationResult.UNKNOWN
@@ -2319,9 +2657,7 @@ class AiReplyDraftCoordinator(
             else {
                 // Preserve all previously confirmed outgoing keys, including the just-confirmed
                 // segment, and augment them with the fresh pre-next-segment observation.
-                activeExistingOutgoingKeys = activeExistingOutgoingKeys + batch.messages
-                    .filter { it.direction == ChatMessageDirection.OUTGOING }
-                    .map { messageKey(it.stableLogicalMessageId, it.effectiveContentRevision) }
+                activeExistingOutgoingKeys = activeExistingOutgoingKeys + outgoingSendEvidenceKeys(batch)
                 pendingNextMessageSegment = null
                 pending.set(true)
                 true
@@ -2330,7 +2666,24 @@ class AiReplyDraftCoordinator(
         if (!reserved) return SendConfirmationResult.WAITING
         val scheduled = runCatching {
             scheduler.schedule(0L) {
-                if (!isCurrentGeneration(next.requestGeneration) || !isAiReplyActive() || !hasActiveTaskOwner()) return@schedule
+                if (!isCurrentGeneration(next.requestGeneration) ||
+                    synchronized(lock) { activeRequestId != next.requestId } ||
+                    !hasActiveTaskOwner()) return@schedule
+                if (target.taskLease != null && captureTaskLease() != target.taskLease) return@schedule
+                if (!isAiReplyActive()) {
+                    if (retainedDraftLease(target, next.requestGeneration)) {
+                        synchronized(lock) {
+                            if (activeRequestId == next.requestId && pendingNextMessageSegment == null &&
+                                pendingSendConfirmation == null && isCurrentGeneration(next.requestGeneration)) {
+                                pendingNextMessageSegment = next
+                                pending.set(false)
+                            }
+                        }
+                        onLog("AI 消息段推进[PAGE_REVALIDATION_REQUIRED]：保留已确认收据和未开始段，等待新鲜聊天观察")
+                        onSendConfirmationObservationRequested()
+                    }
+                    return@schedule
+                }
                 writeMessageSegment(target, next.segmentIndex, next.requestGeneration)
             }
         }.isSuccess
@@ -2365,8 +2718,7 @@ class AiReplyDraftCoordinator(
         val taskId = "${pending.requestId}:segment:${pending.segmentIndex}"
         val record = runCatching { repo.find(taskId) }.getOrNull()
         if (record == null || record.requestId != pending.requestId ||
-            record.conversationKey != pending.conversationKey ||
-            record.segmentIndex != pending.segmentIndex || record.segmentCount != pending.segmentCount ||
+            record.segmentIndex != pending.segmentIndex ||
             record.segmentContentHash != pending.segmentContentHash
         ) {
             onLog("SEND_RECEIPT_SEGMENT_WRITE result=NOT_RUN;reason=RECORD_MISSING_OR_IDENTITY_MISMATCH")
@@ -2378,10 +2730,7 @@ class AiReplyDraftCoordinator(
         ) {
             onLog("SEND_RECEIPT_SEGMENT_WRITE result=ALREADY_APPLIED;reason=IDEMPOTENT_RETRY")
         } else {
-            if (record.status !in setOf(
-                    ReplySegmentTaskStatus.SENT_UNCONFIRMED, ReplySegmentTaskStatus.UNKNOWN,
-                    ReplySegmentTaskStatus.SENDING
-                )) {
+            if (!record.status.requiresReadOnlySendVerification) {
                 onLog("SEND_RECEIPT_SEGMENT_WRITE result=REJECTED;reason=STATUS_${record.status.name}")
                 onLog("SEND_RECEIPT_SEGMENT_READBACK result=NOT_RUN;reason=SEGMENT_STATUS_NOT_WRITABLE")
                 return false
@@ -2396,9 +2745,7 @@ class AiReplyDraftCoordinator(
         }
         val saved = runCatching { repo.find(taskId) }.getOrNull()
         val readbackMatches = saved?.requestId == pending.requestId &&
-            saved.conversationKey == pending.conversationKey &&
-            saved.segmentIndex == pending.segmentIndex && saved.segmentCount == pending.segmentCount &&
-            saved.segmentContentHash == pending.segmentContentHash &&
+            saved.segmentIndex == pending.segmentIndex &&
             saved.status == ReplySegmentTaskStatus.SENT &&
             saved.confirmationId == confirmationId
         onLog("SEND_RECEIPT_SEGMENT_READBACK result=${if (readbackMatches) "VERIFIED" else "FAILED"};" +
@@ -2407,66 +2754,104 @@ class AiReplyDraftCoordinator(
         return readbackMatches
     }
 
+    /**
+     * A list return may retire an old visit only by matching its exact linked, settled
+     * reply journal and original final receipt. This lookup is read-only: it cannot
+     * settle, send, count, claim a lease or recover a title-only visit.
+     * Repository failures propagate so the caller can retain the checkpoint.
+     */
+    fun matchesSettledPrivateVisitReceipt(visit: UnfinishedPrivateSession, receipt: String): Boolean {
+        if (visit.verifiedKey.isNullOrBlank() || receipt.isBlank() || visit.openedAtMillis <= 0L) return false
+        val key = visit.replyRequestKey?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return false
+        val owner = replyTaskRepository?.find(key) ?: return false
+        if (owner.requestKey != key || owner.conversationKey != visit.conversationKey ||
+            !historicalOwnerMatches(owner, AiDecisionTaskIds.PRIVATE_MESSAGES, key, null) ||
+            owner.status != ReplyTaskStatus.SENT) return false
+        val records = replySegmentTaskRepository?.findByRequest(owner.requestId)
+            ?.sortedBy { it.segmentIndex } ?: return false
+        val expected = records.firstOrNull()?.segmentCount ?: return false
+        return records.all { it.createdAt >= visit.openedAtMillis } &&
+            verifiedGroupReceipts(records, owner.requestId, visit.conversationKey, expected, key, receipt)
+    }
+
+    /** The normal and historical settlement paths use the same complete receipt facts. */
+    private fun verifiedGroupReceipts(
+        records: List<ReplySegmentTaskRecord>, requestId: String, conversationKey: String,
+        expectedCount: Int, requestKey: String, finalReceipt: String
+    ): Boolean = requestKey.isNotBlank() && finalReceipt.isNotBlank() &&
+        records.size == expectedCount && completeSegmentQueue(records, requestId, conversationKey) &&
+        records.all { record ->
+            hasConfirmedSendReceipt(record) && record.sentAt != null &&
+                record.sendRequestKey == requestKey
+        } && records.map { it.confirmationId }.toSet().size == records.size &&
+        records.lastOrNull()?.confirmationId == finalReceipt
+
     private fun verifyAllSegmentReceipts(pending: PendingSendConfirmation): Boolean {
         val repo = replySegmentTaskRepository ?: run {
             onLog("SEND_RECEIPTS_ALL_VERIFY result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
             return true
         }
-        val records = runCatching { repo.findByRequest(pending.requestId) }.getOrNull()
-        val finalRecord = records?.singleOrNull { it.segmentIndex == pending.segmentIndex }
+        val records = runCatching { repo.findByRequest(pending.requestId).sortedBy { it.segmentIndex } }.getOrNull()
+        val requestKey = synchronized(lock) {
+            if (isCurrentGeneration(pending.requestGeneration) && activeRequestId == pending.requestId)
+                activeMessageKey else null
+        }
+        val verified = records != null && requestKey != null && pending.confirmationId != null &&
+            verifiedGroupReceipts(records, pending.requestId, pending.conversationKey, pending.segmentCount,
+                requestKey, pending.confirmationId)
         val reason = when {
             records == null -> "READ_FAILED"
             records.size != pending.segmentCount -> "COUNT_MISMATCH"
-            !hasExpectedSegmentGroup(records, pending.requestId, pending.conversationKey,
-                pending.segmentCount) -> "SEGMENT_IDENTITY_MISMATCH"
             records.any { !hasConfirmedSendReceipt(it) } -> "UNCONFIRMED_SEGMENT_RECEIPT"
-            !hasUniqueConfirmedReceipts(records) -> "DUPLICATE_SEGMENT_RECEIPT"
-            finalRecord == null || finalRecord.segmentContentHash != pending.segmentContentHash ||
-                finalRecord.confirmationId != pending.confirmationId -> "FINAL_SEGMENT_RECEIPT_MISMATCH"
+            !verified -> "GROUP_RECEIPT_FACT_MISMATCH"
             else -> "NONE"
         }
-        val verified = reason == "NONE"
         onLog("SEND_RECEIPTS_ALL_VERIFY result=${if (verified) "VERIFIED" else "FAILED"};" +
             "expected=${pending.segmentCount};actual=${records?.size ?: -1};reason=$reason;" +
             "requestId=${pending.requestId.take(12)}")
         return verified
     }
 
-    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean {
-        val repo = replyTaskRepository ?: run {
+    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean = synchronized(lock) {
+        if (!isCurrentGeneration(pending.requestGeneration)) return@synchronized false
+        if (replyTaskRepository == null) {
             onLog("SEND_TASK_SENT_WRITE result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
             onLog("SEND_TASK_SENT_READBACK result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
-            return true
+            return@synchronized true
         }
-        val owner = synchronized(lock) {
-            if (activeRequestId == pending.requestId) activeMessageKey else null
-        }
+        val owner = if (activeRequestId == pending.requestId) activeMessageKey else null
         if (owner.isNullOrBlank()) {
             onLog("SEND_TASK_SENT_WRITE result=FAILED;reason=ACTIVE_OWNER_MISSING")
             onLog("SEND_TASK_SENT_READBACK result=NOT_RUN;reason=ACTIVE_OWNER_MISSING")
-            return false
+            return@synchronized false
         }
+        persistConfirmedTaskSent(owner, pending.requestId, pending.conversationKey)
+    }
+
+    /** The caller holds the existing coordinator lock and has verified the complete queue. */
+    private fun persistConfirmedTaskSent(owner: String, requestId: String, conversationKey: String): Boolean {
+        val repo = replyTaskRepository ?: return false
         val before = runCatching { repo.find(owner) }.getOrNull()
-        if (before?.requestId != pending.requestId || before.conversationKey != pending.conversationKey) {
+        if (before?.requestKey != owner || before.requestId != requestId || before.conversationKey != conversationKey) {
             onLog("SEND_TASK_SENT_WRITE result=NOT_RUN;reason=TASK_OWNER_MISMATCH")
             onLog("SEND_TASK_SENT_READBACK result=FAILED;reason=TASK_OWNER_MISMATCH")
             return false
         }
         val writeResult = if (before.status == ReplyTaskStatus.SENT) true else runCatching {
-            repo.updateStatus(owner, pending.requestId, ReplyTaskStatus.SENT, nowMillis())
+            repo.updateStatus(owner, requestId, ReplyTaskStatus.SENT, nowMillis())
         }.getOrDefault(false)
         val writeState = when {
             before.status == ReplyTaskStatus.SENT -> "ALREADY_APPLIED"
             writeResult -> "ACCEPTED"
             else -> "REJECTED"
         }
-        onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${pending.requestId.take(12)}")
+        onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${requestId.take(12)}")
         val readback = runCatching { repo.find(owner) }.getOrNull()
-        val verified = readback?.requestId == pending.requestId &&
-            readback.conversationKey == pending.conversationKey &&
+        val verified = readback?.requestKey == owner && readback.requestId == requestId &&
+            readback.conversationKey == conversationKey &&
             readback.status == ReplyTaskStatus.SENT
         onLog("SEND_TASK_SENT_READBACK result=${if (verified) "VERIFIED" else "FAILED"};" +
-            "status=${readback?.status?.name ?: "MISSING"};requestIdMatches=${readback?.requestId == pending.requestId}")
+            "status=${readback?.status?.name ?: "MISSING"};requestIdMatches=${readback?.requestId == requestId}")
         return verified
     }
 
@@ -2476,9 +2861,11 @@ class AiReplyDraftCoordinator(
      * receipt is delivered alongside the final outcome, never as a separate later callback.
      */
     fun confirmSendTransaction(batch: ChatMessageBatch, snapshot: ChatPageSnapshot,
-                               recoveredPrivateOpenedAtMillis: Long? = null): ReplySendTransactionOutcome {
+                               recoveredPrivateOpenedAtMillis: Long? = null,
+        recoveredPrivateRequestKey: String? = null,
+        greetingSource: GreetingReplySource? = null): ReplySendTransactionOutcome {
         val result = try {
-            confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis)
+            confirmSendResult(batch, snapshot, recoveredPrivateOpenedAtMillis, recoveredPrivateRequestKey, greetingSource)
         } catch (failure: ReplyLedgerStorageException) {
             onLog("AI 发送只读核验[REPLY_LEDGER_UNAVAILABLE]：reason=${failure.reasonCode}；保留原事务；不确认、不重发")
             SendConfirmationResult.UNKNOWN
@@ -2504,7 +2891,6 @@ class AiReplyDraftCoordinator(
                     reasonCode.startsWith("DRAFT_VERIFY_") ||
                     reasonCode.startsWith("DRAFT_SEND_") ||
                     reasonCode == "LOCAL_CONSERVATIVE_REPLY_EMPTY" ||
-                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY" ||
                     reasonCode == "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
         }
         val technicalPreSendFailure = reasonCode in setOf(
@@ -2512,7 +2898,8 @@ class AiReplyDraftCoordinator(
             "MODEL_DECISION_MODEL_CALL_FAILED", "MODEL_DECISION_EMPTY_MODEL_OUTPUT",
             "MODEL_DECISION_MODEL_OUTPUT_SCHEMA_INVALID"
         ) || localFallbackFailure
-        val reclaimableFailure = technicalPreSendFailure ||
+        val pageRevalidationRequired = reasonCode == "MODEL_PAGE_REVALIDATION_REQUIRED"
+        val reclaimableFailure = technicalPreSendFailure || pageRevalidationRequired ||
             reasonCode == "MODEL_EMPTY_RETRY_CONTEXT_CHANGED"
         val durableFailureRecorded = if (reclaimableFailure) {
             // An uncertain send is never reclaimed by a model-only failure.
@@ -2559,15 +2946,15 @@ class AiReplyDraftCoordinator(
                 }
             }
             var attempts = 0
-            if (key != null && (technicalPreSendFailure ||
+            if (key != null && (technicalPreSendFailure || pageRevalidationRequired ||
                     reasonCode == "DRAFT_INPUT_CONFIRMED_EMPTY_RETRYABLE")) {
-                attempts = (failedRequests[key]?.first ?: 0) + 1
+                attempts = (failedRequests[key]?.first ?: 0) + if (pageRevalidationRequired) 0 else 1
                 failedRequests[key] = attempts to (nowMillis() + MODEL_FAILURE_RETRY_DELAY_MS)
                 while (failedRequests.size > MAX_PROCESSED_KEYS) failedRequests.remove(failedRequests.keys.first())
                 processedMessageKeys.remove(key)
             }
             terminalLog = requestTrace.finishLocked(requestGeneration, reasonCode)
-            if (technicalPreSendFailure && preSend && durableFailureRecorded &&
+            if ((technicalPreSendFailure || pageRevalidationRequired) && preSend && durableFailureRecorded &&
                 key != null && id != null && originalTarget != null && visitToken != null
             ) AiReplyPreSendModelFailure(
                 requestId = id,
@@ -2579,7 +2966,7 @@ class AiReplyDraftCoordinator(
                 reasonCode = reasonCode,
                 attempts = attempts,
                 retryDelayMs = MODEL_FAILURE_RETRY_DELAY_MS,
-                readyToDefer = attempts >= MODEL_FAILURE_MAX_ATTEMPTS
+                readyToDefer = !pageRevalidationRequired && attempts >= MODEL_FAILURE_MAX_ATTEMPTS
             ) else null
         }
         terminalLog?.let { runCatching { onDiagnosticLog(it) } }
@@ -2782,8 +3169,6 @@ class AiReplyDraftCoordinator(
         return joined == expected && fingerprint(joined) == expectedHash
     }
 
-    private fun messageKey(id: String, revision: String): String = "$id|$revision"
-
     private fun normalizeTitle(value: String?): String = value.orEmpty().trim().replace(Regex("\\s+"), " ")
 
     private fun ConversationContext.identityConversationMismatch(): Boolean =
@@ -2795,8 +3180,6 @@ class AiReplyDraftCoordinator(
         private const val MODEL_FAILURE_RETRY_DELAY_MS = 30_000L
         private const val MIN_VERIFY_DWELL_DELAY_MS = 500
         private const val MAX_VERIFY_DWELL_DELAY_MS = 900
-        private const val RECOVERY_VERIFY_RETRY_DELAY_MS = 5_000L
-        private const val MAX_RECOVERY_VERIFY_RETRIES = 2
         private const val REPLY_TASK_REQUEST_TIMEOUT_MILLIS = 120_000L
         private const val SEND_CONFIRMATION_TIMEOUT_MILLIS = 8_000L
         private const val SEND_CONFIRMATION_MAX_CHECKS = 2

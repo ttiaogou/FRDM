@@ -1,6 +1,7 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.runtime.TargetAppReadinessController
@@ -59,21 +60,18 @@ internal class MomoSayHiProfileDeferredRetryGate(
     }
 
     companion object {
-        fun classifyResult(status: GestureExecutionStatus): ProfileScrollOutcome = when (status) {
-            GestureExecutionStatus.COMPLETED -> ProfileScrollOutcome.COMPLETED
-            GestureExecutionStatus.DEFERRED, GestureExecutionStatus.REJECTED -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
-            GestureExecutionStatus.CANCELLED, GestureExecutionStatus.FAILED -> ProfileScrollOutcome.UNKNOWN
+        private fun classifyFact(fact: ActionDispatchFact): ProfileScrollOutcome = when (fact) {
+            ActionDispatchFact.COMPLETED -> ProfileScrollOutcome.COMPLETED
+            ActionDispatchFact.NOT_DISPATCHED -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
+            else -> ProfileScrollOutcome.UNKNOWN
         }
 
-        /** Without a terminal callback, a rejection at the dispatch boundary is ambiguous:
-         * the coordinator can also return REJECTED after a platform exception.
-         */
+        fun classifyResult(status: GestureExecutionStatus): ProfileScrollOutcome = classifyFact(status.dispatchFact)
+
+        /** Absence of an onDispatched callback cannot establish that a rejection was pre-platform. */
         fun classifySubmission(submission: GestureSubmission, dispatchObserved: Boolean): ProfileScrollOutcome? =
-            when (submission) {
-                GestureSubmission.ACCEPTED -> null
-                GestureSubmission.DEFERRED_NOT_READY -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
-                GestureSubmission.REJECTED -> if (dispatchObserved) ProfileScrollOutcome.UNKNOWN
-                    else ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED
+            submission.reconcilePlatformAttempt(dispatchObserved).dispatchFact.let { fact ->
+                if (fact == ActionDispatchFact.ADMITTED) null else classifyFact(fact)
             }
     }
 

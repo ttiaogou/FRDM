@@ -14,6 +14,8 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** A completed, independently sealed AI session-collection run. */
 internal data class SessionSampleArchive(
@@ -91,7 +93,7 @@ internal data class SessionSampleArchive(
 
 /** Reads the sealed per-run ZIPs and builds a combined ZIP without modifying source archives. */
 internal object SessionSampleArchiveManager {
-    enum class SourceKind { SAMPLE, DIAGNOSTIC, RETAINED_INCIDENT }
+    enum class SourceKind { SAMPLE, DIAGNOSTIC, RETAINED_INCIDENT, OCR_TEST }
     data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
     data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
     data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
@@ -159,6 +161,32 @@ internal object SessionSampleArchiveManager {
             source.file.extension.equals("zip", true) &&
             !File(root, source.runId).exists() && !File(root, ".${source.runId}.active.json").exists()
 
+    private fun isSealedOcrTest(root: File, directory: File, testId: String): Boolean {
+        if (!safeDiagnosticId(testId) || !directChild(root, directory) || directory.name != testId) return false
+        val manifestFile = File(directory, "manifest.json")
+        if (!directChild(directory, manifestFile) || !manifestFile.isFile) return false
+        val manifest = runCatching { JSONObject(manifestFile.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return false
+        if (manifest.optString("state") != "SEALED" || manifest.optString("testId") != testId) return false
+        val listed = manifest.optJSONArray("files") ?: return false
+        val allowed = setOf("input.png", "events.jsonl", "result.json", "performance.json", "recovery.json")
+        val seen = linkedSetOf<String>()
+        for (index in 0 until listed.length()) {
+            val entry = listed.optJSONObject(index) ?: return false
+            val path = entry.optString("path")
+            if (path !in allowed || !seen.add(path)) return false
+            val file = File(directory, path)
+            if (!directChild(directory, file) || !file.isFile ||
+                file.length() != entry.optLong("sizeBytes", -1L)) return false
+            val digest = runCatching { file.inputStream().use(::sha256) }.getOrNull() ?: return false
+            if (digest != entry.optString("sha256")) return false
+        }
+        val required = setOf("events.jsonl", "result.json", "performance.json", "recovery.json")
+        if (!seen.containsAll(required)) return false
+        val actual = directory.listFiles()?.filter(File::isFile)?.map(File::getName)?.toSet() ?: return false
+        return actual == seen + "manifest.json"
+    }
+
     /** Only a byte-identical reopened external ZIP authorizes destructive cleanup.
      * The history-owner lock serializes cleanup against retention.
      */
@@ -208,7 +236,13 @@ internal object SessionSampleArchiveManager {
                 }
             }
             val historyRoot = File(diagnosticsRunsDirectory.parentFile, "incident_history")
-            receipt.sources.filter { it.kind != SourceKind.SAMPLE }.forEach { source ->
+            receipt.sources.filter { it.kind == SourceKind.OCR_TEST }.forEach { source ->
+                val testRoot = File(diagnosticsRunsDirectory.parentFile, "ocr_tests")
+                cleanup(source) {
+                    !unknownReference && isSealedOcrTest(testRoot, source.file, source.runId)
+                }
+            }
+            receipt.sources.filter { it.kind != SourceKind.SAMPLE && it.kind != SourceKind.OCR_TEST }.forEach { source ->
                 val root = if (source.kind == SourceKind.DIAGNOSTIC) diagnosticsRunsDirectory else historyRoot
                 val marker = if (source.kind == SourceKind.DIAGNOSTIC) "diagnostic_manifest.json" else "incident_retention.json"
                 cleanup(source) {
@@ -459,6 +493,39 @@ internal object SessionSampleArchiveManager {
                         }
                         statuses[id] = status to reportIncluded
                         manifest.append("诊断运行=").append(id).append(" | ").append(status).append('\n')
+                    }
+                    val ocrTestRoot = File(diagnosticsRunsDirectory.parentFile, "ocr_tests")
+                    val ocrTestDirectories = if (includeAllDiagnostics) ocrTestRoot.listFiles()
+                        ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                        ?.sortedBy { it.name }.orEmpty() else emptyList()
+                    val sealedOcrTests = ocrTestDirectories.filter { directory ->
+                        val testManifest = File(directory, "manifest.json")
+                        directChild(ocrTestRoot, directory) && directChild(directory, testManifest) &&
+                            runCatching {
+                                JSONObject(testManifest.readText(Charsets.UTF_8)).optString("state") == "SEALED"
+                            }.getOrDefault(false)
+                    }
+                    val invalidSealedOcrTests = sealedOcrTests.filterNot { directory ->
+                        isSealedOcrTest(ocrTestRoot, directory, directory.name)
+                    }
+                    check(invalidSealedOcrTests.isEmpty()) {
+                        "OCR 专项测试封存清单或文件哈希校验失败：${invalidSealedOcrTests.joinToString { it.name }}"
+                    }
+                    manifest.append("独立 OCR 测试事务：").append(sealedOcrTests.size)
+                        .append(" 条已封存；").append(ocrTestDirectories.size - sealedOcrTests.size)
+                        .append(" 条活动或未封存事务未打包\n")
+                    for (directory in sealedOcrTests) {
+                        val id = directory.name
+                        val snapshot = sourceSnapshot(directory, id, SourceKind.OCR_TEST)
+                        check(isSealedOcrTest(ocrTestRoot, directory, id)) { "OCR 专项测试尚未完整封存" }
+                        copyDiagnosticDirectory(output, directory, "ocr_tests/$id")
+                        check(fingerprint(directory) == snapshot.fingerprint &&
+                            isSealedOcrTest(ocrTestRoot, directory, id)) { "导出期间 OCR 测试证据发生变化" }
+                        exportedSources += snapshot
+                        manifest.append("OCR 测试=").append(id)
+                            .append(" | 状态=").append(JSONObject(File(directory, "manifest.json").readText(Charsets.UTF_8))
+                                .optString("outcome", "UNKNOWN"))
+                            .append(" | 文件已校验\n")
                     }
                     archives.forEachIndexed { index, archive ->
                         val id = archive.diagnosticRunId?.takeIf(::safeDiagnosticId)

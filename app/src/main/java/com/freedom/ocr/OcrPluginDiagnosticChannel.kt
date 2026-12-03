@@ -47,12 +47,21 @@ internal class OcrPluginDiagnosticChannel private constructor(
             runId: String,
             requestId: String,
             attempt: Int,
-            supported: Boolean
+            supported: Boolean,
+            source: com.freedom.core.logging.OcrObservationContext? = null
         ): OcrPluginDiagnosticChannel? {
             val record = { level: RunLogLevel, message: String ->
-                runCatching { diagnostics.recordOcrPluginDiagnostic(runId, requestId, attempt, level, message) }
+                runCatching { diagnostics.recordOcrPluginDiagnostic(runId, requestId, attempt, level, message, source) }
                 Unit
             }
+            return open(supported, record)
+        }
+
+        /** Standalone OCR test uses the same bounded wire/drain without inventing a run ID. */
+        fun open(
+            supported: Boolean,
+            record: (RunLogLevel, String) -> Unit
+        ): OcrPluginDiagnosticChannel? {
             if (!supported) {
                 record(RunLogLevel.INFO, "OCR_PLUGIN_DIAGNOSTIC_CHANNEL_UNSUPPORTED")
                 return null

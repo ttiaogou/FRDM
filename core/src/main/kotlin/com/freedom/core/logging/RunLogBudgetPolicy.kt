@@ -303,10 +303,13 @@ object RunLogBudgetPolicy {
             if (listOf("UNKNOWN", "未确认", "未找到", "截断", "DEDUP", "耗尽").none(remaining::contains)) return true
         }
 
-        // An accepted legacy progress record carries the original UNKNOWN reason as
-        // checkpoint metadata. The structured recovery manager owns the actual incident.
-        // Match only the observed progress transitions, never rejected/unknown openings.
-        val recoveryProgress = Regex("""^recoveryType=recovery_event; outcome=(CheckpointLoaded|VerificationStarted|VerificationSample|ResumeRequested|ResumeCompleted); taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=(GESTURE_SCROLL_CANCELLED|EMPTY_SNAPSHOT); stateBefore=([A-Z]+); stateAfter=([A-Z]+); accepted=true$""").matchEntire(body)
+        // Legacy recovery envelopes carry the original reason as identity metadata,
+        // not as the outcome of an accepted transition. New producers emit typed
+        // observations instead. Match the complete grammar (including accepted=true)
+        // and valid transitions; never suppress rejected/unknown openings or suffix errors.
+        if (Regex("""^recoveryType=recovery_identity; outcome=activated; taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=[A-Za-z0-9_.:-]*$""").matches(body)) return true
+        if (Regex("""^recoveryType=recovery_fingerprint; outcome=admitted; taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=[A-Za-z0-9_.:-]*$""").matches(body)) return true
+        val recoveryProgress = Regex("""^recoveryType=recovery_event; outcome=(CheckpointLoaded|VerificationStarted|VerificationSample|ResumeRequested|ResumeCompleted); taskId=[A-Za-z0-9_.:-]+; routeId=[A-Za-z0-9_.:-]+; runGeneration=\d+; checkpointId=[A-Za-z0-9_.:-]+; observationGeneration=\d+; unknownReason=([A-Za-z0-9_.:-]*); stateBefore=([A-Z]+); stateAfter=([A-Z]+); accepted=true$""").matchEntire(body)
         if (recoveryProgress != null) {
             val (outcome, _, before, after) = recoveryProgress.destructured
             if (when (outcome) {

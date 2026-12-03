@@ -1,6 +1,7 @@
 package com.freedom.features.aireply.ports
 
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.GlobalActionEvidence
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
@@ -231,5 +232,5 @@ interface ChatSessionManagementPort {
     fun isSessionIdentityBlocked(sessionKey: String): Boolean = false
 
     /** Uses Android's global Back action; it does not tap a coordinate or operate chat controls. */
-    fun navigateBackToSessionList(): Boolean
+    fun navigateBackToSessionList(): GlobalActionEvidence
 }

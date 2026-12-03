@@ -1,5 +1,7 @@
 package com.freedom.features.accountbrowse
 
+enum class BrowseAttempt { POPUP, DYNAMIC_TAB, HOME_TAB, REFRESH }
+
 /**
  * Mutable command port for AccountBrowse session updates.
  *
@@ -77,6 +79,7 @@ interface AccountBrowseSessionStatePort {
     var popupNextAttemptAt: Long
     var popupActionAttempts: Int
     var popupExhaustedLogged: Boolean
+    fun refundUndispatchedAttempt(attempt: BrowseAttempt)
     fun reset()
 }
 
@@ -371,6 +374,15 @@ internal class AccountBrowseSessionStateOwner {
         override var popupExhaustedLogged: Boolean
             get() = snapshot().popupExhaustedLogged
             set(value) = update { it.copy(popupExhaustedLogged = value) }
+
+        override fun refundUndispatchedAttempt(attempt: BrowseAttempt) = update { state ->
+            when (attempt) {
+                BrowseAttempt.POPUP -> state.copy(popupActionAttempts = (state.popupActionAttempts - 1).coerceAtLeast(0))
+                BrowseAttempt.DYNAMIC_TAB -> state.copy(recoveryDynamicClickAttempts = (state.recoveryDynamicClickAttempts - 1).coerceAtLeast(0))
+                BrowseAttempt.HOME_TAB -> state.copy(recoveryHomeClickAttempts = (state.recoveryHomeClickAttempts - 1).coerceAtLeast(0))
+                BrowseAttempt.REFRESH -> state.copy(feedRefreshAttempts = (state.feedRefreshAttempts - 1).coerceAtLeast(0))
+            }
+        }
 
         override fun reset() = this@AccountBrowseSessionStateOwner.reset()
     }

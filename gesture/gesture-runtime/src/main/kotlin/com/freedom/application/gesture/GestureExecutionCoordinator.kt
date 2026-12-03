@@ -59,6 +59,7 @@ internal class GestureExecutionCoordinator(
         var preDispatchTask: ScheduledTask? = null
         var waitingForPreDispatch: Boolean = false
         var dispatchStarted: Boolean = false
+        var platformAttemptObserved: Boolean = false
         var platformSettled: Boolean = false
         var cancellationRequestedReason: String? = null
         var drainTimedOut: Boolean = false
@@ -84,8 +85,8 @@ internal class GestureExecutionCoordinator(
         val command = approvedCommand.command
         val validationFailure = validate(command)
         if (validationFailure != null) {
-            diagnostic("手势提交被拒绝：参数校验失败；id=${command.id}；原因=$validationFailure")
-            return GestureSubmission.REJECTED
+            diagnostic("手势提交被拒绝：参数校验失败；id=${command.id}；原因=$validationFailure；fact=NOT_DISPATCHED")
+            return GestureSubmission.DEFERRED_NOT_READY
         }
 
         val execution = ActiveExecution(
@@ -118,9 +119,9 @@ internal class GestureExecutionCoordinator(
             QueueAdmission.FULL -> {
                 diagnostic(
                     "手势提交被拒绝：FIFO 队列已满；id=${command.id}；" +
-                        "pending=${pendingCount()}；capacity=$maxPendingCommands"
+                        "pending=${pendingCount()}；capacity=$maxPendingCommands；fact=NOT_DISPATCHED"
                 )
-                GestureSubmission.REJECTED
+                GestureSubmission.DEFERRED_NOT_READY
             }
             QueueAdmission.QUEUED -> {
                 diagnostic(
@@ -158,7 +159,7 @@ internal class GestureExecutionCoordinator(
             if (ownsTerminal) {
                 diagnostic("排队手势在实际执行前被拒绝：id=${command.id}；原因=$reason")
                 notify(execution.listener, GestureExecutionResult(
-                    command.id, GestureExecutionStatus.REJECTED, reason
+                    command.id, GestureExecutionStatus.DEFERRED, reason
                 ))
                 release(execution)
             } else {
@@ -166,7 +167,7 @@ internal class GestureExecutionCoordinator(
                 // will release the slot after its visual/business feedback is complete.
                 diagnostic("排队手势上下文失效与取消同时发生；由先取得终态权的路径负责释放；id=${command.id}")
             }
-            return GestureSubmission.REJECTED
+            return if (ownsTerminal) GestureSubmission.DEFERRED_NOT_READY else GestureSubmission.REJECTED
         }
 
         val mayVisualize = synchronized(lock) {
@@ -201,7 +202,7 @@ internal class GestureExecutionCoordinator(
                 runCatching { visualizer.onRejected(command, "gesture_visualization_unavailable") }
                 if (execution.wasQueued) {
                     notify(execution.listener, GestureExecutionResult(
-                        command.id, GestureExecutionStatus.REJECTED, "gesture_visualization_unavailable"
+                        command.id, GestureExecutionStatus.DEFERRED, "gesture_visualization_unavailable"
                     ))
                 }
                 release(execution)
@@ -209,7 +210,7 @@ internal class GestureExecutionCoordinator(
                 // A concurrent preemption owns the terminal callback and slot release.
                 diagnostic("手势可视化失败与取消同时发生；不覆盖取消终态或提前推进 FIFO；id=${command.id}")
             }
-            return GestureSubmission.REJECTED
+            return if (ownsTerminal) GestureSubmission.DEFERRED_NOT_READY else GestureSubmission.REJECTED
         }
 
         val preDispatchDelay = command.preDispatchDelayMs
@@ -221,8 +222,7 @@ internal class GestureExecutionCoordinator(
 
     private fun schedulePreDispatch(execution: ActiveExecution, delayMs: Long): GestureSubmission {
         val taskScheduler = scheduler ?: run {
-            rejectBeforePlatformDispatch(execution, "pre_dispatch_scheduler_unavailable")
-            return GestureSubmission.REJECTED
+            return rejectBeforePlatformDispatch(execution, "pre_dispatch_scheduler_unavailable")
         }
         val mayWait = synchronized(lock) {
             if (activeExecution === execution && !execution.resultDelivered.get() && !execution.dispatchStarted) {
@@ -253,8 +253,7 @@ internal class GestureExecutionCoordinator(
             }
         }.getOrElse {
             synchronized(lock) { execution.asyncResultRequired = false }
-            rejectBeforePlatformDispatch(execution, "pre_dispatch_schedule_failed:${it.javaClass.simpleName}")
-            return GestureSubmission.REJECTED
+            return rejectBeforePlatformDispatch(execution, "pre_dispatch_schedule_failed:${it.javaClass.simpleName}")
         }
         val cancelImmediately = synchronized(lock) {
             if (execution.waitingForPreDispatch && activeExecution === execution && !execution.resultDelivered.get()) {
@@ -315,6 +314,8 @@ internal class GestureExecutionCoordinator(
                                 if (!stillCurrent) dispatchTargetRejected = true
                                 stillCurrent
                             }) {
+                                // This is the platform call boundary, not Android acceptance.
+                                synchronized(lock) { execution.platformAttemptObserved = true }
                                 runCatching {
                                     execution.listener.onDispatched(command.id, uptimeClockMillis())
                                 }
@@ -361,7 +362,7 @@ internal class GestureExecutionCoordinator(
             return GestureSubmission.REJECTED
         }
 
-        val submission = dispatchAttempt.getOrElse {
+        val rawSubmission = dispatchAttempt.getOrElse {
             val failure = it.javaClass.simpleName.ifBlank { "dispatch_failed" }
             settleFromPlatform(
                 execution, GestureExecutionStatus.FAILED, failure,
@@ -371,6 +372,14 @@ internal class GestureExecutionCoordinator(
             return GestureSubmission.REJECTED
         }
 
+        val attempted = synchronized(lock) { execution.platformAttemptObserved }
+        val submission = rawSubmission.reconcilePlatformAttempt(attempted)
+        if (submission != rawSubmission) {
+            diagnostic("手势执行证据冲突：id=${command.id}；platformAttemptObserved=true；fact=UNKNOWN；等待平台终态")
+            scheduleDrainWatchdog(execution)
+            // A contradictory negative receipt is not proof that the old physical stroke drained.
+            return GestureSubmission.ACCEPTED
+        }
         when (submission) {
             GestureSubmission.ACCEPTED -> Unit
             GestureSubmission.DEFERRED_NOT_READY -> {
@@ -420,8 +429,10 @@ internal class GestureExecutionCoordinator(
         return submission
     }
 
-    private fun rejectBeforePlatformDispatch(execution: ActiveExecution, reason: String) {
+    private fun rejectBeforePlatformDispatch(execution: ActiveExecution, reason: String): GestureSubmission {
         val ownsTerminal = synchronized(lock) {
+            if (execution.dispatchStarted && !execution.platformSettled) return GestureSubmission.ACCEPTED
+            if (execution.dispatchStarted || execution.resultDelivered.get()) return GestureSubmission.REJECTED
             execution.preDispatchTask?.cancel()
             execution.preDispatchTask = null
             execution.waitingForPreDispatch = false
@@ -430,14 +441,15 @@ internal class GestureExecutionCoordinator(
         }
         if (ownsTerminal) {
             diagnostic("延迟派发前再次验证失败：id=${execution.command.id}；reason=$reason")
-            if (execution.visualizationShown) deliverTerminalVisual(execution, GestureExecutionStatus.REJECTED, reason)
+            if (execution.visualizationShown) deliverTerminalVisual(execution, GestureExecutionStatus.DEFERRED, reason)
             if (execution.wasQueued || execution.asyncResultRequired) {
                 notify(execution.listener, GestureExecutionResult(
-                    execution.command.id, GestureExecutionStatus.REJECTED, reason
+                    execution.command.id, GestureExecutionStatus.DEFERRED, reason
                 ))
             }
             release(execution)
         }
+        return if (ownsTerminal) GestureSubmission.DEFERRED_NOT_READY else GestureSubmission.REJECTED
     }
 
     private fun cancelScheduledPreDispatch(execution: ActiveExecution) {

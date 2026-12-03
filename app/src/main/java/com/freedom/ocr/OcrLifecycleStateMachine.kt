@@ -34,6 +34,17 @@ enum class OcrPluginFailureKind {
     REMOTE_CALL_FAILED,
     IMAGE_TRANSFER_FAILED,
     OCR_TIMEOUT,
+    OCR_TOTAL_BUDGET_EXHAUSTED,
+    OCR_NO_PROGRESS,
+    OCR_NATIVE_EXIT_TIMEOUT,
+    OCR_CLEANUP_FAILED,
+    OCR_COLD_LOAD_TIMEOUT,
+    OCR_HOST_BATCH_TIMEOUT,
+    OCR_WATCHDOG_FAILED,
+    OCR_INPUT_INVALID,
+    REQUEST_CANCELLED,
+    REQUEST_INVALIDATED,
+    BUSY_DEFERRED,
     UNKNOWN,
 }
 
@@ -157,6 +168,43 @@ internal class OcrLifecycleStateMachine(
     }
 }
 
+internal enum class OcrRecoveryAction {
+    RETRY_CURRENT_REQUEST,
+    REACQUIRE_FRESH_OBSERVATION,
+    FAIL_CURRENT_INPUT,
+    CANCELLED,
+    INVALIDATED,
+    DEFER_BUSY,
+}
+
+/** One decision table shared by the manager and the message batch processor. */
+internal fun OcrPluginFailureKind.recoveryAction(): OcrRecoveryAction = when (this) {
+    OcrPluginFailureKind.BIND_REJECTED,
+    OcrPluginFailureKind.BIND_TIMEOUT,
+    OcrPluginFailureKind.SERVICE_DISCONNECTED,
+    OcrPluginFailureKind.BINDER_DIED,
+    OcrPluginFailureKind.OCR_TIMEOUT,
+    OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+    OcrPluginFailureKind.OCR_NO_PROGRESS,
+    OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+    OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+    OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+    OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+    OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+    OcrPluginFailureKind.UNKNOWN -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
+    OcrPluginFailureKind.REMOTE_CALL_FAILED -> OcrRecoveryAction.RETRY_CURRENT_REQUEST
+    OcrPluginFailureKind.IMAGE_TRANSFER_FAILED -> OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
+    OcrPluginFailureKind.OCR_INPUT_INVALID -> OcrRecoveryAction.FAIL_CURRENT_INPUT
+    OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
+    OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
+    OcrPluginFailureKind.PLUGIN_DISABLED,
+    OcrPluginFailureKind.PERMISSION_DENIED,
+    OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE -> OcrRecoveryAction.FAIL_CURRENT_INPUT
+    OcrPluginFailureKind.REQUEST_CANCELLED -> OcrRecoveryAction.CANCELLED
+    OcrPluginFailureKind.REQUEST_INVALIDATED -> OcrRecoveryAction.INVALIDATED
+    OcrPluginFailureKind.BUSY_DEFERRED -> OcrRecoveryAction.DEFER_BUSY
+}
+
 internal fun OcrPluginFailureKind.toLifecycleState(): OcrLifecycleState = when (this) {
     OcrPluginFailureKind.PLUGIN_NOT_INSTALLED -> OcrLifecycleState.PLUGIN_NOT_INSTALLED
     OcrPluginFailureKind.SERVICE_NOT_DISCOVERED -> OcrLifecycleState.SERVICE_NOT_DISCOVERED
@@ -168,31 +216,47 @@ internal fun OcrPluginFailureKind.toLifecycleState(): OcrLifecycleState = when (
     OcrPluginFailureKind.SERVICE_DISCONNECTED,
     OcrPluginFailureKind.BINDER_DIED -> OcrLifecycleState.BIND_FAILED
     OcrPluginFailureKind.REMOTE_CALL_FAILED,
-    OcrPluginFailureKind.UNKNOWN -> OcrLifecycleState.OCR_CALL_FAILED
-    OcrPluginFailureKind.IMAGE_TRANSFER_FAILED -> OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED
-    OcrPluginFailureKind.OCR_TIMEOUT -> OcrLifecycleState.OCR_TIMEOUT
+    OcrPluginFailureKind.UNKNOWN,
+    OcrPluginFailureKind.REQUEST_CANCELLED,
+    OcrPluginFailureKind.REQUEST_INVALIDATED,
+    OcrPluginFailureKind.BUSY_DEFERRED -> OcrLifecycleState.OCR_CALL_FAILED
+    OcrPluginFailureKind.IMAGE_TRANSFER_FAILED,
+    OcrPluginFailureKind.OCR_INPUT_INVALID -> OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED
+    OcrPluginFailureKind.OCR_TIMEOUT,
+    OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+    OcrPluginFailureKind.OCR_NO_PROGRESS,
+    OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+    OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+    OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+    OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+    OcrPluginFailureKind.OCR_WATCHDOG_FAILED -> OcrLifecycleState.OCR_TIMEOUT
 }
 
-internal fun OcrPluginFailureKind.isRetryable(): Boolean = when (this) {
-    OcrPluginFailureKind.BIND_REJECTED,
-    OcrPluginFailureKind.BIND_TIMEOUT,
-    OcrPluginFailureKind.SERVICE_DISCONNECTED,
-    OcrPluginFailureKind.BINDER_DIED,
-    OcrPluginFailureKind.REMOTE_CALL_FAILED,
-    OcrPluginFailureKind.UNKNOWN -> true
-    OcrPluginFailureKind.PLUGIN_NOT_INSTALLED,
-    OcrPluginFailureKind.SERVICE_NOT_DISCOVERED,
-    OcrPluginFailureKind.PLUGIN_DISABLED,
-    OcrPluginFailureKind.PERMISSION_DENIED,
-    OcrPluginFailureKind.PROTOCOL_INCOMPATIBLE,
-    OcrPluginFailureKind.IMAGE_TRANSFER_FAILED,
-    OcrPluginFailureKind.OCR_TIMEOUT -> false
-}
+internal fun OcrPluginFailureKind.isRetryable(): Boolean =
+    recoveryAction() in setOf(
+        OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+        OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+    )
 
 /** These failures retire the captured OCR frame, not the business task or send journal. */
-internal fun OcrPluginFailureKind.requiresFreshOcrObservation(): Boolean = when (this) {
+internal fun OcrPluginFailureKind.requiresFreshOcrObservation(): Boolean =
+    recoveryAction() == OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION
+
+
+internal class OcrRequestCancelledException :
+    java.util.concurrent.CancellationException("OCR_REQUEST_CANCELLED")
+
+internal class OcrRequestInvalidatedException :
+    java.util.concurrent.CancellationException("OCR_REQUEST_INVALIDATED")
+
+internal fun OcrPluginFailureKind.isOcrTimeoutKind(): Boolean = when (this) {
     OcrPluginFailureKind.OCR_TIMEOUT,
-    OcrPluginFailureKind.BINDER_DIED,
-    OcrPluginFailureKind.SERVICE_DISCONNECTED -> true
+    OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+    OcrPluginFailureKind.OCR_NO_PROGRESS,
+    OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+    OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+    OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+    OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+    OcrPluginFailureKind.OCR_WATCHDOG_FAILED -> true
     else -> false
 }

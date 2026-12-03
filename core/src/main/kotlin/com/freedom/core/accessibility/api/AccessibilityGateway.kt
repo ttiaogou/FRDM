@@ -387,15 +387,70 @@ fun interface GestureResultListener {
     fun onResult(result: GestureCompletion)
 }
 
-enum class GestureSubmission {
+/** Execution facts are not business success, write authorization, or retry permission. */
+enum class ActionDispatchFact {
+    NOT_DISPATCHED,
+    ADMITTED,
+    PLATFORM_ATTEMPTED,
+    PLATFORM_ACCEPTED,
+    COMPLETED,
+    UNKNOWN
+}
+
+/** A global action's platform receipt; destination verification remains a business obligation. */
+data class GlobalActionEvidence(val fact: ActionDispatchFact, val reason: String) {
+    val accepted: Boolean get() = fact == ActionDispatchFact.PLATFORM_ACCEPTED
+}
+
+/** Missing source evidence must not be promoted to either verified or conflicting evidence. */
+enum class ActionTargetEvidence { VERIFIED, MISSING, CONFLICT }
+
+/** Shared, stateless navigation evidence rules. Task owners retain their own source checks,
+ * deadlines, retry budgets and destination confirmation. This policy never authorizes a write. */
+object NavigationTransactionPolicy {
+    fun notDispatched(reason: String): GlobalActionEvidence =
+        GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
+
+    /** A thrown gateway call is not proof that the platform was never reached. */
+    fun submitBack(submit: () -> GlobalActionEvidence): GlobalActionEvidence =
+        runCatching(submit).getOrElse {
+            GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "BACK_GATEWAY_EXCEPTION")
+        }
+
+    /** Only positive non-dispatch proof permits a fresh-source retry without spending an attempt.
+     * All other facts, including UNKNOWN, require independent destination observation. */
+    fun requiresDestinationVerification(receipt: GlobalActionEvidence): Boolean =
+        receipt.fact != ActionDispatchFact.NOT_DISPATCHED
+
+    /** Structural destination proof does not prove which source control was clicked.
+     * A conflicting or expired missing source may be isolated, never admitted for message reads.
+     * The caller must still verify ownership, the current window, overlays and write authority. */
+    fun shouldIsolateUnverifiedDestination(
+        source: ActionTargetEvidence,
+        destinationConfirmed: Boolean,
+        observationDeadlineReached: Boolean
+    ): Boolean = destinationConfirmed && when (source) {
+        ActionTargetEvidence.VERIFIED -> false
+        ActionTargetEvidence.CONFLICT -> true
+        ActionTargetEvidence.MISSING -> observationDeadlineReached
+    }
+}
+
+enum class GestureSubmission(val dispatchFact: ActionDispatchFact) {
     /** Accepted by the Runtime; a single active command or a bounded FIFO waiting slot is reserved. */
-    ACCEPTED,
+    ACCEPTED(ActionDispatchFact.ADMITTED),
     /**
-     * Autonomous action was not sent because the target page/window is temporarily not ready;
-     * the caller must reacquire fresh evidence and retry without consuming an attempt.
+     * Positive proof that this command did not reach Android: a readiness gate or another
+     * pre-platform validation/admission rejection. Never retry an unchanged invalid request;
+     * the caller must reacquire fresh evidence and retain its existing authorization and pacing.
      */
-    DEFERRED_NOT_READY,
-    REJECTED
+    DEFERRED_NOT_READY(ActionDispatchFact.NOT_DISPATCHED),
+    /** A rejection without positive non-dispatch proof (including duplicate ID or platform failure). */
+    REJECTED(ActionDispatchFact.UNKNOWN);
+
+    /** An observed platform call contradicts a claim of non-dispatch; fail closed. */
+    fun reconcilePlatformAttempt(observed: Boolean): GestureSubmission =
+        if (observed && dispatchFact == ActionDispatchFact.NOT_DISPATCHED) REJECTED else this
 }
 
 /**
@@ -432,7 +487,7 @@ interface ActiveWindowInspectionPort {
 
 interface AccessibilityActionPort {
     fun performNodeAction(request: NodeActionRequest): ActionResult
-    fun performGlobalAction(action: GlobalAccessibilityAction): Boolean
+    fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence
 }
 
 /** Combined platform gateway for the Service composition root. Features may depend on narrower ports. */
@@ -472,5 +527,5 @@ interface AccessibilityGateway :
         expectedActivityClass: String,
         targetActivityClass: String?,
         sourceIdentityVerified: Boolean = false
-    ): Boolean = false
+    ): GlobalActionEvidence = GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "VERIFIED_BACK_UNSUPPORTED")
 }
