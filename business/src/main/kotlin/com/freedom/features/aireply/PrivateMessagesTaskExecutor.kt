@@ -46,7 +46,8 @@ internal class PrivateMessagesTaskExecutor(
         TRAVERSAL_ORDER_CHANGED,
         UNSAFE_TAP_BOUNDS,
         MISSING_LIST_VIEWPORT,
-        WINDOW_CONTEXT_CHANGED
+        WINDOW_CONTEXT_CHANGED,
+        TAP_MEMORY_NOT_PERSISTED
     }
 
     sealed interface Attempt {
@@ -78,6 +79,7 @@ internal class PrivateMessagesTaskExecutor(
         isCurrentTraversalSelection: (ChatPageSnapshot, String) -> Boolean = { _, _ -> true },
         isInterruptedReadRecovery: (ChatPageSnapshot, ChatListCandidateSnapshot) -> Boolean = { _, _ -> false },
         onGestureDispatched: (String, Long) -> Unit = { _, _ -> },
+        persistTapMemory: (ChatListCandidateSnapshot) -> Boolean = { true },
         onGestureResult: (requestId: String, snapshot: ChatPageSnapshot, selectedKey: String, result: GestureExecutionResult) -> Unit
     ): Attempt {
         if (!ownsTask()) {
@@ -201,6 +203,12 @@ internal class PrivateMessagesTaskExecutor(
         if (!isCurrentTraversalSelection(refreshed, selectedKey)) {
             return Attempt.Rejected(selectedKey, RejectionReason.TRAVERSAL_ORDER_CHANGED)
         }
+        // This is after all existing row/identity/lease/geometry checks and BEFORE
+        // any action can reach the platform. A failed durable write grants no tap.
+        if (!persistTapMemory(currentCandidate)) {
+            return Attempt.Rejected(selectedKey, RejectionReason.TAP_MEMORY_NOT_PERSISTED)
+        }
+        if (!ownsTask()) return Attempt.Rejected(selectedKey, RejectionReason.OWNERSHIP_LOST)
         val submission = runCatching {
             gesturePolicy.execute(request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean =

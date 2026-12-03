@@ -1157,19 +1157,27 @@ class AiReplyObservationRuntime(
     /** Event and delayed-open verification both use this transition after their original
      * source/header checks. A missing window key still permits the existing preparation
      * state, but cannot manufacture a session binding. */
-    private fun establishCurrentSessionBinding(snapshot: ChatPageSnapshot) {
-        sessionManagerState = SessionManagerState.READING_SESSION
+    private fun establishCurrentSessionBinding(snapshot: ChatPageSnapshot): Boolean {
         currentSessionWindowKey = windowSessionKey(snapshot)
         val selected = currentSessionCandidate
         val chatWindowKey = currentSessionWindowKey
-        if (selected != null && chatWindowKey != null) {
-            privateMessagesTraversalTaskExecutor.bindVerifiedDetail(selected, chatWindowKey, snapshot)
-            if (privateMessagesTraversalTaskExecutor.recordVerifiedDetailEntry(snapshot, System.currentTimeMillis())) {
-                privateMessagesCheckpointRepository?.save(privateMessagesTraversalTaskExecutor.checkpoint())
-                onLog("AI 私聊业务[UNFINISHED_RETAINED]：已验证进入会话；尚未确认业务终态")
-            }
-            onLog("AI 会话绑定：已建立来源行/聊天窗口/聊天表面绑定；昵称仅作辅助校验")
+        if (selected == null || chatWindowKey == null) {
+            scheduleOpenedSessionVerification()
+            return false
         }
+        val traversal = privateMessagesTraversalTaskExecutor
+        traversal.bindVerifiedDetail(selected, chatWindowKey, snapshot)
+        if (!traversal.recordVerifiedDetailEntry(snapshot, System.currentTimeMillis()) ||
+            runCatching { privateMessagesCheckpointRepository?.save(traversal.checkpoint()) }.isFailure
+        ) {
+            onLog("PRIVATE_HISTORY DETAIL_MEMORY_WAIT;verifiedEntryNotPersisted=true;noReadOrSend=true")
+            scheduleOpenedSessionVerification()
+            return false
+        }
+        sessionManagerState = SessionManagerState.READING_SESSION
+        onLog("AI 私聊业务[UNFINISHED_RETAINED]：已验证进入会话；尚未确认业务终态")
+        onLog("AI 会话绑定：已建立来源行/聊天窗口/聊天表面绑定；昵称仅作辅助校验")
+        return true
     }
     /**
      * A profile return may recreate the chat window. Rebind only after the existing
@@ -3253,7 +3261,7 @@ class AiReplyObservationRuntime(
                     }
                     val headerMatchMode = currentSessionHeaderMatchMode(inspection)
                     if (headerMatchMode != null) {
-                        establishCurrentSessionBinding(inspection)
+                        if (!establishCurrentSessionBinding(inspection)) return
                         onLog(
                             "AI 会话管理：聊天页顶部名称与目标会话匹配；匹配方式=${headerMatchMode.name}；" +
                                 "开始只读采集，不执行输入或发送"
@@ -4255,6 +4263,23 @@ class AiReplyObservationRuntime(
         return true
     }
 
+    private fun continueObservedPrivateMemoryOrRead(
+        snapshot: ChatPageSnapshot,
+        target: ObservedPrivateChatIdentityTarget
+    ) {
+        if (admitObservedPrivateBusiness(snapshot)) {
+            if (privateMessagesTraversalTaskExecutor.currentUnfinishedSession()?.disposition ==
+                UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING
+            ) scheduleReturnToSessionList(snapshot)
+            else readVisibleMessages(snapshot)
+        } else if (privateMessagesTraversalTaskExecutor.hasUnboundNavigationMemory(snapshot)) {
+            // A weak list hint cannot acquire the observed detail's verified identity
+            // by name alone. Return to the ordinary list and reacquire the original row.
+            onLog("PRIVATE_HISTORY UNBOUND_TAP_HINT;next=VERIFIED_LIST_RETURN;reply=false")
+            scheduleRejectedSessionReturn(snapshot, target)
+        } else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+    }
+
     private fun handleObservedPrivateDetail(
         observation: ObservationResult,
         snapshot: ChatPageSnapshot,
@@ -4283,6 +4308,12 @@ class AiReplyObservationRuntime(
                     runCatching { inspectAndroidRecoveryReadiness(snapshot) }.getOrNull()).allowed
             ) {
                 scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+                return true
+            }
+            if (privateMessagesTraversalTaskExecutor.currentUnfinishedSession()?.disposition ==
+                UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING
+            ) {
+                if (sessionTransitionTask == null) scheduleReturnToSessionList(snapshot)
                 return true
             }
             if (!isConversationDraftPending() || hasSendReadObligation(snapshot) || isSendControlRecoveryPending()) {
@@ -4336,8 +4367,7 @@ class AiReplyObservationRuntime(
             return true
         }
         if (observedPrivateDetailVerified(snapshot)) {
-            if (admitObservedPrivateBusiness(snapshot)) readVisibleMessages(snapshot)
-            else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+            continueObservedPrivateMemoryOrRead(snapshot, target)
             return true
         }
         val returned = chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
@@ -4358,8 +4388,7 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.currentSessionBinding = binding.copy(chatWindowKey = windowKey, chatSurfaceKey = surfaceKey,
                 observedVerifiedIdentity = identity)
             onLog("OBSERVED_PRIVATE_CHAT_IDENTITY_VERIFIED source=PROFILE_RETURN;listCursorPreserved=true")
-            if (admitObservedPrivateBusiness(snapshot)) readVisibleMessages(snapshot)
-            else scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+            continueObservedPrivateMemoryOrRead(snapshot, target)
         } else if (returned && outcome.failureReason == "IDENTITY_CONFLICT") {
             // No synthetic source row or name-only reply. Reuse the rejected-session
             // return path, bound to this observed detail's original visit and lease.
@@ -5491,6 +5520,18 @@ class AiReplyObservationRuntime(
                 continueConfirmedPrivateCompletion(snapshot)
                 return
             }
+            if (!receivedGreetingsTaskActive &&
+                privateMessagesTraversalTaskExecutor.currentUnfinishedSession()?.disposition ==
+                    UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING
+            ) {
+                if (sessionManagerState == SessionManagerState.READING_SESSION && sessionTransitionTask == null &&
+                    canPerformPrivateMessagesUiAction() && !userInteractionActive &&
+                    snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                    snapshot.packageName == targetPackage() && !isSemanticallyUnconfirmed(snapshot) &&
+                    currentSessionWindowKey != null && currentSessionWindowKey == windowSessionKey(snapshot)
+                ) scheduleReturnToSessionList(snapshot)
+                return
+            }
             if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget != null) {
                 if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true &&
                     observedPrivateDetailVerified(snapshot) &&
@@ -6066,9 +6107,12 @@ class AiReplyObservationRuntime(
         val linkedReturn = sendConfirmationId != null && originalVisit != null &&
             !originalVisit.verifiedKey.isNullOrBlank() && !originalVisit.replyRequestKey.isNullOrBlank()
         if (!linkedReturn) {
-            // The legacy unlinked/no-send visit has no recoverable receipt association.
-            // Keep its established completion path; never invent a durable owner.
-            privateMessagesTraversalTaskExecutor.completeCurrentUnfinishedSession()
+            // Keep the established send fact, but retain the visit until the list
+            // return is independently proven. Never invent a receipt association.
+            if (!completePrivateBusinessObservation("CONFIRMED_UNLINKED_SEND")) {
+                scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
+                return true
+            }
         }
         if (!observedVisit) {
             val candidate = currentSessionCandidate ?: run {
@@ -7104,8 +7148,8 @@ class AiReplyObservationRuntime(
         // draft entry can create a model request or segment journal. Legacy row-based
         // behavior stays compatible; observed details fail closed on missing linkage.
         var originalPendingRequestKey: String? = null
-        if (privateDetail && draftAdmission.accepted && !currentWindowOnlyFallback &&
-            identity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+        if (privateDetail && draftAdmission.accepted &&
+            privateMessagesTraversalTaskExecutor.currentUnfinishedSession() != null
         ) {
             val executor = privateMessagesTraversalTaskExecutor
             val key = runCatching { privateReplyRequestKey(batch, snapshot) }.getOrNull()
@@ -7117,9 +7161,12 @@ class AiReplyObservationRuntime(
             } else {
                 val linked = key != null && executor.recordVerifiedVisitReplyRequestKey(key) &&
                     runCatching { privateMessagesCheckpointRepository?.save(executor.checkpoint()) }.isSuccess
-                if (observedDetail && !linked) {
-                    onLog("OBSERVED_PRIVATE_BUSINESS_WAIT reason=REQUEST_LINK_NOT_VERIFIED")
-                    schedulePrivatePreSendReadRetry("OBSERVED_PRIVATE_REQUEST_LINK_WAIT")
+                // Preserve the pre-existing original-request recovery policy when
+                // a re-opened window has a different dedupe key. Never overwrite
+                // that historical link. A new or unchanged link must be durable.
+                if (!linked && (observedDetail || (key != null && (original == null || original == key)))) {
+                    onLog("PRIVATE_HISTORY REQUEST_LINK_WAIT;noDraft=true;durableVisitRequired=true")
+                    schedulePrivatePreSendReadRetry("PRIVATE_REQUEST_LINK_WAIT")
                     return
                 }
             }
@@ -7234,7 +7281,10 @@ class AiReplyObservationRuntime(
             !isSendConfirmationPending() && !isSendControlRecoveryPending()
         ) {
             // Existing local policy has established that no automated reply is due.
-            completePrivateBusinessObservation("LOCAL_${draftAdmission.reason}")
+            if (!completePrivateBusinessObservation("LOCAL_${draftAdmission.reason}")) {
+                schedulePrivatePreSendReadRetry("PRIVATE_TERMINAL_MEMORY_WAIT")
+                return
+            }
         }
         if (draftTargetConfirmed && draftAdmission.accepted &&
             !draftHoldsPage && !privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed &&
@@ -8219,6 +8269,30 @@ class AiReplyObservationRuntime(
 
     private fun handlePrivateQuotaBoundary(snapshot: ChatPageSnapshot): Boolean {
         if (receivedGreetingsTaskActive) return false
+        val traversal = privateMessagesTraversalTaskExecutor
+        if (traversal.checkpoint().unfinishedSessions.any {
+                it.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING
+            }) {
+            if (!canPerformPrivateMessagesUiAction() || currentSessionKey != null ||
+                userInteractionActive || isConversationDraftPending() || isSendConfirmationPending() ||
+                isSendControlRecoveryPending() || isPrivateFollowUpActive() ||
+                snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_LIST ||
+                snapshot.chatListExtractionTruncated || snapshot.windowIdentityKey() == null ||
+                isSemanticallyUnconfirmed(snapshot)
+            ) {
+                scheduleSessionListStabilityRetry("历史业务返回尚未确认")
+                return true
+            }
+            if (!ensureAndroidRecoveryReady(snapshot, "PRIVATE_TERMINAL_RETURN")) return true
+            val retired = runCatching {
+                traversal.retireTerminalReturns { privateMessagesCheckpointRepository?.save(it) }
+            }.getOrElse {
+                onLog("PRIVATE_HISTORY TERMINAL_RETURN_SAVE_WAIT;memoryRetained=true;noCount=true")
+                scheduleSessionListStabilityRetry("历史业务返回记忆尚未安全清除")
+                return true
+            }
+            onLog("PRIVATE_HISTORY TERMINAL_RETURN_VERIFIED;retired=$retired;newCount=false")
+        }
         if (!reconcileConfirmedPrivateReturn(snapshot)) return true
         if (!taskOwnership.privateQuotaReturnReady && !taskOwnership.privateSliceQuota.reached) return false
         if (!canPerformPrivateMessagesUiAction() ||
@@ -9010,16 +9084,17 @@ class AiReplyObservationRuntime(
         privateMessagesTraversalTaskExecutor.confirmedPrivateReturnAwaitingRecovery = false
         pageRecoveryVerificationGate.reset(CONFIRMED_PRIVATE_RETURN_DETAIL_GATE)
 
-        // Persist only the business identity used for recovery re-anchoring. The next recovery
-        // pass will reacquire the row and coordinates from a fresh page snapshot.
+        // Keep the business identity as a recovery hint. The final row admission
+        // below persists it before dispatch; no old coordinate or node is reused.
         privateMessagesTraversalTaskExecutor.rememberRecoveryAnchor(selectedKey, selectedName)
-        privateMessagesCheckpointRepository?.save(privateMessagesTraversalTaskExecutor.checkpoint())
-
+        // The final fresh-row callback persists the anchor together with the visit.
+        // Never dispatch after a failed memory write, even if the cursor is valid.
         if (selectedKey == ChatSessionManagementPolicy.stableSessionKeyForTitle(selectedName)) {
             onLog("AI 会话身份：未确认平台 ID；使用本次访问临时上下文，不前置跳转资料采集；仍复核同名歧义、目标行及聊天标题")
         }
 
         val actionGeneration = sessionActionGeneration
+        var newlyPreparedVisit: UnfinishedPrivateSession? = null
         val attempt = privateMessagesTaskExecutor.openSession(
             selectedKey = selectedKey,
             sourceWindow = sourceWindow,
@@ -9042,7 +9117,24 @@ class AiReplyObservationRuntime(
                 actionGeneration == sessionActionGeneration &&
                     traversal.phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP &&
                     traversal.lockedUnreadSetFinalized && !traversal.scanContinuityRecoveryPending &&
+                    newlyPreparedVisit == null &&
                     traversal.canRecoverInterruptedRow(fresh, row)
+            },
+            persistTapMemory = { row ->
+                val traversal = privateMessagesTraversalTaskExecutor
+                val prepared = runCatching {
+                    traversal.prepareSessionTapMemory(row, System.currentTimeMillis()) {
+                        privateMessagesCheckpointRepository?.save(it)
+                    }
+                }.getOrNull()
+                if (prepared == null) {
+                    onLog("PRIVATE_HISTORY TAP_MEMORY_NOT_PERSISTED;tapSubmitted=false;retry=true")
+                    false
+                } else {
+                    newlyPreparedVisit = prepared.first.takeIf { prepared.second }
+                    onLog("PRIVATE_HISTORY TAP_MEMORY_RETAINED;new=${prepared.second};detailVerified=${!prepared.first.awaitingDetailVerification};beforeSubmission=true")
+                    true
+                }
             },
             onGestureDispatched = { requestId, uptime ->
                 scheduler.schedule(0L) {
@@ -9067,12 +9159,13 @@ class AiReplyObservationRuntime(
                     return@schedule
                 }
                 activeSessionGestureRequestId = null
-                handleSessionTapResult(result, snapshot, selectedKey, actionGeneration)
+                handleSessionTapResult(result, snapshot, selectedKey, actionGeneration, newlyPreparedVisit)
             }
         }
 
         when (attempt) {
             is PrivateMessagesTaskExecutor.Attempt.Rejected -> {
+                discardProvenUnsubmittedTapMemory(newlyPreparedVisit)
                 when (attempt.reason) {
                     PrivateMessagesTaskExecutor.RejectionReason.OWNERSHIP_LOST -> {
                         onLog("AI 会话点击[OWNERSHIP_REJECTED]：任务租约已变化；不派发旧点击，转入检查点恢复")
@@ -9086,6 +9179,8 @@ class AiReplyObservationRuntime(
                         }
                         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
                         val message = when (attempt.reason) {
+                            PrivateMessagesTaskExecutor.RejectionReason.TAP_MEMORY_NOT_PERSISTED ->
+                                "PRIVATE_HISTORY TAP_MEMORY_RETRY;noTap=true;freshRowRequired=true"
                             PrivateMessagesTaskExecutor.RejectionReason.PAGE_CHANGED ->
                                 "AI 会话管理：点击前复核发现页面已变化；取消本次会话操作"
                             PrivateMessagesTaskExecutor.RejectionReason.AMBIGUOUS_SESSION_IDENTITY -> {
@@ -9124,6 +9219,7 @@ class AiReplyObservationRuntime(
                 activeSessionGestureRequestId = attempt.requestId
                 when (attempt.submission) {
                     GestureSubmission.DEFERRED_NOT_READY -> {
+                        discardProvenUnsubmittedTapMemory(newlyPreparedVisit)
                         if (activeSessionGestureRequestId == attempt.requestId) activeSessionGestureRequestId = null
                         privateMessagesTraversalTaskExecutor.attemptedSessionKeys.remove(attempt.selectedKey)
                         currentSessionKey = null
@@ -9155,7 +9251,8 @@ class AiReplyObservationRuntime(
                         privateMessagesTraversalTaskExecutor.beginSession(
                             candidate = attempt.candidate,
                             sessionKey = attempt.selectedKey,
-                            windowKey = null
+                            windowKey = null,
+                            preparedNewVisit = newlyPreparedVisit
                         )
                         privateMessagesTraversalTaskExecutor.expectedPrivateSessionDetailNavigation = ExpectedPrivateSessionDetailNavigation(
                             sessionKey = attempt.selectedKey,
@@ -9213,11 +9310,22 @@ class AiReplyObservationRuntime(
         }
     }
 
+    private fun discardProvenUnsubmittedTapMemory(entry: UnfinishedPrivateSession?) {
+        if (entry == null) return
+        val retired = runCatching {
+            privateMessagesTraversalTaskExecutor.discardUnsubmittedTapMemory(entry) {
+                privateMessagesCheckpointRepository?.save(it)
+            }
+        }.getOrDefault(false)
+        onLog("PRIVATE_HISTORY TAP_NOT_DISPATCHED;newIntentRetired=$retired;historicalMemoryPreserved=true")
+    }
+
     private fun handleSessionTapResult(
         result: GestureExecutionResult,
         snapshot: ChatPageSnapshot,
         selectedKey: String,
-        actionGeneration: Long
+        actionGeneration: Long,
+        newlyPreparedVisit: UnfinishedPrivateSession?
     ) {
         if (sessionManagerState != SessionManagerState.OPENING_SESSION) return
         if (!ownsTask(PRIVATE_MESSAGES_TASK_ID)) {
@@ -9226,6 +9334,7 @@ class AiReplyObservationRuntime(
             return
         }
         if (result.status == GestureExecutionStatus.DEFERRED) {
+            discardProvenUnsubmittedTapMemory(newlyPreparedVisit)
             cancelSessionTransition()
             sessionTransitionTask = null
             privateMessagesTraversalTaskExecutor.attemptedSessionKeys.remove(selectedKey)
@@ -9293,7 +9402,7 @@ class AiReplyObservationRuntime(
                 rejectChatHeaderMismatch(current, "延迟页面复核")
                 return
             }
-            establishCurrentSessionBinding(current)
+            if (!establishCurrentSessionBinding(current)) return
             onLog(
                 "AI 会话管理：页面跳转及聊天页顶部名称验证通过；匹配方式=${headerMatchMode.name}；" +
                     "开始只读采集"
@@ -9395,7 +9504,9 @@ class AiReplyObservationRuntime(
                 observedTaskLeaseCurrent(binding) && target.runGeneration == currentRunGeneration() &&
                 original.packageName == live.packageName && original.windowId == live.windowId &&
                 page.conversationIdentityKey() == target.snapshot.conversationIdentityKey() &&
-                chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target) &&
+                (chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target) ||
+                    (privateMessagesTraversalTaskExecutor.hasUnboundNavigationMemory(page) &&
+                        observedPrivateDetailVerified(page))) &&
                 !userInteractionActive && !isConversationDraftPending() &&
                 !isSendConfirmationPending() && !isSendControlRecoveryPending() &&
                 AndroidRecoveryExecutionGate.assess(page, targetPackage(),
@@ -9635,11 +9746,15 @@ class AiReplyObservationRuntime(
         scheduleConfirmedPrivateReturnVerification("BACK_RETRY", delayMs)
     }
 
-    private fun completePrivateBusinessObservation(reason: String) {
-        if (privateMessagesTraversalTaskExecutor.completeCurrentUnfinishedSession()) {
-            privateMessagesCheckpointRepository?.save(privateMessagesTraversalTaskExecutor.checkpoint())
-            onLog("AI 私聊业务[TERMINAL_CONFIRMED]：reason=$reason；已清除本次未完成记录")
-        }
+    private fun completePrivateBusinessObservation(reason: String): Boolean {
+        val traversal = privateMessagesTraversalTaskExecutor
+        if (traversal.currentUnfinishedSession() == null) return true
+        val retained = runCatching {
+            traversal.markCurrentUnfinishedReturnPending { privateMessagesCheckpointRepository?.save(it) }
+        }.getOrDefault(false)
+        onLog("PRIVATE_HISTORY TERMINAL_RETURN_PENDING;reason=$reason;persisted=$retained;noNewSend=true")
+        if (retained) onLog("AI 私聊业务[TERMINAL_CONFIRMED]：reason=$reason；保留返回待确认记忆")
+        return retained
     }
 
     private fun scheduleReturnToSessionList(
@@ -9749,7 +9864,10 @@ class AiReplyObservationRuntime(
                     return@schedule
                 }
             } else if (currentSessionWindowKey?.let { privateNoReplyCompleted(messageReadCoordinator.draftVisitToken, it) } == true) {
-                completePrivateBusinessObservation("MODEL_NO_REPLY")
+                if (!completePrivateBusinessObservation("MODEL_NO_REPLY")) {
+                    scheduleReturnToSessionList(snapshot)
+                    return@schedule
+                }
             }
             sessionManagerState = SessionManagerState.RETURNING_TO_SESSION_LIST
             val receipt = NavigationTransactionPolicy.submitBack {

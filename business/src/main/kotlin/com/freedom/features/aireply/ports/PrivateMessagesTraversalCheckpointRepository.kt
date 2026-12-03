@@ -32,7 +32,7 @@ data class PrivateMessagesTraversalCheckpoint(
     val unresolvedIncompleteUnreadKeys: Set<String> = emptySet(),
     /** An interrupted scan must independently prove the physical bottom before continuing. */
     val scanContinuityRecoveryPending: Boolean = false,
-    /** Verified detail entries whose business outcome has not yet been established. */
+    /** Durable tap intents and detail visits whose business or return has not settled. */
     val unfinishedSessions: List<UnfinishedPrivateSession> = emptyList()
 )
 
@@ -41,18 +41,23 @@ data class UnfinishedPrivateSession(
     val sourceKey: String,
     val titleKey: String,
     val verifiedKey: String?,
+    /** Empty only for a prepared list tap; never a verified detail or send authority. */
     val conversationKey: String,
     val openedAtMillis: Long,
     val disposition: UnfinishedPrivateSessionDisposition = UnfinishedPrivateSessionDisposition.INTERRUPTED,
     /** Opaque SHA-256 request key linking this verified visit to its existing reply journal. */
     val replyRequestKey: String? = null
-)
+) {
+    val awaitingDetailVerification: Boolean get() = conversationKey.isBlank()
+}
 
 /** A submitted send is an outstanding obligation, not a completed visit or a round-wide hold. */
 enum class UnfinishedPrivateSessionDisposition {
     INTERRUPTED,
     SEND_DEFERRED_THIS_ROUND,
-    SEND_REVISIT_ELIGIBLE
+    SEND_REVISIT_ELIGIBLE,
+    /** Business terminal established; only fresh inbox return remains. Never replay reply. */
+    TERMINAL_RETURN_PENDING
 }
 
 interface PrivateMessagesTraversalCheckpointRepository {

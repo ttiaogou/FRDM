@@ -213,7 +213,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
     var checkpointTraversalDirection: String = "BOTTOM_TO_TOP"
     fun checkpoint(): PrivateMessagesTraversalCheckpoint = PrivateMessagesTraversalCheckpoint(
         // A submitted but not yet verified navigation is not processed work.
-        // A restart may reselect it only from a fresh explicit UNREAD observation.
+        // A restart may reselect it only through fresh row admission; a durable
+        // pre-tap memory is a recovery hint, not an attempted/completed marker.
         attemptedSessionKeys = attemptedSessionKeys.filterNot {
             executionState == SessionManagerState.OPENING_SESSION && it == currentSessionKey
         }.toSet(),
@@ -695,14 +696,16 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val matches = unfinishedSessions.values.filter { it.verifiedKey == verifiedKey }
         if (matches.size > 1) return false
         val original = matches.singleOrNull()
-        if (original != null && (original.conversationKey != conversation || original.titleKey != title ||
+        if (original != null && ((!original.awaitingDetailVerification && original.conversationKey != conversation) || original.titleKey != title ||
                 original.sourceKey in ambiguousSessionIdentityKeys)) return false
         // Historical segment journals are indexed by title-derived conversation key.
         // Never disambiguate a weak or different contact's outstanding visit by nickname.
         if (unfinishedSessions.values.any { it != original &&
                 (it.sourceKey == verifiedKey || it.titleKey == title || it.conversationKey == conversation)
             }) return false
-        val entry = original ?: UnfinishedPrivateSession(
+        val entry = original?.let {
+            if (it.awaitingDetailVerification) it.copy(conversationKey = conversation) else it
+        } ?: UnfinishedPrivateSession(
             verifiedKey, title, verifiedKey, conversation, nowMillis
         )
         unfinishedSessions[entry.sourceKey] = entry
@@ -719,7 +722,11 @@ internal class PrivateMessagesTraversalTaskExecutor {
     /** Link the actual request before its model/segment work starts; never replace an old key. */
     fun recordVerifiedVisitReplyRequestKey(key: String): Boolean {
         val entry = currentUnfinishedSession() ?: return false
-        if (entry.verifiedKey.isNullOrBlank() || !key.matches(Regex("[0-9a-f]{64}")) ||
+        // A request key is evidence of a verified chat visit, not evidence of a
+        // verified platform contact. Weak current-window visits may retain this
+        // link, but historical send admission still requires independent identity.
+        if (entry.awaitingDetailVerification || entry.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING ||
+            !key.matches(Regex("[0-9a-f]{64}")) ||
             (entry.replyRequestKey != null && entry.replyRequestKey != key)) return false
         unfinishedSessions[entry.sourceKey] = entry.copy(replyRequestKey = key)
         return true
@@ -759,7 +766,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val key = ChatSessionManagementPolicy.stableSessionKey(row)
         val title = ChatSessionManagementPolicy.stableSessionKeyForTitle(row.nameText)
         return unfinishedSessions.values.filter { entry ->
-            entry.sourceKey !in ambiguousSessionIdentityKeys &&
+            entry.disposition != UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING &&
+                entry.sourceKey !in ambiguousSessionIdentityKeys &&
                 (entry.verifiedKey == null || entry.verifiedKey !in ambiguousSessionIdentityKeys) &&
                 (key == entry.verifiedKey ||
                     (key == entry.sourceKey && (entry.verifiedKey == null ||
@@ -784,6 +792,59 @@ internal class PrivateMessagesTraversalTaskExecutor {
             } == 1)
     }
 
+    /** Called at the existing fresh-row admission immediately before submitting a tap.
+     * Publish the identity-only intent only after persistence succeeds. */
+    fun prepareSessionTapMemory(
+        row: ChatListCandidateSnapshot,
+        nowMillis: Long,
+        persist: (PrivateMessagesTraversalCheckpoint) -> Unit
+    ): Pair<UnfinishedPrivateSession, Boolean>? {
+        val key = ChatSessionManagementPolicy.stableSessionKey(row)
+        val title = ChatSessionManagementPolicy.stableSessionKeyForTitle(row.nameText)
+        if (key.isBlank() || title.isBlank() || nowMillis <= 0L) return null
+        val existing = unfinishedHint(row)
+        if (existing != null) {
+            persist(checkpoint())
+            return existing to false
+        }
+        if (row.unreadStatus != ChatUnreadStatus.UNREAD || key in unfinishedSessions ||
+            unfinishedSessions.values.any { it.titleKey == title &&
+                (it.verifiedKey == null || verifiedKey(row) == null) }) return null
+        val entry = UnfinishedPrivateSession(key, title, verifiedKey(row), "", nowMillis)
+        val before = checkpoint()
+        persist(before.copy(unfinishedSessions = before.unfinishedSessions + entry))
+        unfinishedSessions[key] = entry
+        return entry to true
+    }
+
+    /** Only explicit non-dispatch may retire a newly created provisional intent.
+     * Never discard a pre-existing historical visit or an unknown tap outcome. */
+    fun discardUnsubmittedTapMemory(
+        entry: UnfinishedPrivateSession,
+        persist: (PrivateMessagesTraversalCheckpoint) -> Unit
+    ): Boolean {
+        if (!entry.awaitingDetailVerification || unfinishedSessions[entry.sourceKey] != entry) return false
+        val before = checkpoint()
+        persist(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey == entry.sourceKey }))
+        unfinishedSessions.remove(entry.sourceKey)
+        if (activeUnfinishedSourceKey == entry.sourceKey) {
+            activeUnfinishedSourceKey = null
+            recoveringUnfinishedSession = false
+        }
+        return true
+    }
+
+    /** Unbound detail with only a weak pre-tap hint must return to the existing list
+     * path rather than adopt the hint by nickname. */
+    fun hasUnboundNavigationMemory(snapshot: ChatPageSnapshot): Boolean {
+        val title = ChatSessionManagementPolicy.stableSessionKeyForTitle(
+            snapshot.chatTitleText?.trim()?.removePrefix("与")?.removeSuffix("对话"))
+        return title.isNotBlank() && unfinishedSessions.values.any {
+            it.titleKey == title && (it.awaitingDetailVerification ||
+                it.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING)
+        }
+    }
+
     /** Called only after the original navigation and chat header have been verified. */
     fun recordVerifiedDetailEntry(snapshot: ChatPageSnapshot, nowMillis: Long): Boolean {
         val row = currentSessionCandidate ?: return false
@@ -794,6 +855,16 @@ internal class PrivateMessagesTraversalTaskExecutor {
         val conversation = snapshot.conversationIdentityKey() ?: return false
         val existing = currentUnfinishedSession()
         if (existing != null) {
+            if (existing.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING) return false
+            if (existing.awaitingDetailVerification) {
+                if (existing.titleKey != ChatSessionManagementPolicy.stableSessionKeyForTitle(row.nameText)) return false
+                val freshVerified = verifiedKey(row)
+                if (existing.verifiedKey != null && freshVerified != null && existing.verifiedKey != freshVerified) return false
+                unfinishedSessions[existing.sourceKey] = existing.copy(conversationKey = conversation,
+                    verifiedKey = existing.verifiedKey ?: freshVerified)
+                lockedUnreadSessionKeys += existing.sourceKey
+                return true
+            }
             if (existing.conversationKey != conversation) return false
             // A later-round revisit gets one verified entry opportunity. An interrupted
             // revisit must not turn a historical uncertain send into a same-round loop.
@@ -816,7 +887,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
     fun verifyUnfinishedIdentity(row: ChatListCandidateSnapshot): Boolean {
         val entry = currentUnfinishedSession() ?: return !recoveringUnfinishedSession
         val verified = verifiedKey(row) ?: return !recoveringUnfinishedSession
-        if (entry.verifiedKey != null && entry.verifiedKey != verified) return false
+        if (entry.awaitingDetailVerification ||
+            (entry.verifiedKey != null && entry.verifiedKey != verified)) return false
         unfinishedSessions[entry.sourceKey] = entry.copy(verifiedKey = verified)
         return true
     }
@@ -848,6 +920,43 @@ internal class PrivateMessagesTraversalTaskExecutor {
             recoveringUnfinishedSession = false
         }
         return true
+    }
+
+    /** A proven terminal no-reply or unlinked confirmed send still owes its
+     * navigation return. Persist the terminal fact before any BACK. */
+    fun markCurrentUnfinishedReturnPending(
+        persist: (PrivateMessagesTraversalCheckpoint) -> Unit
+    ): Boolean {
+        val entry = currentUnfinishedSession() ?: return true
+        if (entry.awaitingDetailVerification) return false
+        val terminal = entry.copy(disposition = UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING)
+        val before = checkpoint()
+        persist(before.copy(unfinishedSessions = before.unfinishedSessions.map {
+            if (it.sourceKey == entry.sourceKey) terminal else it
+        }))
+        unfinishedSessions[entry.sourceKey] = terminal
+        return true
+    }
+
+    /** A verified inbox retires terminal navigation debts without re-opening a chat,
+     * creating a send receipt or consuming a new quota credit. */
+    fun retireTerminalReturns(persist: (PrivateMessagesTraversalCheckpoint) -> Unit): Int {
+        val entries = unfinishedSessions.values.filter {
+            it.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING
+        }
+        if (entries.isEmpty()) return 0
+        val keys = entries.map { it.sourceKey }.toSet()
+        val attempts = entries.flatMap { listOfNotNull(it.sourceKey, it.verifiedKey) }.toSet()
+        val before = checkpoint()
+        persist(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys },
+            attemptedSessionKeys = before.attemptedSessionKeys + attempts))
+        unfinishedSessions.keys.removeAll(keys)
+        attemptedSessionKeys += attempts
+        if (activeUnfinishedSourceKey?.let { it in keys } == true) {
+            activeUnfinishedSourceKey = null
+            recoveringUnfinishedSession = false
+        }
+        return entries.size
     }
 
     fun completeCurrentUnfinishedSession(): Boolean {
@@ -1138,6 +1247,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
     private fun pendingHistoricalSessions(): List<UnfinishedPrivateSession> =
         unfinishedSessions.values.filter {
             it.disposition != UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND &&
+                it.disposition != UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING &&
                 it.sourceKey !in ambiguousSessionIdentityKeys &&
                 (it.verifiedKey == null || it.verifiedKey !in ambiguousSessionIdentityKeys)
         }
@@ -2153,11 +2263,12 @@ internal class PrivateMessagesTraversalTaskExecutor {
     fun beginSession(
         candidate: ChatListCandidateSnapshot,
         sessionKey: String,
-        windowKey: String?
+        windowKey: String?,
+        preparedNewVisit: UnfinishedPrivateSession? = null
     ) {
         val unfinished = unfinishedHint(candidate)
         activeUnfinishedSourceKey = unfinished?.sourceKey
-        recoveringUnfinishedSession = unfinished != null
+        recoveringUnfinishedSession = unfinished != null && unfinished != preparedNewVisit
         rememberRecoveryAnchor(candidate)
         currentSessionKey = sessionKey
         currentSessionName = candidate.nameText

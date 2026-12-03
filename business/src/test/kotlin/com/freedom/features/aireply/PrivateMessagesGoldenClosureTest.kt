@@ -262,7 +262,9 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         verifyHistoricalMemoryCompensation()
+        verifyInterruptedTapAndTerminalReturnMemory()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(failTapMemorySave = true)
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("LOST_CONTINUATION")
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(confirmedReturnPending = true)
@@ -471,6 +473,68 @@ class PrivateMessagesGoldenClosureTest {
             error("An interrupted search cannot publish absence")
         })
         assertEquals(listOf(entry), interrupted.checkpoint().unfinishedSessions)
+    }
+
+    /** Cold restore between platform click and detail verification uses the same
+     * unfinished ledger, not a guessed successful navigation or a saved locator. */
+    private fun verifyInterruptedTapAndTerminalReturnMemory() {
+        val unread = candidate(0, "interrupted contact", ChatUnreadStatus.UNREAD)
+        val read = unread.copy(unreadStatus = ChatUnreadStatus.READ)
+        val inbox = snapshot(read).copy(windowGeneration = 1L)
+        val detail = inbox.copy(pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE,
+            chatTitleText = "与${unread.nameText}对话", messageListTarget = unread.rowTarget)
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        assertTrue(runCatching {
+            executor.prepareSessionTapMemory(unread, 1L) { error("disk unavailable") }
+        }.isFailure)
+        assertTrue(executor.checkpoint().unfinishedSessions.isEmpty())
+        var durable = executor.checkpoint()
+        val (pending, created) = requireNotNull(executor.prepareSessionTapMemory(unread, 1L) { durable = it })
+        assertTrue(created)
+        assertTrue(pending.awaitingDetailVerification)
+        assertNull(pending.replyRequestKey)
+        assertEquals(listOf(pending), durable.unfinishedSessions)
+        assertTrue(durable.attemptedSessionKeys.isEmpty())
+        // The click changed the platform badge to READ before the process died.
+        val cold = PrivateMessagesTraversalTaskExecutor().apply { restoreForNewRun(durable) }
+        assertFalse(cold.lockedUnreadSetFinalized)
+        assertNull(cold.evaluateListSnapshot(inbox, false, 2).nextCandidate)
+        assertTrue(cold.canRecoverInterruptedRow(inbox, read))
+        val (same, isNew) = requireNotNull(cold.prepareSessionTapMemory(read, 2L) { durable = it })
+        assertFalse(isNew)
+        assertEquals(pending, same)
+        cold.beginSession(read, key(read), null)
+        assertTrue(cold.recoveringUnfinishedSession)
+        assertFalse(cold.recordVerifiedVisitReplyRequestKey("a".repeat(64)))
+        assertFalse(cold.recordVerifiedDetailEntry(detail.copy(chatTitleText = "与wrong contact对话"), 2L))
+        assertTrue(cold.recordVerifiedDetailEntry(detail, 2L))
+        val verified = requireNotNull(cold.currentUnfinishedSession())
+        assertFalse(verified.awaitingDetailVerification)
+        assertEquals(pending.openedAtMillis, verified.openedAtMillis)
+        assertEquals(detail.conversationIdentityKey(), verified.conversationKey)
+        assertFalse(cold.discardUnsubmittedTapMemory(pending) { error("old intent must not retire the upgraded visit") })
+        // A terminal outcome does not discharge the navigation debt until fresh inbox proof.
+        assertTrue(runCatching {
+            cold.markCurrentUnfinishedReturnPending { error("disk unavailable") }
+        }.isFailure)
+        assertEquals(verified, cold.currentUnfinishedSession())
+        assertTrue(cold.markCurrentUnfinishedReturnPending { durable = it })
+        val returning = PrivateMessagesTraversalTaskExecutor().apply { restoreForNewRun(durable) }
+        assertFalse(returning.canRecoverInterruptedRow(inbox, read))
+        assertFalse(returning.hasHistoricalRelocationDebt())
+        assertTrue(runCatching {
+            returning.retireTerminalReturns { error("disk unavailable") }
+        }.isFailure)
+        assertEquals(1, returning.checkpoint().unfinishedSessions.size)
+        assertEquals(1, returning.retireTerminalReturns { durable = it })
+        assertTrue(durable.unfinishedSessions.isEmpty())
+        assertEquals(0, returning.retireTerminalReturns { error("no double retirement") })
+        // Explicit non-dispatch is the only pre-navigation cleanup; an existing visit
+        // is never deleted merely because a new retry was deferred.
+        val notDispatched = PrivateMessagesTraversalTaskExecutor()
+        val (intent, _) = requireNotNull(notDispatched.prepareSessionTapMemory(unread, 3L) { durable = it })
+        assertTrue(notDispatched.discardUnsubmittedTapMemory(intent) { durable = it })
+        assertTrue(durable.unfinishedSessions.isEmpty())
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
@@ -2321,7 +2385,8 @@ internal object GoldenRuntimeFailureInjections {
 
         /** E1: real cold durable-list restore, not an injected startup/recovery flag. */
         fun verifyColdCheckpointRecoveryRestartsPendingStartupProof(
-            fault: String? = null, confirmedReturnPending: Boolean = false
+            fault: String? = null, confirmedReturnPending: Boolean = false,
+            failTapMemorySave: Boolean = false
         ) {
             val scheduler = FakeScheduler()
             val startupFaults = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
@@ -2383,12 +2448,20 @@ internal object GoldenRuntimeFailureInjections {
             var persisted: PrivateMessagesTraversalCheckpoint? = saved
             var failReturnSave = confirmedReturnPending
             var failedReturnSaves = 0
+            var rejectTapMemorySave = failTapMemorySave
+            var failedTapSaves = 0
             val repository = object : PrivateMessagesTraversalCheckpointRepository {
                 override fun load(nowEpochMs: Long) = persisted
                 override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) {
                     if (failReturnSave && originalVisit !in checkpoint.unfinishedSessions) {
                         failedReturnSaves++
                         error("injected return checkpoint write failure")
+                    }
+                    if (rejectTapMemorySave && checkpoint.unfinishedSessions.any {
+                            it.sourceKey == nextKey && it.awaitingDetailVerification
+                        }) {
+                        failedTapSaves++
+                        error("injected pre-tap checkpoint write failure")
                     }
                     persisted = checkpoint
                 }
@@ -2411,6 +2484,11 @@ internal object GoldenRuntimeFailureInjections {
                         // A genuine admission through the production row executor, not a
                         // simulated successful business visit or receipt.
                         assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
+                        if (command.kind == GestureKind.TAP) {
+                            val durableIntent = requireNotNull(persisted).unfinishedSessions.single { it.sourceKey == nextKey }
+                            assertTrue("Tap must never reach the gesture API before durable memory", durableIntent.awaitingDetailVerification)
+                            assertNull(durableIntent.replyRequestKey)
+                        }
                         commands += command
                         val swipe = command.intent as? GestureIntent.VerticalSwipe
                         if (swipe != null) {
@@ -2529,14 +2607,24 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(commands.none { it.kind == GestureKind.TAP })
             requireNotNull(port.pendingSessionListSample).invoke(null)
             port.pendingSessionListSample = null
+            if (failTapMemorySave) {
+                awaitStage("pre-tap memory write failed") { failedTapSaves > 0 }
+                assertTrue(commands.none { it.kind == GestureKind.TAP })
+                assertTrue(requireNotNull(persisted).unfinishedSessions.none { it.sourceKey == nextKey })
+                rejectTapMemorySave = false
+            }
             awaitStage("fresh unread row tap") { commands.any { it.kind == GestureKind.TAP } }
             assertEquals(3, commands.size)
             assertEquals(GestureKind.TAP, commands.last().kind)
-            assertEquals(listOf(next.nameText), port.resolvedTapCandidateNames)
+            assertEquals(if (failTapMemorySave) listOf(next.nameText, next.nameText) else listOf(next.nameText),
+                port.resolvedTapCandidateNames)
             assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
             assertEquals(confirmedReturnPending, persisted?.attemptedSessionKeys?.contains(completedKey) == true)
             assertEquals(0, port.messageReads)
             assertEquals(0, port.navigateBackCalls)
+            val tapMemory = requireNotNull(persisted).unfinishedSessions.single { it.sourceKey == nextKey }
+            assertTrue(tapMemory.awaitingDetailVerification)
+            assertFalse(requireNotNull(persisted).attemptedSessionKeys.contains(nextKey))
         }
 
         /** Ordinary list-origin identity capture (not the observed-detail startup path). */
