@@ -1,5 +1,8 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.domain.contact.ContactMessageLedgerEntry
+import com.freedom.features.aireply.domain.contact.ContactMessageLedgerRepository
+import com.freedom.features.aireply.domain.contact.ContactFollowUpStep
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTarget
@@ -267,7 +270,33 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true, stopDuringRecovery = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
         GoldenRuntimeFailureInjections.verifyNormalPairResumeDoesNotCreateUnknownRecovery(snapshot)
+        failedSaveDoesNotPublishCountOrCheckpointProgress()
         verifySharedHandoffDestinationEvidence(snapshot)
+    }
+
+    private fun failedSaveDoesNotPublishCountOrCheckpointProgress() {
+        val delegate = InMemoryContactMessageLedgerRepository()
+        var fail = true
+        val repository = object : ContactMessageLedgerRepository by delegate {
+            override fun save(entry: ContactMessageLedgerEntry) {
+                check(!fail)
+                delegate.save(entry)
+            }
+        }
+        val ledger = ContactMessageLedger(repository)
+        assertEquals(ContactSendRecordStatus.PERSISTENCE_FAILED,
+            ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
+        assertEquals(0, ledger.successfulSendCount("Contact A"))
+        assertEquals(null, ledger.followUpCheckpoint("Contact A"))
+        fail = false
+        assertEquals(ContactSendRecordStatus.RECORDED,
+            ledger.recordSuccessfulSend("Contact A", "event-1", 1, 1).status)
+        val checkpoint = requireNotNull(ledger.followUpCheckpoint("Contact A"))
+        fail = true
+        assertFalse(ledger.updateFollowUpCheckpoint("Contact A", checkpoint, ContactFollowUpStep.IMAGE_SEND, true))
+        assertFalse(ledger.confirmImageSent("Contact A", checkpoint))
+        assertEquals(checkpoint, ledger.followUpCheckpoint("Contact A"))
+        assertEquals(checkpoint, ContactMessageLedger(repository).followUpCheckpoint("Contact A"))
     }
 
     private fun verifySharedHandoffDestinationEvidence(inbox: ChatPageSnapshot) {

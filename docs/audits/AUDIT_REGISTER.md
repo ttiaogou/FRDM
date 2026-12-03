@@ -340,3 +340,17 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 | 7-14 / BGP-AUD-001/002、R09G-G09 | 实际 XML 13 套件/76 项全通过（含插件 6）；三条黄金入口及 13 组不变；新增 5 个已执行的支撑 suite 至原能力映射（覆盖 ownership/ocr/media/recovery/storage/diagnostics），C CI 待验。无证据证明图片池资源生命周期、实际联系人账本 DataStore、完整原组合导出与清理保护、配置 UI/节点资源寿命/平台拦截均等效；登记独立缺口，不删历史契约、不把组件或 CodeQL skipped 冒充设备/扫描通过。 | VERIFY_PENDING；BGP-AUD-001 OPEN，真机 NOT_RUN |
 
 5F OCR 连接/推理异常、5G 非正常退出、5H 故障现场优先取证继续作为后续专项，本次没有修改其运行逻辑。
+
+## 第七阶段 D 批复查与回归补证（沿用原问题编号）
+
+基线 PP `a07197aed9f9c3942393536f4608c93b90dd63fa`；完整 tree、指定引用检索和 #1404 实际 CI/XML 证据见 [AUDIT_CHECKPOINT](AUDIT_CHECKPOINT.md)。本轮修改仅恢复原保护与记录证据；新提交 CI 未执行完毕前不得将用例或 D 批标记通过。
+
+| 编号 | 本次证据和处置 | 状态 |
+| --- | --- | --- |
+| 7-01/02/09 / R09G-G06 | A 实际改动和当前主链复核，基线三条黄金通过；真实 Android 派发/点击来源竞态待设备确认。 | VERIFY_PENDING |
+| 7-03/10/12 | 434 生产 Kotlin 及 14 Kotlin 测试指定旧符号零命中；B 原内部旧入口/Handler 已退出，当前统一事实/观察接线保留。无静态引用不等于动态形式化证明。 | 工程引用复查通过；真机 VERIFY_PENDING |
+| 7-04/05/06/11/13 | 现有合法业务子事务、检查点 lane、兼容端口、资源所有者及 advisory 候选按 B 理由保留；共享 manager/READY 接线复核。 | RETAINED / 平台边界待验 |
+| 7-07 / DOC-007 | C #1404 架构门禁通过，当前日志无失效候选；历史路径与当前映射区分。 | 现行链接修复工程验证通过；GOV-001 不关闭 |
+| 7-08 | 240/434 工程导出、194 固定 blob 补取核验；未获独立 workflow 修改授权。 | OPEN |
+| 7-14 / OWN-21/31 / BGP-AUD-001 | 恢复原组合导出/清理、拦截 policy+授权完整轨迹、联系人业务账本失败持久化断言至既有测试文件；保留历史断言，新增损坏回读拒清理。Android 实际 SharedPreferences/MediaStore/节点/配置 UI/SAF/拦截控制链仍未验，不将测试端口当平台。 | VERIFY_PENDING，新提交 CI 待验；BGP-AUD-001 OPEN |
+| D3/D4/D5 | #1404 基线 CI/XML 通过；本批回归新增，需核对实际报告，CodeQL 依策略 skipped；无最新真机。 | 新 CI PENDING；设备 NOT_RUN；5F/5G/5H DEFERRED |
