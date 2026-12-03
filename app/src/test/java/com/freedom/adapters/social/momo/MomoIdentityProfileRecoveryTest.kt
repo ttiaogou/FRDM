@@ -134,7 +134,7 @@ class MomoIdentityProfileRecoveryTest {
         fun result(status: GestureExecutionStatus, id: String, at: Long) =
             gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(status), id, window, at)
 
-        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.REJECTED, "rejected", 1000L))
+        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "rejected-before-dispatch", 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
         assertTrue(gate.mayAttempt(window, 1500L))
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED, result(GestureExecutionStatus.DEFERRED, "deferred", 1500L))
@@ -153,8 +153,11 @@ class MomoIdentityProfileRecoveryTest {
         assertNull(policy.classifySubmission(GestureSubmission.ACCEPTED, true))
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
             policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, false))
-        assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
+        assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, false))
+        assertEquals(ProfileScrollOutcome.UNKNOWN, policy.classifyResult(GestureExecutionStatus.REJECTED))
+        assertEquals(ProfileScrollOutcome.UNKNOWN,
+            policy.classifySubmission(GestureSubmission.DEFERRED_NOT_READY, true))
         assertEquals(ProfileScrollOutcome.UNKNOWN,
             policy.classifySubmission(GestureSubmission.REJECTED, true))
     }
@@ -252,11 +255,23 @@ class MomoIdentityProfileRecoveryTest {
             }
         }
         val rejected = begin()
-        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.REJECTED, {})
+        state.applyAvatarGestureResult(rejected, GestureExecutionStatus.DEFERRED, {})
         assertNull(state.pendingInboxIdentityCapture)
         assertFalse(state.hasIdentityConflict(key))
         assertFalse(state.hasReturnReinspection(key))
+        val missed = begin()
+        state.applyAvatarGestureResult(missed, GestureExecutionStatus.COMPLETED, {})
+        assertEquals(InboxIdentityCaptureStage.WAITING_PROFILE, missed.stage)
+        state.releaseAvatarCaptureAfterProfileMiss(
+            missed, MomoAvatarClickFailureReason.PROFILE_PAGE_NOT_CONFIRMED, {}
+        )
+        assertEquals(MomoAvatarClickTransactionState.AVATAR_RETRY_WAITING, missed.avatarClickState)
+        assertNull(state.pendingInboxIdentityCapture)
+        assertFalse(state.hasIdentityConflict(key))
+        assertFalse(state.hasReturnReinspection(key))
+        assertNull(state.cachedPlatformId(key))
         val retry = begin()
+        state.applyAvatarGestureResult(missed, GestureExecutionStatus.COMPLETED, {})
         state.applyAvatarGestureResult(rejected, GestureExecutionStatus.COMPLETED, {})
         assertEquals(InboxIdentityCaptureStage.AVATAR_TAP_PENDING, retry.stage)
         state.applyAvatarGestureResult(retry, GestureExecutionStatus.FAILED, {})
@@ -265,7 +280,7 @@ class MomoIdentityProfileRecoveryTest {
         assertTrue(state.pendingInboxIdentityCapture === retry)
         val gate = MomoSayHiProfileDeferredRetryGate(sameWindowProbeDelayMs = 500L)
         assertEquals(ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED,
-            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.REJECTED), "first", window, 1000L))
+            gate.settle(MomoSayHiProfileDeferredRetryGate.classifyResult(GestureExecutionStatus.DEFERRED), "first", window, 1000L))
         assertFalse(gate.mayAttempt(window, 1499L))
         assertTrue(gate.mayAttempt(window, 1500L))
         assertEquals(ProfileScrollOutcome.COMPLETED,

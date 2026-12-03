@@ -748,11 +748,26 @@ internal class PrivateMessagesTraversalTaskExecutor {
         return parkCurrentUnfinishedSession()
     }
 
-    private fun parkCurrentUnfinishedSession(): Boolean {
+    /** A mismatched detail must not re-enter selection via its retained historical tap intent.
+     * Keep the original visit (and any journal link); postpone only this round, before BACK. */
+    fun deferRejectedCurrentVisit(persist: (PrivateMessagesTraversalCheckpoint) -> Unit): Boolean {
+        val entry = currentUnfinishedSession() ?: return true
+        if (entry.disposition == UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING) return true
+        return parkCurrentUnfinishedSession(persist)
+    }
+
+    private fun parkCurrentUnfinishedSession(
+        persist: ((PrivateMessagesTraversalCheckpoint) -> Unit)? = null
+    ): Boolean {
         val entry = currentUnfinishedSession() ?: return false
-        unfinishedSessions[entry.sourceKey] = entry.copy(
-            disposition = UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND
-        )
+        val parked = entry.copy(disposition = UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND)
+        if (persist != null) {
+            val before = checkpoint()
+            persist(before.copy(unfinishedSessions = before.unfinishedSessions.map {
+                if (it.sourceKey == entry.sourceKey) parked else it
+            }))
+        }
+        unfinishedSessions[entry.sourceKey] = parked
         return true
     }
 

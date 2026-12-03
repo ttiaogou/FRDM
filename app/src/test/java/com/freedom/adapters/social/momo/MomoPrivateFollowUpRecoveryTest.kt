@@ -703,9 +703,20 @@ class MomoImageSendEvidenceInspectorTest {
         }), baseline, target))
         assertNull(MomoImageSendEvidenceInspector.newImage(failed.copy(nodes = failed.nodes +
             sending.nodes.single { it.viewId.endsWith(":id/progress_text") }), baseline, target))
-        assertNull(MomoImageSendEvidenceInspector.newImage(failed.copy(nodes = failed.nodes.map {
+        // The original appended row is still independently identified when another
+        // row has arrived. Count growth alone neither invalidates nor confirms it.
+        val extraCount = failed.copy(nodes = failed.nodes.map {
             if (it.viewId.endsWith(":id/message_chat_recycler_view"))
                 it.copy(collection = AccessibilityCollectionSnapshot(32, 1, false)) else it
+        })
+        val proof = requireNotNull(MomoImageSendEvidenceInspector.newImage(extraCount, baseline, target))
+        assertEquals(MomoImageSendResult.FAILED, proof.nodeResult)
+        assertEquals(30, proof.rowIndex)
+        assertEquals(32, proof.rowCount)
+        // A count that excludes the new row cannot be used as append proof.
+        assertNull(MomoImageSendEvidenceInspector.newImage(failed.copy(nodes = failed.nodes.map {
+            if (it.viewId.endsWith(":id/message_chat_recycler_view"))
+                it.copy(collection = AccessibilityCollectionSnapshot(30, 1, false)) else it
         }), baseline, target))
     }
 

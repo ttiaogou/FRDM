@@ -708,8 +708,18 @@ class MomoReceivedGreetingsProtectionTest {
             state.markProcessedRow("done")
             state.observeVerifiedViewport(keys)
             state.suspendTraversal(preserveTraversal = true)
-            assertEquals(MomoSayHiTraversalState.ViewportResume.REANCHOR_TO_TOP,
+            assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
                 state.observeVerifiedViewport(listOf("c".repeat(64), "c".repeat(64))))
+            assertFalse(state.isReverseTraversal)
+            assertTrue(state.reanchorToTopPending)
+            assertFalse(state.completeTopReanchor())
+            // Another normal handoff preserves the obligation, without an upfront reverse swipe.
+            state.suspendTraversal(preserveTraversal = true)
+            assertEquals(MomoSayHiTraversalState.ViewportResume.SCAN_CURRENT_THEN_REVISIT,
+                state.observeVerifiedViewport(keys))
+            assertFalse(state.isReverseTraversal)
+            assertFalse(state.completeTopReanchor())
+            assertTrue(state.beginPendingTopReanchorAtForwardBoundary())
             assertTrue(state.isReverseTraversal)
             state.suspendTraversal(preserveTraversal = true)
             val restored = MomoSayHiTraversalState(store)
@@ -812,11 +822,16 @@ class MomoReceivedGreetingsProtectionTest {
 
         fun incompleteOrNonClickableEventSourceIsRejected() {
             val missing = MomoSayHiRowClickHitPolicy.evaluate(safeArea, null, null, null, false)
-            assertEquals("CLICK_SOURCE_UNAVAILABLE", (missing as MomoSayHiRowClickHitResult.Rejected).reason)
+            assertEquals("CLICK_SOURCE_UNAVAILABLE", (missing as MomoSayHiRowClickHitResult.Inconclusive).reason)
+            assertEquals(ActionTargetEvidence.MISSING, missing.evidence)
+            assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(false, missing.evidence))
             val notClickable = MomoSayHiRowClickHitPolicy.evaluate(
                 safeArea, "row", null, ScreenRect(0, 700, 720, 810), false
             )
             assertEquals("ROW_CLICK_SOURCE_NOT_CLICKABLE", (notClickable as MomoSayHiRowClickHitResult.Rejected).reason)
+            assertEquals(ActionTargetEvidence.CONFLICT, notClickable.evidence)
+            assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(false, notClickable.evidence))
+            assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(true, ActionTargetEvidence.VERIFIED))
         }
     }
 }

@@ -239,7 +239,11 @@ class AiReplyObservationRuntimeTest {
             var configFailure: String? = "MODEL_CONFIGURATION_NOT_READY"
             var privateLoads = 0
             var greetingLoads = 0
-            val privateCheckpoint = PrivateMessagesTraversalTaskExecutor().checkpoint()
+            val historical = UnfinishedPrivateSession("historical-source", "historical-title", null, "", 100L)
+            val privateCheckpoint = PrivateMessagesTraversalTaskExecutor().checkpoint().copy(
+                attemptedSessionKeys = setOf("previous-round"),
+                unfinishedSessions = listOf(historical)
+            )
             val greetingCheckpoint = MomoSayHiTraversalCheckpointRecord(
                 processedRowKeys = setOf("retained-row"),
                 processedContactIdHashes = emptySet(),
@@ -287,14 +291,18 @@ class AiReplyObservationRuntimeTest {
             assertEquals(0, privateLoads + greetingLoads)
             port.sessionRunEnabled = true
             assertTrue(runtime.preparePageSelectedStartup(selected))
-            assertEquals(if (selected == "AI_REPLY_PRIVATE_MESSAGES") 1 else 0, privateLoads)
+            assertEquals(1, privateLoads) // Both routes preload durable private history; no competing lease.
             assertEquals(if (selected == "AI_REPLY_RECEIVED_GREETINGS") 1 else 0, greetingLoads)
             assertTrue(logs.any { it.contains("CHECKPOINT_LOADED") && it.contains("task=$selected") })
             assertNull(tasks.currentLease())
             assertEquals(0, port.receivedGreetingsIdleSteps)
+            val privateMemory = privateVisitOwner(runtime).checkpoint()
+            assertEquals(listOf(historical), privateMemory.unfinishedSessions)
+            assertTrue(privateMemory.attemptedSessionKeys.isEmpty())
+            assertNull(privateMemory.nextCursorKey)
             // Duplicate preparation must not reopen the archive or reload a checkpoint.
             assertTrue(runtime.preparePageSelectedStartup(selected))
-            assertEquals(1, privateLoads + greetingLoads)
+            assertEquals(if (selected == "AI_REPLY_RECEIVED_GREETINGS") 2 else 1, privateLoads + greetingLoads)
         }
     }
 
@@ -2198,7 +2206,8 @@ class AiReplyObservationRuntimeTest {
 
     private fun crossTaskRecoveryFixture(
         arrivalStatus: ReceivedGreetingsPageArrivalStatus = ReceivedGreetingsPageArrivalStatus.LIST_CONFIRMED,
-        adapterConfirmation: Boolean = true
+        adapterConfirmation: Boolean = true,
+        withHistory: Boolean = false
     ): CrossTaskRecoveryFixture {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = mutableListOf<String>()
@@ -2213,7 +2222,8 @@ class AiReplyObservationRuntimeTest {
             initialUnreadGateSwipeCompleted = false,
             lockedUnreadSetFinalized = false,
             normalInboxHadUnread = false,
-            normalInboxUnreadStateUnknown = false
+            normalInboxUnreadStateUnknown = false,
+            unfinishedSessions = if (withHistory) listOf(UnfinishedPrivateSession("historical-source", "historical-title", null, "", 100L)) else emptyList()
         )
         val repository = object : PrivateMessagesTraversalCheckpointRepository {
             private var value = original
@@ -2306,8 +2316,14 @@ class AiReplyObservationRuntimeTest {
         val lease = ownership.currentLease()
         val suspended = requireNotNull(manager.snapshot("AI_REPLY_PRIVATE_MESSAGES"))
         val before = logs.size
-        runtime.javaClass.getDeclaredMethod("scheduleReceivedGreetingsRecoveryRetry", String::class.java)
-            .apply { isAccessible = true }.invoke(runtime, "temporary greeting page evidence")
+        val retryMethod = runtime.javaClass.declaredMethods.single {
+            it.name == "scheduleReceivedGreetingsRecoveryRetry" && it.parameterCount == 2 &&
+                it.parameterTypes[0] == String::class.java
+        }.apply { isAccessible = true }
+        val fullInspection = retryMethod.parameterTypes[1].enumConstants.single {
+            (it as Enum<*>).name == "FULL_INSPECTION"
+        }
+        retryMethod.invoke(runtime, "temporary greeting page evidence", fullInspection)
         val retryLogs = logs.drop(before)
         assertTrue(retryLogs.any { it.contains("收到的招呼自动恢复[RETRY]") })
         assertFalse(retryLogs.any { it.contains("outcome=RetryScheduled") &&
@@ -2595,7 +2611,7 @@ class AiReplyObservationRuntimeTest {
      */
     @Test
     fun dynamicsTabDoesNotResumePrivateCheckpointUntilFreshInboxReturn() {
-        val fixture = crossTaskRecoveryFixture()
+        val fixture = crossTaskRecoveryFixture(withHistory = true)
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) = fixture
         port.receivedGreetingsCheckpointFingerprint = null
         port.manualGreetingsArrivalStatus = ReceivedGreetingsPageArrivalStatus.NOT_TARGET
@@ -2662,7 +2678,8 @@ class AiReplyObservationRuntimeTest {
             logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") })
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
         assertEquals(null, manager.snapshot("AI_REPLY_PRIVATE_MESSAGES"))
-        assertEquals(original.attemptedSessionKeys, repository.load()?.attemptedSessionKeys)
+        assertTrue(repository.load()?.attemptedSessionKeys.orEmpty().isEmpty())
+        assertEquals(original.unfinishedSessions, repository.load()?.unfinishedSessions)
         assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
     }
 
@@ -4081,6 +4098,7 @@ class AiReplyObservationRuntimeTest {
         var draftCalls = 0
         var pendingSend = false
         var receiptReturned = false
+        var settledVisit: UnfinishedPrivateSession? = null
         val runtime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -4110,9 +4128,14 @@ class AiReplyObservationRuntimeTest {
                 pendingSend = true
                 true
             },
-            onRecoveredPrivateSendTransaction = { _, _, openedAt, _ ->
+            privateSettledVisitReceiptMatches = { visit, receipt ->
+                visit == settledVisit && receipt == "verified-send-receipt"
+            },
+            onRecoveredPrivateSendTransaction = { _, _, openedAt, recoveredKey ->
                 if (pendingSend) {
                     assertEquals(openedAt, saved?.unfinishedSessions?.singleOrNull()?.openedAtMillis)
+                    assertEquals(requestKey, recoveredKey)
+                    settledVisit = requireNotNull(saved).unfinishedSessions.single()
                     pendingSend = false
                     receiptReturned = true
                     com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
@@ -4145,7 +4168,8 @@ class AiReplyObservationRuntimeTest {
         runtime.onSendConfirmationObservationRequested()
         runUntilShortestDelay(scheduler, 40) { receiptReturned }
         assertEquals(1, draftCalls)
-        assertTrue(requireNotNull(saved).unfinishedSessions.isEmpty())
+        assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
+        assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") })
         assertEquals(before.nextCursorKey, saved?.nextCursorKey)
         assertEquals(before.lockedUnreadSessionKeys, saved?.lockedUnreadSessionKeys)
         assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
@@ -4193,6 +4217,8 @@ class AiReplyObservationRuntimeTest {
         assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals(1, draftCalls)
         assertNull(quotaOwner.pendingPrivateQuotaReceipt)
+        assertTrue(requireNotNull(saved).unfinishedSessions.isEmpty())
+        assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_VERIFIED") })
         runtime.reset("test stop")
         assertNull(tasks.currentLease())
     }
@@ -4269,7 +4295,7 @@ class AiReplyObservationRuntimeTest {
         val repository = object : PrivateMessagesTraversalCheckpointRepository {
             override fun load(nowEpochMs: Long) = saved
             override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) {
-                if (failCompletionSave && checkpoint.unfinishedSessions.isEmpty()) {
+                if (failCompletionSave && checkpoint.lastSuccessfulTaskId == "verified-send-receipt") {
                     failCompletionSave = false
                     completionSaveFailures++
                     error("temporary completion checkpoint failure")
@@ -4281,6 +4307,7 @@ class AiReplyObservationRuntimeTest {
         var draftCalls = 0
         var pendingSend = false
         var receiptReturned = false
+        var settledVisit: UnfinishedPrivateSession? = null
         val ledgerRepo = com.freedom.features.aireply.domain.contact.InMemoryContactMessageLedgerRepository()
         val actions = mutableListOf<Boolean>()
         val rejectedAdmissions = mutableSetOf<Boolean>()
@@ -4363,9 +4390,14 @@ class AiReplyObservationRuntimeTest {
                 pendingSend = true
                 true
             },
-            onRecoveredPrivateSendTransaction = { _, _, openedAt, _ ->
+            privateSettledVisitReceiptMatches = { visit, receipt ->
+                visit == settledVisit && receipt == "verified-send-receipt"
+            },
+            onRecoveredPrivateSendTransaction = { _, _, openedAt, recoveredKey ->
                 if (pendingSend) {
                     assertEquals(openedAt, saved?.unfinishedSessions?.singleOrNull()?.openedAtMillis)
+                    assertEquals(requestKey, recoveredKey)
+                    settledVisit = requireNotNull(saved).unfinishedSessions.single()
                     pendingSend = false
                     receiptReturned = true
                     com.freedom.features.aireply.ai.ReplySendTransactionOutcome(
@@ -4438,13 +4470,14 @@ class AiReplyObservationRuntimeTest {
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
                 ledgerRepo.loadAll().single().pendingRecoveryAction)
             port.page = original
-            runUntilShortestDelay(scheduler, 40) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            runUntilShortestDelay(scheduler, 40) { saved?.lastSuccessfulTaskId == "verified-send-receipt" && logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") } }
             assertEquals(com.freedom.features.aireply.domain.contact.ContactInterceptionStatus.ENABLED,
                 ledgerRepo.loadAll().single().interceptionStatus)
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.NONE,
                 ledgerRepo.loadAll().single().pendingRecoveryAction)
             assertEquals(1, ledgerRepo.loadAll().single().confirmedTextCount)
             assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+             assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
             assertEquals(before.nextCursorKey, saved?.nextCursorKey)
             assertTrue(quota.privateQuotaReturnReady)
             assertEquals(0, quota.privateSliceQuota.completed)
@@ -4477,6 +4510,8 @@ class AiReplyObservationRuntimeTest {
             assertEquals(1, draftCalls)
             assertEquals(1, port.navigateBackCalls)
             assertNull(quota.pendingPrivateQuotaReceipt)
+            assertTrue(requireNotNull(saved).unfinishedSessions.isEmpty())
+            assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_VERIFIED") })
             runtime.reset("test stop")
             assertNull(tasks.currentLease())
             return
@@ -4493,7 +4528,7 @@ class AiReplyObservationRuntimeTest {
         result = imageConfirmed
         if (interceptionThreshold != 1) {
             assertTrue(imageConfirmed)
-            runUntilShortestDelay(scheduler, 40) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            runUntilShortestDelay(scheduler, 40) { saved?.lastSuccessfulTaskId == "verified-send-receipt" && logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") } }
             val state = ledgerRepo.loadAll().single()
             assertEquals(listOf(false), actions)
             assertEquals(1, state.confirmedTextCount)
@@ -4502,6 +4537,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.NONE, state.pendingRecoveryAction)
             assertFalse(logs.any { it.contains("PRIVATE_FOLLOW_UP BEGIN;action=ENABLE_INTERCEPTION") })
             assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+             assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
             assertEquals(before.nextCursorKey, saved?.nextCursorKey)
             assertEquals(1, draftCalls)
             runtime.reset("test stop")
@@ -4569,7 +4605,7 @@ class AiReplyObservationRuntimeTest {
                 assertEquals(1, requireNotNull(saved).unfinishedSessions.size)
                 assertTrue(logs.any { it.contains("PRIVATE_COMPLETION CHECKPOINT_RETRY") })
             }
-            runUntilShortestDelay(scheduler, 30) { requireNotNull(saved).unfinishedSessions.isEmpty() }
+            runUntilShortestDelay(scheduler, 30) { saved?.lastSuccessfulTaskId == "verified-send-receipt" && logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") } }
             assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP CONFIRMED;action=ENABLE_INTERCEPTION") })
             assertEquals(com.freedom.features.aireply.domain.contact.ContactInterceptionStatus.ENABLED,
                 ledgerRepo.loadAll().single().interceptionStatus)
@@ -4577,6 +4613,7 @@ class AiReplyObservationRuntimeTest {
                 ledgerRepo.loadAll().single().pendingRecoveryAction)
             assertEquals(before.nextCursorKey, saved?.nextCursorKey)
             assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
+             assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
             if (retryCompletion) {
                 assertEquals(setOf(false, true), rejectedAdmissions)
                 assertEquals(if (retryInterception) listOf(false, true, true) else listOf(false, true), actions)
@@ -4767,7 +4804,9 @@ class AiReplyObservationRuntimeTest {
             it.contains("AI 发送恢复[RECOVERY_VERIFIED]") })
         assertEquals(3, confirmationCalls)
         assertEquals(1, draftCalls)
-        assertTrue(requireNotNull(saved).unfinishedSessions.isEmpty())
+        assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
+        assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") })
+        assertEquals(0, port.navigateBackCalls)
         assertEquals(before.nextCursorKey, saved?.nextCursorKey)
         assertEquals(before.lockedUnreadSessionKeys, saved?.lockedUnreadSessionKeys)
         assertEquals("verified-send-receipt", saved?.lastSuccessfulTaskId)
@@ -6254,13 +6293,16 @@ class AiReplyObservationRuntimeTest {
             }
             val completion = savedCheckpoints.last { it.lastSuccessfulTaskId == "l10d-original-private-send" }
             assertEquals(originalCursor, completion.nextCursorKey)
-            assertTrue(completion.unfinishedSessions.isEmpty())
+            assertEquals(originalUnfinished.map { it.copy(disposition = UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING) },
+                completion.unfinishedSessions)
             assertFalse(pendingSend)
             assertEquals(0, port.navigateBackCalls)
             assertEquals(gesturesBefore, gestureCalls)
             runUntilShortestDelay(scheduler, 80) { logs.any { it.contains("INBOX_VERIFIED") } }
             assertEquals(1, port.navigateBackCalls)
             assertEquals(2, confirmationCalls)
+            runUntilShortestDelay(scheduler, 60) { savedCheckpoints.lastOrNull()?.unfinishedSessions?.isEmpty() == true }
+            assertTrue(logs.any { it.contains("PRIVATE_HISTORY TERMINAL_RETURN_VERIFIED") })
         } else {
             runtime.reset("user stopped")
             assertFalse("A stopped run must cancel a pending send-proof recheck",
@@ -7738,6 +7780,33 @@ class AiReplyObservationRuntimeTest {
         }
         val logs = ArrayList<String>()
         val commands = ArrayList<GestureKind>()
+        var saved: PrivateMessagesTraversalCheckpoint? = null
+        var rejectedVisit: UnfinishedPrivateSession? = null
+        var failedParkingSaves = 0
+        val rejectedKey = ChatSessionManagementPolicy.stableSessionKey(second)
+        val repository = object : PrivateMessagesTraversalCheckpointRepository {
+            override fun load(nowEpochMs: Long) = saved
+            override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) {
+                val parked = checkpoint.unfinishedSessions.singleOrNull {
+                    it.sourceKey == rejectedKey &&
+                        it.disposition == UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND
+                }
+                if (parked != null && rejectedVisit == null) {
+                    assertEquals(0, port.navigateBackCalls)
+                    assertEquals(0, port.messageReads)
+                    if (failedParkingSaves == 0) {
+                        failedParkingSaves++
+                        assertTrue(saved?.unfinishedSessions?.any {
+                            it.sourceKey == rejectedKey && it.awaitingDetailVerification
+                        } == true)
+                        error("injected rejected-detail checkpoint failure")
+                    }
+                    rejectedVisit = parked
+                }
+                saved = checkpoint
+            }
+            override fun clear() { saved = null }
+        }
         val executor = object : TestGestureApi {
             var tapCount = 0
             override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
@@ -7762,6 +7831,7 @@ class AiReplyObservationRuntimeTest {
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
             onLog = logs::add,
+            privateMessagesCheckpointRepository = repository,
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
@@ -7769,7 +7839,12 @@ class AiReplyObservationRuntimeTest {
 
         runtime.scheduleInitialObservation()
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
-        runUntil(scheduler, 40) { port.messageReads == 1 }
+        runUntil(scheduler, 80) { port.messageReads == 1 }
+        assertEquals(1, failedParkingSaves)
+        assertEquals(rejectedKey, requireNotNull(rejectedVisit).sourceKey)
+        assertTrue(requireNotNull(rejectedVisit).awaitingDetailVerification)
+        assertTrue(logs.any { it.contains("PRIVATE_HISTORY REJECTED_DETAIL_DEFER_WAIT") })
+        assertTrue(logs.any { it.contains("PRIVATE_HISTORY REJECTED_DETAIL_DEFERRED") })
 
         assertEquals(1, port.headerValidationDiagnostics)
         assertEquals(1, port.navigateBackCalls)
@@ -7780,7 +7855,7 @@ class AiReplyObservationRuntimeTest {
         ) // The two unread sessions are processed in order after bottom positioning.
         assertTrue(commands.first() == GestureKind.SWIPE)
         assertEquals(1, port.messageReads)
-        assertTrue(logs.any { it.contains("已拒绝当前会话并提交安全返回") })
+        assertTrue(logs.any { it.contains("已拒绝当前会话；返回事实=PLATFORM_ACCEPTED") })
         assertTrue(logs.any { it.contains("页面跳转及聊天页顶部名称验证通过；匹配方式=WRAPPED_CONVERSATION_TITLE；开始只读采集") })
         assertTrue(logs.none { it.contains("Wrong Contact") })
     }

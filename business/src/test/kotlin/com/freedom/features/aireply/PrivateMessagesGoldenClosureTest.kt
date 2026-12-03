@@ -2316,9 +2316,15 @@ internal object GoldenRuntimeFailureInjections {
             assertEquals(0, owner.privateSliceQuota.completed)
             assertEquals(setOf("retained-offscreen"), executor.lockedUnreadSessionKeys)
             assertEquals("retained-offscreen", executor.checkpointNextCursorKey)
-            // The real scheduler immediately starts verified recovery of the retained inbox.
-            // Wait for its existing gate, not a new lease or a synthetic quota reset.
-            awaitPreScrollRecovery(fixture)
+            // PP distinguishes a verified normal handoff from exceptional recovery.
+            // The ordinary continuation must prove fresh cursor/inbox evidence without
+            // inventing a RECOVERY_EXECUTION_READY event or a new task lease.
+            runUntilShortestDelay(fixture.scheduler, 80) {
+                fixture.logs.any { it.contains("跨任务循环[CURSOR_RESUME]") } &&
+                    fixture.logs.any { it.contains("启动准入[UNREAD_BOUNDARY_CONFIRMED]") }
+            }
+            assertFalse(fixture.logs.any { it.contains("RECOVERY_EXECUTION_READY") })
+            assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
             assertFalse(credit("private-a", "a"))
             assertEquals(0, owner.privateSliceQuota.completed)
             assertFalse(credit("private-c", "c"))

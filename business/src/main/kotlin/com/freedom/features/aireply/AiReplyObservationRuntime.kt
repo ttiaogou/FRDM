@@ -9493,7 +9493,8 @@ class AiReplyObservationRuntime(
      */
     private fun scheduleRejectedSessionReturn(
         snapshot: ChatPageSnapshot,
-        observedConflictTarget: ObservedPrivateChatIdentityTarget? = null
+        observedConflictTarget: ObservedPrivateChatIdentityTarget? = null,
+        checkpointRetryAttempt: Int = 0
     ) {
         fun observedConflictSourceCurrent(page: ChatPageSnapshot): Boolean {
             val target = observedConflictTarget ?: return false
@@ -9530,7 +9531,9 @@ class AiReplyObservationRuntime(
         currentSessionWindowKey = rejectedWindowKey
         sessionManagerState = SessionManagerState.RETURNING_TO_SESSION_LIST
         cancelSessionTransition()
-        sessionTransitionTask = scheduler.schedule(SESSION_RETURN_DELAY_MS) rejectedReturn@{
+        val returnDelayMs = if (checkpointRetryAttempt == 0) SESSION_RETURN_DELAY_MS else
+            maxOf(SESSION_RETURN_DELAY_MS, RecoveryScheduler.readOnlyRetryDelayMs(checkpointRetryAttempt))
+        sessionTransitionTask = scheduler.schedule(returnDelayMs) rejectedReturn@{
             sessionTransitionTask = null
             if (!isAiReplyActive() || !sessionRunStarted ||
                 sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST
@@ -9549,6 +9552,25 @@ class AiReplyObservationRuntime(
                 onLog("AI 会话管理已暂停：身份不匹配后的返回前复核失败；不执行全局返回")
                 recoverRetryablePrivateList("PRIVATE_REJECTED_RETURN_PRECHECK_UNVERIFIED")
                 return@rejectedReturn
+            }
+
+            // The original intent remains durable after a wrong detail was actually opened.
+            // A plain attempted-key marker cannot exclude it: historical admission deliberately
+            // bypasses that marker. Park only this visit for the current round, preserving the
+            // exact request and all recovery evidence. Persist before any BACK or next selection.
+            if (observedConflictTarget == null && headerMismatchRecordedForCurrentAttempt) {
+                val deferred = runCatching {
+                    privateMessagesTraversalTaskExecutor.deferRejectedCurrentVisit { checkpoint ->
+                        privateMessagesCheckpointRepository?.save(checkpoint)
+                    }
+                }.getOrDefault(false)
+                if (!deferred) {
+                    onLog("PRIVATE_HISTORY REJECTED_DETAIL_DEFER_WAIT;originalVisitRetained=true;noBack=true")
+                    scheduleRejectedSessionReturn(current, checkpointRetryAttempt =
+                        (checkpointRetryAttempt + 1).coerceAtMost(RecoveryScheduler.fastRetryCount + 1))
+                    return@rejectedReturn
+                }
+                onLog("PRIVATE_HISTORY REJECTED_DETAIL_DEFERRED;originalVisitRetained=true;noCount=true")
             }
 
             val receipt = NavigationTransactionPolicy.submitBack {

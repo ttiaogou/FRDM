@@ -4715,7 +4715,8 @@ class PrivateMessagesTraversalTaskExecutorTest {
         assertEquals(UnfinishedPrivateSessionDisposition.SEND_REVISIT_ELIGIBLE,
             restored.checkpoint().unfinishedSessions.single().disposition)
         assertFalse(restored.isDeferredForCurrentRound(key(original)))
-        assertTrue(restored.pendingKnownUnreadKeys().isEmpty())
+        // PP includes a retained historical visit in outstanding work after a new pass.
+        assertEquals(setOf(originalVisit.sourceKey), restored.pendingKnownUnreadKeys())
         val read = candidate(7, "Deferred", ChatUnreadStatus.READ)
         val unrelated = candidate(6, "Other read", ChatUnreadStatus.READ)
         val readList = snapshot(read, unrelated)
@@ -4731,8 +4732,57 @@ class PrivateMessagesTraversalTaskExecutorTest {
             restored.currentUnfinishedSession()?.disposition)
         assertFalse(restored.verifyUnfinishedIdentity(read))
         assertTrue(restored.verifyUnfinishedIdentity(verified))
-        assertTrue(restored.completeCurrentUnfinishedSession())
+        val request = "a".repeat(64)
+        assertTrue(restored.recordVerifiedVisitReplyRequestKey(request))
+        val linked = requireNotNull(restored.currentUnfinishedSession())
+        assertEquals(request, linked.replyRequestKey)
+        // This component is called only after the runtime proves the original return.
+        // A failed checkpoint save must leave the linked visit available for recovery.
+        assertTrue(runCatching {
+            restored.completeVerifiedReturn(linked) { error("injected return checkpoint failure") }
+        }.isFailure)
+        assertEquals(listOf(linked), restored.checkpoint().unfinishedSessions)
+        assertTrue(restored.completeVerifiedReturn(linked) { projected ->
+            assertTrue(projected.unfinishedSessions.isEmpty())
+            assertTrue(linked.sourceKey in projected.attemptedSessionKeys)
+        })
         assertTrue(restored.checkpoint().unfinishedSessions.isEmpty())
+    }
+
+    @Test
+    fun rejectedPreparedVisitParkingIsDurableAndDoesNotDiscardHistoryOrBlockOtherUnread() {
+        val executor = executorForPositionedLockedUnreadScan()
+        val rejected = candidate(1, "Rejected", ChatUnreadStatus.UNREAD)
+        val other = candidate(0, "Other", ChatUnreadStatus.UNREAD)
+        val inbox = snapshot(other, rejected)
+        executor.recordVerifiedViewport(inbox)
+        executor.lockedUnreadSessionKeys += listOf(key(other), key(rejected))
+        val prepared = requireNotNull(executor.prepareSessionTapMemory(rejected, 100L) {
+            assertEquals(1, it.unfinishedSessions.size)
+        }).first
+        executor.beginSession(rejected, key(rejected), "original-window", prepared)
+        executor.attemptedSessionKeys += key(rejected)
+        assertEquals(prepared, executor.currentUnfinishedSession())
+        assertTrue(prepared.awaitingDetailVerification)
+        assertTrue(runCatching {
+            executor.deferRejectedCurrentVisit { error("injected checkpoint failure") }
+        }.isFailure)
+        assertEquals(listOf(prepared), executor.checkpoint().unfinishedSessions)
+        val parked = prepared.copy(disposition = UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND)
+        assertTrue(executor.deferRejectedCurrentVisit { projected ->
+            assertEquals(listOf(parked), projected.unfinishedSessions)
+            assertNull(projected.lastSuccessfulTaskId)
+        })
+        assertEquals(listOf(parked), executor.checkpoint().unfinishedSessions)
+        executor.clearCurrentSession()
+        assertEquals(other, executor.selectNextCandidate(inbox.chatListCandidates, preferredRetryKey = key(rejected)))
+        executor.attemptedSessionKeys += key(other)
+        assertNull(executor.selectNextCandidate(inbox.chatListCandidates))
+        executor.renewExhaustedPrivateSelection()
+        assertEquals(listOf(parked.copy(disposition = UnfinishedPrivateSessionDisposition.SEND_REVISIT_ELIGIBLE)),
+            executor.checkpoint().unfinishedSessions)
+        assertFalse(executor.isDeferredForCurrentRound(key(rejected)))
+        assertTrue(executor.canRecoverInterruptedRow(inbox, rejected))
     }
 
     @Test
