@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.AccessibilityNodeField
 import com.freedom.core.accessibility.api.AccessibilityFieldCaptureState
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodeIdentityFingerprint
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.api.ScreenRect
@@ -13,12 +14,25 @@ import com.freedom.core.runtime.TaskLease
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
 
 internal enum class MomoImageSendResult { SUCCESS, FAILED, SENDING, UNKNOWN }
+/** Optional process-local evidence of the pre-send boundary; no original message text is retained. */
+internal data class MomoImageSendBoundary(
+    val senderViewId: String,
+    val body: NodeIdentityFingerprint
+) {
+    fun matches(other: MomoImageSendBoundary): Boolean =
+        senderViewId == other.senderViewId && body.matches(other.body)
+}
+
 internal data class MomoImageSendBaseline(
     val transactionId: String,
     val originalWindow: WindowRef,
     val conversationKey: String,
     val lease: TaskLease,
-    val rowCount: Int
+    val rowCount: Int,
+    // Only positively identified trailing system notices can move this boundary
+    // before the original row count.
+    val appendStart: Int = rowCount,
+    val precedingMessage: MomoImageSendBoundary? = null
 ) {
     fun belongsTo(target: ChatDraftInputTarget, id: String): Boolean =
         transactionId.isNotBlank() && transactionId == id &&
@@ -38,12 +52,54 @@ internal data class MomoImageSendProof(
     val imageBounds: ScreenRect,
     val statusBounds: ScreenRect,
     val statusClickable: Boolean,
-    val nodeResult: MomoImageSendResult = MomoImageSendResult.UNKNOWN
+    val nodeResult: MomoImageSendResult = MomoImageSendResult.UNKNOWN,
+    val rowIndex: Int = -1
 )
 
 /** Positive append evidence; a returned chat or completed tap alone cannot confirm a send. */
 internal object MomoImageSendEvidenceInspector {
-    private const val SCROLL_FORWARD = 4096
+    private const val NOTICE_VIEW_ID = "com.immomo.momo:id/message_tv_noticemessage"
+    private const val IMAGE_VIEW_ID = "com.immomo.momo:id/image_content"
+    private const val OUTGOING_AVATAR_ID = "com.immomo.momo:id/message_layout_avatarcontainer"
+    private const val INCOMING_AVATAR_ID = "com.immomo.momo:id/message_iv_avatar_container"
+
+    private fun rowIndex(row: AccessibilityNodeSnapshot): Int? =
+        row.collectionItem?.takeIf { it.rowIndex >= 0 && it.rowSpan == 1 && it.columnIndex == 0 && it.columnSpan == 1 }
+            ?.rowIndex
+
+    private fun directRows(nodes: List<AccessibilityNodeSnapshot>, list: AccessibilityNodeSnapshot) =
+        nodes.filter { it.path.parent() == list.path && it.usable() }
+
+    /** A notice is not a message. Do not subtract generic footers or unidentified rows. */
+    private fun isTrailingNotice(row: AccessibilityNodeSnapshot, nodes: List<AccessibilityNodeSnapshot>): Boolean {
+        if (row.viewId.isNotBlank() || row.className != "android.widget.LinearLayout" || row.childCount != 1) return false
+        val child = nodes.singleOrNull { it.path.parent() == row.path } ?: return false
+        return child.viewId == NOTICE_VIEW_ID && child.className == "android.widget.TextView" &&
+            child.usable() && child.childCount == 0 && row.bounds.contains(child.bounds)
+    }
+
+    /** Use only a row-local message body and its sender, never a status, position or timestamp. */
+    private fun boundaryEvidence(row: AccessibilityNodeSnapshot, nodes: List<AccessibilityNodeSnapshot>): MomoImageSendBoundary? {
+        if (row.viewId != MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID ||
+            row.className != "android.widget.RelativeLayout") return null
+        val rowNodes = nodes.filter { it.path.isDescendantOf(row.path) }
+        val sender = rowNodes.singleOrNull {
+            it.viewId in setOf(OUTGOING_AVATAR_ID, INCOMING_AVATAR_ID) &&
+                it.className == "android.widget.RelativeLayout" && it.path.parent() == row.path && it.usable()
+        } ?: return null
+        val content = rowNodes.singleOrNull {
+            it.viewId == "com.immomo.momo:id/message_content_layout" && it.path.parent() == row.path && it.usable()
+        } ?: return null
+        val body = rowNodes.singleOrNull {
+            it.viewId in setOf("com.immomo.momo:id/message_tv_layouttextview", IMAGE_VIEW_ID) &&
+                it.path.isDescendantOf(content.path) && it.usable()
+        } ?: return null
+        val parent = rowNodes.singleOrNull { it.path == body.path.parent() } ?: return null
+        return MomoImageSendBoundary(sender.viewId, NodeIdentityFingerprint.create(
+            body.className, body.viewId, body.text, body.contentDescription, body.childCount,
+            parent.className, parent.viewId, body.windowId
+        ))
+    }
 
     fun baseline(snapshot: AccessibilityTreeSnapshot, target: ChatDraftInputTarget, transactionId: String): MomoImageSendBaseline? {
         val lease = target.taskLease ?: return null
@@ -53,13 +109,23 @@ internal object MomoImageSendEvidenceInspector {
         // must not prevent collecting the count from the already admitted parent chat.
         if (snapshot.truncated || snapshot.timeBudgetExceeded || snapshot.textCapture != NodeTextCapture.EPHEMERAL)
             return null
-        val list = scopedNodes(snapshot).singleOrNull {
+        val nodes = scopedNodes(snapshot)
+        val list = nodes.singleOrNull {
             it.viewId == MomoChatPageContract.MESSAGE_LIST_VIEW_ID &&
                 it.className == MomoChatPageContract.MESSAGE_LIST_CLASS_NAME
         } ?: return null
         val count = list.collection?.rowCount?.takeIf { it >= 0 } ?: return null
+        val rows = directRows(nodes, list)
+        var appendStart = count
+        while (appendStart > 0) {
+            val row = rows.singleOrNull { rowIndex(it) == appendStart - 1 } ?: break
+            if (!isTrailingNotice(row, nodes)) break
+            appendStart--
+        }
+        val preceding = rows.singleOrNull { rowIndex(it) == appendStart - 1 }
+            ?.let { boundaryEvidence(it, nodes) }
         return MomoImageSendBaseline(transactionId, snapshot.window, target.conversationIdentityKey,
-            lease, count)
+            lease, count, appendStart, preceding)
     }
 
     fun newImage(snapshot: AccessibilityTreeSnapshot, baseline: MomoImageSendBaseline, target: ChatDraftInputTarget): MomoImageSendProof? {
@@ -67,16 +133,50 @@ internal object MomoImageSendEvidenceInspector {
             snapshot.window.windowId != baseline.originalWindow.windowId ||
             snapshot.window.activityClass != baseline.originalWindow.activityClass ||
             snapshot.window.generation < baseline.originalWindow.generation) return null
-        val list = confirmedTailList(snapshot, target) ?: return null
+        val list = confirmedMessageList(snapshot, target) ?: return null
         val count = list.collection!!.rowCount
-        if (count.toLong() != baseline.rowCount.toLong() + 1L) return null
+        val start = baseline.appendStart
+        if (start !in 0..baseline.rowCount || count < baseline.rowCount || count <= start) return null
         val nodes = scopedNodes(snapshot)
         val root = nodes.singleOrNull { it.path.childIndices.isEmpty() && it.usable() } ?: return null
-        val row = nodes.singleOrNull {
-            it.path.parent() == list.path && it.viewId == "${target.packageName}:id/message_root" &&
-                it.className == "android.widget.RelativeLayout" &&
-                it.collectionItem?.rowIndex == count - 1 && it.usable() && list.bounds.contains(it.bounds)
-        } ?: return null
+        val rows = directRows(nodes, list)
+        val indexedRows = rows.mapNotNull { row -> rowIndex(row)?.let { it to row } }
+        if (indexedRows.any { it.first >= count } ||
+            indexedRows.groupingBy { it.first }.eachCount().values.any { it > 1 }) return null
+        val byIndex = indexedRows.toMap()
+
+        // Reject a visible conflicting old boundary (e.g. history inserted before old rows).
+        // An off-screen old row is not itself evidence of failure.
+        val preceding = byIndex[start - 1]
+        if (preceding != null && baseline.precedingMessage != null) {
+            val liveBoundary = boundaryEvidence(preceding, nodes) ?: return null
+            if (!baseline.precedingMessage.matches(liveBoundary)) return null
+        }
+
+        // Select by the pre-send index boundary and row-local direction, not the final row
+        // or successful status. An additional ambiguous/unfinished outgoing image is unsafe.
+        val candidates = rows.filter { row ->
+            val index = rowIndex(row)
+            if (index != null && index < start) return@filter false
+            val descendants = nodes.filter { it.path.isDescendantOf(row.path) }
+            if (descendants.none { it.viewId == IMAGE_VIEW_ID }) return@filter false
+            val peerMarkers = descendants.filter { it.viewId == INCOMING_AVATAR_ID }
+            val selfMarkers = descendants.filter { it.viewId == OUTGOING_AVATAR_ID }
+            val confirmedPeer = row.viewId == MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID &&
+                row.className == "android.widget.RelativeLayout" &&
+                peerMarkers.singleOrNull()?.let {
+                    it.className == "android.widget.RelativeLayout" && it.path.parent() == row.path &&
+                        it.usable() && row.bounds.contains(it.bounds)
+                } == true && selfMarkers.isEmpty()
+            !confirmedPeer
+        }
+        val row = candidates.singleOrNull() ?: return null
+        val index = rowIndex(row)?.takeIf { it in start until count } ?: return null
+        // No gap before the candidate may hide another appended image. Rows after it
+        // need not be visible, and the list need not be at the tail.
+        if (index - start >= byIndex.size || (start until index).any { it !in byIndex }) return null
+        if (row.viewId != MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID ||
+            row.className != "android.widget.RelativeLayout" || !list.bounds.contains(row.bounds)) return null
         val rowNodes = nodes.filter { it.path.isDescendantOf(row.path) }
         val sender = rowNodes.singleOrNull {
             it.viewId == "${target.packageName}:id/message_layout_avatarcontainer" &&
@@ -111,7 +211,7 @@ internal object MomoImageSendEvidenceInspector {
             if (statusNodes.isNotEmpty() || animationNodes.isNotEmpty() || statusContainer.childCount != 0 ||
                 !content.bounds.contains(progress.bounds)) return null
             return MomoImageSendProof(snapshot.window, count, root.bounds, body.bounds,
-                statusContainer.bounds, false, MomoImageSendResult.SENDING)
+                statusContainer.bounds, false, MomoImageSendResult.SENDING, rowIndex = index)
         }
         val status = statusNodes.singleOrNull()?.takeIf {
             it.className == "android.widget.ImageView" && it.path.parent() == statusContainer.path &&
@@ -131,7 +231,7 @@ internal object MomoImageSendEvidenceInspector {
         val result = if (animation != null && statusContainer.childCount == 2)
             if (status.clickable) MomoImageSendResult.FAILED else MomoImageSendResult.SUCCESS
         else MomoImageSendResult.UNKNOWN
-        return MomoImageSendProof(snapshot.window, count, root.bounds, body.bounds, status.bounds, status.clickable, result)
+        return MomoImageSendProof(snapshot.window, count, root.bounds, body.bounds, status.bounds, status.clickable, result, rowIndex = index)
     }
 
     /** Exact app-provided offline banner; not a substitute for the target row's result. */
@@ -172,7 +272,7 @@ internal object MomoImageSendEvidenceInspector {
         return confirm.bounds
     }
 
-    private fun confirmedTailList(snapshot: AccessibilityTreeSnapshot, target: ChatDraftInputTarget): AccessibilityNodeSnapshot? {
+    private fun confirmedMessageList(snapshot: AccessibilityTreeSnapshot, target: ChatDraftInputTarget): AccessibilityNodeSnapshot? {
         if (snapshot.truncated || snapshot.timeBudgetExceeded || snapshot.textCapture != NodeTextCapture.EPHEMERAL ||
             snapshot.window.packageName != target.packageName || target.packageName != "com.immomo.momo" ||
             snapshot.window.windowId < 0 || snapshot.window.activityClass.isBlank()) return null
@@ -189,16 +289,7 @@ internal object MomoImageSendEvidenceInspector {
             it.viewId == MomoChatPageContract.MESSAGE_LIST_VIEW_ID &&
                 it.className == MomoChatPageContract.MESSAGE_LIST_CLASS_NAME && it.usable()
         } ?: return null
-        val count = list.collection?.rowCount?.takeIf { it >= 0 } ?: return null
-        if (list.captureState(AccessibilityNodeField.ACTIONS, snapshot.textCapture) !in
-            setOf(AccessibilityFieldCaptureState.VALUE_PRESENT, AccessibilityFieldCaptureState.EMPTY) ||
-            list.actions.any { it.id == SCROLL_FORWARD }) return null
-        if (count == 0) {
-            if (nodes.any { it.path.parent() == list.path && it.viewId == MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID }) return null
-        } else if (nodes.none {
-            it.path.parent() == list.path && it.viewId == MomoChatPageContract.CHAT_MESSAGE_ROOT_VIEW_ID &&
-                it.collectionItem?.rowIndex == count - 1 && it.usable() && list.bounds.contains(it.bounds)
-        }) return null
+        if (list.collection?.rowCount?.let { it >= 0 } != true) return null
         return list
     }
 

@@ -5927,7 +5927,7 @@ internal class MomoSocialAdapter(
         } ?: GestureSubmission.DEFERRED_NOT_READY
     }
 
-    /** Capture the original chat's tail BEFORE opening the album. No message content is retained. */
+    /** Capture the original chat's append boundary BEFORE opening the album. No raw message content is retained. */
     internal fun captureImageSendBaseline(
         target: ChatDraftInputTarget,
         transactionId: String,
@@ -5938,7 +5938,10 @@ internal class MomoSocialAdapter(
             !isBoundAiReplyUiOperationOwned(target.taskLease)
         ) return null
         val snapshot = freshMediaSnapshot(target.nodeTarget.window) ?: return null
-        return MomoImageSendEvidenceInspector.baseline(snapshot, target, transactionId)
+        return MomoImageSendEvidenceInspector.baseline(snapshot, target, transactionId)?.also { baseline ->
+            onLog("MEDIA_IMAGE_SEND_BASELINE rowCount=${baseline.rowCount};appendStart=${baseline.appendStart};" +
+                "precedingEvidence=${baseline.precedingMessage != null}")
+        }
     }
 
     /**
@@ -5970,7 +5973,8 @@ internal class MomoSocialAdapter(
         }
         if (proof.nodeResult != MomoImageSendResult.UNKNOWN) {
             if (current() && accessibilityGateway.currentGestureWindow() == proof.window) {
-                onLog("MEDIA_IMAGE_SEND_EVIDENCE result=${proof.nodeResult};source=NODE;windowId=${proof.window.windowId}")
+                onLog("MEDIA_IMAGE_SEND_EVIDENCE result=${proof.nodeResult};source=NODE;windowId=${proof.window.windowId};" +
+                    "rowIndex=${proof.rowIndex};rowCount=${proof.rowCount};appendStart=${baseline.appendStart}")
                 onResult(proof.nodeResult)
             } else if (current()) onResult(MomoImageSendResult.UNKNOWN)
             return
@@ -6002,7 +6006,8 @@ internal class MomoSocialAdapter(
                 frame?.close()
             }
             if (current()) {
-                onLog("MEDIA_IMAGE_SEND_EVIDENCE result=$result;windowId=${proof.window.windowId}")
+                onLog("MEDIA_IMAGE_SEND_EVIDENCE result=$result;windowId=${proof.window.windowId};" +
+                    "rowIndex=${proof.rowIndex};rowCount=${proof.rowCount};appendStart=${baseline.appendStart}")
                 onResult(result)
             }
         }
