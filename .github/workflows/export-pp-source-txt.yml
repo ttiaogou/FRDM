@@ -113,64 +113,121 @@ jobs:
                       or '/adapters/runtime/' in p or name in system_names
                       or system_terms.search(name)):
                   return 'system'
-              return None
+              # Classification is descriptive, never an inclusion gate.
+              return 'system'
 
-          entries = subprocess.check_output(['git', 'ls-files', '-z']).split(b'\0')
+          def production_paths(command):
+              entries = subprocess.check_output(command).split(b'\0')
+              selected = []
+              for item in entries:
+                  if not item:
+                      continue
+                  path = Path(os.fsdecode(item))
+                  parts = path.parts
+                  if path.suffix not in ('.kt', '.java', '.aidl', '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'):
+                      continue
+                  if not any(parts[i:i + 2] == ('src', 'main') for i in range(len(parts) - 2)):
+                      continue
+                  selected.append(path)
+              if len(selected) != len(set(selected)):
+                  raise RuntimeError('Duplicate production source path in Git inventory')
+              return set(selected)
+
+          expected = production_paths(['git', 'ls-tree', '-r', '--name-only', '-z', head])
+          tracked = production_paths(['git', 'ls-files', '-z'])
+          if not expected or tracked != expected:
+              raise RuntimeError('Production source inventory mismatch: missing=' +
+                                 str(sorted(expected - tracked)) + '; extra=' + str(sorted(tracked - expected)))
           files = []
-          for item in entries:
-              if not item:
-                  continue
-              path = Path(os.fsdecode(item))
-              if (path.suffix not in ('.kt', '.java')
-                  or len(path.parts) < 5
-                  or path.parts[0] not in ('app', 'business', 'core', 'gesture', 'ocr-plugin', 'ocr-plugin-api')
-                  or 'src' not in path.parts or 'main' not in path.parts
-                  or 'test' in path.parts or 'androidTest' in path.parts):
-                  continue
-              section = classify(path)
-              if section:
-                  if not path.is_file() or path.is_symlink():
-                      raise RuntimeError('Tracked source unavailable: ' + str(path))
-                  files.append((section, path))
+          for path in expected:
+              if not path.is_file() or path.is_symlink():
+                  raise RuntimeError('Tracked source unavailable: ' + str(path))
+              if '\n' in path.as_posix() or '\r' in path.as_posix():
+                  raise RuntimeError('Unsupported newline in source path: ' + repr(str(path)))
+              files.append((classify(path), path))
           files.sort(key=lambda pair: (list(outputs).index(pair[0]), pair[1].as_posix()))
           counts = Counter(section for section, _ in files)
-          if len(files) < 40 or any(counts[section] < 5 for section in outputs):
-              raise RuntimeError('Insufficient source code: ' + str(counts))
+          if Counter(path for _, path in files) != Counter({path: 1 for path in expected}):
+              raise RuntimeError('Classification omitted or duplicated source paths')
 
           destination = Path('pp-export')
           destination.mkdir()
+          separator = b'=' * 88 + b'\n'
+          trailer = b'\n' + b'=' * 88 + b' END SOURCE ' + b'=' * 10 + b'\n'
+
+          def header(filename, count):
+              return (
+                  'FRDM PP — ' + filename + '\n'
+                  'Source commit SHA: ' + head + '\n'
+                  'Complete original source files: ' + str(count) + '\n'
+                  'Total production source files: ' + str(len(expected)) + '\n'
+                  'Format: full repository-relative paths; original byte lengths and SHA-256.\n\n'
+              ).encode('utf-8')
+
+          def record_header(index, count, path, raw):
+              return (
+                  'SOURCE ' + str(index) + '/' + str(count) + ': ' + path.as_posix() + '\n'
+                  'Original SHA256: ' + hashlib.sha256(raw).hexdigest() + '\n'
+                  'Original bytes: ' + str(len(raw)) + '\n'
+              ).encode('utf-8')
+
           for section, filename in outputs.items():
               selected = [path for group, path in files if group == section]
-              text = [
-                  'FRDM PP — ' + filename + '\n',
-                  'Source commit SHA: ' + head + '\n',
-                  'Complete original source files: ' + str(len(selected)) + '\n',
-                  'Source directory hierarchy removed; one complete code body per section.\n\n',
-              ]
-              for index, path in enumerate(selected, 1):
-                  raw = path.read_bytes()
-                  source = raw.decode('utf-8')
-                  if not source.strip():
-                      raise RuntimeError('Empty code: ' + path.name)
-                  text.extend([
-                      '\n' + '=' * 88 + '\n',
-                      'SOURCE ' + str(index) + '/' + str(len(selected)) + ': ' + path.name + '\n',
-                      'Original SHA256: ' + hashlib.sha256(raw).hexdigest() + '\n',
-                      '=' * 88 + '\n',
-                      source,
-                      '' if source.endswith('\n') else '\n',
-                      '\n' + '=' * 88 + ' END SOURCE ' + '=' * 10 + '\n',
-                  ])
               output = destination / filename
-              output.write_text(''.join(text), encoding='utf-8')
-              if output.stat().st_size <= 1024:
-                  raise RuntimeError('Too-small export: ' + filename)
-              print('EXPORT', filename, 'source_files=', len(selected), 'bytes=', output.stat().st_size,
-                    'sha256=', hashlib.sha256(output.read_bytes()).hexdigest())
+              with output.open('wb') as stream:
+                  stream.write(header(filename, len(selected)))
+                  for index, path in enumerate(selected, 1):
+                      raw = path.read_bytes()
+                      raw.decode('utf-8', errors='strict')
+                      stream.write(b'\n' + separator)
+                      stream.write(record_header(index, len(selected), path, raw))
+                      stream.write(separator)
+                      stream.write(raw)
+                      stream.write(trailer)
 
           if {item.name for item in destination.iterdir()} != set(outputs.values()):
               raise RuntimeError('Unexpected output files')
-          print('VERIFIED: repo=ttiaogou/FRDM branch=PP sha=', head, 'files=', len(files),
+
+          # Parse the actual generated TXT bytes, independently comparing every body
+          # with the committed Git blob. Length framing also handles source text that
+          # contains separator-looking lines or has no trailing newline.
+          def verify_exports():
+              seen = set()
+              for section, filename in outputs.items():
+                  selected = [path for group, path in files if group == section]
+                  output = destination / filename
+                  with output.open('rb') as stream:
+                      def require_bytes(wanted):
+                          if stream.read(len(wanted)) != wanted:
+                              raise RuntimeError('Invalid export framing or metadata: ' + filename)
+
+                      require_bytes(header(filename, len(selected)))
+                      for index, path in enumerate(selected, 1):
+                          require_bytes(b'\n' + separator)
+                          git_raw = subprocess.check_output(['git', 'show', head + ':' + path.as_posix()])
+                          require_bytes(record_header(index, len(selected), path, git_raw))
+                          require_bytes(separator)
+                          actual = stream.read(len(git_raw))
+                          if actual != git_raw:
+                              raise RuntimeError('Export differs from committed source: ' + str(path))
+                          require_bytes(trailer)
+                          if path in seen or path not in expected:
+                              raise RuntimeError('Unexpected or duplicate exported path: ' + str(path))
+                          seen.add(path)
+                      if stream.read(1):
+                          raise RuntimeError('Unexpected trailing export bytes: ' + filename)
+              if seen != expected:
+                  raise RuntimeError('Export inventory mismatch: missing=' +
+                                     str(sorted(expected - seen)) + '; extra=' + str(sorted(seen - expected)))
+              return seen
+
+          verified = verify_exports()
+          for section, filename in outputs.items():
+              output = destination / filename
+              print('EXPORT', filename, 'source_files=', counts[section], 'bytes=', output.stat().st_size,
+                    'sha256=', hashlib.sha256(output.read_bytes()).hexdigest())
+          print('VERIFIED: repo=ttiaogou/FRDM branch=PP sha=', head, 'files=', len(verified),
+                'expected=', len(expected), 'missing=0 duplicate=0 content_mismatch=0 coverage=100%',
                 'group_counts=', dict(counts))
           PY
 
