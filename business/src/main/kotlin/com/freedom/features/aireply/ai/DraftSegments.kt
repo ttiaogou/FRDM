@@ -26,13 +26,21 @@ internal object DraftSegments {
             // Do not turn a short multi-grapheme message into a whole-draft write.
             val maximum = minOf(TARGET_MAX, if (start == 0) remaining - 1 else remaining)
             val candidates = (TARGET_MIN..maximum).toList()
-            val preferred = candidates.filter { count ->
+            fun lastUnit(count: Int): String {
                 val boundary = ends[start + count - 1]
                 val previousBoundary = if (start + count == 1) 0 else ends[start + count - 2]
-                isPreferredBoundary(text.substring(previousBoundary, boundary)) ||
+                return text.substring(previousBoundary, boundary)
+            }
+            // Prefer keeping punctuation attached to the preceding phrase, rather
+            // than cutting at the word boundary immediately before it.
+            val punctuation = candidates.filter { isPunctuation(lastUnit(it)) }
+            val wordBoundaries = candidates.filter { count ->
+                val boundary = ends[start + count - 1]
+                val codePoint = lastUnit(count).codePointAt(0)
+                Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) ||
                     (boundary < text.length && words.isBoundary(boundary))
             }
-            val eligible = preferred.ifEmpty { candidates }
+            val eligible = punctuation.ifEmpty { wordBoundaries.ifEmpty { candidates } }
             val count = if (eligible.size == 1) eligible.single()
                 else eligible[chooseRandomInt(0, eligible.lastIndex)]
             val from = if (start == 0) 0 else ends[start - 1]
@@ -42,10 +50,9 @@ internal object DraftSegments {
         return result
     }
 
-    private fun isPreferredBoundary(unit: String): Boolean {
+    private fun isPunctuation(unit: String): Boolean {
         val codePoint = unit.codePointAt(0)
-        return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) ||
-            Character.getType(codePoint) in setOf(
+        return Character.getType(codePoint) in setOf(
                 Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
                 Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
                 Character.INITIAL_QUOTE_PUNCTUATION.toInt(), Character.FINAL_QUOTE_PUNCTUATION.toInt(),
