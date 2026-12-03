@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import verify_boundaries as guard  # noqa: E402
+from tools.architecture import verify_boundaries as guard  # noqa: E402
 from tools.architecture.verify_boundaries import (
     ALLOWED_PROJECT_DEPENDENCIES, EXPECTED_MODULES, kotlin_sources,
     mask_kotlin_non_code, project_dependencies, strip_gradle_comments,
@@ -130,15 +130,8 @@ class ModuleCoverageTest(unittest.TestCase):
 class ModuleBoundaryVerifierTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Read the actual P1 production graph, not hand-written fragments that could miss
-        # renamed sources or detached verifier calls.
-        root = Path(__file__).resolve().parents[2]
-        cls.recovery_code = {
-            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
-                source.read_text(encoding="utf-8")
-            )
-            for source in guard.kotlin_sources(root)
-        }
+        # Share only immutable checkout content, never a detector verdict.
+        cls.recovery_code = dict(guard.kotlin_test_baseline())
 
     def test_p0_authority_guard_protects_core_dependency_direction(self):
         changed = dict(self.recovery_code)
@@ -159,6 +152,34 @@ class ModuleBoundaryVerifierTest(unittest.TestCase):
         self.assertNotIn("GestureCommand(", masked)
         self.assertNotIn("GestureSpec(", masked)
         self.assertIn("actual.dispatchGesture(command)", masked)
+
+        # Same path with different contents must be read and masked again by the
+        # live scanner. A copied baseline must not mutate the shared fixture.
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = "app/src/main/java/Probe.kt"
+            path = root / rel
+            path.parent.mkdir(parents=True)
+            path.write_text('// TaskLease()\nval sample = 1', encoding="utf-8")
+            clean = guard.load_kotlin_source_graph(root)
+            pattern = r"\bTaskLease\s*\("
+            self.assertEqual(0, guard.source_match_count(pattern, clean[rel]))
+            path.write_text('val sample = TaskLease()\nval second = TaskLease()', encoding="utf-8")
+            changed = guard.load_kotlin_source_graph(root)
+            self.assertEqual(2, guard.source_match_count(pattern, changed[rel]))
+            self.assertEqual(0, guard.source_match_count(pattern, clean[rel]))
+            extra = path.with_name("Extra.kt")
+            extra.write_text('class Extra', encoding="utf-8")
+            self.assertIn("app/src/main/java/Extra.kt", guard.load_kotlin_source_graph(root))
+            path.unlink()
+            self.assertNotIn(rel, guard.load_kotlin_source_graph(root))
+        baseline = guard.kotlin_test_baseline()
+        copied = dict(baseline)
+        copied["__isolated_mutation__.kt"] = "TaskLease()"
+        self.assertNotIn("__isolated_mutation__.kt", guard.kotlin_test_baseline())
+        with self.assertRaises(TypeError):
+            baseline["__isolated_mutation__.kt"] = "TaskLease()"
 
     def test_gradle_dependency_parser_ignores_comments(self):
         import tempfile

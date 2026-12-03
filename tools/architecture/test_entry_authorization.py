@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import verify_boundaries as guard  # noqa: E402
+from tools.architecture import verify_boundaries as guard  # noqa: E402
 from tools.architecture.verify_boundaries import kotlin_sources, mask_kotlin_non_code
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,15 +34,15 @@ ENTRY = "core/src/main/kotlin/com/freedom/core/accessibility/api/UnifiedAccessib
 # Count actual symbol occurrences, not comments/literal strings. The session's own
 # declarations count once; only the composition gateway is allowed to call them.
 COUNTS = {
-    "target dispatch": (r"\bdispatchTargetApplicationEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
-    "touch dispatch": (r"\bdispatchGlobalTouchEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
-    "activity dispatch": (r"\bdispatchActivityTransition\s*\(", {SESSION: 1, COMPOSITION: 1}),
-    "task capability construction": (r"\bTaskLease\s*\(", {TASK: 1}),
-    "UI capability construction": (r"\bUiOperationLease\s*\(", {UI: 1}),
-    "task slot": (r"\bvar\s+activeLease\s*:\s*TaskLease\?", {TASK: 1}),
-    "UI slot": (r"\bvar\s+activeLease\s*:\s*UiOperationLease\?", {UI: 1}),
-    "page runtime slot": (r"\bvar\s+pageRuntime\s*:\s*PageRuntimeSessionState\?", {SESSION: 1}),
-    "entry SAM construction/declaration": (r"\bUnifiedAccessibilityEntry\s*\{", {ENTRY: 1, COMPOSITION: 1}),
+    "target dispatch": ("dispatchTargetApplicationEvent", r"\bdispatchTargetApplicationEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "touch dispatch": ("dispatchGlobalTouchEvent", r"\bdispatchGlobalTouchEvent\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "activity dispatch": ("dispatchActivityTransition", r"\bdispatchActivityTransition\s*\(", {SESSION: 1, COMPOSITION: 1}),
+    "task capability construction": ("TaskLease", r"\bTaskLease\s*\(", {TASK: 1}),
+    "UI capability construction": ("UiOperationLease", r"\bUiOperationLease\s*\(", {UI: 1}),
+    "task slot": ("TaskLease", r"\bvar\s+activeLease\s*:\s*TaskLease\?", {TASK: 1}),
+    "UI slot": ("UiOperationLease", r"\bvar\s+activeLease\s*:\s*UiOperationLease\?", {UI: 1}),
+    "page runtime slot": ("PageRuntimeSessionState", r"\bvar\s+pageRuntime\s*:\s*PageRuntimeSessionState\?", {SESSION: 1}),
+    "entry SAM construction/declaration": ("UnifiedAccessibilityEntry", r"\bUnifiedAccessibilityEntry\s*\{", {ENTRY: 1, COMPOSITION: 1}),
 }
 REQUIRED = {
     SERVICE: ("override fun onAccessibilityEvent(event: AccessibilityEvent?) {\n        accessibilityEventForwarder.accept(event)\n    }",
@@ -81,9 +81,9 @@ REQUIRED = {
 }
 def authority_violations(sources):
     issues = []
-    for label, (pattern, expected) in COUNTS.items():
+    for label, (needle, pattern, expected) in COUNTS.items():
         found = {path: count for path, source in sources.items()
-                 if (count := len(re.findall(pattern, source)))}
+                 if needle in source and (count := guard.source_match_count(pattern, source))}
         if found != expected:
             issues.append(f"{label}: expected {expected}, found {found}")
     for path, tokens in REQUIRED.items():
@@ -264,15 +264,8 @@ class ChildOperationAuthorityTest(unittest.TestCase):
 class EntryAuthorizationVerifierTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Read the actual P1 production graph, not hand-written fragments that could miss
-        # renamed sources or detached verifier calls.
-        root = Path(__file__).resolve().parents[2]
-        cls.recovery_code = {
-            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
-                source.read_text(encoding="utf-8")
-            )
-            for source in guard.kotlin_sources(root)
-        }
+        # Share only immutable checkout content, never a detector verdict.
+        cls.recovery_code = dict(guard.kotlin_test_baseline())
 
     def test_greetings_window_sync_must_precede_ui_ownership_even_if_later_fallback_remains(self):
         ai = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"

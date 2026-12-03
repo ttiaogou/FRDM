@@ -325,7 +325,8 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         business = self.files("features") + [self._app + p for p in (
             "adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt",
             "accessibility/gesture/GestureCalibrationController.kt", "adapters/android/gestures/AndroidGestureCalibrationHost.kt")]
-        self.assertFalse([(path, p.pattern) for path in business for p in self._raw if p.search(mask_kotlin_non_code(self.source(path)))])
+        business_codes = [(path, mask_kotlin_non_code(self.source(path))) for path in business]
+        self.assertFalse([(path, p.pattern) for path, code in business_codes for p in self._raw if p.search(code)])
         pipeline = self.source(self._runtime + "GesturePolicyPipeline.kt")
         compiler_path = self._runtime + "GestureCommandCompiler.kt"
         compiler = self.source(compiler_path)

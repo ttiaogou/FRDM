@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import verify_boundaries as guard  # noqa: E402
+from tools.architecture import verify_boundaries as guard  # noqa: E402
 from tools.architecture.verify_boundaries import (
     ALLOWED_PROJECT_DEPENDENCIES, EXPECTED_MODULES, kotlin_sources,
     mask_kotlin_non_code, project_dependencies, strip_gradle_comments,
@@ -194,7 +194,8 @@ def owner_violations(sources):
     masked = {path: mask_kotlin_non_code(code) for path, code in sources.items()}
     for name, owner in DOMAIN_OWNERS.items():
         pattern = r"\b(?:class|object|interface)\s+" + re.escape(name) + r"\b"
-        found = sorted(path for path, code in masked.items() for _ in re.finditer(pattern, code))
+        found = sorted(path for path, code in masked.items() if name in code
+                       for _ in range(guard.source_match_count(pattern, code)))
         if found != [owner]:
             issues.append(name + ": expected " + owner + ", found " + str(found))
     return issues
@@ -418,11 +419,12 @@ def evidence_ownership_violations(sources):
         source = helper_sources[name]
         for method in methods:
             declaration = r"\bfun\s+" + re.escape(method) + r"\s*\("
-            if len(re.findall(declaration, source)) != 1:
+            if guard.source_match_count(declaration, source) != 1:
                 issues.append(name + ": missing or duplicate owner for " + method)
-            if re.search(declaration, runtime) or any(
-                re.search(declaration, other) for other_name, other in helper_sources.items()
-                if other_name != name
+            if guard.source_match_count(declaration, runtime) or any(
+                guard.source_match_count(declaration, other)
+                for other_name, other in helper_sources.items()
+                if other_name != name and method in other
             ):
                 issues.append(name + ": duplicate owner outside helper for " + method)
         for token in FORBIDDEN:
@@ -431,27 +433,29 @@ def evidence_ownership_violations(sources):
     for state in STATE:
         declaration = r"\b(?:val|var)\s+" + re.escape(state) + r"\b"
         if state == "regionRefreshTask":
-            if any(re.search(declaration, source) for source in sources.values()):
+            if any(state in source and guard.source_match_count(declaration, source)
+                   for source in sources.values()):
                 issues.append("Retired region refresh handle reintroduced")
         elif state in PAGE_STATE:
             owner = sources.get(PAGE_OWNER, "")
-            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+            if guard.source_match_count(declaration, runtime) or guard.source_match_count(declaration, owner) != 1:
                 issues.append("Page observation state ownership changed: " + state)
         elif state == "lastMessageFingerprint":
             owner = sources.get(READ_OWNER, "")
-            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+            if guard.source_match_count(declaration, runtime) or guard.source_match_count(declaration, owner) != 1:
                 issues.append("Message read state ownership changed: " + state)
         elif state == "greetingChatBinding":
             owner = sources.get(GREETING_OWNER, "")
-            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+            if guard.source_match_count(declaration, runtime) or guard.source_match_count(declaration, owner) != 1:
                 issues.append("Greeting visit binding state ownership changed: " + state)
         elif state in {"currentSessionBinding", "activePrivateFollowUp"}:
             owner = sources.get(PRIVATE_OWNER, "")
-            if re.search(declaration, runtime) or len(re.findall(declaration, owner)) != 1:
+            if guard.source_match_count(declaration, runtime) or guard.source_match_count(declaration, owner) != 1:
                 issues.append("Private visit binding state ownership changed: " + state)
-        elif len(re.findall(r"\bprivate\s+(?:val|var)\s+" + re.escape(state) + r"\b", runtime)) != 1:
+        elif guard.source_match_count(r"\bprivate\s+(?:val|var)\s+" + re.escape(state) + r"\b", runtime) != 1:
             issues.append("Runtime state declaration changed: " + state)
-        if any(re.search(declaration, source) for source in helper_sources.values()):
+        if any(state in source and guard.source_match_count(declaration, source)
+               for source in helper_sources.values()):
             issues.append("Runtime state duplicated in helper: " + state)
     for path, tokens in WIRING.items():
         for token in tokens:
@@ -654,8 +658,8 @@ def ownership_violations(sources):
         for field in fields:
             declaration = r"\b(?:var|val)\s+" + re.escape(field) + r"\b"
             locations = [
-                name for name, source in sources.items()
-                for _ in re.finditer(declaration, source)
+                name for name, source in sources.items() if field in source
+                for _ in range(guard.source_match_count(declaration, source))
             ]
             if field == "regionRefreshTask":
                 if locations:
@@ -738,15 +742,8 @@ class CrossOwnerStateTest(unittest.TestCase):
 class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Read the actual P1 production graph, not hand-written fragments that could miss
-        # renamed sources or detached verifier calls.
-        root = Path(__file__).resolve().parents[2]
-        cls.recovery_code = {
-            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
-                source.read_text(encoding="utf-8")
-            )
-            for source in guard.kotlin_sources(root)
-        }
+        # Share only immutable checkout content, never a detector verdict.
+        cls.recovery_code = dict(guard.kotlin_test_baseline())
 
     def test_pp_reduction_guard_accepts_current_production_graph(self):
         self.assertEqual(guard.runtime_architecture_reduction_violations(self.recovery_code), [])

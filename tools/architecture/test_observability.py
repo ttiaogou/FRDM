@@ -6,6 +6,7 @@ Original tests remain active until the verified cutover.
 import re
 import subprocess
 import unittest
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,17 +162,28 @@ class RetiredNodeZipEntryTest(unittest.TestCase):
                     issues.append(str(path.relative_to(ROOT)))
         self.assertEqual([], issues)
 
+
+@lru_cache(maxsize=1)
+def _repository_source_snapshot():
+    """One immutable checkout read for the three retired-source reference scans."""
+    entries = []
+    for path in ROOT.rglob("*"):
+        if not path.is_file() or path.suffix not in {".kt", ".java", ".xml", ".aidl", ".json", ".properties", ".kts"}:
+            continue
+        rel = path.relative_to(ROOT)
+        parts = rel.parts
+        if "src" not in parts or "build" in parts or ".git" in parts or ".gradle" in parts:
+            continue
+        entries.append((rel, path.read_text(encoding="utf-8")))
+    return tuple(entries)
+
+
 class RetiredBatchPackagerTest(unittest.TestCase):
     def test_no_retired_packager_reference_in_any_module(self):
         issues = []
-        for path in ROOT.rglob("*"):
-            if not path.is_file() or path.suffix not in {".kt", ".java", ".xml", ".aidl", ".json", ".properties", ".kts"}:
-                continue
-            parts = path.relative_to(ROOT).parts
-            if "src" not in parts or "build" in parts or ".git" in parts or ".gradle" in parts:
-                continue
-            if re.search(r"\bcreateBatchArchive\b", path.read_text(encoding="utf-8")):
-                issues.append(str(path.relative_to(ROOT)))
+        for rel, source in _repository_source_snapshot():
+            if re.search(r"\bcreateBatchArchive\b", source):
+                issues.append(str(rel))
         self.assertEqual([], issues)
         manager = (ROOT / ARCHIVE_MANAGER).read_text(encoding="utf-8")
         self.assertEqual(1, manager.count("fun createExportBundle("))
@@ -184,28 +196,18 @@ class RetiredNodeInspectorTest(unittest.TestCase):
             self.assertFalse((ROOT / path).is_symlink(), path)
         retired = re.compile(r"\b(?:NodeInspectorDialog|NodeCapturePresentationPort|NodeInspectorBoundsMap|NodeInspectorTextFormatter)\b")
         issues = []
-        for path in ROOT.rglob("*"):
-            if not path.is_file() or path.suffix not in {".kt", ".java", ".xml", ".aidl", ".json", ".properties", ".kts"}:
-                continue
-            parts = path.relative_to(ROOT).parts
-            if "src" not in parts or "main" not in parts or "build" in parts or ".git" in parts or ".gradle" in parts:
-                continue
-            if retired.search(path.read_text(encoding="utf-8")):
-                issues.append(str(path.relative_to(ROOT)))
+        for rel, source in _repository_source_snapshot():
+            if "main" in rel.parts and retired.search(source):
+                issues.append(str(rel))
         self.assertEqual([], issues)
 
 class NodeCaptureOwnershipTest(unittest.TestCase):
     def test_retired_broadcasts_callbacks_and_cache_absent_from_production(self):
         retired = re.compile(r"\b(?:LatestAccessibilityNodeDump|ACTION_MANUAL_NODE_CAPTURE|ACTION_HIGHLIGHT_NODE_BOUNDS|ACTION_SHOW_NODE_LAYOUT_BOUNDS|ACTION_CLEAR_NODE_BOUNDS_HIGHLIGHT|EXTRA_NODE_CAPTURE_SOURCE|EXTRA_NODE_PATH|EXTRA_NODE_WINDOW_ID|captureManual|onNodeTreeSnapshot|onSnapshotCaptured|onSnapshotsCaptured)\b")
         issues = []
-        for path in ROOT.rglob("*"):
-            if not path.is_file() or path.suffix not in {".kt", ".java", ".xml", ".aidl", ".json", ".properties", ".kts"}:
-                continue
-            parts = path.relative_to(ROOT).parts
-            if "src" not in parts or "main" not in parts or "build" in parts or ".git" in parts or ".gradle" in parts:
-                continue
-            if retired.search(path.read_text(encoding="utf-8")):
-                issues.append(str(path.relative_to(ROOT)))
+        for rel, source in _repository_source_snapshot():
+            if "main" in rel.parts and retired.search(source):
+                issues.append(str(rel))
         self.assertEqual([], issues)
 
     def test_live_capture_monitor_and_archive_remain_separate(self):

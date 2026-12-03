@@ -16,7 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 from collections import Counter
-from typing import Iterable
+from functools import lru_cache
+from types import MappingProxyType
+from typing import Iterable, Mapping
 
 EXPECTED_MODULES = {
     ":app",
@@ -324,11 +326,23 @@ def test_execution_entry_violations(source: str) -> list[str]:
     return issues
 
 
+@lru_cache(maxsize=1024)
 def mask_kotlin_non_code(source: str) -> str:
     def blank(match: re.Match[str]) -> str:
         return "".join("\n" if char == "\n" else " " for char in match.group(0))
 
     return _KOTLIN_NON_CODE.sub(blank, source)
+
+
+@lru_cache(maxsize=2048)
+def source_match_count(pattern: str, source: str) -> int:
+    """Cache only immutable text/regex matches, never path ownership or a guard verdict."""
+    return len(re.findall(pattern, source))
+
+
+@lru_cache(maxsize=1024)
+def _source_symbol_counts(pattern: re.Pattern[str], source: str) -> tuple[tuple[str, int], ...]:
+    return tuple(sorted(Counter(pattern.findall(source)).items()))
 
 
 def strip_gradle_comments(source: str) -> str:
@@ -427,6 +441,24 @@ def relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
+def load_kotlin_source_graph(root: Path) -> dict[str, str]:
+    """Fresh filesystem inventory and reads, including for temporary mutation roots."""
+    return {
+        relative(path, root): mask_kotlin_non_code(path.read_text(encoding="utf-8"))
+        for path in kotlin_sources(root)
+    }
+
+
+@lru_cache(maxsize=1)
+def kotlin_test_baseline() -> Mapping[str, str]:
+    """Read-only checkout fixture for architecture unittest classes only.
+
+    Mutation tests operate on independent copies. The live guard never uses
+    this snapshot; it always inventories and reads its supplied root again.
+    """
+    return MappingProxyType(load_kotlin_source_graph(Path(__file__).resolve().parents[2]))
+
+
 def inspect_project(root: Path) -> list[str]:
     root = root.resolve()
     issues: list[str] = []
@@ -465,8 +497,7 @@ def inspect_project(root: Path) -> list[str]:
         if missing:
             issues.append(f"{module} is missing expected project dependencies: {sorted(missing)}")
 
-    sources = kotlin_sources(root)
-    code_by_path = {relative(path, root): mask_kotlin_non_code(path.read_text(encoding="utf-8")) for path in sources}
+    code_by_path = load_kotlin_source_graph(root)
 
     # 1b) The OCR runtime must stay inside the separately installed plugin APK.
     host_build_text = strip_gradle_comments((root / "app/build.gradle.kts").read_text(encoding="utf-8"))
@@ -895,7 +926,7 @@ def architecture_authority_violations(code_by_path: dict[str, str]) -> list[str]
     for name, expected in P0_AUTHORITY_DECLARATIONS.items():
         declared = sorted(
             rel for rel, code in production.items()
-            if re.search(rf"\b(?:class|interface)\s+{re.escape(name)}\b", code)
+            if name in code and re.search(rf"\b(?:class|interface)\s+{re.escape(name)}\b", code)
         )
         if declared != [expected]:
             issues.append(
@@ -907,11 +938,14 @@ def architecture_authority_violations(code_by_path: dict[str, str]) -> list[str]
             continue
         constructed: dict[str, int] = {}
         for rel, code in production.items():
+            # Every match requires this literal; retain the exact regex for candidates.
+            if name not in code:
+                continue
             # A class primary constructor declaration is not an invocation.
             body = re.sub(
                 rf"\bclass\s+{re.escape(name)}\b(?=\s*\()", "", code
             )
-            count = len(re.findall(rf"\b{re.escape(name)}\s*\(", body))
+            count = source_match_count(rf"\b{re.escape(name)}\s*\(", body)
             if count:
                 constructed[rel] = count
         expected_constructions = P0_AUTHORITY_CONSTRUCTIONS[name]
@@ -936,7 +970,7 @@ def architecture_authority_violations(code_by_path: dict[str, str]) -> list[str]
             aliases[key] = count
             if key not in P0_LEGACY_AUTHORITY_ALIASES:
                 issues.append(f"P0 architecture authority alias bypass is forbidden: {rel}: {name} as {alias}")
-        if re.search(
+        if "typealias" in code and re.search(
             r"^\s*(?:(?:public|internal|private)\s+)?typealias\s+\w+\s*=\s*"
             r"(?:[A-Za-z_][A-Za-z_0-9]*\.)*"
             r"(?:" + "|".join(map(re.escape, P0_AUTHORITY_DECLARATIONS)) + r")\b",
@@ -1091,7 +1125,7 @@ def runtime_architecture_reduction_violations(code_by_path: dict[str, str]) -> l
                 if excess:
                     issues.append(f"PP reduction: unreviewed core/runtime declarations: {rel}: {dict(excess)}")
         limits = RUNTIME_DEBT_REFERENCE_CEILINGS.get(rel, {})
-        for name, count in sorted(Counter(debt_pattern.findall(code)).items()):
+        for name, count in _source_symbol_counts(debt_pattern, code):
             if count > limits.get(name, 0):
                 issues.append(
                     f"PP reduction: control surface expanded: {rel}: {name} "
@@ -1247,11 +1281,12 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
     approved_execution_owners = {ai_rel: 1, browse_rel: 1}
     execution_owners = {}
     for rel, code in production.items():
-        body = re.sub(r"\bclass\s+TaskExecutionController\b(?=\s*\()", "", code)
-        count = len(re.findall(r"\bTaskExecutionController\s*\(", body))
-        if count:
-            execution_owners[rel] = count
-        if rel != session_rel and rel != task_rel and re.search(
+        if "TaskExecutionController" in code:
+            body = re.sub(r"\bclass\s+TaskExecutionController\b(?=\s*\()", "", code)
+            count = source_match_count(r"\bTaskExecutionController\s*\(", body)
+            if count:
+                execution_owners[rel] = count
+        if rel != session_rel and rel != task_rel and "advanceRunGeneration" in code and re.search(
             r"\.advanceRunGeneration\s*\(", code
         ):
             issues.append(f"P3 run generation must advance only in the session/task coordinators: {rel}")
@@ -1264,7 +1299,7 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
         rel: len(re.findall(r"\bRunSessionCoordinator\s*\(", re.sub(
             r"\bclass\s+RunSessionCoordinator\b(?=\s*\()", "", code
         )))
-        for rel, code in production.items()
+        for rel, code in production.items() if "RunSessionCoordinator" in code
     }
     session_creators = {rel: count for rel, count in session_creators.items() if count}
     if session_creators != {root_rel: 1}:
@@ -1362,8 +1397,8 @@ def unified_recovery_adapter_registration_violations(code_by_path: dict[str, str
         if "/src/main/" in rel and rel.endswith(".kt")
     }
     constructs = {
-        rel: len(re.findall(r"\bPageRecoveryAdapterRegistry\s*\(", code))
-        for rel, code in production.items()
+        rel: source_match_count(r"\bPageRecoveryAdapterRegistry\s*\(", code)
+        for rel, code in production.items() if "PageRecoveryAdapterRegistry" in code
     }
     constructs = {rel: number for rel, number in constructs.items() if number}
     if constructs != {coordinator_rel: 1}:
@@ -1452,9 +1487,9 @@ def unified_recovery_transaction_manager_violations(code_by_path: dict[str, str]
         issues.append("P6 AI retryable unread, unexpected page and UNKNOWN must use six managed recovery call sites")
 
     constructed = {
-        rel: len(re.findall(r"\bUnifiedRecoveryTransactionManager\s*\(", code))
+        rel: source_match_count(r"\bUnifiedRecoveryTransactionManager\s*\(", code)
         for rel, code in code_by_path.items()
-        if "/src/main/" in rel and rel.endswith(".kt")
+        if "/src/main/" in rel and rel.endswith(".kt") and "UnifiedRecoveryTransactionManager" in code
     }
     # Strip the class declaration from the one legitimate source.
     constructed[manager_rel] = len(re.findall(
@@ -1610,6 +1645,9 @@ def android_ui_mutation_bypass_violations(code_by_path: dict[str, str]) -> list[
 
     for rel, code in sorted(code_by_path.items()):
         if "/src/main/" not in rel or not rel.endswith(".kt"):
+            continue
+        # All three original patterns require one of these method literals.
+        if not any(name in code for name in ("performAction", "performGlobalAction", "dispatchGesture")):
             continue
         for match in call.finditer(code):
             receiver = re.sub(r"\s+", "", match.group("receiver"))
@@ -1773,7 +1811,7 @@ def unified_accessibility_entry_violations(code_by_path: dict[str, str]) -> list
     }
     callback_declarations = sorted(
         rel for rel, code in production.items()
-        if re.search(r"\boverride\s+fun\s+onAccessibilityEvent\s*\(", code)
+        if "onAccessibilityEvent" in code and re.search(r"\boverride\s+fun\s+onAccessibilityEvent\s*\(", code)
     )
     service_rel = "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt"
     if callback_declarations != [service_rel]:
@@ -1889,16 +1927,19 @@ def automatic_recovery_hard_boundary_violations(code_by_path: dict[str, str]) ->
         "TieredManualHandoffQuietPeriod.kt",
         "AccountBrowseManualHandoffCoordinator.kt",
     }
-    legacy_symbols = re.compile(
-        r"\b(?:TieredManualHandoffQuietPeriod|AccountBrowseManualHandoffCoordinator|"
-        r"allowManualResume|cancelManualTouchResume|scheduleManualTouchResume|"
-        r"manualRecoveryLock|manualHandoffLock|manualResumeRequired|"
-        r"manualRecoveryRequired|recoveryRetryExhausted)\b"
+    legacy_names = (
+        "TieredManualHandoffQuietPeriod", "AccountBrowseManualHandoffCoordinator",
+        "allowManualResume", "cancelManualTouchResume", "scheduleManualTouchResume",
+        "manualRecoveryLock", "manualHandoffLock", "manualResumeRequired",
+        "manualRecoveryRequired", "recoveryRetryExhausted",
     )
+    legacy_symbols = re.compile(r"\b(?:" + "|".join(map(re.escape, legacy_names)) + r")\b")
     for rel, code in sorted(code_by_path.items()):
         if "/src/main/" not in rel or not rel.endswith(".kt"):
             continue
-        if Path(rel).name in legacy_files or legacy_symbols.search(code):
+        if Path(rel).name in legacy_files or (
+            any(name in code for name in legacy_names) and legacy_symbols.search(code)
+        ):
             issues.append(f"Legacy manual recovery is forbidden in production: {rel}")
 
     scheduler_rel = "business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduler.kt"
@@ -2185,8 +2226,9 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     policy = prefix + "ports/ChatSessionManagementPolicy.kt"
     executor = prefix + "ReceivedGreetingsTaskExecutor.kt"
     memory_owners = [
-        path for path, code in code_by_path.items() if "/src/main/" in path
-        for _ in re.finditer(r"\bMomoReceivedGreetingsEntryPositionMemory\s*\(\s*\)", code)
+        path for path, code in code_by_path.items()
+        if "/src/main/" in path and "MomoReceivedGreetingsEntryPositionMemory" in code
+        for _ in range(source_match_count(r"\bMomoReceivedGreetingsEntryPositionMemory\s*\(\s*\)", code))
     ]
     if memory_owners != [adapter]:
         issues.append("L09 position memory must have exactly one adapter owner")

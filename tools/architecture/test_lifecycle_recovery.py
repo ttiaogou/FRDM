@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import verify_boundaries as guard  # noqa: E402
+from tools.architecture import verify_boundaries as guard  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -166,15 +166,8 @@ class RecoveryAdmissionTest(unittest.TestCase):
 class LifecycleRecoveryVerifierTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Read the actual P1 production graph, not hand-written fragments that could miss
-        # renamed sources or detached verifier calls.
-        root = Path(__file__).resolve().parents[2]
-        cls.recovery_code = {
-            source.relative_to(root).as_posix(): guard.mask_kotlin_non_code(
-                source.read_text(encoding="utf-8")
-            )
-            for source in guard.kotlin_sources(root)
-        }
+        # Share only immutable checkout content, never a detector verdict.
+        cls.recovery_code = dict(guard.kotlin_test_baseline())
 
     def test_automatic_recovery_hard_guards_accept_current_production_graph(self):
         self.assertEqual(
