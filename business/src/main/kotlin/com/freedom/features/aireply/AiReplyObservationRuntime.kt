@@ -187,7 +187,9 @@ class AiReplyObservationRuntime(
     private val privateImageResourceCount: () -> Int = { 0 },
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
     /** Requests an independent read of a held greeting route; never grants write authority. */
-    private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false }
+    private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false },
+    /** Diagnostic-only exact trigger ingress; no UI or recovery authority. */
+    private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog
 ) {
     /** Private evidence only; logging is not a recovery decision or operation permit. */
     private fun recordPrivateUnreadDiagnostic(
@@ -468,6 +470,30 @@ class AiReplyObservationRuntime(
                         snapshot = snapshot
                     )
                 )
+            },
+            onFault = { reason, attempts, snapshot ->
+                if (sessionRunStarted && !receivedGreetingsTaskActive && isAiReplyActive()) {
+                    val anchor = snapshot?.let {
+                        it.sessionListNavigationTarget?.nodeTarget?.window ?: it.messageListTarget?.window
+                            ?: it.inputFieldTarget?.window ?: it.chatListCandidates.firstOrNull()?.rowTarget?.window
+                    }?.takeIf {
+                        it.packageName == targetPackage() && it.windowId >= 0 && it.generation > 0L &&
+                            snapshot?.packageName == it.packageName && snapshot.activityClass == it.activityClass &&
+                            snapshot.windowGeneration == it.generation
+                    }
+                    onStartupPageFault(RunDiagnosticInput(
+                        eventType = "PRIVATE_STARTUP_BLOCKED", level = RunLogLevel.WARN,
+                        category = RunLogCategory.TASK, component = "AiReplyStartup",
+                        message = "Startup proof unfinished;attempts=$attempts;state=${sessionManagerState.name};" +
+                            "checkpointPending=${recoveryContext.pending};leaseOwned=${ownsTask(PRIVATE_MESSAGES_TASK_ID)}",
+                        taskId = PRIVATE_MESSAGES_TASK_ID, traceId = java.util.UUID.randomUUID().toString(),
+                        requestGeneration = currentRunGeneration(), reason = reason, result = "UNKNOWN",
+                        currentState = sessionManagerState.name, packageName = targetPackage(),
+                        windowId = anchor?.windowId ?: -1, activityClass = anchor?.activityClass,
+                        pageGeneration = anchor?.generation ?: -1L, windowGeneration = anchor?.generation ?: -1L,
+                        evidenceMissingReason = if (anchor == null) "TRIGGER_WINDOW_UNCONFIRMED" else null
+                    ))
+                }
             },
             onTimedOut = {
                 if (sessionRunStarted && !receivedGreetingsTaskActive) {
@@ -2839,9 +2865,7 @@ class AiReplyObservationRuntime(
                     pageSelectedPrivateStartupVerificationPending = false
                     onLog("AI 启动导航[CHECKPOINT_RECOVERY_HANDOFF]：列表检查点及原任务租约已复核；" +
                         "启动工作区尚未确认，交回原启动验证器采集三次新鲜证据；保留原遍历游标，不直接执行列表动作")
-                    if (!startupReadinessCoordinator.resumeAfterPageRecovery()) {
-                        startupReadinessCoordinator.beginVerificationIfNeeded()
-                    }
+                    startupReadinessCoordinator.continueVerificationIfIdle(inspection, expectedInitialStart = true)
                 } else if (!startupReadinessCoordinator.resumeAfterPageRecovery()) {
                     handleSessionListPage(inspection)
                 }
@@ -3074,16 +3098,17 @@ class AiReplyObservationRuntime(
         ) {
             // Start the existing verification only after fresh private-list evidence and
             // successful lease admission. Do not substitute classification for its proof.
-            if (pageSelectedPrivateStartupVerificationPending &&
-                !receivedGreetingsTaskActive && !recoveryContext.pending &&
+            if (!receivedGreetingsTaskActive && !recoveryContext.pending &&
+                !receivedGreetingsOwnershipRecheckPending && !userInteractionActive &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 inspection.packageName == targetPackage() &&
                 inspection.pageKind == ChatPageKind.CHAT_LIST &&
                 matchedRouteId == messageListRecoveryRoute.routeId &&
                 ownsTask(PRIVATE_MESSAGES_TASK_ID)
             ) {
+                val expectedInitialStart = pageSelectedPrivateStartupVerificationPending
                 pageSelectedPrivateStartupVerificationPending = false
-                startupReadinessCoordinator.beginVerificationIfNeeded()
+                startupReadinessCoordinator.continueVerificationIfIdle(inspection, expectedInitialStart)
             }
             // Startup page events are useful readiness signals, but a raw CHAT_LIST classification
             // must not bypass the Message-tab/viewport proof owned by the startup gate.

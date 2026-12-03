@@ -24,7 +24,8 @@ internal class AiReplyStartupReadinessCoordinator(
     private val onConfirmed: (ChatPageSnapshot) -> Unit,
     private val onTimedOut: () -> Unit,
     private val onLog: (String) -> Unit,
-    private val foregroundQuietRemainingMs: () -> Long = { 0L }
+    private val foregroundQuietRemainingMs: () -> Long = { 0L },
+    private val onFault: (String, Int, ChatPageSnapshot?) -> Unit = { _, _, _ -> }
 ) {
     companion object {
         private const val MAX_STARTUP_MESSAGE_TAB_RETRIES = 75
@@ -37,6 +38,7 @@ internal class AiReplyStartupReadinessCoordinator(
 
     private var task: ScheduledTask? = null
     private var generation = 0L
+    private var taskTicket = 0L
     private var retryCount = 0
     private var suspendedForRecovery = false
     private var verificationStarted = false
@@ -128,6 +130,46 @@ internal class AiReplyStartupReadinessCoordinator(
         beginVerification()
     }
 
+    /**
+     * Called only after the runtime has independently confirmed the ordinary inbox
+     * and its lease, and no checkpoint or other task owns the observation.
+     * An orphaned probe must not silently retain verificationStarted forever.
+     * Never reset a consumed navigation allowance or borrow old stable samples.
+     */
+    fun continueVerificationIfIdle(snapshot: ChatPageSnapshot, expectedInitialStart: Boolean) {
+        if (!initializationPending || workAreaConfirmed || !isSessionRunStarted() || !isAiReplyActive()) return
+        if (resumeAfterPageRecovery() || task != null) return
+        if (!verificationStarted) {
+            if (!expectedInitialStart) reportFault("UNKNOWN_STARTUP_CONTINUATION_LOST", snapshot)
+            beginVerificationIfNeeded()
+            return
+        }
+        reportFault("UNKNOWN_STARTUP_CONTINUATION_LOST", snapshot)
+        onLog("AI 启动导航[CONTINUATION_REARMED]：原启动验证未完成且无待执行回调；保留点击额度，重新取得新鲜证据")
+        cancelRecovery()
+        if (timedOut) {
+            timedOut = false
+            retryCount = 0
+        }
+        scheduleRetry(generation, "启动验证续接回调缺失；重新采集页面", snapshot)
+    }
+
+    /** Observation only; an evidence failure must not block recovery. */
+    private fun reportFault(reason: String, snapshot: ChatPageSnapshot?) {
+        runCatching { onFault(reason, retryCount, snapshot) }
+    }
+
+    /** A cancelled old callback must never clear its replacement's pending handle. */
+    private fun scheduleProbeTask(delayMs: Long, expectedGeneration: Long, probe: () -> Unit) {
+        val ticket = ++taskTicket
+        task = scheduler.schedule(delayMs) {
+            if (expectedGeneration != generation || ticket != taskTicket || task == null) return@schedule
+            task = null
+            if (!isSessionRunStarted() || !isAiReplyActive()) return@schedule
+            probe()
+        }
+    }
+
     /** Starts bounded Activity readiness and Message-tab verification. */
     fun beginVerification() {
         verificationStarted = true
@@ -155,7 +197,7 @@ internal class AiReplyStartupReadinessCoordinator(
         if (fresh == null || fresh.packageName != targetPackage() ||
             !chatPagePort.supportsTargetPackage(fresh.packageName)
         ) {
-            scheduleRetry(expectedGeneration, "目标应用窗口/Activity尚未就绪")
+            scheduleRetry(expectedGeneration, "目标应用窗口/Activity尚未就绪", fresh)
             return
         }
 
@@ -167,7 +209,8 @@ internal class AiReplyStartupReadinessCoordinator(
         ) {
             scheduleRetry(
                 expectedGeneration,
-                "尚未取得可验证的底部消息标签和屏幕边界；Activity=${fresh.activityClass.substringAfterLast('.') }"
+                "尚未取得可验证的底部消息标签和屏幕边界；Activity=${fresh.activityClass.substringAfterLast('.') }",
+                fresh
             )
             return
         }
@@ -179,25 +222,25 @@ internal class AiReplyStartupReadinessCoordinator(
                 onLog("AI 启动导航[INBOX_ALREADY_VISIBLE]：当前已是消息会话列表；不重复点击标签，开始新鲜视口稳定复核")
                 beginListStability(fresh, expectedGeneration, stableSamples = 1)
             } else {
-                scheduleRetry(expectedGeneration, "已识别消息列表，但视口尚未与底部消息标签形成有效位置关系")
+                scheduleRetry(expectedGeneration, "已识别消息列表，但视口尚未与底部消息标签形成有效位置关系", fresh)
             }
             return
         }
 
         if (fresh.pageKind != ChatPageKind.NON_CHAT) {
-            scheduleRetry(expectedGeneration, "当前页面类型=${fresh.pageKind.name}；尚不能安全确认消息工作区入口")
+            scheduleRetry(expectedGeneration, "当前页面类型=${fresh.pageKind.name}；尚不能安全确认消息工作区入口", fresh)
             return
         }
 
         if (tapAttempts >= MAX_STARTUP_MESSAGE_TAB_TAPS) {
-            scheduleRetry(expectedGeneration, "消息标签导航点击次数已达上限；等待页面自行完成切换")
+            scheduleRetry(expectedGeneration, "消息标签导航点击次数已达上限；等待页面自行完成切换", fresh)
             return
         }
 
         // The same Android foreground clock already owns the quiet period. Do not
         // consume a navigation request/preview while that known gate is closed.
         if (runCatching(foregroundQuietRemainingMs).getOrDefault(0L) > 0L) {
-            scheduleRetry(expectedGeneration, "启动保护静默观察中；只读等待，不申请消息标签手势")
+            scheduleRetry(expectedGeneration, "启动保护静默观察中；只读等待，不申请消息标签手势", fresh)
             return
         }
 
@@ -216,7 +259,7 @@ internal class AiReplyStartupReadinessCoordinator(
         }.getOrDefault(false)
         submissionReturned = true
         if (!submitted) {
-            scheduleRetry(expectedGeneration, "主界面已出现，但消息标签目标尚未通过适配器的双快照校验")
+            scheduleRetry(expectedGeneration, "主界面已出现，但消息标签目标尚未通过适配器的双快照校验", fresh)
             return
         }
 
@@ -227,9 +270,8 @@ internal class AiReplyStartupReadinessCoordinator(
             "AI 启动导航[TAP_SUBMITTED]：已提交消息标签导航；" +
                 "等待手势完成和新鲜页面快照；tap=$tapAttempts/$MAX_STARTUP_MESSAGE_TAB_TAPS"
         )
-        task = scheduler.schedule(STARTUP_NAVIGATION_VERIFY_DELAY_MS) {
-            task = null
-            if (expectedGeneration == generation) verifyAfterTap(expectedGeneration)
+        scheduleProbeTask(STARTUP_NAVIGATION_VERIFY_DELAY_MS, expectedGeneration) {
+            verifyAfterTap(expectedGeneration)
         }
         immediateOutcome?.let { onMessageTabGestureOutcome(expectedGeneration, attemptId, it) }
     }
@@ -271,7 +313,7 @@ internal class AiReplyStartupReadinessCoordinator(
         val before = beforeTap
         val after = inspectFreshPageSnapshot()
         if (before == null || after == null || after.packageName != targetPackage()) {
-            scheduleRetry(expectedGeneration, "点击后未能取得目标应用的新鲜页面快照")
+            scheduleRetry(expectedGeneration, "点击后未能取得目标应用的新鲜页面快照", after)
             return
         }
 
@@ -304,7 +346,7 @@ internal class AiReplyStartupReadinessCoordinator(
                     "sameContext=$sameNavigationContext；positionCrossValidated=$positionCrossValidated；" +
                     "sameInboxPosition=$sameExistingInboxPosition；navigatedIntoInbox=$navigatedIntoInbox"
             )
-            scheduleRetry(expectedGeneration, "点击后位置/结构证据尚未确认")
+            scheduleRetry(expectedGeneration, "点击后位置/结构证据尚未确认", after)
             return
         }
 
@@ -325,8 +367,7 @@ internal class AiReplyStartupReadinessCoordinator(
 
     private fun scheduleListStabilitySample(expectedGeneration: Long) {
         if (task != null || expectedGeneration != generation) return
-        task = scheduler.schedule(STARTUP_STABILITY_CONFIRM_DELAY_MS) {
-            task = null
+        scheduleProbeTask(STARTUP_STABILITY_CONFIRM_DELAY_MS, expectedGeneration) {
             verifyListStability(expectedGeneration)
         }
     }
@@ -362,9 +403,17 @@ internal class AiReplyStartupReadinessCoordinator(
                 tabBounds != null && displayBounds != null &&
                 isMessageViewportPositionedAgainstTab(fresh, tabBounds, displayBounds)
             ) {
-                beginListStability(fresh, expectedGeneration, stableSamples = 1)
+                // Changing but individually valid samples are still unsuccessful
+                // verification attempts. Preserve the existing stability cadence,
+                // but apply the same bounded attempt budget and recovery handoff.
+                if (retryCount >= MAX_STARTUP_MESSAGE_TAB_RETRIES) {
+                    scheduleRetry(expectedGeneration, "消息列表结构持续不稳定", fresh)
+                } else {
+                    retryCount++
+                    beginListStability(fresh, expectedGeneration, stableSamples = 1)
+                }
             } else {
-                scheduleRetry(expectedGeneration, "稳定复核期间消息页面或位置证据暂时丢失")
+                scheduleRetry(expectedGeneration, "稳定复核期间消息页面或位置证据暂时丢失", fresh)
             }
             return
         }
@@ -393,10 +442,11 @@ internal class AiReplyStartupReadinessCoordinator(
         onConfirmed(snapshot)
     }
 
-    private fun scheduleRetry(expectedGeneration: Long, reason: String) {
+    private fun scheduleRetry(expectedGeneration: Long, reason: String, snapshot: ChatPageSnapshot? = null) {
         if (expectedGeneration != generation || task != null || workAreaConfirmed || timedOut) return
         if (retryCount >= MAX_STARTUP_MESSAGE_TAB_RETRIES) {
             timedOut = true
+            reportFault("UNKNOWN_STARTUP_PROOF_EXHAUSTED", snapshot)
             onTimedOut()
             onLog(
                 "AI 启动导航[TIMEOUT]：${MAX_STARTUP_MESSAGE_TAB_RETRIES} 次新鲜页面复核仍未确认消息工作区域；" +
@@ -409,9 +459,8 @@ internal class AiReplyStartupReadinessCoordinator(
             "AI 启动导航[RETRY]：$reason；retry=$retryCount/$MAX_STARTUP_MESSAGE_TAB_RETRIES；" +
                 "${STARTUP_MESSAGE_TAB_RETRY_DELAY_MS}ms 后重新采集页面，不复用旧快照"
         )
-        task = scheduler.schedule(STARTUP_MESSAGE_TAB_RETRY_DELAY_MS) {
-            task = null
-            if (expectedGeneration == generation) runProbe(expectedGeneration)
+        scheduleProbeTask(STARTUP_MESSAGE_TAB_RETRY_DELAY_MS, expectedGeneration) {
+            runProbe(expectedGeneration)
         }
     }
 }

@@ -827,6 +827,27 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             onLog = addLog,
             onDiagnosticLog = addDiagnosticLog,
+            onStartupPageFault = { input ->
+                // Use the same run-scoped typed ingress and exact trigger capture as
+                // the private follow-up fault path. Never substitute the latest window.
+                val runId = diagnostics.activeRunId()
+                val taskId = input.taskId
+                val generation = input.requestGeneration
+                if (runId != null && taskId != null && generation != null &&
+                    generation == runSessionCoordinator.currentRunGeneration()
+                ) {
+                    val sequence = diagnostics.recordPageAnomalyTrigger(runId, input)
+                    if (sequence != null) {
+                        if ((input.windowId ?: -1) < 0 || (input.pageGeneration ?: -1L) < 0L) {
+                            diagnostics.recordPageAnomalyUnavailable(runId, taskId, null, sequence,
+                                "NODE_TRIGGER_WINDOW_UNCONFIRMED")
+                        } else {
+                            momoSocialAdapter.captureAnomalyPage(taskId, generation,
+                                "PRIVATE_STARTUP_BLOCKED:${input.reason}", expectedTriggerSequence = sequence)
+                        }
+                    }
+                }
+            },
             onVerifiedGreetingEntryRouteRecheck = {
                 runSessionCoordinator.requestHeldPageObservation("AI_REPLY_RECEIVED_GREETINGS")
             },

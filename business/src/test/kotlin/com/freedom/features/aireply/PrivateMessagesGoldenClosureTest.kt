@@ -261,6 +261,8 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("LOST_CONTINUATION")
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
         GoldenRuntimeFailureInjections.verifyOwnedPrivateIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling()
         GoldenRuntimeFailureInjections.verifyUnboundPrivateRecoveryVetoesFinalWrites()
@@ -1641,8 +1643,9 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         /** E1: real cold durable-list restore, not an injected startup/recovery flag. */
-        fun verifyColdCheckpointRecoveryRestartsPendingStartupProof() {
+        fun verifyColdCheckpointRecoveryRestartsPendingStartupProof(fault: String? = null) {
             val scheduler = FakeScheduler()
+            val startupFaults = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
             val logs = ArrayList<String>()
             val manager = UnifiedRecoveryTransactionManager({ 0L }, onLog = logs::add)
@@ -1714,6 +1717,7 @@ internal object GoldenRuntimeFailureInjections {
                 taskCoordinator = tasks, recoveryTransactionManager = manager,
                 privateMessagesCheckpointRepository = repository,
                 pageSelectedStartup = true,
+                onStartupPageFault = startupFaults::add,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
@@ -1735,10 +1739,51 @@ internal object GoldenRuntimeFailureInjections {
             observeRecovery(runtime)
             assertTrue(commands.isEmpty())
             assertEquals(0, port.sessionListSamples)
+            if (fault == "LOST_CONTINUATION") {
+                // Simulate a lost/cancelled startup timer without setting production
+                // proof or lease flags. One real fresh observation must rearm it.
+                val stale = scheduler.pendingCallback(300L)
+                val coordinator = AiReplyObservationRuntime::class.java
+                    .getDeclaredMethod("getStartupReadinessCoordinator").apply { isAccessible = true }
+                    .invoke(runtime) as AiReplyStartupReadinessCoordinator
+                coordinator.cancelRecovery()
+                observeRecovery(runtime)
+                assertEquals("UNKNOWN_STARTUP_CONTINUATION_LOST", startupFaults.single().reason)
+                assertTrue(scheduler.hasPendingDelay(400L))
+                stale() // old cancelled callback must not retire the replacement timer
+                assertTrue(scheduler.hasPendingDelay(400L))
+                observeRecovery(runtime)
+                assertEquals(1, startupFaults.size)
+                assertTrue(commands.isEmpty())
+                assertEquals(0, port.sessionListSamples)
+            } else if (fault == "UNSTABLE_PROOF") {
+                // Every sample is individually legal but no three are stable.
+                // Exhaust the existing budget without an external page event.
+                repeat(76) { index ->
+                    port.page = inbox.copy(chatListViewport =
+                        ScreenRect(0, 120, 720, if (index % 2 == 0) 1470 else 1480))
+                    scheduler.runNextWithDelay(300L)
+                    assertTrue(commands.isEmpty())
+                    assertEquals(0, port.sessionListSamples)
+                }
+                assertEquals("UNKNOWN_STARTUP_PROOF_EXHAUSTED", startupFaults.single().reason)
+                assertTrue(logs.any { it.contains("READINESS_TIMEOUT") })
+                port.page = inbox
+            }
+            if (fault != null) {
+                val evidence = startupFaults.single()
+                assertEquals(PrivateMessagesTaskController.TASK_ID, evidence.taskId)
+                assertEquals(0L, evidence.requestGeneration)
+                assertEquals(1, evidence.windowId)
+                assertEquals(1L, evidence.pageGeneration)
+                assertEquals("UNKNOWN", evidence.result)
+            }
             awaitStage("startup proof and list sample") { port.pendingSessionListSample != null }
             assertTrue(logs.any { it.contains("AI 启动导航[STABILITY_SAMPLE]") })
             assertTrue(logs.any { it.contains("AI 启动导航[CONFIRMED]") })
-            assertEquals(1, logs.count { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
+            assertEquals(if (fault == "UNSTABLE_PROOF") 2 else 1,
+                logs.count { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
+            assertEquals(if (fault == null) 0 else 1, startupFaults.size)
             assertEquals(0, port.messageWorkAreaEntryAttempts)
             assertTrue(commands.isEmpty())
             assertEquals(1, port.sessionListSamples)
