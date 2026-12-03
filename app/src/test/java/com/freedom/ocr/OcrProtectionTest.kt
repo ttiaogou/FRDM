@@ -177,17 +177,15 @@ class OcrProtectionTest {
 
     @Test
     fun recognizedTextWithVisualMarkerIsAmbiguous() {
-        assertEquals(
-            MessageContentQuality.AMBIGUOUS,
-            MomoOcrQualityPolicy.classify("在吗${MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL}")
+        assertRecognizedTextIsAmbiguous(
+            "在吗${MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL}"
         )
     }
 
     @Test
     fun recognizedTextWithPunctuationMarkerIsAmbiguous() {
-        assertEquals(
-            MessageContentQuality.AMBIGUOUS,
-            MomoOcrQualityPolicy.classify("你好${MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL}")
+        assertRecognizedTextIsAmbiguous(
+            "你好${MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL}"
         )
     }
 
@@ -198,10 +196,13 @@ class OcrProtectionTest {
 
     @Test
     fun recognizedTextWithUncertainLineMarkerIsAmbiguous() {
-        assertEquals(
-            MessageContentQuality.AMBIGUOUS,
-            MomoOcrQualityPolicy.classify("${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a")
+        assertRecognizedTextIsAmbiguous(
+            "${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a"
         )
+    }
+
+    private fun assertRecognizedTextIsAmbiguous(input: String) {
+        assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(input))
     }
 
     @Test
