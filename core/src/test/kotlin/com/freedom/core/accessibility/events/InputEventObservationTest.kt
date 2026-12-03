@@ -74,6 +74,28 @@ class DefaultAccessibilityEventRoutePolicyTest {
 }
 
 class InputOriginClassifierTest {
+    private fun assertStaleTapFeedbackIsInternal(
+        actionId: String,
+        eventWindow: Int,
+        pageGeneration: Long,
+        eventTime: Long
+    ) {
+        val classifier = InputOriginClassifier()
+        classifier.registerDispatchGesture(
+            actionId, TARGET_PACKAGE, ACTIVITY, 7L, 12, tap(242f, 883f), 10_000L
+        )
+        classifier.settleDispatchGesture(actionId, completed = true, settledAtUptimeMs = 10_180L)
+
+        val decision = classifier.classify(
+            event(AccessibilityEventType.VIEW_CLICKED, eventTime, ScreenRect(0, 832, 720, 979), eventWindow),
+            ACTIVITY,
+            pageGeneration
+        )
+
+        assertEquals("action=$actionId window=$eventWindow generation=$pageGeneration time=$eventTime",
+            InputOrigin.APPLICATION_INTERNAL, decision.origin)
+    }
+
     @Test
     fun clickInsideRegisteredTapTargetIsSelfInjected() {
         val classifier = InputOriginClassifier()
@@ -126,53 +148,17 @@ class InputOriginClassifierTest {
 
     @Test
     fun clickFromDifferentPageGenerationCannotMatchOldDispatch() {
-        val classifier = InputOriginClassifier()
-        classifier.registerDispatchGesture(
-            "tap-3", TARGET_PACKAGE, ACTIVITY, 7L, 12, tap(242f, 883f), 10_000L
-        )
-        classifier.settleDispatchGesture("tap-3", completed = true, settledAtUptimeMs = 10_180L)
-
-        val decision = classifier.classify(
-            event(AccessibilityEventType.VIEW_CLICKED, 10_180L, ScreenRect(0, 832, 720, 979), 12),
-            ACTIVITY,
-            8L
-        )
-
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
+        assertStaleTapFeedbackIsInternal("tap-3", eventWindow = 12, pageGeneration = 8L, eventTime = 10_180L)
     }
 
     @Test
     fun clickFromDifferentWindowCannotMatchOldDispatch() {
-        val classifier = InputOriginClassifier()
-        classifier.registerDispatchGesture(
-            "tap-4", TARGET_PACKAGE, ACTIVITY, 7L, 12, tap(242f, 883f), 10_000L
-        )
-        classifier.settleDispatchGesture("tap-4", completed = true, settledAtUptimeMs = 10_180L)
-
-        val decision = classifier.classify(
-            event(AccessibilityEventType.VIEW_CLICKED, 10_180L, ScreenRect(0, 832, 720, 979), 13),
-            ACTIVITY,
-            7L
-        )
-
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
+        assertStaleTapFeedbackIsInternal("tap-4", eventWindow = 13, pageGeneration = 7L, eventTime = 10_180L)
     }
 
     @Test
     fun clickOutsideActionTimeWindowCannotMatch() {
-        val classifier = InputOriginClassifier()
-        classifier.registerDispatchGesture(
-            "tap-5", TARGET_PACKAGE, ACTIVITY, 7L, 12, tap(242f, 883f), 10_000L
-        )
-        classifier.settleDispatchGesture("tap-5", completed = true, settledAtUptimeMs = 10_180L)
-
-        val decision = classifier.classify(
-            event(AccessibilityEventType.VIEW_CLICKED, 20_000L, ScreenRect(0, 832, 720, 979), 12),
-            ACTIVITY,
-            7L
-        )
-
-        assertEquals(InputOrigin.APPLICATION_INTERNAL, decision.origin)
+        assertStaleTapFeedbackIsInternal("tap-5", eventWindow = 12, pageGeneration = 7L, eventTime = 20_000L)
     }
 
     @Test

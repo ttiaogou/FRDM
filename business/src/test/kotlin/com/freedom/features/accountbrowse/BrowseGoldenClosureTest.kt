@@ -1226,100 +1226,79 @@ class AccountBrowseStateMachineTest {
 }
 
 class DetailDwellScrollPolicyTest {
+    private fun assertDwellScrollDecision(
+        expected: Boolean,
+        isScrollEvent: Boolean,
+        isDetailActivity: Boolean,
+        isDetailDwell: Boolean,
+        isRecyclerView: Boolean,
+        elapsedMs: Long
+    ) {
+        val actual = DetailDwellScrollPolicy.shouldIgnore(
+            isScrollEvent = isScrollEvent,
+            isDetailActivity = isDetailActivity,
+            isDetailDwell = isDetailDwell,
+            isRecyclerView = isRecyclerView,
+            elapsedSinceDwellStartMs = elapsedMs
+        )
+        val scenario = "scroll=$isScrollEvent activity=$isDetailActivity dwell=$isDetailDwell recycler=$isRecyclerView elapsedMs=$elapsedMs"
+        assertEquals(scenario, expected, actual)
+    }
+
 
     @Test
     fun ignoresRecyclerViewScrollImmediatelyAfterDetailDwellStarts() {
-        assertTrue(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 500L
-            )
+        assertDwellScrollDecision(
+            expected = true, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = 500L
         )
     }
 
     @Test
     fun ignoresScrollUntilGracePeriodBoundary() {
-        assertTrue(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 1_999L
-            )
+        assertDwellScrollDecision(
+            expected = true, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = 1_999L
         )
     }
 
     @Test
     fun doesNotIgnoreScrollAtOrAfterGracePeriodBoundary() {
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 2_000L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = 2_000L
         )
     }
 
     @Test
     fun doesNotIgnoreScrollOutsideDetailDwell() {
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = false,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 500L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = false, isRecyclerView = true, elapsedMs = 500L
         )
     }
 
     @Test
     fun doesNotIgnoreNonRecyclerViewOrNonScrollEvents() {
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = false,
-                elapsedSinceDwellStartMs = 500L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = false, elapsedMs = 500L
         )
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = false,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 500L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = false, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = 500L
         )
     }
 
     @Test
     fun doesNotIgnoreEventsFromOtherActivitiesOrNegativeElapsedTime() {
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = false,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = 500L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = true, isDetailActivity = false,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = 500L
         )
-        assertFalse(
-            DetailDwellScrollPolicy.shouldIgnore(
-                isScrollEvent = true,
-                isDetailActivity = true,
-                isDetailDwell = true,
-                isRecyclerView = true,
-                elapsedSinceDwellStartMs = -1L
-            )
+        assertDwellScrollDecision(
+            expected = false, isScrollEvent = true, isDetailActivity = true,
+            isDetailDwell = true, isRecyclerView = true, elapsedMs = -1L
         )
     }
 }

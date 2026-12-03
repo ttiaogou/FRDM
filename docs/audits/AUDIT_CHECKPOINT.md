@@ -2,11 +2,11 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。本批施工前基线 `e41f20dd69f2e68d27a037294b775ccd7cae07d9` 已由 [CI 47093877113](https://github.com/ttiaogou/FRDM/actions/runs/47093877113) 验证成功（架构、业务、两 debug APK；CodeQL/发布条件跳过），真机 NOT_RUN。5.3 第三批新提交 CI PENDING。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。施工前基线 `974982ecc371dc85bc3f642c4ea8bb2ccfd7e0df` 已由 [CI 47097622119](https://github.com/ttiaogou/FRDM/actions/runs/47097622119) 验证成功（架构、业务、两debug APK；CodeQL/发布按条件跳过），真机 NOT_RUN。5.4 第一批 CI PENDING。
 
 ## 当前治理任务
 
-- 第五阶段以现行五级测试架构及职责为基准，不以数量为目标。5.1 已盘点；5.2 已完成24项映射，21项历史契约迁移范围核销，C11/C21/C22 独立限制仍 OPEN。5.3 第一批 F01–F06 CI #1453 PASS；F02 原登记两文件实际仅确认3份，未找到第四份依据；F07/F08 底层平台端口行为不同，保留独立事务夹具，共性调度器提取为 SharedRuntimeTestScheduler，黄金闭环保留独有 drainImmediateTasks 检查。本批复核运行时专项18组初始化候选（8组部分或全部共性收敛、10组保留显式条件/已有复用）；17处 owner 获取、17处等效页面快照构造、5处异步读取 runtime 构造收敛，230+47 个测试声明及原断言保持。第二批 CI PASS。5.3 第三批：原剩余43个登记名额中定位42组并处置（10组提取、32组保留，共42处等价调用）；原 RunSessionLifecycleProtectionTest 登记4组，5.1固定基线及当前均只复算3组，1项统计差异保留。累计实际处置60组、1项原盘点差异未核销；第三批 CI PENDING，详见 BGP-AUD-001。 5.4–5.7 未完成。
+- 第五阶段以现行五级测试架构及职责为基准，不以数量为目标。5.1 已完成；5.2 契约迁移21项核销、C11/C21/C22独立 OPEN；5.3 工程范围 CLOSED（F01–F08、60组初始化处置，原F02第四份及初始化第61组盘点差异独立保留，固定基线CI PASS）。进入5.4：第一批完成3组共性参数辅助（浏览停留、输入反馈隔离、OCR推荐选择），11个原测试入口及13次断言执行保留；新 CI PENDING，原17组及202处候选整体仍待对账，5.5–5.7待施工。详见 BGP-AUD-001。
 - BGP-AUD-001 保持 OPEN：历史2651项已归类（185 ALREADY_MIGRATED / 2251 MIGRATED / 191 EQUIVALENT_MERGED / 24 CONTRACT_CONFLICT）；[24项契约冲突](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 已登记用户2026-12-03主要业务裁决，C05 OpenAI 现行重试协议亦已批准；21项局部核销、3项独立边界 OPEN；主 Library TSV 持久化仍未完成，历史分类留至5.6对账。
 
 ## 未结边界

@@ -42,6 +42,20 @@ import com.freedom.features.aireply.domain.message.OcrTokenSource
 import com.freedom.features.aireply.domain.message.OcrTokenStatus
 
 class OcrProtectionTest {
+    private data class RecommendedSelectionCandidate(val packageName: String, val info: PluginInfo)
+
+    private fun assertRecommendedDefault(expectedPackage: String, candidates: List<RecommendedSelectionCandidate>) {
+        assertEquals(
+            expectedPackage,
+            OcrPluginSelection.selectDefault(
+                candidates,
+                { it.info },
+                { it.packageName },
+                recommendedDefaultOf = { it?.id == "recommended" },
+            )?.packageName,
+        )
+    }
+
 
     // Historical B07 cases: original independent assertions retained.
     @Test
@@ -222,44 +236,26 @@ class OcrProtectionTest {
 
     @Test
     fun defaultSelectionUsesUpstreamVariantBeforeRecommendedFlag() {
-        data class Candidate(val packageName: String, val info: PluginInfo)
         val candidates = listOf(
-            Candidate("com.example.ocr.v5-recommended", PluginInfo().apply {
+            RecommendedSelectionCandidate("com.example.ocr.v5-recommended", PluginInfo().apply {
                 id = "recommended"
                 variant = "v5"
             }),
-            Candidate("com.example.ocr.v6", PluginInfo().apply { variant = "v6" }),
+            RecommendedSelectionCandidate("com.example.ocr.v6", PluginInfo().apply { variant = "v6" }),
         )
-        assertEquals(
-            "com.example.ocr.v6",
-            OcrPluginSelection.selectDefault(
-                candidates,
-                { it.info },
-                { it.packageName },
-                recommendedDefaultOf = { it?.id == "recommended" },
-            )?.packageName,
-        )
+        assertRecommendedDefault("com.example.ocr.v6", candidates)
     }
 
     @Test
     fun recommendedFlagBreaksEqualVariantTieBeforePackageName() {
-        data class Candidate(val packageName: String, val info: PluginInfo)
         val candidates = listOf(
-            Candidate("com.example.ocr.a", PluginInfo().apply { variant = "v6" }),
-            Candidate("com.example.ocr.z", PluginInfo().apply {
+            RecommendedSelectionCandidate("com.example.ocr.a", PluginInfo().apply { variant = "v6" }),
+            RecommendedSelectionCandidate("com.example.ocr.z", PluginInfo().apply {
                 id = "recommended"
                 variant = "v6"
             }),
         )
-        assertEquals(
-            "com.example.ocr.z",
-            OcrPluginSelection.selectDefault(
-                candidates,
-                { it.info },
-                { it.packageName },
-                recommendedDefaultOf = { it?.id == "recommended" },
-            )?.packageName,
-        )
+        assertRecommendedDefault("com.example.ocr.z", candidates)
     }
 
     @Test
