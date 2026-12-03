@@ -3819,6 +3819,16 @@ class MomoSayHiNavigationFlowControllerTest {
 class MomoSayHiNicknameClickHitPolicyTest {
     private val nicknameBounds = ScreenRect(170, 710, 300, 750)
 
+    private fun assertNicknameRejected(
+        sourceId: String?, description: String?, bounds: ScreenRect,
+        clickable: Boolean, expectedReason: String
+    ) {
+        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
+            nicknameBounds, sourceId, description, bounds, clickable
+        )
+        assertEquals(expectedReason, (result as MomoSayHiNicknameClickHitResult.Rejected).reason)
+    }
+
     @Test
     fun authenticationIconIsRejectedEvenWhenItsBoundsOverlapNickname() {
         val result = MomoSayHiNicknameClickHitPolicy.evaluate(
@@ -3837,26 +3847,12 @@ class MomoSayHiNicknameClickHitPolicyTest {
 
     @Test
     fun genericSiblingClickableControlIsRejected() {
-        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
-            nicknameBounds, "com.immomo.momo:id/row_action_icon", null,
-            ScreenRect(295, 710, 340, 750), true
-        )
-        assertEquals(
-            "SIBLING_CLICKABLE_CONTROL",
-            (result as MomoSayHiNicknameClickHitResult.Rejected).reason
-        )
+        assertNicknameRejected("com.immomo.momo:id/row_action_icon", null, ScreenRect(295, 710, 340, 750), true, "SIBLING_CLICKABLE_CONTROL")
     }
 
     @Test
     fun unknownClickableControlWithNicknameSizedBoundsIsRejected() {
-        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
-            nicknameBounds, "com.immomo.momo:id/unknown_action", null,
-            nicknameBounds, true
-        )
-        assertEquals(
-            "SIBLING_CLICKABLE_CONTROL",
-            (result as MomoSayHiNicknameClickHitResult.Rejected).reason
-        )
+        assertNicknameRejected("com.immomo.momo:id/unknown_action", null, nicknameBounds, true, "SIBLING_CLICKABLE_CONTROL")
     }
 
     @Test
@@ -3876,37 +3872,16 @@ class MomoSayHiNicknameClickHitPolicyTest {
 
     @Test
     fun sourceOutsideNicknameIsRejected() {
-        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
-            nicknameBounds, "com.immomo.momo:id/other_action", null,
-            ScreenRect(400, 710, 450, 750), true
-        )
-        assertEquals(
-            "CLICK_SOURCE_OUTSIDE_NICKNAME_BOUNDS",
-            (result as MomoSayHiNicknameClickHitResult.Rejected).reason
-        )
+        assertNicknameRejected("com.immomo.momo:id/other_action", null, ScreenRect(400, 710, 450, 750), true, "CLICK_SOURCE_OUTSIDE_NICKNAME_BOUNDS")
     }
 
     @Test
     fun authenticationDescriptionIsRejectedWithoutResourceId() {
-        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
-            nicknameBounds, null, "实名认证",
-            ScreenRect(180, 710, 260, 750), true
-        )
-        assertEquals(
-            "INDEPENDENT_FUNCTION_CONTROL",
-            (result as MomoSayHiNicknameClickHitResult.Rejected).reason
-        )
+        assertNicknameRejected(null, "实名认证", ScreenRect(180, 710, 260, 750), true, "INDEPENDENT_FUNCTION_CONTROL")
     }
     @Test
     fun overlappingNonClickableUnexpectedNodeIsRejected() {
-        val result = MomoSayHiNicknameClickHitPolicy.evaluate(
-            nicknameBounds, "com.immomo.momo:id/decorative_badge", null,
-            ScreenRect(180, 710, 250, 745), false
-        )
-        assertEquals(
-            "UNEXPECTED_CLICK_SOURCE",
-            (result as MomoSayHiNicknameClickHitResult.Rejected).reason
-        )
+        assertNicknameRejected("com.immomo.momo:id/decorative_badge", null, ScreenRect(180, 710, 250, 745), false, "UNEXPECTED_CLICK_SOURCE")
     }
 
     @Test
@@ -4331,6 +4306,11 @@ class MomoSayHiProfileScrollPolicyTest {
 class MomoSayHiRowClickHitPolicyTest {
     private val safeArea = ScreenRect(180, 720, 620, 780)
 
+    private fun assertRowRejected(sourceId: String, bounds: ScreenRect, expectedReason: String) {
+        val result = MomoSayHiRowClickHitPolicy.evaluate(safeArea, sourceId, null, bounds, true)
+        assertEquals(expectedReason, (result as MomoSayHiRowClickHitResult.Rejected).reason)
+    }
+
     @Test
     fun clickableRowContainerContainingSafeAreaIsAccepted() {
         val result = MomoSayHiRowClickHitPolicy.evaluate(
@@ -4359,43 +4339,21 @@ class MomoSayHiRowClickHitPolicyTest {
 
     @Test
     fun avatarOutsideRowCandidateIsRejected() {
-        val result = MomoSayHiRowClickHitPolicy.evaluate(
-            safeArea,
-            "com.immomo.momo:id/userlist_item_iv_face",
-            null,
-            ScreenRect(20, 710, 130, 800),
-            true
-        )
-        assertEquals(
-            "AVATAR_SOURCE_OUTSIDE_ROW_CANDIDATE",
-            (result as MomoSayHiRowClickHitResult.Rejected).reason
-        )
+        assertRowRejected("com.immomo.momo:id/userlist_item_iv_face", ScreenRect(20, 710, 130, 800),
+            "AVATAR_SOURCE_OUTSIDE_ROW_CANDIDATE")
     }
 
     @Test
     fun vipAndWealthLevelHitsAreRejected() {
         listOf("vip_badge", "svip_tag", "wealth_level_icon").forEach { id ->
-            val result = MomoSayHiRowClickHitPolicy.evaluate(
-                safeArea, "com.immomo.momo:id/$id", null,
-                ScreenRect(0, 700, 720, 810), true
-            )
-            assertEquals(
-                "INDEPENDENT_ROW_CONTROL",
-                (result as MomoSayHiRowClickHitResult.Rejected).reason
-            )
+            assertRowRejected("com.immomo.momo:id/$id", ScreenRect(0, 700, 720, 810), "INDEPENDENT_ROW_CONTROL")
         }
     }
 
     @Test
     fun greenChildControlCannotStandInForRowHit() {
-        val result = MomoSayHiRowClickHitPolicy.evaluate(
-            safeArea, "com.immomo.momo:id/green_widget", null,
-            ScreenRect(560, 720, 630, 780), true
-        )
-        assertEquals(
-            "INDEPENDENT_ROW_CONTROL",
-            (result as MomoSayHiRowClickHitResult.Rejected).reason
-        )
+        assertRowRejected("com.immomo.momo:id/green_widget", ScreenRect(560, 720, 630, 780),
+            "INDEPENDENT_ROW_CONTROL")
     }
 
 

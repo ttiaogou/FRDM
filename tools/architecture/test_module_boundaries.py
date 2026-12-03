@@ -231,21 +231,23 @@ class PackageDependencyBoundaryTest(unittest.TestCase):
                 if line.strip().startswith("import ")
                 and any(re.search(pattern, line.strip()) for pattern in patterns)]
 
+    def assert_no_forbidden_imports(self, relative, patterns, message):
+        forbidden = self.forbidden_imports(self.package_files(relative), patterns)
+        self.assertFalse(forbidden, message + "\n".join(forbidden))
+
     # ArchitectureBoundaryTest#coreHasNoPlatformOrOuterLayerDependencies
     def test_coreHasNoPlatformOrOuterLayerDependencies(self):
-        forbidden = self.forbidden_imports(self.package_files("core"), (
+        self.assert_no_forbidden_imports("core", (
             r"android\.", r"androidx\.",
             r"com\.freedom\.(features|adapters|data|application|accessibility|overlay|ui|stability)\.",
-        ))
-        self.assertFalse(forbidden, "Core dependency violations:\n" + "\n".join(forbidden))
+        ), "Core dependency violations:\n")
 
     # ArchitectureBoundaryTest#featureCodeIsPlatformFreeAndDependsOnlyOnCoreOrItsOwnDomain
     def test_featureCodeIsPlatformFreeAndDependsOnlyOnCoreOrItsOwnDomain(self):
-        forbidden = self.forbidden_imports(self.package_files("features"), (
+        self.assert_no_forbidden_imports("features", (
             r"android\.", r"androidx\.",
             r"com\.freedom\.(adapters|data|application|accessibility|overlay|ui|stability)\.",
-        ))
-        self.assertFalse(forbidden, "Feature dependency violations:\n" + "\n".join(forbidden))
+        ), "Feature dependency violations:\n")
 
     # ArchitectureBoundaryTest#featureCodeDoesNotEmbedMomoPackageOrActivityIdentifiers
     def test_featureCodeDoesNotEmbedMomoPackageOrActivityIdentifiers(self):
@@ -276,11 +278,10 @@ class PackageDependencyBoundaryTest(unittest.TestCase):
 
     # ArchitectureBoundaryTest#applicationLayerHasNoAndroidOrConcreteAdapterDataDependencies
     def test_applicationLayerHasNoAndroidOrConcreteAdapterDataDependencies(self):
-        forbidden = self.forbidden_imports(self.package_files("application"), (
+        self.assert_no_forbidden_imports("application", (
             r"android\.", r"androidx\.",
             r"com\.freedom\.(adapters|data|accessibility|overlay|ui|stability)\.",
-        ))
-        self.assertFalse(forbidden, "Application dependency violations:\n" + "\n".join(forbidden))
+        ), "Application dependency violations:\n")
 
     # ArchitectureBoundaryTest#presentationAndBusinessFeaturesDependOnRepositoryPortsRatherThanDataImplementation
     def test_presentationAndBusinessFeaturesDependOnRepositoryPortsRatherThanDataImplementation(self):
@@ -291,10 +292,9 @@ class PackageDependencyBoundaryTest(unittest.TestCase):
 
     # ArchitectureBoundaryTest#presentationUiDependsOnPortsAndCallbacksNotConcreteAdaptersOrData
     def test_presentationUiDependsOnPortsAndCallbacksNotConcreteAdaptersOrData(self):
-        forbidden = self.forbidden_imports(self.package_files("ui"), (
+        self.assert_no_forbidden_imports("ui", (
             r"com\.freedom\.(adapters|data|accessibility|stability)\.",
-        ))
-        self.assertFalse(forbidden, "UI must use application ports/callbacks rather than concrete platform or data adapters:\n" + "\n".join(forbidden))
+        ), "UI must use application ports/callbacks rather than concrete platform or data adapters:\n")
 
     # ArchitectureBoundaryTest#platformImplementationsAreNotStoredUnderCoreOrFeaturePackages
     def test_platformImplementationsAreNotStoredUnderCoreOrFeaturePackages(self):

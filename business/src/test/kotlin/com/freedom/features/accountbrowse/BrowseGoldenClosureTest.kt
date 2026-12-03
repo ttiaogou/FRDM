@@ -1432,6 +1432,13 @@ class DynamicTabStartupScrollPolicyTest {
 }
 
 class FeedPositionMatcherTest {
+    private fun assertPositionRestored(expected: Boolean, expectedSnapshot: String, currentSnapshot: String) {
+        assertEquals(expected, FeedPositionMatcher.isPositionRestored(
+            expectedSnapshot = expectedSnapshot, currentSnapshot = currentSnapshot,
+            minimumMatches = 3, matchRatio = 0.70
+        ))
+    }
+
 
     private val expectedLines = listOf(
         "TextView:动态内容一@0,300,400,420",
@@ -1448,14 +1455,7 @@ class FeedPositionMatcherTest {
     fun threeMatchingRowsCannotRestoreAnEightRowSnapshot() {
         val current = snapshot(expectedLines.take(3))
 
-        assertFalse(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = snapshot(expectedLines),
-                currentSnapshot = current,
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
+        assertPositionRestored(false, snapshot(expectedLines), current)
     }
 
 
@@ -1464,70 +1464,46 @@ class FeedPositionMatcherTest {
     fun threeOfThreeMatchingRowsMeetMinimumAndRatioThresholds() {
         val threeRows = snapshot(expectedLines.take(3))
 
-        assertTrue(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = threeRows,
-                currentSnapshot = threeRows,
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
+        assertPositionRestored(true, threeRows, threeRows)
     }
 
     @Test
     fun fewerThanMinimumOriginalRowsCannotRestorePosition() {
         val twoRows = snapshot(expectedLines.take(2))
 
-        assertFalse(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = twoRows,
-                currentSnapshot = twoRows,
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
+        assertPositionRestored(false, twoRows, twoRows)
     }
 
     @Test
     fun blankSnapshotsNeverRestorePosition() {
         val threeRows = snapshot(expectedLines.take(3))
 
-        assertFalse(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = "",
-                currentSnapshot = threeRows,
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
-        assertFalse(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = threeRows,
-                currentSnapshot = "   ",
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
+        assertPositionRestored(false, "", threeRows)
+        assertPositionRestored(false, threeRows, "   ")
     }
 
     @Test
     fun additionalCurrentRowsDoNotReduceOriginalSnapshotThreshold() {
         val current = snapshot(expectedLines.take(6) + listOf("TextView:新内容@0,1400,400,1520"))
 
-        assertTrue(
-            FeedPositionMatcher.isPositionRestored(
-                expectedSnapshot = snapshot(expectedLines),
-                currentSnapshot = current,
-                minimumMatches = 3,
-                matchRatio = 0.70
-            )
-        )
+        assertPositionRestored(true, snapshot(expectedLines), current)
     }
 
     private fun snapshot(lines: List<String>): String = lines.joinToString(" | ")
 }
 
 class FeedRefreshVerificationPolicyTest {
+    private fun assertCanResume(
+        expected: Boolean, isDynamicFeedPage: Boolean, snapshotChanged: Boolean,
+        recyclerContentChangeEvents: Int, stableSamples: Int
+    ) {
+        assertEquals(expected, FeedRefreshVerificationPolicy.canResumeBrowsing(
+            isDynamicFeedPage = isDynamicFeedPage, snapshotChanged = snapshotChanged,
+            recyclerContentChangeEvents = recyclerContentChangeEvents, stableSamples = stableSamples,
+            requiredStableSamples = 3
+        ))
+    }
+
 
 
     @Test
@@ -1544,54 +1520,26 @@ class FeedRefreshVerificationPolicyTest {
 
     @Test
     fun browsingCannotResumeBeforeTheListIsStable() {
-        assertFalse(
-            FeedRefreshVerificationPolicy.canResumeBrowsing(
-                isDynamicFeedPage = true,
-                snapshotChanged = true,
-                recyclerContentChangeEvents = 1,
-                stableSamples = 2,
-                requiredStableSamples = 3
-            )
-        )
+        assertCanResume(expected = false, isDynamicFeedPage = true, snapshotChanged = true,
+            recyclerContentChangeEvents = 1, stableSamples = 2)
     }
 
     @Test
     fun browsingCannotResumeOnAnUnrecognizedPage() {
-        assertFalse(
-            FeedRefreshVerificationPolicy.canResumeBrowsing(
-                isDynamicFeedPage = false,
-                snapshotChanged = true,
-                recyclerContentChangeEvents = 3,
-                stableSamples = 3,
-                requiredStableSamples = 3
-            )
-        )
+        assertCanResume(expected = false, isDynamicFeedPage = false, snapshotChanged = true,
+            recyclerContentChangeEvents = 3, stableSamples = 3)
     }
 
     @Test
     fun changedAndStableDynamicFeedCanBecomeTheNewBaseline() {
-        assertTrue(
-            FeedRefreshVerificationPolicy.canResumeBrowsing(
-                isDynamicFeedPage = true,
-                snapshotChanged = true,
-                recyclerContentChangeEvents = 1,
-                stableSamples = 3,
-                requiredStableSamples = 3
-            )
-        )
+        assertCanResume(expected = true, isDynamicFeedPage = true, snapshotChanged = true,
+            recyclerContentChangeEvents = 1, stableSamples = 3)
     }
 
     @Test
     fun stableDynamicFeedWithRepeatedContentChangesCanBecomeTheNewBaseline() {
-        assertTrue(
-            FeedRefreshVerificationPolicy.canResumeBrowsing(
-                isDynamicFeedPage = true,
-                snapshotChanged = false,
-                recyclerContentChangeEvents = 2,
-                stableSamples = 3,
-                requiredStableSamples = 3
-            )
-        )
+        assertCanResume(expected = true, isDynamicFeedPage = true, snapshotChanged = false,
+            recyclerContentChangeEvents = 2, stableSamples = 3)
     }
 
 

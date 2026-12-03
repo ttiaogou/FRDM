@@ -205,7 +205,7 @@ class OcrProtectionTest {
 
     @Test
     fun symbolOnlyRecognizedTextIsAmbiguous() {
-        assertEquals(MessageContentQuality.AMBIGUOUS, MomoOcrQualityPolicy.classify(")("))
+        assertRecognizedTextIsAmbiguous(")(")
     }
 
     @Test
@@ -227,10 +227,7 @@ class OcrProtectionTest {
             MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY
         )
         markers.forEach { marker ->
-            assertEquals(
-                MessageContentQuality.AMBIGUOUS,
-                MomoOcrQualityPolicy.classify("你好${marker}还没睡吗")
-            )
+            assertRecognizedTextIsAmbiguous("你好${marker}还没睡吗")
         }
     }
 
@@ -1903,16 +1900,20 @@ class MomoOcrTextProjectorTest {
 }
 
 class MomoOcrTextSelectorTest {
+    private fun assertPrimarySelection(expected: String, chinese: String, latin: String) {
+        assertEquals(expected, MomoOcrTextSelector.selectPrimary(chinese, latin))
+    }
+
     @Test
     fun chineseResultIsNeverPollutedByUnalignedLatinTokens() {
-        assertEquals("在吗", MomoOcrTextSelector.selectPrimary("在吗", "在吗a"))
-        assertEquals("怎么了？", MomoOcrTextSelector.selectPrimary("怎么了？", "ELT"))
+        assertPrimarySelection(expected = "在吗", chinese = "在吗", latin = "在吗a")
+        assertPrimarySelection(expected = "怎么了？", chinese = "怎么了？", latin = "ELT")
     }
 
     @Test
     fun latinIsUsedOnlyWhenChineseRecognizerReturnsNoText() {
-        assertEquals("hello 123", MomoOcrTextSelector.selectPrimary("", "hello 123"))
-        assertEquals("在吗", MomoOcrTextSelector.selectPrimary("在吗", ""))
+        assertPrimarySelection(expected = "hello 123", chinese = "", latin = "hello 123")
+        assertPrimarySelection(expected = "在吗", chinese = "在吗", latin = "")
     }
 }
 
@@ -2205,8 +2206,9 @@ class MomoOcrVisualSymbolGuardTest {
         val unavailableConfidence = highConfidence.copy(
             symbols = listOf(OcrVisualSymbol("？", OcrVisualRect(32, 2, 44, 22), 0f))
         )
-        assertEquals("你好？", MomoOcrVisualSymbolGuard.reconcile(listOf(highConfidence), emptyList()))
-        assertEquals("你好？", MomoOcrVisualSymbolGuard.reconcile(listOf(unavailableConfidence), emptyList()))
+        for ((scenario, line) in listOf("high confidence" to highConfidence, "unavailable confidence" to unavailableConfidence)) {
+            assertEquals(scenario, "你好？", MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList()))
+        }
     }
 
     @Test
