@@ -126,9 +126,9 @@ tools/architecture/test_pp_r08_private_viewport_policy_migration.py
 
 | 旧保护 | 当前接替 | 状态 |
 | --- | --- | --- |
-| 私聊返回游标：恢复视口兼容/连续性、保留已处理项和收据、防重放、继续下一用户（D-01） | `PrivateMessagesGoldenClosureTest`；合并记录与退化边界见 `TEST-CONVERGENCE-BATCH2-20261130.md`，提交 `74a57ba3813a95dc86249a4d33b1817e615223bd` | 已合并；原独立入口不在当前 PP 树中 |
-| 浏览图片翻页的不确定证据、确认后续行（D-07 子项） | `BrowseGoldenClosureTest`；见 `TEST-CONVERGENCE-BATCH3-20261130.md`，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
-| 私聊媒体账本的阈值、唯一收据、checkpoint、联系人隔离与持久恢复（D-03 子项） | `PrivateMessagesGoldenClosureTest`；见 `TEST-CONVERGENCE-BATCH3-20261130.md`，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
+| 私聊返回游标：恢复视口兼容/连续性、保留已处理项和收据、防重放、继续下一用户（D-01） | `PrivateMessagesGoldenClosureTest`；合并记录与退化边界见 [TEST-CONVERGENCE-BATCH2-20261130.md](../archive/testing/TEST-CONVERGENCE-BATCH2-20261130.md)，提交 `74a57ba3813a95dc86249a4d33b1817e615223bd` | 已合并；原独立入口不在当前 PP 树中 |
+| 浏览图片翻页的不确定证据、确认后续行（D-07 子项） | `BrowseGoldenClosureTest`；见 [TEST-CONVERGENCE-BATCH3-20261130.md](../archive/testing/TEST-CONVERGENCE-BATCH3-20261130.md)，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
+| 私聊媒体账本的阈值、唯一收据、checkpoint、联系人隔离与持久恢复（D-03 子项） | `PrivateMessagesGoldenClosureTest`；见 [TEST-CONVERGENCE-BATCH3-20261130.md](../archive/testing/TEST-CONVERGENCE-BATCH3-20261130.md)，提交 `19ab9864023fe459537868f44668da3e59ae2f8e` | 已合并；原独立入口不在当前 PP 树中 |
 
 ### 当前提交验证
 

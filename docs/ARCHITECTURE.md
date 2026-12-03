@@ -1,6 +1,6 @@
 # Freedom PP — 现行架构与工程边界
 
-> 现状证据基线：`9919a0b30a9cfd19235d691ee4ccfee5ec664564`（G01-A），[CI 46134802486](https://github.com/ttiaogou/FRDM/actions/runs/46134802486) 成功。本文描述已核查的工程现状，不制定新规则；[AGENTS.md](../AGENTS.md) 及现行第 0 节/对应分片仍为施工依据。历史目标不构成新增架构授权。
+> 历史架构核查基线：`9919a0b30a9cfd19235d691ee4ccfee5ec664564`（G01-A），[CI 46134802486](https://github.com/ttiaogou/FRDM/actions/runs/46134802486) 成功。本文描述已核查的工程现状，不制定新规则；[AGENTS.md](../AGENTS.md) 及现行第 0 节/对应分片仍为施工依据。历史目标不构成新增架构授权。
 
 ## 现行物理模块与依赖
 
@@ -20,7 +20,7 @@
 
 共 16 条直接项目依赖；core/business/gesture 模块使用自己的源码根，不再以 app 的共享源码 include/exclude 模拟模块化。Android / Social Adapter 仍由 app 编译，受源码检测和 API 边界约束，并非独立 Adapter Gradle 模块。主 APK 与可选 OCR 插件是独立应用，Gesture 四模块不是独立 APK。core 中历史 GesturePolicyPort.kt 无声明且被排除，六个 main 和两个 test 旧排除路径无对应本地文件；依 R09-G 留存历史保护证据，不视为活动重复实现；现行有效检测仍须保留。
 
-基线 436 个物理 main Kotlin 文件（含一个明确排除的历史占位；生成源码不计入），实际编译仍以 Gradle 为准。不能由模块数量推断每个职责均已完全收敛。
+上述历史基线有 436 个物理 main Kotlin 文件（含一个明确排除的历史占位；生成源码不计入），实际编译仍以 Gradle 为准。不能由模块数量推断每个职责均已完全收敛。
 
 ## 现行无障碍入口、观察和写入
 
@@ -53,7 +53,7 @@ Service 的原始事件回调只转发；生命周期通知也使用既有统一
 - AI 观察：AiReplyObservationRuntime 编排既有协作者；ChatMessageReadCoordinator 管理读取代次与 OCR 生命周期，AiReplyDraftCoordinator 管理草稿请求、输入、发送确认等状态。模型经既有 decision gateway/engine/provider 处理，不授予 UI 写权。ContactHistoryResolver 处理联系人历史，R09-D 已补跨联系人缓存隔离。具体发送资格和 OCR 可信度以现行代码、规则及测试为准，不采用旧草稿手动发送报告。
 - 社交平台：MomoSocialAdapter 提供既有平台适配能力；ChatPagePort 仍为现有端口，不宣称已完成接口细分。持久化通过现有 Repository、DataStore、账本和检查点。RunDiagnosticsManager 管理诊断，不拥有任务授权。
 
-这些是 R09-A/C/D/G 与当前关键源码复核支持的责任摘要，不是完整逐方法所有权清单。三份治理文档由 G01-D 单独建立。
+这些是 R09-A/C/D/G 历史证据支持的责任摘要，不是完整逐方法所有权清单。现行治理见[职责归属表](audits/RESPONSIBILITY_MAP.md)、[未核销台账](audits/AUDIT_REGISTER.md)、[当前检查点](audits/AUDIT_CHECKPOINT.md)及[核销索引](audits/AUDIT_CLOSED_INDEX.md)。历史报告不替代现行源码与规则。
 
 ## 手势及 OCR 边界
 
@@ -64,7 +64,7 @@ Service 的原始事件回调只转发；生命周期通知也使用既有统一
 ## 证据与未完成事项
 
 - [R09-A](audits/FRDM-PP-R09-A-REPOSITORY-ARCHITECTURE-ACCEPTANCE.md) 物理模块、关键责任；[R09-G](audits/FRDM-PP-R09-G-FINAL-ENGINEERING-ACCEPTANCE.md) 最终工程基线及 G01–G09 遗留项；[G01-A](audits/FRDM-PP-G01-A-DOCUMENT-INTEGRITY-AUDIT.md) 文档引用及冻结保护。
-- G01-A 的 213 项 Python 测试、架构硬检测、Gradle 单元测试、三份 APK 和 CodeQL 通过；仅对已验收提交成立。
+- G01-A 的213项 Python 测试、Gradle、三份 APK 与 CodeQL 是历史验收证据，仅对当时提交成立。现行 CI 分组、两种 debug APK 及发布条件见[工程检测说明](GESTURE-ARCHITECTURE-GUARDRAILS.md)；当前验证状态见治理检查点。
 - R09-F [F01–F12](audits/FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md) 仍 DEFERRED / NOT_RUN。大文件 advisory、历史占位、接口候选、异步与 APK 体积遗留风险仍按 R09-G 保留，不能当成已清零。
 - 本文不证明全仓语义无重复、所有实际窗口行为正确或完整真机验收完成。
 

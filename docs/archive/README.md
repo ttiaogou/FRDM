@@ -72,3 +72,22 @@
 ## 保留范围
 
 M04、R00–R02、R09-A–G、G01-A–C 现行审计报告仍在 docs/audits；规范、第三方许可证/来源、设计和专业技术说明保持原路径。历史文档中的未解决候选由 R09-G 及后续 G01-D 持续台账接续，不依据历史报告自行执行旧计划。此索引只记录迁移，不增加治理规则。
+
+## PP-DEV 文档治理归档（2026-12-03）
+
+迁移前固定提交 `3f6d03be42011755c23f07d506bca4d0a8aeaa3e`。以下为历史报告及旧测试盘点，不构成现行规则或核销授权；未结事项继续由现行[审计台账](../audits/AUDIT_REGISTER.md)管理。testing/ 仅保存历史专项证据，不保存日常施工流水。
+
+| 原文（固定提交） | 归档位置 | 原 blob | 处理 |
+| --- | --- | --- | --- |
+| [FRDM-PP-R00-FREEZE-BASELINE.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-R00-FREEZE-BASELINE.md) | [pp/FRDM-PP-R00-FREEZE-BASELINE.md](pp/FRDM-PP-R00-FREEZE-BASELINE.md) | `69d1c76ec9db6894242cafbb5755f55840393773` | 仅相对链接调整 |
+| [FRDM-PP-M04-A-MEDIA-CLICK-FREEZE.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-M04-A-MEDIA-CLICK-FREEZE.md) | [pp/FRDM-PP-M04-A-MEDIA-CLICK-FREEZE.md](pp/FRDM-PP-M04-A-MEDIA-CLICK-FREEZE.md) | `6eba2c6eeecc3e7fb2aa5818682c085673975f4b` | 原 blob 不变 |
+| [FRDM-PP-M04-E-TEST-ENTRY-CLEANUP.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-M04-E-TEST-ENTRY-CLEANUP.md) | [pp/FRDM-PP-M04-E-TEST-ENTRY-CLEANUP.md](pp/FRDM-PP-M04-E-TEST-ENTRY-CLEANUP.md) | `2117ebd231262b432102d251adff33f70a89a257` | 原 blob 不变 |
+| [FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md) | [pp/FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md](pp/FRDM-PP-G01-B-CURRENT-DOCUMENTATION.md) | `9abb495b505c336f33b40c5b88a59f853a73a354` | 原 blob 不变 |
+| [FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md) | [pp/FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md](pp/FRDM-PP-G01-C-HISTORICAL-DOCUMENT-ARCHIVE.md) | `05c424551baadbe93f8b9df4f00bcafc89801335` | 仅相对链接调整 |
+| [FRDM-PP-R09-E-FULL-REGRESSION-ACCEPTANCE.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/FRDM-PP-R09-E-FULL-REGRESSION-ACCEPTANCE.md) | [pp/FRDM-PP-R09-E-FULL-REGRESSION-ACCEPTANCE.md](pp/FRDM-PP-R09-E-FULL-REGRESSION-ACCEPTANCE.md) | `c856df07e83ab8320ddc03390310d8e1b4a2b108` | 原 blob 不变 |
+| [BUSINESS-REGRESSION-TEST-AUDIT-20261130.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/BUSINESS-REGRESSION-TEST-AUDIT-20261130.md) | [testing/BUSINESS-REGRESSION-TEST-AUDIT-20261130.md](testing/BUSINESS-REGRESSION-TEST-AUDIT-20261130.md) | `9552d39a6235a7e78ea77f0fa89a687114571bef` | 原 blob 不变 |
+| [TEST-BEHAVIOR-AUDIT-20261130.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/TEST-BEHAVIOR-AUDIT-20261130.md) | [testing/TEST-BEHAVIOR-AUDIT-20261130.md](testing/TEST-BEHAVIOR-AUDIT-20261130.md) | `8e2716fdb637cc0f1a52017e332027fc740bbbee` | 原 blob 不变 |
+| [TEST-CONVERGENCE-BATCH1-20261130.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/TEST-CONVERGENCE-BATCH1-20261130.md) | [testing/TEST-CONVERGENCE-BATCH1-20261130.md](testing/TEST-CONVERGENCE-BATCH1-20261130.md) | `3961e2e05f9acd272b4982659cfa23a5a4f5b079` | 原 blob 不变 |
+| [TEST-CONVERGENCE-BATCH2-20261130.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/TEST-CONVERGENCE-BATCH2-20261130.md) | [testing/TEST-CONVERGENCE-BATCH2-20261130.md](testing/TEST-CONVERGENCE-BATCH2-20261130.md) | `f6b5c38bfc2fa265b2b5be07f2364875a5a27bd8` | 原 blob 不变 |
+| [TEST-CONVERGENCE-BATCH3-20261130.md](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/TEST-CONVERGENCE-BATCH3-20261130.md) | [testing/TEST-CONVERGENCE-BATCH3-20261130.md](testing/TEST-CONVERGENCE-BATCH3-20261130.md) | `9407b69caa586a625469a2d45533afadc75b876b` | 原 blob 不变 |
+| [TEST-CONSOLIDATION-BASELINE-20261130.txt](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/TEST-CONSOLIDATION-BASELINE-20261130.txt) | [testing/TEST-CONSOLIDATION-BASELINE-20261130.txt](testing/TEST-CONSOLIDATION-BASELINE-20261130.txt) | `d1c21b71aa8b684cada8ab0fa76628dc2550a425` | 原 blob 不变 |

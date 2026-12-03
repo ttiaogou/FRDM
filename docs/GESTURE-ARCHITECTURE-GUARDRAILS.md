@@ -1,6 +1,6 @@
 # Gesture Architecture 自动审查与 CI 门禁
 
-> PP 现状基线：9919a0b30a9cfd19235d691ee4ccfee5ec664564。施工依据仍为 [AGENTS.md](../AGENTS.md)，完整模块图见 [现行架构](ARCHITECTURE.md)。本文记录已有门禁，不增加规则。
+> 手势架构历史核查基线：9919a0b30a9cfd19235d691ee4ccfee5ec664564；CI 说明复核于 PP-DEV 3f6d03be42011755c23f07d506bca4d0a8aeaa3e。施工依据仍为 [AGENTS.md](../AGENTS.md)，完整模块图见 [现行架构](ARCHITECTURE.md)。本文记录已有门禁，不增加规则。
 
 ## 目标
 
@@ -29,21 +29,21 @@ python3 tools/architecture/verify_boundaries.py --root .
 6. **命令构造所有权**：生产 `GestureCommand` 与 `GestureSpec` 的构造集中在 `GestureCommandCompiler`（`GestureSpec` 的数据类型声明仍位于 Accessibility API 契约文件）。
 7. **派发通道**：`.dispatchGesture()` 端口调用仅存在于 Coordinator、Gateway 委托和 Android Dispatcher；实际 `service.dispatchGesture()` 只允许出现在 `AndroidGestureDispatcher`。
 
-Kotlin `ArchitectureBoundaryTest` 继续保留对视觉化门控、队列、验证顺序、手势坐标动作以及其他领域边界的回归检查。静态 Python 检查和 Kotlin 架构测试互相补充，不互相替代。
+现行 Kotlin 行为测试及 Python 架构职责测试共同保护视觉化门控、队列、验证顺序、手势坐标动作及其他领域边界；测试归属以现行第15分片和检测器准入登记为准。静态 Python 检查和 Kotlin 架构测试互相补充，不互相替代。
 
 ## GitHub Actions 顺序
 
-实际工作流 [android-build.yml](../.github/workflows/android-build.yml) 包含五个 job：
+实际工作流 [android-build.yml](../.github/workflows/android-build.yml) 包含六个 job：
 
-    arch-guard（Python unittest / 硬检测 / Android XML 校验）
-      ├─ test（Gradle 单元测试及报告）
-      ├─ build-freedom-apk（普通、shrink-only、配套 OCR；签名校验后上传）
-      ├─ build-ocr-plugin-apk（独立 OCR 测试/构建）
-      └─ codeql（两个 app 及测试源码的编译追踪与分析）
+- Group 1：`arch-guard`，Python unittest、边界检测及资源检查。
+- Groups 2–3：`test`，与架构检查并行，单次 Gradle 调用执行全部模块测试并核验行为报告。
+- Group 4：`build-freedom-apk` 与 `build-ocr-plugin-apk`，依赖 arch-guard、分别构建两份 debug APK；配套签名/候选工件按 PP 条件执行。
+- Group 4：`codeql`，依赖 arch-guard，按分支/事件条件执行。
+- Group 4：`publish-apks`，依赖 test、两 APK 构建及 CodeQL，仅按 PP push 条件发布 verified APK。
 
-四个下游 job 均依赖 arch-guard。G01-A 的文档引用采集测试也由原 unittest discovery 执行，只报告候选；不将历史引用自动当成违规。R00/R01/R02、M04、后续精确迁移保护、R09 权限/恢复等检测仍然有效，不由本文替换。CodeQL 独立 stub 保留，实际分析属于主工作流。
+文档引用采集由现有 unittest discovery 执行，只报告候选。R00/M04 历史源码精确冻结已退役，旧 R01/R02 报告和历史 manifest 不独立授权或冻结实现；仍有效的业务、安全及架构保护按现行第15分片、业务回归保护规范与实际检测器执行。现行测试与门禁不因历史报告归档而改变。
 
-[基线 CI 46134802486](https://github.com/ttiaogou/FRDM/actions/runs/46134802486) 213 Python 测试及五个 job 全部成功；真机未验收。
+最近工程状态见[治理检查点](audits/AUDIT_CHECKPOINT.md)，CI 不替代真机验收。
 
 ## 检查器的边界与限制
 

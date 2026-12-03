@@ -1,6 +1,6 @@
 # AUDIT_REGISTER — PP 持续审计台账
 
-仅维护尚未核销的问题、候选、限制与待验事项；规则见[持续架构治理规范](ARCHITECTURE-GOVERNANCE-POLICY.md)。本表不授权施工。原始核查基线 `7000ed094517d7ae1236d836ecae0f34e2c1fdd2`；收敛前全部记录、历次修复证据及既有核销依据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)（固定 SHA `4dddea282444646bb7a6df8b59f0b0353488b690`）。复发沿用原编号；已核销事项见[核销索引](AUDIT_CLOSED_INDEX.md)。
+仅维护尚未核销的问题、候选、限制与待验事项；规则见[持续架构治理规范](ARCHITECTURE-GOVERNANCE-POLICY.md)。本表不授权施工。原始核查基线 `7000ed094517d7ae1236d836ecae0f34e2c1fdd2`；收敛前全部记录、历次修复证据及既有核销依据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)（固定 SHA `4dddea282444646bb7a6df8b59f0b0353488b690`）。本轮去流水化前的完整记录见[固定提交原件](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/AUDIT_REGISTER.md)；日常任务按 AGENTS 豁免，不入账。复发沿用原编号；已核销事项见[核销索引](AUDIT_CLOSED_INDEX.md)。
 
 状态：CANDIDATE 待证实；OPEN 待处理；RETAINED 已分类保留；LIMITATION 已知限制；DEFERRED 延期；IN_PROGRESS 处理中；VERIFY_PENDING 待验；REOPENED 复发；CLOSED 已核销并退出当前台账。旧事项的证据和状态原样保留，不因本次 CI 自动关闭。证据基线及完整历史叙述见上述固定版本。
 
@@ -94,7 +94,7 @@
 
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
-| BGP-AUD-001 | 业务覆盖/高 | 历史只读基线 `19ab9864023fe459537868f44668da3e59ae2f8e`；冻结分母2651。 | OPEN | 第三阶段第一次111项已按历史身份和现行职责映射滚动核销为MIGRATED；CI #1377 核验2413/2413 Kotlin与285/285架构检测通过，#1379 在 `PP-DEV` HEAD `0ee6ab7a348dbeae2836a60507adff014053ee4e` 再次成功（架构、动作/业务、双APK构建通过；真机未测）。第二批188项复核：187项等效保护证据成立并核销为EQUIVALENT_MERGED（含两项共享Runtime传递夹具逐项一致及121000ms临界场景在#1379通过）；1项历史阈值前置条件冲突转CONTRACT_CONFLICT待裁决。原14项候选已逐项复核：12项确认为 CONTRACT_CONFLICT 待裁决，2项按现行等效保护登记为 EQUIVALENT_MERGED；另1项188批次阈值前置条件冲突独立待裁决，未与原14重复计数。详见 [原14项逐项复核](PP-DEV-PHASE3-ORIGINAL-14-CONFLICT-REVIEW.md)。不得宣称历史保护全量恢复。无生产代码或测试预期变更。详见当前检查点。 |
+| BGP-AUD-001 | 业务覆盖/高 | 固定历史来源 `19ab9864023fe459537868f44668da3e59ae2f8e`，2651项复算归类：185 ALREADY_MIGRATED、2251 MIGRATED、191 EQUIVALENT_MERGED、24 CONTRACT_CONFLICT；PENDING=0、RETIRED_APPROVED=0。主 Library TSV 写回失败，仍为旧中间状态；复算工作副本 SHA-256 `1029eb4825328f38b0f53edee64aa53f433fda01ae21b58d1d40864c9e65b221`，不得按旧表重复迁移。 | OPEN | [24项冲突清单](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md) 待用户裁决；第五阶段尚未完成参数化、重复断言及剩余场景审计。原两项同体测试 `technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts` / `modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment` 的 owner/segment 负向契约缺口见[施工前记录](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/AUDIT_REGISTER.md)；新提交 [3f6d03b](https://github.com/ttiaogou/FRDM/commit/3f6d03be42011755c23f07d506bca4d0a8aeaa3e) 已修改该测试文件，需核对保护意图、实际断言及 CI 后才可核销，不推定等效。最新已验证工程证据 [CI #1430](https://github.com/ttiaogou/FRDM/actions/runs/47065218120)，真机 NOT_RUN；完整施工证据见[固定历史检查点](https://github.com/ttiaogou/FRDM/blob/3f6d03be42011755c23f07d506bca4d0a8aeaa3e/docs/audits/AUDIT_CHECKPOINT.md)。主 TSV 持久化仍待完成。 |
 | BGP-AUD-002 | 测试维护/中 | 验证器按测试类短名及指定方法名匹配，重命名需同步映射；属于结果证据关联而非源码冻结。 | LIMITATION | 允许等价或更强测试及映射同步维护，不另设审批、哈希或固定实现门禁。 |
 | BGP-AUD-003 | 历史冗余/低 | R00/R01/R02/M04 四个历史测试文件共约 2317 行，含非发现历史方法及仍有效检查；尚未逐项证明可删。 | CANDIDATE | 如后续获授权，核对引用及现行安全/行为检查，区分历史代码与有效测试；不恢复历史冻结，不凭行数删除。 |
 
@@ -158,11 +158,6 @@
 | --- | --- | --- | --- | --- |
 | R12-001 | 双任务交接/高 | 用户上传运行包的 canonical `events.jsonl`（seq 1094–1098）：招呼任务保留租约时，普通消息列表双快照验证成功（`INBOX_CONFIRMED`），随后私聊租约恢复记录 `OWNERSHIP_REJECTED` 并循环重试，直至用户主动停止。生产链 `AiReplyObservationRuntime` 已验证返回事务后调用 `claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID)`，但 `receivedGreetingsOwnershipRecheckPending` 仍作为私聊 claim 前置否决；该特定已验证返回路径未解除过渡门闩。 | 仅在招呼返回事实和普通消息列表双快照均确认后，先解除该过渡门闩，再通过原私聊任务租约转交与 `RunSessionCoordinator` 页面准入；增加无敏感用户信息的仲裁日志。将门闩阻断→已验证交接可申请并取得唯一租约的断言并入现有私聊黄金闭环支撑阶段。状态：VERIFY_PENDING。 | 保留 Android READY、独立双快照、适配器返回事实、唯一 UI 租约、页面准入、原私聊遍历游标及配额；不放宽未验证页面、手势、写授权或安全断言。已加入本地测试，完整 Gradle/CI 与真机交替运行待核验。 |
 
-## 第五步：CI 入口按四组整理与验收
-
-| 基线 | 施工范围 | 推送前验证/状态 | 保护边界 |
-| --- | --- | --- | --- |
-| PP `f397c76b42d4fed2c2df67e063d7ae87260cd873` | 主工作流 `android-build.yml` 显示四组责任；所有 Gradle module tests 合并为一次 `--continue` 调用；Gesture Core 三个既有 Gradle include 的测试文件补入六个算法行为用例；新报告门禁要求六个指定用例实际执行、通过且未跳过；R09-F workflow 检查覆盖分组、测试入口和最终发布依赖 | Python 架构套件 168 项、边界扫描、XML/YAML 解析与 diff 检查通过。推送前 CI：PENDING；真机：NOT_RUN。最终 CI 状态应在交付记录中按实际 run 读取，不由此处预写 PASS。 | 未改手势生产实现、算法参数、写授权、无障碍入口、安全断言或页面指纹。候选 APK 仍可并行构建；最终 verified APK 仍等待完整 Gradle tests、两 APK builds 与 CodeQL。缺失/空白/跳过/失败的 Gesture Core 必需行为报告均阻断发布。 |
 
 ## AIOBS-013：私聊首会话消息读取与 OCR 证据链（2026-12-01）
 
@@ -193,126 +188,9 @@
 | FULL-08 | 原台账保留发送成功证据边界为独立任务 | OPEN | 审计发送确认、收据及计数；不以本轮测试迁移证明覆盖 |
 | FULL-09 | 原台账保留生产完整链路组合回归为独立任务 | CANDIDATE | 对照现行三黄金闭环的实际生产路径及覆盖，确认剩余缺口 |
 | GOV-TEST-A08 | 数据与通信安全分类已登记，无独立架构测试文件；网络、证书、密钥、IPC等尚未完整审计 | CANDIDATE | 按12/15分片核查现有保护及独立缺口，未经授权不建空文件 |
-| GOV-DOC-LINKS | 第五阶段发现职责表9个在重建前已失效的不同测试路径；不是本次退役新增 | OPEN | 独立核对链接与现行/历史证据，不凭文件名推断保护 |
+| GOV-DOC-LINKS | 9个历史测试路径已恢复为固定提交链接；现行等效测试映射仍未逐项复核 | OPEN | 核对现行/历史保护映射，不凭文件名认定等效；历史证据见职责表及原台账 |
 | GOV-DOC-HISTORY | 历史检查点 528a4c7 曾无法按 UTF-8 读取；已从父提交恢复，损坏版本独有内容及根因未确证 | CANDIDATE | 有需要时对照历史 Git 对象；不将恢复宣称为独有记录完整性证明 |
 
 补充已知证据（不改变上述旧事项状态）：R10-003 实际异常节点附件、路径、大小、SHA 已核验，其他容量/设备路径未穷尽；L10-001/002/003 及拦截已有部分真机正向证据，历史未覆盖分支保留待验；D01-001～012 曾通过工程门禁，仍有设备边界待验；BP-007 同步 I/O 仍有源码缺口，BP-010/011 Android 实测未完成。具体证据见[收敛前完整审计台账](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_REGISTER.md)及[收敛前完整检查点](https://github.com/ttiaogou/FRDM/blob/4dddea282444646bb7a6df8b59f0b0353488b690/docs/audits/AUDIT_CHECKPOINT.md)；本次不重新裁定其他历史问题。
 
 [当前检查点](AUDIT_CHECKPOINT.md) · [职责归属表](RESPONSIBILITY_MAP.md) · [R09-F 真机清单](FRDM-PP-R09-F-APK-DEVICE-REGRESSION.md)
-
-
-
-## BGP-AUD-001：第三阶段最终核销 / 第四阶段失败与契约复核（2026-12-02）
-
-| 范围 | 当前状态 | 证据与后续 |
-|---|---|---|
-| 第三阶段历史身份归类 | 2651/2651 已归类：185 ALREADY_MIGRATED、2251 MIGRATED、191 EQUIVALENT_MERGED、24 CONTRACT_CONFLICT；PENDING=0、RETIRED_APPROVED=0。 | 旧中间状态计数已由逐身份 TSV 更正；冲突不等于保护核销。历史保护的最终核销仍待24项裁决。详见 AUDIT_CHECKPOINT.md 新增的“第三阶段最终台账更正与第四阶段失败/契约复核”。 |
-| 第四阶段 CI | 当前PP-DEV HEAD 485070766321820675f87f63cd674c5ac1f6d385 的 CI #1388 / run 46976383724 success：架构、动作安全与业务闭环、Freedom debug APK、OCR插件 debug APK PASS。真机未运行。 | 不修改生产行为、测试预期或安全门禁；CI不替代设备验收。 |
-| 契约冲突 | 24 项 CONTRACT_CONFLICT，未裁决。 | [逐项冲突清单](PP-DEV-PHASE4-CONTRACT-CONFLICTS.md)列原要求、现行行为、源码、规范及建议；按用户安排稍后裁决。 |
-| 生产缺陷 | 当前开放0项；历史确认的2项隐私日志缺陷已修复并通过后续CI。 | [生产缺陷清单](PP-DEV-PHASE4-PRODUCTION-DEFECTS.md)保留发现、修复与验证记录。 |
-| 退役候选 | 0项，未执行退役。 | [退役候选清单](PP-DEV-PHASE4-RETIREMENT-CANDIDATES.md)；没有正式废弃依据。 |
-
-
-
-### 台账持久化更正
-
-2,651项复算结果已写入审计说明并生成可校验本地 TSV 工作副本；Library 主文件替换调用失败，复查原件的大小/修改时间未变化。按写回规则本轮不重试。故主表持久化仍待完成，旧状态不可用于重新迁移。不要将本地复算副本误报为 Library 已更新版本。
-
-## BGP-AUD-001：第五阶段测试结构收敛（第一批，2026-12-02）
-
-| 项目 | 复核与处置 |
-|---|---|
-| 基线 | 仅授权 `PP-DEV`；变更前 HEAD `1f527db8209173997a6b8c165b17cd56dcf77f24`。 |
-| 文件混合 | 原 B01 私聊闭环源含独立消息解析/读取/遍历及观测 Runtime 顶层测试套件；当前源文件约1.07M字符。 |
-| 结构调整 | 黄金闭环和故障注入留在原入口文件；12个消息会话支撑套件合入现有 B01 `BusinessMessageSessionProtectionTest.kt`；独立 Runtime 套件及所需 file-private helper 切出至新 B01 文件，并更新 `TEST_SOURCE_REGISTRY`。 |
-| 保护核验 | 所有移动块原文搬移；测试类/方法身份及 `@Test` token 总量522不变，没有合并、删除、跳过、弱化断言或生产改动。24项待裁决冲突保持原位。 |
-| 文件数与CI | 治理测试源码由53增至54；30–50是组织目标而非硬门槛。现有 CI 已一次 Gradle 执行全部模块测试且双 APK 并行，本批无CI调度变更。 |
-| 后续 | 新 HEAD 完整 CI 待完成后再确认搬移有效；随后逐项核实重复场景和夹具等效性，必要时退化注入；本批不宣告第五阶段完结。 |
-
-
-
-### 第五阶段第一批 CI 反馈
-
-CI #1395 的唯一 Kotlin 编译根因为跨文件搬移后仍引用 file-private 的 `cardOnlySearchBatch`。只调整测试 helper 可见范围，保持实现不变；新 CI 验证待完成。架构检测及双 APK 在该运行中通过。
-
-
-### BGP-AUD-001：第五阶段第二批夹具核验（2026-12-03）
-
-| 项目 | 复核与处置 |
-|---|---|
-| 基线与前批验证 | 当前仅操作 `PP-DEV`；基线 HEAD `c731fa51311415d26e00fddac38b334ae67c83bb`。CI #1396 / run 46987127371 完整成功：架构检查、全模块测试、Freedom 与 OCR debug APK 均通过，CodeQL 条件跳过。 |
-| 去重候选审查 | 对 45 个 Kotlin/Java/Python 测试源码做同名类和类体比对。发现多组跨外层测试类的同名 fixture；部分嵌套类型、状态或调度语义不一致，未合并。两份 gesture-runtime `FakeTaskScheduler` 类体不同，保留。 |
-| 本批抽取 | `AiTransportSecurityProtectionTest.kt` 内两份完全一致的 `FakeConnection`（HTTP 状态、响应流、请求体和请求头记录行为相同，无外层状态捕获）合为一个文件私有 fixture。18 个测试方法身份及 `@Test` 数量保持不变，不改场景、断言、生产代码或准入登记。 |
-| 冲突隔离 | 24 项 `CONTRACT_CONFLICT` 仍等待后续裁决；未修改冲突用例、预期或生产契约。 |
-| 阶段状态 | 等待本提交 CI。参数化/重复场景与断言审查、CI 效率审查尚未完成；不得据此宣告第五阶段完结。 |
-
-
-### BGP-AUD-001：第五阶段第三批同文件夹具收敛（2026-12-03）
-
-| 项目 | 复核与处置 |
-|---|---|
-| 第二批验证 | CI #1397 / run 47027773915 完整成功：架构、全模块测试及两种 debug APK 均通过；CodeQL、发布按分支条件跳过。 |
-| RunSession fixture | 两个 `FakeState` 类体按空白规范化完全一致，均实现相同的 `RunStateRepository` 假状态与写入轨迹；提取为文件私有 fixture，实例仍由每个测试分别创建。 |
-| ReplyLedger fixture | 两个 `JvmCipher` 类体完全相同；算法、A​​AD、IV 和字节布局没有变化，每个测试仍创建独立 cipher 实例。提取为文件私有 fixture。 |
-| 测试保护 | 两个源文件共82个 `@Test` 标注及方法名顺序不变；没有改动方法、场景输入或断言。 |
-| 阶段状态 | 等待本提交 CI；参数化、重复场景/断言及 CI 效率仍待完成审查，当前不宣告第五阶段完成。24项待裁决冲突保持不变。 |
-
-
-### BGP-AUD-001：第三批CI编译失败及结构修复（2026-12-03）
-
-| 项目 | 复核与处置 |
-|---|---|
-| CI #1398 | run 47028503705：架构检查 PASS；`app:compileDebugUnitTestKotlin` 编译失败，未执行测试。Freedom APK 当时仍在运行，OCR APK PASS。 |
-| 根因 | 本批源编辑的类体括号扫描从方法体开括号开始，导致嵌套 fixture 被截断，破坏 RunSession 与 ReplyLedger 测试源的 Kotlin 结构。属迁移脚本错误，不是断言/生产行为失败。 |
-| 修正 | 从上一个通过 CI 的提交恢复两份原测试源，再基于类声明自带的开括号完整配对；将完全相同的 fixture 放到同文件文件私有顶层。保留所有外层测试类、原KDoc归属和82项测试身份/断言。 |
-| 状态 | 修正提交 CI 待完成。未处理契约冲突；参数化与其他重复场景审计继续冻结，直至修正 CI 通过。 |
-
-
-### BGP-AUD-001：第五阶段第四批等效合并及夹具抽取（2026-12-03）
-
-| 项目 | 核验与处置 |
-|---|---|
-| 第三批修正验证 | CI #1400 / run 47029420219 完整成功：架构、全模块测试及两种 debug APK 通过；CodeQL/发布按 PP-DEV 条件跳过。此前 #1398 仅编译失败，已由修正提交解决，未出现断言失败。 |
-| Momo夹具 | 同文件完全相同的 `InMemoryRepository` 3→1、`FakeScheduler` 2→1。分别保留唯一文件私有实现；实例状态仍独立。 |
-| 私聊消息端口夹具 | B01现有两个文件共4份完全相同的 `TestMessagePort` 合为 `BusinessMessageSessionProtectionTest.kt` 中一个 `internal SharedTestMessagePort`；四个原测试类继续分别创建自己的实例，未改变端口行为。没有新增源码路径。 |
-| 等效测试合并 | 在同一 `AiReplyObservationRuntimeTest` 内合并3个完全重复的测试副本，原场景与 helper 断言均保留：两项三次UNKNOWN点击副本映射到 `threeUnknownClicksDoNotTriggerTaskProtection`；一项启动期文本变更/滚动副本映射到 `unknownStartupPageEventsDoNotCreateLegacyHold`。登记为 `EQUIVALENT_MERGED`，不混淆其他不同事件输入。 |
-| 数量与冲突 | 四文件测试标注总数747→744；只有3个完全重复副本移除。24项待裁决契约冲突保持原状。 |
-| CI效率 | `android-build.yml` 为全模块测试单次Gradle调用；架构门禁、测试和两APK保持并行。没有删除重复Gradle执行的安全证据，不改工作流调度。 |
-| 阶段状态 | 等待本批CI；参数化与其余相似场景、断言审查仍进行，未宣告第五阶段完成。 |
-
-
-### BGP-AUD-001：第四批 CI 门禁映射修正（2026-12-03）
-
-CI #1402 的唯一失败为业务证据 manifest 仍登记三个已合并的重复方法身份；全模块测试本身通过。已确认三项由同一测试类中的代表用例覆盖相同输入序列及 helper 断言，因此仅移除 manifest 中过期的三个方法名，保留并继续要求两个代表用例。不改门禁验证器或测试断言；新提交完整 CI 待验。原747→744测试标注统计及三项 `EQUIVALENT_MERGED` 结论不变。
-
-
-### BGP-AUD-001：第五批重复夹具复核与抽取（2026-12-03）
-
-| 项目 | 核验与处置 |
-|---|---|
-| 分支基线 | `PP-DEV` HEAD `d64bccd935e81115ea3e5e1ac4a15ab0d66f929d`；父提交 #1403 全量 CI success。 |
-| 逐项复核 | 10组重复声明逐类体比较，去除行首缩进后完全相同；均无外层状态捕获，实例由各原测试分别创建，显式事件/构造参数仍按原测试传入。 |
-| 夹具收敛 | `MomoPrivateFollowUpRecoveryTest.kt`：`Field` 2→1；`BrowseGoldenClosureTest.kt`：`ManualTaskScheduler` 2→1（保留 `Entry` 类型及取消行为）；`BusinessMessageSessionProtectionTest.kt`：`FakeRepository` 2→1；`AiReplyDecisionAndDraftProtectionTest.kt`：`Scheduler`、`Input`、`Send` 各 2→1；`GestureRuntimeProtectionTest.kt`：`RecordingExecutor`、`FakeTaskScheduler`、`FakeDispatcher`、`FakeVisualizer` 各 2→1。所有提取均留在原测试文件内、保持 `private`；Browse `ManualTaskScheduler.Entry` 仍为该 scheduler 的嵌套类型。 |
-| 保护核验 | 五文件共745个静态 `@Test` 标注，逐文件92/132/245/199/77，前后不变；测试方法身份、输入和断言不变。测试源码路径数不变，无生产源码和门禁改动。 |
-| 状态 | 等待本批完整 CI。阶段余下参数化、重复断言及剩余场景审计；24项契约冲突未触及。 |
-
-
-### BGP-AUD-001：第00全局约束分片完整性登记修正（2026-12-03）
-
-| 项目 | 核验与处置 |
-|---|---|
-| 原始失败 | CI #1424：模块测试/业务证据门禁通过；架构测试报告 actual part inventory 与01–15清单不符、root task index 含额外00链接。失败来源是完整性门禁模型尚未登记近期新增的00全局约束分片。 |
-| 修正规则 | 完整性 manifest 增加单独的 `global_constraints` 记录；检测器要求固定00路径、哈希/字节数、磁盘文件和AGENTS索引恰好一次且先于01–15。仍验证15项按序和活手册串接；00不参与串接。 |
-| 测试与边界 | 新增00内容篡改、文件缺失、manifest缺项和索引漏链回归。仅改检测器、其测试和 `docs/agent/INTEGRITY.json`；没有修改AGENTS或任何规范分片。修正提交完整CI待验。 |
-
-
-### BGP-AUD-001：第六批重复断言收敛、CI复验与待厘清候选（2026-12-03）
-
-| 项目 | 核验与处置 |
-|---|---|
-| 分支与基线 | 仓库 `ttiaogou/FRDM`，仅操作 `PP-DEV`；提交基线 `774961b31d2c1a14f16984e9281f361aa09e7621`。 |
-| OCR 重复断言 | `app/src/test/java/com/freedom/ocr/OcrProtectionTest.kt` 将三个不同不确定标记用例的相同分类断言收敛到私有辅助函数；三个原 `@Test` 方法名、输入、预期 `AMBIGUOUS` 及独立执行身份保留。全文件静态 `@Test` 数量仍为127，证据映射无需改名。未新增参数化运行器、依赖或测试文件。 |
-| CI #1430 | 首次运行的 Gradle 依赖解析收到 Maven Central HTTP 429（含 OpenCV、ONNX Runtime 等），全模块测试任务未能完成；架构检查及两个 debug APK 构建通过。仅重跑失败的 Group 2–3 后，全模块测试成功；最终 run `47065218120` 结论为 success，架构、全模块测试、Freedom/OCR debug APK 均通过，CodeQL 与发布按 PP-DEV 条件跳过。 |
-| 未厘清重复场景（OPEN / CANDIDATE） | `business/src/test/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionAndDraftProtectionTest.kt` 中 `technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts` 与 `modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment` 的测试体、夹具、输入和断言完全相同，两个身份仍各自登记在 `VisibleDraftFlowTest`。第二个名字所述 owner/未确认 segment 边界未在其方法体中被实际构造或断言。因保护意图及原契约尚未厘清，保留两项，不合并、不删除、不更改预期。 |
-| 后续核查 | 查明第二项原本要求的 owner/segment 负向契约及其证据来源；确认后再决定是补齐独立刺激与断言，还是按逐断言等效证明登记重复合并。参数化、重复断言及剩余重复场景审计仍未全部完成，不宣告第五阶段结束。 |
-
