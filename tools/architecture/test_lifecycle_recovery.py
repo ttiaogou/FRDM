@@ -272,6 +272,53 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
     def test_l10_ocr_recovery_guard_accepts_current_graph(self):
         self.assertEqual(guard.ocr_recovery_boundary_violations(self.recovery_code), [])
 
+        # Local equivalent rewrites must not freeze a particular Boolean expression.
+        # The snippets replace bounded method sections in a copy, not production files.
+        plugin = "ocr-plugin/src/main/java/"
+        deadline = plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt"
+        hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
+        code = dict(self.recovery_code)
+        for path, start, end, equivalent in (
+            (deadline, "fun requestTerminationIfDue(", "fun checkActive(", """
+                fun requestTerminationIfDue(): Boolean {
+                    if (expired || retired || nowMs() - startedAtMs < budgetMs) { return false }
+                    expired = true
+                    terminate()
+                    return true
+                }
+                @Synchronized
+                """),
+            (hard, "fun escalateOnce(", "fun finish(", """
+                fun escalateOnce(reason: String): Boolean {
+                    if (escalated || finished) { return false }
+                    escalated = true
+                    escalate(reason)
+                    return true
+                }
+                @Synchronized
+                """),
+            (hard, "fun escalateIfDue(", "fun escalateReleaseFailure(", """
+                fun escalateIfDue(): Boolean {
+                    val budgetMs = if (phase == Phase.INFERENCE) HARD_EXIT_BUDGET_MS else COLD_LOAD_BUDGET_MS
+                    if (nowMs() - startedAtMs < budgetMs) { return false }
+                    return escalateOnce(if (phase == Phase.COLD_LOAD) "COLD_LOAD_DEADLINE_EXPIRED" else "EXIT_GRACE_EXPIRED")
+                }
+                @Synchronized
+                """),
+            (hard, "fun finish(", "companion object", """
+                fun finish(): Boolean {
+                    if (!escalated && !finished) { escalateIfDue() }
+                    finished = true
+                    return !escalated
+                }
+                """),
+        ):
+            source = code[path]
+            first = source.index(start)
+            last = source.index(end, first + len(start))
+            code[path] = source[:first] + guard.mask_kotlin_non_code(equivalent) + source[last:]
+        self.assertEqual(guard.ocr_recovery_boundary_violations(code), [])
+
     def test_l10_ocr_recovery_guard_rejects_unsafe_bypasses(self):
         plugin = "ocr-plugin/src/main/java/"
         host = "app/src/main/java/com/freedom/"
@@ -295,8 +342,6 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (service, "OcrEngineRecoveryGuard.Phase.COLD_LOAD", "OcrEngineRecoveryGuard.Phase.INFERENCE"),
             (service, "if (!safeExit) throw OcrColdLoadTimeout()", "Unit"),
             (manager, "isColdLoadTimeoutSignal(this)", "false"),
-            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
-             "if (!finished && !escalated) escalateIfDue()", "Unit"),
             (holder, "cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount", "true"),
             (manager, "typed.failureKind.requiresFreshOcrObservation()", "false"),
             (processor, "timeoutRunnable = Runnable {", "timeoutRunnable = Runnable {\\n                    batchLease.close()"),
@@ -313,6 +358,21 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
                 self.assertIn(old, code[path])
                 code[path] = code[path].replace(old, new)
                 self.assertTrue(guard.ocr_recovery_boundary_violations(code))
+
+        # Removing the completion deadline check must still fail the wiring guard.
+        # Mutate the call inside finish only, not its declaration or another caller.
+        hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
+        code = dict(self.recovery_code)
+        source = code[hard]
+        start = source.index("fun finish(")
+        end = source.index("companion object", start)
+        body = source[start:end]
+        self.assertIn("escalateIfDue()", body)
+        code[hard] = source[:start] + body.replace("escalateIfDue()", "Unit", 1) + source[end:]
+        self.assertIn(
+            f"L10 fun finish( lost ordered gate escalateIfDue(): {hard}",
+            guard.ocr_recovery_boundary_violations(code),
+        )
 
     def test_automatic_recovery_hard_guards_reject_old_handoff_interfaces_and_files(self):
         runtime = "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"

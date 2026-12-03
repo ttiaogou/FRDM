@@ -103,6 +103,8 @@ class OcrPluginRuntimeProtectionTest {
             now = 7000L
             assertFalse(old.escalateIfDue())
             assertFalse(next.escalateIfDue())
+            assertTrue(old.finish())
+            assertFalse(old.escalateReleaseFailure())
             assertTrue(reasons.isEmpty())
         }
 

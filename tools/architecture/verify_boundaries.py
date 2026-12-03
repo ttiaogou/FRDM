@@ -2316,19 +2316,19 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "scope.deadline.checkActive()", "OnnxTensor.createTensor(",
           "scope.deadline.checkActive()", "session.run(mapOf(inputName to tensor), scope.options)",
           "tensor.close()", "scope.deadline.checkActive()", "result.close()")
+    # Local deadline decisions are exercised by the required OCR behavior cases.
+    # Keep the transition/callback ordering and the cross-component wiring here.
     order(deadline, "fun requestTerminationIfDue(", "fun checkActive(",
-          "if (retired || expired || nowMs() - startedAtMs < budgetMs) return false",
           "expired = true", "terminate()", "return true")
     order(deadline, "fun complete(", "fun retire(", "checkActive()", "retired = true")
     order(hard, "fun escalateOnce(", "fun finish(",
-          "if (finished || escalated) return false", "escalated = true", "escalate(reason)")
+          "escalated = true", "escalate(reason)")
     order(hard, "companion object", None,
           "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
     order(hard, "fun escalateIfDue(", "fun escalateReleaseFailure(",
-          "if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
-          "if (nowMs() - startedAtMs < budgetMs) return false", "return escalateOnce(")
+          "return escalateOnce(")
     order(hard, "fun finish(", "companion object",
-          "if (!finished && !escalated) escalateIfDue()", "finished = true", "return !escalated")
+          "escalateIfDue()", "finished = true", "return !escalated")
     order(hard, "companion object", None, "COLD_LOAD_BUDGET_MS = 30_000L")
     order(service, "fun recognizeBitmap(", "fun <T> withColdLoadRecovery(",
           "synchronized(engineLock)", "check(!PROCESS_QUARANTINED.get())",
