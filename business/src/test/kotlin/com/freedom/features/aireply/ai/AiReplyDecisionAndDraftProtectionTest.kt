@@ -2392,7 +2392,27 @@ class VisibleDraftFlowTest {
                 val visit = "original-visit"
                 f.modelOutput = """{"action":"$action","reason":"BUSINESS_DECISION","draft":null}"""
                 assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = visit, taskId = taskId))
+                assertEquals(1, f.calls)
+                assertTrue(f.inputWriteTargets.isEmpty())
+                assertEquals("", f.text)
+                assertFalse(f.coordinator.isSendConfirmationPending)
+                assertNull(f.coordinator.consumeConfirmedSendId())
+                assertEquals(listOf(2_500L), f.scheduledDelays)
+                f.step()
+                assertEquals(2, f.calls)
+                assertTrue(f.inputWriteTargets.isEmpty())
+                assertEquals("", f.text)
+                assertFalse(f.coordinator.isSendConfirmationPending)
                 f.drain()
+                assertEquals(2, f.calls)
+                assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
+                assertTrue(f.decisionRequests.all { it.taskId == taskId })
+                val retry = lifecycleEvents(f).single { lifecycleField(it, "eventType") == "MODEL_RETRY_SCHEDULED" }
+                assertEquals("VALID_NO_SEND_DECISION", lifecycleField(retry, "reasonCode"))
+                val classifications = f.logs.filter { it.startsWith("AI 模型结果分类：") }
+                assertEquals(2, classifications.size)
+                assertTrue(classifications.all { it.contains("outcomeCategory=VALID_DECISION") && it.contains("action=$action") })
+                assertFalse(f.logs.any { it.startsWith("AI 模型调用失败：") || it.contains("AI 模型空输出有限恢复") })
                 assertTrue(f.noSendTerminals.isEmpty())
                 assertFalse(f.coordinator.isPrivateNoReplyCompleted(visit, f.batch.windowSessionKey!!))
                 assertFalse(f.coordinator.isGreetingNoReplyCompleted(visit, f.batch.windowSessionKey!!))
@@ -2581,27 +2601,40 @@ class VisibleDraftFlowTest {
     }
 
     private fun assertEmptyOutputRecoveryContract(provider: AiModelServiceProvider) {
-        val greeting = Fixture().apply { configuredProvider = provider }
-        greeting.emptyFailuresRemaining = 3
-        assertTrue(greeting.coordinator.generateVisibleDraft(
-            greeting.batch, greeting.snapshot, taskId = AiDecisionTaskIds.RECEIVED_GREETINGS
-        ))
-        assertEquals(1, greeting.calls)
-        assertTrue(greeting.inputWriteTargets.isEmpty())
-        assertEquals(listOf(2_500L), greeting.scheduledDelays)
-        greeting.drain()
-        assertEquals(2, greeting.calls)
-        assertEquals(2, greeting.decisionRequests.size)
-        assertEquals(1, greeting.decisionRequests.map { it.requestId }.distinct().size)
-        assertEquals(1, greeting.emptyFailuresRemaining)
-        assertFalse(greeting.scheduledDelays.contains(6_000L))
-        assertTrue(greeting.decisionRequests.all { it.taskId == AiDecisionTaskIds.RECEIVED_GREETINGS })
-        assertEquals(
-            listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON),
-            greeting.decisionRequests.map { it.responseMode }
-        )
-        assertTrue(greeting.decisionRequests.all { it.outputContract == AiReplyModelContracts.currentOutput() })
-        assertEquals("？？？", greeting.text)
+        for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
+            val f = Fixture().apply { configuredProvider = provider }
+            f.emptyFailuresRemaining = 3
+            assertTrue(f.coordinator.generateVisibleDraft(
+                f.batch, f.snapshot, taskId = taskId
+            ))
+            assertEquals(1, f.calls)
+            assertTrue(f.inputWriteTargets.isEmpty())
+            assertEquals(listOf(2_500L), f.scheduledDelays)
+            f.drain()
+            assertEquals(2, f.calls)
+            assertEquals(2, f.decisionRequests.size)
+            assertEquals(1, f.decisionRequests.map { it.requestId }.distinct().size)
+            assertEquals(1, f.emptyFailuresRemaining)
+            assertFalse(f.scheduledDelays.contains(6_000L))
+            assertTrue(f.decisionRequests.all { it.taskId == taskId })
+            assertEquals(
+                listOf(ModelResponseMode.STRICT_JSON, ModelResponseMode.SIMPLE_JSON),
+                f.decisionRequests.map { it.responseMode }
+            )
+            assertTrue(f.decisionRequests.all { it.outputContract == AiReplyModelContracts.currentOutput() })
+            assertEquals("？？？", f.text)
+            val lifecycle = lifecycleEvents(f)
+            assertEquals(2, lifecycle.count { lifecycleField(it, "eventType") == "MODEL_ATTEMPT_STARTED" })
+            assertEquals(1, lifecycle.count { lifecycleField(it, "eventType") == "MODEL_RETRY_SCHEDULED" })
+            val terminal = lifecycle.single { lifecycleField(it, "eventType") == "MODEL_REQUEST_FINISHED" }
+            assertEquals("FAILED", lifecycleField(terminal, "finalState"))
+            assertEquals("EXHAUSTED", lifecycleField(terminal, "retryState"))
+            assertEquals(1, lifecycle.map { lifecycleField(it, "requestId") }.distinct().size)
+            assertFalse(f.coordinator.isPending)
+            assertFalse(f.coordinator.isConversationReturnBlocked)
+            assertFalse(f.coordinator.isSendConfirmationPending)
+            assertNull(f.coordinator.consumeConfirmedSendId())
+        }
     }
 
     @Test fun ocrRecognitionToInputWithoutPlatformIdentityOrPreapproval() {
@@ -3833,6 +3866,8 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun rejectedSegmentPersistenceNeverAdvancesNextMessage() {
+        var rejectSent = true
+        val receiptAttempts = mutableListOf<String?>()
         val ledger = object : ReplySegmentTaskRepository {
             private val records = linkedMapOf<String, ReplySegmentTaskRecord>()
             override fun find(taskId: String) = records[taskId]
@@ -3840,7 +3875,10 @@ class VisibleDraftFlowTest {
             override fun findByConversation(conversationKey: String) = records.values.filter { it.conversationKey == conversationKey }
             override fun save(record: ReplySegmentTaskRecord) { records[record.taskId] = record }
             override fun update(record: ReplySegmentTaskRecord): Boolean {
-                if (record.status == ReplySegmentTaskStatus.SENT) return false
+                if (record.status == ReplySegmentTaskStatus.SENT) {
+                    receiptAttempts += record.confirmationId
+                    if (rejectSent) return false
+                }
                 val current = records[record.taskId] ?: return false
                 if (!ReplySegmentTaskTransitions.isAllowed(current.status, record.status)) return false
                 records[record.taskId] = record
@@ -3879,6 +3917,41 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.isConversationReturnBlocked)
         assertTrue(f.coordinator.isSendConfirmationPending)
         assertTrue(f.logs.any { it.contains("SEGMENT_RECEIPT_NOT_CONFIRMED") })
+        assertNull(f.coordinator.consumeConfirmedSendId())
+        assertEquals(2, receiptAttempts.size)
+        val originalReceipt = requireNotNull(receiptAttempts.first())
+        assertEquals(listOf(originalReceipt, originalReceipt), receiptAttempts)
+
+        // Recovery must persist that exact original receipt, then wait for a new
+        // verified composer observation before writing or sending the second segment.
+        rejectSent = false
+        assertEquals(SendConfirmationResult.WAITING,
+            f.coordinator.confirmSendResult(observed.copy(capturedAtMillis = 4L), f.snapshot))
+        f.drain()
+        assertEquals(listOf(originalReceipt, originalReceipt, originalReceipt), receiptAttempts)
+        val records = ledger.findByRequest(f.decisionRequests.single().requestId).sortedBy { it.segmentIndex }
+        assertEquals(ReplySegmentTaskStatus.SENT, records.first().status)
+        assertEquals(originalReceipt, records.first().confirmationId)
+        assertEquals(ReplySegmentTaskStatus.CREATED, records.last().status)
+        assertEquals(writesBefore, f.inputWriteTargets.size)
+        assertEquals(listOf("第一"), sentTexts)
+        assertTrue(f.coordinator.isConversationReturnBlocked)
+        assertNull(f.coordinator.consumeConfirmedSendId())
+        assertEquals(SendConfirmationResult.WAITING,
+            f.coordinator.confirmSendResult(observed.copy(capturedAtMillis = 5L), f.snapshot))
+        f.drain()
+        assertEquals(listOf("第一", "第二"), sentTexts)
+        val second = outgoing.copy(id = "own-second", content = "第二")
+        assertEquals(SendConfirmationResult.CONFIRMED,
+            f.coordinator.confirmSendResult(observed.copy(messages = listOf(outgoing, second), capturedAtMillis = 6L), f.snapshot))
+        val finalRecords = ledger.findByRequest(f.decisionRequests.single().requestId).sortedBy { it.segmentIndex }
+        assertEquals(listOf(ReplySegmentTaskStatus.SENT, ReplySegmentTaskStatus.SENT), finalRecords.map { it.status })
+        assertEquals(originalReceipt, finalRecords.first().confirmationId)
+        assertNotEquals(originalReceipt, finalRecords.last().confirmationId)
+        assertEquals(finalRecords.last().confirmationId, f.coordinator.consumeConfirmedSendId())
+        assertNull(f.coordinator.consumeConfirmedSendId())
+        assertFalse(f.coordinator.isConversationReturnBlocked)
+        assertEquals(1, f.calls)
     }
 
     @Test fun unknownSendOutcomeIsNeverResubmittedByPendingRecovery() {

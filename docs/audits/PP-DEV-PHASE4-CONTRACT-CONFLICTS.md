@@ -69,3 +69,36 @@ CI #1388 / run `46976383724` 针对 PP-DEV HEAD `485070766321820675f87f63cd674c5
 | C24 | 图片发送与消息拦截是两个独立子任务，各自按阈值触发。仅当两者有效阈值相同且启用时（例如 1/1），必须图片发送成功确认后才开启对应拦截；阈值不同按各自条件独立执行，不强制互相跟随。图片专项阈值已设置、默认拦截阈值为 0 时不得开启拦截。须覆盖独立触发、相同阈值顺序、图片未确认及默认拦截关闭等边界；不改生产默认值来适配旧测试。 |
 
 登记状态：上述明确授权的契约进入待映射/待验证，不自动变更历史2651项分类或将 CONTRACT_CONFLICT 记为 EQUIVALENT_MERGED；C05 的 OpenAI 专属协议已明确批准；所有24项的主要业务裁决均已登记，但独立子保护和混合故障处置仍须核实。独立安全子保护和缺口不得因业务裁决被删除或放宽。此次仅记录裁决，不修改生产代码、测试、默认配置、CI 或断言，不核销 BGP-AUD-001。第五阶段参数化、重复断言及剩余场景审计继续保持未完成。
+
+## 第五阶段 5.2 契约保护映射（基线 c3ad0724d46a93c8397c14ee47b53c32f42a620e）
+
+基线 [CI #1445 / 47080960284](https://github.com/ttiaogou/FRDM/actions/runs/47080960284) PASS（架构、动作安全/业务闭环、两 APK；CodeQL/发布按条件跳过）。以下是按批准契约对现行源码和测试的映射，现有保护不因裁决而退役。B01 私聊含共享 AI、B02 招呼、B05 观测、B06 持久化等沿用第15分片职责；不以测试数或文件数为目标。新断言尚未执行，标记 PENDING；旧 CI 不是新断言的验证证据。历史主 TSV 未写回，仍不得提前改变2651项的分类。
+
+| ID | 现行测试身份及保护 | 核验状态 |
+|---|---|---|
+| C01 | PrivateMessagesGoldenClosureTest#readFailureIsNotProofOfAbsentMessages；AiReplyObservationRuntimeTest#unreadCardOnlyDetailSearchesOnceBeforeIdentityOrOcrAndReobservesAfterCallback（一次提交、回调前不重读/不采集、回调后重读、不重复搜索）。 | 基线 PASS；历史映射已核对 |
+| C02 | PrivateMessagesGoldenClosureTest#exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence：本地兜底先持久化、确认后唯一收据；拒绝准备不发送、释放门禁、FAILED_RETRYABLE，新增恢复后新鲜认领。 | PENDING |
+| C03 | VisibleDraftFlowTest#deepSeekEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing 与 OpenAI 对应入口：新增两次尝试/一次重试/唯一 FAILED+EXHAUSTED 模型终态（未配置发送端的确定未发送场景）；模型终态不得与发送确认混同。 | PENDING |
+| C04 | 同 C03；AiModelFailureDiagnosticsTest#realHttp200BlankThenNullThenValidJsonUsesFinalDeepSeekCompatibilityOnly：第三响应 canary 不被请求，无 6000ms 排程、无纯文本回退；保守结果按现行发送。 | PENDING（新增断言）；HTTP 基线 PASS |
+| C05 | VisibleDraftFlowTest#openAiEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing：STRICT_JSON→SIMPLE_JSON，现进一步验证私聊与招呼。 | 原入口 CI #1445 PASS；扩展 PENDING |
+| C06 | AiModelFailureDiagnosticsTest#realHttp200BlankThenNullThenValidJsonUsesFinalDeepSeekCompatibilityOnly：仅现行 JSON 解析/保守文本，不将 JSON envelope 作为消息；历史第三次非JSON兼容已明确替代。 | 基线 PASS |
+| C07 | 同 C04；两次请求，第三纯文本及其 prompt 不再可达；HTTP 请求体仍为 json_object、无纯文本 prompt。 | 基线 PASS |
+| C08 | VisibleDraftFlowTest 两 provider 恢复入口新增两 taskId 矩阵；每场景保持唯一 requestId、原 taskId、输出契约。 | PENDING |
+| C09 | PrivateMessagesGoldenClosureTest#exhaustedModelRetryCannotConfirmBeforeFreshOutgoingEvidence：未确认无收据、实际保守发送成功后才持久化 SENT/唯一收据；VisibleDraftFlowTest#conservativeFallbackSendRejectionDoesNotCreateConfirmedReplyFact。 | 基线安全保护 PASS；C02 扩展 PENDING |
+| C10 | VisibleDraftFlowTest#recoveredUnconfirmedOrUnknownSendNeverRewritesAfterRuntimeRecreation：空输出两次、本地兜底一次提交、UNKNOWN/未确认后重建无模型及重复发送。 | 基线 PASS |
+| C11 | 历史身份纠正为 MomoSayHiP4RegressionTest#deferralDoesNotConsumeSwipeAndNewRunCannotInheritPreviousRetryHold。MomoIdentityProfileRecoveryTest#rejectedAndDeferredProfileScrollsShareRetryBudgetWithoutClaimingCompletion、MomoSayHiP4RegressionTest#staleRunCallbackAndResidualReadOnlyStageCannotAuthorizeNextRun、MomoSayHiProfileDeferredRetryGateTest#newContactGetsIndependentOpportunity。生产 MomoSocialAdapter 3590–3650 招呼回调由 run generation+rowKey+requestId 拦截；7080–7175 私聊由 pending 对象+requestId 拦截，公共 executeIdentityGesture 在 settle 前检查 isCurrent、单终态及 commandId，旧代不应改变 gate。 | 部件基线 PASS、源码映射成立；真实 adapter 档案 callback 故障注入及两调用者预算/重置组合验证仍 PENDING，不以独立 guard 测试冒充直接等效 |
+| C12 | MomoIdentityProfileRecoveryTest#repeatedUnsubmittedSwipesRecoverOnTheSameWindowAfterBoundedWait：500/1000ms、重复回调不延长、30s 上限、窗口变化及 reset。 | 基线 PASS |
+| C13 | VisibleDraftFlowTest#deepSeekEmptyOutputRetryKeepsTheOriginalTaskIdentityAndStrictParsing：任务身份、requestId、两协议及输出契约；新增两业务矩阵与终态。 | PENDING |
+| C14 | 同 C10；保留 UNKNOWN 与 SENT_UNCONFIRMED 两个恢复分支。 | 基线 PASS |
+| C15 | VisibleDraftFlowTest#modelLifecycleRuntimeResetCancelsPendingRetryOnce 及 #modelLifecycleComposerChangeCancelsWithoutAdditionalModelCall：取消唯一实际排队点、单一终态、无写入/额外请求。 | 基线 PASS |
+| C16 | AiModelFailureDiagnosticsTest#realHttp200ThreeEmptyResponsesUseConservativeFallbackAndAwaitConfirmation：第三响应未消费，实际一次发送待确认、不得返回。 | 基线 PASS |
+| C17 | AiModelFailureDiagnosticsTest#realHttp200BlankThenNullThenValidJsonUsesFinalDeepSeekCompatibilityOnly：blank/null 耗尽和任一空响应后有效 JSON 恢复分别验证，发送确认保持。旧名称仅作历史身份，不恢复第三调用。 | 基线 PASS |
+| C18 | AiModelFailureDiagnosticsTest#reasoningOnlyThenStructuredPhoneDraftUsesConservativeFallback：reasoning-only→不安全号码拒绝、无输入/发送；reasoning-only→再次空响应允许兜底。 | 基线 PASS |
+| C19 | VisibleDraftFlowTest#nonReplyDecisionLogsExplanationWithoutWritingOrLeakingPhoneNumber（隐私）；#validNoSendModelDecisionUsesConservativeReplyForBothBusinesses 新增两任务×WAIT/DO_NOT_REPLY 的第一次与第二次调用边界、未写入、无收据、分类及不额外调用。 | PENDING |
+| C20 | VisibleDraftFlowTest#modelWaitWithTechnicalLookingReasonNeverSchedulesTechnicalRetry；C19 新断言要求 VALID_DECISION 和 VALID_NO_SEND_DECISION，不出现技术失败/空输出恢复日志。 | PENDING |
+| C21 | VisibleDraftFlowTest#p3InvalidModelProtocolNeverLeaksDraftOrStartsSend：无效原始内容、两次分类、2500ms现行退避、同 requestId、无第三次、保守文本不含原始内容；#invalidModelOutputRemainsReclaimableWithoutAFalseSendGate。 | 同类耗尽基线 PASS；混合输出的边界待进一步核验，不擅改现行生产行为 |
+| C22 | VisibleDraftFlowTest#rejectedSegmentPersistenceNeverAdvancesNextMessage：原 WAITING 禁止输入/发送/返回；新增两次拒绝同一完整 confirmationId，恢复时持久化原收据，后续新鲜读后才发送第二段，最终唯一消费收据。PrivateMessagesGoldenClosureTest#malformedFinalReceiptGroupCannotCompleteAndFreshReadbackResumesWithoutResend：最终组 readback 重试。 | PENDING；进程重建时未持久化收据恢复边界仍需独立核实 |
+| C23 | D02RIncidentExportTest#exportsTrueProducerReferencesAndDecisionsWithNoExtraImageCopy（LAST_KNOWN 引用不冒充 trigger 文件，MISSING、OCR来源及真实决策保留）；RunDiagnosticsStabilityTest#sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot。 | 基线 PASS，非全场景截图采集覆盖证明 |
+| C24 | PrivateMessagesGoldenClosureTest#readsConfirmsCountsReturnsAndContinuesToNextPrivateUser 新增图片成功后默认拦截 NOT_DUE、NONE、不得确认拦截；ContactMessageLedgerTest 新增 #imageOnlyThresholdNeverEnablesInterceptionWhenDefaultIsDisabled、#differentEnabledThresholdsTriggerIndependentlyAtTheirOwnCounts，保留 #equalThresholdRequiresConfirmedImageBeforeInterceptionAcrossRestart、#zeroImageThresholdDoesNotCreateAnImageConfirmation、强化 #zeroThresholdsDisableActionsAndImageThresholdIsReportedOnce。独立阈值不意味着拦截已启用后可以绕过原联系人发送上限。 | PENDING；现行 runtime 实际接线及更广泛阈值变化仍需核对 |
+
+本批不修改生产代码、算法、默认配置、CI、规范或既有断言预期；不删除任何测试/文件。已有 CI PASS 的行代表固定基线中所列现行测试存在并由全量入口验证，不代表历史主 TSV 已核销，也不代表真机验收。剩余直接 callback、混合输出、跨运行持久化恢复及阈值运行时接线不能提前宣称完成。第五阶段5.2保持 OPEN。

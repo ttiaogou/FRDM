@@ -456,6 +456,12 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(contactLedger.confirmImageSent("contact-completed", mediaCheckpoint))
         assertEquals(ContactImageSendStatus.SENT_CONFIRMED,
             mediaRepository.loadAll().single().imageStatus)
+        assertEquals(ContactInterceptionStatus.NOT_DUE,
+            mediaRepository.loadAll().single().interceptionStatus)
+        assertEquals(ContactPendingRecoveryAction.NONE,
+            contactLedger.pendingRecoveryAction("contact-completed"))
+        assertFalse(contactLedger.confirmInterceptionEnabled("contact-completed",
+            contactLedger.followUpCheckpoint("contact-completed")))
 
         // The shared ledger boundary also remains protected at the two-send threshold:
         // duplicate receipts do not advance it, and restart does not lose the follow-up.
@@ -1574,6 +1580,20 @@ class PrivateMessagesGoldenClosureTest {
             assertFalse(blocked.coordinator.isSendConfirmationPending)
             assertNull(blocked.coordinator.consumeConfirmedSendId())
             assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, rejectedLedger.records.values.single().status)
+            assertFalse(blocked.coordinator.isConversationReturnBlocked)
+            assertFalse(blocked.coordinator.isPending)
+            // Only the definitely unsent failed preparation is reclaimable, not a
+            // submitted/unknown send. Restore persistence and use fresh evidence.
+            rejectedLedger.rejectModelCompleted = false
+            blocked.now = 30_000L
+            blocked.modelOutput = """{"action":"REPLY","reason":"OK","draft":"你好呀"}"""
+            assertTrue(blocked.coordinator.generateVisibleDraft(
+                blocked.batch.copy(capturedAtMillis = 2L), blocked.snapshot))
+            blocked.drain()
+            assertEquals(3, blocked.calls)
+            assertEquals(listOf("？？？", "你好呀"), submissions)
+            assertTrue(blocked.coordinator.isSendConfirmationPending)
+            assertNull(blocked.coordinator.consumeConfirmedSendId())
         }
 
         private class Fixture(
