@@ -562,7 +562,7 @@ class AiReplyObservationRuntime(
         sharedPageObservationCoordinator.registerRecoveryAdapter(chatDetailRecoveryRoute)
         // Creating the classifier must not activate an unrelated task or recovery lane.
         if (!pageSelectedStartup) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            privateMessagesTraversalTaskExecutor.restore(checkpoint)
+            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
             messageListCheckpointRestored = true
             messageListCheckpointForUnified = checkpoint
             messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
@@ -5189,8 +5189,13 @@ class AiReplyObservationRuntime(
         privateMessagesTraversalTaskExecutor.boundaryStabilityConfirmationCount = 0
         pageRecoveryVerificationGate.messageListRecoveryVerificationPending = false
         messageListCheckpointVerifier.messageRecoveryRetryAttempt = 0
+        if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID) {
+            // Greeting-first startup loads private memory without arming a competing lease.
+            privateMessagesCheckpointRepository?.load()?.let(privateMessagesTraversalTaskExecutor::restoreForNewRun)
+        }
         if (selectedTaskId == null || selectedTaskId == PRIVATE_MESSAGES_TASK_ID) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            privateMessagesTraversalTaskExecutor.restore(checkpoint)
+            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+            onLog("PRIVATE_HISTORY NEW_RUN_MEMORY_LOADED;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=false;next=READ_BOUNDARY")
             messageListCheckpointRestored = true
             messageListCheckpointForUnified = checkpoint
             messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
@@ -7976,6 +7981,18 @@ class AiReplyObservationRuntime(
                 onLog("AI 会话管理：顶部边界经延迟独立快照复核通过；检查顶部当前可见会话行")
             } else {
                 val repairing = privateMessagesTraversalTaskExecutor.scanContinuityRecoveryPending
+                if (privateMessagesTraversalTaskExecutor.historicalRelocationActive) {
+                    val retired = runCatching {
+                        privateMessagesTraversalTaskExecutor.retireMissingHistoricalSessionsAtConfirmedBottom(fresh) {
+                            privateMessagesCheckpointRepository?.save(it)
+                        }
+                    }.getOrElse {
+                        onLog("PRIVATE_HISTORY ABSENCE_CHECKPOINT_RETRY;memoryRetained=true;noCount=true")
+                        scheduleSessionListStabilityRetry("历史任务搜索结束记忆尚未安全保存")
+                        return@schedule
+                    }
+                    onLog("PRIVATE_HISTORY PHYSICAL_END_VERIFIED;absentRetired=$retired;noCount=true;sendJournalRetained=true")
+                }
                 privateMessagesTraversalTaskExecutor.confirmPhysicalEndForReturnTraversal()
                 if (repairing) {
                     privateMessagesTraversalTaskExecutor.recordVerifiedViewport(fresh)
@@ -8073,7 +8090,8 @@ class AiReplyObservationRuntime(
             scheduleSessionListStabilityRetry("异常会话重新定位等待安全页面与空闲任务")
             return true
         }
-        if (!taskOwnership.privateRelocationRetryOwed && receivedGreetingsTaskFlow.supportsWorkflow() &&
+        if (!executor.hasHistoricalRelocationDebt() &&
+            !taskOwnership.privateRelocationRetryOwed && receivedGreetingsTaskFlow.supportsWorkflow() &&
             privateMessagesCheckpointRepository != null
         ) {
             recordPrivateUnreadDiagnostic("DEFERRED_WORK_HANDOFF", RunLogLevel.INFO, "DEFERRED", "AI 私聊异常会话[DEFERRED_WORK_HANDOFF]：局部待复核身份不计为完成；保留检查点并安全交接")
@@ -8099,6 +8117,9 @@ class AiReplyObservationRuntime(
             }
             taskOwnership.privateRelocationRetryOwed = false
             privateMessagesCheckpointRepository?.save(executor.checkpoint())
+            if (executor.historicalRelocationActive) {
+                onLog("PRIVATE_HISTORY COMPENSATION_STARTED;ordinaryTopVerified=true;crossReadBoundary=true")
+            }
             recordPrivateUnreadDiagnostic("RELOCATION_STARTED", RunLogLevel.INFO, "RECOVERING", "AI 私聊异常会话[RELOCATION_STARTED]：保留原轮次、已处理记录与未决身份；重新寻找待处理目标，找到后立即反向处理")
             scrollSessionList(snapshot, toTop = false)
             return true
@@ -8972,6 +8993,15 @@ class AiReplyObservationRuntime(
         if (!isAiReplyActive() || !sessionRunStarted || !canPerformPrivateMessagesUiAction() ||
             privateMessagesTraversalTaskExecutor.isDeferredForCurrentRound(selectedKey)
         ) return
+        if (privateMessagesTraversalTaskExecutor.phase != SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP ||
+            !privateMessagesTraversalTaskExecutor.lockedUnreadSetFinalized ||
+            privateMessagesTraversalTaskExecutor.scanContinuityRecoveryPending
+        ) {
+            sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+            onLog("PRIVATE_HISTORY TAP_BLOCKED;reason=FRESH_TRAVERSAL_ORIGIN_REQUIRED")
+            scheduleFullInspection()
+            return
+        }
         if (waitForPrivateForegroundQuiet("会话行点击等待目标页面就绪")) return
         // An interrupted visit cannot lend an unearned slice receipt to a new row.
         taskOwnership.discardUnreadyPrivateQuotaReceipt()
@@ -9990,6 +10020,16 @@ class AiReplyObservationRuntime(
                 "AI 会话管理：滚动前复核发现规范化昵称身份冲突；冲突键数=${newlyAmbiguousFreshKeys.size}；" +
                     "关联可见行数=$affectedRows；已加入本轮身份阻止列表"
             )
+        }
+        if (!toTop && privateMessagesTraversalTaskExecutor.historicalRelocationActive) {
+            val traversal = privateMessagesTraversalTaskExecutor
+            traversal.observeHistoricalRelocationViewport(fresh)
+            if (traversal.hasActionableHistoricalRelocationTarget(fresh)) {
+                sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+                scheduleFullInspection()
+                return
+            }
+            traversal.recordVerifiedViewport(fresh)
         }
         // The baseline measures viewport movement, not click eligibility. Keep blocked rows in
         // this set so a viewport containing only blocked identities is still measurable.

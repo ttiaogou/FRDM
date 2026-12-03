@@ -242,8 +242,10 @@ internal class PrivateMessagesTraversalTaskExecutor {
     )
 
     fun restore(checkpoint: PrivateMessagesTraversalCheckpoint) {
-        // A checkpoint replaces the in-memory traversal cursor. It must not inherit a
-        // previous run's pending session, scroll baseline, or boundary evidence.
+        // A checkpoint replaces the in-memory traversal cursor. It must not inherit
+        // a previous run's pending session, scroll baseline, or absence evidence.
+        historicalRelocationUnseenKeys = null
+        lastObservedViewportPosition = null
         clearIdentityReturn()
         clearCurrentSession()
         headerMismatchRecordedForCurrentAttempt = false
@@ -308,6 +310,40 @@ internal class PrivateMessagesTraversalTaskExecutor {
             incompleteUnreadRelocationActive = false
             phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
             atTop = false
+        }
+        // A restored compensation has no continuous top-to-bottom absence proof.
+        // It may still find a target, but cannot retire an unseen memory on this pass.
+        if (incompleteUnreadRelocationActive && hasHistoricalRelocationDebt()) {
+            historicalRelocationUnseenKeys = LinkedHashSet()
+        }
+    }
+
+    /** A new run restores business memory, not the old round's navigation authority. */
+    fun restoreForNewRun(checkpoint: PrivateMessagesTraversalCheckpoint) {
+        restore(checkpoint)
+        phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
+        atTop = false
+        initialInboxPositionCheckCompleted = false
+        initialUnreadGateSwipeCompleted = false
+        lockedUnreadSetFinalized = false
+        normalInboxHadUnread = false
+        incompleteUnreadRelocationActive = false
+        scanContinuityRecoveryPending = false
+        historicalRelocationUnseenKeys = null
+        lastStableSessionListVisibleKeys = null
+        lastObservedViewportPosition = null
+        resumeSessionKey = null
+        resumeSessionName = null
+        checkpointNextCursorKey = null
+        // Selection attempts and frozen unread membership belong to the old pass.
+        // Durable visit, reply journal and confirmed send memory remain intact.
+        attemptedSessionKeys.clear()
+        lockedUnreadSessionKeys.clear()
+        unfinishedSessions.entries.forEach { item ->
+            val entry = item.value
+            if (entry.disposition == UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND) {
+                item.setValue(entry.copy(disposition = UnfinishedPrivateSessionDisposition.SEND_REVISIT_ELIGIBLE))
+            }
         }
     }
 
@@ -412,11 +448,14 @@ internal class PrivateMessagesTraversalTaskExecutor {
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         incompleteUnreadRelocationActive = false
+        historicalRelocationUnseenKeys = null
         clearRecoveryViewportEvidence()
     }
 
     /** Retire transient scroll/boundary evidence, not saved business progress. */
     fun clearRecoveryViewportEvidence() {
+        // A discontinuity never proves that an outstanding contact disappeared.
+        historicalRelocationUnseenKeys?.clear()
         pendingScrollBaseline = null
         pendingScrollToTop = false
         pendingBoundaryConfirmationKeys = null
@@ -830,6 +869,11 @@ internal class PrivateMessagesTraversalTaskExecutor {
      * Stop at a rediscovered target or verified READ boundary; physical end is a fallback. */
     var incompleteUnreadRelocationActive: Boolean = false
         private set
+    // Ephemeral absence candidates for the existing post-top relocation, not a
+    // second task or cursor. Null means ordinary relocation; empty means no absence proof.
+    private var historicalRelocationUnseenKeys: MutableSet<String>? = null
+    val historicalRelocationActive: Boolean
+        get() = incompleteUnreadRelocationActive && historicalRelocationUnseenKeys != null
     /** Durable obligation to prove a safe scan origin after a discontinuous return. */
     var scanContinuityRecoveryPending: Boolean = false
         private set
@@ -1087,14 +1131,75 @@ internal class PrivateMessagesTraversalTaskExecutor {
         }
     }
 
-    fun pendingKnownUnreadKeys(): Set<String> =
+    private fun pendingOrdinaryUnreadKeys(): Set<String> =
         (lockedUnreadSessionKeys - attemptedSessionKeys - ambiguousSessionIdentityKeys)
-            .filterNot(::isDeferredForCurrentRound).toSet() +
-            unfinishedSessions.values.filter {
-                it.disposition == UnfinishedPrivateSessionDisposition.INTERRUPTED &&
-                    it.sourceKey !in ambiguousSessionIdentityKeys &&
-                    (it.verifiedKey == null || it.verifiedKey !in ambiguousSessionIdentityKeys)
-            }.map { it.sourceKey }
+            .filterNot(::isDeferredForCurrentRound).toSet()
+
+    private fun pendingHistoricalSessions(): List<UnfinishedPrivateSession> =
+        unfinishedSessions.values.filter {
+            it.disposition != UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND &&
+                it.sourceKey !in ambiguousSessionIdentityKeys &&
+                (it.verifiedKey == null || it.verifiedKey !in ambiguousSessionIdentityKeys)
+        }
+
+    fun pendingKnownUnreadKeys(): Set<String> =
+        pendingOrdinaryUnreadKeys() + pendingHistoricalSessions().map { it.sourceKey }
+
+    /** Historical compensation is subordinate to the completed ordinary pass. */
+    fun hasHistoricalRelocationDebt(): Boolean =
+        pendingHistoricalSessions().isNotEmpty() && pendingOrdinaryUnreadKeys().isEmpty() &&
+            unresolvedIncompleteUnreadKeys.isEmpty() && unresolvedUnknownUnreadKeys.isEmpty() &&
+            !normalInboxUnreadStateUnknown
+
+    /** Reuse the existing ordered, fresh viewport continuity evidence. A possible
+     * identity match, incomplete row or discontinuity can never prove absence. */
+    fun observeHistoricalRelocationViewport(snapshot: ChatPageSnapshot) {
+        val unseen = historicalRelocationUnseenKeys ?: return
+        if (unseen.isEmpty()) return
+        if (!hasRestoredViewportContinuity(snapshot) || snapshot.chatListInvalidRowBoundsCount != 0 ||
+            snapshot.chatListCandidates.any { row ->
+                row.rowVisibleToUser && row.intersectsViewport && row.selectionClass != "SYSTEM_ENTRY" &&
+                    !isNonContributingClippedEdge(snapshot, row) &&
+                    (row.selectionClass != "PRIVATE_CHAT" || !row.hasReadableName)
+            }
+        ) {
+            unseen.clear()
+            return
+        }
+        unseen.removeAll { sourceKey ->
+            val entry = unfinishedSessions[sourceKey] ?: return@removeAll true
+            snapshot.chatListCandidates.any { row ->
+                row.selectionClass != "SYSTEM_ENTRY" && row.rowVisibleToUser && row.intersectsViewport &&
+                    (ChatSessionManagementPolicy.stableSessionKey(row) in setOf(entry.sourceKey, entry.verifiedKey) ||
+                        ChatSessionManagementPolicy.stableSessionKeyForTitle(row.nameText) == entry.titleKey)
+            }
+        }
+    }
+
+    fun hasActionableHistoricalRelocationTarget(snapshot: ChatPageSnapshot): Boolean =
+        historicalRelocationActive && snapshot.chatListCandidates.any { canRecoverInterruptedRow(snapshot, it) }
+
+    /** Called only after the existing delayed physical-bottom verifier succeeds.
+     * Retire absent visit memory, not the contact, journal, or send receipt.
+     * Persistence precedes publication; an interrupted search never clears memory. */
+    fun retireMissingHistoricalSessionsAtConfirmedBottom(
+        snapshot: ChatPageSnapshot,
+        persist: (PrivateMessagesTraversalCheckpoint) -> Unit
+    ): Int {
+        if (!historicalRelocationActive) return 0
+        observeHistoricalRelocationViewport(snapshot)
+        if (normalInboxUnreadStateUnknown || unresolvedUnknownUnreadKeys.isNotEmpty() ||
+            unresolvedIncompleteUnreadKeys.isNotEmpty() || hasUnresolvedVisibleEdgeEvidence(snapshot)
+        ) return 0
+        val keys = historicalRelocationUnseenKeys.orEmpty()
+            .intersect(pendingHistoricalSessions().map { it.sourceKey }.toSet())
+        if (keys.isEmpty()) return 0
+        val before = checkpoint()
+        persist(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys }))
+        unfinishedSessions.keys.removeAll(keys)
+        historicalRelocationUnseenKeys?.removeAll(keys)
+        return keys.size
+    }
 
     // A clipped anonymous/unclassified badge is neither a READ proof nor a durable
     // identity. Reobserve it at completion without admitting a geometry-only target.
@@ -1149,13 +1254,19 @@ internal class PrivateMessagesTraversalTaskExecutor {
             currentSessionKey == null && !identityReturnPending &&
             hasPendingRoundWork() && legacyUnknownUnreadViewportKeys == null &&
             unresolvedIncompleteUnreadKeys.none { !it.startsWith("identity:") } &&
-            snapshot.windowIdentityKey() != null && hasIndependentExplicitRow(snapshot)
+            snapshot.windowIdentityKey() != null && hasIndependentExplicitRow(snapshot) &&
+            (!hasHistoricalRelocationDebt() ||
+                (!hasPendingVisibleReturnWork(snapshot) && !hasUnresolvedVisibleEdgeEvidence(snapshot)))
 
     fun beginIncompleteUnreadRelocation(snapshot: ChatPageSnapshot): Boolean {
         if (!canBeginIncompleteUnreadRelocation(snapshot)) return false
         // Reuse the original traversal, stopping at a rediscovered pending target.
         // Do not begin a new polling round or clear any attempt or send receipt.
         incompleteUnreadRelocationActive = true
+        historicalRelocationUnseenKeys = if (hasHistoricalRelocationDebt()) {
+            pendingHistoricalSessions().mapTo(LinkedHashSet()) { it.sourceKey }
+        } else null
+        observeHistoricalRelocationViewport(snapshot)
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         noProgressScrollCount = 0
@@ -1171,6 +1282,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         atTop = false
         lockedUnreadSetFinalized = true
         incompleteUnreadRelocationActive = false
+        historicalRelocationUnseenKeys = null
     }
 
     private fun isPendingIncompleteRow(row: ChatListCandidateSnapshot): Boolean =
@@ -1423,6 +1535,8 @@ internal class PrivateMessagesTraversalTaskExecutor {
             collectionBoundaryEvidence(snapshot, toTop = true) == true
         ) PrivateMessagesScrollObservationDecision.TOP_BOUNDARY_CANDIDATE
         else observedScrollDecision
+        if (viewportPositionInvalidated) historicalRelocationUnseenKeys?.clear()
+        else observeHistoricalRelocationViewport(snapshot)
         if (!viewportPositionInvalidated) {
             recordVerifiedViewport(snapshot)
             if (!wasWaitingForUnread && phase == SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
@@ -1609,25 +1723,28 @@ internal class PrivateMessagesTraversalTaskExecutor {
             resetUnreadBoundaryObservation()
             return PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING
         }
-        // Named relocation can finish early at a newly actionable identity. Otherwise
-        // use the same READ-boundary verifier; unresolved offscreen identities remain
-        // pending for the existing deferred-work handoff, never counted as completed.
+        // Ordinary anomaly relocation keeps its existing READ-boundary behavior.
+        // Historical compensation begins only after the normal top, and searches
+        // past an ordinary READ suffix until a target or the verified physical end.
         if (!scanContinuityRecoveryPending && incompleteUnreadRelocationActive && lockedUnreadSetFinalized) {
             val pendingKeys = pendingKnownUnreadKeys()
+            val historicalSearch = historicalRelocationActive
             val targets = snapshot.chatListCandidates.filter {
-                (ChatSessionManagementPolicy.stableSessionKey(it) in pendingKeys ||
-                    canRecoverInterruptedRow(snapshot, it)) &&
+                (if (historicalSearch) canRecoverInterruptedRow(snapshot, it)
+                    else ChatSessionManagementPolicy.stableSessionKey(it) in pendingKeys ||
+                        canRecoverInterruptedRow(snapshot, it)) &&
                     isUniqueCompletePrivateRow(snapshot, it, ambiguousSessionIdentityKeys)
             }
             if (!snapshot.chatListExtractionTruncated && snapshot.windowIdentityKey() != null &&
                 selectNextCandidate(targets, pendingKeys) != null
             ) {
                 incompleteUnreadRelocationActive = false
+                historicalRelocationUnseenKeys = null
                 phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
                 resetUnreadBoundaryObservation()
                 return PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED
             }
-            if (!cleanReadViewport) {
+            if (historicalSearch || !cleanReadViewport) {
                 phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
                 resetUnreadBoundaryObservation()
                 return PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING
@@ -1919,6 +2036,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         lockedUnreadSessionKeys.clear()
         lockedUnreadSetFinalized = false
         incompleteUnreadRelocationActive = false
+        historicalRelocationUnseenKeys = null
         scanContinuityRecoveryPending = false
         emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
         resetUnreadBoundaryObservation()
@@ -1955,6 +2073,7 @@ internal class PrivateMessagesTraversalTaskExecutor {
         lockedUnreadSessionKeys.clear()
         lockedUnreadSetFinalized = false
         incompleteUnreadRelocationActive = false
+        historicalRelocationUnseenKeys = null
         scanContinuityRecoveryPending = false
         emptyTopScanEvidence = EmptyTopScanEvidence.UNVERIFIED
         resetUnreadBoundaryObservation()

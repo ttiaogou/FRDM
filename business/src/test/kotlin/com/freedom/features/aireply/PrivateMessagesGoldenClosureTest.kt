@@ -261,6 +261,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
+        verifyHistoricalMemoryCompensation()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("LOST_CONTINUATION")
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
@@ -342,6 +343,134 @@ class PrivateMessagesGoldenClosureTest {
         assertFalse(gate.observe("suspended-recovery", route))
         assertTrue(gate.observe("normal-handoff", route))
         assertEquals(1, gate.stableSamples("suspended-recovery"))
+    }
+
+    /** History changes eligibility, never the origin of an ordinary new run. */
+    private fun verifyHistoricalMemoryCompensation() {
+        val unread = candidate(0, "current unread", ChatUnreadStatus.UNREAD)
+        val read = candidate(1, "read boundary", ChatUnreadStatus.READ)
+        val below = candidate(2, "below boundary", ChatUnreadStatus.READ)
+        val missing = candidate(3, "historical contact", ChatUnreadStatus.READ)
+        val other = candidate(3, "last unrelated contact", ChatUnreadStatus.READ)
+        val entry = UnfinishedPrivateSession(key(missing),
+            ChatSessionManagementPolicy.stableSessionKeyForTitle(missing.nameText),
+            ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("historical-contact-id"),
+            "historical-conversation", 1L, replyRequestKey = "a".repeat(64))
+        fun page(a: ChatListCandidateSnapshot, b: ChatListCandidateSnapshot,
+                 first: Int, last: Int) = snapshot(a, b).copy(
+            windowGeneration = 1L,
+            chatListCollectionRowCount = 4,
+            chatListVisibleCollectionRows = (first..last).toList(),
+            chatListCanScrollBackward = first > 0,
+            chatListCanScrollForward = last < 3
+        )
+        val top = page(unread, read, 0, 1)
+        val boundary = page(read, below, 1, 2)
+        val bottom = page(below, other, 2, 3)
+        val target = page(below, missing, 2, 3)
+        val saved = PrivateMessagesTraversalTaskExecutor().apply {
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+            atTop = true
+            initialInboxPositionCheckCompleted = true
+            initialUnreadGateSwipeCompleted = true
+            lockedUnreadSetFinalized = true
+            attemptedSessionKeys += key(unread)
+            lockedUnreadSessionKeys += key(unread)
+            checkpointLastSuccessfulTaskId = "durable-receipt"
+            recordVerifiedViewport(top)
+        }.checkpoint().copy(unfinishedSessions = listOf(entry))
+
+        fun ordinaryPass(withHistory: Boolean = true): PrivateMessagesTraversalTaskExecutor {
+            val executor = PrivateMessagesTraversalTaskExecutor().apply {
+                restoreForNewRun(if (withHistory) saved else saved.copy(unfinishedSessions = emptyList()))
+            }
+            assertEquals(SessionListTraversalPhase.POSITIONING_AT_BOTTOM, executor.phase)
+            assertFalse(executor.lockedUnreadSetFinalized)
+            assertFalse(executor.atTop)
+            assertTrue(executor.attemptedSessionKeys.isEmpty())
+            assertEquals("durable-receipt", executor.checkpointLastSuccessfulTaskId)
+            assertEquals(if (withHistory) listOf(entry) else emptyList<UnfinishedPrivateSession>(),
+                executor.checkpoint().unfinishedSessions)
+            executor.initialInboxPositionCheckCompleted = true
+            val first = executor.evaluateListSnapshot(top, false, 2)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING, first.unreadAdmissionDecision)
+            assertNull(first.nextCandidate)
+            assertFalse(executor.canBeginIncompleteUnreadRelocation(top))
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+                executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
+                executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+            // Ordinary bottom-to-top processing consumes the current unread row.
+            executor.pendingScrollBaseline = executor.scrollPositionKeys(boundary)
+            executor.pendingScrollToTop = true
+            assertEquals(unread.nameText, executor.evaluateListSnapshot(top, false, 2).nextCandidate?.nameText)
+            executor.attemptedSessionKeys += key(unread)
+            executor.atTop = true
+            executor.recordVerifiedViewport(top)
+            return executor
+        }
+
+        val withoutMemory = ordinaryPass(false)
+        assertFalse(withoutMemory.beginIncompleteUnreadRelocation(top))
+
+        fun compensate(): PrivateMessagesTraversalTaskExecutor {
+            val executor = ordinaryPass()
+            assertTrue(executor.beginIncompleteUnreadRelocation(top))
+            assertTrue(executor.historicalRelocationActive)
+            executor.pendingScrollBaseline = executor.scrollPositionKeys(top)
+            executor.pendingScrollToTop = false
+            repeat(2) {
+                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                    executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+                assertTrue("Ordinary READ boundary must not terminate history compensation",
+                    executor.historicalRelocationActive)
+            }
+            return executor
+        }
+
+        val found = compensate()
+        found.pendingScrollBaseline = found.scrollPositionKeys(boundary)
+        found.pendingScrollToTop = false
+        assertEquals(missing.nameText, found.evaluateListSnapshot(target, false, 2).nextCandidate?.nameText)
+        assertEquals(listOf(entry), found.checkpoint().unfinishedSessions)
+        assertFalse(found.historicalRelocationActive)
+        assertTrue(found.completeVerifiedReturn(entry) { persisted ->
+            assertTrue(persisted.unfinishedSessions.isEmpty())
+            assertEquals("durable-receipt", persisted.lastSuccessfulTaskId)
+        })
+        assertTrue(found.checkpoint().unfinishedSessions.isEmpty())
+
+        val absent = compensate()
+        absent.pendingScrollBaseline = absent.scrollPositionKeys(boundary)
+        absent.pendingScrollToTop = false
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+            absent.evaluateListSnapshot(bottom, false, 2).unreadAdmissionDecision)
+        repeat(2) {
+            absent.pendingScrollBaseline = absent.scrollPositionKeys(bottom)
+            absent.pendingScrollToTop = false
+            val result = absent.evaluateListSnapshot(bottom, false, 2)
+            if (it == 1) assertEquals(PrivateMessagesScrollObservationDecision.BOTTOM_BOUNDARY_CANDIDATE,
+                result.scrollDecision)
+        }
+        assertTrue(runCatching {
+            absent.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) { error("checkpoint failure") }
+        }.isFailure)
+        assertEquals(listOf(entry), absent.checkpoint().unfinishedSessions)
+        assertEquals(1, absent.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) { persisted ->
+            assertTrue(persisted.unfinishedSessions.isEmpty())
+            assertEquals("durable-receipt", persisted.lastSuccessfulTaskId)
+        })
+        absent.confirmPhysicalEndForReturnTraversal()
+        assertTrue(absent.pendingKnownUnreadKeys().isEmpty())
+        assertFalse(absent.historicalRelocationActive)
+        assertEquals(SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP, absent.phase)
+
+        val interrupted = compensate()
+        interrupted.clearRecoveryViewportEvidence()
+        assertEquals(0, interrupted.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) {
+            error("An interrupted search cannot publish absence")
+        })
+        assertEquals(listOf(entry), interrupted.checkpoint().unfinishedSessions)
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
@@ -2211,10 +2340,12 @@ internal object GoldenRuntimeFailureInjections {
                 assertTrue("E1 $stage not reached after $steps scheduler steps; " +
                     "nextDelay=${scheduler.shortestPendingDelay()}; recentLogs=${logs.takeLast(24).joinToString("\\n")}", condition())
             }
-            val completed = sessionCandidate(rowIndex = 0, nameText = "Previously processed",
+            val completed = sessionCandidate(rowIndex = 1, nameText = "Previously processed",
                 unreadStatus = ChatUnreadStatus.READ, completeBoundaryEvidence = true)
-            val next = sessionCandidate(rowIndex = 1, nameText = "Pending contact",
+            val next = sessionCandidate(rowIndex = 0, nameText = "Pending contact",
                 completeBoundaryEvidence = true)
+            val lowerRead = sessionCandidate(rowIndex = 2, nameText = "Lower read contact",
+                unreadStatus = ChatUnreadStatus.READ, completeBoundaryEvidence = true)
             val inbox = chatDetailSnapshot().copy(
                 activityClass = "com.immomo.momo.maintab.MaintabActivity",
                 pageKind = ChatPageKind.CHAT_LIST, scannedNodeCount = 80,
@@ -2222,8 +2353,9 @@ internal object GoldenRuntimeFailureInjections {
                 messageRelatedViewIdCount = 0, hasChatTab = true, chatTitleText = null,
                 messageListTarget = null, inputFieldTarget = null,
                 chatListViewport = ScreenRect(0, 120, 720, 1480),
-                chatListCandidates = listOf(completed, next), windowGeneration = 1L
+                chatListCandidates = listOf(next, completed), windowGeneration = 1L
             )
+            val readBoundary = inbox.copy(chatListCandidates = listOf(completed, lowerRead))
             val completedKey = ChatSessionManagementPolicy.stableSessionKey(completed)
             val nextKey = ChatSessionManagementPolicy.stableSessionKey(next)
             val originalVisit = UnfinishedPrivateSession(completedKey,
@@ -2280,6 +2412,11 @@ internal object GoldenRuntimeFailureInjections {
                         // simulated successful business visit or receipt.
                         assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
                         commands += command
+                        val swipe = command.intent as? GestureIntent.VerticalSwipe
+                        if (swipe != null) {
+                            port.page = if (swipe.direction == VerticalSwipeDirection.UP) readBoundary else inbox
+                            listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
+                        }
                         return GestureSubmission.ACCEPTED
                     }
                 },
@@ -2359,7 +2496,10 @@ internal object GoldenRuntimeFailureInjections {
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
                 failReturnSave = false
             }
-            awaitStage("startup proof and list sample") { port.pendingSessionListSample != null }
+            awaitStage("fresh read boundary and list sample") { port.pendingSessionListSample != null }
+            assertTrue(logs.any { it.contains("启动准入[UNREAD_BOUNDARY_CONFIRMED]") })
+            assertEquals(VerticalSwipeDirection.UP, (commands.single().intent as GestureIntent.VerticalSwipe).direction)
+            assertTrue(commands.none { it.kind == GestureKind.TAP })
             if (confirmedReturnPending) {
                 assertTrue(persisted?.unfinishedSessions?.isEmpty() == true)
                 assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_VERIFIED") })
@@ -2372,10 +2512,10 @@ internal object GoldenRuntimeFailureInjections {
                 logs.count { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
             assertEquals(if (fault == null) 0 else 1, startupFaults.size)
             assertEquals(0, port.messageWorkAreaEntryAttempts)
-            assertTrue(commands.isEmpty())
+            assertTrue(commands.none { it.kind == GestureKind.TAP })
             assertEquals(1, port.sessionListSamples)
             assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
-            assertTrue(persisted?.attemptedSessionKeys?.contains(completedKey) == true)
+            assertEquals(confirmedReturnPending, persisted?.attemptedSessionKeys?.contains(completedKey) == true)
             assertFalse(persisted?.attemptedSessionKeys?.contains(nextKey) == true)
             assertEquals(SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP.name, persisted?.phase)
 
@@ -2383,11 +2523,18 @@ internal object GoldenRuntimeFailureInjections {
             // event or direct list handler is needed after the callback.
             requireNotNull(port.pendingSessionListSample).invoke(null)
             port.pendingSessionListSample = null
-            awaitStage("fresh unread row tap") { commands.isNotEmpty() }
-            assertEquals(GestureKind.TAP, commands.single().kind)
+            awaitStage("ordinary return scan sample") { port.pendingSessionListSample != null }
+            assertEquals(2, commands.size)
+            assertEquals(VerticalSwipeDirection.DOWN, (commands.last().intent as GestureIntent.VerticalSwipe).direction)
+            assertTrue(commands.none { it.kind == GestureKind.TAP })
+            requireNotNull(port.pendingSessionListSample).invoke(null)
+            port.pendingSessionListSample = null
+            awaitStage("fresh unread row tap") { commands.any { it.kind == GestureKind.TAP } }
+            assertEquals(3, commands.size)
+            assertEquals(GestureKind.TAP, commands.last().kind)
             assertEquals(listOf(next.nameText), port.resolvedTapCandidateNames)
             assertEquals("prior-confirmed-receipt", persisted?.lastSuccessfulTaskId)
-            assertTrue(persisted?.attemptedSessionKeys?.contains(completedKey) == true)
+            assertEquals(confirmedReturnPending, persisted?.attemptedSessionKeys?.contains(completedKey) == true)
             assertEquals(0, port.messageReads)
             assertEquals(0, port.navigateBackCalls)
         }
