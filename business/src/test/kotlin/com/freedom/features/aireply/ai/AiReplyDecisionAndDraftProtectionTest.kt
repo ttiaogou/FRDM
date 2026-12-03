@@ -4219,13 +4219,46 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun technicalModelFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts() {
-        val f = Fixture(segmentRepository = SegmentLedger(), taskRepository = TaskLedger())
+        val segments = SegmentLedger()
+        val tasks = TaskLedger()
+        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
         f.drain()
-        assertTrue(f.preSendFailures.isEmpty())
-        assertEquals("？？？", f.text)
-        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
+        assertEquals(1, f.preSendFailures.size)
+        val first = f.preSendFailures.single()
+        assertEquals("greeting-visit", first.visitToken)
+        assertEquals(1, first.attempts)
+        assertFalse(first.readyToDefer)
+        assertEquals(30_000L, first.retryDelayMs)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
+        assertTrue(segments.records.isEmpty())
+        assertTrue(f.coordinator.verifyGreetingPreSendFailure(first, f.snapshot))
+        assertFalse(f.coordinator.isConversationReturnBlocked)
+
+        f.now = 30_001L
+        assertTrue(f.coordinator.generateVisibleDraft(
+            f.batch.copy(capturedAtMillis = 2L), f.snapshot, visitToken = "greeting-visit"
+        ))
+        f.drain()
+        assertEquals(2, f.preSendFailures.size)
+        val second = f.preSendFailures.last()
+        assertEquals(2, second.attempts)
+        assertTrue(second.readyToDefer)
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
+        assertTrue(f.coordinator.verifyGreetingPreSendFailure(second, f.snapshot))
+        f.text = "用户正在输入"
+        assertFalse(f.coordinator.verifyGreetingPreSendFailure(second, f.snapshot))
+        f.text = ""
+        assertFalse(f.coordinator.generateVisibleDraft(
+            f.batch.copy(capturedAtMillis = 3L), f.snapshot, visitToken = "greeting-visit"
+        ))
+        f.coordinator.releaseDeferredGreetingModelFailure(second)
+        assertTrue(f.coordinator.generateVisibleDraft(
+            f.batch.copy(capturedAtMillis = 4L), f.snapshot, visitToken = "greeting-visit"
+        ))
+        f.drain()
+        assertEquals(1, f.preSendFailures.last().attempts)
     }
 
     @Test fun modelWaitAndSubmittedSendNeverProducePreSendFailureEvent() {
@@ -4337,13 +4370,53 @@ class VisibleDraftFlowTest {
     }
 
     @Test fun modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment() {
-        val f = Fixture(segmentRepository = SegmentLedger(), taskRepository = TaskLedger())
+        val segments = SegmentLedger()
+        val tasks = TaskLedger()
+        val f = Fixture(segmentRepository = segments, taskRepository = tasks)
         f.fail = true
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
         f.drain()
-        assertTrue(f.preSendFailures.isEmpty())
-        assertEquals("？？？", f.text)
-        assertTrue(f.logs.any { it.contains("AI 本地保守策略") })
+
+        val failure = f.preSendFailures.single()
+        assertTrue(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
+        val originalOwner = tasks.records.getValue(failure.requestKey)
+        val replacementOwners = listOf(
+            originalOwner.copy(requestId = "replacement-request"),
+            originalOwner.copy(conversationKey = "replacement-conversation")
+        )
+        replacementOwners.forEach { replacement ->
+            tasks.records[failure.requestKey] = replacement
+            assertFalse(f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot))
+        }
+        tasks.records[failure.requestKey] = originalOwner
+
+        listOf(
+            ReplySegmentTaskStatus.CREATED,
+            ReplySegmentTaskStatus.DRAFT_APPLIED,
+            ReplySegmentTaskStatus.PENDING_SEND,
+            ReplySegmentTaskStatus.SENDING,
+            ReplySegmentTaskStatus.SENT_UNCONFIRMED,
+            ReplySegmentTaskStatus.UNKNOWN,
+            ReplySegmentTaskStatus.FAILED_RETRYABLE,
+            ReplySegmentTaskStatus.FAILED_FINAL
+        ).forEach { status ->
+            segments.records.clear()
+            val segment = ReplySegmentTaskFactory.create(
+                requestId = failure.requestId,
+                conversationKey = failure.conversationKey,
+                messages = listOf("segment"),
+                createdAtMillis = 0L
+            ).single().copy(status = status)
+            segments.save(segment)
+            assertFalse(
+                "Existing $status segment must block model-failure deferral",
+                f.coordinator.verifyGreetingPreSendFailure(failure, f.snapshot)
+            )
+        }
+
+        assertTrue(segments.records.isNotEmpty())
+        assertEquals("", f.text)
+        assertTrue(f.inputWriteTargets.isEmpty())
     }
 
 
