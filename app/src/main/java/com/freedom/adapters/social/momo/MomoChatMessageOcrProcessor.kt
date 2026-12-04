@@ -191,14 +191,14 @@ internal class MomoChatMessageOcrProcessor(
             }
         }
         fun sourceFrameMissing(reason: String, capturedAt: Long? = null) {
-            if (observation != null && diagnostics != null && observation.observationId == evidenceId) {
-                runCatching {
-                    diagnostics.recordInputForRun(observation.runId, observation.input(
-                        "OCR_SOURCE_SCREENSHOT_EVIDENCE", com.freedom.core.logging.RunLogLevel.INFO,
-                        "ChatOcrEvidence", "OCR source screenshot unavailable"
-                    ).copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
-                        capturedAtEpochMs = capturedAt))
-                }
+            val sink = diagnostics ?: return
+            val source = observation?.takeIf { it.observationId == evidenceId } ?: return
+            runCatching {
+                sink.recordInputForRun(source.runId, source.input(
+                    "OCR_SOURCE_SCREENSHOT_EVIDENCE", com.freedom.core.logging.RunLogLevel.INFO,
+                    "ChatOcrEvidence", "OCR source screenshot unavailable"
+                ).copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
+                    capturedAtEpochMs = capturedAt))
             }
         }
         val batchStartedAt = SystemClock.elapsedRealtime()
