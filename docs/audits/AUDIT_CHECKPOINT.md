@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-D AI 读取协调器模型失败重试生命周期
+
+- PP-DEV 阶段基线 `d1685270c8e9e3dbdb623fc3a0a708a2bbf3d7c4`，远端 PP-DEV 同 SHA、工作区干净。`ChatMessageReadCoordinator` 现独占私聊与招呼两条模型失败重试 lane 的失败引用、定时句柄、重试代次、完成和清理；两条 lane 使用独立状态实例。Runtime 通过只读状态查询及协调器事务方法建立/调度/完成事务，保留业务资格、当前租约、运行代次、会话/页面新鲜度、空输入框、发送未知阻断和最终重试动作。招呼的 `readyToDefer`、安全 BACK 和延期规则保持原位置。
+- 读取协调器调度回调在执行 Runtime 业务核验前验证 lane 代次与失败对象身份；新事务替换、访问清理及调度取消使旧回调失效。调度器抛错时先清空已取消句柄，保留失败事务，允许下一次新鲜页面观察重新排程。未迁移租约、任务所有权或全局恢复状态；未新增生产架构层。
+- 本地基线相关测试（修改前）：`ChatMessageReadCoordinatorTest`、`AiReplyObservationRuntimeProtectionTest`、`PrivateMessagesGoldenClosureTest` 通过。修改后相同三组通过；完整 `:business:test --rerun` 通过。`ChatMessageReadCoordinatorTest` 增加 lane 隔离、替换后的迟到回调拒绝、私聊进入待草稿状态及调度异常后重新排程；现有招呼模型失败重试/延期/未知发送/租约撤销保护均通过。完整架构单测 292 项通过，`verify_boundaries.py --root .` 通过；完整多模块 Gradle/远端 CI 尚待阶段提交验证；真机 NOT_RUN。
+- 本阶段范围为 `AiReplyObservationRuntime.kt`、`ChatMessageReadCoordinator.kt`、既有 `BusinessMessageSessionProtectionTest.kt`、既有 `test_responsibility_ownership.py` 及 OWN-14 职责表；无新增/删除文件。阶段提交及其 PP-DEV CI 待提交后回读。
+
 ## PDC-C AI HTTP 公共机制收敛
 
 - PP-DEV 基线 `19f69b0ae16f31d41cd1e8a463f9cc443fe0269e`。OWN-17 两个 Transport 复用现有 `AiHttpTransportSupport` 的连接配置、提交、限长读取、诊断阶段、异常映射及释放。OpenAI 兼容 JSON 在连接前构建，DeepSeek JSON 在配置连接后构建；服务商选择、解析、请求 ID 和诊断脱敏保持原契约。

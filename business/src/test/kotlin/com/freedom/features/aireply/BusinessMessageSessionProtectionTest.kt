@@ -5898,7 +5898,15 @@ class ChatMessageReadCoordinatorTest {
     @Test
     fun retryCleanupCancelsOriginalHandlesAndResetsOnlyTheirBudgets() {
         val page = snapshot("same-chat")
-        val coordinator = coordinator(SharedMessageReadScheduler(), SharedTestMessagePort(), inspect = { page })
+        val cancelled = mutableListOf<String>()
+        var scheduledHandle = 0
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                val label = if (scheduledHandle++ == 0) "greeting" else "private"
+                return ScheduledTask { cancelled += label }
+            }
+        }
+        val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
         val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
             requestId = "failed-request",
             requestKey = "failed-key",
@@ -5911,15 +5919,13 @@ class ChatMessageReadCoordinatorTest {
             retryDelayMs = 30_000L,
             readyToDefer = false
         )
-        val cancelled = mutableListOf<String>()
-        coordinator.greetingModelFailureRecovery = failure
-        coordinator.greetingModelFailureRecoveryTask = ScheduledTask { cancelled += "greeting" }
-        coordinator.privateModelFailureRecovery = failure
-        coordinator.privateModelFailureRecoveryTask = ScheduledTask { cancelled += "private" }
+        coordinator.recordGreetingModelFailure(failure)
+        assertTrue(coordinator.scheduleGreetingModelFailureRetry(30_000L) {})
+        coordinator.recordPrivateModelFailure(failure)
+        assertTrue(coordinator.schedulePrivateModelFailureRetry(30_000L) {})
         coordinator.draftRetryTask = ScheduledTask { cancelled += "draft" }
         coordinator.draftReadRetries = 2
         coordinator.privateOcrRecoveryAttempt = 3
-        coordinator.privateModelRetryAwaitingDraft = true
         coordinator.messageReadRetryTask = ScheduledTask { cancelled += "list" }
         coordinator.messageReadRetryCount = 2
 
@@ -5941,6 +5947,97 @@ class ChatMessageReadCoordinatorTest {
         assertEquals(listOf("greeting", "draft", "private", "list"), cancelled)
         assertEquals(null, coordinator.messageReadRetryTask)
         assertEquals(0, coordinator.messageReadRetryCount)
+    }
+
+    @Test
+    fun modelFailureRetryLanesKeepIndependentStateAndRejectSupersededCallbacks() {
+        val scheduler = SharedMessageReadScheduler()
+        val page = snapshot("same-chat")
+        val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
+        fun failure(id: String) = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+            requestId = id,
+            requestKey = "$id-key",
+            conversationKey = "conversation",
+            windowSessionKey = "window",
+            visitToken = coordinator.draftVisitToken,
+            taskLease = null,
+            reasonCode = "MODEL_DECISION_MODEL_CALL_FAILED",
+            attempts = 1,
+            retryDelayMs = 30_000L,
+            readyToDefer = false
+        )
+        val oldPrivate = failure("old-private")
+        val currentPrivate = failure("current-private")
+        val greeting = failure("greeting")
+        var oldPrivateCallbacks = 0
+        var currentPrivateCallbacks = 0
+        var greetingCallbacks = 0
+
+        coordinator.recordPrivateModelFailure(oldPrivate)
+        coordinator.schedulePrivateModelFailureRetry(30_000L) { oldPrivateCallbacks++ }
+        coordinator.recordPrivateModelFailure(currentPrivate)
+        coordinator.schedulePrivateModelFailureRetry(20_000L) {
+            currentPrivateCallbacks++
+            assertTrue(coordinator.completePrivateModelFailureRetry(it, awaitingDraft = true))
+        }
+        coordinator.recordGreetingModelFailure(greeting)
+        coordinator.scheduleGreetingModelFailureRetry(40_000L) { greetingCallbacks++ }
+
+        scheduler.runCancelled(30_000L)
+        assertEquals(0, oldPrivateCallbacks)
+        assertSame(currentPrivate, coordinator.privateModelFailureRecovery)
+        assertSame(greeting, coordinator.greetingModelFailureRecovery)
+        assertTrue(coordinator.privateModelFailureRecoveryTask != null)
+        assertTrue(coordinator.greetingModelFailureRecoveryTask != null)
+
+        scheduler.runNext(20_000L)
+        assertEquals(1, currentPrivateCallbacks)
+        assertEquals(0, greetingCallbacks)
+        assertNull(coordinator.privateModelFailureRecovery)
+        assertTrue(coordinator.privateModelRetryAwaitingDraft)
+        assertSame(greeting, coordinator.greetingModelFailureRecovery)
+        scheduler.runNext(40_000L)
+        assertEquals(1, greetingCallbacks)
+    }
+
+    @Test
+    fun failedPrivateModelRetrySchedulingLeavesTheLaneRearmable() {
+        val page = snapshot("same-chat")
+        var failScheduling = false
+        var oldTaskCancelled = false
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                if (failScheduling) error("scheduler unavailable")
+                return ScheduledTask { oldTaskCancelled = true }
+            }
+        }
+        val coordinator = coordinator(scheduler, SharedTestMessagePort(), inspect = { page })
+        val failure = com.freedom.features.aireply.ai.AiReplyPreSendModelFailure(
+            requestId = "retryable-failure",
+            requestKey = "retryable-failure-key",
+            conversationKey = "conversation",
+            windowSessionKey = "window",
+            visitToken = coordinator.draftVisitToken,
+            taskLease = null,
+            reasonCode = "MODEL_DECISION_MODEL_CALL_FAILED",
+            attempts = 1,
+            retryDelayMs = 30_000L,
+            readyToDefer = false
+        )
+        coordinator.recordPrivateModelFailure(failure)
+        assertTrue(coordinator.schedulePrivateModelFailureRetry(30_000L) {})
+
+        failScheduling = true
+        assertFailsWith<IllegalStateException> {
+            coordinator.schedulePrivateModelFailureRetry(1_000L) {}
+        }
+        assertTrue(oldTaskCancelled)
+        assertNull(coordinator.privateModelFailureRecoveryTask)
+        assertSame(failure, coordinator.privateModelFailureRecovery)
+
+        failScheduling = false
+        assertTrue(coordinator.schedulePrivateModelFailureRetry(2_000L) {})
+        assertTrue(coordinator.privateModelFailureRecoveryTask != null)
     }
 
     @Test
@@ -6325,7 +6422,7 @@ class ChatMessageReadCoordinatorTest {
     }
 
     private fun coordinator(
-        scheduler: SharedMessageReadScheduler = SharedMessageReadScheduler(),
+        scheduler: TaskScheduler = SharedMessageReadScheduler(),
         port: SharedTestMessagePort,
         inspect: () -> ChatPageSnapshot?,
         allowed: () -> Boolean = { true },
@@ -6485,6 +6582,12 @@ internal class SharedMessageReadScheduler : TaskScheduler {
     }
 
     fun pendingDelays(): List<Long> = entries.filterNot { it.cancelled }.map { it.delayMillis }
+
+    fun runCancelled(delayMillis: Long) {
+        val entry = entries.firstOrNull { it.cancelled && it.delayMillis == delayMillis }
+            ?: error("No cancelled scheduled task with delay=$delayMillis")
+        entry.callback()
+    }
 
     fun runNext(delayMillis: Long) {
         val entry = entries.firstOrNull { !it.cancelled && it.delayMillis == delayMillis }

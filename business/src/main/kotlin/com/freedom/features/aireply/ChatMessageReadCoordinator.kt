@@ -46,6 +46,17 @@ internal class ChatMessageReadCoordinator(
         const val DEFAULT_MESSAGE_LIMIT = 20
     }
 
+    /** One isolated model-failure retry lifecycle; business admission remains in the runtime. */
+    private class ModelFailureRetryLane {
+        var failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
+        var task: ScheduledTask? = null
+        var generation = 0L
+        var awaitingDraft = false
+    }
+
+    private val greetingModelFailureLane = ModelFailureRetryLane()
+    private val privateModelFailureLane = ModelFailureRetryLane()
+
     // The adapter worker may only read this generation, not scheduler-owned runtime state.
     @Volatile private var requestGeneration = 0L
     private var requestInFlight = false
@@ -66,10 +77,10 @@ internal class ChatMessageReadCoordinator(
     /** Latest verified private-detail message observation used to build a pre-send diff baseline. */
     var latestPrivateMessageBatch: ChatMessageBatch? = null
 
-    var greetingModelFailureRecovery:
-        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
-    var greetingModelFailureRecoveryTask: ScheduledTask? = null
-    var greetingModelFailureRetryGeneration = 0L
+    val greetingModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure?
+        get() = greetingModelFailureLane.failure
+    val greetingModelFailureRecoveryTask: ScheduledTask?
+        get() = greetingModelFailureLane.task
 
 
     private data class StableVisualReadFailure(
@@ -105,17 +116,87 @@ internal class ChatMessageReadCoordinator(
     }
     /** Private retry state never grants UI permission or counts as a send receipt. */
     var privateOcrRecoveryAttempt = 0
-    var privateModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure? = null
-    var privateModelFailureRecoveryTask: ScheduledTask? = null
-    var privateModelFailureRetryGeneration = 0L
-    var privateModelRetryAwaitingDraft = false
+    val privateModelFailureRecovery: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure?
+        get() = privateModelFailureLane.failure
+    val privateModelFailureRecoveryTask: ScheduledTask?
+        get() = privateModelFailureLane.task
+    val privateModelRetryAwaitingDraft: Boolean
+        get() = privateModelFailureLane.awaitingDraft
+
+    fun recordGreetingModelFailure(
+        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+    ) {
+        greetingModelFailureLane.failure = failure
+    }
+
+    fun scheduleGreetingModelFailureRetry(delayMs: Long, onRetry: (
+        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+    ) -> Unit): Boolean = scheduleModelFailureRetry(greetingModelFailureLane, delayMs, onRetry)
+
+    fun completeGreetingModelFailureRetry(
+        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+    ): Boolean = completeModelFailureRetry(greetingModelFailureLane, failure)
+
+    fun recordPrivateModelFailure(
+        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+    ) {
+        privateModelFailureLane.failure = failure
+        privateModelFailureLane.awaitingDraft = false
+    }
+
+    fun schedulePrivateModelFailureRetry(delayMs: Long, onRetry: (
+        com.freedom.features.aireply.ai.AiReplyPreSendModelFailure
+    ) -> Unit): Boolean = scheduleModelFailureRetry(privateModelFailureLane, delayMs, onRetry)
+
+    fun completePrivateModelFailureRetry(
+        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure,
+        awaitingDraft: Boolean = false
+    ): Boolean = completeModelFailureRetry(privateModelFailureLane, failure, awaitingDraft)
+
+    fun finishPrivateModelRetryDraftAdmission() {
+        privateModelFailureLane.awaitingDraft = false
+    }
+
+    private fun scheduleModelFailureRetry(
+        lane: ModelFailureRetryLane,
+        delayMs: Long,
+        onRetry: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit
+    ): Boolean {
+        val failure = lane.failure ?: return false
+        lane.task?.cancel()
+        lane.task = null
+        val generation = ++lane.generation
+        lane.task = scheduler.schedule(delayMs) {
+            if (generation != lane.generation) return@schedule
+            lane.task = null
+            if (lane.failure !== failure) return@schedule
+            onRetry(failure)
+        }
+        return true
+    }
+
+    private fun completeModelFailureRetry(
+        lane: ModelFailureRetryLane,
+        failure: com.freedom.features.aireply.ai.AiReplyPreSendModelFailure,
+        awaitingDraft: Boolean = false
+    ): Boolean {
+        if (lane.failure !== failure) return false
+        lane.generation++
+        lane.task?.cancel()
+        lane.task = null
+        lane.failure = null
+        lane.awaitingDraft = awaitingDraft
+        return true
+    }
 
 
     fun clearGreetingModelFailureRetry() {
-        greetingModelFailureRetryGeneration++
-        greetingModelFailureRecoveryTask?.cancel()
-        greetingModelFailureRecoveryTask = null
-        greetingModelFailureRecovery = null
+        val lane = greetingModelFailureLane
+        lane.generation++
+        lane.task?.cancel()
+        lane.task = null
+        lane.failure = null
+        lane.awaitingDraft = false
     }
 
     fun renewVisit() {
@@ -126,16 +207,16 @@ internal class ChatMessageReadCoordinator(
 
     fun clearPrivateReadAndModelRetry() {
         draftRetryGeneration++
-        privateModelFailureRetryGeneration++
+        privateModelFailureLane.generation++
         draftReadRetries = 0
         recordDraftRetryCancellation("VISIT_OR_RUNTIME_RETIRED")
         draftRetryTask?.cancel()
         draftRetryTask = null
         privateOcrRecoveryAttempt = 0
-        privateModelFailureRecoveryTask?.cancel()
-        privateModelFailureRecoveryTask = null
-        privateModelFailureRecovery = null
-        privateModelRetryAwaitingDraft = false
+        privateModelFailureLane.task?.cancel()
+        privateModelFailureLane.task = null
+        privateModelFailureLane.failure = null
+        privateModelFailureLane.awaitingDraft = false
     }
 
     fun clearStableVisualReadFailure() {

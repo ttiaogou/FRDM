@@ -673,6 +673,35 @@ def ownership_violations(sources):
                 issues.append(f"{field}: expected one declaration in {owner}, found {locations}")
     return issues
 
+def model_failure_retry_lifecycle_violations(runtime, owner):
+    issues = []
+    for method in (
+        "recordGreetingModelFailure", "scheduleGreetingModelFailureRetry",
+        "completeGreetingModelFailureRetry", "recordPrivateModelFailure",
+        "schedulePrivateModelFailureRetry", "completePrivateModelFailureRetry",
+    ):
+        declaration = r"\bfun\s+" + re.escape(method) + r"\s*\("
+        if guard.source_match_count(declaration, owner) != 1:
+            issues.append("missing read-owner transition " + method)
+        if guard.source_match_count(declaration, runtime):
+            issues.append("runtime owns read retry transition " + method)
+    for field in (
+        "greetingModelFailureRecovery", "greetingModelFailureRecoveryTask",
+        "privateModelFailureRecovery", "privateModelFailureRecoveryTask",
+        "privateModelRetryAwaitingDraft",
+    ):
+        if re.search(r"messageReadCoordinator\." + field + r"\s*=(?!=)", runtime):
+            issues.append("runtime writes read retry state " + field)
+    for token in (
+        "private val greetingModelFailureLane = ModelFailureRetryLane()",
+        "private val privateModelFailureLane = ModelFailureRetryLane()",
+        "lane.task?.cancel()", "val generation = ++lane.generation",
+        "if (lane.failure !== failure) return@schedule",
+    ):
+        if token not in owner:
+            issues.append("read owner missing retry lifetime guard " + token)
+    return issues
+
 def method_body(source, name):
     # The checked methods are existing class-level block-bodied functions.
     lines = source.splitlines()
@@ -720,6 +749,15 @@ class CrossOwnerStateTest(unittest.TestCase):
 
     def test_cross_owner_reset_reconnect_and_live_wiring(self):
         self.assertEqual([], lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter))
+
+    def test_model_failure_retry_lifecycle_stays_inside_read_coordinator(self):
+        runtime = self.sources[STATE_RUNTIME]
+        owner = self.sources["ChatMessageReadCoordinator.kt"]
+        self.assertEqual([], model_failure_retry_lifecycle_violations(runtime, owner))
+
+        changed = dict(self.sources)
+        changed[STATE_RUNTIME] = runtime + "\nmessageReadCoordinator.privateModelFailureRecovery = null\n"
+        self.assertTrue(model_failure_retry_lifecycle_violations(changed[STATE_RUNTIME], owner))
 
     def test_cross_owner_duplicate_missing_and_lifetime_mutations_rejected(self):
         for owner, fields in FIELDS.items():

@@ -813,7 +813,7 @@ class AiReplyObservationRuntime(
                     onLog("GREETING_MODEL_FAILURE_STALE_IGNORED：原招呼或任务租约已变化；不返回、不重试")
                     return@schedule
                 }
-                messageReadCoordinator.greetingModelFailureRecovery = failure
+                messageReadCoordinator.recordGreetingModelFailure(failure)
                 onLog("GREETING_MODEL_FAILURE_RECORDED：reason=${failure.reasonCode}；" +
                     "attempts=${failure.attempts}；readyToDefer=${failure.readyToDefer}；未标记回复成功")
                 scheduleGreetingModelFailureRecovery(
@@ -843,8 +843,7 @@ class AiReplyObservationRuntime(
             onLog("AI 私聊模型恢复[STALE_FAILURE_IGNORED]：原会话、发送状态或操作权已变化")
             return
         }
-        messageReadCoordinator.privateModelFailureRecovery = failure
-        messageReadCoordinator.privateModelRetryAwaitingDraft = false
+        messageReadCoordinator.recordPrivateModelFailure(failure)
         // Earlier OCR sample handling may already have queued a BACK; revoke it.
         cancelSessionTransition()
         sessionTransitionTask = null
@@ -854,21 +853,16 @@ class AiReplyObservationRuntime(
     }
 
     private fun schedulePrivateModelFailureRecovery(delayMs: Long) {
-        val failure = messageReadCoordinator.privateModelFailureRecovery ?: return
-        messageReadCoordinator.privateModelFailureRecoveryTask?.cancel()
-        val retryGeneration = ++messageReadCoordinator.privateModelFailureRetryGeneration
-        messageReadCoordinator.privateModelFailureRecoveryTask = scheduler.schedule(delayMs) {
-            if (retryGeneration != messageReadCoordinator.privateModelFailureRetryGeneration) return@schedule
-            messageReadCoordinator.privateModelFailureRecoveryTask = null
-            if (messageReadCoordinator.privateModelFailureRecovery !== failure || !sessionRunStarted ||
+        messageReadCoordinator.schedulePrivateModelFailureRetry(delayMs) { failure ->
+            if (!sessionRunStarted ||
                 !isAiReplyActive() || receivedGreetingsTaskActive ||
                 sessionManagerState != SessionManagerState.READING_SESSION ||
                 privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isSendConfirmationPending()
-            ) return@schedule
+            ) return@schedulePrivateModelFailureRetry
             if (!canPerformPrivateMessagesUiAction()) {
                 onLog("AI 私聊模型恢复[LEASE_WAIT]：页面操作权或恢复门禁未满足；不调用模型")
                 schedulePrivateModelFailureRecovery(RecoveryScheduler.readOnlyRetryDelayMs(1))
-                return@schedule
+                return@schedulePrivateModelFailureRetry
             }
             val fresh = runCatching {
                 readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
@@ -881,24 +875,20 @@ class AiReplyObservationRuntime(
             ) {
                 onLog("AI 私聊模型恢复[READ_ONLY_WAIT]：原会话、原失败任务或空输入框未验证；不重用旧草稿")
                 schedulePrivateModelFailureRecovery(RecoveryScheduler.readOnlyRetryDelayMs(1))
-                return@schedule
+                return@schedulePrivateModelFailureRetry
             }
-            messageReadCoordinator.privateModelFailureRecovery = null
-            messageReadCoordinator.privateModelRetryAwaitingDraft = true
+            if (!messageReadCoordinator.completePrivateModelFailureRetry(failure, awaitingDraft = true)) {
+                onLog("AI 私聊模型恢复[STALE_FAILURE_IGNORED]：失败事务已替换；不进入旧草稿")
+                return@schedulePrivateModelFailureRetry
+            }
             onLog("AI 私聊模型恢复[RETRY_ADMITTED]：原会话及空输入框已独立验证；重新读取 OCR 后再生成")
             readVisibleMessages(fresh)
         }
     }
 
     private fun scheduleGreetingModelFailureRecovery(delayMs: Long) {
-        val failure = messageReadCoordinator.greetingModelFailureRecovery ?: return
-        messageReadCoordinator.greetingModelFailureRecoveryTask?.cancel()
-        val retryGeneration = ++messageReadCoordinator.greetingModelFailureRetryGeneration
-        messageReadCoordinator.greetingModelFailureRecoveryTask = runCatching {
-            scheduler.schedule(delayMs) {
-                if (retryGeneration != messageReadCoordinator.greetingModelFailureRetryGeneration) return@schedule
-                messageReadCoordinator.greetingModelFailureRecoveryTask = null
-                if (messageReadCoordinator.greetingModelFailureRecovery !== failure) return@schedule
+        val scheduled = runCatching {
+            messageReadCoordinator.scheduleGreetingModelFailureRetry(delayMs) { failure ->
                 val binding = receivedGreetingsTaskFlow.greetingChatBinding
                 if (binding == null || !sessionRunStarted || !receivedGreetingsTaskActive ||
                     !isAiReplyActive() || !ownsTask(RECEIVED_GREETINGS_TASK_ID) ||
@@ -910,7 +900,7 @@ class AiReplyObservationRuntime(
                     binding.runGeneration != currentRunGeneration()
                 ) {
                     onLog("GREETING_MODEL_FAILURE_STALE_IGNORED：延迟回调已失去原招呼绑定或授权")
-                    return@schedule
+                    return@scheduleGreetingModelFailureRetry
                 }
                 val fresh = readPageSnapshot(AiReplyPageReadPurpose.MESSAGE_READ_RETRY)
                 val reason = if (fresh == null) "FRESH_CHAT_UNAVAILABLE"
@@ -923,16 +913,16 @@ class AiReplyObservationRuntime(
                     onLog("GREETING_MODEL_FAILURE_VERIFY_WAIT：reason=${reason ?: "SEND_OR_COMPOSER_NOT_VERIFIED"}；" +
                         "保留当前用户，等待新的安全页面证据")
                     scheduleGreetingModelFailureRecovery(GREETING_MODEL_FAILURE_SAFE_RECHECK_DELAY_MS)
-                    return@schedule
+                    return@scheduleGreetingModelFailureRetry
                 }
                 if (!failure.readyToDefer) {
                     // The previous request is durably retryable and the original composer
                     // is still empty. Re-enter the existing OCR/model path once; no old
                     // message observation or input locator is reused.
                     onLog("GREETING_MODEL_FAILURE_RETRY_ADMITTED：已核验原招呼、任务租约与空输入框；重新读取 OCR")
-                    messageReadCoordinator.greetingModelFailureRecovery = null
+                    messageReadCoordinator.completeGreetingModelFailureRetry(failure)
                     readVisibleMessages(fresh)
-                    return@schedule
+                    return@scheduleGreetingModelFailureRetry
                 }
                 // Never record SEND_CONFIRMED here. The adapter verifies the detail
                 // fingerprint and submits the same safe BACK used by greeting completion.
@@ -940,16 +930,16 @@ class AiReplyObservationRuntime(
                 if (!deferred) {
                     onLog("GREETING_MODEL_FAILURE_DEFER_WAIT：安全 BACK 未准入；继续只读复核，不标记完成")
                     scheduleGreetingModelFailureRecovery(GREETING_MODEL_FAILURE_SAFE_RECHECK_DELAY_MS)
-                    return@schedule
+                    return@scheduleGreetingModelFailureRetry
                 }
                 onLog("GREETING_REPLY_DEFERRED：模型失败且无草稿/发送动作；原招呼延期，等待列表双快照确认")
                 runCatching { onGreetingModelFailureDeferred(failure) }
-                messageReadCoordinator.greetingModelFailureRecovery = null
+                messageReadCoordinator.completeGreetingModelFailureRetry(failure)
                 invalidatePendingMessageRead()
                 scheduleFullInspectionAfter(PRIORITY_RETURN_INSPECTION_DELAY_MS)
             }
         }.getOrNull()
-        if (messageReadCoordinator.greetingModelFailureRecoveryTask == null) {
+        if (scheduled != true) {
             onLog("GREETING_MODEL_FAILURE_SCHEDULER_UNAVAILABLE：保留未完成招呼；不执行 BACK")
         }
     }
@@ -7264,7 +7254,7 @@ class AiReplyObservationRuntime(
         }
         if (privateDetail && messageReadCoordinator.privateModelRetryAwaitingDraft && draftAdmission.accepted) {
             if (draftHoldsPage) {
-                messageReadCoordinator.privateModelRetryAwaitingDraft = false
+                messageReadCoordinator.finishPrivateModelRetryDraftAdmission()
                 onLog("AI 私聊模型恢复[DRAFT_RESTARTED]：新鲜 OCR 已重新进入原草稿协调器；等待已有发送确认事务")
             } else {
                 onLog("AI 私聊模型恢复[DRAFT_ADMISSION_WAIT]：草稿尚未重新取得准入；保留原会话，低频只读复核")
