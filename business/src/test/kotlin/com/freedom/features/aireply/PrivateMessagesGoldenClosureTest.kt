@@ -129,6 +129,12 @@ import com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition
 import com.freedom.features.aireply.domain.message.ChatMessageStructureEvidence
 import com.freedom.features.recovery.RecoveryScheduler
 import com.freedom.features.aireply.ports.UnfinishedPrivateSession
+import com.freedom.features.aireply.domain.contact.ContactMessageLedgerEntry
+import com.freedom.features.aireply.domain.contact.ContactMessageLedgerRepository
+import com.freedom.features.aireply.domain.contact.ContactFollowUpStep
+import com.freedom.core.accessibility.api.GlobalActionEvidence
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import org.junit.Assert.assertNotNull
 
 /** The single primary business entry for the private-message closure. */
 
@@ -359,6 +365,9 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
         verifyPrivateCheckpointContextAndLedgerContracts()
+        verifyHistoricalMemoryCompensation()
+        verifyInterruptedTapAndTerminalReturnMemory()
+        verifySharedHandoffDestinationEvidence(snapshot(candidate(0, "handoff", ChatUnreadStatus.READ)))
     }
 
     /** Independent component contracts; not a fabricated single send/return trace. */
@@ -510,6 +519,224 @@ class PrivateMessagesGoldenClosureTest {
         assertFalse(quota.record(confirmedReceipt, key(completed)))
         assertEquals(1, quota.completed)
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
+    }
+
+    private fun verifySharedHandoffDestinationEvidence(inbox: ChatPageSnapshot) {
+        val confirmed = ObservationResult(ObservationStatus.CONFIRMED_PAGE, "test", inbox)
+        val route = "private-inbox"
+        fun matches(
+            observation: ObservationResult = confirmed,
+            page: ChatPageSnapshot = inbox,
+            matchedRoute: String? = route
+        ) = isConfirmedPrivateInboxRoute(
+            observation, page, inbox.packageName, matchedRoute, route
+        )
+
+        assertTrue(matches())
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.RAW_SNAPSHOT_AVAILABLE)))
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.TEMPORARILY_UNAVAILABLE)))
+        assertFalse(matches(observation = confirmed.copy(status = ObservationStatus.CONFIRMED_UNKNOWN)))
+        assertFalse(matches(page = inbox.copy(packageName = "com.android.systemui")))
+        assertFalse(matches(page = inbox.copy(pageKind = ChatPageKind.NON_CHAT)))
+        assertFalse(matches(matchedRoute = null))
+        assertFalse(matches(matchedRoute = "greetings"))
+        // The same destination evidence cannot substitute for the two independent observations.
+        val gate = PageRecoveryVerificationGate()
+        assertFalse(gate.observe("normal-handoff", route))
+        assertFalse(gate.observe("suspended-recovery", route))
+        assertTrue(gate.observe("normal-handoff", route))
+        assertEquals(1, gate.stableSamples("suspended-recovery"))
+    }
+
+    /** History changes eligibility, never the origin of an ordinary new run. */
+    private fun verifyHistoricalMemoryCompensation() {
+        val unread = candidate(0, "current unread", ChatUnreadStatus.UNREAD)
+        val read = candidate(1, "read boundary", ChatUnreadStatus.READ)
+        val below = candidate(2, "below boundary", ChatUnreadStatus.READ)
+        val missing = candidate(3, "historical contact", ChatUnreadStatus.READ)
+        val other = candidate(3, "last unrelated contact", ChatUnreadStatus.READ)
+        val entry = UnfinishedPrivateSession(key(missing),
+            ChatSessionManagementPolicy.stableSessionKeyForTitle(missing.nameText),
+            ChatSessionManagementPolicy.stableSessionKeyForVerifiedContact("historical-contact-id"),
+            "historical-conversation", 1L, replyRequestKey = "a".repeat(64))
+        fun page(a: ChatListCandidateSnapshot, b: ChatListCandidateSnapshot,
+                 first: Int, last: Int) = snapshot(a, b).copy(
+            windowGeneration = 1L,
+            chatListCollectionRowCount = 4,
+            chatListVisibleCollectionRows = (first..last).toList(),
+            chatListCanScrollBackward = first > 0,
+            chatListCanScrollForward = last < 3
+        )
+        val top = page(unread, read, 0, 1)
+        val boundary = page(read, below, 1, 2)
+        val bottom = page(below, other, 2, 3)
+        val target = page(below, missing, 2, 3)
+        val saved = PrivateMessagesTraversalTaskExecutor().apply {
+            phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
+            atTop = true
+            initialInboxPositionCheckCompleted = true
+            initialUnreadGateSwipeCompleted = true
+            lockedUnreadSetFinalized = true
+            attemptedSessionKeys += key(unread)
+            lockedUnreadSessionKeys += key(unread)
+            checkpointLastSuccessfulTaskId = "durable-receipt"
+            recordVerifiedViewport(top)
+        }.checkpoint().copy(unfinishedSessions = listOf(entry))
+
+        fun ordinaryPass(withHistory: Boolean = true): PrivateMessagesTraversalTaskExecutor {
+            val executor = PrivateMessagesTraversalTaskExecutor().apply {
+                restoreForNewRun(if (withHistory) saved else saved.copy(unfinishedSessions = emptyList()))
+            }
+            assertEquals(SessionListTraversalPhase.POSITIONING_AT_BOTTOM, executor.phase)
+            assertFalse(executor.lockedUnreadSetFinalized)
+            assertFalse(executor.atTop)
+            assertTrue(executor.attemptedSessionKeys.isEmpty())
+            assertEquals("durable-receipt", executor.checkpointLastSuccessfulTaskId)
+            assertEquals(if (withHistory) listOf(entry) else emptyList<UnfinishedPrivateSession>(),
+                executor.checkpoint().unfinishedSessions)
+            executor.initialInboxPositionCheckCompleted = true
+            val first = executor.evaluateListSnapshot(top, false, 2)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING, first.unreadAdmissionDecision)
+            assertNull(first.nextCandidate)
+            assertFalse(executor.canBeginIncompleteUnreadRelocation(top))
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.WAIT_FOR_UNREAD_BOUNDARY_CONFIRMATION,
+                executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+            assertEquals(PrivateMessagesUnreadAdmissionDecision.UNREAD_BOUNDARY_CONFIRMED,
+                executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+            // Ordinary bottom-to-top processing consumes the current unread row.
+            executor.pendingScrollBaseline = executor.scrollPositionKeys(boundary)
+            executor.pendingScrollToTop = true
+            assertEquals(unread.nameText, executor.evaluateListSnapshot(top, false, 2).nextCandidate?.nameText)
+            executor.attemptedSessionKeys += key(unread)
+            executor.atTop = true
+            executor.recordVerifiedViewport(top)
+            return executor
+        }
+
+        val withoutMemory = ordinaryPass(false)
+        assertFalse(withoutMemory.beginIncompleteUnreadRelocation(top))
+
+        fun compensate(): PrivateMessagesTraversalTaskExecutor {
+            val executor = ordinaryPass()
+            assertTrue(executor.beginIncompleteUnreadRelocation(top))
+            assertTrue(executor.historicalRelocationActive)
+            executor.pendingScrollBaseline = executor.scrollPositionKeys(top)
+            executor.pendingScrollToTop = false
+            repeat(2) {
+                assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+                    executor.evaluateListSnapshot(boundary, false, 2).unreadAdmissionDecision)
+                assertTrue("Ordinary READ boundary must not terminate history compensation",
+                    executor.historicalRelocationActive)
+            }
+            return executor
+        }
+
+        val found = compensate()
+        found.pendingScrollBaseline = found.scrollPositionKeys(boundary)
+        found.pendingScrollToTop = false
+        assertEquals(missing.nameText, found.evaluateListSnapshot(target, false, 2).nextCandidate?.nameText)
+        assertEquals(listOf(entry), found.checkpoint().unfinishedSessions)
+        assertFalse(found.historicalRelocationActive)
+        assertTrue(found.completeVerifiedReturn(entry) { persisted ->
+            assertTrue(persisted.unfinishedSessions.isEmpty())
+            assertEquals("durable-receipt", persisted.lastSuccessfulTaskId)
+        })
+        assertTrue(found.checkpoint().unfinishedSessions.isEmpty())
+
+        val absent = compensate()
+        absent.pendingScrollBaseline = absent.scrollPositionKeys(boundary)
+        absent.pendingScrollToTop = false
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.CONTINUE_BOTTOM_POSITIONING,
+            absent.evaluateListSnapshot(bottom, false, 2).unreadAdmissionDecision)
+        repeat(2) {
+            absent.pendingScrollBaseline = absent.scrollPositionKeys(bottom)
+            absent.pendingScrollToTop = false
+            val result = absent.evaluateListSnapshot(bottom, false, 2)
+            if (it == 1) assertEquals(PrivateMessagesScrollObservationDecision.BOTTOM_BOUNDARY_CANDIDATE,
+                result.scrollDecision)
+        }
+        assertTrue(runCatching {
+            absent.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) { error("checkpoint failure") }
+        }.isFailure)
+        assertEquals(listOf(entry), absent.checkpoint().unfinishedSessions)
+        assertEquals(1, absent.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) { persisted ->
+            assertTrue(persisted.unfinishedSessions.isEmpty())
+            assertEquals("durable-receipt", persisted.lastSuccessfulTaskId)
+        })
+        absent.confirmPhysicalEndForReturnTraversal()
+        assertTrue(absent.pendingKnownUnreadKeys().isEmpty())
+        assertFalse(absent.historicalRelocationActive)
+        assertEquals(SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP, absent.phase)
+
+        val interrupted = compensate()
+        interrupted.clearRecoveryViewportEvidence()
+        assertEquals(0, interrupted.retireMissingHistoricalSessionsAtConfirmedBottom(bottom) {
+            error("An interrupted search cannot publish absence")
+        })
+        assertEquals(listOf(entry), interrupted.checkpoint().unfinishedSessions)
+    }
+
+    /** Cold restore between platform click and detail verification uses the same
+     * unfinished ledger, not a guessed successful navigation or a saved locator. */
+    private fun verifyInterruptedTapAndTerminalReturnMemory() {
+        val unread = candidate(0, "interrupted contact", ChatUnreadStatus.UNREAD)
+        val read = candidate(0, "interrupted contact", ChatUnreadStatus.READ)
+        assertEquals(key(unread), key(read))
+        val inbox = snapshot(read).copy(windowGeneration = 1L)
+        val detail = inbox.copy(pageKind = ChatPageKind.CHAT_DETAIL_CANDIDATE,
+            chatTitleText = "与${unread.nameText}对话", messageListTarget = unread.rowTarget)
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        assertTrue(runCatching {
+            executor.prepareSessionTapMemory(unread, 1L) { error("disk unavailable") }
+        }.isFailure)
+        assertTrue(executor.checkpoint().unfinishedSessions.isEmpty())
+        var durable = executor.checkpoint()
+        val (pending, created) = requireNotNull(executor.prepareSessionTapMemory(unread, 1L) { durable = it })
+        assertTrue(created)
+        assertTrue(pending.awaitingDetailVerification)
+        assertNull(pending.replyRequestKey)
+        assertEquals(listOf(pending), durable.unfinishedSessions)
+        assertTrue(durable.attemptedSessionKeys.isEmpty())
+        // The click changed the platform badge to READ before the process died.
+        val cold = PrivateMessagesTraversalTaskExecutor().apply { restoreForNewRun(durable) }
+        assertFalse(cold.lockedUnreadSetFinalized)
+        assertNull(cold.evaluateListSnapshot(inbox, false, 2).nextCandidate)
+        assertTrue(cold.canRecoverInterruptedRow(inbox, read))
+        val (same, isNew) = requireNotNull(cold.prepareSessionTapMemory(read, 2L) { durable = it })
+        assertFalse(isNew)
+        assertEquals(pending, same)
+        cold.beginSession(read, key(read), null)
+        assertTrue(cold.recoveringUnfinishedSession)
+        assertFalse(cold.recordVerifiedVisitReplyRequestKey("a".repeat(64)))
+        assertFalse(cold.recordVerifiedDetailEntry(detail.copy(chatTitleText = "与wrong contact对话"), 2L))
+        assertTrue(cold.recordVerifiedDetailEntry(detail, 2L))
+        val verified = requireNotNull(cold.currentUnfinishedSession())
+        assertFalse(verified.awaitingDetailVerification)
+        assertEquals(pending.openedAtMillis, verified.openedAtMillis)
+        assertEquals(detail.conversationIdentityKey(), verified.conversationKey)
+        assertFalse(cold.discardUnsubmittedTapMemory(pending) { error("old intent must not retire the upgraded visit") })
+        // A terminal outcome does not discharge the navigation debt until fresh inbox proof.
+        assertTrue(runCatching {
+            cold.markCurrentUnfinishedReturnPending { error("disk unavailable") }
+        }.isFailure)
+        assertEquals(verified, cold.currentUnfinishedSession())
+        assertTrue(cold.markCurrentUnfinishedReturnPending { durable = it })
+        val returning = PrivateMessagesTraversalTaskExecutor().apply { restoreForNewRun(durable) }
+        assertFalse(returning.canRecoverInterruptedRow(inbox, read))
+        assertFalse(returning.hasHistoricalRelocationDebt())
+        assertTrue(runCatching {
+            returning.retireTerminalReturns { error("disk unavailable") }
+        }.isFailure)
+        assertEquals(1, returning.checkpoint().unfinishedSessions.size)
+        assertEquals(1, returning.retireTerminalReturns { durable = it })
+        assertTrue(durable.unfinishedSessions.isEmpty())
+        assertEquals(0, returning.retireTerminalReturns { error("no double retirement") })
+        // Explicit non-dispatch is the only pre-navigation cleanup; an existing visit
+        // is never deleted merely because a new retry was deferred.
+        val notDispatched = PrivateMessagesTraversalTaskExecutor()
+        val (intent, _) = requireNotNull(notDispatched.prepareSessionTapMemory(unread, 3L) { durable = it })
+        assertTrue(notDispatched.discardUnsubmittedTapMemory(intent) { durable = it })
+        assertTrue(durable.unfinishedSessions.isEmpty())
     }
 
     private fun key(candidate: ChatListCandidateSnapshot): String =
@@ -2038,6 +2265,44 @@ class PrivateMessagesGoldenClosureTest {
             childCount = childCount,
             windowId = 4
         )
+    }
+}
+
+/** One synthetic foreign-window disturbance for all three golden entrances. The
+ * platform evidence is injected; production owners must run their own callbacks.
+ * A READY flag, a queued handle, or a recovery log alone can never satisfy progress. */
+internal object GoldenExternalWindowInterference {
+    const val REASON = "EXTERNAL_WINDOW_OBSCURED"
+    const val PACKAGE = "com.android.systemui"
+
+    fun obscured(page: ChatPageSnapshot): ChatPageSnapshot = page.copy(
+        packageName = PACKAGE, activityClass = "ExternalWindow",
+        pageKind = ChatPageKind.UNKNOWN, scannedNodeCount = 0,
+        messageListCount = 0, editableInputCount = 0, sendActionCount = 0,
+        messageRelatedViewIdCount = 0, chatTitleText = null,
+        messageListTarget = null, inputFieldTarget = null,
+        sessionListNavigationTarget = null, chatListCandidates = emptyList(),
+        windowGeneration = page.windowGeneration + 1L
+    )
+
+    fun requireProgressAfterReady(
+        owner: String, nextDelay: () -> Long?, runNext: () -> Unit, progressed: () -> Boolean
+    ) {
+        var elapsed = 0L
+        var callbacks = 0
+        while (!progressed()) {
+            val delay = nextDelay()
+            assertTrue("$owner: READY but original business has no scheduled successor",
+                delay != null)
+            val boundedDelay = requireNotNull(delay)
+            assertTrue("$owner: invalid/unbounded recovery delay=$boundedDelay",
+                boundedDelay in 0L..30_000L)
+            elapsed += boundedDelay
+            assertTrue("$owner: READY but original business did not resume within test budget",
+                elapsed <= 120_000L && ++callbacks <= 128)
+            runNext()
+        }
+        assertTrue("$owner: no actual original-business progress", progressed())
     }
 }
 

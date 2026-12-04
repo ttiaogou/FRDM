@@ -55,12 +55,340 @@ private class Field(var text: String = "") : MomoDraftInputController.Field {
 
 /** Adapter-level evidence tests shared by the private-message child flows. */
 class MomoPrivateFollowUpRecoveryTest {
-    private class Fixture {
+    // PP accepted component regressions, retained in the existing protection file.
+    private fun imageResultSnapshot(f: Fixture, count: Int, rows: List<Pair<Int, String>>,
+                                    canScrollForward: Boolean = false, title: String = "与测试对话"): AccessibilityTreeSnapshot {
+        val window = f.original
+        val pkg = f.pkg
+        val bounds = ScreenRect(0, 0, 720, 1359)
+        fun node(path: List<Int>, id: String, cls: String, text: String? = null, children: Int = 0,
+                 clickable: Boolean = false) = AccessibilityNodeSnapshot(
+            path = NodePath(path), className = cls, viewId = if (id.isEmpty()) "" else "$pkg:id/$id",
+            text = text, contentDescription = null, bounds = bounds,
+            visible = true, enabled = true, checkable = false, checked = false, clickable = clickable,
+            longClickable = false, scrollable = false, editable = false, selected = false, focused = false,
+            childCount = children, packageName = pkg, windowId = window.windowId, focusable = clickable,
+            actions = if (clickable) listOf(AccessibilityActionSnapshot(16)) else emptyList()
+        )
+        val nodes = mutableListOf(
+            node(emptyList(), "", "android.widget.FrameLayout", children = 4),
+            node(listOf(0), MomoChatPageContract.MESSAGE_LIST_VIEW_ID.substringAfterLast('/'),
+                MomoChatPageContract.MESSAGE_LIST_CLASS_NAME, children = rows.size).copy(
+                collection = AccessibilityCollectionSnapshot(count, 1, false),
+                scrollable = true, actions = if (canScrollForward) listOf(AccessibilityActionSnapshot(4096)) else emptyList()
+            ),
+            node(listOf(1), "chat_user_name", "android.widget.TextView", title),
+            node(listOf(2), "message_ed_msgeditor", "android.widget.EditText"),
+            node(listOf(3), "message_btn_openemotes", "android.widget.ImageView")
+        )
+        for ((position, entry) in rows.withIndex()) {
+            val (index, kind) = entry
+            val path = listOf(0, position)
+            val item = AccessibilityCollectionItemSnapshot(index, 1, 0, 1, false, false)
+            if (kind == "notice") {
+                nodes += node(path, "", "android.widget.LinearLayout", children = 1).copy(collectionItem = item)
+                nodes += node(path + 0, "message_tv_noticemessage", "android.widget.TextView")
+                continue
+            }
+            nodes += node(path, "message_root", "android.widget.RelativeLayout", children = 2).copy(collectionItem = item)
+            nodes += node(path + 0, if (kind.startsWith("peer")) "message_iv_avatar_container"
+                else "message_layout_avatarcontainer", "android.widget.RelativeLayout")
+            val content = path + 1
+            val isImage = kind in setOf("image", "peer-image", "failed-image", "sending-image", "unknown-image")
+            nodes += node(content, "message_content_layout", "android.widget.LinearLayout", children = if (isImage) 2 else 1)
+            if (!isImage) {
+                nodes += node(content + 0, "message_tv_layouttextview", "android.view.View", kind)
+                continue
+            }
+            nodes += node(content + 0, "image_content", "android.widget.ImageView", clickable = true)
+            val status = content + 1
+            nodes += node(status, "message_status_view", "android.widget.FrameLayout",
+                children = if (kind == "sending-image") 0 else if (kind == "unknown-image") 1 else 2)
+            if (kind == "sending-image") {
+                nodes += node(content + 2, "progress_text", "android.widget.TextView", "50%")
+            } else {
+                nodes += node(status + 0, "iv_message_status", "android.widget.ImageView",
+                    clickable = kind == "failed-image")
+                if (kind != "unknown-image") nodes += node(status + 1, "iv_message_status_svga", "android.widget.ImageView")
+            }
+        }
+        return AccessibilityTreeSnapshot(window, nodes, nodes.size, false, textCapture = NodeTextCapture.EPHEMERAL)
+    }
+
+    @Test fun queuedDirectoryTapRetainsExactSourceUntilSettledAndReadyWakesOnlyDeferredAdmission() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            callback = it
+            assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+            assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+            assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_SELECTION))
+            GestureSubmission.ACCEPTED
+        }
+        assertTrue(f.child.inFlight)
+        assertFalse(f.controller.onPageRouteReady())
+        requireNotNull(callback)(GestureExecutionStatus.DEFERRED)
+        assertFalse(f.child.inFlight)
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+        assertTrue(f.child.image.navigationAdmissionNotBefore > f.now)
+        assertTrue(f.controller.onPageRouteReady())
+        assertEquals(0L, f.child.image.navigationAdmissionNotBefore)
+        assertFalse(f.controller.onPageRouteReady())
+
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        requireNotNull(callback)(GestureExecutionStatus.COMPLETED)
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+        assertTrue(f.child.observesImageStage(PrivateFollowUpStage.WAIT_FREEDOM))
+        assertFalse(f.controller.onPageRouteReady())
+    }
+
+    @Test fun readOnlyReadyWakeCannotAuthorizeWriteWhenBoundAuthorityIsLost() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        f.writeAllowed = false
+        assertTrue(f.controller.onPageRouteReady())
+        var writes = 0
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            writes++
+            GestureSubmission.ACCEPTED
+        }
+        assertEquals(0, writes)
+        assertEquals(PrivateFollowUpStage.WAIT_DIRECTORY, f.child.stage)
+        assertFalse(f.child.inFlight)
+        assertTrue(f.anomalies.contains("PAGE_WRITE_LEASE_WAIT"))
+    }
+
+    @Test fun readyDoesNotRetireCheckpointFailureOrUncertainGestureWait() {
+        val f = Fixture()
+        f.child.stage = PrivateFollowUpStage.WAIT_DIRECTORY
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            error("checkpoint failure must not submit")
+        }
+        assertTrue(f.child.image.navigationAdmissionNotBefore > f.now)
+        assertFalse(f.controller.onPageRouteReady())
+        f.checkpointAccepted = true
+        f.now += 3000L
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_FREEDOM) {
+            GestureSubmission.REJECTED
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        assertFalse(f.child.observesImageStage(PrivateFollowUpStage.WAIT_DIRECTORY))
+    }
+
+    @Test fun interceptionDeferredControlWakesOnReadyButStillRequiresFreshAuthorityAndCheckpoint() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_OPEN_CONTROL
+        child.interceptionState.interceptionLastAction = Action.OPEN_CONTROL
+        var submissions = 0
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            submissions++
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_OPEN_CONTROL, child.stage)
+        assertTrue(child.interceptionState.interceptionRetryNotBefore > f.now)
+        assertTrue(f.anomalies.contains("UNKNOWN_INTERCEPTION_ADMISSION_TARGET"))
+        assertTrue(f.controller.onPageRouteReady())
+        assertEquals(0L, child.interceptionState.interceptionRetryNotBefore)
+        assertEquals(1, submissions) // READY has no write side effect.
+        assertFalse(f.controller.onPageRouteReady())
+        f.writeAllowed = false
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            error("READY cannot grant a write")
+        }
+        f.writeAllowed = true
+        f.checkpointAccepted = false
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            error("READY cannot bypass persistence")
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        f.checkpointAccepted = true
+        f.now += 3000L
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_TAP_SWITCH) {
+            submissions++
+            GestureSubmission.ACCEPTED
+        }
+        assertEquals(2, submissions)
+        assertTrue(child.inFlight)
+    }
+
+    @Test fun interceptionPredispatchCancelledBackWakesAndPreservesVerifiedOn() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        child.interceptionState.switchVerifiedOn = true
+        child.interceptionState.interceptionLastAction = Action.BACK
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        val stale = requireNotNull(callback)
+        val cancellation = com.freedom.core.accessibility.gesture.GestureExecutionResult(
+            "back", GestureExecutionStatus.CANCELLED,
+            "accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26")
+        assertEquals(GestureExecutionStatus.DEFERRED, MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
+        stale(MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_BACK, child.stage)
+        assertTrue(f.controller.onPageRouteReady())
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        assertEquals(Action.BACK, MomoInterceptionRecoveryPolicy.reconcile(Page.SETTINGS_ON, true).action)
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        stale(GestureExecutionStatus.DEFERRED) // Old ticket must not release the new attempt.
+        assertTrue(child.inFlight)
+        requireNotNull(callback)(GestureExecutionStatus.COMPLETED)
+        assertFalse(f.controller.onPageRouteReady())
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        assertEquals(Action.COMPLETE, MomoInterceptionRecoveryPolicy.reconcile(Page.ORIGINAL_CHAT, true).action)
+    }
+
+    @Test fun interceptionReadyRaceNeverRetiresUnknownOrCompletedGestureBackoff() {
+        val f = Fixture(interception = true)
+        f.checkpointAccepted = true
+        val child = f.child
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        child.interceptionState.switchVerifiedOn = true
+        val cancel = com.freedom.core.accessibility.gesture.GestureExecutionResult(
+            "back", GestureExecutionStatus.CANCELLED,
+            "cancellation_requested=accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26;platform_result=CANCELLED;platform_reason=android_gesture_cancelled")
+        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
+        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel.copy(reason = "android_gesture_cancelled")))
+        var callback: ((GestureExecutionStatus) -> Unit)? = null
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        assertFalse(f.controller.onPageRouteReady()) // Still in flight.
+        requireNotNull(callback)(MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
+        assertTrue(child.interceptionState.interceptionRetryNotBefore > f.now)
+        assertFalse(f.controller.onPageRouteReady())
+        assertTrue(f.anomalies.contains("UNKNOWN_INTERCEPTION_READY_RESULT_RECHECK_REQUIRED"))
+        assertTrue(child.interceptionState.switchVerifiedOn)
+        f.now += 3000L
+        child.stage = PrivateFollowUpStage.INTERCEPTION_BACK
+        f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
+            callback = it
+            GestureSubmission.ACCEPTED
+        }
+        assertFalse(f.controller.onPageRouteReady())
+        requireNotNull(callback)(GestureExecutionStatus.DEFERRED)
+        assertEquals(0L, child.interceptionState.interceptionRetryNotBefore)
+        assertEquals(PrivateFollowUpStage.INTERCEPTION_BACK, child.stage)
+        assertTrue(child.interceptionState.switchVerifiedOn)
+    }
+
+    @Test fun provenUnsubmittedSendReturnsToVerifiedSelectionInsteadOfWaitingForAnImpossibleReceipt() {
+        val f = Fixture()
+        f.checkpointAccepted = true
+        f.child.stage = PrivateFollowUpStage.WAIT_SELECTION
+        f.controller.submitPrivateFollowUpStep(f.child, PrivateFollowUpStage.WAIT_SEND_RESULT) { _ ->
+            GestureSubmission.DEFERRED_NOT_READY
+        }
+        assertEquals(PrivateFollowUpStage.WAIT_SELECTION, f.child.stage)
+        assertFalse(f.child.inFlight)
+        assertNull(f.child.image.sendAttempt)
+        assertEquals(PrivateChatFollowUpProgress.ACTIVE, f.controller.progress())
+        assertEquals(0, f.opens)
+    }
+
+    @Test fun imageAppendProofAcceptsNoticeAndConcurrentMessagesWithoutRequiringListTail() {
+        val f = Fixture()
+        val before = imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text"))
+        val baseline = requireNotNull(MomoImageSendEvidenceInspector.baseline(before, f.target, f.child.id))
+        assertEquals(42, baseline.appendStart)
+        val incident = imageResultSnapshot(f, 44, listOf(40 to "image", 41 to "prior-text", 42 to "image", 43 to "notice"))
+        val proof = requireNotNull(MomoImageSendEvidenceInspector.newImage(incident, baseline, f.target))
+        assertEquals(42, proof.rowIndex)
+        assertEquals(MomoImageSendResult.SUCCESS, proof.nodeResult)
+
+        val concurrent = imageResultSnapshot(f, 47, listOf(41 to "prior-text", 42 to "peer-text",
+            43 to "peer-image", 44 to "image", 45 to "peer-text"), canScrollForward = true)
+        val concurrentProof = requireNotNull(MomoImageSendEvidenceInspector.newImage(concurrent, baseline, f.target))
+        assertEquals(44, concurrentProof.rowIndex)
+        assertEquals(MomoImageSendResult.SUCCESS, concurrentProof.nodeResult)
+
+        val beforeNotice = imageResultSnapshot(f, 43, listOf(41 to "prior-text", 42 to "notice"))
+        val noticeBaseline = requireNotNull(MomoImageSendEvidenceInspector.baseline(beforeNotice, f.target, f.child.id))
+        assertEquals(42, noticeBaseline.appendStart)
+        assertEquals(42, MomoImageSendEvidenceInspector.newImage(incident, noticeBaseline, f.target)?.rowIndex)
+    }
+
+    @Test fun imageRejectionReportsTheActualFailedPredicateWithoutChangingTheVerdict() {
+        val f = Fixture()
+        val before = imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text"))
+        val baseline = requireNotNull(MomoImageSendEvidenceInspector.baseline(before, f.target, f.child.id))
+        fun reject(snapshot: AccessibilityTreeSnapshot, expected: String) {
+            val reasons = mutableListOf<String>()
+            assertNull(MomoImageSendEvidenceInspector.newImage(snapshot, baseline, f.target) { reasons += it })
+            assertEquals(listOf(expected), reasons)
+        }
+        reject(imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text")),
+            "UNKNOWN_IMAGE_APPEND_BOUNDARY")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "peer-image", 43 to "notice")),
+            "UNKNOWN_IMAGE_NO_NEW_OUTGOING_CANDIDATE")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image", 43 to "unknown-image")),
+            "UNKNOWN_IMAGE_MULTIPLE_CANDIDATES")
+        reject(imageResultSnapshot(f, 45, listOf(41 to "prior-text", 44 to "image")),
+            "UNKNOWN_IMAGE_APPEND_GAP")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "different-old-row", 42 to "image")),
+            "UNKNOWN_IMAGE_PRECEDING_EVIDENCE_CONFLICT")
+        reject(imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image"), title = "另一个对话"),
+            "UNKNOWN_IMAGE_TITLE_MISMATCH")
+        val after = imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image", 43 to "notice"))
+        reject(after.copy(nodes = after.nodes.filterNot { it.viewId.endsWith("/iv_message_status") }),
+            "UNKNOWN_IMAGE_STATUS_NODE")
+        reject(after.copy(truncated = true), "UNKNOWN_IMAGE_SNAPSHOT_OR_WINDOW")
+        val reasons = mutableListOf<String>()
+        assertEquals(MomoImageSendResult.SUCCESS,
+            MomoImageSendEvidenceInspector.newImage(after, baseline, f.target) { reasons += it }?.nodeResult)
+        assertTrue(reasons.isEmpty())
+    }
+
+    @Test fun imageAppendProofRejectsHistoricalAmbiguousAndIncompleteCandidates() {
+        val f = Fixture()
+        val before = imageResultSnapshot(f, 42, listOf(40 to "image", 41 to "prior-text"))
+        val baseline = requireNotNull(MomoImageSendEvidenceInspector.baseline(before, f.target, f.child.id))
+        fun proof(count: Int, vararg rows: Pair<Int, String>) = MomoImageSendEvidenceInspector.newImage(
+            imageResultSnapshot(f, count, rows.toList(), canScrollForward = true), baseline, f.target)
+        assertNull(proof(44, 40 to "image", 41 to "prior-text", 42 to "peer-image", 43 to "notice"))
+        assertNull(proof(44, 41 to "prior-text", 42 to "image", 43 to "unknown-image"))
+        assertNull(proof(44, 41 to "different-old-row", 42 to "image", 43 to "notice"))
+        assertNull(proof(45, 41 to "prior-text", 44 to "image"))
+        assertNull(proof(42, 40 to "image", 41 to "prior-text"))
+        assertNull(proof(44, 41 to "prior-text", 42 to "image", 42 to "peer-text"))
+        assertEquals(MomoImageSendResult.FAILED, proof(44, 41 to "prior-text", 42 to "failed-image", 43 to "notice")?.nodeResult)
+        assertEquals(MomoImageSendResult.SENDING, proof(44, 41 to "prior-text", 42 to "sending-image", 43 to "notice")?.nodeResult)
+        assertEquals(MomoImageSendResult.UNKNOWN, proof(44, 41 to "prior-text", 42 to "unknown-image", 43 to "notice")?.nodeResult)
+        val after = imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image", 43 to "notice"))
+        assertNull(MomoImageSendEvidenceInspector.newImage(after.copy(truncated = true), baseline, f.target))
+        assertNull(MomoImageSendEvidenceInspector.newImage(after.copy(window = f.original.copy(windowId = 999)), baseline, f.target))
+        assertNull(MomoImageSendEvidenceInspector.newImage(
+            imageResultSnapshot(f, 44, listOf(41 to "prior-text", 42 to "image"), title = "另一个对话"), baseline, f.target))
+    }
+
+    private class Fixture(interception: Boolean = false) {
         val pkg = "com.immomo.momo"
         val original = WindowRef(pkg, "ChatActivity", 6L, 2104)
         var live: WindowRef? = original
         var now = 1000L
         var checkpointAccepted = false
+        var writeAllowed = true
         var opens = 0
         val callbacks = mutableListOf<(GestureExecutionStatus) -> Unit>()
         val anomalies = mutableListOf<String>()
@@ -73,7 +401,7 @@ class MomoPrivateFollowUpRecoveryTest {
             if (method.name == "currentGestureWindow") live else error("Unexpected gateway call: ${method.name}")
         } as AccessibilityGateway
         val controller = MomoPrivateFollowUpController(gateway, pkg, {},
-            { it == lease && task.isCurrent(lease) },
+            { writeAllowed && it == lease && task.isCurrent(lease) },
             { t, id, _ -> MomoImageSendBaseline(id, t.nodeTarget.window, t.conversationIdentityKey, lease, 1) },
             { _, reason -> anomalies += reason }, { now })
         val image = MomoImageSendTransactionController(
@@ -99,7 +427,7 @@ class MomoPrivateFollowUpRecoveryTest {
             nowUptimeMs = { now }
         )
         init {
-            assertTrue(controller.beginPrivateFollowUp(target, "original-child", false,
+            assertTrue(controller.beginPrivateFollowUp(target, "original-child", interception,
                 { checkpointAccepted }, { task.isCurrent(lease) }))
         }
         val child get() = requireNotNull(controller.current())

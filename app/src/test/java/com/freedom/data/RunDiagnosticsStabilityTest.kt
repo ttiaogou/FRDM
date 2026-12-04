@@ -58,6 +58,242 @@ import com.freedom.core.logging.RunDiagnosticInput
 
 /** Independent resource boundaries; this does not represent an Android ANR or heap measurement. */
 class RunDiagnosticsStabilityTest {
+    // PP accepted component regressions, retained in the existing protection file.
+    @Test fun typedRecoveryProgressKeepsOneIncidentAndExactTerminalProof() {
+        val inputs = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        val manager = com.freedom.features.recovery.UnifiedRecoveryTransactionManager(
+            currentRunGeneration = { 1L }, onDiagnosticLog = inputs::add)
+        val reducer = com.freedom.features.recovery.UnifiedRecoveryTransactionStateMachine()
+        val dispatcher = com.freedom.features.recovery.RecoveryEventDispatcher(reducer, sharedManager = manager)
+        val identity = com.freedom.features.recovery.RecoveryEventIdentity(
+            "task", "route", 1L, "checkpoint", 1L, "SERVICE_RECONNECT_CHECKPOINT")
+        val types = com.freedom.core.logging.RunIncidentEvidencePolicy
+        dispatcher.activate(identity)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.CheckpointLoaded(com.freedom.features.recovery.RecoveryTransactionEvent.Source.SERVICE_RECONNECT))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationStarted(1))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeRequested)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeCompleted)
+        assertTrue(inputs.isNotEmpty())
+        assertTrue(inputs.all { it.level == RunLogLevel.INFO })
+        val directory = temporary.newFolder("one-recovery")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        inputs.forEachIndexed { index, input ->
+            store.observe(input.toEvent("run", index + 1L, 100L + index, index.toLong()), emptyList())
+        }
+        assertEquals(0L, store.stats.captured)
+        inputs.clear()
+        dispatcher.activate(identity.copy(checkpointId = "fault-checkpoint", observationGeneration = 2L))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.UnknownPage("UNKNOWN_PAGE"))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationStarted(1))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.VerificationSample(true))
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeRequested)
+        dispatcher.dispatch(com.freedom.features.recovery.RecoveryTransactionEvent.ResumeCompleted)
+        val records = inputs.mapIndexed { index, input ->
+            input.toEvent("run", 100L + index, 200L + index, 100L + index)
+        }
+        assertEquals(1, records.count { types.triggerLevel(it) != null })
+        val opened = records.single { it.eventType == "RECOVERY_TRANSACTION_OPENED" }
+        val resolved = records.single { it.eventType == "RECOVERY_TRANSACTION_RESOLVED" }
+        val key = requireNotNull(types.transactionKey(opened))
+        assertEquals(key, types.transactionKey(resolved))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            types.outcome(resolved, key))
+        assertNull(types.outcome(resolved.copy(requestGeneration = 2L), key))
+        records.forEach { store.observe(it, emptyList()) }
+        store.finish()
+        assertEquals(1L, store.stats.captured)
+        assertEquals(1L, store.stats.resolved)
+        assertEquals(0L, store.stats.unresolved)
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            RunIncidentEvidenceStore.transactionState(RunIncidentEvidenceStore.directories(directory).single()))
+    }
+
+    @Test fun producerDeclaredLevelAndLegacyCheckpointMetadataDoNotInventFaults() {
+        val policy = com.freedom.core.logging.RunLogBudgetPolicy
+        val text = "跨任务循环[CURSOR_RESUME]：普通消息列表已双快照复核；保留原私聊候选、延期记录及游标；不创建异常恢复事务"
+        val input = com.freedom.core.logging.RunDiagnosticInput(
+            "PRIVATE_CURSOR_RESUMED", RunLogLevel.INFO, RunLogCategory.TASK,
+            "PrivateMessagesTraversal", text, result = "VERIFIED_CONTINUATION")
+        val event = input.toEvent("run", 1L, 100L, 1L)
+        assertEquals(RunLogSeveritySource.PRODUCER_DECLARED, event.severitySource)
+        assertEquals(RunLogLevel.INFO, event.level)
+        assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(event))
+        assertEquals(RunLogLevel.ERROR, input.copy(level = RunLogLevel.ERROR)
+            .toEvent("run", 2L, 101L, 2L).level)
+        val common = "taskId=task; routeId=route; runGeneration=1; checkpointId=checkpoint; observationGeneration=2; unknownReason=SERVICE_RECONNECT_CHECKPOINT"
+        assertEquals(RunLogLevel.INFO, policy.inferLevel("12:49:05.997  recoveryType=recovery_identity; outcome=activated; $common"))
+        val legacy = "recoveryType=recovery_event; outcome=ResumeCompleted; $common; stateBefore=RESUMING; stateAfter=ACTIVE; accepted=true"
+        assertEquals(RunLogLevel.INFO, policy.inferLevel(legacy))
+        assertEquals(RunLogLevel.ERROR, policy.inferLevel("$legacy; ERROR: WRITE_FAILURE"))
+        assertEquals(RunLogLevel.WARN, policy.inferLevel(
+            legacy.replace("SERVICE_RECONNECT_CHECKPOINT", "UNKNOWN_PAGE").replace("accepted=true", "accepted=false")))
+    }
+
+    @Test fun processExitEvidenceRequiresOriginalProcessAndRunTimeRange() {
+        fun matches(pid: Int = 12, name: String? = "com.freedom", at: Long = 150L) =
+            matchesPreviousRunExit(12, "com.freedom", 100L, 200L, pid, name, at)
+        assertTrue(matches())
+        assertFalse(matches(pid = 13))
+        assertFalse(matches(name = "com.freedom.ocr.plugin"))
+        assertFalse(matches(at = 99L))
+        assertFalse(matches(at = 201L))
+        assertFalse(matches(name = null))
+        assertFalse(matchesPreviousRunExit(-1, "", 100L, 200L, 12, "com.freedom", 150L))
+    }
+
+    @Test fun captureCandidateMatchingRetainsWindowAndTimeBoundaries() {
+        val event = fault(1L)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        assertTrue(matchesRecentPageTrigger(event, window, 1L))
+        assertTrue(matchesRecentPageTrigger(event, window, 5_001L))
+        assertFalse(matchesRecentPageTrigger(event, window, 5_002L))
+        assertFalse(matchesRecentPageTrigger(event, window, 0L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(packageName = "other"), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(activityClass = "OtherActivity"), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(windowId = 2), 1L))
+        assertFalse(matchesRecentPageTrigger(event, window.copy(generation = 3L), 1L))
+        assertTrue(matchesRecentPageTrigger(event.copy(activityClass = null), window, 1L))
+        assertTrue(matchesRecentPageTrigger(event, null, 1L))
+    }
+
+    @Test fun ocrFailureKeepsExactSourceFrameSeparateFromMissingLiveScreenshot() {
+        val directory = temporary.newFolder("ocr-source")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L,
+            com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1),
+            "a".repeat(32))
+        val png = byteArrayOf(1, 2, 3) // bounded opaque bytes: platform PNG encoding is outside this test
+        store.rememberOcrSourceScreenshot(source, png, 100L)
+        val plugin = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "OCR_ENGINE_RECOVERY", "ocr-74-attempt-1").toEvent("run", 1L, 120L, 120L)
+        store.observe(plugin, emptyList())
+        val host = source.input("OCR_CLIENT_BINDER_CALL_FAILED", RunLogLevel.ERROR, "OcrManager",
+            "Binder died", "ocr-74-attempt-1").toEvent("run", 2L, 121L, 121L)
+        store.observe(host, listOf(plugin))
+        val terminal = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.WARN, "ChatOcrEvidence",
+            "batch failed").copy(result = "FAILED").toEvent("run", 3L, 122L, 122L)
+        store.observe(terminal, listOf(plugin, host))
+        val wrongSource = source.copy(observationId = "b".repeat(32))
+        val other = wrongSource.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "different batch", "ocr-75-attempt-1").toEvent("run", 4L, 123L, 123L)
+        store.observe(other, listOf(plugin, host, terminal))
+        store.finish()
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        assertEquals(2, incidents.size)
+        val exact = incidents.first()
+        assertArrayEquals(png, File(exact, "last_known_screenshot.png").readBytes())
+        val status = JSONObject(File(exact, "last_known_screenshot_status.json").readText())
+        assertEquals("LAST_KNOWN", status.getString("phase"))
+        assertEquals(100L, status.getLong("capturedAtEpochMs"))
+        assertEquals("CAPTURED", status.getString("status"))
+        assertFalse(File(exact, "screenshot.png").exists())
+        assertEquals("CAPTURE_NOT_REGISTERED", captureStatus(directory, 1L).getString("status"))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            RunIncidentEvidenceStore.transactionState(exact))
+        assertEquals(2L, RunIncidentEvidenceStore.mergedOccurrences(exact))
+        assertFalse(File(incidents.last(), "last_known_screenshot.png").exists())
+        assertEquals("NO_VERIFIED_SOURCE_FRAME",
+            JSONObject(File(incidents.last(), "last_known_screenshot_status.json").readText()).getString("reason"))
+        assertTrue(RunIncidentEvidenceStore.files(directory).contains(File(exact, "last_known_screenshot.png")))
+    }
+
+    @Test fun ocrNodeEvidenceRequiresOriginalRunGenerationAndSeparatesSourceFromLiveExport() {
+        val directory = temporary.newFolder("ocr-node", "run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L, window, "a".repeat(32))
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 100L)
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.isValidOcrSourceTree(source, snapshot))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(nodes = emptyList())))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(capturedAtEpochMs = 0L)))
+        assertFalse(policy.isValidOcrSourceTree(source.copy(observationId = "invalid"), snapshot))
+        assertFalse(policy.isValidOcrSourceTree(source, snapshot.copy(window = window.copy(generation = 99L))))
+        store.rememberOcrSourceTree(source, snapshot)
+        store.rememberOcrSourceTree(source, snapshot.copy(window = window.copy(generation = 99L)))
+        val fault = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+            "OCR_ENGINE_RECOVERY", "ocr-74-attempt-1").toEvent("run", 1L, 120L, 120L)
+        store.observe(fault, emptyList())
+        // Same window and trigger sequence cannot compensate for a different run generation.
+        assertTrue(store.recordPageEvidence("task", 8L, "WRONG_RUN", snapshot.copy(capturedAtEpochMs = 121L), 1L))
+        val failed = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.WARN, "ChatOcrEvidence",
+            "batch failed").copy(result = "FAILED").toEvent("run", 2L, 122L, 122L)
+        store.observe(failed, listOf(fault))
+        val late = source.input("DIAGNOSTIC_OCR_OBSERVED", RunLogLevel.INFO, "ChatOcrEvidence",
+            "late result").copy(result = "SUCCEEDED").toEvent("run", 3L, 123L, 123L)
+        store.observe(late, listOf(fault, failed))
+        val other = source.copy(observationId = "b".repeat(32))
+            .input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin",
+                "OCR_ENGINE_RECOVERY", "ocr-75-attempt-1").toEvent("run", 4L, 124L, 124L)
+        store.observe(other, listOf(fault, failed, late))
+        assertTrue(store.recordPageEvidence("task", 7L, "LIVE", snapshot.copy(capturedAtEpochMs = 125L), 4L))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        assertEquals(2, incidents.size)
+        val firstStatus = JSONObject(File(incidents[0], "node_tree_status.json").readText())
+        assertEquals("MISSING", firstStatus.getString("status"))
+        assertEquals("CAPTURED", firstStatus.getString("lastKnownStatus"))
+        assertEquals("EXACT_OCR_SOURCE_PAGE", firstStatus.getString("lastKnownReason"))
+        val pages = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map { JSONObject(it.readText()) }
+        val original = pages.single { it.getString("reason") == "OCR_SOURCE_PAGE" }.getJSONObject("evidence")
+        assertEquals("incident-1", original.getString("incidentId"))
+        assertEquals("LAST_KNOWN", original.getString("phase"))
+        assertEquals(-20L, original.getLong("captureDelayMs"))
+        val wrong = pages.single { it.getString("reason") == "WRONG_RUN" }.getJSONObject("evidence")
+        assertTrue(wrong.isNull("incidentId"))
+        assertEquals("TRIGGER_SEQUENCE_NOT_RETAINED_OR_CONTEXT_MISMATCH", wrong.getString("missingReason"))
+        RunIncidentAiExport.writeSealedRun(directory, "run", 90L, 130L, "AI_REPLY", "STOPPED")
+        val evidence = JSONObject(File(incidents[0], "evidence.json").readText())
+        assertEquals("MISSING", evidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("CAPTURED", evidence.getJSONObject("lastKnownNodeTree").getString("status"))
+        assertEquals(1, evidence.getJSONArray("nodeTrees").length())
+        val summary = JSONObject(File(incidents[0], "incident.json").readText())
+        assertEquals("UNRESOLVED", summary.getString("recoveryOutcome"))
+        assertEquals(2L, summary.getLong("terminalEvidenceSequence"))
+        val otherEvidence = JSONObject(File(incidents[1], "evidence.json").readText())
+        assertEquals("CAPTURED", otherEvidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("MISSING", otherEvidence.getJSONObject("lastKnownNodeTree").getString("status"))
+    }
+
+    @Test fun sourceNodeMissingReasonBelongsOnlyToExactOcrObservation() {
+        val directory = temporary.newFolder("ocr-node-missing", "run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L, window, "a".repeat(32))
+        val missing = source.input("OCR_SOURCE_NODE_EVIDENCE", RunLogLevel.INFO, "MomoSocialAdapter",
+            "source absent").copy(result = "MISSING", evidenceMissingReason = "SOURCE_PAGE_OBJECT_MISMATCH")
+            .toEvent("run", 1L, 100L, 100L)
+        store.observe(missing, emptyList())
+        val unrelated = source.copy(observationId = "b".repeat(32))
+            .input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin", "OCR_ENGINE_RECOVERY")
+            .toEvent("run", 2L, 110L, 110L)
+        store.observe(unrelated, listOf(missing))
+        val exact = source.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin", "OCR_ENGINE_RECOVERY")
+            .toEvent("run", 3L, 120L, 120L)
+        store.observe(exact, listOf(missing, unrelated))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val incidents = RunIncidentEvidenceStore.directories(directory)
+        val otherStatus = JSONObject(File(incidents.single { it.name == "incident-2" }, "node_tree_status.json").readText())
+        val exactStatus = JSONObject(File(incidents.single { it.name == "incident-3" }, "node_tree_status.json").readText())
+        assertEquals("NO_VERIFIED_SOURCE_NODE_TREE", otherStatus.getString("lastKnownReason"))
+        assertEquals("SOURCE_PAGE_OBJECT_MISMATCH", exactStatus.getString("lastKnownReason"))
+        assertEquals("MISSING", exactStatus.getString("lastKnownStatus"))
+        assertTrue(RunIncidentEvidenceStore.pageEvidenceFiles(directory).isEmpty())
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     private fun evidenceEvent(

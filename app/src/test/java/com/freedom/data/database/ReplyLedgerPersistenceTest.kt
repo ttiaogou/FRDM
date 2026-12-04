@@ -57,6 +57,22 @@ private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationSt
 
 /** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 class ReplyLedgerPersistenceTest {
+    // PP accepted component regressions, retained in the existing protection file.
+    @Test fun originalGreetingSourceSurvivesEncryptedWriteAndStatusTransition() {
+        val file = File(temporary.root, "origin-requests.tsv")
+        val source = request.copy(originTaskId = "received_greetings", greetingSourceHash = "a".repeat(64))
+        val repo = LocalReplyTaskRepository(file, requestCipher)
+        repo.save(source)
+        assertTrue(repo.updateStatus(source.requestKey, source.requestId, ReplyTaskStatus.SENT, 100L))
+        assertEquals(source.copy(status = ReplyTaskStatus.SENT, updatedAtMillis = 100L),
+            LocalReplyTaskRepository(file, requestCipher).find(source.requestKey))
+        assertFalse(file.readText().contains(pack(source.greetingSourceHash)))
+        val legacy = temporary.newFile("pre-origin-requests.tsv").apply { writeText(legacyRequest(request)) }
+        val migrated = LocalReplyTaskRepository(legacy, requestCipher).find(request.requestKey)
+        assertEquals("", migrated?.originTaskId)
+        assertEquals("", migrated?.greetingSourceHash)
+    }
+
     @get:Rule val temporary = TemporaryFolder()
 
     @Test fun durableRecordPreservesMemoryBufferIdentityAndRejectsIllegalTransition() {
