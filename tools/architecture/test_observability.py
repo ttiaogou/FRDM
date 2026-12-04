@@ -327,6 +327,25 @@ class NodeExportReferenceTest(unittest.TestCase):
             "if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)",
             "throw ExportReadbackMismatch()", "onVerified()", "source.file.delete()", "withSealedHistory { excluded ->")]
         self.assertEqual(sorted(cleanup_order), cleanup_order)
+        # Preserve PP's typed export evidence and Activity recreation contracts.
+        verified_callback = transaction.split("onVerified = {", 1)[1].split("withSealedHistory", 1)[0]
+        callback_order = [verified_callback.index(token) for token in (
+            "verified = true", "ExportStage.READBACK_VERIFIED", "phase = ExportPhase.CLEANUP")]
+        self.assertEqual(sorted(callback_order), callback_order)
+        copied_order = [writer.index(token) for token in (
+            "val copied = pending.archive.inputStream().use { it.copyTo(output) }",
+            "onCopied(copied)", "output.flush()")]
+        self.assertEqual(sorted(copied_order), copied_order)
+        observation = activity.split("private fun recordExportStage(", 1)[1].split(
+            "private fun beginSessionSampleExport(", 1)[0]
+        observation_order = [observation.index(token) for token in (
+            "SessionSampleArchiveManager.exportObservation(", "monitorRepository.addDisplayLog",
+            "exportObservationOrigin?.takeIf { it.first == name }", "diagnostics.recordInputForRun(runId, input)")]
+        self.assertEqual(sorted(observation_order), observation_order)
+        self.assertIn("savedInstanceState?.getString(EXPORT_PICKER_NAME)", activity)
+        self.assertIn("outState.putString(EXPORT_PICKER_NAME, it)", activity)
+        for token in ("NON_PAGE_EXPORT_TRANSACTION", "name != expectedName", "StandardCopyOption.ATOMIC_MOVE"):
+            self.assertIn(token, manager)
         for token in ("fingerprint(source.file) != source.fingerprint", "sampleIsSealed(sampleRoot, source)",
                       "!unknownReference && source.runId !in excluded && source.runId !in referenced"):
             self.assertIn(token, cleanup)
