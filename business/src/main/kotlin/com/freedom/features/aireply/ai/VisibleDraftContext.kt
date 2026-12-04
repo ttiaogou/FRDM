@@ -64,8 +64,8 @@ internal object VisibleDraftContext {
             (batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted)
         ) return visualRetry("VISUAL_DEFERRAL_READ_INCOMPLETE")
         val latest = rows.firstOrNull() ?: return visualRetry("VISUAL_TAIL_UNAVAILABLE")
-        if (!isolatedIncomingVisual(latest) || latest.bounds != batch.effectiveTailRowBounds ||
-            !batch.isLatestEffectiveMessage(latest)) return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
+        if (!isolatedIncomingVisual(latest) || !batch.hasCompleteEffectiveTail(latest))
+            return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
         if (!batch.hasCompleteEffectiveMessageSequence() ||
             rows.any { it.observationRowIndex == null || it.bounds.isEmpty } ||
             rows.zipWithNext().any { (newer, older) ->
@@ -125,8 +125,7 @@ internal object VisibleDraftContext {
         }
         var target = latest
         if (isolatedIncomingVisual(latest)) {
-            if (batch.effectiveTailRowBounds != latest.bounds || latest.bounds.isEmpty ||
-                latest.observationRowIndex == null
+            if (!batch.hasCompleteEffectiveTail(latest) || latest.observationRowIndex == null
             ) return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
             var newer = latest
             var selected: ChatMessage? = null

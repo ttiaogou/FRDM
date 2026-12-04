@@ -33,6 +33,13 @@ import com.freedom.features.aireply.domain.message.ChatMessageType
 import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
 import com.freedom.features.aireply.domain.message.ChatMessageRowKind
 import com.freedom.features.aireply.domain.message.ChatMessageRowReason
+import com.freedom.features.aireply.domain.message.OcrContentKind
+import com.freedom.features.aireply.domain.message.OcrContentRect
+import com.freedom.features.aireply.domain.message.OcrContentToken
+import com.freedom.features.aireply.domain.message.OcrTokenStatus
+import com.freedom.features.aireply.domain.message.OcrTokenSource
+import com.freedom.features.aireply.domain.message.OcrTextProjection
+import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.domain.message.MessageReadStatus
@@ -259,6 +266,7 @@ class PrivateMessagesGoldenClosureTest {
         assertEquals("next", restored.evaluateListSnapshot(snapshot, false, 2).nextCandidate?.nameText)
         GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
+        GoldenRuntimeFailureInjections.verifyPositiveMessageSequenceAndMixedEvidence()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         verifyHistoricalMemoryCompensation()
@@ -840,6 +848,108 @@ internal object GoldenRuntimeFailureInjections {
             AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
             ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        private fun positiveTextBatch(window: String, tailKind: ChatMessageRowKind): ChatMessageBatch {
+            val direct = ChatMessage("node-direct", ChatMessageDirection.INCOMING, ChatMessageType.TEXT,
+                "图片", ScreenRect(0, 100, 720, 200), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                observationRowIndex = 0)
+            val recognized = direct.copy(id = "ocr-read", content = "你好",
+                bounds = ScreenRect(0, 300, 720, 400), observationRowIndex = 2)
+            fun textRow(message: ChatMessage) = ChatMessageRowClassification(
+                requireNotNull(message.observationRowIndex), message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.TEXT, message.direction,
+                message.directionEvidence, message.contentQuality)
+            val rows = listOf(textRow(direct),
+                ChatMessageRowClassification(1, ScreenRect(0, 200, 720, 300), ChatMessageRowKind.NON_MESSAGE,
+                    ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
+                textRow(recognized),
+                ChatMessageRowClassification(3, ScreenRect(0, 400, 720, 500), tailKind,
+                    if (tailKind == ChatMessageRowKind.NON_MESSAGE) ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
+                    else ChatMessageRowReason.INCOMPLETE_STRUCTURE))
+            val list = ScreenRect(0, 0, 720, 1400)
+            val target = ChatMessageOcrTarget(2, recognized.bounds, ScreenRect(140, 320, 340, 370),
+                ScreenRect(140, 320, 340, 370), ScreenRect(20, 310, 90, 380),
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                identityDirectionHint = ChatMessageDirection.INCOMING, bodyOwnershipConfirmed = true)
+            val tokens = listOf(OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.RECOGNIZED, "你好",
+                OcrTokenSource.OCR_LINE, 0, OcrContentRect(0, 0, 80, 30)))
+            return ChatMessageBatch(MessageReadStatus.SUCCESS, window, listOf(direct, recognized),
+                4, 2, false, 1L, coordinateListBounds = list, ocrTargets = listOf(target),
+                ocrAttempted = true, ocrAttemptedTargetCount = 1, ocrRecognizedTargetCount = 1,
+                ocrSampleTextByRowIndex = mapOf(2 to "你好"), ocrTokensByRowIndex = mapOf(2 to tokens),
+                ocrTextProjectionsByRowIndex = mapOf(2 to OcrTextProjection("你好",
+                    OcrTextProjectionStatus.COMPLETE, listOf(0), emptyList())),
+                rowClassifications = rows, completeEffectiveTailRowBounds =
+                    ChatMessageBatch.resolveCompleteEffectiveTail(rows, 3, mapOf(2 to recognized.bounds), list, true))
+        }
+
+        fun verifyPositiveMessageSequenceAndMixedEvidence() {
+            val batch = positiveTextBatch("shared-window", ChatMessageRowKind.NON_MESSAGE)
+            val direct = batch.messages.first()
+            val recognized = batch.messages.last()
+            assertEquals(listOf(0, 2), batch.effectiveRows.map { it.rowIndex })
+            assertTrue(batch.areConsecutiveEffectiveMessages(recognized, direct))
+            assertTrue(batch.hasCompleteEffectiveMessageSequence())
+            assertTrue(batch.hasCompleteEffectiveTail(recognized))
+            assertEquals(listOf("图片", "你好"),
+                requireNotNull(VisibleDraftContext.build(batch)).messages.map { it.content })
+            assertEquals("图片", AiSafeConversationText.visible(batch, direct))
+            assertNull(AiSafeConversationText.visible(batch.copy(ocrTextProjectionsByRowIndex = emptyMap()), recognized))
+            assertNull(AiSafeConversationText.visible(batch.copy(ocrTokensByRowIndex = emptyMap()), recognized))
+            val missing = batch.copy(rowClassifications = batch.rowClassifications.filterNot { it.rowIndex == 1 })
+            assertFalse(missing.areConsecutiveEffectiveMessages(recognized, direct))
+            assertFalse(missing.hasCompleteEffectiveMessageSequence())
+            val unresolved = positiveTextBatch("shared-window", ChatMessageRowKind.UNKNOWN)
+            assertEquals("你好", AiSafeConversationText.visible(unresolved, unresolved.messages.last()))
+            assertFalse(unresolved.hasCompleteEffectiveTail(unresolved.messages.last()))
+            assertNull(VisibleDraftContext.build(unresolved))
+        }
+
+        /** Actual shared Runtime/Coordinator read admission: an unresolved suffix may
+         * forbid a reply but cannot prevent OCR for the already positive body. */
+        fun verifyGreetingPositiveOcrBeforeTailDecision() {
+            for (kind in listOf(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowKind.UNKNOWN)) {
+                val scheduler = FakeScheduler()
+                var ocrReady = false
+                val port = greetingDraftTestPort().apply {
+                    deferNextOcrRead = true
+                    detailSearchBatchOverride = { page ->
+                        val full = positiveTextBatch(requireNotNull(windowSessionKey(page)), kind)
+                        if (ocrReady) full else full.copy(
+                            status = MessageReadStatus.MESSAGE_TEXT_NOT_EXPOSED,
+                            messages = listOf(full.messages.first()), ocrAttempted = false,
+                            ocrAttemptedTargetCount = 0, ocrRecognizedTargetCount = 0,
+                            ocrSampleTextByRowIndex = emptyMap(), ocrTokensByRowIndex = emptyMap(),
+                            ocrTextProjectionsByRowIndex = emptyMap(),
+                            rowClassifications = full.rowClassifications.map { row ->
+                                if (row.rowIndex == 2) row.copy(contentType = ChatMessageType.UNKNOWN,
+                                    contentQuality = MessageContentQuality.UNVERIFIED) else row
+                            })
+                    }
+                }
+                val logs = ArrayList<String>()
+                var drafts = 0
+                val runtime = greetingRuntimeFixture(scheduler, port, logs, { observed ->
+                    assertEquals("你好", VisibleDraftContext.replyTarget(observed)?.content)
+                    drafts++
+                    true
+                })
+                val flow = activateGreetingTestFlow(runtime)
+                readGreetingTestMessages(runtime, port.page)
+                scheduler.drainImmediateTasks()
+                assertTrue(flow.greetingChatBinding != null)
+                assertEquals("OCR must run for a positive body even if the later row is unresolved",
+                    1, port.ocrAsyncReadRequests)
+                assertEquals(0, drafts)
+                ocrReady = true
+                port.completeDeferredOcrRead()
+                scheduler.drainImmediateTasks()
+                assertEquals(if (kind == ChatMessageRowKind.NON_MESSAGE) 1 else 0, drafts)
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertEquals(0, port.greetingSendJournalWrites)
+            }
         }
 
         /** The new common window evidence must keep the old locator, session and identity boundaries distinct. */

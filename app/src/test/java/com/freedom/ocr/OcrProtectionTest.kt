@@ -5,6 +5,14 @@ import com.freedom.adapters.social.momo.MomoChatOcrDisposition
 import com.freedom.adapters.social.momo.MomoChatOcrResult
 import com.freedom.adapters.social.momo.MomoChatMessageLayoutNodeEvidence
 import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
+import com.freedom.adapters.social.momo.MomoChatTextContainerPolicy
+import com.freedom.adapters.social.momo.MomoChatMessageTextEvidencePolicy
+import com.freedom.adapters.social.momo.MomoChatOcrCandidateMapper
+import com.freedom.features.aireply.application.message.ChatMessageCandidate
+import com.freedom.features.aireply.application.message.ChatMessageParser
+import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.features.aireply.domain.message.DirectionEvidence
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
@@ -514,5 +522,56 @@ class OcrProtectionTest {
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(card, fullyVisible = false).kind)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(card - actions).kind)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(card + title).kind)
+
+        // Missing body resource ID: a single non-interactive leaf in the exact
+        // established payload branch and a same-root avatar are positive evidence.
+        val fallback = node("", "TextView", listOf(1, 0, 0, 0), *ancestors)
+        val fallbackShell = shell.dropLast(1) + container.copy(childCount = 1)
+        val fallbackNodes = fallbackShell + fallback
+        assertTrue(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes))
+        val supplemental = MomoChatRowCandidatePolicy.classifyCollectedRow(
+            1, extraBounds, fallbackNodes, emptyList(), true, rowFullyVisible = true,
+            ocrFallbackBodies = listOf(fallback))
+        assertEquals(ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY, supplemental.reason)
+        assertEquals(ChatMessageDirection.INCOMING, supplemental.direction)
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(title, card))
+        val control = fallback.copy(clickable = true)
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(control, fallbackShell + control))
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes - avatar))
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes +
+            node("another_surface", "View", listOf(1, 0, 0, 1), *ancestors)))
+    }
+
+    @Test fun confirmedBodyTextIsNotAUiLabelEvenWhenTheWordsMatch() {
+        val list = ScreenRect(0, 0, 720, 600)
+        val row = ScreenRect(0, 100, 720, 200)
+        val body = ScreenRect(140, 120, 340, 170)
+        val avatar = ScreenRect(20, 110, 95, 185)
+        val target = ChatMessageOcrTarget(0, row, body, body, avatar,
+            explicitDirectionHint = ChatMessageDirection.INCOMING,
+            explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+            bodyOwnershipConfirmed = true)
+        val parser = ChatMessageParser()
+        for (text in listOf("图片", "发送", "你可以发语音吗", "我已经关注你了", "12:30", "你们已经成为好友")) {
+            assertFalse(MomoChatMessageTextEvidencePolicy.isIgnoredStructuralText(
+                text, "message_tv_layouttextview", formalBody = true))
+            val direct = ChatMessageCandidate(0, row, body, list, text, typeHint = ChatMessageType.TEXT,
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                bodyOwnershipConfirmed = true)
+            assertEquals(text, parser.parse(listOf(direct)).single().content)
+            val recognized = MomoChatOcrCandidateMapper.parse(
+                listOf(target), mapOf(0 to text), list, parser, 10).single()
+            assertEquals(text, recognized.content)
+            assertEquals(ChatMessageType.TEXT, recognized.type)
+            assertEquals(ChatMessageDirection.INCOMING, recognized.direction)
+        }
+        assertTrue(MomoChatOcrCandidateMapper.parse(
+            listOf(target.copy(classificationOnly = true)), mapOf(0 to "图片"), list, parser, 10).isEmpty())
+        assertTrue(MomoChatOcrCandidateMapper.parse(
+            listOf(target.copy(bodyOwnershipConfirmed = false)), mapOf(0 to "发送"), list, parser, 10).isEmpty())
+        val explicitSystem = ChatMessageCandidate(0, row, body, list, "你们已经成为好友",
+            typeHint = ChatMessageType.SYSTEM, isSystemMessage = true, bodyOwnershipConfirmed = true)
+        assertEquals(ChatMessageType.SYSTEM, parser.parse(listOf(explicitSystem)).single().type)
     }
 }

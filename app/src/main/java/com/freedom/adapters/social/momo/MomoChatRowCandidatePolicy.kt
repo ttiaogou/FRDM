@@ -107,8 +107,9 @@ internal object MomoChatRowCandidatePolicy {
                     MomoChatTextContainerPolicy.isBodyText(body.viewId, body.viewIdTrail)
             }
             val supplementalBodies = ocrFallbackBodies.filter { body ->
-                body in rowNodes && belongsToRoot(body) &&
-                    body.className.substringAfterLast('.').endsWith("textview", ignoreCase = true)
+                rowFullyVisible && hasCompleteRowHierarchy(rowNodes) &&
+                    body in rowNodes && belongsToRoot(body) &&
+                    MomoChatTextContainerPolicy.isSupplementalBody(body, rowNodes)
             }
             val media = rowCandidate?.takeIf { parsed ->
                 parsed.typeHint in setOf(ChatMessageType.IMAGE, ChatMessageType.VOICE, ChatMessageType.VIDEO) &&

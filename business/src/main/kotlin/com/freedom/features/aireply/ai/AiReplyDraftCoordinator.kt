@@ -2442,7 +2442,7 @@ class AiReplyDraftCoordinator(
         val eligibleMatches = if (pending.dispatchUncertain &&
             logicalBaselineMarker() !in pending.previousOutgoingKeyHashes) emptyList()
         else batch.messages.filter { message ->
-            message.direction == ChatMessageDirection.OUTGOING &&
+            batch.hasConfirmedChatRow(message) && message.direction == ChatMessageDirection.OUTGOING &&
                 sendMessageEvidenceKey(message.stableLogicalMessageId, message.effectiveContentRevision) !in pending.existingOutgoingKeys &&
                 fingerprint(sendMessageEvidenceKey(message.stableLogicalMessageId, message.effectiveContentRevision)) !in pending.previousOutgoingKeyHashes
                 && (liveDiffTransaction || matchesStrictSendEvidence(batch, message, pending))
@@ -3106,9 +3106,9 @@ class AiReplyDraftCoordinator(
         ) return false
         // Preserve the original exact-content path, including legacy journal records.
         if (fingerprint(message.content.orEmpty()) == pending.segmentContentHash) return true
-        // Only a new, complete tail row may use the more conservative wrap proof.
-        if (batch.completeTailRowBounds != message.bounds ||
-            batch.messagesBottomToTop.firstOrNull() != message ||
+        // Only a new, complete effective tail may use the conservative wrap proof.
+        // A non-target presentation below it is not send evidence or a new message.
+        if (!batch.hasCompleteEffectiveTail(message) ||
             ((pending.recoveredFromLedger || pending.dispatchUncertain) && !hasLogicalBaseline) ||
             pending.existingOutgoingKeys.any { it.substringBeforeLast('|') == message.stableLogicalMessageId }
         ) return false
@@ -3136,7 +3136,8 @@ class AiReplyDraftCoordinator(
             batch.ocrFailedTargetCount != 0 || batch.ocrAttemptedTargetCount != batch.ocrTargets.size
         ) return false
         val row = message.observationRowIndex ?: return false
-        if (batch.messages.count { it.observationRowIndex == row } != 1 || message !in batch.messages) return false
+        if (batch.messages.count { it.observationRowIndex == row } != 1 || message !in batch.messages ||
+            !batch.hasConfirmedChatRow(message)) return false
         val target = batch.ocrTargets.singleOrNull { it.rowIndex == row } ?: return false
         val list = batch.coordinateListBounds ?: return false
         if (!target.isMessageTextTarget || target.rowBounds != message.bounds ||

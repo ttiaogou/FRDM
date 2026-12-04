@@ -6922,12 +6922,9 @@ class AiReplyObservationRuntime(
             return
         }
         if ((privateDetail || greetingDetail) && !batch.ocrAttempted && batch.ocrTargets.isNotEmpty()) {
-            if (!isSendConfirmationPending() && !isSendControlRecoveryPending() &&
-                !isConversationDraftPending() && !batch.hasResolvedEffectiveTailOwnership()
-            ) {
-                scheduleUnresolvedMessageTailRecheck(batch, greetingDetail)
-                return
-            }
+            // Collect the already positive body targets before judging the latest-message
+            // decision. An unresolved observation cannot forbid read-only OCR; draft/send
+            // admission below still requires fresh page, target and ownership evidence.
             if (privateDetail && !observedDetail) {
                 val preOcrIdentity = if (currentWindowOnlyFallback) null else runCatching {
                     resolveConversationIdentity(currentSessionCandidate?.contactIdentity, snapshot.chatTitleText)

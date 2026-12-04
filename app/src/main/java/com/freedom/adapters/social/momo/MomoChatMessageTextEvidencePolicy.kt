@@ -185,22 +185,24 @@ internal object MomoChatMessageTextEvidencePolicy {
         viewId: String,
         className: String,
         clickable: Boolean,
-        childCount: Int
+        childCount: Int,
+        formalBody: Boolean = false
     ): Boolean {
         val value = description.trim()
         val lower = value.lowercase()
-        if (value.length !in 1..MAX_MESSAGE_TEXT_LENGTH || isNonMessageUiText(value)) return false
-        if (lower.startsWith("avatar") || lower.startsWith("头像") ||
-            lower.startsWith("profile") || lower.startsWith("用户头像")
+        if (value.length !in 1..MAX_MESSAGE_TEXT_LENGTH) return false
+        if (!formalBody && (isNonMessageUiText(value) || lower.startsWith("avatar") ||
+            lower.startsWith("头像") || lower.startsWith("profile") || lower.startsWith("用户头像"))
         ) return false
         return className.contains("textview") || MESSAGE_TEXT_ID_HINTS.any(viewId::contains) ||
             (!clickable && childCount == 0)
     }
 
-    fun isIgnoredStructuralText(text: String, viewId: String): Boolean {
+    fun isIgnoredStructuralText(text: String, viewId: String, formalBody: Boolean = false): Boolean {
         if (viewId.contains("time") || viewId.contains("stamp") || viewId.contains("avatar") ||
             MomoChatRowCandidatePolicy.isIgnoredUiTextViewId(viewId)
         ) return true
+        if (formalBody) return false
         val value = text.trim()
         return TIME_LABEL.matches(value) || DATE_LABEL.matches(value) || isNonMessageUiText(value)
     }
