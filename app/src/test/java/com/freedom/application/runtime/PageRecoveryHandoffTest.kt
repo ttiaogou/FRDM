@@ -3,6 +3,7 @@ package com.freedom.application.runtime
 import com.freedom.adapters.social.momo.MomoNavigationController
 import com.freedom.adapters.social.momo.MomoDynamicCardSelector
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.adapters.social.momo.MomoDetailStructureNode
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintPolicy
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintSignals
 import com.freedom.adapters.social.momo.MomoVideoViewerFingerprintSignals
@@ -173,6 +174,74 @@ class PageRecoveryHandoffTest {
         assertFalse(accepted(labelBounds = ScreenRect(301, 2291, 347, 2325)))
         assertFalse(accepted(bounds = ScreenRect(0, 2194, 0, 2340)))
         assertFalse(accepted(barBounds = ScreenRect(0, 2194, 1080, 2350)))
+    }
+
+    @Test fun detailCommentPositionAndAuthorBadgesDoNotInvalidateStructuralIdentity() {
+        // Anonymized complete device trees: single-image fault page-3/4/5/6 and
+        // normal detail page-3. The exact control label is reconstructed from the screenshot;
+        // the exported structural tree itself omits text.
+        val policy = MomoDynamicDetailFingerprintPolicy
+        fun n(path: List<Int>, kind: String, l: Int, t: Int, r: Int, b: Int,
+              clickable: Boolean = false, text: String = "") =
+            MomoDetailStructureNode(path, kind, ScreenRect(l, t, r, b), clickable, text)
+        val shell = n(emptyList(), "FrameLayout", 0, 0, 1080, 2340)
+        val wrapper = n(listOf(2), "ViewGroup", 0, 192, 1080, 2340)
+        val list = n(listOf(2, 0), "RecyclerView", 0, 192, 1080, 2340)
+        fun launcher(top: Int, index: Int): List<MomoDetailStructureNode> {
+            val p = listOf(index)
+            return listOf(
+                n(p, "FrameLayout", 809, top, 1042, top + 115, true),
+                n(p + 0, "ViewGroup", 857, top + 26, 994, top + 88),
+                n(p + listOf(0, 0), "ImageView", 857, top + 26, 919, top + 88),
+                n(p + listOf(0, 1), "TextView", 924, top + 31, 994, top + 83, text = "评论")
+            )
+        }
+        for ((top, index) in listOf(2112 to 3, 1841 to 4)) {
+            val controls = launcher(top, index)
+            val facts = listOf(shell, wrapper, list) + controls
+            val matched = policy.findCommentLaunchers(facts, list, 1080, 2340).single()
+            assertEquals(controls.first(), matched)
+            assertTrue(policy.sharesContentCommentShell(facts, list, matched, 1080, 2340))
+            val headerAbsent = MomoDynamicDetailFingerprintSignals(
+                packageMatches = true, snapshotComplete = true,
+                authorAvatarEntry = false, followAction = false, overflowAction = false,
+                mainContentList = true, fixedBottomCommentAction = true,
+                headerControlsShareShell = false, commentActionOutsideContentList = true,
+                alternateContentAndCommentShell = true
+            )
+            assertEquals("CONTENT_LIST_AND_EXTERNAL_COMMENT_SHELL", policy.matchedPath(headerAbsent))
+            assertNull(policy.matchedPath(headerAbsent.copy(mainContentList = false)))
+            assertNull(policy.matchedPath(headerAbsent.copy(fixedBottomCommentAction = false)))
+            assertNull(policy.matchedPath(headerAbsent.copy(alternateContentAndCommentShell = false)))
+            assertNull(policy.matchedPath(headerAbsent.copy(snapshotComplete = false)))
+            assertNull(policy.matchedPath(headerAbsent.copy(packageMatches = false)))
+            val duplicate = facts + launcher(top, 5)
+            assertEquals(2, policy.findCommentLaunchers(duplicate, list, 1080, 2340).size)
+            assertTrue(policy.findCommentLaunchers(facts.filterNot { it.text == "评论" },
+                list, 1080, 2340).isEmpty())
+            val inside = controls.map { it.copy(path = list.path + it.path) }
+            assertTrue(policy.findCommentLaunchers(listOf(shell, wrapper, list) + inside,
+                list, 1080, 2340).isEmpty())
+            assertFalse(policy.sharesContentCommentShell(facts.filterNot { it == wrapper },
+                list, matched, 1080, 2340))
+            val otherShell = matched.copy(path = listOf(8, 4))
+            assertFalse(policy.sharesContentCommentShell(facts, list, otherShell, 1080, 2340))
+        }
+        val author = n(listOf(0), "ViewGroup", 245, 94, 755, 198, true)
+        val nameRow = n(listOf(0, 0), "ViewGroup", 245, 94, 530, 154)
+        val name = n(listOf(0, 0, 0), "TextView", 245, 94, 450, 154, true)
+        val metadata = n(listOf(0, 1), "TextView", 245, 154, 474, 198)
+        val badgeShell = n(listOf(0, 0, 1), "LinearLayout", 460, 109, 530, 139)
+        val badge = n(listOf(0, 0, 1, 0), "TextView", 460, 109, 530, 139, true)
+        val noBadge = listOf(author, nameRow, name, metadata)
+        val withBadge = noBadge + listOf(badgeShell, badge)
+        assertTrue(policy.hasAuthorNameRows(author, noBadge))
+        assertTrue(policy.hasAuthorNameRows(author, withBadge))
+        assertTrue(policy.hasAuthorNameRows(author, withBadge + badge.copy(path = listOf(0, 0, 1, 1))))
+        assertFalse(policy.hasAuthorNameRows(author, withBadge.filterNot { it == metadata }))
+        assertFalse(policy.hasAuthorNameRows(author, withBadge.filterNot { it == name }))
+        assertFalse(policy.hasAuthorNameRows(author,
+            withBadge.map { if (it == metadata) it.copy(bounds = ScreenRect(245, 100, 474, 150)) else it }))
     }
 
     @Test fun dynamicDetailAlternateAndVideoPathsPreserveIndependentStructuralEvidence() {

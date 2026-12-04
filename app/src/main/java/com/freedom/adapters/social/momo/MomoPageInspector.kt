@@ -3,6 +3,7 @@ package com.freedom.adapters.social.momo
 import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.adapters.social.momo.DetailPageIdentityInspection
 import com.freedom.adapters.social.momo.DynamicTabInspection
 import com.freedom.adapters.social.momo.DynamicTabRowEvidence
@@ -282,10 +283,10 @@ internal class MomoPageInspector(
     }
 
     /**
-     * The original four-control route remains first. The independent alternate route uses
-     * the back/author header and its sibling main content list in the same page shell.
-     * It does not depend on the floating comment launcher (which moves when comments load).
-     * Post text, media count, comments, and playback state are excluded from both routes.
+     * Preserve the original primary and author/list alternate routes. A third route uses
+     * the unique main content list and its external comment launcher in one page shell,
+     * without any top header dependency. Comment placement and author badges are not identity.
+     * Post text, media count, comments, and playback state are excluded from page identity.
      */
     private fun inspectDynamicDetailAnchors(root: AccessibilityNodeInfo): Pair<DynamicDetailAnchors?, Boolean> {
         val scan = scanPageFacts(root, pruneDynamicDetailPayload = true)
@@ -355,21 +356,21 @@ internal class MomoPageInspector(
         val mainContent = mainContentCandidates.singleOrNull()
         val mainContentList = mainContent != null
 
-        // The floating comment launcher is a fixed clickable FrameLayout, outside (not inside)
-        // the dynamic-content RecyclerView, with an icon and the fixed 评论 launcher label.
-        // This stable control label is not comment-state copy, count, or an individual comment.
-        val floatingCommentCandidates = if (mainContent == null) emptyList() else nodes.filter { candidate ->
-            candidate.className == "FrameLayout" && candidate.clickable &&
-                !candidate.isDescendantOf(mainContent) &&
-                candidate.bounds.width() in (width * .18f).toInt()..(width * .38f).toInt() &&
-                candidate.bounds.height() in (height * .035f).toInt()..(height * .12f).toInt() &&
-                candidate.bounds.top >= height * .84f && candidate.bounds.right >= width * .90f &&
-                candidate.containsDescendant { it.className == "ImageView" } &&
-                candidate.containsDescendant { it.className == "TextView" && it.text == "评论" }
-        }
+        fun PageNodeFact.structure() = MomoDetailStructureNode(
+            path, className, ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            clickable, text
+        )
+        val structure = nodes.map { it.structure() }
+        val mainStructure = mainContent?.structure()
+        val floatingCommentCandidates = if (mainStructure == null) emptyList() else
+            MomoDynamicDetailFingerprintPolicy.findCommentLaunchers(structure, mainStructure, width, height)
         val floatingCommentAction = floatingCommentCandidates.size == 1
-        val commentActionOutsideContentList = floatingCommentAction && mainContent != null &&
-            floatingCommentCandidates.single().path.take(mainContent.path.size) != mainContent.path
+        val commentActionOutsideContentList = floatingCommentAction && mainStructure != null
+        val contentCommentShell = if (mainStructure != null && floatingCommentAction) {
+            MomoDynamicDetailFingerprintPolicy.sharesContentCommentShell(
+                structure, mainStructure, floatingCommentCandidates.single(), width, height
+            )
+        } else false
 
         // Device detail trees show the compact author header and main RecyclerView under
         // sibling wrappers of the same full-page shell, even after the comment launcher moves.
@@ -383,12 +384,7 @@ internal class MomoPageInspector(
                 candidate.inBand(.33f, .58f, .025f, .13f) &&
                 candidate.bounds.width() in (width * .25f).toInt()..(width * .55f).toInt() &&
                 candidate.bounds.height() in (height * .025f).toInt()..(height * .08f).toInt() &&
-                nodes.filter { it.className == "TextView" && it.isDescendantOf(candidate) &&
-                    candidate.bounds.contains(it.bounds) }.let { lines ->
-                    lines.size == 2 && lines[0].bounds.left == lines[1].bounds.left &&
-                        (lines[0].bounds.bottom <= lines[1].bounds.top ||
-                            lines[1].bounds.bottom <= lines[0].bounds.top)
-                }
+                MomoDynamicDetailFingerprintPolicy.hasAuthorNameRows(candidate.structure(), structure)
         }
         val alternateHeaders = nodes.filter { candidate ->
             candidate.className == "FrameLayout" &&
@@ -427,7 +423,8 @@ internal class MomoPageInspector(
             fixedBottomCommentAction = floatingCommentAction,
             headerControlsShareShell = headerControlsShareShell,
             commentActionOutsideContentList = commentActionOutsideContentList,
-            alternateAuthorHeaderAndContentShell = alternateShellConfirmed
+            alternateAuthorHeaderAndContentShell = alternateShellConfirmed,
+            alternateContentAndCommentShell = contentCommentShell
         )
         val matchedPath = MomoDynamicDetailFingerprintPolicy.matchedPath(signals)
         val signature = if (matchedPath != null) {
@@ -928,9 +925,12 @@ internal class MomoPageInspector(
             currentActivity == MomoAppDescriptor.FEED_VIDEO_VIEWER_ACTIVITY_CLASS
         ) return inspectVideoViewerIdentity(root, currentActivity)
         val (anchors, truncated) = inspectDynamicDetailAnchors(root)
-        val conflictingHome = anchors?.matchedPath == "BACK_AUTHOR_HEADER_AND_SIBLING_CONTENT_LIST" &&
-            hasMomoHomePageNavigationFingerprint(root)
-        val complete = anchors?.complete == true && !conflictingHome
+        val alternateMatched = anchors?.matchedPath in setOf(
+            "BACK_AUTHOR_HEADER_AND_SIBLING_CONTENT_LIST", "CONTENT_LIST_AND_EXTERNAL_COMMENT_SHELL"
+        )
+        val conflictingHome = alternateMatched && hasMomoHomePageNavigationFingerprint(root)
+        val conflictingLocation = alternateMatched && !conflictingHome && hasLocationFeedFingerprint(root)
+        val complete = anchors?.complete == true && !conflictingHome && !conflictingLocation
         val signature = anchors?.signature ?: "dynamic-detail:incomplete"
         val fingerprint = PageFingerprint(
             signature = signature,
@@ -943,6 +943,7 @@ internal class MomoPageInspector(
             feedPage -> "当前页面已经识别为动态列表"
             truncated -> "动态详情结构指纹扫描不完整，需要重新获取完整快照"
             conflictingHome -> "动态详情备用指纹与首页结构冲突；保持只读重检"
+            conflictingLocation -> "动态详情备用指纹与地点动态结构冲突；保持只读重检"
             complete -> "动态详情结构指纹确认；路径=${anchors?.matchedPath}；Activity=${currentActivity.ifBlank { "未知" }}（仅辅助诊断）"
             else -> "动态详情结构指纹不完整：${anchors?.signature ?: "未获取到锚点"}"
         }
