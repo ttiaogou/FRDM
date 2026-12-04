@@ -162,16 +162,15 @@ class PageRecoveryHandoffTest {
                 assertNull(safe)
             } else {
                 ordinary++
-                // The bare View at this path is the real empty-text ordinary entry, when present.
-                // Independently check every other visible actionable node. The media
-                // paths below are the actual corpus layout, not the production matcher.
-                val body = facts.singleOrNull { it.path == listOf(0, 0, 1, 0) &&
-                    it.kind == "View" && it.clickable && !it.otherInteraction }
+                // Corpus-specific role paths are the independent expected regions,
+                // not the production matcher. All other card space is retained.
                 val root = facts.first().bounds
                 val media = facts.filter { it.path.size == 6 && it.path.take(3) == listOf(0, 0, 1) &&
                     it.kind == "FrameLayout" && it.clickable && it.visible && !it.bounds.isEmpty }
-                val blockers = facts.filter { it.path.isNotEmpty() && it.visible &&
-                    (it.clickable || it.otherInteraction) && it != body && it !in media }
+                val blockers = facts.filter { it.visible && !it.bounds.isEmpty &&
+                    ((it.path.size > 3 && it.path.take(3) == listOf(0, 0, 0) &&
+                        (it.clickable || it.otherInteraction || it.kind == "ImageView" || it.kind == "TextView")) ||
+                        (it.path.size == 5 && it.path.take(4) == listOf(0, 0, 3, 0))) }
                 for (tile in media) {
                     assertTrue(header[0], regions.any { region ->
                         region.left <= tile.bounds.left && region.top <= tile.bounds.top &&
@@ -184,6 +183,23 @@ class PageRecoveryHandoffTest {
                         region.right <= root.right && region.bottom <= root.bottom)
                     assertTrue(header[0], blockers.none { overlaps(region, it.bounds) })
                 }
+                // Independent union-area oracle: partition the rectangle by the known
+                // forbidden control edges. Every remaining area must be retained.
+                val xs = (listOf(root.left, root.right) + blockers.flatMap {
+                    listOf(it.bounds.left.coerceIn(root.left, root.right), it.bounds.right.coerceIn(root.left, root.right))
+                }).distinct().sorted()
+                val ys = (listOf(root.top, root.bottom) + blockers.flatMap {
+                    listOf(it.bounds.top.coerceIn(root.top, root.bottom), it.bounds.bottom.coerceIn(root.top, root.bottom))
+                }).distinct().sorted()
+                var expectedArea = 0L
+                for ((left, right) in xs.zipWithNext()) for ((top, bottom) in ys.zipWithNext()) {
+                    val cell = ScreenRect(left, top, right, bottom)
+                    if (blockers.none { overlaps(cell, it.bounds) }) expectedArea += cell.width.toLong() * cell.height
+                }
+                assertEquals(header[0], expectedArea, regions.sumOf { it.width.toLong() * it.height })
+                regions.forEachIndexed { index, region ->
+                    assertTrue(regions.drop(index + 1).none { overlaps(region, it) })
+                }
                 // The existing 75%/18% admission dimensions are unchanged (720x1600).
                 if (root.width >= 540 && root.height >= 288) {
                     eligible++
@@ -191,45 +207,52 @@ class PageRecoveryHandoffTest {
                     assertTrue(regions.contains(safe))
                 }
                 if (header[0] == "23_15_05/1") {
-                    // Real full nine-image/VIP card. A content tile with an independent
-                    // overlay still retains the rest of its area. Unknown poster shapes
-                    // and other actions must not gain the media exception.
+                    // Real nine-image/VIP card: the card's content is irrelevant to
+                    // click eligibility. Generic clickable nodes are not forbidden controls.
                     assertEquals(9, media.size)
                     val tile = media.first()
                     val tileBounds = tile.bounds
-                    val overlay = MomoDynamicCardSelector.CardNodeFact(tile.path + 1, "TextView",
+                    val extraContent = MomoDynamicCardSelector.CardNodeFact(tile.path + 1, "TextView",
                         ScreenRect(tileBounds.left, tileBounds.top, tileBounds.left + 10, tileBounds.top + 10),
                         clickable = true)
-                    val overlaid = facts.map { if (it == tile) it.copy(childCount = 2) else it } + overlay
-                    val overlayRegions = policy.safeCardRegions(overlaid, true)
-                    assertTrue(overlayRegions.none { overlaps(it, overlay.bounds) })
-                    assertTrue(overlayRegions.any { overlaps(it, tileBounds) })
-                    val unknownPoster = facts.map { if (it.path == tile.path + 0) it.copy(kind = "View") else it }
-                    assertTrue(policy.safeCardRegions(unknownPoster, true).none { overlaps(it, tileBounds) })
+                    val overlaid = facts.map { if (it == tile) it.copy(childCount = 2) else it } + extraContent
+                    val changedPoster = facts.map { if (it.path == tile.path + 0) it.copy(kind = "View") else it }
                     val independentTile = facts.map { if (it == tile) it.copy(otherInteraction = true) else it }
-                    assertTrue(policy.safeCardRegions(independentTile, true).none { overlaps(it, tileBounds) })
-                    // Moving or adding an independent control
-                    // must carve a hole, not reject an otherwise valid ordinary card.
+                    val body = facts.single { it.path == listOf(0, 0, 1, 0) }
+                    val changedBodyAction = facts.map { if (it == body) it.copy(otherInteraction = true) else it }
+                    val arbitrary = facts + MomoDynamicCardSelector.CardNodeFact(listOf(99), "ViewGroup",
+                        root, clickable = true)
+                    val unknownContent = facts.map { if (it.path.size > 3 && it.path.take(3) == listOf(0, 0, 1))
+                        it.copy(kind = "Unknown", clickable = true, otherInteraction = true) else it }
+                    for (variant in listOf(overlaid, changedPoster, independentTile, changedBodyAction, arbitrary, unknownContent)) {
+                        assertTrue(policy.isOrdinaryDynamic(variant, true))
+                        assertEquals(regions, policy.safeCardRegions(variant, true))
+                    }
+                    // A real forbidden control, not an arbitrary clickable content node,
+                    // must carve out its own region even when moved to the selected area.
                     val selected = requireNotNull(safe)
-                    val added = MomoDynamicCardSelector.CardNodeFact(listOf(99), "ViewGroup",
-                        selected, clickable = true)
-                    val moved = facts + added
+                    val avatar = facts.single { it.path == listOf(0, 0, 0, 0) }
+                    val moved = facts.map { if (it == avatar) it.copy(bounds = selected) else it }
                     assertTrue(policy.isOrdinaryDynamic(moved, true))
                     val recomputed = policy.safeCardRegions(moved, true)
                     assertTrue(recomputed.isNotEmpty())
                     assertTrue(recomputed.none { overlaps(it, selected) })
-                    assertTrue(policy.safeCardRegions(facts + added.copy(bounds = root), true).isEmpty())
+                    assertTrue(policy.safeCardRegions(facts.map {
+                        if (it == avatar) it.copy(bounds = root) else it
+                    }, true).isEmpty())
+                    assertEquals(regions, policy.safeCardRegions(facts.map {
+                        if (it == avatar) it.copy(clickable = false) else it
+                    }, true))
+                    val identityIcon = facts.single { it.path == listOf(0, 0, 0, 1, 0, 1) }
+                    assertEquals(regions, policy.safeCardRegions(facts.map {
+                        if (it == identityIcon) it.copy(clickable = false) else it
+                    }, true))
+                    val footer = facts.single { it.path == listOf(0, 0, 3, 0, 1) }
+                    val shiftedFooter = facts.map { if (it == footer) it.copy(bounds = selected) else it }
+                    assertTrue(policy.isOrdinaryDynamic(shiftedFooter, true))
+                    assertTrue(policy.safeCardRegions(shiftedFooter, true).none { overlaps(it, selected) })
                     val withoutFooter = facts.filterNot { it.path.take(3) == listOf(0, 0, 3) }
                     assertFalse(policy.isOrdinaryDynamic(withoutFooter, true))
-                    // A link/independent action on the ordinary View removes only its region.
-                    val link = requireNotNull(body)
-                    // The original View declares both CLICK and LONG_CLICK. Its single-tap
-                    // region remains eligible; adding a distinct action must remove it.
-                    assertTrue(regions.any { overlaps(it, link.bounds) })
-                    val linkFacts = facts.map { if (it == link) it.copy(otherInteraction = true) else it }
-                    val linkRegions = policy.safeCardRegions(linkFacts, true)
-                    assertTrue(linkRegions.isNotEmpty())
-                    assertTrue(linkRegions.none { overlaps(it, link.bounds) })
                 }
             }
             total++

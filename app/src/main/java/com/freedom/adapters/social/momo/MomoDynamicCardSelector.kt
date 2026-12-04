@@ -10,7 +10,7 @@ import java.util.ArrayDeque
 
 /**
  * Positive ordinary-dynamic structure only. Other card types have no classification here.
- * Geometry is a separate contract: the visible card minus independent interactions.
+ * Geometry is a separate contract: the visible ordinary card minus specified control regions.
  * The caller owns and must recycle SelectionResult.node.
  */
 object MomoDynamicCardSelector {
@@ -97,7 +97,7 @@ object MomoDynamicCardSelector {
             }
         }
         val reason = when {
-            bestNode != null -> "已正向确认普通动态及扣除独立交互后的安全区域"
+            bestNode != null -> "已正向确认普通动态及扣除指定控件后的安全区域"
             inspected == 0 -> "没有满足原尺寸及可见性条件的候选"
             else -> "当前没有具备普通动态正向证据及有效安全区域的候选"
         }
@@ -117,7 +117,8 @@ object MomoDynamicCardSelector {
         val childCount: Int = 0
     )
 
-    private data class OrdinaryStructure(val root: CardNodeFact, val shell: CardNodeFact, val interactionGroup: CardNodeFact)
+    private data class OrdinaryStructure(val root: CardNodeFact, val shell: CardNodeFact,
+        val interactionGroup: CardNodeFact, val actionBar: CardNodeFact)
 
     private fun children(facts: List<CardNodeFact>, parent: CardNodeFact): List<CardNodeFact> =
         facts.filter { it.path.size == parent.path.size + 1 && it.path.dropLast(1) == parent.path }
@@ -146,7 +147,7 @@ object MomoDynamicCardSelector {
                         val framed = actions.count { slot ->
                             slot.kind == "FrameLayout" && facts.any { it.kind == "ImageView" && it.isDescendantOf(slot) }
                         }
-                        if (labeled >= 2 && framed >= 2) OrdinaryStructure(root, shell, group) else null
+                        if (labeled >= 2 && framed >= 2) OrdinaryStructure(root, shell, group, bar) else null
                     }
             }
         }
@@ -170,73 +171,42 @@ object MomoDynamicCardSelector {
         ).filterNot { it.isEmpty }
     }
 
-    /** A media entry belongs to the ordinary card's body, not merely to an ImageView.
-     * The observed layout has a separate author branch, content branch and action bar;
-     * the content grid contains passive rows and clickable tiles with a full-tile poster.
-     * The poster may open an image or video; no media-type or text classification is needed.
-     * Unknown structures stay subject to the existing independent-interaction subtraction.
+    /** Only the author/identity controls and the already confirmed action bar are forbidden.
+     * This locates control regions, not content types; no body or media entry is classified.
      */
-    private fun confirmedMediaEntries(facts: List<CardNodeFact>, structure: OrdinaryStructure): Set<CardNodeFact> {
-        fun CardNodeFact.passiveGroup() = kind == "ViewGroup" && enabled && !clickable && !otherInteraction
-        fun ScreenRect.contains(other: ScreenRect) = !isEmpty && !other.isEmpty &&
-            left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom
-        val groups = children(facts, structure.shell).filter { it.passiveGroup() }
-        val author = groups.singleOrNull { group ->
-            val parts = children(facts, group)
-            parts.any { avatar -> avatar.kind == "FrameLayout" && avatar.clickable &&
-                children(facts, avatar).any { it.kind == "ImageView" } } &&
-                parts.any { identity -> identity.kind == "ViewGroup" &&
-                    facts.any { it.kind == "TextView" && it.clickable && it.isDescendantOf(identity) } }
-        } ?: return emptySet()
-        // Relative branch order, not a fixed child index; clipped header/footer facts can
-        // still establish ownership, but only visible and contained tiles can be admitted.
-        val body = groups.filter { group -> group.path.last() > author.path.last() &&
-            group.path.last() < structure.interactionGroup.path.last() }
-        return buildSet {
-            for (content in body) {
-                for (grid in children(facts, content).filter { it.passiveGroup() }) {
-                    val rows = children(facts, grid)
-                    if (rows.isEmpty() || rows.any { !it.passiveGroup() }) continue
-                    for (row in rows) {
-                        for (tile in children(facts, row)) {
-                            if (tile.kind != "FrameLayout" || !tile.visible || !tile.enabled ||
-                                !tile.clickable || tile.otherInteraction ||
-                                !structure.root.bounds.contains(tile.bounds) || !content.bounds.contains(tile.bounds) ||
-                                !grid.bounds.contains(tile.bounds) || !row.bounds.contains(tile.bounds)) continue
-                            val poster = children(facts, tile).singleOrNull { image ->
-                                image.kind == "ImageView" && image.visible && image.enabled &&
-                                    !image.clickable && !image.otherInteraction && image.childCount == 0 &&
-                                    image.bounds == tile.bounds
-                            } ?: continue
-                            // Only the proven tile is exempt, never all descendants. An independent
-                            // overlay inside the tile still subtracts its own area below.
-                            if (children(facts, tile).any { it != poster && !it.clickable && !it.otherInteraction }) continue
-                            add(tile)
-                        }
-                    }
-                }
+    private fun forbiddenControls(facts: List<CardNodeFact>, structure: OrdinaryStructure): List<CardNodeFact> {
+        val author = children(facts, structure.shell)
+            .filter { it.kind == "ViewGroup" && it.path.last() < structure.interactionGroup.path.last() }
+            .minByOrNull { it.path.last() }
+            ?.takeIf { group ->
+                val parts = children(facts, group)
+                parts.any { avatar -> avatar.kind == "FrameLayout" &&
+                    children(facts, avatar).any { it.kind == "ImageView" } } &&
+                    parts.any { identity -> identity.kind == "ViewGroup" &&
+                        facts.any { it.kind == "TextView" && it.isDescendantOf(identity) } }
             }
+        return facts.filter { node ->
+            if (!node.visible || node.bounds.isEmpty) return@filter false
+            val authorControl = author != null && node.isDescendantOf(author) &&
+                (node.clickable || node.otherInteraction || node.kind == "ImageView" || node.kind == "TextView" ||
+                    node.path.dropLast(1) == author.path && node.kind == "FrameLayout" &&
+                    children(facts, node).any { it.kind == "ImageView" })
+            val footerControl = node.isDescendantOf(structure.actionBar) &&
+                (node.clickable || node.otherInteraction ||
+                    node.path.dropLast(1) == structure.actionBar.path &&
+                    ((node.kind == "ViewGroup" && children(facts, node).let { items ->
+                        items.any { it.kind == "ImageView" } && items.any { it.kind == "TextView" }
+                    }) || (node.kind == "FrameLayout" &&
+                        facts.any { it.kind == "ImageView" && it.isDescendantOf(node) })))
+            authorControl || footerControl
         }
     }
 
-    /** Card-sized entry minus independent non-browse interactions. */
+    /** All ordinary-card space is eligible except the specified control bounds. */
     internal fun safeCardRegions(facts: List<CardNodeFact>, complete: Boolean): List<ScreenRect> {
         val structure = ordinaryStructure(facts, complete) ?: return emptyList()
-        // In the observed ordinary layout a bare content View is itself an ordinary entry,
-        // not a separate author/action control. No text, width, first-index or leaf constraint.
-        // If there are several possible entry surfaces, do not guess their meaning; subtract
-        // their independent clickable regions while leaving the remainder of the card usable.
-        val entrySurfaces = children(facts, structure.shell)
-            .filter { it.kind == "ViewGroup" && it != structure.interactionGroup && !it.clickable }
-            .flatMap { group -> children(facts, group).filter { it.kind == "View" && it.clickable && !it.otherInteraction } }
-        val ordinaryEntry = entrySurfaces.singleOrNull()
-        val mediaEntries = confirmedMediaEntries(facts, structure)
         var regions = listOf(structure.root.bounds)
-        for (blocker in facts) {
-            if (blocker.path.isEmpty() || !blocker.visible || blocker.bounds.isEmpty ||
-                (!blocker.clickable && !blocker.otherInteraction) || blocker == ordinaryEntry || blocker in mediaEntries) continue
-            // An independently interactive descendant, even if disabled or unnamed, is not
-            // part of the ordinary entry region. Non-interactive layout/content is retained.
+        for (blocker in forbiddenControls(facts, structure)) {
             regions = regions.flatMap { subtract(it, blocker.bounds) }
             if (regions.size > MAX_CONTENT_NODES_PER_CARD || regions.isEmpty()) return emptyList()
         }
@@ -276,7 +246,8 @@ object MomoDynamicCardSelector {
                     val longClick = node.isLongClickable || AccessibilityNodeInfo.ACTION_LONG_CLICK in actions
                     // A normal content View declares both CLICK and LONG_CLICK in the real feed.
                     // The existing gesture is a single tap: a co-located long press is not a
-                    // separate tap destination. Long-click-only nodes and other actions remain blocked.
+                    // separate tap destination. Interaction attributes are only used for
+                    // the specified author/action control regions and dispatch identity.
                     val otherInteraction = node.isEditable || node.isContextClickable ||
                         node.isCheckable || node.isScrollable || hasSpans || (longClick && !clickable)
                     val fact = CardNodeFact(path, node.className?.toString().orEmpty().substringAfterLast('.'),
