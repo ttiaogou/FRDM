@@ -107,9 +107,8 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
         self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]
-        order = [transaction.index(token) for token in ("SessionSampleArchiveManager.loadPickerExport(",
-                "exportDocumentEvidence(destinationUri)", "SessionSampleArchiveManager.writePendingExport(",
-                "contentResolver.openFileDescriptor(destinationUri, \"rwt\")",
+        order = [transaction.index(token) for token in ("SessionSampleArchiveManager.loadPendingExport(",
+                "SessionSampleArchiveManager.writePendingExport(", "contentResolver.openOutputStream(destinationUri",
                 "contentResolver.openInputStream(destinationUri)",
                 "SessionSampleArchiveManager.cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(",
                 "SessionSampleArchiveManager.discardPendingExport(")]
@@ -117,45 +116,18 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         self.assertIn("原始数据保留", transaction)
         writer = manager.split("fun writePendingExport(", 1)[1].split("fun discardPendingExport(", 1)[0]
         write_order = [writer.index(token) for token in ("verifyPendingArchive(pending)", "openOutput().use {",
-                       "it.copyTo(output)", "copied == pending.sizeBytes && copied > 0L", "output.flush()", "onFlushed(output)")]
+                       "it.copyTo(output)", "copied == pending.sizeBytes && copied > 0L", "output.flush()")]
         self.assertEqual(sorted(write_order), write_order)
         cleanup = manager.split("fun cleanupAfterVerifiedExport(", 1)[1].split("fun createExportBundle(", 1)[0]
         for token in ("savedZip.use(::digestAndSize)", "size <= 0L", "size != expectedBytes",
-                      "hash != receipt.zipSha256", "throw ExportReadbackMismatch()",
-                      "verifyFinalDelivery(receipt, size, finalDelivery)", "onVerified()", "publishRecovery(recoverySource)", "onRecoveryPublished(recoverySource.sizeBytes)"):
+                      "hash != receipt.zipSha256", "throw ExportReadbackMismatch()", "onVerified()"):
             self.assertLess(cleanup.index(token), cleanup.index("source.file.delete()"))
         self.assertIn("expectedBytes = export.sizeBytes", transaction)
         verified_callback = transaction.split("onVerified = {", 1)[1].split("withSealedHistory", 1)[0]
         self.assertIn("verified = true", verified_callback)
-        self.assertIn("ExportStage.READBACK_VERIFIED", transaction)
-        self.assertIn("ExportStage.FINAL_DELIVERY_VERIFIED", verified_callback)
-        self.assertIn("phase = ExportPhase.RECOVERY_PUBLISH", verified_callback)
+        self.assertIn("ExportStage.READBACK_VERIFIED", verified_callback)
         self.assertIn("phase = ExportPhase.CLEANUP", verified_callback)
-        self.assertIn("recoverySource = export", transaction)
-        self.assertLess(cleanup.index("publishRecovery(recoverySource)"), cleanup.index("source.file.delete()"))
-        self.assertLess(cleanup.index("if (recoverySource.recoveryOnly)"), cleanup.index("publishRecovery(recoverySource)"))
-        self.assertIn("if (export.recoveryOnly)", transaction)
-        self.assertLess(transaction.index("if (export.recoveryOnly)"), transaction.index("clearExportedDisplayLogs("))
-        self.assertIn("export.pickerToken", activity)
-        self.assertIn("it.pickerToken == token", manager)
-        self.assertIn("MAX_RECOVERY_BYTES", manager)
-        self.assertIn("Files.move(temp.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE", manager)
-        self.assertLess(verified_callback.index("verified = true"), verified_callback.index("ExportStage.FINAL_DELIVERY_VERIFIED"))
-        self.assertIn("descriptor.fileDescriptor.sync()", transaction)
-        self.assertIn("syncedBytes != export.sizeBytes", transaction)
-        self.assertIn("Os.fstat(descriptor.fileDescriptor)", activity)
-        self.assertIn("OsConstants.S_ISREG(stat.st_mode)", activity)
-        self.assertIn("ParcelFileDescriptor.AutoCloseOutputStream(descriptor)", transaction)
-        self.assertIn('contentResolver.openFileDescriptor(uri, "r")', activity)
-        self.assertIn("finalDelivery = SessionSampleArchiveManager.FinalDeliveryProbe(", transaction)
-        final_gate = manager.split("private fun verifyFinalDelivery(", 1)[1].split("private const val PENDING_NAME", 1)[0]
-        for token in ("probe.syncedBytes == size", "observed.identityHash == first.identityHash",
-                      "observed.displayNameHash == first.displayNameHash", "reported == size",
-                      "reopened.statBytes == size", "reopened.backingIdentityHash == probe.syncedIdentityHash",
-                      "bytes == size && hash == receipt.zipSha256"):
-            self.assertIn(token, final_gate)
-        self.assertEqual(2, final_gate.count("        verifyMetadata()"))
-        self.assertLess(cleanup.index("verifyFinalDelivery(receipt, size, finalDelivery)"), cleanup.index("onVerified()"))
+        self.assertLess(verified_callback.index("verified = true"), verified_callback.index("ExportStage.READBACK_VERIFIED"))
         self.assertLess(cleanup.index("onReadback(size, hash)"), cleanup.index("throw ExportReadbackMismatch()"))
         self.assertIn("onCopied(copied)", writer)
         self.assertIn("diagnostics.recordInputForRun(runId, input)", activity)
