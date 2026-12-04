@@ -164,6 +164,9 @@ internal object RunIncidentAiExport {
                     .put("phase", incidentScreenshotStatus?.optString("phase", "UNVERIFIED") ?: "UNVERIFIED")
                     .put("contextStatus", incidentScreenshotStatus?.optString("contextStatus", "UNKNOWN") ?: "UNKNOWN")
                     .put("recordedAtEpochMs", incidentScreenshotStatus?.optLong("recordedAtEpochMs", 0L)?.takeIf { it > 0L } ?: JSONObject.NULL)
+                    .put("timestampSource", incidentScreenshotStatus?.optString("timestampSource")?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+                    .put("providerStartedAtEpochMs", incidentScreenshotStatus?.opt("providerStartedAtEpochMs") ?: JSONObject.NULL)
+                    .put("persistedAtEpochMs", incidentScreenshotStatus?.opt("persistedAtEpochMs") ?: JSONObject.NULL)
                     .put("path", "screenshot.png")
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
                     .put("attachmentStatus", if (screenshotVerified) "CAPTURED" else "CAPTURED_UNVERIFIED"))
@@ -181,6 +184,7 @@ internal object RunIncidentAiExport {
                 .put("kind", "OCR_SOURCE_FRAME").put("phase", "LAST_KNOWN")
                 .put("observationId", event?.observationId)
                 .put("capturedAtEpochMs", sourceAt).put("captureDelayMs", sourceAt - timestamp)
+                .put("timestampSource", sourceStatus?.optString("timestampSource")?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 .put("path", "last_known_screenshot.png").put("artifactStorage", "INCIDENT_DIRECTORY")
                 .put("attachmentStatus", "CAPTURED"))
             val screenshotStatus = when {

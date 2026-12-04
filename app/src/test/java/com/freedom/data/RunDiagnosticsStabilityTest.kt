@@ -333,6 +333,48 @@ class RunDiagnosticsStabilityTest {
         assertEquals("MISSING", otherEvidence.getJSONObject("lastKnownNodeTree").getString("status"))
     }
 
+    @Test fun physicalPageFaultCandidateDoesNotDependOnCategoryOrBorrowMissingContext() {
+        val event = fault(1L).copy(category = RunLogCategory.COLLECTION, windowGeneration = 2L)
+        assertTrue(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event))
+        assertTrue(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(category = RunLogCategory.ERROR)))
+        assertFalse(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(windowGeneration = 3L)))
+        assertFalse(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(packageName = "UNKNOWN")))
+        assertFalse(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(activityClass = null)))
+        assertFalse(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(windowId = null)))
+        assertFalse(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event.copy(severitySource = RunLogSeveritySource.LEGACY_INFERRED)))
+    }
+
+    @Test fun ocrSourceScreenshotMissingReasonIsExactAndNeverReplacesCapturedFrame() {
+        val directory = temporary.newFolder("source-frame-missing")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val source = com.freedom.core.logging.OcrObservationContext("run", "task", 7L,
+            WindowRef("example", "ExampleActivity", 2L, 1), "a".repeat(32))
+        val other = source.copy(observationId = "b".repeat(32))
+        val third = source.copy(observationId = "c".repeat(32))
+        fun missing(context: com.freedom.core.logging.OcrObservationContext, n: Long, reason: String) =
+            context.input("OCR_SOURCE_SCREENSHOT_EVIDENCE", RunLogLevel.INFO, "ChatOcrEvidence", "missing")
+                .copy(result = "MISSING", evidenceMissingReason = reason)
+                .toEvent("run", n, 100L + n, n)
+        fun trigger(context: com.freedom.core.logging.OcrObservationContext, n: Long) =
+            context.input("ocr_plugin_diagnostic", RunLogLevel.ERROR, "OcrPlugin", "failure")
+                .toEvent("run", n, 100L + n, n)
+        store.observe(missing(source, 1L, "SOURCE_FRAME_BYTE_BUDGET"), emptyList())
+        store.observe(trigger(other, 2L), emptyList())
+        store.observe(trigger(source, 3L), emptyList())
+        store.observe(missing(other, 4L, "SOURCE_FRAME_WRITER_BUSY"), emptyList())
+        store.rememberOcrSourceScreenshot(third, byteArrayOf(1, 2, 3), 100L)
+        store.observe(trigger(third, 5L), emptyList())
+        store.observe(missing(third, 6L, "SOURCE_FRAME_WRITER_BUSY"), emptyList())
+        store.finish()
+        fun status(n: Long) = JSONObject(File(directory, "incidents/incident-$n/last_known_screenshot_status.json").readText())
+        assertEquals("SOURCE_FRAME_BYTE_BUDGET", status(3L).getString("reason"))
+        assertEquals("SOURCE_FRAME_WRITER_BUSY", status(2L).getString("reason"))
+        assertEquals("CAPTURED", status(5L).getString("status"))
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(directory, "incidents/incident-5/last_known_screenshot.png").readBytes())
+        assertFalse(File(directory, "incidents/incident-3/screenshot.png").exists())
+        assertFalse(File(directory, "incidents/incident-3/last_known_screenshot.png").exists())
+    }
+
     @Test fun sourceNodeMissingReasonBelongsOnlyToExactOcrObservation() {
         val directory = temporary.newFolder("ocr-node-missing", "run")
         val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
@@ -655,6 +697,11 @@ class RunDiagnosticsStabilityTest {
         val status = captureStatus(directory, 1L)
         assertEquals("CAPTURED", status.getString("status"))
         assertEquals("POST_TRIGGER", status.getString("phase"))
+        assertEquals("PROVIDER_COMPLETION_NOT_PLATFORM_CAPTURE", status.getString("timestampSource"))
+        assertTrue(status.getLong("providerStartedAtEpochMs") > 0L)
+        assertTrue(status.getLong("recordedAtEpochMs") > 0L)
+        assertTrue(status.getLong("persistedAtEpochMs") > 0L)
+        assertFalse(status.has("capturedAtEpochMs"))
         accept = false
         store.observe(fault(2L), emptyList())
         assertEquals("CAPTURE_WORKER_REJECTED", captureStatus(directory, 2L).getString("reason"))
@@ -2974,8 +3021,12 @@ class RunIncidentEvidenceStoreTest {
         assertTrue(saved.contains("PROCESS_INTERRUPTED"))
         assertTrue(saved.contains("\"afterRecords\":1"))
         assertTrue(saved.contains("NOT_EVALUATED"))
+        val node = File(directory, "incidents/incident-3/node_tree_status.json")
+        val nodeSaved = node.readText()
+        assertEquals("PROCESS_INTERRUPTED_BEFORE_NODE_STATUS_SEAL", JSONObject(nodeSaved).getString("reason"))
         assertEquals(0L, RunIncidentEvidenceStore.recoverInterrupted(directory))
         assertEquals(saved, end.readText())
+        assertEquals(nodeSaved, node.readText())
     }
 
 

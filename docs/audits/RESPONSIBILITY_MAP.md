@@ -92,6 +92,7 @@ OWN 编号稳定。一行中的多个组件承担不同子职责，不代表共�
 - **手势与路由（OWN-25/26/27）**：GestureExecutionCoordinator、GesturePolicyPipeline、AndroidGestureDispatcher、InputOriginClassifier、AndroidAccessibilityEventPipeline；原 command/回调/许可权威不变；String 诊断不提升为业务证据，待核实跨代关键失败输出。
 - **样本、节点、可视化与持久化（OWN-21/23/24/32）**：MomoChatSessionSampleStore 仅无 paired diagnosticRunId 才保留 legacy fallback；普通样本、手动布局、自动预览、故障证据职责分离。NodeLayoutSnapshotExporter、ContactMessageLedgerDataStore、RecoveryScheduleDataStore 的 Logcat 另按实际业务影响复核。
 - **观测自身（OWN-30/31）**：既有 FIFO/证据存储/诊断封存/唯一综合导出各自所有；异常一次 typed 记录，普通展示经同一脱敏入口；分类/最高分类由 writer 持久化，旧目录仅保守标记初始分类；队列、截图/节点、归档、历史清理与导出全链路留 UO-D/E/F。诊断不持有业务写权。
+- **UO-D/E 补证（基线 `6ab28f16f75d67644689801ddee95c0b70df5caf`）**：RunDiagnosticsManager 在去重/字段约束后登记候选，所有具明确页面身份的 typed 故障不受类别限制；AppCompositionRoot 原注册 worker 复用 MomoSocialAdapter 的同一只读节点入口并按原触发序号检查；截图仍由既有 worker 和 FIFO writer 持有，C23 真实文件及窗口匹配标准不变。OCR 源截图缺失事实与源节点同属原 observation，独立于 live attachment；现有队列关键储备保留，精确终态使用既有 critical lane，过期维护不越封存屏障。设备权限、UI 变更、实际资源时延/总盘及全部生产者覆盖待验。
 
 ## 证据及覆盖边界
 

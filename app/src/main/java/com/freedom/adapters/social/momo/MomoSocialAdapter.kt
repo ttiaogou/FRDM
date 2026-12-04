@@ -571,9 +571,8 @@ internal class MomoSocialAdapter(
             val window = accessibilityGateway.currentGestureWindow()
             if (window == null) {
                 if (explicitReason != null) {
-                    triggerSequence = if (expectedTriggerSequence != null)
-                        diagnostics.matchingPageAnomalySequence(runId, taskId, null, expectedTriggerSequence)
-                    else diagnostics.matchingPageAnomalySequence(runId, taskId, null)
+                    triggerSequence = expectedTriggerSequence
+                        ?: diagnostics.matchingPageAnomalySequence(runId, taskId, null)
                     missing("NODE_NO_ACTIVE_WINDOW")
                 }
                 return

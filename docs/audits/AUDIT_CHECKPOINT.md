@@ -2,11 +2,11 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近实际工程验证SHA `963e7c9e2386d3cd1074caef9f82c759c3fcb26a` [正常CI 47204723280](https://github.com/ttiaogou/FRDM/actions/runs/47204723280) SUCCESS（286 Python、287当前报告、13组业务证据、两debug APK；CodeQL/发布条件跳过，真机NOT_RUN）。最终收尾提交仅撤除临时专项工作流及更新台账，其自动CI以实际结果为准。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近实际工程验证 SHA `6ab28f16f75d67644689801ddee95c0b70df5caf` [CI 47289301858](https://github.com/ttiaogou/FRDM/actions/runs/47289301858) SUCCESS（第一批 UO-A/B/C）。真机 NOT_RUN，未完成生产者及设备覆盖不得核销。
 
 ## 当前治理任务
 
-- 统一观测专项第一批 UO-A/B/C：施工基线 `64b63753ec72fcf053e6506ca0d289c165a57da5`，上一实际工程交付 SHA `3642e97788ff0ef476c358f5683d9d6cf0b3b5f0` [CI 47278659542](https://github.com/ttiaogou/FRDM/actions/runs/47278659542) SUCCESS；新提交验证 PENDING。OWN-30 生产者按用途映射、异常双入口改为一次 typed+独立展示、展示入口复用既有脱敏、AI transport 原 run 绑定、OCR 预检 display-only 与 Host 回调原 request 绑定；Incident writer 保存当前/最高分类及序号，导出从封存事实投影，旧目录不混算。未改变恢复终态、业务算法、任务授权、手势、默认预算和综合 ZIP 入口。AIOBS-004/008/010、OBS-CLOSURE-002/003 原位跟踪；现有 B05/A09 文件补独立回归，新 CI、完整调用者覆盖、故障注入及真机 PENDING/NOT_RUN，不核销。所有仅 legacy 或 Logcat 的关键调用点尚未逐一迁移，UO-A 按职责/用途完成映射、逐调用点验证未完成。下一步优先完成第一批 CI 与剩余必要生产者核对，再 UO-D/E（统一取证、资源和封存生命周期）。
+- 统一观测专项第二批 UO-D/E：施工基线 `6ab28f16f75d67644689801ddee95c0b70df5caf`，新提交 CI PENDING。既有节点路径在所有具有完整页面证据的 typed 故障中按精确触发序号复用，去重后才登记候选；窗口/代次/时限不符合记录缺失而不换页。OCR 源帧拒绝/编码/late missing 状态按原 observation 关联，已保存附件不被覆盖，源与 live 分离；截图 provider 开始、完成、写盘时刻分列，C23 不放宽。精确终态沿既有 critical lane，诊断过期维护与封存同步入队，pending 节点封存及异常退出缺失状态明确。保留原限制、调度器、业务权威与唯一导出。新增回归仅现有 B05/A09 文件。AIOBS-003/004/005/006/007/009/012 与 R10-003 保留；全部生产者的上下文覆盖、设备实际截图/节点、强杀和停止启动、长期总盘/内存/延迟测量未完成，不能承诺100%物理取证。第三批 UO-F/G 按 CI 和剩余明确缺口完成协议与验证；不重开已验证基线。
 
 ## 最近结项及继承证据
 

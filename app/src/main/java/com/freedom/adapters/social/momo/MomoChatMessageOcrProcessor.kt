@@ -190,6 +190,17 @@ internal class MomoChatMessageOcrProcessor(
                 } else if (diagnostics == null) onEvidence(evidenceId, kind, status, sampleName, capturedAt)
             }
         }
+        fun sourceFrameMissing(reason: String, capturedAt: Long? = null) {
+            if (observation != null && diagnostics != null && observation.observationId == evidenceId) {
+                runCatching {
+                    diagnostics.recordInputForRun(observation.runId, observation.input(
+                        "OCR_SOURCE_SCREENSHOT_EVIDENCE", com.freedom.core.logging.RunLogLevel.INFO,
+                        "ChatOcrEvidence", "OCR source screenshot unavailable"
+                    ).copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
+                        capturedAtEpochMs = capturedAt))
+                }
+            }
+        }
         val batchStartedAt = SystemClock.elapsedRealtime()
         val batchDeadlineElapsedAt = batchStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS
         val isCurrent = retainOcrReadValidity { !closed && isRequestCurrent() }
@@ -245,12 +256,14 @@ internal class MomoChatMessageOcrProcessor(
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            sourceFrameMissing("SOURCE_FRAME_PLATFORM_UNSUPPORTED")
             batchLease.close()
             onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统版本不支持无障碍截图；需要 Android 11 或更高版本", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
             return
         }
         val capture = screenshotCapture
         if (capture == null) {
+            sourceFrameMissing("SOURCE_FRAME_CAPTURE_NOT_REGISTERED")
             batchLease.close()
             onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "屏幕截图能力未注入", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
             return
@@ -270,6 +283,7 @@ internal class MomoChatMessageOcrProcessor(
                     return@captureActiveDisplay
                 }
                 if (frame == null) {
+                    sourceFrameMissing("SOURCE_FRAME_PLATFORM_UNAVAILABLE")
                     evidence("SCREENSHOT", "MISSING")
                     batchLease.close()
                     onComplete(MomoChatOcrResult(emptyMap(), targets.size, targets.size, "系统截图失败或当前窗口不可截图", failureKind = OcrPluginFailureKind.OCR_INPUT_INVALID))
@@ -398,6 +412,11 @@ internal class MomoChatMessageOcrProcessor(
                             ) runCatching { bitmap.toPngBytes() }.getOrNull() else null
                             if (sourcePng != null && observation != null) {
                                 runCatching { diagnostics?.recordOcrSourceScreenshot(observation, sourcePng, sourceCapturedAt) }
+                                    .onFailure { sourceFrameMissing("SOURCE_FRAME_SUBMISSION_EXCEPTION", sourceCapturedAt) }
+                            } else if (!frame.monitorOverlayHidden) {
+                                sourceFrameMissing("SOURCE_FRAME_OVERLAY_UNCONFIRMED", sourceCapturedAt)
+                            } else {
+                                sourceFrameMissing("SOURCE_FRAME_PNG_ENCODING_FAILED", sourceCapturedAt)
                             }
                             // The startup warm-up is opportunistic. Before consuming this
                             // captured batch, verify/reacquire one live connection for the whole

@@ -46,6 +46,16 @@ object RunIncidentEvidencePolicy {
             event.pageGeneration != null && event.pageGeneration == event.windowGeneration &&
             event.activityClass.isNullOrBlank()
 
+    /** Full producer window identity is enough to nominate a page-evidence read,
+     * irrespective of the diagnostic category. Never infer a missing field. */
+    fun hasPhysicalTriggerWindow(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
+            (event.windowId ?: -1) >= 0 && (event.pageGeneration ?: -1L) >= 0L &&
+            (event.windowGeneration == null || event.windowGeneration == event.pageGeneration) &&
+            ((!event.activityClass.isNullOrBlank() && event.activityClass != "UNKNOWN") ||
+                hasWindowOnlyRecoveryEvidence(event))
+
     /** Source admission is identical before queueing and at the writer boundary.
      * It is not incident linkage: capture time and exact transaction are checked separately.
      */

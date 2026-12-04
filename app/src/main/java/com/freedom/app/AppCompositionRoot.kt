@@ -573,8 +573,14 @@ internal class AccessibilityServiceDependencies internal constructor(
             }
         ) capture@{ event: RunDiagnosticEvent ->
             val diagnostics = RunDiagnosticsManager.get(root.appContext)
-            fun unavailable(reason: String): Nothing =
+            var nodeAdmissionEvaluated = false
+            fun unavailable(reason: String): Nothing {
+                // Before node admission, explain why the shared context was absent.
+                // A later screenshot-only failure must not overwrite a node result.
+                if (!nodeAdmissionEvaluated) diagnostics.recordPageAnomalyUnavailable(
+                    event.runId, event.taskId, null, event.sequence, "NODE_CAPTURE_CONTEXT:$reason")
                 throw com.freedom.data.RunIncidentEvidenceStore.ScreenshotUnavailable(reason)
+            }
 
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
                 unavailable("CAPTURE_ON_MAIN_THREAD")
@@ -601,18 +607,28 @@ internal class AccessibilityServiceDependencies internal constructor(
                 event.windowGeneration?.let { it != currentWindow.generation } == true
             ) unavailable("TRIGGER_WINDOW_CHANGED")
             val recoveryOpening = com.freedom.core.logging.RunIncidentEvidencePolicy.isRecoveryOpening(event)
-            if (recoveryOpening && event.requestGeneration != runGeneration)
+            val ocrSource = com.freedom.core.logging.RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR"
+            if ((recoveryOpening || ocrSource) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
 
             // Try the existing text-free anomaly capture while the fault window still
             // matches, rather than waiting for an unrelated later page event. The same
             // admission throttle and exact trigger sequence prevent duplicate reads.
-            if (recoveryOpening && event.requestGeneration == runGeneration &&
-                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow) == event.sequence
+            if (com.freedom.core.logging.RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event) &&
+                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow,
+                    event.sequence) == event.sequence
             ) runCatching {
                 momoSocialAdapter.captureAnomalyPage(event.taskId, runGeneration,
                     "INCIDENT_TRIGGER", expectedTriggerSequence = event.sequence)
             }
+            nodeAdmissionEvaluated = true
+            // The bounded node read does not extend the original screenshot admission.
+            if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L)
+                unavailable("TRIGGER_CAPTURE_REQUEST_EXPIRED")
+            if (diagnostics.activeRunId() != event.runId ||
+                root.runGenerationClock.current() != runGeneration ||
+                accessibilityGateway.currentGestureWindow() != currentWindow)
+                unavailable("TRIGGER_WINDOW_CHANGED")
 
             val latch = CountDownLatch(1)
             val frameLock = Any()

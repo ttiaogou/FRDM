@@ -398,9 +398,26 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
                                            png: ByteArray, capturedAtEpochMs: Long) {
         val state = activeRun?.takeIf { it.runId == source.runId && !it.finishRequested } ?: return
-        if (png.isEmpty() || png.size > RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES ||
-            capturedAtEpochMs <= 0L || state.ocrSourceWritePending ||
-            !hasQueueRoom(RunEventRollingStore.Lane.WARNING)) return
+        fun missing(reason: String) {
+            recordInputForRun(source.runId, source.input("OCR_SOURCE_SCREENSHOT_EVIDENCE",
+                RunLogLevel.INFO, "RunDiagnosticsManager", "OCR source screenshot not admitted")
+                .copy(result = "MISSING", reason = reason, evidenceMissingReason = reason,
+                    capturedAtEpochMs = capturedAtEpochMs.takeIf { it > 0L }))
+        }
+        val rejection = when {
+            png.isEmpty() -> "SOURCE_FRAME_EMPTY"
+            png.size > RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES -> "SOURCE_FRAME_BYTE_BUDGET"
+            capturedAtEpochMs <= 0L -> "SOURCE_FRAME_TIMESTAMP_INVALID"
+            !source.observationId.matches(Regex("[0-9a-f]{32}")) -> "SOURCE_FRAME_IDENTITY_INVALID"
+            state.ocrSourceWritePending -> "SOURCE_FRAME_WRITER_BUSY"
+            !hasQueueRoom(RunEventRollingStore.Lane.WARNING) -> "SOURCE_FRAME_QUEUE_ADMISSION_REJECTED"
+            else -> null
+        }
+        if (rejection != null) {
+            if (rejection == "SOURCE_FRAME_QUEUE_ADMISSION_REJECTED") state.incidentQueueRejected++
+            missing(rejection)
+            return
+        }
         state.ocrSourceWritePending = true
         try {
             writer.execute {
@@ -413,6 +430,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         } catch (_: RejectedExecutionException) {
             state.ocrSourceWritePending = false
             state.incidentQueueRejected++
+            missing("SOURCE_FRAME_WRITER_QUEUE_REJECTED")
         }
     }
 
@@ -542,8 +560,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
         val trigger = state.pendingPageAnomalies[triggerSequence ?: return] ?: return
         // Exact selected sequence, not whichever warning arrived most recently.
-        if (trigger.taskId != taskId ||
-            !matchesRecentPageTrigger(trigger, window, SystemClock.elapsedRealtime())) return
+        if (trigger.taskId != taskId) return
+        // With an explicit original sequence, a missing reason needs no new live
+        // window proof. It must not become a link to an unrelated page.
+        if (window != null && !matchesRecentPageTrigger(trigger, window, SystemClock.elapsedRealtime())) return
         rememberNodeMissing(state, trigger.sequence, reason)
     }
 
@@ -1365,29 +1385,6 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun recordInternal(state: ActiveRun, event: RunDiagnosticEvent, allowDedup: Boolean) {
         synchronized(this) {
             if (activeRun !== state) return
-            // Count each admitted strongly identified anomaly in its incident transaction.
-            // Ordinary/legacy dedup remains unchanged.
-            if ((event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
-                !event.packageName.isNullOrBlank() &&
-                (event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
-                    RunLogCategory.TASK, RunLogCategory.INPUT) ||
-                    RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
-                RunIncidentEvidencePolicy.triggerLevel(event) != null) {
-                val now = SystemClock.elapsedRealtime()
-                state.pendingPageAnomalies.entries.removeAll { (_, prior) ->
-                    !matchesRecentPageTrigger(prior, null, now)
-                }
-                state.pendingPageAnomalies[event.sequence] = event
-                if (state.pendingPageAnomalies.size > RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES) {
-                    val discard = state.pendingPageAnomalies.values.minWithOrNull(
-                        compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
-                            .thenBy { it.sequence })
-                    discard?.let {
-                        state.pendingPageAnomalies.remove(it.sequence)
-                        rememberNodeMissing(state, it.sequence, "NODE_PENDING_PRIORITY_BUDGET")
-                    }
-                }
-            }
             val mergeableTrigger = RunIncidentEvidencePolicy.triggerLevel(event) != null &&
                 RunIncidentEvidencePolicy.transactionKey(event) != null
             val recoveryLifecycleProof = event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
@@ -1450,8 +1447,43 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 state.truncatedRecords++
                 state.truncatedBytes += (originalBytes - safeBytes).toLong()
             }
+            registerPendingPageTrigger(state, boundedEvent)
             enqueueEvent(state, boundedEvent)
             if (state.acceptedEvents % 50L == 0L) persistCountersSnapshot(state, force = true)
+        }
+    }
+
+    /** Only admitted events can select a fault-time node read. Category is not a
+     * substitute for an explicitly known producer window. Keep legacy candidates. */
+    private fun registerPendingPageTrigger(state: ActiveRun, event: RunDiagnosticEvent) {
+        if (RunIncidentEvidencePolicy.triggerLevel(event) == null ||
+            (event.windowId ?: -1) < 0 || event.pageGeneration == null ||
+            event.packageName.isNullOrBlank()) return
+        val eligible = (event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event)) ||
+            event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+                RunLogCategory.TASK, RunLogCategory.INPUT) ||
+            RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR"
+        if (!eligible) return
+        val now = SystemClock.elapsedRealtime()
+        val expired = state.pendingPageAnomalies.values.filterNot {
+            matchesRecentPageTrigger(it, null, now)
+        }
+        expired.forEach {
+            state.pendingPageAnomalies.remove(it.sequence)
+            if (!state.nodeMissingReasons.containsKey(it.sequence))
+                rememberNodeMissing(state, it.sequence, "NODE_TRIGGER_EXPIRED_BEFORE_CAPTURE")
+        }
+        state.pendingPageAnomalies[event.sequence] = event
+        if (state.pendingPageAnomalies.size > RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES) {
+            val discard = state.pendingPageAnomalies.values.minWithOrNull(
+                compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
+                    .thenBy { it.sequence })
+            discard?.let {
+                state.pendingPageAnomalies.remove(it.sequence)
+                if (!state.nodeMissingReasons.containsKey(it.sequence))
+                    rememberNodeMissing(state, it.sequence, "NODE_PENDING_PRIORITY_BUDGET")
+            }
         }
     }
 
@@ -1491,7 +1523,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             event.component == "UnifiedRecovery" && event.eventType in setOf(
                 "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED") ->
             RunEventRollingStore.Lane.CRITICAL
+        // Other existing exact terminal proofs also need the critical reserve.
+        event.eventType in setOf("MODEL_REQUEST_FINISHED", "MESSAGE_SEND_COMPLETED",
+            "DIAGNOSTIC_OCR_OBSERVED") &&
+            RunIncidentEvidencePolicy.transactionKey(event)?.let { key ->
+                RunIncidentEvidencePolicy.Lifecycle.isTerminal(RunIncidentEvidencePolicy.outcome(event, key))
+            } == true -> RunEventRollingStore.Lane.CRITICAL
         event.level == RunLogLevel.WARN -> RunEventRollingStore.Lane.WARNING
+        event.eventType in setOf("OCR_SOURCE_NODE_EVIDENCE", "OCR_SOURCE_SCREENSHOT_EVIDENCE") &&
+            event.inputOrigin == "OCR_BATCH_HASH" && event.result == "MISSING" ->
+            RunEventRollingStore.Lane.WARNING
         event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
             event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_PROGRESS" ->
             RunEventRollingStore.Lane.WARNING
@@ -1633,7 +1674,18 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private fun finishIncidentEvidence(state: ActiveRun) {
         runCatching {
             state.incidentStore.finish()
-            state.incidentStore.writeNodeEvidenceStatuses(synchronized(this) { state.nodeMissingReasons.toMap() })
+            state.incidentStore.writeNodeEvidenceStatuses(synchronized(this) {
+                // The owner has detached and the FIFO has drained. Classify the
+                // remaining pending requests without authorizing another read.
+                val reasons = state.nodeMissingReasons.toMutableMap()
+                val now = SystemClock.elapsedRealtime()
+                state.pendingPageAnomalies.forEach { (sequence, event) ->
+                    reasons.putIfAbsent(sequence, if (matchesRecentPageTrigger(event, null, now))
+                        "NODE_PENDING_AT_SEAL" else "NODE_TRIGGER_EXPIRED_BEFORE_CAPTURE")
+                }
+                state.pendingPageAnomalies.clear()
+                reasons
+            })
             writeIncidentIndex(state.directory)
         }.onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
     }
@@ -1674,19 +1726,25 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         synchronized(this) {
             if (activeRun !== state || state.finishRequested || state.incidentExpiryFuture != null) return
             state.incidentExpiryFuture = finishScheduler.schedule({
-                synchronized(this) { state.incidentExpiryFuture = null }
-                if (synchronized(this) { activeRun !== state || state.finishRequested }) {
-                    return@schedule
-                }
-                try {
-                    writer.execute {
-                        if (synchronized(this) { activeRun === state && !state.finishRequested }) {
-                            state.incidentStore.expireAt(SystemClock.elapsedRealtime())
-                            scheduleIncidentExpiry(state)
+                // Queue admission and detachment share the same manager lock.
+                // Optional maintenance cannot consume the reserved seal slot or
+                // enqueue a new operation behind this run's finalizer.
+                synchronized(this) {
+                    state.incidentExpiryFuture = null
+                    if (activeRun !== state || state.finishRequested) return@schedule
+                    try {
+                        if (!hasQueueRoom(RunEventRollingStore.Lane.WARNING))
+                            throw RejectedExecutionException("incident expiry queue reserve")
+                        writer.execute {
+                            if (synchronized(this) { activeRun === state && !state.finishRequested }) {
+                                state.incidentStore.expireAt(SystemClock.elapsedRealtime())
+                                scheduleIncidentExpiry(state)
+                            }
                         }
+                    } catch (_: RejectedExecutionException) {
+                        state.incidentQueueRejected++
+                        // A queued event will reschedule expiry after draining.
                     }
-                } catch (_: RejectedExecutionException) {
-                    synchronized(this) { state.incidentQueueRejected++ }
                 }
             }, delay, TimeUnit.MILLISECONDS)
         }

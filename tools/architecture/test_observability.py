@@ -512,6 +512,21 @@ class IncidentScreenshotCoverageTest(unittest.TestCase):
         self.assertIn("drainScreenshot(sealing = true)", SCREENSHOT_STORE.read_text(encoding="utf-8"))
         self.assertIn("scheduleScreenshotCommit(runId)", manager)
 
+    def test_fault_page_candidate_and_source_missing_share_existing_admission(self):
+        manager = SCREENSHOT_MANAGER.read_text(encoding="utf-8")
+        composition = SCREENSHOT_COMPOSITION.read_text(encoding="utf-8")
+        record = manager.split("private fun recordInternal(", 1)[1].split("private fun registerPendingPageTrigger(", 1)[0]
+        self.assertLess(record.index("state.deduplicatedEvents++"), record.index("registerPendingPageTrigger(state, boundedEvent)"))
+        self.assertIn("RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event)", manager)
+        self.assertIn("RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event)", composition)
+        self.assertIn("currentWindow,\n                    event.sequence) == event.sequence", composition)
+        self.assertIn("OCR_SOURCE_SCREENSHOT_EVIDENCE", manager)
+        self.assertIn("SOURCE_FRAME_QUEUE_ADMISSION_REJECTED", manager)
+        expiry = manager.split("private fun scheduleIncidentExpiry(", 1)[1].split("private fun sealEvents(", 1)[0]
+        self.assertIn("if (activeRun !== state || state.finishRequested) return@schedule", expiry)
+        self.assertIn("hasQueueRoom(RunEventRollingStore.Lane.WARNING)", expiry)
+        self.assertIn('RunIncidentEvidencePolicy.Lifecycle.isTerminal(RunIncidentEvidencePolicy.outcome(event, key))', manager)
+
     def test_ai_export_references_canonical_incident_screenshot(self):
         source = SCREENSHOT_EXPORT.read_text(encoding="utf-8")
         self.assertIn('File(incident, "screenshot.png")', source)

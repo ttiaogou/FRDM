@@ -72,13 +72,13 @@
 | --- | --- | --- | --- | --- |
 | AIOBS-001 | 观察/中 | PageObservationCoordinator 只合并 channel；各 channel 自行读快照，跨 channel 实际重复次数未测 | CANDIDATE | D01-D 统计 snapshot/window/读取时效，不能复用旧节点 |
 | AIOBS-002 | 样本 I/O/高 | MomoChatSampleNodeTreeStore.record 同 snapshot 三种格式 dump/文件写入；调用栈从页面读取；主线程负担未实测 | CANDIDATE | D01-E 测线程及性能/消费者，禁止直接删格式 |
-| AIOBS-003 | 缓冲/中 | RunDiagnosticsManager.recentEvents 是按条数限制的单 deque；尚非关键/高频双缓冲 | OPEN | D01-E 在现有 owner 内设计分层有界机制 |
+| AIOBS-003 | 缓冲/中 | RunDiagnosticsManager.recentEvents 是按条数限制的单 deque；尚非关键/高频双缓冲 | OPEN | D01-E 在现有 owner 内设计分层有界机制；UO-E 静态核对 512 recent / 1024 writer / 既有 lane reserve、单截图 ticket+一优先等待；现有 rolling lane 与独立 incident 持久化已分层。未实测 heap、P95/P99、跨根目录总盘，不增加并行 ring 或修改默认限额 |
 | AIOBS-004 | 关联/高 | run/task/trace/action 已有；跨通道 observation/capture/parent 实际覆盖未穷尽 | CANDIDATE | D01-B/C typed contract 与生产者/消费者映射；UO-A/B 原 run 绑定 AI transport legacy、OCR 原 request 归属及无源 relay requestId；其余关键生产者/跨代直接等效仍待验 |
-| AIOBS-005 | 现场/高 | captureAnomalyPage 异常触发后重取窗口快照；尚缺明确 PRE/AT/POST 和 captureDelay 语义 | OPEN | D01-C、D02-B/C 标注证据时效和窗口代次 |
-| AIOBS-006 | 背压/高 | 已有有界 FIFO writer 和 incidentQueueRejected；队列满时关键证据保真未验证 | CANDIDATE | D01-E/D02-A 有界关键证据保留，不做主线程同步兜底 |
+| AIOBS-005 | 现场/高 | captureAnomalyPage 异常触发后重取窗口快照；尚缺明确 PRE/AT/POST 和 captureDelay 语义 | OPEN | D01-C、D02-B/C 标注证据时效和窗口代次；UO-D 现有取证 worker 复用精确序号节点入口，typed 完整页面上下文不受 category 限制；OCR 源截图明确拒绝原因，provider 完成时刻与写盘时刻分离，不冒称平台采集时刻。CI/真机待验 |
+| AIOBS-006 | 背压/高 | 已有有界 FIFO writer 和 incidentQueueRejected；队列满时关键证据保真未验证 | CANDIDATE | D01-E/D02-A 有界关键证据保留，不做主线程同步兜底；UO-E 精确 MODEL/SEND/OCR 终态使用现有 critical reserve，过期维护在锁内校验/入队，保留 seal slot；未验证实机队列压力及全部故障吞吐 |
 | AIOBS-007 | 总预算/高 | 日志、样本、图片、保留异常各自配额；跨所有根目录的总盘上限需核验 | CANDIDATE | D03-A 整体磁盘容量与长期压力测试 |
 | AIOBS-008 | legacy 分级/中 | toEvent 依赖旧文本推断；用户历史 R11-002 的部分 INFO/WARN 误判已修，**不是新故障** | CANDIDATE | D01-B typed 来源迁移并复核 R11-002，不重复立项 bug；UO-B 异常双提交改为一次 typed+展示投影，legacy 兼容仍保留，新 CI 待验 |
-| AIOBS-009 | 进程中断/中 | 恢复前次运行已有；未落盘的 recent ring 在异常强杀时可丢失 | CANDIDATE | D03-B 检查点与恢复完整性 |
+| AIOBS-009 | 进程中断/中 | 恢复前次运行已有；未落盘的 recent ring 在异常强杀时可丢失 | CANDIDATE | D03-B 检查点与恢复完整性；UO-E 封存清理 pending 引用并写明缺失状态，前次进程退出缺节点状态显式记录，不重取现场。强杀/重连实际证据待验 |
 | AIOBS-010 | 隐私/高 | 结构化节点不含文本、日志已规则脱敏；OCR/原截图/样本/导出敏感数据边界未穷尽 | CANDIDATE | D03-D 数据分类与导出安全；UO-B 展示在截断前复用原脱敏规则，异常展示不再复制 Throwable.message；原始截图、模型/样本及完整隐私验证未核销 |
 | AIOBS-011 | 读取目的/中 | 监控 preview 350ms 去抖与业务新鲜观察同时存在；是否真正可复用未证 | CANDIDATE | D01-D 量化后保留合法新鲜读取 |
 | AIOBS-012 | 诊断开销/中 | 日志文件异步写，但 caller 做字段提取/限额编码/同步锁；延迟分布未测 | CANDIDATE | D01-E StrictMode、线程追踪、P95/P99 |
@@ -115,8 +115,8 @@
 | ID | 类型 | 证据与影响 | 状态 | 后续动作 |
 | --- | --- | --- | --- | --- |
 | OBS-CLOSURE-001 | 观测/高 | OWN-30/31/08；PP `8127168f0512c7b8710d1ca06e881aa3cfd552ee`；231347-653 原 ZIP SHA-256 7a0ba0cae02dec11aa915a7c0bab552e5b592d6ac12c001883685531d8fb7e85：2989 主事件无丢失，111 WARN、16 captured、95 rejected、12 postLimited、1 resolved、15 unresolved。seq34–186 用尽 16 WARN 名额，15 条无精确事务键；seq709 真实 recovery OPENED 未独立取证。seq34/2527/2735/2824/2946 的正常生产者文本误分类。 | VERIFY_PENDING | 精确正常文本归 INFO，不影响显式生产者 WARN 或真实失败；无事务键 WARN 最多12/16、后置窗口最多3/4，保留总32、WARN16、非FATAL28及原字节和窗口时限。拒绝计数仍如实保留。 |
-| OBS-CLOSURE-002 | 导出关联/中 | incident-123 latest_evidence seq148 为精确终态；单 incident 导出原来只从 timeline 收集序号，窗口后终态可能遗漏。原导出使用 occurrences 而非 consecutiveFailures 分类；未关联的 15 条不是业务恢复失败证明。 | VERIFY_PENDING | 复用 transactionKey/outcome 验证终态身份、序号、状态；导出明确证据路径/序号/状态，选定 incident 引入可证终态引用且仍遵循时间/任务筛选；分类用连续失败数，资源指标显式报告原有缺口。UO-C 基线 64b63753ec72fcf053e6506ca0d289c165a57da5 发现首触发与最新 streak 混算；writer 持久化 current/peak 分类及序号，导出消费封存分类、旧目录仅标记初始分类并区分 streak 来源。新回归待验。缺失或错代次不推定恢复，旧存储状态原样展示。 |
-| OBS-CLOSURE-003 | 观测入口/高 | 基线 `64b63753ec72fcf053e6506ca0d289c165a57da5`，MonitorStoreRepository.recordException 先 addLog（legacy）再 manager.recordException（typed），重复生产且展示 raw error.message；MonitorStore 展示只截断。 | VERIFY_PENDING | UO-B 一次 typed+display-only、展示先脱敏；原 typed ERROR/详情/legacy 兼容保留。现有 test_observability.py 新入口约束待 CI；真实计数/设备和完整隐私另验。 |
+| OBS-CLOSURE-002 | 导出关联/中 | incident-123 latest_evidence seq148 为精确终态；单 incident 导出原来只从 timeline 收集序号，窗口后终态可能遗漏。原导出使用 occurrences 而非 consecutiveFailures 分类；未关联的 15 条不是业务恢复失败证明。 | VERIFY_PENDING | 复用 transactionKey/outcome 验证终态身份、序号、状态；导出明确证据路径/序号/状态，选定 incident 引入可证终态引用且仍遵循时间/任务筛选；分类用连续失败数，资源指标显式报告原有缺口。UO-C 基线 64b63753ec72fcf053e6506ca0d289c165a57da5 发现首触发与最新 streak 混算；writer 持久化 current/peak 分类及序号，导出消费封存分类、旧目录仅标记初始分类并区分 streak 来源。第一批 CI 47289301858 SUCCESS；真机与完整覆盖仍待验。缺失或错代次不推定恢复，旧存储状态原样展示。 |
+| OBS-CLOSURE-003 | 观测入口/高 | 基线 `64b63753ec72fcf053e6506ca0d289c165a57da5`，MonitorStoreRepository.recordException 先 addLog（legacy）再 manager.recordException（typed），重复生产且展示 raw error.message；MonitorStore 展示只截断。 | VERIFY_PENDING | UO-B 一次 typed+display-only、展示先脱敏；原 typed ERROR/详情/legacy 兼容保留。现有 test_observability.py 新入口约束通过第一批 CI 47289301858；真实计数/设备和完整隐私另验。 |
 
 ## FULL-01/02/04/06：正向消息与读取准入闭环（2026-11-29）
 

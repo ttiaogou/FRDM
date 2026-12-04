@@ -87,13 +87,14 @@ internal class RunIncidentEvidenceStore(
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
     // The capture worker may complete the ticket, but never touch run files.
     private class ScreenshotTicket(val directory: File, val event: RunDiagnosticEvent) {
-        data class Completion(val result: Result<ByteArray?>, val completedAt: Long)
+        data class Completion(val result: Result<ByteArray?>, val completedAt: Long,
+                              val providerStartedAt: Long)
         private var closed = false
         private var completion: Completion? = null
 
-        @Synchronized fun complete(result: Result<ByteArray?>): Boolean {
+        @Synchronized fun complete(result: Result<ByteArray?>, providerStartedAt: Long): Boolean {
             if (closed || completion != null) return false
-            completion = Completion(result, System.currentTimeMillis())
+            completion = Completion(result, System.currentTimeMillis(), providerStartedAt)
             return true
         }
 
@@ -119,6 +120,8 @@ internal class RunIncidentEvidenceStore(
         val capturedAtEpochMs: Long,
     )
     private var ocrSourceFrame: OcrSourceFrame? = null
+    // Bounded metadata, analogous to the existing source-node missing slot.
+    private var ocrSourceFrameMissing: RunDiagnosticEvent? = null
 
     private data class OcrSourceTree(
         val context: com.freedom.core.logging.OcrObservationContext,
@@ -184,7 +187,9 @@ internal class RunIncidentEvidenceStore(
             .put("schemaVersion", 1).put("phase", "LAST_KNOWN")
             .put("observationId", capture.trigger.observationId)
         val reason = when {
-            frame == null -> "NO_VERIFIED_SOURCE_FRAME"
+            frame == null -> ocrSourceFrameMissing?.takeIf {
+                sameOcrSourceContext(it, capture.trigger)
+            }?.evidenceMissingReason ?: "NO_VERIFIED_SOURCE_FRAME"
             // Share the existing run byte budget; preserve one maximum-sized live capture.
             frame.png.size.toLong() > MAX_RUN_SCREENSHOT_BYTES - MAX_SCREENSHOT_BYTES - screenshotBytes ->
                 "SCREENSHOT_RUN_BYTE_BUDGET"
@@ -193,6 +198,7 @@ internal class RunIncidentEvidenceStore(
                 if (written.isSuccess) {
                     screenshotBytes += frame.png.size
                     metadata.put("capturedAtEpochMs", frame.capturedAtEpochMs)
+                        .put("timestampSource", "SOURCE_CALLBACK_OBSERVED")
                         .put("contextStatus", "EXACT_OCR_SOURCE_BATCH")
                     "EXACT_OCR_SOURCE_FRAME"
                 } else {
@@ -201,6 +207,9 @@ internal class RunIncidentEvidenceStore(
                 }
             }
         }
+        if (frame != null) ocrSourceFrame = null
+        if (ocrSourceFrameMissing?.let { sameOcrSourceContext(it, capture.trigger) } == true)
+            ocrSourceFrameMissing = null
         runCatching {
             writeAtomic(File(capture.directory, SOURCE_SCREENSHOT_STATUS), metadata
                 .put("status", if (reason == "EXACT_OCR_SOURCE_FRAME") "CAPTURED" else "MISSING")
@@ -419,6 +428,30 @@ internal class RunIncidentEvidenceStore(
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
         drainScreenshot()
+        if (event.eventType == "OCR_SOURCE_SCREENSHOT_EVIDENCE" && event.result == "MISSING" &&
+            event.inputOrigin == "OCR_BATCH_HASH" && event.evidenceMissingReason?.let {
+                Regex("[A-Za-z0-9_.:-]{1,100}").matches(it)
+            } == true
+        ) {
+            ocrSourceFrameMissing = event
+            // Late metadata may explain an existing missing source, never replace
+            // an attachment or attribute another observation's frame.
+            transactions.filter {
+                it.key?.family == "OCR" && sameOcrSourceContext(event, it.trigger)
+            }.forEach { capture ->
+                runCatching {
+                    val file = File(capture.directory, SOURCE_SCREENSHOT_STATUS)
+                    if (file.isFile) {
+                        val status = org.json.JSONObject(file.readText(Charsets.UTF_8))
+                        if (status.optString("status") == "MISSING" &&
+                            status.optString("reason") == "NO_VERIFIED_SOURCE_FRAME") {
+                            status.put("reason", event.evidenceMissingReason)
+                            writeAtomic(file, status.toString())
+                        }
+                    }
+                }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
+            }
+        }
         if (event.eventType == "OCR_SOURCE_NODE_EVIDENCE" && event.result == "MISSING" &&
             event.inputOrigin == "OCR_BATCH_HASH" && event.evidenceMissingReason?.let {
                 Regex("[A-Za-z0-9_.:-]{1,100}").matches(it)
@@ -696,8 +729,9 @@ internal class RunIncidentEvidenceStore(
         writeScreenshotStatus(directory, "CAPTURE_PENDING", "CAPTURE_REQUEST_ADMITTED")
         val submitted = runCatching {
             submitScreenshot(Runnable {
+                val providerStartedAt = System.currentTimeMillis()
                 val result = runCatching { captureScreenshot?.invoke(event) }
-                if (ticket.complete(result)) onScreenshotReady()
+                if (ticket.complete(result, providerStartedAt)) onScreenshotReady()
             })
         }.getOrDefault(false)
         if (!submitted) {
@@ -768,7 +802,9 @@ internal class RunIncidentEvidenceStore(
                             "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE"
                         else -> "TRIGGER_CONTEXT_INCOMPLETE"
                     },
-                    recordedAtEpochMs = completion.completedAt)
+                    recordedAtEpochMs = completion.completedAt,
+                    providerStartedAtEpochMs = completion.providerStartedAt,
+                    persistedAtEpochMs = System.currentTimeMillis())
                 return
             }
             writeScreenshotStatus(directory, "WRITE_FAILED", "SCREENSHOT_FILE_MISSING")
@@ -791,14 +827,21 @@ internal class RunIncidentEvidenceStore(
         reason: String,
         phase: String? = null,
         contextStatus: String? = null,
-        recordedAtEpochMs: Long? = null
+        recordedAtEpochMs: Long? = null,
+        providerStartedAtEpochMs: Long? = null,
+        persistedAtEpochMs: Long? = null
     ) {
         runCatching {
             val metadata = org.json.JSONObject()
                 .put("schemaVersion", 1).put("status", status).put("reason", safeCode(reason))
             phase?.let { metadata.put("phase", it) }
             contextStatus?.let { metadata.put("contextStatus", it) }
-            recordedAtEpochMs?.let { metadata.put("recordedAtEpochMs", it) }
+            recordedAtEpochMs?.let {
+                metadata.put("recordedAtEpochMs", it)
+                    .put("timestampSource", "PROVIDER_COMPLETION_NOT_PLATFORM_CAPTURE")
+            }
+            providerStartedAtEpochMs?.let { metadata.put("providerStartedAtEpochMs", it) }
+            persistedAtEpochMs?.let { metadata.put("persistedAtEpochMs", it) }
             writeAtomic(File(directory, SCREENSHOT_STATUS), metadata.toString())
         }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
     }
@@ -888,6 +931,7 @@ internal class RunIncidentEvidenceStore(
         byKey.clear()
         failureStreaks.clear()
         ocrSourceFrame = null
+        ocrSourceFrameMissing = null
         ocrSourceTree = null
         ocrSourceNodeMissing = null
     }
@@ -1003,6 +1047,12 @@ internal class RunIncidentEvidenceStore(
                     }
                     if (previousStatus == "CAPTURE_PENDING") {
                         writeAtomic(screenshotStatus, """{"schemaVersion":1,"status":"CAPTURE_FAILED","reason":"PROCESS_INTERRUPTED_BEFORE_CAPTURE_COMMIT"}""")
+                    }
+                    // No new page read is possible after process death. Export still
+                    // independently validates any node attachment already on disk.
+                    val nodeStatus = File(directory, NODE_STATUS)
+                    if (!nodeStatus.isFile && File(directory, CAPTURE).isFile) {
+                        writeAtomic(nodeStatus, """{"schemaVersion":1,"status":"MISSING","reason":"PROCESS_INTERRUPTED_BEFORE_NODE_STATUS_SEAL"}""")
                     }
                     if (File(directory, END).isFile) continue
                     val after = File(directory, TIMELINE).takeIf(File::isFile)?.useLines { lines ->
