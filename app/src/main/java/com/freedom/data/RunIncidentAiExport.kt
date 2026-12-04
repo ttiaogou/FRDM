@@ -455,8 +455,15 @@ internal object RunIncidentAiExport {
             .put("cycleBoundaryReplacedEvents", measured("cycleBoundaryReplacedEvents"))
             .put("cycleBoundaryReplacedBytes", measured("cycleBoundaryReplacedBytes"))
             .put("cycleBoundaryPublishFailures", measured("cycleBoundaryPublishFailures"))
-            .put("cycleRetentionScope", if (counters?.opt("aiReplyBoundaryCyclesPublished") is Number)
-                "EXACT_BOUNDARY_ROWS_ONLY" else "NOT_COLLECTED")
+            .put("cycleProcessPublishedEvents", measured("cycleProcessPublishedEvents"))
+            .put("cycleProcessPublishedBytes", measured("cycleProcessPublishedBytes"))
+            .put("cycleProcessReplacedEvents", measured("cycleProcessReplacedEvents"))
+            .put("cycleProcessReplacedBytes", measured("cycleProcessReplacedBytes"))
+            .put("cycleRetentionScope", when {
+                counters?.opt("cycleProcessPublishedEvents") is Number -> "EXACT_BOUNDARY_AND_ADMITTED_PROCESS_ROWS"
+                counters?.opt("aiReplyBoundaryCyclesPublished") is Number -> "EXACT_BOUNDARY_ROWS_ONLY"
+                else -> "NOT_COLLECTED"
+            })
             .put("cycleRetentionCountStatus", when {
                 counters?.opt("aiReplyBoundaryCyclesPublished") !is Number -> "NOT_COLLECTED"
                 result == "ABORTED_UNCLEANLY" -> "RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE"

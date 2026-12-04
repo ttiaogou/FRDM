@@ -373,7 +373,12 @@ data class RunDiagnosticCounters(
     val browseBoundaryCyclesPublished: Long? = null,
     val cycleBoundaryReplacedEvents: Long? = null,
     val cycleBoundaryReplacedBytes: Long? = null,
-    val cycleBoundaryPublishFailures: Long? = null
+    val cycleBoundaryPublishFailures: Long? = null,
+    // Admitted ordinary rows, not a count of real business operations. Null in older reports.
+    val cycleProcessPublishedEvents: Long? = null,
+    val cycleProcessPublishedBytes: Long? = null,
+    val cycleProcessReplacedEvents: Long? = null,
+    val cycleProcessReplacedBytes: Long? = null
 )
 
 data class RunDiagnosticIssue(

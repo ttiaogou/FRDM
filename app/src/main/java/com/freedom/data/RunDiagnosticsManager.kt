@@ -141,6 +141,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var cycleBoundaryReplacedEvents: Long = 0L,
         var cycleBoundaryReplacedBytes: Long = 0L,
         var cycleBoundaryPublishFailures: Long = 0L,
+        var cycleProcessPublishedEvents: Long = 0L,
+        var cycleProcessPublishedBytes: Long = 0L,
+        var cycleProcessReplacedEvents: Long = 0L,
+        var cycleProcessReplacedBytes: Long = 0L,
         var queueDroppedEvents: Long = 0L,
         var budgetDroppedEvents: Long = 0L,
         var acceptedEvents: Long = 0L,
@@ -1682,6 +1686,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
         val incidentStatsAfter = state.incidentStore.stats
         val faultContext = incidentObservation.isFailure || RunIncidentEvidencePolicy.triggerLevel(event) != null ||
+            incidentStatsBefore.activeCaptures > 0L || incidentStatsBefore.unresolved > 0L ||
             incidentStatsAfter.activeCaptures > 0L || incidentStatsAfter.unresolved > 0L ||
             incidentStatsAfter.writeFailures > incidentStatsBefore.writeFailures ||
             event.evidenceMissingReason != null || event.evidenceTruncated == true ||
@@ -1694,8 +1699,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 "AI_REPLY" -> state.aiReplyBoundaryCyclesPublished++
                 "ACCOUNT_BROWSE" -> state.browseBoundaryCyclesPublished++
             }
-            state.cycleBoundaryReplacedEvents += outcome.replacedCycleRecords
-            state.cycleBoundaryReplacedBytes += outcome.replacedCycleBytes
+            state.cycleBoundaryReplacedEvents += outcome.replacedCycleRecords - outcome.replacedOrdinaryRecords
+            state.cycleBoundaryReplacedBytes += outcome.replacedCycleBytes - outcome.replacedOrdinaryBytes
+            state.cycleProcessPublishedEvents += outcome.publishedOrdinaryRecords
+            state.cycleProcessPublishedBytes += outcome.publishedOrdinaryBytes
+            state.cycleProcessReplacedEvents += outcome.replacedOrdinaryRecords
+            state.cycleProcessReplacedBytes += outcome.replacedOrdinaryBytes
             if (outcome.cyclePublishFailed) {
                 state.cycleBoundaryPublishFailures++
                 state.writeFailures++
@@ -1944,6 +1953,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         cycleBoundaryReplacedEvents = state.cycleBoundaryReplacedEvents,
         cycleBoundaryReplacedBytes = state.cycleBoundaryReplacedBytes,
         cycleBoundaryPublishFailures = state.cycleBoundaryPublishFailures,
+        cycleProcessPublishedEvents = state.cycleProcessPublishedEvents,
+        cycleProcessPublishedBytes = state.cycleProcessPublishedBytes,
+        cycleProcessReplacedEvents = state.cycleProcessReplacedEvents,
+        cycleProcessReplacedBytes = state.cycleProcessReplacedBytes,
         retainedEvents = (state.writtenEvents - state.normalEvictedEvents).coerceAtLeast(0L),
         queueDroppedEvents = state.queueDroppedEvents,
         budgetDroppedEvents = state.budgetDroppedEvents,
@@ -1986,6 +1999,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             cycleBoundaryReplacedEvents = (markerCounts?.opt("cycleBoundaryReplacedEvents") as? Number)?.toLong(),
             cycleBoundaryReplacedBytes = (markerCounts?.opt("cycleBoundaryReplacedBytes") as? Number)?.toLong(),
             cycleBoundaryPublishFailures = (markerCounts?.opt("cycleBoundaryPublishFailures") as? Number)?.toLong(),
+            cycleProcessPublishedEvents = (markerCounts?.opt("cycleProcessPublishedEvents") as? Number)?.toLong(),
+            cycleProcessPublishedBytes = (markerCounts?.opt("cycleProcessPublishedBytes") as? Number)?.toLong(),
+            cycleProcessReplacedEvents = (markerCounts?.opt("cycleProcessReplacedEvents") as? Number)?.toLong(),
+            cycleProcessReplacedBytes = (markerCounts?.opt("cycleProcessReplacedBytes") as? Number)?.toLong(),
             retainedEvents = events.size.toLong(),
             queueDroppedEvents = markerCounts?.optLong("queueDroppedEvents") ?: 0L,
             budgetDroppedEvents = markerCounts?.optLong("budgetDroppedEvents") ?: 0L,

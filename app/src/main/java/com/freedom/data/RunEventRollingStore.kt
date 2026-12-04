@@ -6,6 +6,7 @@ import com.freedom.core.logging.RunDiagnosticEvent
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.logging.RunLogSeveritySource
+import com.freedom.core.logging.RunIncidentEvidencePolicy
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -36,17 +37,21 @@ internal class RunEventRollingStore(
         val replacedCycleRecords: Long = 0,
         val replacedCycleBytes: Long = 0,
         val cyclePublishFailed: Boolean = false,
-        val ordinaryAdmission: OrdinaryAdmission = OrdinaryAdmission.NOT_ORDINARY
+        val ordinaryAdmission: OrdinaryAdmission = OrdinaryAdmission.NOT_ORDINARY,
+        val publishedOrdinaryRecords: Long = 0,
+        val publishedOrdinaryBytes: Long = 0,
+        val replacedOrdinaryRecords: Long = 0,
+        val replacedOrdinaryBytes: Long = 0
     )
-    private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0)
+    private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0,
+                               var ordinaryRecords: Long = 0, var ordinaryBytes: Long = 0)
     private val spool = File(directory, SPOOL)
     private val normal = ArrayDeque<Segment>()
     private var nextSegment = 0L
     private var normalBytes = 0L
 
-    // These are evidence slots, not business state. Only the explicitly scoped
-    // boundary stream may use them. Unattributed ordinary events keep their
-    // existing rolling lane and are never erased on a boundary's authority.
+    // Evidence slots, not business state. Boundary facts and proven ordinary
+    // process rows share one candidate. Unproven rows keep their original lane.
     private data class StageKey(val runId: String, val generation: Long, val main: String, val id: String)
     private data class WrittenParent(val sequence: Long, val taskId: String,
                                      val parentId: String, val segment: Segment)
@@ -55,7 +60,8 @@ internal class RunEventRollingStore(
                                  val writtenFacts: MutableSet<BusinessCycleBoundary> = mutableSetOf(),
                                  var writtenStartEventId: String? = null,
                                  var writtenStartSequence: Long = -1L,
-                                 val ordinaryParents: LinkedHashMap<String, WrittenParent> = linkedMapOf())
+                                 val ordinaryParents: LinkedHashMap<String, WrittenParent> = linkedMapOf(),
+                                 val openTransactions: MutableSet<RunIncidentEvidencePolicy.TransactionKey> = mutableSetOf())
     private var readyStage: StageKey? = null
     private var candidate: Candidate? = null
     private val latest = mutableMapOf<String, Segment>()
@@ -71,6 +77,35 @@ internal class RunEventRollingStore(
         candidate = null
     }
 
+    // Queue priority is deliberately unchanged. Only exact, successful
+    // MODEL/SEND/OCR terminal facts without incident context may leave the
+    // critical storage lane for their proven normal candidate.
+    private fun cleanTerminal(event: RunDiagnosticEvent?): Boolean {
+        if (event == null || event.level != RunLogLevel.INFO ||
+            event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED) return false
+        val key = RunIncidentEvidencePolicy.transactionKey(event) ?: return false
+        return key.family in setOf("MODEL", "SEND", "OCR") &&
+            RunIncidentEvidencePolicy.outcome(event, key) == RunIncidentEvidencePolicy.Outcome.RESOLVED
+    }
+
+    private fun incompleteTerminal(event: RunDiagnosticEvent?): Boolean {
+        if (event == null || event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED) return false
+        val key = RunIncidentEvidencePolicy.transactionKey(event)
+        val outcome = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }
+        return outcome in setOf(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            RunIncidentEvidencePolicy.Outcome.INTERRUPTED) ||
+            (event.eventType == "CHAT_MESSAGE_OCR_RESULT" &&
+                event.component == "MomoChatMessageOcrProcessor" &&
+                event.result !in setOf("OCR_TEXT_RECOGNIZED", "OCR_EMPTY_RESULT"))
+    }
+
+    private fun readProcessFact(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            ((event.component == "MomoSocialAdapter" && event.eventType in setOf(
+                "CHAT_MESSAGE_READ_REQUEST", "CHAT_MESSAGE_STRUCTURE_READ")) ||
+                (event.component == "MomoChatMessageOcrProcessor" &&
+                    event.eventType in setOf("CHAT_MESSAGE_OCR_REQUEST", "CHAT_MESSAGE_OCR_RESULT")))
+
     // Admission to a candidate is not proof of a completed normal cycle.
     // Direct or bounded indirect causal links must point to records actually
     // written and still present in this run. Unknown/expired chains remain fallback.
@@ -78,13 +113,16 @@ internal class RunEventRollingStore(
                                   queueLossEpoch: Long, faultContext: Boolean): OrdinaryAdmission {
         if (event == null || event.eventType == BusinessCycleBoundary.EVENT_TYPE)
             return OrdinaryAdmission.NOT_ORDINARY
-        if (lane != Lane.NORMAL || faultContext || event.level == RunLogLevel.WARN ||
+        if ((lane != Lane.NORMAL && !(lane == Lane.CRITICAL && cleanTerminal(event))) ||
+            faultContext || incompleteTerminal(event) || event.level == RunLogLevel.WARN ||
             event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL ||
             event.category in setOf(RunLogCategory.LIFECYCLE, RunLogCategory.ARCHIVE,
-                RunLogCategory.ERROR, RunLogCategory.DATA_QUALITY) ||
+                RunLogCategory.ERROR) ||
+            (event.category == RunLogCategory.DATA_QUALITY && !readProcessFact(event)) ||
             event.incidentId != null || event.evidencePhase != null ||
             event.evidenceMissingReason != null || event.evidenceTruncated == true ||
             event.errorType != null || event.errorDetail != null ||
+            event.inputOrigin == "HISTORICAL_REPLY_LEDGER" ||
             event.component in setOf("UnifiedRecovery", "ProcessRecovery") ||
             event.eventType in setOf("DIAGNOSTIC_SCREENSHOT_OBSERVED", "OCR_SOURCE_SCREENSHOT_EVIDENCE",
                 "OCR_SOURCE_NODE_EVIDENCE"))
@@ -98,7 +136,7 @@ internal class RunEventRollingStore(
         val root = pending.writtenStartEventId ?: return OrdinaryAdmission.UNPROVEN
         if (pending.lossEpoch != queueLossEpoch || pending.stage.runId != event.runId ||
             pending.stage.main != main || event.sequence <= pending.writtenStartSequence ||
-            event.eventId.isBlank() || event.eventId == root ||
+            event.eventId.isBlank() || event.eventId == root || event.eventId in pending.ordinaryParents ||
             pending.segment.records <= 0 || pending.segment.file.length() != pending.segment.bytes)
             return OrdinaryAdmission.UNPROVEN
         var parentId = event.parentEventId
@@ -131,6 +169,17 @@ internal class RunEventRollingStore(
         pending.ordinaryParents[event.eventId] = WrittenParent(event.sequence, event.taskId, parentId, segment)
         if (pending.ordinaryParents.size > 512)
             pending.ordinaryParents.remove(pending.ordinaryParents.keys.first())
+    }
+
+    /** Track only declared, admitted transaction facts, not inferred business state. */
+    private fun noteOrdinaryTransaction(pending: Candidate, event: RunDiagnosticEvent) {
+        val key = RunIncidentEvidencePolicy.transactionKey(event) ?: return
+        if (key.family !in setOf("MODEL", "SEND")) return
+        when {
+            cleanTerminal(event) -> pending.openTransactions.remove(key)
+            event.eventType in setOf("MODEL_ATTEMPT_STARTED", "MODEL_RETRY_SCHEDULED",
+                "MODEL_RETRY_EXECUTING", "MESSAGE_SEND_SUBMITTED") -> pending.openTransactions.add(key)
+        }
     }
 
     private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
@@ -184,12 +233,17 @@ internal class RunEventRollingStore(
         var replacedRecords = 0L
         var replacedBytes = 0L
         var publishFailed = false
+        var publishedOrdinaryRecords = 0L
+        var publishedOrdinaryBytes = 0L
+        var replacedOrdinaryRecords = 0L
+        var replacedOrdinaryBytes = 0L
         var admission = OrdinaryAdmission.NOT_ORDINARY
         fun result(status: Status): AppendResult {
             if (status != Status.WRITTEN) releaseCandidate()
             return AppendResult(status, evictedRecords, evictedBytes, published,
                 replacedRecords, replacedBytes, publishFailed,
-                if (status == Status.WRITTEN) admission else OrdinaryAdmission.UNPROVEN)
+                if (status == Status.WRITTEN) admission else OrdinaryAdmission.UNPROVEN,
+                publishedOrdinaryRecords, publishedOrdinaryBytes, replacedOrdinaryRecords, replacedOrdinaryBytes)
         }
         fun makeRoom(): Boolean {
             while (normalBytes + bytes.size > normalLimit) {
@@ -206,7 +260,8 @@ internal class RunEventRollingStore(
             admission = ordinaryAdmission(lane, event, queueLossEpoch, faultContext)
             check(!File(directory, SEALED).exists()) { "sealed event store is immutable" }
             check(spool.isDirectory || spool.mkdirs()) { "cannot create diagnostic spool" }
-            if (faultContext || lane == Lane.WARNING || lane == Lane.CRITICAL ||
+            if (faultContext || incompleteTerminal(event) || lane == Lane.WARNING ||
+                (lane == Lane.CRITICAL && !cleanTerminal(event)) ||
                 candidate?.let { it.lossEpoch != queueLossEpoch } == true) releaseCandidate()
             val stage = stageOf(event)
             val fact = if (stage != null) runCatching {
@@ -221,6 +276,28 @@ internal class RunEventRollingStore(
                     BusinessCycleBoundary.MAIN_UNCONFIRMED)) {
                 releaseCandidate()
                 readyStage = null
+            }
+            // Store each admitted process row exactly once, inside the same
+            // bounded candidate file as its opening and authoritative terminal.
+            if (admission == OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE && event != null) {
+                val pending = candidate
+                if (pending != null && bytes.size <= segmentLimit &&
+                    pending.segment.bytes + bytes.size <= cycleLimit &&
+                    pending.openTransactions.size < 512 && makeRoom()) {
+                    appendRecord(pending.segment.file, bytes)
+                    pending.segment.bytes += bytes.size
+                    pending.segment.records++
+                    pending.segment.ordinaryRecords++
+                    pending.segment.ordinaryBytes += bytes.size
+                    normalBytes += bytes.size
+                    rememberOrdinaryParent(event, pending.segment)
+                    noteOrdinaryTransaction(pending, event)
+                    return result(Status.WRITTEN)
+                }
+                // Capacity/metadata pressure cannot publish a truncated normal
+                // cycle. Keep written rows in fallback and retain the old slot.
+                releaseCandidate()
+                admission = OrdinaryAdmission.UNPROVEN
             }
             if (lane != Lane.NORMAL) {
                 val (name, limit) = when (lane) {
@@ -261,10 +338,10 @@ internal class RunEventRollingStore(
                     }
                     normalBytes += bytes.size
                     if (event.currentState == "BOUNDARY_CONFIRMED") {
-                        if (hasWrittenBoundaryProof(pending, fact)) {
+                        if (hasWrittenBoundaryProof(pending, fact) && pending.openTransactions.isEmpty()) {
                             val destination = File(spool, "normal-latest-${stage.main}.jsonl")
                             val old = latest[stage.main]
-                            // Publish only after all retained boundary rows were written.
+                            // Publish only after every admitted boundary/process row was written.
                             // A failed sync or rename must not replace the last good slot.
                             try {
                                 check(pending.segment.file.length() == pending.segment.bytes)
@@ -276,7 +353,9 @@ internal class RunEventRollingStore(
                                 releaseCandidate()
                                 return result(Status.WRITTEN)
                             }
-                            latest[stage.main] = Segment(destination, pending.segment.records, pending.segment.bytes)
+                            latest[stage.main] = pending.segment.copy(file = destination)
+                            publishedOrdinaryRecords = pending.segment.ordinaryRecords
+                            publishedOrdinaryBytes = pending.segment.ordinaryBytes
                             candidate = null
                             published = stage.main
                             if (old != null) {
@@ -285,6 +364,8 @@ internal class RunEventRollingStore(
                                 evictedRecords += old.records
                                 replacedBytes = old.bytes
                                 replacedRecords = old.records
+                                replacedOrdinaryRecords = old.ordinaryRecords
+                                replacedOrdinaryBytes = old.ordinaryBytes
                             }
                         } else releaseCandidate()
                     }
@@ -299,27 +380,18 @@ internal class RunEventRollingStore(
             }
             if (!makeRoom()) return result(Status.BUDGET_REJECTED)
             val current = normal.peekLast()
-            val written = if (current == null || current.bytes + bytes.size > segmentLimit) {
+            if (current == null || current.bytes + bytes.size > segmentLimit) {
                 val next = Segment(File(spool, "normal-${nextSegment++}.jsonl"))
                 appendRecord(next.file, bytes)
                 next.bytes = bytes.size.toLong()
                 next.records = 1
                 normal.addLast(next)
-                next
             } else {
                 appendRecord(current.file, bytes)
                 current.bytes += bytes.size
                 current.records++
-                current
             }
             normalBytes += bytes.size
-            // Recheck after makeRoom: a parent may have rotated out while admitting
-            // this record. No record is moved into a replacement slot in ER4-C.
-            if (event != null && event.eventType != BusinessCycleBoundary.EVENT_TYPE) {
-                admission = ordinaryAdmission(lane, event, queueLossEpoch, faultContext)
-                if (admission == OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE)
-                    rememberOrdinaryParent(event, written)
-            }
             if (fact == BusinessCycleBoundary.MAIN_READY && event != null &&
                 event.currentState == "STAGE_READY" && stage != null &&
                 event.traceId == stage.id) readyStage = stage

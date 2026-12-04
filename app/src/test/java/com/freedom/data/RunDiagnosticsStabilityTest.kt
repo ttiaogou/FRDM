@@ -937,15 +937,26 @@ class RunDiagnosticsStabilityTest {
         assertEquals(protectedAdmission, append(sample).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(source).copy(parentEventId = sample.eventId)).ordinaryAdmission)
         assertEquals(protectedAdmission, append(ordinary(source).copy(component = "ProcessRecovery")).ordinaryAdmission)
-        // Rotate the fallback lane while leaving the boundary candidate intact.
+        // The formerly fallback parent now survives unrelated fallback pressure
+        // in the same candidate. Unknown, protected and wrong-owner rows cannot join it.
         repeat(100) { append(ordinary(source).copy(parentEventId = null, message = "x".repeat(2048))) }
-        assertEquals(unproven, append(ordinary(source).copy(parentEventId = linked.eventId)).ordinaryAdmission)
+        assertEquals(eligible, append(ordinary(source).copy(parentEventId = linked.eventId)).ordinaryAdmission)
         assertEquals(eligible, append(ordinary(source)).ordinaryAdmission)
-        // Ordinary detail still uses the old fallback lane in ER4-C.
+        val modelDone = ordinary(source).copy(eventType = "MODEL_REQUEST_FINISHED", result = "SUCCEEDED")
+        val greetingDone = ordinary(greeting, greetings).copy(eventType = "MODEL_REQUEST_FINISHED", result = "SUCCEEDED")
+        assertEquals(eligible, append(modelDone, lane = RunEventRollingStore.Lane.CRITICAL).ordinaryAdmission)
+        assertEquals(eligible, append(greetingDone, lane = RunEventRollingStore.Lane.CRITICAL).ordinaryAdmission)
         append(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
-        assertEquals("AI_REPLY", append(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED)).publishedMainTask)
+        val published = append(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED))
+        assertEquals("AI_REPLY", published.publishedMainTask)
+        assertEquals(8L, published.publishedOrdinaryRecords)
         val slot = RunEventRollingStore.sources(directory).single { it.name == "normal-latest-AI_REPLY.jsonl" }
-        assertEquals(3, slot.readLines().size)
+        val rows = slot.readLines().map { JSONObject(it) }
+        assertEquals(11, rows.size)
+        val ids = rows.map { it.getString("eventId") }.toSet()
+        assertTrue(ids.containsAll(listOf(first.eventId, evidence.eventId, linked.eventId, modelDone.eventId, greetingDone.eventId)))
+        assertFalse(sample.eventId in ids)
+        assertEquals(rows.size, ids.size)
         assertEquals(unproven, append(ordinary(source)).ordinaryAdmission)
         append(boundary(BusinessCycleBoundary.PRIVATE_STARTED))
         val next = projection.capture("run", task, 7L)
@@ -953,6 +964,137 @@ class RunDiagnosticsStabilityTest {
         assertEquals(eligible, append(ordinary(next)).ordinaryAdmission)
         assertEquals(protectedAdmission, append(ordinary(next), fault = true).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(next)).ordinaryAdmission)
+    }
+
+    @Test fun admittedProcessRowsRollWithConfirmedCyclesAndIncompleteCandidatesKeepOldSlot() {
+        val directory = temporary.newFolder("process-cycle-slots")
+        val limit = 64L * 1024
+        val store = RunEventRollingStore(directory, normalLimit = limit,
+            warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L, segmentLimit = 4096L)
+        val projection = RunBusinessCycleEvidence()
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        val browse = "ACCOUNT_BROWSE"
+        var sequence = 0L
+        fun boundary(fact: BusinessCycleBoundary, task: String, generation: Long): RunDiagnosticEvent {
+            val main = if (task == browse) browse else "AI_REPLY"
+            val component = when {
+                fact.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == browse -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            val row = requireNotNull(projection.observe(fact.input(main, task, generation, component, "PROOF")))
+                .toEvent("run", ++sequence, sequence, sequence)
+            projection.noteBoundaryEvent(row)
+            return row
+        }
+        fun write(row: RunDiagnosticEvent, lane: RunEventRollingStore.Lane = RunEventRollingStore.Lane.NORMAL,
+                  epoch: Long = 0L, fault: Boolean = false): RunEventRollingStore.AppendResult {
+            val result = store.append(lane, RunDiagnosticEventJsonCodec.encode(row), row, epoch, fault)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, result.status)
+            assertTrue(RunEventRollingStore.sources(directory).filter { it.name.startsWith("normal-") }.sumOf { it.length() } <= limit)
+            return result
+        }
+        fun emit(fact: BusinessCycleBoundary, task: String, generation: Long, epoch: Long = 0L) =
+            write(boundary(fact, task, generation), epoch = epoch)
+        fun ordinary(origin: BusinessCycleOrigin, type: String, component: String, trace: String,
+                     result: String? = null) = RunDiagnosticInput(type, RunLogLevel.INFO,
+            RunLogCategory.TASK, component, "metadata", taskId = origin.taskId,
+            traceId = trace, requestGeneration = 2L, result = result, cycleOrigin = origin)
+            .toEvent("run", ++sequence, sequence, sequence)
+        fun slot(main: String) = RunEventRollingStore.sources(directory).single { it.name == "normal-latest-$main.jsonl" }
+        fun rows(main: String) = slot(main).readLines().map { JSONObject(it) }
+        val eligible = RunEventRollingStore.OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE
+        emit(BusinessCycleBoundary.MAIN_READY, privateTask, 1L)
+        var firstProcessId: String? = null
+        var previousProcessId: String? = null
+        var replaced = 0L
+        repeat(100) { index ->
+            val start = boundary(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, 1L)
+            write(start)
+            val origin = projection.capture("run", privateTask, 1L)
+            val started = ordinary(origin, "MODEL_ATTEMPT_STARTED", "AiModel", "model-$index")
+            assertEquals(eligible, write(started).ordinaryAdmission)
+            val done = ordinary(origin, "MODEL_REQUEST_FINISHED", "AiModel", "model-$index", "SUCCEEDED")
+            assertEquals(eligible, write(done, RunEventRollingStore.Lane.CRITICAL).ordinaryAdmission)
+            val submitted = ordinary(origin, "MESSAGE_SEND_SUBMITTED", "AiSend", "send-$index")
+            assertEquals(eligible, write(submitted).ordinaryAdmission)
+            val sent = ordinary(origin, "MESSAGE_SEND_COMPLETED", "AiSend", "send-$index", "CONFIRMED")
+            assertEquals(eligible, write(sent, RunEventRollingStore.Lane.CRITICAL).ordinaryAdmission)
+            emit(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings, 1L)
+            val greetingOrigin = projection.capture("run", greetings, 1L)
+            val greeting = ordinary(greetingOrigin, "greeting_read", "Test", "read-$index")
+            assertEquals(eligible, write(greeting).ordinaryAdmission)
+            val result = emit(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, 1L)
+            assertEquals("AI_REPLY", result.publishedMainTask)
+            assertEquals(5L, result.publishedOrdinaryRecords)
+            assertEquals(if (index == 0) 0L else 5L, result.replacedOrdinaryRecords)
+            assertEquals(if (index == 0) 0L else 8L, result.replacedCycleRecords)
+            assertTrue(result.publishedOrdinaryBytes > 0L)
+            if (index > 0) assertTrue(result.replacedOrdinaryBytes > 0L)
+            replaced += result.replacedOrdinaryRecords
+            val ids = rows("AI_REPLY").map { it.getString("eventId") }
+            assertEquals(8, ids.size)
+            assertTrue(ids.containsAll(listOf(start.eventId, started.eventId, done.eventId, submitted.eventId, sent.eventId, greeting.eventId)))
+            assertFalse(previousProcessId in ids)
+            if (index == 0) firstProcessId = started.eventId
+            previousProcessId = started.eventId
+        }
+        assertEquals(495L, replaced)
+        val privateLatest = slot("AI_REPLY").readText()
+        val retained = RunEventRollingStore.sources(directory).flatMap { it.readLines() }
+        assertFalse(retained.any { JSONObject(it).getString("eventId") == firstProcessId })
+        emit(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, 1L)
+        val incomplete = projection.capture("run", privateTask, 1L)
+        write(ordinary(incomplete, "MODEL_ATTEMPT_STARTED", "AiModel", "pending"))
+        emit(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings, 1L)
+        assertNull(emit(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, 1L).publishedMainTask)
+        assertEquals(privateLatest, slot("AI_REPLY").readText())
+        // A late terminal remains in the original protected lane, not the next candidate.
+        emit(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, 1L)
+        val late = ordinary(incomplete, "MODEL_REQUEST_FINISHED", "AiModel", "pending", "SUCCEEDED")
+        assertNotEquals(eligible, write(late, RunEventRollingStore.Lane.CRITICAL).ordinaryAdmission)
+        val next = projection.capture("run", privateTask, 1L)
+        repeat(12) { write(ordinary(next, "ordinary", "Test", "big-$it").copy(message = "x".repeat(2048))) }
+        emit(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings, 1L)
+        assertNull(emit(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, 1L).publishedMainTask)
+        assertEquals(privateLatest, slot("AI_REPLY").readText())
+        emit(BusinessCycleBoundary.MAIN_SWITCHED, privateTask, 1L)
+        emit(BusinessCycleBoundary.MAIN_READY, browse, 2L)
+        repeat(100) { index ->
+            emit(BusinessCycleBoundary.BROWSE_STARTED, browse, 2L)
+            val origin = projection.capture("run", browse, 2L)
+            val action = ordinary(origin, "browse_action", "Test", "browse-$index")
+            assertEquals(eligible, write(action).ordinaryAdmission)
+            emit(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED, browse, 2L)
+            emit(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, browse, 2L)
+            emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browse, 2L)
+            val result = emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browse, 2L)
+            assertEquals(browse, result.publishedMainTask)
+            assertEquals(1L, result.publishedOrdinaryRecords)
+            assertEquals(if (index == 0) 0L else 1L, result.replacedOrdinaryRecords)
+            assertTrue(rows(browse).any { it.getString("eventId") == action.eventId })
+            assertEquals(privateLatest, slot("AI_REPLY").readText())
+        }
+        val browseLatest = slot(browse).readText()
+        emit(BusinessCycleBoundary.BROWSE_STARTED, browse, 2L)
+        val current = projection.capture("run", browse, 2L)
+        write(ordinary(current, "browse_action", "Test", "faulted"))
+        val failure = fault(++sequence)
+        write(failure, RunEventRollingStore.Lane.CRITICAL, fault = true)
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, browse, 2L)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browse, 2L)
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browse, 2L).publishedMainTask)
+        assertEquals(browseLatest, slot(browse).readText())
+        assertEquals(privateLatest, slot("AI_REPLY").readText())
+        RunEventRollingStore.seal(directory) { JSONObject(it).getLong("sequence") }
+        val sealed = RunEventRollingStore.sources(directory).single().readLines().map { JSONObject(it) }
+        val ids = sealed.map { it.getString("eventId") }
+        assertEquals(ids.size, ids.distinct().size)
+        assertTrue(ids.contains(failure.eventId))
+        assertTrue(ids.contains(late.eventId))
+        assertFalse(firstProcessId in ids)
+        assertEquals(sealed.map { it.getLong("sequence") }.sorted(), sealed.map { it.getLong("sequence") })
     }
 
     @Test fun cycleSlotPublicationFailureAndOversizedCandidateNeverClaimReplacement() {
