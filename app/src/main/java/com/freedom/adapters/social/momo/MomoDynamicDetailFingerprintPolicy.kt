@@ -155,6 +155,14 @@ internal object MomoDynamicDetailFingerprintPolicy {
     fun isConfirmed(signals: MomoDynamicDetailFingerprintSignals): Boolean =
         matchedPath(signals) != null
 
+    /** Both observed location headers retain a left return control and the page title. */
+    fun locationHeaderMatches(
+        childCount: Int, titlePresent: Boolean, clickableImages: Int,
+        leftReturn: Boolean, rightAction: Boolean
+    ): Boolean = titlePresent && leftReturn &&
+        ((childCount == 3 && clickableImages == 2 && rightAction) ||
+            (childCount == 2 && clickableImages == 1 && !rightAction))
+
     fun videoMatchedPath(signals: MomoVideoViewerFingerprintSignals): String? {
         if (!signals.packageMatches || !signals.snapshotComplete ||
             !signals.videoActivityMatches || signals.conflictingHome) return null

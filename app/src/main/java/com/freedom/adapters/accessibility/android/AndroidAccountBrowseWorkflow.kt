@@ -2500,12 +2500,16 @@ internal class AndroidAccountBrowseWorkflow(
                     page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     page.activityClass
                 } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
-                val dwell = scrollExecutor.randomBrowseDelayMs()
+                val dwell = page.pageKind.readingDwellMs { scrollExecutor.randomBrowseDelayMs() }
                 accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
                 accountBrowseSession.detailDwellRemainingMs = dwell
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
                 accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
-                addLog("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                if (page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
+                    addLog("全屏视频动态稳定确认；不安排阅读停留；进入原有 BACK 复核流程")
+                } else {
+                    addLog("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                }
                 initializeImagePaging(page)
                 scheduleAccountBrowseStep(dwell)
                 return
@@ -2530,6 +2534,8 @@ internal class AndroidAccountBrowseWorkflow(
             !accountBrowseRuntime.canExecuteAutomaticStep() || page.confidence < 80 ||
             page.fingerprint.isBlank() || socialBrowsePort.inspectPopup() != null
         ) {
+            accountBrowseSession.lastStableFingerprint = ""
+            accountBrowseSession.stableSamples = 0
             awaitContentPageEvidence(page, "地点动态无当前访问归属或安全证据；仅只读重检，不执行 BACK")
             return
         }
@@ -2557,7 +2563,7 @@ internal class AndroidAccountBrowseWorkflow(
         val receipt = NavigationTransactionPolicy.submitBack {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
         }
-        addLog("误入地点动态恢复[BACK]：fact=${receipt.fact}；reason=${receipt.reason}；不计为普通详情访问")
+        addLog("误入地点动态恢复[BACK]：fact=${receipt.fact}；reason=${receipt.reason}；稳定确认后直接返回，不停留；不计为普通详情访问")
         if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
@@ -2936,14 +2942,15 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.imageBrowserActive = false
             accountBrowseSession.imageBrowserReturnActivityClass = ""
             accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
-            accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + accountBrowseSession.detailDwellRemainingMs
+            val remaining = currentDetailPage.pageKind.readingDwellMs { accountBrowseSession.detailDwellRemainingMs }
+            accountBrowseSession.detailDwellRemainingMs = remaining
+            accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + remaining
             accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
-            val remaining = accountBrowseSession.detailDwellRemainingMs
             addLog(
                 "动态内容已重新确认；页面身份连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次确认，" +
                     "内容节点变化不影响页面身份；继续剩余阅读时间 ${remaining / 1000.0} 秒"
             )
-            scheduleAccountBrowseStep(remaining.coerceAtLeast(300L))
+            scheduleAccountBrowseStep(if (currentDetailPage.pageKind == BrowsePageKind.VIDEO_VIEWER) 0L else remaining.coerceAtLeast(300L))
             // Preserve an admitted visit across restabilization; never generate a second random plan.
             return
         }

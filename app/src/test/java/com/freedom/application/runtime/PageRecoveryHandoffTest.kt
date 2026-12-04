@@ -380,6 +380,15 @@ class PageRecoveryHandoffTest {
         assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(mainContentList = false)))
         assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(snapshotComplete = false)))
         assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(packageMatches = false)))
+        // 2026-12-05 01:32:30: left return + title, without a right action.
+        val policy = MomoDynamicDetailFingerprintPolicy
+        assertTrue(policy.locationHeaderMatches(2, true, 1, true, false))
+        assertTrue(policy.locationHeaderMatches(3, true, 2, true, true))
+        assertFalse(policy.locationHeaderMatches(2, false, 1, true, false))
+        assertFalse(policy.locationHeaderMatches(2, true, 1, false, true))
+        assertFalse(policy.locationHeaderMatches(3, true, 2, true, false))
+        assertFalse(policy.locationHeaderMatches(3, true, 1, true, false))
+        assertFalse(policy.locationHeaderMatches(4, true, 3, true, true))
         val video = MomoVideoViewerFingerprintSignals(
             packageMatches = true, snapshotComplete = true, videoActivityMatches = true,
             conflictingHome = false, fullScreenMedia = true, pairedTopTabs = true,

@@ -235,10 +235,13 @@ internal class MomoPageInspector(
         val header = nodes.singleOrNull { group ->
             group.className == "ViewGroup" && group.bounds.width() >= width * .90f &&
                 children(group).let { items ->
-                    items.size == 3 && title in items &&
-                        items.count { it.className == "ImageView" && it.clickable } == 2 &&
-                        items.any { it.className == "ImageView" && it.clickable && it.bounds.right <= title.bounds.left } &&
-                        items.any { it.className == "ImageView" && it.clickable && it.bounds.left >= title.bounds.right }
+                    MomoDynamicDetailFingerprintPolicy.locationHeaderMatches(
+                        childCount = items.size,
+                        titlePresent = title in items,
+                        clickableImages = items.count { it.className == "ImageView" && it.clickable },
+                        leftReturn = items.any { it.className == "ImageView" && it.clickable && it.bounds.right <= title.bounds.left },
+                        rightAction = items.any { it.className == "ImageView" && it.clickable && it.bounds.left >= title.bounds.right }
+                    )
                 }
         } ?: return false
         val headerFrame = nodes.singleOrNull { it.className == "FrameLayout" &&

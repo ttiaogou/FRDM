@@ -336,8 +336,17 @@ class BrowseGoldenClosureTest {
         assertEquals("original-position", runtime.session.sourceSnapshot)
     }
 
-    /** Video and ordinary detail use the existing dwell/return path, not image paging. */
+    /** Video returns without reading dwell; ordinary detail preserves dwell and neither pages images. */
     private fun verifyDynamicContentReturnAfterObstruction() {
+        var dwellChoices = 0
+        for (kind in listOf(BrowsePageKind.LOCATION_FEED, BrowsePageKind.VIDEO_VIEWER)) {
+            assertEquals(0L, kind.readingDwellMs { dwellChoices++; 1200L })
+        }
+        assertEquals(0, dwellChoices)
+        for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.IMAGE_VIEWER)) {
+            assertEquals(1200L, kind.readingDwellMs { dwellChoices++; 1200L })
+        }
+        assertEquals(2, dwellChoices)
         for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.VIDEO_VIEWER)) {
             val scheduler = object : TaskScheduler {
                 override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}

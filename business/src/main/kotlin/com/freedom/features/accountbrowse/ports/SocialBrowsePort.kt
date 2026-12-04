@@ -32,6 +32,10 @@ enum class BrowsePageKind {
     /** All confirmed dynamic content uses the same detail lifecycle; image paging stays image-only. */
     val isDynamicContent: Boolean
         get() = this == DETAIL || this == IMAGE_VIEWER || this == VIDEO_VIEWER
+
+    /** Confirmed location and full-screen video pages return without a reading dwell. */
+    fun readingDwellMs(chooseDwell: () -> Long): Long =
+        if (this == LOCATION_FEED || this == VIDEO_VIEWER) 0L else chooseDwell()
 }
 
 data class DynamicTabEvidence(
