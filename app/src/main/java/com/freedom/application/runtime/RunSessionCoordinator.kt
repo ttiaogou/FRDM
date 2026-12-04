@@ -127,10 +127,11 @@ class RunSessionCoordinator(
     }
 
     /** Existing route lifecycle facts, never a new route or lease authority. */
-    private fun recordBusinessBoundary(state: PageRuntimeSessionState, fact: BusinessCycleBoundary) {
+    private fun recordBusinessBoundary(mainTask: String, taskId: String, generation: Long,
+                                       fact: BusinessCycleBoundary) {
         runCatching {
-            if (state.runGeneration == runGeneration) onDiagnosticLog(fact.input(
-                state.mode.name, state.taskId, state.runGeneration, "RunSessionCoordinator", fact.name
+            if (generation == runGeneration) onDiagnosticLog(fact.input(
+                mainTask, taskId, generation, "RunSessionCoordinator", fact.name
             ))
         }
     }
@@ -199,7 +200,7 @@ class RunSessionCoordinator(
         }
         val stopping = markPageStopping(previous) ?: return false
         logPageLifecycle(stopping, reason)
-        recordBusinessBoundary(stopping, boundary)
+        recordBusinessBoundary(stopping.mode.name, stopping.taskId, stopping.runGeneration, boundary)
         runtimePrepared = false
         val runtime = runtimes[previous.mode]
         if (preserveProgress && runtime != null) {
@@ -327,7 +328,8 @@ class RunSessionCoordinator(
         } else if (current !== ready) publishPageRuntime(ready)
         if (current !== ready) {
             logPageLifecycle(ready, "运行时准备完成且任务租约已确认")
-            if (lease != null) recordBusinessBoundary(ready, BusinessCycleBoundary.MAIN_READY)
+            if (lease != null) recordBusinessBoundary(ready.mode.name, ready.taskId, ready.runGeneration,
+                BusinessCycleBoundary.MAIN_READY)
         }
         // The task monitor above must be released before notifying a runtime.
         if (lease != null) schedulePageRecoveryHandoff(lease, ready.routeRevision)
