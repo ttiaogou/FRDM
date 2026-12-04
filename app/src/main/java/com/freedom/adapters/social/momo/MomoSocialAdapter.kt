@@ -796,20 +796,28 @@ internal class MomoSocialAdapter(
             )
         }
         val homeTarget = home?.let { evidence ->
-            browseComponents.navigationController.findClickableNodeForLabel(
+            browseComponents.navigationController.findClickableHomeTabContainer(
+                root = root,
+                expectedLabelBounds = evidence.homeBounds,
+                minCenterY = (metrics.heightPixels * config.page.homeNavLowerBandRatio).toInt(),
+                maxCenterY = metrics.heightPixels
+            ) ?: browseComponents.navigationController.findClickableNodeForLabel(
                 root = root,
                 label = config.page.homeTabLabel,
                 expectedBounds = evidence.homeBounds,
                 minCenterY = (metrics.heightPixels * config.page.homeNavLowerBandRatio).toInt(),
                 maxCenterY = metrics.heightPixels
-            ) ?: browseComponents.navigationController.findClickableHomeTabContainer(
-                root = root,
-                expectedLabelBounds = evidence.homeBounds,
-                minCenterY = (metrics.heightPixels * config.page.homeNavLowerBandRatio).toInt(),
-                maxCenterY = metrics.heightPixels
             )
         }
         try {
+            if (!accessibilityGateway.isWindowCurrent(window)) {
+                return@withActiveTargetRoot DynamicTabEvidence(
+                    bounds = null, targetBounds = null, selected = false, selectionKnown = false,
+                    homeTabBounds = null, homeTabTargetBounds = null, homeSelected = false,
+                    homeSelectionKnown = false, contentTop = null,
+                    reason = "导航控件检查期间窗口已变化；拒绝旧坐标", targetWindow = null
+                )
+            }
             DynamicTabEvidence(
                 bounds = row?.dynamicBounds?.toScreenRect(),
                 targetBounds = dynamicTarget?.let {

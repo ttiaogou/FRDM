@@ -122,6 +122,101 @@ class BrowseGoldenClosureTest {
         verifyInterruptedImageAndFinalWriteRecovery()
         verifySilentExternalWindowRecovery()
         verifyDynamicContentReturnAfterObstruction()
+        verifyUnattributedInteractionKeepsRecoveryEvidence()
+    }
+
+    private fun verifyUnattributedInteractionKeepsRecoveryEvidence() {
+        val classifier = AccountBrowseInteractionEventClassifier()
+        val diagnostic = AccountBrowseInteractionEvidenceClassifier(classifier)
+        val now = 10_000L
+        val context = AccountBrowseInteractionContext(
+            phase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, isMainActivity = false,
+            isDetailActivity = false, touchActive = false, lastGlobalTouchEventAt = 0L,
+            lastGlobalTouchEventName = "", lastGlobalTouchEventOrigin = "",
+            gestureInFlight = false, ignoreManualEventsUntil = 0L,
+            programmaticActionLabel = "", dynamicTabWaitStartedAt = 0L,
+            feedRefreshRecoveryActive = false, detailDwellStartedAt = 0L, feedRefreshActionAt = 0L
+        )
+        fun event(type: com.freedom.core.accessibility.events.AccessibilityEventType) =
+            com.freedom.core.accessibility.events.AccessibilityEventEnvelope(
+                type, "pkg", if (type == com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_SCROLLED)
+                    "RecyclerView" else "FrameLayout", emptySet(), now, emptyList(), null, null
+            )
+        val click = event(com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_CLICKED)
+        val scroll = event(com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_SCROLLED)
+        val clickEvidence = diagnostic.classifyTargetEvent(click, now, false, context, 0L, "")
+        val scrollEvidence = diagnostic.classifyTargetEvent(scroll, now, true, context, 0L, "")
+        assertEquals("UNATTRIBUTED_TARGET_INTERACTION", clickEvidence.category)
+        assertEquals("UNATTRIBUTED_TARGET_SCROLL", scrollEvidence.category)
+        assertFalse(clickEvidence.hasIndependentTouchEvidence)
+        assertTrue(classifier.isUnattributedObservationHint(click, clickEvidence, false))
+        assertTrue(classifier.isUnattributedObservationHint(scroll, scrollEvidence, false))
+        assertTrue(classifier.classifyOrigin(click.type, now, false, context).contains("来源未知"))
+        assertFalse(classifier.isUnattributedObservationHint(click, clickEvidence, true))
+        val physical = click.copy(inputOriginDecision = com.freedom.core.accessibility.events.InputOriginDecision(
+            com.freedom.core.accessibility.events.InputOrigin.PHYSICAL_USER,
+            com.freedom.core.accessibility.events.InputOriginEvidence.PRIVILEGED_PHYSICAL_INPUT_PROVENANCE))
+        assertFalse(classifier.isUnattributedObservationHint(physical, clickEvidence, false))
+        val correlated = diagnostic.classifyTargetEvent(click, now, false,
+            context.copy(touchActive = true), 0L, "")
+        assertTrue(correlated.hasIndependentTouchEvidence)
+        assertFalse(classifier.isUnattributedObservationHint(click, correlated, false))
+
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
+        val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
+        val noAction: () -> Unit = { error("Unexpected phase dispatch") }
+        var prepared = 0
+        var resumed = 0
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = { resumed++ },
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { 1L },
+            recoveryTransactionManager = UnifiedRecoveryTransactionManager({ 1L })
+        )
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        runtime.session.sourceFingerprint = "source-feed"
+        runtime.session.sourceSnapshot = "original-position"
+        val page = BrowsePageEvidence("pkg", "content", BrowsePageKind.VIDEO_VIEWER,
+            "video-window", 100, "fresh", windowId = 71)
+        val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
+            route.takeUnless { runtime.isRecoveryWriteBlocked() }
+        }
+        fun observeHint(event: com.freedom.core.accessibility.events.AccessibilityEventEnvelope,
+                        evidence: AccountBrowseInteractionEvidence) =
+            runtime.requestRecovery("UNKNOWN_TARGET_EVENT", { prepared++ }, {}, {},
+                observationHint = classifier.isUnattributedObservationHint(event, evidence, false))
+        observeHint(click, clickEvidence)
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        assertEquals(1, prepared)
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+        observeHint(click, clickEvidence)
+        observeHint(scroll, scrollEvidence)
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        assertEquals(1, prepared)
+        assertEquals("source-feed", runtime.session.sourceFingerprint)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        // A real failed current-page sample still invalidates the first positive sample.
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, false, 100L, 1001L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+        observeHint(click, clickEvidence)
+        assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+        assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        runtime.performStep()
+        assertEquals(1, resumed)
+        assertEquals(lease, tasks.currentLease())
+        assertEquals("original-position", runtime.session.sourceSnapshot)
     }
 
     /** Video and ordinary detail use the existing dwell/return path, not image paging. */

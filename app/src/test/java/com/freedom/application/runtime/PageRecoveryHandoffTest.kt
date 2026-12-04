@@ -1,5 +1,7 @@
 package com.freedom.application.runtime
 
+import com.freedom.adapters.social.momo.MomoNavigationController
+import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintPolicy
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintSignals
 import com.freedom.adapters.social.momo.MomoVideoViewerFingerprintSignals
@@ -105,6 +107,32 @@ class PageRecoveryHandoffTest {
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
         }
+    }
+
+    @Test fun homeRefreshTargetRequiresLiveExactBottomBarAndLabelGeometry() {
+        // Redacted 182934-510 page-5: exact Home FrameLayout and its visible
+        // text label inside the five-slot tabwidget. No fixed tap coordinate.
+        val target = ScreenRect(0, 2194, 216, 2340)
+        val label = ScreenRect(85, 2291, 131, 2325)
+        val bar = ScreenRect(0, 2194, 1080, 2340)
+        val display = ScreenRect(0, 0, 1080, 2340)
+        fun accepted(
+            exact: Boolean = true, sameWindow: Boolean = true, frame: Boolean = true,
+            bottomBar: Boolean = true, clickable: Boolean = true,
+            bounds: ScreenRect = target, labelBounds: ScreenRect = label,
+            barBounds: ScreenRect = bar
+        ) = MomoNavigationController.isVerifiedHomeTarget(exact, sameWindow, frame,
+            bottomBar, clickable, bounds, labelBounds, barBounds, display, 1800, 2340)
+        assertTrue(accepted())
+        assertFalse(accepted(exact = false))
+        assertFalse(accepted(sameWindow = false))
+        assertFalse(accepted(frame = false))
+        assertFalse(accepted(bottomBar = false))
+        assertFalse(accepted(clickable = false))
+        assertFalse(accepted(bounds = bar))
+        assertFalse(accepted(labelBounds = ScreenRect(301, 2291, 347, 2325)))
+        assertFalse(accepted(bounds = ScreenRect(0, 2194, 0, 2340)))
+        assertFalse(accepted(barBounds = ScreenRect(0, 2194, 1080, 2350)))
     }
 
     @Test fun dynamicDetailAlternateAndVideoPathsPreserveIndependentStructuralEvidence() {

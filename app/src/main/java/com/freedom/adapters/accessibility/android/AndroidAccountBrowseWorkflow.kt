@@ -334,7 +334,7 @@ internal class AndroidAccountBrowseWorkflow(
                     return
                 }
                 addLog(
-                    "用户在操作屏幕：收到 TYPE_TOUCH_INTERACTION_START；" +
+                    "收到全局触摸开始：TYPE_TOUCH_INTERACTION_START；触摸主体来源未知；" +
                         "来源应用=${eventPackage.ifBlank { "系统未提供来源应用" }}；" +
                         "Activity=${accountBrowseSession.currentActivityClass.ifBlank { "未知" }}；" +
                         "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；系统未提供手指坐标"
@@ -342,7 +342,7 @@ internal class AndroidAccountBrowseWorkflow(
                 if (!accountBrowseSession.touchActive) {
                     accountBrowseSession.touchActive = true
                     accountBrowseRuntime.cancelScheduledStep()
-                    pauseAccountBrowse("检测到用户触摸；停止危险操作并持续只读观察")
+                    pauseAccountBrowse("检测到全局触摸开始，来源未知；停止危险操作并持续只读观察")
                     // The first touch may create the recovery plan. Notify it only
                     // after that plan exists, never infer touch end from a scroll.
                     accountBrowseRuntime.onUserInteractionStarted()
@@ -367,7 +367,7 @@ internal class AndroidAccountBrowseWorkflow(
                     return
                 }
                 addLog(
-                    "用户停止操作屏幕：收到 TYPE_TOUCH_INTERACTION_END；" +
+                    "收到全局触摸结束：TYPE_TOUCH_INTERACTION_END；触摸主体来源未知；" +
                         "来源应用=${eventPackage.ifBlank { "系统未提供来源应用" }}；" +
                         "Activity=${accountBrowseSession.currentActivityClass.ifBlank { "未知" }}；" +
                         "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；系统未提供手指坐标"
@@ -383,7 +383,7 @@ internal class AndroidAccountBrowseWorkflow(
                         startIfIdle()
                         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                     }
-                    addLog("用户已停止操作屏幕；统一恢复调度器已回到快速只读观察，无需人工恢复")
+                    addLog("已确认匹配的全局触摸结束；统一恢复调度器已回到快速只读观察，无需人工恢复")
                 } else {
                     addLog("收到 TYPE_TOUCH_INTERACTION_END，但当前没有匹配的触摸开始状态；未推断用户是否完成了实际操作")
                 }
@@ -488,6 +488,11 @@ internal class AndroidAccountBrowseWorkflow(
         if (recovered && accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
             accountBrowseSession.deadlineAt == 0L
         ) accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        // Recovery clears the interrupted phase deadline. Re-arm the existing bounded
+        // preparation window, not the refresh attempt counter or source-list evidence.
+        if (recovered && accountBrowsePhase == AccountBrowsePhase.REFRESH_DYNAMIC_FEED &&
+            accountBrowseSession.feedRefreshRecoveryActive && accountBrowseSession.deadlineAt == 0L
+        ) accountBrowseSession.deadlineAt = System.currentTimeMillis() + INITIAL_DYNAMIC_TAB_WAIT_TIMEOUT_MS
         if (recovered && accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE) {
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
@@ -2843,8 +2848,8 @@ internal class AndroidAccountBrowseWorkflow(
 
     /**
      * Some devices do not deliver global touch-interaction events to this service.
-     * Infer manual interaction from the normalized, short-lived event evidence only when
-     * it does not match an accessibility action that Freedom itself just submitted.
+     * Preserve the safety response to unattributed events without inferring a human actor.
+     * The existing input ledger and fresh page observations remain authoritative.
      */
     internal fun handleManualInteractionFallback(event: AccessibilityEventEnvelope) {
         val eventType = event.type
@@ -2887,7 +2892,7 @@ internal class AndroidAccountBrowseWorkflow(
         val reason = if (evidence.hasIndependentTouchEvidence) {
             "检测到与全局触摸证据相关的目标应用交互事件（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）"
         } else {
-            "检测到目标应用交互事件，来源未完全确认（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）；按现有安全策略作为人工操作候选"
+            "检测到未知来源目标应用交互事件（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）；仅触发安全复核，不认定为人工操作"
         }
 
         addLog(
@@ -2895,11 +2900,11 @@ internal class AndroidAccountBrowseWorkflow(
                 "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；" +
                 "事件证据分类=${evidence.category}；${evidence.description}；$sourceDetails"
         )
-        // The event is still a safety candidate: the first one enters recovery.
-        // Repeated uncorrelated scroll notifications do not prove a new page
-        // transition or a touch-end edge. Fresh observations remain authoritative.
-        val observationHint = eventType == AccessibilityEventType.VIEW_SCROLLED &&
-            !evidence.hasIndependentTouchEvidence && !accountBrowseSession.touchActive
+        // First unknown event still closes the write gate. Repeated unattributed
+        // notifications are hints, not fresh page evidence or touch boundaries.
+        val observationHint = interactionEventClassifier.isUnattributedObservationHint(
+            event, evidence, accountBrowseSession.touchActive
+        )
         pauseAccountBrowse("$reason；停止危险操作并交由统一恢复观察", observationHint)
 
         if (accountBrowseSession.touchActive) {

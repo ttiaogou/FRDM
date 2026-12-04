@@ -96,6 +96,21 @@ class AccountBrowseInteractionEventClassifier {
         else -> null
     }
 
+    /**
+     * Unattributed target feedback may request a read-only observation, never prove
+     * an actor or a fresh page change. Explicit physical/external origin and any
+     * independent touch evidence retain the existing invalidating safety path.
+     */
+    fun isUnattributedObservationHint(
+        event: AccessibilityEventEnvelope,
+        evidence: AccountBrowseInteractionEvidence,
+        touchActive: Boolean
+    ): Boolean = !touchActive && !evidence.hasIndependentTouchEvidence &&
+        event.inputOriginDecision?.origin !in setOf(InputOrigin.PHYSICAL_USER, InputOrigin.EXTERNAL_INJECTED,
+            InputOrigin.SELF_INJECTED) &&
+        evidence.category in setOf("UNATTRIBUTED_TARGET_SCROLL", "UNATTRIBUTED_TARGET_INTERACTION",
+            "POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL", "CLOSE_CONTROL_CLICK_UNCONFIRMED")
+
     /** Same event-origin descriptions previously emitted by the workflow/service. */
     fun classifyOrigin(
         eventType: AccessibilityEventType,
@@ -121,11 +136,12 @@ class AccountBrowseInteractionEventClassifier {
         isProgrammaticInteractionEvent(eventType, now, context) ->
             "${context.programmaticActionLabel.ifBlank { "Freedom 自动动作" }}的系统回调；不按手动操作处理"
         else ->
-            "目标应用交互事件；未匹配到 Freedom 对应的自动动作窗口，作为用户手动操作候选"
+            "目标应用交互事件；未匹配到 Freedom 对应的自动动作窗口，事件来源未知，不认定为人工操作"
     }
 
     private fun hasTouchEvidence(now: Long, context: AccountBrowseInteractionContext): Boolean =
-        context.touchActive || now - context.lastGlobalTouchEventAt in 0..GLOBAL_TOUCH_EVENT_ASSOCIATION_MS
+        context.touchActive || (context.lastGlobalTouchEventAt > 0L &&
+            now - context.lastGlobalTouchEventAt in 0..GLOBAL_TOUCH_EVENT_ASSOCIATION_MS)
 
     private fun isDynamicTabStartupScroll(
         eventType: AccessibilityEventType,

@@ -13,8 +13,8 @@ data class AccountBrowseInteractionEvidence(
 
 /**
  * Describes the evidence available for a target-app interaction without changing the
- * existing manual-takeover policy. In particular, a possible delayed programmatic scroll
- * is reported as a clue only; it is not suppressed here.
+ * existing recovery safety gate. In particular, a possible delayed programmatic scroll
+ * is an unknown-origin clue, not proof of a human actor or a self-injected action.
  */
 class AccountBrowseInteractionEvidenceClassifier(
     private val eventClassifier: AccountBrowseInteractionEventClassifier =
@@ -98,18 +98,18 @@ class AccountBrowseInteractionEvidenceClassifier(
             ) {
                 return AccountBrowseInteractionEvidence(
                     category = "POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL",
-                    description = "距最近一次 Freedom 自动滚动动作 ${elapsedSinceProgrammaticScroll}ms；动作=${lastProgrammaticScrollLabel.ifBlank { "自动滚动" }}；可能是延迟滚动反馈，但证据不足以确认；本诊断不改变原有人工接管判断"
+                    description = "距最近一次 Freedom 自动滚动动作 ${elapsedSinceProgrammaticScroll}ms；动作=${lastProgrammaticScrollLabel.ifBlank { "自动滚动" }}；可能是延迟滚动反馈，但证据不足以确认；来源仍未知，不据此认定为人工操作或自主动作"
                 )
             }
             return AccountBrowseInteractionEvidence(
                 category = "UNATTRIBUTED_TARGET_SCROLL",
-                description = "检测到目标应用 RecyclerView 滚动事件，但没有独立全局触摸证据，也没有落在自动滚动诊断关联窗口内；来源未知；控件滚动事件不等于手指坐标，仍按原有安全策略作为人工操作候选"
+                description = "检测到目标应用 RecyclerView 滚动事件，但没有独立全局触摸证据，也没有落在自动滚动诊断关联窗口内；来源未知；控件滚动事件不等于手指坐标，仅用于安全复核"
             )
         }
 
         return AccountBrowseInteractionEvidence(
             category = "UNATTRIBUTED_TARGET_INTERACTION",
-            description = "检测到目标应用控件交互事件，但没有独立全局触摸证据，也未匹配到已知 Freedom 自动动作；事件来源未确认，仍按原有安全策略作为人工操作候选"
+            description = "检测到目标应用控件交互事件，但没有独立全局触摸证据，也未匹配到已知 Freedom 自动动作；事件来源未知，仅用于安全复核，不认定为人工操作"
         )
     }
 

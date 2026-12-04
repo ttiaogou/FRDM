@@ -614,7 +614,7 @@ class AccountBrowseRuntime(
         val interruptedPhase = phase.name
         val alreadyPrepared = preparedRecoveryGeneration == generation &&
             state in setOf(RecoveryTransactionState.RECOVERING, RecoveryTransactionState.VERIFYING)
-        // Only uncorrelated scroll notifications may preserve an in-progress sample.
+        // Unattributed target-event notifications may preserve an in-progress sample.
         // Confirmed touch, fresh UNKNOWN and other safety failures remain invalidating.
         if (alreadyPrepared && observationHint && !isTouchActive() &&
             dynamicPageRecovery.continuePendingObservation()
