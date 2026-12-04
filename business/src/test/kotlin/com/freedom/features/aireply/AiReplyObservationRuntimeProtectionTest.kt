@@ -2985,6 +2985,7 @@ class AiReplyObservationRuntimeTest {
             onGreetingDraftConversationObserved = { batch, _, identity, _, _ ->
                 greetingDrafts++
                 assertTrue(batch.ocrAttempted)
+                if (unresolvedTailBeforeOcr) assertRecoveredClassifiedOcrAdmission(batch)
                 assertEquals(verified, identity)
                 draftPending = true
                 true
@@ -10823,6 +10824,7 @@ class AiReplyObservationRuntimeTest {
             isConversationDraftPending = { draftPending },
             onDraftConversationObserved = { batch, _, _, _ ->
                 assertTrue(batch.ocrAttempted)
+                assertRecoveredClassifiedOcrAdmission(batch)
                 draftCalls++
                 draftPending = draftCalls == 2
                 draftPending
@@ -10848,6 +10850,16 @@ class AiReplyObservationRuntimeTest {
         assertTrue(draftPending)
         assertEquals(0, port.navigateBackCalls)
         assertTrue(logs.none { it.contains("PAIRED_QUOTA[COUNT]") })
+    }
+
+    // The recovered row must be admitted through the same OCR proof gate as production.
+    // Losing the proof must still block draft admission even after ownership is resolved.
+    private fun assertRecoveredClassifiedOcrAdmission(batch: ChatMessageBatch) {
+        val context = com.freedom.features.aireply.ai.VisibleDraftContext
+        assertTrue(batch.hasResolvedEffectiveTailOwnership())
+        assertTrue(context.assess(batch).accepted)
+        assertFalse(context.assess(batch.copy(ocrTokensByRowIndex = emptyMap())).accepted)
+        assertFalse(context.assess(batch.copy(ocrTextProjectionsByRowIndex = emptyMap())).accepted)
     }
 
     @Test
@@ -11748,7 +11760,9 @@ class AiReplyObservationRuntimeTest {
                     ocrAttempted = false,
                     ocrRecognizedTargetCount = 0,
                     ocrFailedTargetCount = 0,
-                    ocrDebugTextByRowIndex = null
+                    ocrDebugTextByRowIndex = null,
+                    ocrTokensByRowIndex = emptyMap(),
+                    ocrTextProjectionsByRowIndex = emptyMap()
                 ))
             } else {
                 super<ChatMessagePort>.readRecentMessagesStructureAsync(page, limit, onResult)
@@ -11795,12 +11809,26 @@ class AiReplyObservationRuntimeTest {
                 id = "fake-message-id",
                 direction = messageDirection,
                 type = if (visualOnlyMessages) ChatMessageType.IMAGE else ChatMessageType.TEXT,
-                content = if (visualOnlyMessages) null else "PRIVATE_CHAT_BODY_SENTINEL",
+                content = if (visualOnlyMessages) null else if (classifiedTailKind != null)
+                    ocrDebugTextByRowIndex?.get(1) ?: "PRIVATE_CHAT_BODY_SENTINEL"
+                else "PRIVATE_CHAT_BODY_SENTINEL",
                 bounds = ScreenRect(10, 20, 300, 80),
                 directionEvidence = DirectionEvidence.BUBBLE_GEOMETRY,
                 contentQuality = if (visualOnlyMessages) MessageContentQuality.AMBIGUOUS else messageContentQuality,
                 observationRowIndex = if (visualOnlyMessages || classifiedTailKind != null) 1 else null
             )
+            // These two classified-tail scenarios emulate real OCR evidence, not just the
+            // legacy debug string and VERIFIED flag. Keep other fixture callers unchanged.
+            val classifiedOcrText = ocrDebugTextByRowIndex?.get(1)
+                ?.takeIf { classifiedTailKind != null && message.type == ChatMessageType.TEXT &&
+                    it == message.content && it.isNotBlank() }
+            val classifiedTokens = classifiedOcrText?.let { text ->
+                listOf(OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.RECOGNIZED,
+                    text, OcrTokenSource.OCR_LINE, 0, OcrContentRect(0, 0, 240, 30)))
+            }
+            val classifiedProjection = classifiedOcrText?.let { text ->
+                OcrTextProjection(text, OcrTextProjectionStatus.COMPLETE, listOf(0), emptyList())
+            }
             return ChatMessageBatch(
                 status = messageReadStatuses.getOrNull(messageReads - 1) ?: MessageReadStatus.SUCCESS,
                 windowSessionKey = page.messageListTarget?.window?.let { window ->
@@ -11831,10 +11859,14 @@ class AiReplyObservationRuntimeTest {
                     (1 - (ocrDebugTextByRowIndex?.values?.count(String::isNotBlank) ?: 0)).coerceAtLeast(0)
                 },
                 ocrDebugTextByRowIndex = ocrDebugTextByRowIndex,
+                ocrTokensByRowIndex = classifiedTokens?.let { mapOf(1 to it) }.orEmpty(),
+                ocrTextProjectionsByRowIndex = classifiedProjection?.let { mapOf(1 to it) }.orEmpty(),
                 rowClassifications = classifiedTailKind?.let { kind ->
                     listOf(
                         ChatMessageRowClassification(1, message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
-                            ChatMessageRowReason.FORMAL_MESSAGE_BODY),
+                            ChatMessageRowReason.FORMAL_MESSAGE_BODY, contentType = message.type,
+                            direction = message.direction, directionEvidence = message.directionEvidence,
+                            contentQuality = message.contentQuality),
                         ChatMessageRowClassification(2, ScreenRect(10, 90, 300, 150), kind,
                             if (kind == ChatMessageRowKind.NON_MESSAGE) ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
                             else ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
