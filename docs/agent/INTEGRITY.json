@@ -94,35 +94,35 @@
     {
       "path": "docs/agent/parts/11-并发与资源生命周期.md",
       "start_line": 90,
-      "end_line": 100,
+      "end_line": 101,
       "sha256": "ff7169a254397281712ba89a53f246f8adba3d97e658540245147e3d6f24a2cc",
       "bytes": 776
     },
     {
       "path": "docs/agent/parts/12-数据与通信安全.md",
-      "start_line": 101,
-      "end_line": 111,
+      "start_line": 102,
+      "end_line": 112,
       "sha256": "89718260c94e691d8743a3c5a3cd9638cd575fbdc49a92464191fa5cd0f056e6",
       "bytes": 1071
     },
     {
       "path": "docs/agent/parts/13-异常与运行稳定性.md",
-      "start_line": 112,
-      "end_line": 121,
+      "start_line": 113,
+      "end_line": 122,
       "sha256": "48977259fa36ec9d7813b2940f01e6c53e853384f478af30f9583d309cc5ec7f",
       "bytes": 836
     },
     {
       "path": "docs/agent/parts/14-统一观测与故障证据.md",
-      "start_line": 122,
-      "end_line": 132,
-      "sha256": "25ce14c3016da27a7496dc24e44c626935b2f65b53b84f410470de34d57bca8b",
-      "bytes": 1096
+      "start_line": 123,
+      "end_line": 142,
+      "sha256": "6efdaf5cb09b61e67201fe3a2a1f4726bbc2727a8e5547cb2618b67c40c96dd1",
+      "bytes": 3344
     },
     {
       "path": "docs/agent/parts/15-测试体系与工程验证.md",
-      "start_line": 133,
-      "end_line": 160,
+      "start_line": 143,
+      "end_line": 170,
       "sha256": "c4d1c5091f92bb5964d494cbd7a0a5fc1645089bafe74c6a11d6f4c912255ea1",
       "bytes": 3118
     }
@@ -142,8 +142,8 @@
   "old_root_agents_action": "create new AGENTS.md (baseline commit deleted old root file)",
   "active_manual": {
     "path": "docs/agent/source/Android_无障碍落地开发手册.current.md",
-    "sha256": "d8aa96c784e81a29b9449353c2c8a8385418e5867d34a34a80310849f5af846f",
-    "bytes": 19834
+    "sha256": "44fa3a41a35c52b5d45fceac9b2fa78f19b7ed457bd2a667490575e43fa3529e",
+    "bytes": 22082
   },
   "approved_changes": [
     "删除媒体消息一概禁止自动回复的片语（保留其它安全边界）",
@@ -153,6 +153,7 @@
     "2026-12-01 PP-authorized normative ownership convergence: verbatim transfer of global section 0, equivalent references in 03/09, and synchronized active manual and integrity manifest",
     "2026-12-01 PP: integrate approved bottom-level protection parts 11–14; resynchronize current manual and metadata to the existing 01–10 bytes, preserving original archives and prior rules",
     "PP-DEV: authorized phase 7 test governance consolidation, transfer of general test rules and part 10 testability, add part 15; original archives and parts 01–09/11–14 unchanged",
-    "PP-DEV: user-authorized separate integrity registration for global constraints part 00; parts 01–15 and active manual concatenation remain unchanged"
+    "PP-DEV: user-authorized separate integrity registration for global constraints part 00; parts 01–15 and active manual concatenation remain unchanged",
+    "PP-DEV: authorized evidence-retention phase 2 addition to part 14; synchronize active manual and integrity metadata without changing other rules or checks"
   ]
 }
