@@ -8,6 +8,12 @@ import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
 import com.freedom.adapters.social.momo.MomoChatTextContainerPolicy
 import com.freedom.adapters.social.momo.MomoChatMessageTextEvidencePolicy
 import com.freedom.adapters.social.momo.MomoChatOcrCandidateMapper
+import com.freedom.adapters.social.momo.MomoOcrVisualSymbolGuard
+import com.freedom.adapters.social.momo.MomoOcrTextProjector
+import com.freedom.adapters.social.momo.OcrVisualRect
+import com.freedom.adapters.social.momo.OcrVisualLine
+import com.freedom.features.aireply.domain.message.MessageContentQuality
+import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.application.message.ChatMessageCandidate
 import com.freedom.features.aireply.application.message.ChatMessageParser
 import com.freedom.features.aireply.domain.message.ChatMessageOcrTarget
@@ -573,5 +579,127 @@ class OcrProtectionTest {
         val explicitSystem = ChatMessageCandidate(0, row, body, list, "你们已经成为好友",
             typeHint = ChatMessageType.SYSTEM, isSystemMessage = true, bodyOwnershipConfirmed = true)
         assertEquals(ChatMessageType.SYSTEM, parser.parse(listOf(explicitSystem)).single().type)
+    }
+
+    // Synthetic neutral strokes and their RGB antialiasing on an independently measured
+    // surface. No real chat text, screenshots, identifiers or device-specific coordinates.
+    private fun syntheticInkCrop(width: Int, height: Int, surface: Int): IntArray {
+        val ink = 0xff3b3b3b.toInt()
+        val pixels = IntArray(width * height) { surface }
+        fun blend(surfacePart: Int): Int {
+            fun channel(shift: Int): Int {
+                val a = (surface ushr shift) and 0xff
+                val b = (ink ushr shift) and 0xff
+                return (a * surfacePart + b * (10 - surfacePart) + 5) / 10
+            }
+            return (0xff shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
+        // An enclosed surface-colored island and AA edge formerly look like a compact glyph.
+        for (y in 14..33) for (x in 10..29) {
+            val edge = minOf(x - 10, 29 - x, y - 14, 33 - y)
+            pixels[y * width + x] = when (edge) {
+                0 -> blend(5)
+                1, 2 -> ink
+                3 -> blend(9)
+                else -> surface
+            }
+        }
+        return pixels
+    }
+
+    @Test fun measuredSurfaceAndInkDoNotErasePositivelyRecognizedText() {
+        val samples = listOf(Triple(96, 59, 0xffffe9be.toInt()),
+            Triple(192, 59, 0xff9fe7ff.toInt()), Triple(425, 99, 0xffffcb78.toInt()))
+        for ((width, height, surface) in samples) {
+            val pixels = syntheticInkCrop(width, height, surface)
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue("measured surface and ink are not visual glyph evidence", regions.isEmpty())
+            val text = "测试文字"
+            val line = OcrVisualLine(text, OcrVisualRect(6, 10, width - 6, height - 10), emptyList())
+            val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+            assertEquals(text, reconciled.text)
+            val projection = requireNotNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+            assertEquals(text, projection.text)
+            assertEquals(OcrTextProjectionStatus.COMPLETE, projection.status)
+            assertEquals(ChatMessageType.TEXT,
+                MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+
+            val list = ScreenRect(0, 0, 720, 600)
+            val row = ScreenRect(0, 100, 720, 120 + height)
+            val body = ScreenRect(140, 110, 140 + width, 110 + height)
+            val avatar = ScreenRect(20, 110, 95, 185)
+            val target = ChatMessageOcrTarget(0, row, body, body, avatar,
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                bodyOwnershipConfirmed = true)
+            val message = MomoChatOcrCandidateMapper.parse(listOf(target),
+                mapOf(0 to reconciled.text), list, ChatMessageParser(), 10,
+                mapOf(0 to reconciled.tokens)).single()
+            assertEquals(ChatMessageType.TEXT, message.type)
+            assertEquals(text, message.content)
+            assertEquals(MessageContentQuality.VERIFIED, message.contentQuality)
+            assertEquals(ChatMessageDirection.INCOMING, message.direction)
+        }
+    }
+
+    @Test fun unexplainedChromaticForegroundStillBlocksHallucinatedOcrText() {
+        val width = 96
+        val height = 59
+        for (surface in listOf(0xffffffff.toInt(), 0xffffe9be.toInt(), 0xff9fe7ff.toInt())) {
+            val pixels = syntheticInkCrop(width, height, surface)
+            for (y in 15..38) for (x in 44..67) pixels[y * width + x] = 0xffe02864.toInt()
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue(regions.contains(OcrVisualRect(44, 15, 68, 39)))
+            for (falseText in listOf("86", "ββ")) {
+                val line = OcrVisualLine(falseText, OcrVisualRect(42, 13, 70, 41), emptyList())
+                val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+                assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+                assertEquals(ChatMessageType.UNKNOWN,
+                    MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+            }
+            assertEquals(MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
+                MomoOcrVisualSymbolGuard.reconcileWithTokens(emptyList(), regions).text)
+        }
+    }
+
+    @Test fun independentTextLineSurvivesWhileVisualLineRemainsUnverified() {
+        val width = 96
+        val height = 99
+        val pixels = syntheticInkCrop(width, height, 0xffffe9be.toInt())
+        for (y in 60..80) for (x in 44..67) pixels[y * width + x] = 0xffe02864.toInt()
+        val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+            pixels[y * width + x]
+        }
+        val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(
+            OcrVisualLine("测试文字", OcrVisualRect(6, 10, 90, 40), emptyList()),
+            OcrVisualLine("86", OcrVisualRect(42, 55, 70, 85), emptyList())), regions)
+        val projection = requireNotNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+        assertEquals("测试文字", projection.text)
+        assertEquals(OcrTextProjectionStatus.PARTIAL, projection.status)
+        assertEquals(listOf(0), projection.includedLineIndices)
+        assertEquals(listOf(1), projection.excludedLineIndices)
+        assertEquals(ChatMessageType.TEXT,
+            MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+    }
+
+    @Test fun absentSurfaceOrInkEvidenceNeverGrantsTheNormalization() {
+        val width = 96
+        val height = 59
+        val surface = 0xffffe9be.toInt()
+        val solid = IntArray(width * height) { surface }
+        val brokenEdge = syntheticInkCrop(width, height, surface).also { it[0] = 0xffffffff.toInt() }
+        for (pixels in listOf(solid, brokenEdge)) {
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue(regions.isNotEmpty())
+            val line = OcrVisualLine("86", OcrVisualRect(6, 10, 90, 49), emptyList())
+            val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+            assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+        }
     }
 }

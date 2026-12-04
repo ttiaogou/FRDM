@@ -307,3 +307,9 @@
 - SEND-01：MomoDraftTransactionController 复用唯一文本发送控件解析，在首次提交及实际平台派发前重新确认原聊天标题、确切窗口/代次、原租约、完整草稿及唯一发送控件/有效边界一致；不持有 Android 节点。MomoSocialAdapter 的原媒体命令能力槽复用为单一精确命令能力（沿用内部类型和文件名），文本命令专用分支必须通过现有 popup/独立遮挡检查、原聊天详情指纹和实时目标证明，才向原 TargetAppReadinessController 提供事务子窗口证明。普通观察、错误命令、其他模式、其他窗口/代次、租约或文本/控件变化均不得继承。没有取消 Activity 检查、赋予全局 READY 权限、推断 Activity 或变更手势算法/坐标/节律；原 Android Activity 只读恢复继续运行，明确未派发仍由第一批现有恢复机制处理。图片、拦截及浏览规则不改变。
 - SEND-04：实际最终派发拒绝通过现有 Gateway 回调进入既有 MomoSocialAdapter→recordPageAnomalyTrigger→统一 Incident/截图和 text-free 节点链，单命令一次 TEXT_SEND_DISPATCH_BLOCKED，明确 NOT_DISPATCHED，关联 actionId、任务、运行代次与精确窗口。窗口缺失或变化时不以晚到窗口补证；Activity 为空时仅在生产者明确现场物理窗口证据、运行/租约及时间关联成立时允许取证，标记 ACTIVITY_UNAVAILABLE，不授予操作权。原资源限额、唯一导出、证据 writer 不变。该动作故障以命令为键，原 AiSend 请求生命周期仍负责实际业务恢复与确认；不把某次未派发命令标为消息成功，也不宣称不同请求/命令的 Incident 已合并。设备不支持、切页、预算/时限/平台拒绝时保留缺失原因。
 - 回归：现有 MomoPrivateFollowUpRecoveryTest 增加私聊/招呼共享的真实命令能力与 TargetAppReadinessController 正反例；现有 RunDiagnosticsStabilityTest 验证缺 Activity 的精确现场截图/节点关联、错误运行代次、窗口/命令/模式/来源、缺失现场拒绝取证。第一批 G-PRIVATE/G-GREETINGS 共享夹具和全部原断言保留，未新增测试文件、未改 CI。该 JVM/组件证据不冒充真实 Android 窗口/控件采集。新 CI PENDING，真机 NOT_RUN；待实际运行确认文本发送、收据与计数、恢复及真实证据导出，不提前关闭事故。
+
+## 2026-12-04 OCR-P1 共享文字读取退化保护（组件阶段）
+
+- 归属 G-PRIVATE / G-GREETINGS 的消息读取及可信文字投影阶段：原始 20261204-163827-454 运行中，正式文字的彩色表面/抗锯齿被视觉保护误判，造成正文丢失或无模型请求延期返回；原始图片不入库。修复仅位于既有 MomoOcrVisualSymbolGuard，保留实际视觉前景保护、原文字投影与全部下游业务准入。
+- 在既有 OcrProtectionTest 加入 measuredSurfaceAndInkDoNotErasePositivelyRecognizedText、unexplainedChromaticForegroundStillBlocksHallucinatedOcrText、independentTextLineSurvivesWhileVisualLineRemainsUnverified、absentSurfaceOrInkEvidenceNeverGrantsTheNormalization，覆盖合成裁剪像素→真实检测→真实 token/投影→消息类型与解析；未新增测试文件、未删原断言。8 张原裁剪图隔离检测层前后回放符合预期，不代替完整组件/两条主闭环或设备证明。
+- CI PENDING，真机 NOT_RUN；UNKNOWN 与延期边界、历史归档日志及完整主闭环退化注入分别由 OCR-P2、OBS-P1、OCR-V1 处理。不得提前将能力标记 PROTECTED。
