@@ -452,3 +452,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 既有 MomoNavigationController 首选当前根按已配置准确 Home ID 查询，唯一候选必须同窗口/包名、真实 FrameLayout、可见启用可点击、直属可见启用 tabwidget，且目标在底栏与显示范围内、包含已确认标签、满足既有尺寸/底部带限制；保留原标签祖先检索兼容路径并补启用条件。适配器检查后再次验证窗口，不复用坐标；原双击、刷新次数/回执/稳定列表验证不改。恢复 REFRESH_DYNAMIC_FEED 时原准备 deadline 被清零，只按原超时重置缺失准备窗口，不重置尝试计数。精确 ID 查询仍受平台 API 结果限制。
 - seq156/157 与后续滚动/点击为 UNATTRIBUTED_TARGET_INTERACTION/SCROLL；缺少独立触摸证据与唯一自注入匹配，不能判定人为或自动。保留原来源账本和安全门禁，修正浏览诊断与全局触摸主体措辞；首次未知通知仍进入只读恢复，已有事务的后续无独立触摸、无明确外部/物理来源通知只维持既有观察，真实 UNKNOWN/冲突页面、触摸及明确来源仍走原安全处理，不模拟触摸结束、不改原阶段与目标。不改 Core 输入来源分类与 AI 业务。
 - 现有 PageRecoveryHandoffTest 加入真实匿名首页几何与错误窗口/控件/区域反例；BrowseGoldenClosureTest 扩展真实分类器、Runtime、租约及重复未知通知后的稳定复核，真实失败采样仍使证据失效。保留原断言及文件，不新增测试入口；组件测试不等于 Android 节点定位、双击和真机续接验证。CI PENDING，设备 NOT_RUN，BR-P5/P6 与全局指纹规范另批执行。
+
+## 2026-12-04 BR-P5/P6：全局故障截图证据链与集中回归
+
+- PP 基线 `073cf6e3855fc5975e636ac3be0efcda005f715e`，BR-P3/P4 Freedom CI 47322646898 与源码导出 47322646659 success。复核四份原始导出：173633-338、未修复版本、182934-510、183155-840。共 53 个 incident，21 张截图、32 个缺失（不等于 53 个独立业务故障）；包括私聊和浏览、启动与交接。缺口：遗留日志无真实触发窗口、CAPTURE_WORKER_BUSY、ACTIVITY_NOT_CONFIRMED、CAPTURE_CONTEXT_CHANGED、PLATFORM_CAPTURE_UNAVAILABLE、RUN_NOT_CURRENT；18:28:58 首页定位等待没有独立 typed incident。故障瞬间平台拒绝/切窗不可事后补造。
+- 同一 RunDiagnosticsManager 入口为具备明确任务与当前运行代次、无冲突生产者上下文的 typed 页面失败补实时窗口（由现有 Android 注册再次确认租约、目标包、窗口），不覆盖 OCR/模型/发送/消息读取或既有字段。允许严格匹配物理窗口且 Activity 未知的 owned fault，复用原节点异常捕获、原始 incident 及唯一 AI 导出。无真实上下文仍标记不完整，禁止将近邻截图当现场。首页安全点击范围失败新增 typed 导航事件，理由变化才记录，不修改业务决策。
+- 截图关联在实际平台 frame 回调处重新检查原 run/lease/window/代次/浮层及 5 秒触发时限；错误/过期 frame 丢弃并保留原因。已匹配帧不再因后续 PNG 编码期间切页被丢弃，写入仍受原 ticket 封存隔离、原单 worker、8MiB/32MiB 容量限制；同优先级明确 owned fault 可使用现有空闲等待槽，第三个仍明确拒绝，不新增队列、定时器或截图缓存。AI evidence 对严格的 window-only 触发正确标明 CAPTURED + ACTIVITY_UNAVAILABLE；其余不完整上下文仍未验证。Android API、截图速率、窗口瞬时变化、停止/封存及资源限制仍可能缺图。
+- 集中回归沿现有 RunDiagnosticsStabilityTest、PageRecoveryHandoffTest、BrowseGoldenClosureTest 及私聊/招呼黄金闭环门禁，不新增测试文件、不删除断言；新增三任务同一入口/窗口缺失与不完整拒绝/AI 导出、同级有界等待槽用例。前两批已通过 CI；本批 CI PENDING、真机 NOT_RUN，未执行真实 Android 截图、故障回放或退化注入实跑，不宣称 100% 截图成功或最终验收。全局页面主备指纹规范保持未改。

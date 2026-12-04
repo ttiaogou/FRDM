@@ -2,6 +2,7 @@ package com.freedom.core.logging
 
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodeTextCapture
+import com.freedom.core.accessibility.api.WindowRef
 
 /** Evidence association only: never authorizes a business operation or establishes causality. */
 object RunIncidentEvidencePolicy {
@@ -71,9 +72,49 @@ object RunIncidentEvidencePolicy {
             event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
             event.pageGeneration != null && event.pageGeneration == event.windowGeneration
 
+    private val pageFaultCategories = setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+        RunLogCategory.TASK, RunLogCategory.INPUT)
+
+    /** Only an explicitly scoped typed failure may acquire a diagnostic window at ingress.
+     * Existing OCR/model/send evidence and producer-supplied identity are never overwritten.
+     * The Android registration must independently check the live run and lease.
+     */
+    fun isPageFaultIngressCandidate(input: RunDiagnosticInput): Boolean =
+        input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+            input.category in pageFaultCategories &&
+            input.component !in setOf("AiModel", "AiSend", "OcrManager", "OcrPlugin", "ChatOcrEvidence",
+                "AiReplyMessageRead", "AiTextSendAdmission", "UnifiedRecovery") &&
+            input.requestGeneration != null && !input.taskId.isNullOrBlank() &&
+            input.taskId !in setOf("UNKNOWN", "NONE") &&
+            input.windowId == null && input.pageGeneration == null && input.windowGeneration == null &&
+            input.packageName == null && input.activityClass == null &&
+            input.inputOrigin == null && input.inputOriginEvidence == null &&
+            input.evidencePhase == null && input.capturedAtEpochMs == null
+
+    fun attachPageFaultIngressWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
+        if (isPageFaultIngressCandidate(input) && window.packageName.isNotBlank() &&
+            window.packageName != "UNKNOWN" && window.windowId >= 0 && window.generation >= 0L
+        ) input.copy(packageName = window.packageName, activityClass = window.activityClass,
+            windowId = window.windowId, pageGeneration = window.generation,
+            windowGeneration = window.generation, inputOrigin = "PAGE_FAULT_TRIGGER_WINDOW",
+            inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        else input
+
+    fun hasOwnedPageFaultIngressEvidence(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+            event.category in pageFaultCategories &&
+            event.inputOrigin == "PAGE_FAULT_TRIGGER_WINDOW" &&
+            event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
+            event.requestGeneration != null && event.taskId !in setOf("", "UNKNOWN", "NONE", event.runId) &&
+            !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
+            (event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
+            event.pageGeneration == event.windowGeneration
+
     fun hasWindowOnlyTriggerEvidence(event: RunDiagnosticEvent): Boolean =
         hasWindowOnlyRecoveryEvidence(event) ||
-            (hasTextSendTriggerWindowEvidence(event) && event.activityClass.isNullOrBlank())
+            ((hasTextSendTriggerWindowEvidence(event) || hasOwnedPageFaultIngressEvidence(event)) &&
+                event.activityClass.isNullOrBlank())
 
     /** Source admission is identical before queueing and at the writer boundary.
      * It is not incident linkage: capture time and exact transaction are checked separately.

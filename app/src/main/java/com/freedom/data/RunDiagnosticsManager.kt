@@ -469,6 +469,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     windowGeneration = window.generation, inputOrigin = "RECOVERY_TRIGGER_WINDOW",
                     inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
             } ?: input
+        } else if (RunIncidentEvidencePolicy.isPageFaultIngressCandidate(input)) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                RunIncidentEvidencePolicy.attachPageFaultIngressWindow(input, window)
+            } ?: input
         } else input
         val event = scopedInput.let { input ->
             input.toEvent(

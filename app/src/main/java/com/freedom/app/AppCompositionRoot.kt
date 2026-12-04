@@ -609,7 +609,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             if (textSendFault &&
                 !com.freedom.core.logging.RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event))
                 unavailable("TRIGGER_WINDOW_NOT_CURRENT")
-            val ownedPageFault = messageReadFault || textSendFault
+            val ownedIngressFault =
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event)
+            val ownedPageFault = messageReadFault || textSendFault || ownedIngressFault
             val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
             if ((recoveryOpening || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
@@ -620,8 +622,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             // Try the existing text-free anomaly capture while the fault window still
             // matches, rather than waiting for an unrelated later page event. The same
             // admission throttle and exact trigger sequence prevent duplicate reads.
-            if (recoveryOpening && event.requestGeneration == runGeneration &&
-                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow) == event.sequence
+            if ((recoveryOpening || ownedIngressFault) && event.requestGeneration == runGeneration &&
+                diagnostics.matchingPageAnomalySequence(event.runId, event.taskId, currentWindow,
+                    event.sequence) == event.sequence
             ) runCatching {
                 momoSocialAdapter.captureAnomalyPage(event.taskId, runGeneration,
                     "INCIDENT_TRIGGER", expectedTriggerSequence = event.sequence)
@@ -632,17 +635,33 @@ internal class AccessibilityServiceDependencies internal constructor(
             var acceptedFrame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? = null
             var abandoned = false
             var delivered = false
+            var callbackFailure: String? = null
+            fun contextStillCurrent(): Boolean =
+                !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
+                    root.runGenerationClock.current() == runGeneration &&
+                    (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
+                    accessibilityGateway.currentGestureWindow() == currentWindow
             fun releaseFrame(frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame?) {
                 runCatching { frame?.bitmap?.recycle() }
                 runCatching { frame?.close() }
             }
             try {
                 accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) { frame ->
+                    // Freeze association when the platform frame arrives, not after PNG compression.
+                    // A later page change cannot invalidate an already captured matching frame.
+                    val failure = if (frame == null) "PLATFORM_CAPTURE_UNAVAILABLE"
+                        else if (!frame.monitorOverlayHidden) "OVERLAY_NOT_HIDDEN"
+                        else if (!runCatching { contextStillCurrent() }.getOrDefault(false))
+                            "CAPTURE_CONTEXT_CHANGED"
+                        else if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L)
+                            "TRIGGER_CAPTURE_CALLBACK_EXPIRED"
+                        else null
                     val accepted = synchronized(frameLock) {
                         if (abandoned || delivered) false else {
                             delivered = true
-                            acceptedFrame = frame
-                            true
+                            callbackFailure = failure
+                            if (failure == null) acceptedFrame = frame
+                            failure == null
                         }
                     }
                     if (!accepted) releaseFrame(frame)
@@ -651,15 +670,10 @@ internal class AccessibilityServiceDependencies internal constructor(
                 // This bounded wait is on the dedicated screenshot worker, never
                 // the diagnostic writer or main thread. The callback transfers ownership.
                 if (!latch.await(25_000L, TimeUnit.MILLISECONDS)) unavailable("CAPTURE_TIMEOUT")
-                val frame = synchronized(frameLock) { acceptedFrame }
-                    ?: unavailable("PLATFORM_CAPTURE_UNAVAILABLE")
-                if (!frame.monitorOverlayHidden) unavailable("OVERLAY_NOT_HIDDEN")
-                fun contextStillCurrent(): Boolean =
-                    !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
-                        root.runGenerationClock.current() == runGeneration &&
-                        (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
-                        accessibilityGateway.currentGestureWindow() == currentWindow
-                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                val frame = synchronized(frameLock) {
+                    callbackFailure?.let { unavailable(it) }
+                    acceptedFrame
+                } ?: unavailable("PLATFORM_CAPTURE_UNAVAILABLE")
                 if (frame.bitmap.allocationByteCount > 128 * 1024 * 1024)
                     unavailable("SCREENSHOT_BITMAP_BUDGET")
                 val encoded = ByteArrayOutputStream()
@@ -677,7 +691,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                 }
                 if (!frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bounded))
                     unavailable("PNG_ENCODING_FAILED")
-                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                // The ticket remains run-scoped and the writer rejects results after seal.
+                // Do not replace or discard this frame merely because encoding outlived its page.
                 encoded.toByteArray().takeIf { it.isNotEmpty() } ?: unavailable("CAPTURE_CALLBACK_EMPTY")
             } catch (failure: InterruptedException) {
                 Thread.currentThread().interrupt()

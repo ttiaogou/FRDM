@@ -338,6 +338,90 @@ class RunDiagnosticsStabilityTest {
             "incidents/incident-1/node_tree_status.json").readText()).getString("reason"))
     }
 
+    @Test fun scopedFaultIngressAndWindowOnlyExportCoverAllThreeBusinessOwners() {
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)
+        val directory = temporary.newFolder("global-page-fault", "run")
+        val captured = mutableListOf<Long>()
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { captured.add(it.sequence); byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val owners = listOf("ACCOUNT_BROWSE", "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+        val inputs = owners.map { task -> com.freedom.core.logging.RunDiagnosticInput(
+            eventType = "PAGE_FAULT", level = RunLogLevel.WARN, category = RunLogCategory.NAVIGATION,
+            component = "TestPageProducer", message = "page fault", taskId = task, requestGeneration = 7L
+        ) }
+        for ((index, input) in inputs.withIndex()) {
+            assertTrue(policy.isPageFaultIngressCandidate(input))
+            assertEquals(input, policy.attachPageFaultIngressWindow(input, window.copy(windowId = -1)))
+            val supplied = input.copy(windowId = 9)
+            assertEquals(supplied, policy.attachPageFaultIngressWindow(supplied, window))
+            val ocr = input.copy(component = "OcrManager")
+            assertFalse(policy.isPageFaultIngressCandidate(ocr))
+            assertFalse(policy.isPageFaultIngressCandidate(input.copy(requestGeneration = null)))
+            assertFalse(policy.isPageFaultIngressCandidate(input.copy(level = RunLogLevel.INFO)))
+            val sequence = index + 1L
+            val scoped = policy.attachPageFaultIngressWindow(input, window)
+                .toEvent("run", sequence, 100L + sequence, sequence)
+            assertTrue(policy.hasOwnedPageFaultIngressEvidence(scoped))
+            assertTrue(policy.hasWindowOnlyTriggerEvidence(scoped))
+            assertFalse(policy.hasWindowOnlyTriggerEvidence(scoped.copy(windowGeneration = 3L)))
+            assertFalse(policy.hasWindowOnlyTriggerEvidence(scoped.copy(inputOriginEvidence = null)))
+            assertFalse(policy.hasWindowOnlyTriggerEvidence(scoped.copy(severitySource = RunLogSeveritySource.LEGACY_INFERRED)))
+            store.observe(scoped, emptyList())
+            tasks.last().run()
+            store.drainScreenshot()
+            assertEquals("TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE",
+                captureStatus(directory, sequence).getString("contextStatus"))
+        }
+        val unscoped = inputs.first().toEvent("run", 4L, 104L, 4L)
+        store.observe(unscoped, emptyList())
+        tasks.last().run()
+        store.drainScreenshot()
+        assertEquals("TRIGGER_CONTEXT_INCOMPLETE", captureStatus(directory, 4L).getString("contextStatus"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        RunIncidentAiExport.writeSealedRun(directory, "run", 100L, 200L, "PAGE_OBSERVATION", "STOPPED")
+        assertEquals(listOf(1L, 2L, 3L, 4L), captured)
+        for (sequence in 1L..3L) {
+            val evidence = JSONObject(File(directory, "incidents/incident-$sequence/evidence.json").readText())
+            assertEquals("CAPTURED", evidence.getJSONObject("screenshot").getString("status"))
+            assertEquals("INCIDENT_TRIGGER_CAPTURE_ACTIVITY_UNAVAILABLE",
+                evidence.getJSONObject("screenshot").getString("reason"))
+        }
+        val unverified = JSONObject(File(directory, "incidents/incident-4/evidence.json").readText())
+        assertEquals("CAPTURED_UNVERIFIED", unverified.getJSONObject("screenshot").getString("status"))
+    }
+
+    @Test fun equalPriorityOwnedFaultCanWaitWithoutUnboundedCaptureBacklog() {
+        val directory = temporary.newFolder("owned-priority")
+        val tasks = mutableListOf<Runnable>()
+        val requested = mutableListOf<Long>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { requested.add(it.sequence); byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        fun owned(sequence: Long) = fault(sequence).copy(
+            level = RunLogLevel.WARN, eventType = "PAGE_FAULT",
+            requestGeneration = 7L, windowGeneration = 2L,
+            inputOrigin = "PAGE_FAULT_TRIGGER_WINDOW", inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS"
+        )
+        store.observe(owned(1L), emptyList())
+        store.observe(owned(2L), emptyList())
+        store.observe(owned(3L), emptyList())
+        assertEquals(1, tasks.size)
+        assertEquals("PRIORITY_CAPTURE_WAITING", captureStatus(directory, 2L).getString("reason"))
+        assertEquals("CAPTURE_WORKER_BUSY", captureStatus(directory, 3L).getString("reason"))
+        tasks.first().run()
+        store.drainScreenshot()
+        assertEquals(2, tasks.size)
+        tasks.last().run()
+        store.drainScreenshot()
+        assertEquals(listOf(1L, 2L), requested)
+        assertEquals("CAPTURED", captureStatus(directory, 2L).getString("status"))
+        store.finish()
+    }
+
     @Test fun successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit() {
         val directory = temporary.newFolder("completed")
         val tasks = mutableListOf<Runnable>()

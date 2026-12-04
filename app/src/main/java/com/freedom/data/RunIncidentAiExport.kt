@@ -153,9 +153,13 @@ internal object RunIncidentAiExport {
             val incidentScreenshot = File(incident, "screenshot.png")
             val incidentScreenshotStatus = jsonFile(File(incident, "screenshot_status.json"))
             val screenshotFilePresent = incidentScreenshot.isFile && incidentScreenshot.length() > 0L
+            val windowOnlyScreenshot = incidentScreenshotStatus?.optString("contextStatus") ==
+                "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE" &&
+                event?.let(RunIncidentEvidencePolicy::hasWindowOnlyTriggerEvidence) == true
             val screenshotVerified = screenshotFilePresent &&
                 incidentScreenshotStatus?.optString("status") == "CAPTURED" &&
-                incidentScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED"
+                (incidentScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED" ||
+                    windowOnlyScreenshot)
             if (screenshotFilePresent) {
                 screenshotRefs.put(JSONObject()
                     .put("kind", "INCIDENT_TRIGGER")
@@ -213,6 +217,7 @@ internal object RunIncidentAiExport {
                 .put("screenshot", JSONObject().put("status",
                     screenshotStatus)
                     .put("reason", when {
+                        screenshotVerified && windowOnlyScreenshot -> "INCIDENT_TRIGGER_CAPTURE_ACTIVITY_UNAVAILABLE"
                         screenshotVerified -> "INCIDENT_TRIGGER_CAPTURE"
                         screenshotFilePresent && incidentScreenshotStatus?.optString("status") == "CAPTURED" ->
                             incidentScreenshotStatus.optString("contextStatus", "TRIGGER_CONTEXT_UNVERIFIED")

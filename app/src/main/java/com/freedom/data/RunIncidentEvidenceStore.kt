@@ -106,7 +106,8 @@ internal class RunIncidentEvidenceStore(
     }
 
     private var pendingScreenshot: ScreenshotTicket? = null
-    // One higher-priority metadata ticket may wait for the current capture to settle.
+    // One priority metadata ticket may wait for the current capture to settle.
+    // A second exact, owned page fault at the same priority can use the vacant slot.
     // No screenshot bytes, platform work or unbounded backlog are queued here.
     private var priorityScreenshot: ScreenshotTicket? = null
     private var screenshotBytes = 0L
@@ -262,7 +263,8 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
-                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION") ||
+                    ((previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION") &&
+                        !RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(previous.trigger)) ||
                         previous.trigger.requestGeneration == runGeneration) &&
                     (!RunIncidentEvidencePolicy.isTextSendDispatchBlocked(previous.trigger) ||
                         RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(previous.trigger)) &&
@@ -668,7 +670,14 @@ internal class RunIncidentEvidenceStore(
         if (current != null) {
             val waiting = priorityScreenshot
             val priority = RunIncidentEvidencePolicy.capturePriority(event)
-            if (priority > RunIncidentEvidencePolicy.capturePriority(current.event) &&
+            val currentPriority = RunIncidentEvidencePolicy.capturePriority(current.event)
+            val exactOwnedFault = RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event) ||
+                RunIncidentEvidencePolicy.isRecoveryOpening(event) &&
+                    event.requestGeneration != null && (event.windowId ?: -1) >= 0 &&
+                    event.pageGeneration != null && !event.packageName.isNullOrBlank() ||
+                RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)
+            if ((priority > currentPriority || (waiting == null && priority == currentPriority &&
+                    highPriority(event) && exactOwnedFault)) &&
                 (waiting == null || priority > RunIncidentEvidencePolicy.capturePriority(waiting.event))
             ) {
                 waiting?.let {

@@ -1677,6 +1677,22 @@ internal class AndroidAccountBrowseWorkflow(
     private fun scheduleDynamicFeedRefreshNavigationWait(reason: String) {
         if (reason != accountBrowseSession.feedRefreshWaitReason) {
             accountBrowseSession.feedRefreshWaitReason = reason
+            if (reason == "已识别底部‘首页’，但没有找到可点击的首页控件范围" ||
+                reason == "底部‘首页’未选中，但没有找到可安全点击的首页控件范围" ||
+                reason == "首页文字位置不在可点击控件范围内；拒绝盲目点击"
+            ) {
+                onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
+                    eventType = "BROWSE_HOME_REFRESH_TARGET_UNAVAILABLE",
+                    level = com.freedom.core.logging.RunLogLevel.WARN,
+                    category = com.freedom.core.logging.RunLogCategory.NAVIGATION,
+                    component = "AccountBrowse",
+                    message = "首页刷新目标未取得安全点击范围；未派发动作",
+                    taskId = "ACCOUNT_BROWSE",
+                    requestGeneration = currentRunGeneration(),
+                    previousState = accountBrowsePhase.name,
+                    result = "NOT_DISPATCHED", reason = "HOME_REFRESH_TARGET_UNAVAILABLE"
+                ))
+            }
             addLog("首页双击刷新准备等待：$reason")
         }
         if (System.currentTimeMillis() >= accountBrowseSession.deadlineAt) {
