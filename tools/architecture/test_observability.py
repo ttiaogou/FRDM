@@ -309,6 +309,18 @@ class NodeExportReferenceTest(unittest.TestCase):
             self.assertIn(token, cleanup)
         self.assertIn("copy(setOfNotNull(activeRun?.runId, finalizingRun?.runId))", diag)
 
+    def test_seal_hash_validation_precedes_zip_copy_and_receipt(self):
+        manager = read(APP + "ui/logs/SessionSampleArchiveManager.kt")
+        diag = read(APP + "data/RunDiagnosticsManager.kt")
+        copy = manager.split("fun copyAndRecord(", 1)[1].split("for (id in allIds)", 1)[0]
+        self.assertLess(copy.index("verifyDiagnosticSeal(directory, id)"), copy.index("copyDiagnosticDirectory("))
+        self.assertLess(copy.index("copyDiagnosticDirectory("), copy.index("exportedSources += snapshot"))
+        self.assertIn("verifyListedFiles(aiDirectory, ai,", manager)
+        self.assertIn("file.inputStream().use(::sha256) == expected", manager)
+        seal = diag.split("private fun writeDiagnosticManifest(", 1)[1].split("private fun sha256(", 1)[0]
+        self.assertIn("diagnostic_manifest.json.tmp", seal)
+        self.assertIn("StandardCopyOption.ATOMIC_MOVE", seal)
+
     def test_retained_node_paths_have_distinct_owners_and_lifecycle(self):
         live = read(APP + "application/monitor/GlobalNodeLayoutVisualizationUseCase.kt")
         preview = read(APP + "application/monitor/AccessibilityTreePreviewUseCase.kt")

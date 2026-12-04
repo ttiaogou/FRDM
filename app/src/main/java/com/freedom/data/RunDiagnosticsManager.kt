@@ -1819,8 +1819,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 .put("sizeBytes", file.length())
                 .put("sha256", sha256(file)))
         }
-        File(directory, "diagnostic_manifest.json").writeText(
-            JSONObject()
+        val manifest = JSONObject()
                 .put("schemaVersion", 1)
                 .put("runId", runId)
                 .put("generatedAtEpochMs", System.currentTimeMillis())
@@ -1842,9 +1841,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     .put("diagnosticReportMaxBytes", RunLogBudgetPolicy.MAX_DIAGNOSTIC_REPORT_BYTES)
                     .put("diagnosticSummaryMaxBytes", RunLogBudgetPolicy.MAX_DIAGNOSTIC_SUMMARY_BYTES))
                 .put("files", files)
-                .toString(2),
-            Charsets.UTF_8
-        )
+                .toString(2)
+        val temporary = File(directory, "diagnostic_manifest.json.tmp")
+        try {
+            temporary.writeText(manifest, Charsets.UTF_8)
+            Files.move(temporary.toPath(), File(directory, "diagnostic_manifest.json").toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
     }
 
     private fun sha256(file: File): String {

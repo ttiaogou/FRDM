@@ -333,6 +333,93 @@ class RunDiagnosticsStabilityTest {
         assertEquals("MISSING", otherEvidence.getJSONObject("lastKnownNodeTree").getString("status"))
     }
 
+    @Test fun sealedExportChecksDiagnosticAndAiManifestBeforeAuthorizingReceipt() {
+        val root = temporary.newFolder("seal-checksum")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        val samples = File(root, "samples").apply { mkdirs() }
+        val run = File(runs, "run").apply { mkdirs() }
+        val data = File(run, "events.jsonl").apply { writeText("original") }
+        val ai = File(run, "ai_evidence").apply { mkdirs() }
+        val pointer = File(ai, "timeline.jsonl").apply { writeText("pointer") }
+        fun entry(file: File, base: File): JSONObject = JSONObject()
+            .put("path", file.relativeTo(base).invariantSeparatorsPath)
+            .put("sizeBytes", file.length())
+            .put("sha256", java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        fun seal(base: File, name: String, vararg files: File) {
+            File(base, name).writeText(JSONObject().put("schemaVersion", 1).put("runId", "run")
+                .put("files", org.json.JSONArray(files.map { entry(it, base) })).toString())
+        }
+        seal(ai, "manifest.json", pointer)
+        val manifest = File(ai, "manifest.json")
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        val output = File(root, "out.zip")
+        fun export() = SessionSampleArchiveManager.createExportBundle(emptyList(), runs, output,
+            includeAllDiagnostics = true)
+        val first = export()
+        assertTrue(first.sources.any { it.runId == "run" })
+        ZipFile(output).use { zip ->
+            val text = zip.getInputStream(zip.getEntry("EXPORT-MANIFEST.txt")).bufferedReader().use { it.readText() }
+            assertTrue(text.contains("VERIFIED_LISTED_FILES_AI_INDEX"))
+        }
+        // Same-length mutation: ZIP CRC and fresh directory fingerprint alone would pass.
+        data.writeText("altered!")
+        assertTrue(runCatching { export() }.isFailure)
+        assertFalse(output.exists())
+        assertTrue(data.isFile)
+        data.writeText("original")
+        pointer.writeText("changed")
+        // Recompute only the outer manifest; the stale inner manifest must still reject.
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        assertTrue(runCatching { export() }.isFailure)
+        assertFalse(output.exists())
+        assertTrue(run.isDirectory)
+        pointer.writeText("pointer")
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        val restored = export()
+        val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(restored,
+            output.inputStream(), samples, runs) { it(emptySet()) }
+        assertEquals(1, result.deleted)
+        assertFalse(run.exists())
+    }
+
+    @Test fun aiNodeAttachmentRequiresOriginalTaskWindowAndSequenceAndMissingMetricsStayUnknown() {
+        val directory = temporary.newFolder("export-node", "run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val trigger = fault(1L).copy(runId = "run", taskId = "task")
+        store.observe(trigger, emptyList())
+        val window = WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = AccessibilityNodeSnapshot(path = NodePath(emptyList()), className = "ExampleView",
+            viewId = "example:id/root", text = null, contentDescription = null,
+            bounds = ScreenRect(0, 0, 10, 10), visible = true, enabled = true, checkable = false,
+            checked = false, clickable = false, longClickable = false, scrollable = false,
+            editable = false, selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = AccessibilityTreeSnapshot(window = window, nodes = listOf(node), visitedNodeCount = 1,
+            truncated = false, capturedAtEpochMs = trigger.timestampEpochMs + 1L)
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot, 1L))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val page = RunIncidentEvidenceStore.pageEvidenceFiles(directory).single()
+        val original = page.readText()
+        File(directory, "diagnostic_counters.json").writeText("""{"queueDroppedEvents":0}""")
+        fun export(): JSONObject {
+            RunIncidentAiExport.writeSealedRun(directory, "run", 1L, 200L, "AI", "STOPPED")
+            return JSONObject(File(directory, "incidents/incident-1/evidence.json").readText())
+        }
+        assertEquals("CAPTURED", export().getJSONObject("nodeTree").getString("status"))
+        val metrics = JSONObject(File(directory, "ai_evidence/resource_metrics.jsonl").readText().trim())
+        assertEquals(0L, metrics.getLong("eventQueueDropped"))
+        assertTrue(metrics.isNull("incidentRejected"))
+        assertEquals("MISSING", metrics.getString("sourceEventsStatus"))
+        assertEquals("INDEX_PARTIAL", JSONObject(File(directory, "ai_evidence/run_summary.json").readText()).getString("completeness"))
+        val altered = JSONObject(original)
+        altered.getJSONObject("evidence").put("windowId", 99)
+        page.writeText(altered.toString())
+        assertEquals("MISSING", export().getJSONObject("nodeTree").getString("status"))
+        page.writeText(original)
+        assertEquals("CAPTURED", export().getJSONObject("nodeTree").getString("status"))
+    }
+
     @Test fun physicalPageFaultCandidateDoesNotDependOnCategoryOrBorrowMissingContext() {
         val event = fault(1L).copy(category = RunLogCategory.COLLECTION, windowGeneration = 2L)
         assertTrue(RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event))

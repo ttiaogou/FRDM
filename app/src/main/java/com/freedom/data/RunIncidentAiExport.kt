@@ -112,6 +112,35 @@ internal object RunIncidentAiExport {
                 val doc = jsonFile(file) ?: return@mapNotNull null
                 val node = doc.optJSONObject("evidence") ?: return@mapNotNull null
                 if (node.optString("incidentId") != incident.name) return@mapNotNull null
+                // The directory name alone is not a proof of attachment identity.
+                // Revalidate the same exact trigger fields used by the node writer.
+                val originalEvent = event ?: return@mapNotNull null
+                if (transactionKey?.family != "OCR") {
+                    val manifest = doc.optJSONObject("manifest") ?: return@mapNotNull null
+                    val windowOnly = RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(originalEvent)
+                    val at = node.optLong("capturedAtEpochMs", -1L)
+                    if (originalEvent.runId != runId ||
+                        doc.optString("taskId") != originalEvent.taskId ||
+                        node.optLong("triggerSequence", -1L) != originalEvent.sequence ||
+                        (originalEvent.windowId ?: -1) < 0 ||
+                        node.optInt("windowId", -1) != originalEvent.windowId ||
+                        originalEvent.pageGeneration == null ||
+                        node.optLong("pageGeneration", Long.MIN_VALUE) != originalEvent.pageGeneration ||
+                        node.optLong("windowGeneration", Long.MIN_VALUE) != originalEvent.pageGeneration ||
+                        (originalEvent.windowGeneration != null &&
+                            originalEvent.windowGeneration != originalEvent.pageGeneration) ||
+                        originalEvent.packageName.isNullOrBlank() ||
+                        manifest.optString("packageName") != originalEvent.packageName ||
+                        (!windowOnly && (originalEvent.activityClass.isNullOrBlank() ||
+                            manifest.optString("activityClass") != originalEvent.activityClass)) ||
+                        (transactionKey?.family == "RECOVERY" &&
+                            doc.optLong("runGeneration", Long.MIN_VALUE) != originalEvent.requestGeneration) ||
+                        node.optString("incidentLinkStatus") != (if (windowOnly)
+                            "EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE" else "EXACT_TASK_WINDOW_GENERATION") ||
+                        node.optString("phase") !in setOf("AT_TRIGGER", "POST_TRIGGER", "POST_RECOVERY") ||
+                        at < timestamp || at - timestamp > 30_000L || timestamp <= 0L
+                    ) return@mapNotNull null
+                }
                 if (transactionKey?.family == "OCR") {
                     val original = event ?: return@mapNotNull null
                     val at = node.optLong("capturedAtEpochMs", -1L)
@@ -149,7 +178,7 @@ internal object RunIncidentAiExport {
             } else emptyList()
             val liveNodePages = linkedPages.filterNot { it in sourceNodePages }
             val multimodal = collectMultimodalReferences(File(incident, "timeline.jsonl"),
-                timestamp, event?.traceId)
+                timestamp, event?.traceId, event?.runId, event?.taskId)
             val screenshotRefs = multimodal.first
             val ocrRefs = multimodal.second
             val incidentScreenshot = File(incident, "screenshot.png")
@@ -399,7 +428,11 @@ internal object RunIncidentAiExport {
             }
         }
         writeAtomic(File(output, "timeline.jsonl"), selected.content())
-        val counters = jsonFile(File(directory, "diagnostic_counters.json"))
+        val countersFile = File(directory, "diagnostic_counters.json")
+        val counters = jsonFile(countersFile)
+        // An absent field is unknown, not a measured zero.
+        fun measured(name: String): Any =
+            (counters?.opt(name) as? Number)?.toLong()?.takeIf { it >= 0L } ?: JSONObject.NULL
         val metrics = protocol(JSONObject()
             .put("runId", runId)
             .put("incidentCount", totalIncidentCount)
@@ -412,13 +445,20 @@ internal object RunIncidentAiExport {
             .put("unparseableTimelineRows", parseFailures)
             .put("sourceEventsStatus", if (events.isFile) "SEALED_SOURCE" else "MISSING")
             .put("countersPath", sourcePrefix + "/diagnostic_counters.json")
-            .put("eventQueueDropped", counters?.optLong("queueDroppedEvents") ?: JSONObject.NULL)
-            .put("incidentRejected", counters?.optLong("incidentRejected") ?: JSONObject.NULL)
-            .put("incidentPostLimited", counters?.optLong("incidentPostLimited") ?: JSONObject.NULL)
-            .put("incidentWriteFailures", counters?.optLong("incidentWriteFailures") ?: JSONObject.NULL)
-            .put("incidentResolved", counters?.optLong("incidentResolved") ?: JSONObject.NULL)
-            .put("incidentUnresolved", counters?.optLong("incidentUnresolved") ?: JSONObject.NULL)
-            .put("incidentInterrupted", counters?.optLong("incidentInterrupted") ?: JSONObject.NULL),
+            .put("countersStatus", if (counters != null) "AVAILABLE_FIELDS_ONLY" else if (countersFile.exists())
+                "UNREADABLE" else "MISSING")
+            .put("eventQueueDropped", measured("queueDroppedEvents"))
+            .put("eventBudgetDropped", measured("budgetDroppedEvents"))
+            .put("normalEvictedEvents", measured("normalEvictedEvents"))
+            .put("eventWriteFailures", measured("writeFailures"))
+            .put("eventBytes", measured("eventBytes"))
+            .put("incidentRejected", measured("incidentRejected"))
+            .put("incidentPostLimited", measured("incidentPostLimited"))
+            .put("incidentWriteFailures", measured("incidentWriteFailures"))
+            .put("incidentResolved", measured("incidentResolved"))
+            .put("incidentUnresolved", measured("incidentUnresolved"))
+            .put("incidentInterrupted", measured("incidentInterrupted"))
+            .put("deviceResourceMeasurementStatus", "NOT_COLLECTED_NO_SYNTHESIS"),
             "resource_metrics", runId)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")
         writeAtomic(File(output, "environment.json"), JSONObject()
@@ -440,8 +480,10 @@ internal object RunIncidentAiExport {
             .put("diagnosticReportPath", sourcePrefix + "/diagnostic_report.json")
             .put("selectedIncidentCount", index.count)
             .put("selection", selectionJson(selection))
-            .put("completeness", if (omitted == 0L && rejectedIncidentRows == 0L &&
-                parseFailures == 0L) "INDEX_BOUNDED_SOURCE_CHECK_REQUIRED" else "INDEX_PARTIAL")
+            .put("sourceEventsStatus", if (events.isFile) "SEALED_SOURCE" else "MISSING")
+            .put("completeness", if (events.isFile && omitted == 0L && rejectedIncidentRows == 0L &&
+                parseFailures == 0L && decisionOmittedCount == 0L && decisionParseFailureCount == 0L)
+                "INDEX_BOUNDED_SOURCE_CHECK_REQUIRED" else "INDEX_PARTIAL")
             .put("missingOrOmittedCount", omitted + rejectedIncidentRows + parseFailures +
                 decisionOmittedCount + decisionParseFailureCount), "run_summary", runId).toString())
         writeAtomic(File(output, "README_AI.md"), """
@@ -456,6 +498,8 @@ Node, OCR and screenshot evidence may be absent or unlinked; never infer an imag
 Timestamps are producer/event timestamps; clock delay is unknown unless recorded.
 Do not treat UNKNOWN or RETRYABLE diagnostic labels as business recovery decisions.
 Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
+Null metrics mean unavailable, not zero; byte checksums verify listed files only,
+not capture completeness. A reference-only callback is not an attached image.
 """.trimIndent() + "\n")
         val names = listOf("README_AI.md", "environment.json", "configuration.json",
             "run_summary.json", "incident_index.jsonl", "timeline.jsonl", "resource_metrics.jsonl")
@@ -506,7 +550,8 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
 
     /** Only attach actual OCR/screenshot producer callbacks, never proximity guesses. */
     private fun collectMultimodalReferences(
-        timeline: File, triggerAtEpochMs: Long, triggerTraceId: String?
+        timeline: File, triggerAtEpochMs: Long, triggerTraceId: String?,
+        triggerRunId: String?, triggerTaskId: String?
     ): Pair<org.json.JSONArray, org.json.JSONArray> {
         val screenshots = org.json.JSONArray()
         val ocr = org.json.JSONArray()
@@ -528,7 +573,9 @@ Read resource_metrics.jsonl for missing, omitted, rejected and bounded evidence.
                 // Exact source identity is required. No same-window guessing.
                 val relation = envelope.optString("relation")
                 if (relation !in setOf("SAME_TRACE", "TRIGGER") ||
-                    observationId != triggerTraceId) return@forEach
+                    observationId != triggerTraceId || triggerRunId == null || triggerTaskId == null ||
+                    event.optString("runId") != triggerRunId ||
+                    event.optString("taskId") != triggerTaskId) return@forEach
                 val phase = when (envelope.optString("phase")) {
                     "BEFORE" -> "LAST_KNOWN"
                     "TRIGGER" -> "AT_TRIGGER"

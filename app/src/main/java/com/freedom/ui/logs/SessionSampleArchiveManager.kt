@@ -187,6 +187,54 @@ internal object SessionSampleArchiveManager {
         return actual == seen + "manifest.json"
     }
 
+    /** Validate the seal's listed bytes before making a new export receipt.
+     * Legacy markers without a file list keep their historical compatibility,
+     * but never receive a checksum-verified status. This is not capture completeness. */
+    private fun verifyDiagnosticSeal(directory: File, id: String): String {
+        val manifest = File(directory, "diagnostic_manifest.json")
+        if (!manifest.exists()) return "LEGACY_NO_CHECKSUM_MANIFEST"
+        check(directChild(directory, manifest) && manifest.isFile) { "诊断封存清单路径无效" }
+        val doc = JSONObject(manifest.readText(Charsets.UTF_8))
+        if (!doc.has("files") && !doc.has("schemaVersion") && !doc.has("runId"))
+            return "LEGACY_MARKER_NO_CHECKSUMS"
+        check(doc.optInt("schemaVersion") == 1 && doc.optString("runId") == id) {
+            "诊断封存清单版本或运行身份不一致：$id"
+        }
+        verifyListedFiles(directory, doc, "诊断封存清单：$id")
+        val aiDirectory = File(directory, "ai_evidence")
+        val aiManifest = File(aiDirectory, "manifest.json")
+        if (aiManifest.isFile) {
+            check(directChild(directory, aiDirectory) && directChild(aiDirectory, aiManifest)) {
+                "AI 索引清单路径无效：$id"
+            }
+            val ai = JSONObject(aiManifest.readText(Charsets.UTF_8))
+            check(ai.optInt("schemaVersion") == 1 && ai.optString("runId") == id) {
+                "AI 索引清单身份不一致：$id"
+            }
+            verifyListedFiles(aiDirectory, ai, "AI 索引清单：$id")
+        }
+        return if (aiManifest.isFile) "VERIFIED_LISTED_FILES_AI_INDEX"
+            else "VERIFIED_LISTED_FILES_AI_INDEX_MISSING_OR_NOT_RETAINED"
+    }
+
+    private fun verifyListedFiles(directory: File, manifest: JSONObject, label: String) {
+        val listed = manifest.optJSONArray("files") ?: error("$label 缺少文件列表")
+        val seen = linkedSetOf<String>()
+        for (index in 0 until listed.length()) {
+            val record = listed.optJSONObject(index) ?: error("$label 文件记录无效")
+            val path = record.optString("path")
+            check(path == safeEntryPath(path) && path.split('/').none { it == "." } &&
+                seen.add(path)) { "$label 文件路径非法或重复" }
+            val file = File(directory, path)
+            check(file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                file.canonicalPath.startsWith(directory.canonicalPath + File.separator) &&
+                file.length() == record.optLong("sizeBytes", -1L)) { "$label 文件缺失或长度不符：$path" }
+            val expected = record.optString("sha256")
+            check(expected.matches(Regex("[0-9a-f]{64}")) &&
+                file.inputStream().use(::sha256) == expected) { "$label 文件 SHA-256 不符：$path" }
+        }
+    }
+
     /** Only a byte-identical reopened external ZIP authorizes destructive cleanup.
      * The history-owner lock serializes cleanup against retention.
      */
@@ -448,6 +496,8 @@ internal object SessionSampleArchiveManager {
                     manifest.append("\n诊断历史范围：").append(if (includeAllDiagnostics) "全部已封存运行及独立异常历史" else "关联运行").append('\n')
                     fun copyAndRecord(directory: File, prefix: String, id: String, kind: SourceKind): Boolean {
                         val snapshot = sourceSnapshot(directory, id, kind)
+                        val integrity = verifyDiagnosticSeal(directory, id)
+                        manifest.append("封存校验=").append(prefix).append(" | ").append(integrity).append('\n')
                         val report = copyDiagnosticDirectory(output, directory, prefix)
                         check(fingerprint(directory) == snapshot.fingerprint) { "导出期间诊断历史发生变化" }
                         exportedSources += snapshot
@@ -473,6 +523,9 @@ internal object SessionSampleArchiveManager {
                                     copyAndRecord(retained, "incident_history/$id", id, SourceKind.RETAINED_INCIDENT)
                                 } else if (retainedSealed && isContainedDirectory(historyRoot, retained)) {
                                     val snapshot = sourceSnapshot(retained, id, SourceKind.RETAINED_INCIDENT)
+                                    val integrity = verifyDiagnosticSeal(retained, id)
+                                    manifest.append("封存校验=incident_history/").append(id)
+                                        .append(" | ").append(integrity).append('\n')
                                     val paths = retained.walkTopDown().filter(File::isFile)
                                         .map { it.relativeTo(retained).invariantSeparatorsPath }.toList()
                                     if (paths.any { it.startsWith("incidents/") } &&
@@ -592,7 +645,8 @@ internal object SessionSampleArchiveManager {
                 val original = File(primary, file.relativeTo(retained).invariantSeparatorsPath)
                 file.canonicalPath.startsWith(retained.canonicalPath + File.separator) &&
                     original.isFile && original.canonicalPath.startsWith(primary.canonicalPath + File.separator) &&
-                    original.length() == file.length() && original.readBytes().contentEquals(file.readBytes())
+                    original.length() == file.length() &&
+                    original.inputStream().use(::sha256) == file.inputStream().use(::sha256)
             }
 
     private fun jsonString(line: String, key: String): String? {
