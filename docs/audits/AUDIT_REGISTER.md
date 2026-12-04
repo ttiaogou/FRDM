@@ -434,3 +434,8 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 在既有 MomoChatListSessionPolicy 共享可读条件，Inspector 与同窗口 Extractor 不再依赖 scrollable；保留精确 ID/class/祖先、可见、有效边界、启用、非空、原唯一性及完整检查、两条原选中导航路径、冲突拒绝和当前窗口校验。诊断名称对应可读语义；真实前后滚动能力继续独立来自原 actionList，手势/边界算法及任务操作权不改。无新识别路径、文件、状态或调度器。
 - 现有 PageRecoveryHandoffTest 使用匿名结构事实、生产可读策略、分类器、入口路由和真实 RunSessionCoordinator/TaskCoordinator，覆盖两个启动入口、四次双向切换、过渡只读、旧代次拒绝、旧租约失效、新 owner 启动与唯一写入路由；保留原断言，映射 entry/ownership/recovery，关联 G-PRIVATE / G-BROWSE。此为生产组件组合回归，不是 Android 节点树直接执行、真实业务发送或图片浏览验收；原故障回放与修复后设备测试仍待执行。
 - 基线 Freedom CI 47311728248 已失败，business:compileTestKotlin 中 PrivateMessagesGoldenClosureTest.kt:3457/3458 messageReads 未定义，非本故障，未越权修复。基线架构及两个 APK 构建 job success，源码导出 47311728227 success。本批 CI PENDING，真机 NOT_RUN，正式交付 BLOCKED，未宣称修复通过。
+
+## 2026-12-04 SW CI 接续：修复既有 OCR-V1 测试编译阻塞
+
+- PP 基线 `cfc0381062422c5f7b4f1cb81df8b8b52f08dfd9`；Freedom CI [47313516828](https://github.com/ttiaogou/FRDM/actions/runs/47313516828) 的架构检查通过，Groups 2–3 在 business:compileTestKotlin 失败（PrivateMessagesGoldenClosureTest.kt:3457/3458，messageReads 未定义），与前一基线 47311728248 同一错误。
+- 仅修正 OCR-V1 恢复批次构造中 FakeChatPort 实例计数器的作用域为 port.messageReads；读取计数仍由原 readRecentMessages 递增，时间与观察批次 ID 仍随实际读取变化，保留全部断言、生产代码与 SW 修复。未新增/删除文件。新 CI PENDING，真机 NOT_RUN，待完整门禁通过。

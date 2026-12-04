@@ -3454,8 +3454,8 @@ internal object GoldenRuntimeFailureInjections {
                 // admitted merely because the failed read was repeated.
                 port.detailSearchBatchOverride = { current ->
                     positiveTextBatch(requireNotNull(windowSessionKey(current)), ChatMessageRowKind.NON_MESSAGE)
-                        .copy(capturedAtMillis = 1_000L + messageReads,
-                            observationBatchId = "restored-private-$messageReads")
+                        .copy(capturedAtMillis = 1_000L + port.messageReads,
+                            observationBatchId = "restored-private-${port.messageReads}")
                 }
                 runUntil(scheduler, 180) { recoveredDraftTargets.isNotEmpty() && port.persistedChatSamples > 0 }
                 assertEquals("你好", recoveredDraftTargets.first())
