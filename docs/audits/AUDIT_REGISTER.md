@@ -385,3 +385,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 共享 `DraftSegments.split` 继续使用现有 Unicode 扩展字素簇匹配，使用字素结束位置原样切片；以平台词界及 Unicode 标点/空白优先，候选内通过现有注入的有界均匀随机源选择。无可用词界则在合法字素边界切分，1～3 为硬界；非空单字素保持单次，多字素短文本也分段。无新依赖，词界与字素规则受 Android/JVM Unicode 版本约束，需真机验证。
 - 私聊/招呼共用 `AiReplyDraftCoordinator`：每条消息只抽取一份输入分段，在原 send 前 READY 丢失路径继续传递已核验分段，不重抽、不重写，不新增持久化字段。模型消息边界、每段 500～900ms 等待、逐段验证、整条草稿复核、任务授权、发送收据、异常恢复及默认配置不变。
 - 在现有私聊黄金入口增加确定性 1/2/3 候选、词界、标点、短文本、组合符、ZWJ 家庭/职业表情、肤色、国旗、变体选择符、键帽、CRLF 及无损拼接断言；共享既有私聊/招呼草稿恢复夹具继续覆盖全部原场景并增加最终复核后 READY 丢失、原分段不重抽、累积前缀与 500/900ms 边界断言。测试归属和 CI 入口不变。施工 PENDING（待实际 CI 与真机）；无范围外变更。
+
+## 2026-12-04 SEND-02 / SEND-03 公共文本发送事务修复（第一次原子提交）
+
+- 基线 PP `31cc0178a9303928c7ef96fd2c4d495927ae36a4`，Freedom CI [47283703704](https://github.com/ttiaogou/FRDM/actions/runs/47283703704) 与源码导出 47283703773 均 success（基线，非本次提交结果）。故障证据：20261204-151148-219 真机导出，15:10:54.764 发送首段手势 DEFERRED/NOT_DISPATCHED，原事务已记 SENT_UNCONFIRMED，随后只读核验 UNKNOWN；输入框仍有草稿。SEND-01 Activity/窗口就绪准入、SEND-04 故障截图及节点树专项缺口留待第二次提交；本批不改门禁。
+- 真实文本发送端口明确区分队列接受与手势终态。队列接受保持原持久 SENDING，等待期间新消息观察不得确认、计数、超时转 UNKNOWN 或重发。确切同事务/原代次/原租约的 NOT_DISPATCHED 通过原 SENDING→PENDING_SEND 转移与既有 PendingSendControl 重检通路；两账本按原身份与状态写入和回读，失败继续有界退避且不提交。恢复时复核当前草稿、会话/窗口、实时发送控件及原写授权，保留原文本、分段、模型请求、历史收据。已派发终态仍须新鲜发送证据；派发未知保留 UNKNOWN 与原只读核验，旧/重复回调不得修改其他事务。崩溃前没有持久明确未派发证据时仍不重放。
+- 日志使用既有 SEND trace，新增 MESSAGE_SEND_QUEUED/SENDING，明确未派发输出原 MESSAGE_SEND_DEFERRED/NOT_SUBMITTED 并关联 attemptId，账本未复核显式记录；不另建日志或取证入口。独立图片发送链路 MomoPrivateFollowUpController.submitPrivateFollowUpStep 已在无真实 sendAttempt 的 DEFERRED 返回原阶段，MomoSocialAdapter.sendFreedomImage 仅由 onPlatformDispatched 记录尝试；保留已有图片门禁与回归。本批不修改图片业务。
+- 回归映射：现有 G-PRIVATE/G-GREETINGS 主入口共享 GoldenRuntimeFailureInjections.verifyDraftChunkRecovery，新增实际 Coordinator 异步 NOT_DISPATCHED、队列期间连续观察、账本状态、原草稿保留、READY 丢失、输入不可见/人工编辑、恢复后重定位发送、重复回调、真实终态后收据，以及异步 UNKNOWN、停止后旧回调隔离。保留所有旧用例及转移断言；没有新增测试文件。CI PENDING，真机 NOT_RUN；本批组合回归不冒充 Android 实际派发或设备验收。

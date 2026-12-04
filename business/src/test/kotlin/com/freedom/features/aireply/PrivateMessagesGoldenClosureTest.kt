@@ -1296,7 +1296,7 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyDraftChunkRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
             val secondAnswer = "明天再聊呀"
-            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
+            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN", "SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED",
                     "MODEL_READY_LOST", "RUNTIME_READY_LOST", "FINAL_VERIFY_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
                     "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED",
                     "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD", "GROUP_SETTLEMENT_RESTART")) {
@@ -1325,6 +1325,8 @@ internal object GoldenRuntimeFailureInjections {
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
+                var firstGestureResult: ((GestureExecutionResult) -> Unit)? = null
+                var secondGestureResult: ((GestureExecutionResult) -> Unit)? = null
                 var splitDraws = 0
                 var fullDraftReads = 0
                 var finalReadyLossInjected = false
@@ -1439,6 +1441,22 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     sendPort = object : ChatDraftSendPort {
+                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
+                            onGestureResult: (GestureExecutionResult) -> Unit): ChatDraftInputResult {
+                            if (scenario !in setOf("SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED"))
+                                return sendDraft(target, expectedText)
+                            assertEquals(lease, target.taskLease)
+                            assertTrue(ready)
+                            assertEquals(answer, expectedText)
+                            assertEquals(answer, composer)
+                            sendCalls++
+                            if (sendCalls == 1) firstGestureResult = onGestureResult
+                            else if (sendCalls == 2) secondGestureResult = onGestureResult
+                            else error("unexpected extra send")
+                            return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED,
+                                awaitsTerminalGestureResult = true)
+                        }
+
                         override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
                             assertEquals(lease, target.taskLease)
                             assertTrue(ready)
@@ -1453,7 +1471,8 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     replyTaskRepository = if (scenario in setOf("NEXT_SEGMENT_HISTORY_REBUILD",
-                        "GROUP_SETTLEMENT_RESTART")) requestJournal else null,
+                        "GROUP_SETTLEMENT_RESTART", "SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN",
+                        "SEND_ASYNC_STOPPED")) requestJournal else null,
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
                     onDiagnosticLog = { sendDiagnostics.add(it) },
@@ -1538,6 +1557,70 @@ internal object GoldenRuntimeFailureInjections {
                         continue
                     }
                 }
+                if (scenario in setOf("SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED")) {
+                    runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                    assertEquals(1, sendCalls)
+                    assertEquals(ReplySegmentTaskStatus.SENDING, segments.values.single().status)
+                    val originalWrites = writes.toList()
+                    if (scenario == "SEND_ASYNC_STOPPED") {
+                        coordinator.resetForRuntimeReset()
+                        requireNotNull(firstGestureResult)(GestureExecutionResult(
+                            "first-send", GestureExecutionStatus.DEFERRED))
+                        repeat(scheduler.pendingCount()) { scheduler.runNext() }
+                        assertFalse(coordinator.isSendControlRecoveryPending)
+                        assertFalse(coordinator.isSendConfirmationPending)
+                        assertEquals(ReplySegmentTaskStatus.UNKNOWN, segments.values.single().status)
+                    } else {
+                        requireNotNull(firstGestureResult)(GestureExecutionResult(
+                            "first-send", GestureExecutionStatus.CANCELLED))
+                        runUntil(scheduler, 30) { segments.values.single().status == ReplySegmentTaskStatus.UNKNOWN }
+                        assertEquals(ReplyTaskStatus.UNKNOWN, requests.values.single().status)
+                        repeat(8) {
+                            val held = confirmHistory(batch.copy(capturedAtMillis = 2L + it), snapshot)
+                            assertNull(held.finalSendConfirmationId)
+                        }
+                        assertFalse(coordinator.isSendControlRecoveryPending)
+                        assertTrue(coordinator.isSendConfirmationPending)
+                    }
+                    assertEquals(originalWrites, writes)
+                    assertEquals(1, sendCalls)
+                    assertEquals(1, modelCalls)
+                    continue
+                }
+                if (scenario == "SEND_ASYNC_DEFERRED") {
+                    runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                    assertEquals(1, sendCalls)
+                    assertEquals(ReplySegmentTaskStatus.SENDING, segments.values.single().status)
+                    assertEquals(ReplyTaskStatus.SENDING, requests.values.single().status)
+                    // Even repeated observations cannot turn queue acceptance into UNKNOWN or a receipt.
+                    repeat(8) {
+                        assertEquals(SendConfirmationResult.WAITING, confirmHistory(
+                            batch.copy(capturedAtMillis = 2L + it), snapshot).status)
+                    }
+                    assertTrue(sendDiagnostics.none { it.eventType == "MESSAGE_SEND_UNCERTAIN" })
+                    runtimeReady = false
+                    requireNotNull(firstGestureResult)(GestureExecutionResult(
+                        "first-send", GestureExecutionStatus.DEFERRED, "deferred_not_ready"))
+                    runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
+                    assertFalse(coordinator.isSendConfirmationPending)
+                    assertEquals(ReplyTaskStatus.PENDING_SEND, requests.values.single().status)
+                    assertTrue(sendDiagnostics.any { it.eventType == "MESSAGE_SEND_DEFERRED" &&
+                        it.reason == "GESTURE_NOT_DISPATCHED" })
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    runtimeReady = true
+                    ready = false
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    ready = true
+                    composer = "人工编辑"
+                    val originalWrites = writes.toList()
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    assertEquals(originalWrites, writes)
+                    assertEquals("人工编辑", composer)
+                    composer = answer
+                }
                 if (scenario != "SEND_UNKNOWN") {
                     runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
                     assertEquals(1, sendCalls)
@@ -1552,6 +1635,14 @@ internal object GoldenRuntimeFailureInjections {
                     runtimeReady = true
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                if (scenario == "SEND_ASYNC_DEFERRED") {
+                    assertEquals(2, sendCalls)
+                    // Duplicate old callback cannot settle the new attempt.
+                    requireNotNull(firstGestureResult)(GestureExecutionResult("first-send", GestureExecutionStatus.DEFERRED))
+                    requireNotNull(secondGestureResult)(GestureExecutionResult("second-send", GestureExecutionStatus.COMPLETED))
+                    runUntil(scheduler, 30) { segments.values.single().status == ReplySegmentTaskStatus.SENT_UNCONFIRMED }
+                    assertEquals(ReplyTaskStatus.SENT_UNCONFIRMED, requests.values.single().status)
+                }
                 assertEquals(1, modelCalls)
                 assertEquals(expectedChunks.size, writes.size)
                 assertEquals(expectedChunks.indices.map { expectedChunks.take(it + 1).joinToString("") }, writes)

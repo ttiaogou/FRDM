@@ -1,5 +1,6 @@
 package com.freedom.features.aireply.ai
 
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogLevel
@@ -214,7 +215,9 @@ class AiReplyDraftCoordinator(
         val dispatchUncertain: Boolean = false,
         /** Retained after OCR identifies a bubble so persistence retries never resend. */
         val confirmedMessageKey: String? = null,
-        val confirmationId: String? = null
+        val confirmationId: String? = null,
+        /** An accepted queue entry must settle its dispatch fact before message verification. */
+        val awaitsTerminalGestureResult: Boolean = false
     )
 
     /**
@@ -1556,28 +1559,8 @@ class AiReplyDraftCoordinator(
             )) || (sent.status == ChatDraftInputStatus.SEND_GESTURE_REJECTED &&
                 sent.reasonCode == "DEFERRED_NOT_READY")
         if (definitelyUnsubmitted) {
-            // 适配器已经验证输入框内容完全匹配，但未发现符合条件的发送控件，
-            // 因而没有提交手势；不得因此终止任务。
-            updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.PENDING_SEND)
-            if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
-            synchronized(lock) {
-                val old = pendingSendControl?.takeIf {
-                    it.requestId == activeRequestId && it.segmentIndex == segmentIndex
-                }
-                pendingSendControl = PendingSendControl(
-                    activeMessageKey.orEmpty(), activeRequestId.orEmpty(), segmentIndex, message,
-                    target, requestGeneration, (old?.observations ?: 0) + 1
-                )
-                pending.set(true)
-            }
-            recordSendTrace(
-                "MESSAGE_SEND_DEFERRED", synchronized(lock) { activeRequestId }.orEmpty(),
-                requestGeneration, segmentIndex, activeMessageSegments.size,
-                sendStatus = "NOT_SUBMITTED", reasonCode = sent.reasonCode
-            )
-            onLog("AI 待发送事务[BUTTON_PENDING]：segmentIndex=$segmentIndex；" +
-                "reason=${sent.reasonCode}；手势明确未提交；保留 PENDING_SEND 并等待新鲜节点")
-            schedulePendingSendControlRetry()
+            retainKnownUnsubmittedSend(target, message, segmentIndex, requestGeneration,
+                sendAttemptId, sent.reasonCode)
             return
         }
         val uncertainDispatch = sent.reasonCode in setOf("SEND_PORT_EXCEPTION", "SEND_PRECONDITION_EXCEPTION") ||
@@ -1622,22 +1605,102 @@ class AiReplyDraftCoordinator(
         synchronized(lock) { pendingSendControl = null }
         val submittedAt = nowMillis()
         synchronized(lock) {
-            pendingSendConfirmation = PendingSendConfirmation(sendAttemptId, activeRequestId.orEmpty(), target.conversationIdentityKey, segmentIndex, activeMessageSegments.size, fingerprint(message), submittedAt, submittedAt + SEND_CONFIRMATION_TIMEOUT_MILLIS, requestGeneration, target, message, activeExistingOutgoingKeys)
+            pendingSendConfirmation = PendingSendConfirmation(sendAttemptId, activeRequestId.orEmpty(), target.conversationIdentityKey, segmentIndex, activeMessageSegments.size, fingerprint(message), submittedAt, submittedAt + SEND_CONFIRMATION_TIMEOUT_MILLIS, requestGeneration, target, message, activeExistingOutgoingKeys,
+                awaitsTerminalGestureResult = sent.awaitsTerminalGestureResult)
             sendConfirmationChecks = 0
         }
-        updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.SENT_UNCONFIRMED)
-        if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.SENT_UNCONFIRMED, requestGeneration)
+        // The durable SENDING checkpoint remains non-replayable until actual terminal evidence.
+        // A legacy non-callback port still follows its existing uncertain-send verification path.
+        if (!sent.awaitsTerminalGestureResult) {
+            updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.SENT_UNCONFIRMED)
+            if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.SENT_UNCONFIRMED, requestGeneration)
+        }
         pending.set(false)
         synchronized(lock) { pendingSendConfirmation }?.let {
-            recordSendTrace("MESSAGE_SEND_SUBMITTED", it, "SENT_UNCONFIRMED")
+            if (it.awaitsTerminalGestureResult)
+                recordSendTrace("MESSAGE_SEND_QUEUED", it, "SENDING", "AWAITING_GESTURE_TERMINAL")
+            else recordSendTrace("MESSAGE_SEND_SUBMITTED", it, "SENT_UNCONFIRMED")
         }
+    }
+
+    /** Both synchronous refusal and exact asynchronous NOT_DISPATCHED retain the same draft. */
+    private fun retainKnownUnsubmittedSend(
+        target: ChatDraftInputTarget, message: String, segmentIndex: Int,
+        requestGeneration: Long, sendAttemptId: String, reasonCode: String,
+        expectedConfirmation: PendingSendConfirmation? = null
+    ) {
+        val control = synchronized(lock) {
+            val key = activeMessageKey ?: return
+            val requestId = activeRequestId ?: return
+            if (!isCurrentGeneration(requestGeneration) ||
+                (target.taskLease != null && target.taskLease != captureTaskLease()) ||
+                pendingSendConfirmation != expectedConfirmation ||
+                (expectedConfirmation != null && expectedConfirmation.requestId != requestId)
+            ) return
+            val old = pendingSendControl?.takeIf {
+                it.requestId == requestId && it.segmentIndex == segmentIndex
+            }
+            PendingSendControl(key, requestId, segmentIndex, message, target,
+                requestGeneration, (old?.observations ?: 0) + 1).also {
+                pendingSendConfirmation = null
+                pendingSendControl = it
+                readOnlyRecoveredMatch = null
+                sendConfirmationChecks = 0
+                pending.set(true)
+            }
+        }
+        val durable = persistKnownUnsubmittedSend(control)
+        recordSendTrace("MESSAGE_SEND_DEFERRED", control.requestId, requestGeneration,
+            segmentIndex, activeMessageSegments.size, sendAttemptId = sendAttemptId,
+            sendStatus = "NOT_SUBMITTED", reasonCode = reasonCode)
+        onLog("AI 待发送事务[NOT_DISPATCHED]：segmentIndex=$segmentIndex；reason=$reasonCode；" +
+            "checkpointVerified=$durable；保留原草稿；等待新鲜页面与发送按钮")
+        schedulePendingSendControlRetry()
+    }
+
+    /** No broad rollback from SENT_UNCONFIRMED or UNKNOWN. Only the original SENDING
+     * checkpoint with positive non-dispatch proof may become PENDING_SEND. A partial
+     * journal failure leaves the retry blocked until both required records read back. */
+    private fun persistKnownUnsubmittedSend(control: PendingSendControl): Boolean = synchronized(lock) {
+        if (!isCurrentGeneration(control.requestGeneration) || pendingSendControl != control ||
+            activeRequestId != control.requestId || activeMessageKey != control.messageKey
+        ) return@synchronized false
+        runCatching {
+            if (control.segmentIndex == 0) replyTaskRepository?.let { repo ->
+                val owner = repo.find(control.messageKey) ?: return@runCatching false
+                if (owner.requestId != control.requestId ||
+                    owner.conversationKey != control.target.conversationIdentityKey ||
+                    owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.PENDING_SEND)
+                ) return@runCatching false
+                if (owner.status != ReplyTaskStatus.PENDING_SEND &&
+                    !repo.updateStatus(control.messageKey, control.requestId, ReplyTaskStatus.PENDING_SEND, nowMillis())
+                ) return@runCatching false
+                val saved = repo.find(control.messageKey)
+                if (saved?.requestId != control.requestId || saved.status != ReplyTaskStatus.PENDING_SEND)
+                    return@runCatching false
+            }
+            replySegmentTaskRepository?.let { repo ->
+                val id = "${control.requestId}:segment:${control.segmentIndex}"
+                val record = repo.find(id) ?: return@runCatching false
+                if (record.requestId != control.requestId || record.segmentIndex != control.segmentIndex ||
+                    record.conversationKey != control.target.conversationIdentityKey ||
+                    record.segmentContentHash != fingerprint(control.message) ||
+                    record.confirmationId != null || record.status !in setOf(
+                        ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.PENDING_SEND)
+                ) return@runCatching false
+                val saved = record.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
+                if (record != saved && !repo.update(saved)) return@runCatching false
+                if (repo.find(id) != saved) return@runCatching false
+            }
+            true
+        }.getOrDefault(false)
     }
 
     /**
      * The adapter may call back before sendDraft returns. Queue the notification on
      * the existing runtime scheduler, where SEND_SUBMITTED has installed its pending
-     * record. A duplicate/old completion cannot wake a different send attempt.
-     * No confirmation, count, retry-send or UI permission is granted here.
+     * record. A duplicate/old completion cannot settle a different send attempt.
+     * Terminal facts are not message receipts or UI permission.
      */
     private fun sendCompletionObservation(sendAttemptId: String, requestGeneration: Long): (GestureExecutionResult) -> Unit {
         val delivered = AtomicBoolean(false)
@@ -1646,13 +1709,51 @@ class AiReplyDraftCoordinator(
                 runCatching {
                     scheduler.schedule(0L) {
                         if (!isCurrentGeneration(requestGeneration)) return@schedule
-                        val matches = synchronized(lock) {
-                            pendingSendConfirmation?.let {
+                        val current = synchronized(lock) {
+                            pendingSendConfirmation?.takeIf {
                                 it.sendAttemptId == sendAttemptId && it.requestGeneration == requestGeneration &&
+                                    activeRequestId == it.requestId &&
                                     (it.target.taskLease == null || it.target.taskLease == captureTaskLease())
-                            } == true
+                            }
+                        } ?: return@schedule
+                        if (current.awaitsTerminalGestureResult &&
+                            result.dispatchFact == ActionDispatchFact.NOT_DISPATCHED) {
+                            retainKnownUnsubmittedSend(current.target, current.draft, current.segmentIndex,
+                                requestGeneration, sendAttemptId, "GESTURE_NOT_DISPATCHED", current)
+                            return@schedule
                         }
-                        if (!matches) return@schedule
+                        if (current.awaitsTerminalGestureResult) {
+                            val settled = synchronized(lock) {
+                                if (pendingSendConfirmation != current || !isCurrentGeneration(requestGeneration))
+                                    return@synchronized null
+                                val uncertain = result.dispatchFact != ActionDispatchFact.COMPLETED
+                                val settledAt = nowMillis()
+                                val updated = current.copy(
+                                    awaitsTerminalGestureResult = false,
+                                    dispatchUncertain = uncertain,
+                                    submittedAt = settledAt,
+                                    confirmationDeadline = settledAt + SEND_CONFIRMATION_TIMEOUT_MILLIS
+                                )
+                                // Keep the original non-replayable checkpoint if a ledger
+                                // update fails. Fresh message proof can still settle it.
+                                runCatching {
+                                    updateSegmentStatus(requestGeneration, current.segmentIndex,
+                                        if (uncertain) ReplySegmentTaskStatus.UNKNOWN else ReplySegmentTaskStatus.SENT_UNCONFIRMED)
+                                    if (current.segmentIndex == 0)
+                                        updateTaskStatus(
+                                            if (uncertain) ReplyTaskStatus.UNKNOWN else ReplyTaskStatus.SENT_UNCONFIRMED,
+                                            requestGeneration)
+                                }.onFailure {
+                                    onLog("AI 发送终态检查点[NOT_VERIFIED]：保留不可重放记录；只读核验")
+                                }
+                                pendingSendConfirmation = updated
+                                sendConfirmationChecks = 0
+                                updated
+                            } ?: return@schedule
+                            if (settled.dispatchUncertain)
+                                recordSendTrace("MESSAGE_SEND_UNCERTAIN", settled, "UNKNOWN", "GESTURE_DISPATCH_UNKNOWN")
+                            else recordSendTrace("MESSAGE_SEND_SUBMITTED", settled, "SENT_UNCONFIRMED", result.dispatchFact.name)
+                        }
                         val tag = if (result.status == com.freedom.core.accessibility.gesture.GestureExecutionStatus.COMPLETED)
                             "GESTURE_COMPLETED_RECHECK" else "GESTURE_TERMINAL_RECHECK"
                         onLog("AI 发送确认[$tag]：sendAttemptId=${sendAttemptId.take(12)}；fact=${result.dispatchFact}；主动请求新鲜只读观察；不标记发送成功")
@@ -1697,6 +1798,15 @@ class AiReplyDraftCoordinator(
                 ) return@schedule
                 if (pendingControl.target.taskLease != null && captureTaskLease() != pendingControl.target.taskLease)
                     return@schedule
+                if (!persistKnownUnsubmittedSend(pendingControl)) {
+                    synchronized(lock) {
+                        if (pendingSendControl == pendingControl)
+                            pendingSendControl = pendingControl.copy(observations = pendingControl.observations + 1)
+                    }
+                    onLog("AI 待发送事务[NOT_DISPATCHED_CHECKPOINT_PENDING]：账本未复核；不执行发送")
+                    schedulePendingSendControlRetry()
+                    return@schedule
+                }
                 if (!isAiReplyActive()) {
                     if (retainedDraftLease(pendingControl.target, pendingControl.requestGeneration)) {
                         synchronized(lock) {
@@ -2399,6 +2509,8 @@ class AiReplyDraftCoordinator(
                 !historicalOwnerMatches(owner, route, link, greetingSource)
             ) return SendConfirmationResult.UNKNOWN
         }
+        // Queue acceptance alone cannot authorize a receipt, an UNKNOWN timeout, or a replay.
+        if (pending.awaitsTerminalGestureResult) return SendConfirmationResult.WAITING
         val strictReadOnlyProof = pending.recoveredFromLedger || pending.dispatchUncertain
         if (generation.get() != pending.requestGeneration) {
             recordSendTrace(

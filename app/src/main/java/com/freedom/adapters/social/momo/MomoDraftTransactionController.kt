@@ -223,7 +223,9 @@ internal class MomoDraftTransactionController(
                     onGestureResult(result)
                 })
                 if (submission == GestureSubmission.ACCEPTED) {
-                    ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                    ChatDraftInputResult(
+                        ChatDraftInputStatus.SEND_SUBMITTED, awaitsTerminalGestureResult = true
+                    )
                 } else {
                     ChatDraftInputResult(ChatDraftInputStatus.SEND_GESTURE_REJECTED, submission.name)
                 }
