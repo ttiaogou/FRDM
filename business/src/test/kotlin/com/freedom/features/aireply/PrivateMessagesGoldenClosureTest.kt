@@ -1020,7 +1020,7 @@ internal object GoldenRuntimeFailureInjections {
 
         /** Use the actual greeting Runtime and its original binding/return owner, not a
          * synthetic return decision. UNKNOWN never invokes the visual deferral port. */
-        fun verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn() {
+        fun verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(confirmedVisual: Boolean = false) {
             val scheduler = FakeScheduler()
             val logs = ArrayList<String>()
             val diagnostics = mutableListOf<RunDiagnosticInput>()
@@ -1057,6 +1057,23 @@ internal object GoldenRuntimeFailureInjections {
                 it.contains("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED") })
             assertTrue(diagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" })
             assertTrue(flow.greetingChatBinding != null)
+            if (confirmedVisual) {
+                // The prior UNKNOWN observations cannot count towards a legal visual
+                // deferral. Exercise the actual Runtime -> task flow -> adapter port.
+                val firstVisual = visualPayloadObservation(window, ChatMessageType.IMAGE, 103L)
+                handleGreetingTestBatch(runtime, firstVisual, port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime, firstVisual.copy(capturedAtMillis = 104L), port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime,
+                    visualPayloadObservation(window, ChatMessageType.IMAGE, 105L), port.page)
+                assertEquals(1, port.greetingVisualDeferralCalls)
+                assertTrue(logs.any { it.contains("GREETING_READ_DEFERRED") })
+                assertEquals(0, drafts)
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertEquals(0, port.greetingSendJournalWrites)
+                return
+            }
             handleGreetingTestBatch(runtime, positiveTextBatch(window, ChatMessageRowKind.NON_MESSAGE).copy(
                 capturedAtMillis = 103L, observationBatchId = "fresh-confirmed-text"), port.page)
             assertEquals(1, drafts)
@@ -2510,11 +2527,17 @@ internal object GoldenRuntimeFailureInjections {
                 assertTrue(sampleSettlement.contains("receiptReused=true;repeatArchiveRequired=false"))
                 assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
                     com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(sampleSettlement))
+                val settlementEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    sampleSettlement, "synthetic-run", 1L, 1L, 1L)
+                assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(settlementEvent))
                 assertFalse(logs.any { it.contains("CHAT_SAMPLE_NOT_PERSISTED") })
                 assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
                 for (captureState in logs.filter { it.startsWith("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;") }) {
                     assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
                         com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(captureState))
+                    val captureEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                        captureState, "synthetic-run", 2L, 2L, 2L)
+                    assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(captureEvent))
                 }
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[RECEIPT_RETAINED]") })
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
@@ -3265,6 +3288,7 @@ internal object GoldenRuntimeFailureInjections {
         ) {
             val scheduler = FakeScheduler()
             var observing = true
+            val recoveredDraftTargets = mutableListOf<String?>()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -3312,6 +3336,11 @@ internal object GoldenRuntimeFailureInjections {
                 },
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { observing },
+                isConversationDraftPending = { recoveredDraftTargets.isNotEmpty() },
+                onDraftConversationObserved = { observed, _, _, _ ->
+                    if (unknownContent) recoveredDraftTargets.add(VisibleDraftContext.replyTarget(observed)?.content)
+                    unknownContent
+                },
                 onLog = logs::add,
                 onDiagnosticLog = { input -> logs.add(input.message); readDiagnostics.add(input) },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -3417,6 +3446,48 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(port.messageReads > earlierReads)
             assertEquals(0, port.navigateBackCalls)
             assertTrue(logs.none { it.contains("AI 发送成功记录") })
+            if (unknownContent) {
+                assertTrue(recoveredDraftTargets.isEmpty())
+                val originalWindow = requireNotNull(windowSessionKey(port.page))
+                port.persistChatSampleResult = 0
+                // Recovery is a real new scheduler-owned read. No sample or draft is
+                // admitted merely because the failed read was repeated.
+                port.detailSearchBatchOverride = { current ->
+                    positiveTextBatch(requireNotNull(windowSessionKey(current)), ChatMessageRowKind.NON_MESSAGE)
+                        .copy(capturedAtMillis = 1_000L + messageReads,
+                            observationBatchId = "restored-private-$messageReads")
+                }
+                runUntil(scheduler, 180) { recoveredDraftTargets.isNotEmpty() && port.persistedChatSamples > 0 }
+                assertEquals("你好", recoveredDraftTargets.first())
+                assertEquals(originalWindow, windowSessionKey(port.page))
+                assertEquals(0, port.navigateBackCalls)
+                assertTrue(logs.any { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") })
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
+                val noIndex = logs.last { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") }
+                val noIndexEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    noIndex, "synthetic-run", 3L, 3L, 3L)
+                assertEquals(com.freedom.core.logging.RunLogLevel.INFO, noIndexEvent.level)
+                assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(noIndexEvent))
+
+                // A distinct actual archive-call exception must still be observable.
+                // Deliver fresh evidence through the existing runtime handler; the
+                // retained draft prevents return while archive evidence is incomplete.
+                port.throwOnPersistChatSample = true
+                val attempts = port.persistedChatSamples
+                handleGreetingTestBatch(runtime,
+                    positiveTextBatch(originalWindow, ChatMessageRowKind.NON_MESSAGE)
+                        .copy(capturedAtMillis = 10_000L, observationBatchId = "archive-exception-read"),
+                    port.page)
+                assertEquals(attempts + 1, port.persistedChatSamples)
+                val actualFailure = logs.last { it.contains("CHAT_SAMPLE_CALL_FAILED") }
+                val failureEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    actualFailure, "synthetic-run", 4L, 4L, 4L)
+                assertEquals(com.freedom.core.logging.RunLogLevel.ERROR, failureEvent.level)
+                assertEquals(com.freedom.core.logging.RunLogLevel.ERROR,
+                    com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(failureEvent))
+                assertEquals(0, port.navigateBackCalls)
+                assertTrue(logs.none { it.contains("AI 发送成功记录") })
+            }
         }
 
         fun verifyGreetingPersistenceFailureBlocksReturn() {
@@ -3614,6 +3685,7 @@ internal object GoldenRuntimeFailureInjections {
             var messageDirection = ChatMessageDirection.INCOMING
             var persistedChatSamples = 0
             var persistChatSampleResult = 1
+            var throwOnPersistChatSample = false
             var lastPersistedChatSessionName: String? = "UNSET"
             var lastPersistedBatch: ChatMessageBatch? = null
             var throwOnMessageRead = false
@@ -3755,6 +3827,7 @@ internal object GoldenRuntimeFailureInjections {
                 persistedChatSamples++
                 lastPersistedChatSessionName = sessionName
                 lastPersistedBatch = batch
+                check(!throwOnPersistChatSample) { "synthetic archive call failure" }
                 return persistChatSampleResult
             }
             override fun persistChatHeaderValidationDiagnostic(

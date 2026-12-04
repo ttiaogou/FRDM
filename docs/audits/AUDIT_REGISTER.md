@@ -419,3 +419,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - PP 基线 `17c221e1dffcc4d2dc5e28c21149a6fac4ff64f1`，OCR-P2 Freedom CI [47307129671](https://github.com/ttiaogou/FRDM/actions/runs/47307129671) 和源码导出 47307129573 均 success（修改前基线）。同 OCR-P1/P2 原始真机 20261204-163827-454：16:32:35 历史收据结算已确认、无新配额、继续安全返回，经用户确认属于正常业务；原 seq13041 CHAT_SAMPLE_NOT_PERSISTED 把当前访问未记录样本等同归档写失败，产生虚假 ERROR/Incident。原始用户数据不入库。
 - 仅 AiReplyObservationRuntime 的归档观测表达：实际 DUPLICATE 收据结算记录 HISTORICAL_SAMPLE_SETTLEMENT、receiptReused=true、repeatArchiveRequired=false 和现有捕获标记；不推断此前是否已归档。完成返回处只报告 SAMPLE_CAPTURE_STATUS，不以 currentSessionReadCaptured=false 推断调用或失败。实际私聊归档调用抛出异常才报告 CHAT_SAMPLE_CALL_FAILED；正常返回非正序号记录 CHAT_SAMPLE_CALL_NO_INDEX，既有成功分支保留。底层 sample_archive_entry_write_failed 等真实写入、封存故障仍由原归档所有者报告；不改严重度推断、Incident、截图、节点、预算、导出接口或持久化契约。原 Int 接口的零值含无活跃归档会话等情形，正序号也不是独立磁盘持久化证明，本批不改变该接口。
 - 扩展既有 G-PRIVATE 历史已结算恢复回归：原检查点、收据、计数和返回门禁断言保留，追加无重复归档调用、结算日志 INFO、无伪归档故障；未新增测试文件。CI PENDING，设备 NOT_RUN。OCR-V1 集中验收另批执行，不提前关闭设备事故。
+
+## 2026-12-04 OCR-V1：集中退化注入与交付核验
+
+- PP 基线 `89362ff8e424e4a9ebc328792dd4051dfcc969ff`；OCR-P1 [47305177538](https://github.com/ttiaogou/FRDM/actions/runs/47305177538)、OCR-P2 [47307129671](https://github.com/ttiaogou/FRDM/actions/runs/47307129671)、OBS-P1 [47309799983](https://github.com/ttiaogou/FRDM/actions/runs/47309799983) Freedom CI 均 success，三批源码导出均 success。设备仍 NOT_RUN；原故障 ZIP 的实际安装构建 SHA 不可证实。
+- 本批只扩展已有测试及证据映射，生产代码零修改：OcrProtectionTest 复用 P1 匿名合成像素正反例，将真实 guard/token/projection/parser 结果送入原 mergeOcrClassifications，证明正向正式行文字进入有效序列，视觉误读仍为 UNKNOWN 且无 AI 输入；不将无独立证据的同一行文字与表情猜测为可信。P1 原始 8 张裁剪图的隔离检测前后对照已记录，原始数据不入库。
+- G-PRIVATE 原 UNKNOWN 复读测试增加原窗口新鲜文字恢复及实际草稿入口证据，并注入归档无序号与抛出异常；经过原 Runtime 和真实日志分类/Incident 触发策略区分正常无序号与真实异常。原已结算历史收据回归追加真实 Incident 策略无触发断言；保留原收据、计数及返回断言。
+- G-GREETINGS 复用既有 UNKNOWN 恢复夹具，新增独立明确 IMAGE 证据正例：UNKNOWN 不累计、同一观察 ID 不累计，第二次独立明确类型才能经过原 Runtime/flow/port 申请延期，不生成草稿/收据或成功计数。此为授权调用边界组合测试，非 Android 实际 BACK 验收。business_capability_evidence.json 将现有招呼主入口纳入 OCR 能力映射，不新增入口、测试文件、CI job 或断言排除。
+- 回归结果与交付：前三批 CI 已通过；本批 CI PENDING，完整源代码退化变体重跑尚未执行（不得临时回退 PP 或操作未授权分支），Android 真机 NOT_RUN。P1 的隔离检测回放不能替代完整 OCR 引擎、私聊/招呼发送确认及返回设备验收。原故障仍待设备复测；复杂背景、始终 UNKNOWN 的真实表情可能持续只读重检、原归档 Int 不能独立证明落盘等已知限制保留。不得将未验证能力提前标记 PROTECTED。

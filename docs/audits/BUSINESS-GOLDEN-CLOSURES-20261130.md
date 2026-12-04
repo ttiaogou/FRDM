@@ -323,3 +323,10 @@
 
 - G-PRIVATE 历史发送收据→返回检查点阶段：重复持久收据不要求重复样本归档，当前访问的样本捕获标记不证明实际归档调用或写失败。仅修正日志；原收据、返回门禁、配额、检查点与真正写入故障报告不变，G-GREETINGS 独立最终归档门禁不改。
 - 原 verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(settledReturn = true) 增补历史结算 INFO、无重复样本调用及无虚假 CHAT_SAMPLE_NOT_PERSISTED/CHAT_SAMPLE_CALL_FAILED 断言；原实际计数、收据、检查点与返回保护全部保留。CI PENDING，设备 NOT_RUN。
+
+## 2026-12-04 OCR-V1 集中退化保护及验收边界
+
+- G-PRIVATE / G-GREETINGS 共用 OcrProtectionTest 既有正反例新增生产 OCR 候选→同一正式行合并→有效序列/AI 输入门禁断言；原 UNKNOWN 不回退到旧文字、真实彩色前景保护等断言全部保留。
+- G-PRIVATE 原 verifyPrivateOcrFailureDoesNotReturnOrCount(unknownContent = true) 增补新鲜读取恢复草稿入口及真实归档调用无序号/异常的日志与 Incident 断言，原历史 settledReturn 回归检查 INFO 无 Incident，保持无重复计数、原检查点和安全返回不变量。
+- G-GREETINGS 原 verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn 增补 confirmedVisual 正例，只有两次新鲜明确 IMAGE 才调用已有延期端口，不将 UNKNOWN 或重复 ID 计为证明。仅组合夹具，设备安全返回须复测。OCR 能力证据映射加入现有 ReceivedGreetingsGoldenClosureTest，三条主入口及原断言不变。
+- OCR-P1/P2/OBS-P1 CI success；OCR-V1 CI PENDING，设备 NOT_RUN，完整源码退化变体未重跑。提交后需按原完整 CI、APK 构建门禁及设备复测结论更新验收，不提前关闭事故。

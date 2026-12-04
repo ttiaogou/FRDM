@@ -27,6 +27,7 @@
     ],
     "ocr": [
       "PrivateMessagesGoldenClosureTest",
+      "ReceivedGreetingsGoldenClosureTest",
       "OcrProtectionTest"
     ],
     "reply": [

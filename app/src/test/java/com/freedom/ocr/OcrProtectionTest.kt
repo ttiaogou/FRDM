@@ -23,6 +23,8 @@ import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.ChatMessageDirection
 import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
+import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
@@ -641,6 +643,26 @@ class OcrProtectionTest {
             assertEquals(text, message.content)
             assertEquals(MessageContentQuality.VERIFIED, message.contentQuality)
             assertEquals(ChatMessageDirection.INCOMING, message.direction)
+            // Consume the same result through the production row merge, not just its
+            // isolated text classifier. The original formal row must retain its ownership.
+            val structural = ChatMessageRowClassification(0, row, ChatMessageRowKind.CHAT_MESSAGE,
+                ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.UNKNOWN,
+                ChatMessageDirection.INCOMING, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.UNVERIFIED)
+            val merged = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(structural),
+                listOf(message), listOf(target), mapOf(0 to message.contentQuality))
+            assertEquals(structural.copy(contentType = ChatMessageType.TEXT,
+                contentQuality = MessageContentQuality.VERIFIED), merged.single())
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS, "synthetic-window",
+                listOf(message), 1, 1, false, 1L, coordinateListBounds = list,
+                ocrTargets = listOf(target), ocrAttempted = true, ocrAttemptedTargetCount = 1,
+                ocrRecognizedTargetCount = 1, ocrTokensByRowIndex = mapOf(0 to reconciled.tokens),
+                ocrTextProjectionsByRowIndex = mapOf(0 to projection), rowClassifications = merged,
+                completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
+                    merged, 0, mapOf(0 to row), list, true))
+            assertTrue(batch.hasCompleteEffectiveTail(message))
+            assertTrue(batch.hasCompleteEffectiveMessageSequence())
+            assertEquals(listOf(message), batch.aiInputMessages)
         }
     }
 
@@ -660,6 +682,27 @@ class OcrProtectionTest {
                 assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
                 assertEquals(ChatMessageType.UNKNOWN,
                     MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+                val list = ScreenRect(0, 0, 720, 600)
+                val row = ScreenRect(0, 100, 720, 200)
+                val body = ScreenRect(140, 110, 140 + width, 110 + height)
+                val target = ChatMessageOcrTarget(0, row, body, body, ScreenRect(20, 110, 95, 185),
+                    explicitDirectionHint = ChatMessageDirection.INCOMING,
+                    explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    bodyOwnershipConfirmed = true)
+                val message = MomoChatOcrCandidateMapper.parse(listOf(target),
+                    mapOf(0 to reconciled.text), list, ChatMessageParser(), 10,
+                    mapOf(0 to reconciled.tokens)).single()
+                val structural = ChatMessageRowClassification(0, row, ChatMessageRowKind.CHAT_MESSAGE,
+                    ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.UNKNOWN,
+                    ChatMessageDirection.INCOMING, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    MessageContentQuality.UNVERIFIED)
+                val merged = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(structural),
+                    listOf(message), listOf(target), mapOf(0 to message.contentQuality))
+                assertEquals(ChatMessageType.UNKNOWN, merged.single().contentType)
+                assertEquals(ChatMessageRowKind.CHAT_MESSAGE, merged.single().kind)
+                assertEquals(MessageContentQuality.AMBIGUOUS, merged.single().contentQuality)
+                assertNull(message.content)
+                assertFalse(message.isAiInputEligible)
             }
             assertEquals(MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
                 MomoOcrVisualSymbolGuard.reconcileWithTokens(emptyList(), regions).text)
