@@ -19,7 +19,8 @@
       "ReceivedGreetingsGoldenClosureTest"
     ],
     "browse": [
-      "BrowseGoldenClosureTest"
+      "BrowseGoldenClosureTest",
+      "PageRecoveryHandoffTest"
     ],
     "identity": [
       "PrivateMessagesGoldenClosureTest",

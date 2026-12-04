@@ -8,6 +8,7 @@ internal object MomoAppDescriptor {
     const val PACKAGE_NAME = "com.immomo.momo"
     const val MAIN_ACTIVITY_CLASS = "com.immomo.momo.maintab.MaintabActivity"
     const val DYNAMIC_DETAIL_ACTIVITY_CLASS = "com.immomo.momo.luaview.LuaViewActivity"
+    const val FEED_VIDEO_VIEWER_ACTIVITY_CLASS = "com.immomo.momo.luaview.LuaViewVideoActivity"
     const val FEED_IMAGE_BROWSER_ACTIVITY_CLASS =
         "com.immomo.momo.imagefactory.imageborwser.impls.FeedImageBrowserActivity"
     const val CHAT_DETAIL_ACTIVITY_CLASS = "com.immomo.momo.message.activity.ChatActivity"

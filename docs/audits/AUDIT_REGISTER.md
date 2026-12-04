@@ -439,3 +439,9 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 
 - PP 基线 `cfc0381062422c5f7b4f1cb81df8b8b52f08dfd9`；Freedom CI [47313516828](https://github.com/ttiaogou/FRDM/actions/runs/47313516828) 的架构检查通过，Groups 2–3 在 business:compileTestKotlin 失败（PrivateMessagesGoldenClosureTest.kt:3457/3458，messageReads 未定义），与前一基线 47311728248 同一错误。
 - 仅修正 OCR-V1 恢复批次构造中 FakeChatPort 实例计数器的作用域为 port.messageReads；读取计数仍由原 readRecentMessages 递增，时间与观察批次 ID 仍随实际读取变化，保留全部断言、生产代码与 SW 修复。未新增/删除文件。新 CI PENDING，真机 NOT_RUN，待完整门禁通过。
+
+## 2026-12-04 BR-P1/P2：动态详情备用指纹与全屏视频返回
+
+- PP 基线 `1e1b4ea716e8f8ee7cdde7ac753ea726c9fbe692`，Freedom CI 47314340200、源码导出 47314340057 均 success。证据：183155-840 两轮的 LuaViewActivity window 67/g14 与 71/g17；三图完整节点树 73/131/131 节点，评论面板载入后 launcher top 从 2112/2340 变为 1841/2340，后者不满足原 .84 底部带，作者头部与主列表仍同一页面壳。视频 182934-510 的 page-2/3/6（94/108/108 节点）一致呈现 LuaViewVideoActivity、全屏 lua_global_media_view、两个顶部 tab 与右上 publish 图标；原安装 SHA 未核实。
+- 普通详情保留原四控件首选路径，新增独立于评论控件、位置、头像及完整右侧双控件的备用路径：唯一返回槽、作者双行区域、至少一个唯一右侧操作槽与同一全页壳内兄弟主列表；快照不完整、歧义、首页冲突不授权，主/备使用原同一语义 signature，记录路径。视频使用独立 VIDEO_VIEWER 语义及窗口指纹，当前视频 Activity 只作为附加边界，需全屏媒体容器及顶部双 Tab 或发布入口；无媒体证据仍不确认（不能根据当前证据证明无媒体的导航组合唯一）。复用原浏览页面安全检查、详情载入/停留、两次恢复观察、返回前指纹复核、BACK 与原列表位置验证；不触发图片翻页。未新增状态机/手势路径，不修改未知来源事件分类、首页恢复、截图系统及全局指纹规范。
+- 现有 PageRecoveryHandoffTest 验证主备选择、缺失/冲突/错误包名/不完整快照拒绝；BrowseGoldenClosureTest 增加普通详情与视频恢复、无图片读入、旧授权门禁和原列表位置闭合组合回归。保留全部原断言，不新增测试文件。结构事实来自真机脱敏节点树，但自动化用例为策略与生产 Runtime 组合，不是 Android 实树执行或实际 BACK；CI PENDING，真机 NOT_RUN，故障未关闭。

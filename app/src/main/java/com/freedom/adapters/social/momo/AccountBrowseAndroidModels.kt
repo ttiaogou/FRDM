@@ -65,7 +65,8 @@ internal data class DetailPageIdentityInspection(
     val isFeedPage: Boolean,
     val identityConfirmed: Boolean,
     val fingerprint: PageFingerprint,
-    val reason: String
+    val reason: String,
+    val videoViewer: Boolean = false
 )
 
 internal data class FeedGestureTarget(

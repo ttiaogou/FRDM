@@ -121,6 +121,68 @@ class BrowseGoldenClosureTest {
         )
         verifyInterruptedImageAndFinalWriteRecovery()
         verifySilentExternalWindowRecovery()
+        verifyDynamicContentReturnAfterObstruction()
+    }
+
+    /** Video and ordinary detail use the existing dwell/return path, not image paging. */
+    private fun verifyDynamicContentReturnAfterObstruction() {
+        for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.VIDEO_VIEWER)) {
+            val scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+            }
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
+            val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
+            val manager = UnifiedRecoveryTransactionManager({ 1L })
+            var returnRequests = 0
+            val noAction: () -> Unit = { error("Unexpected content action") }
+            val runtime = AccountBrowseRuntime(
+                scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+                isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+                actions = AccountBrowseRuntime.Actions(
+                    waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                    refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                    waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                    performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                    openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                    returnFromDetailPage = { returnRequests++ }, waitForImageBrowserReturn = noAction,
+                    waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+                ), currentRunGeneration = { 1L }, recoveryTransactionManager = manager
+            )
+            val page = BrowsePageEvidence("pkg", "content", kind, "content-window-${kind.name}",
+                100, "fresh", windowId = 71)
+            val unknown = page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0, fingerprint = "")
+            runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+            runtime.session.sourceFingerprint = "source-feed"
+            runtime.session.detailFingerprint = page.fingerprint
+            runtime.initializeImagePaging(page, { error("Non-image page must not read image index") }, 100L, {})
+            assertNull(runtime.session.imagePagingProgress)
+            val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
+                route.takeUnless { runtime.isRecoveryWriteBlocked() }
+            }
+            runtime.observeRecoveryPage(unknown)
+            runtime.performStep()
+            assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            assertEquals(0, returnRequests)
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, false, 100L, 1001L))
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+            assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+            assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            runtime.performStep()
+            assertEquals(1, returnRequests)
+            assertEquals(lease, tasks.currentLease())
+            runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+            runtime.session.deadlineAt = Long.MAX_VALUE
+            assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+                runtime.observeFeedReturn("wrong-position", true, false, 2))
+            assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+                runtime.observeFeedReturn("original-position", true, true, 2))
+            assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
+                runtime.observeFeedReturn("original-position", true, true, 2))
+            assertNull(runtime.session.imagePagingProgress)
+        }
     }
 
     /** Exercise real recovery and phase schedulers, with synthetic platform observations.

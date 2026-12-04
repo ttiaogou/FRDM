@@ -672,6 +672,7 @@ internal class MomoSocialAdapter(
         }
         val kind = when {
             readiness.fingerprint != null -> BrowsePageKind.DYNAMIC_FEED
+            detail?.identityConfirmed == true && detail.videoViewer -> BrowsePageKind.VIDEO_VIEWER
             detail?.identityConfirmed == true -> BrowsePageKind.DETAIL
             homeFingerprint -> BrowsePageKind.HOME
             imageBrowserIdentity != null -> BrowsePageKind.IMAGE_VIEWER
@@ -683,7 +684,15 @@ internal class MomoSocialAdapter(
             pageKind = kind.name,
             structuralSignature = fingerprint
         ).orEmpty()
-        if (kind in setOf(BrowsePageKind.HOME, BrowsePageKind.DYNAMIC_FEED, BrowsePageKind.DETAIL) &&
+        if (!accessibilityGateway.isWindowCurrent(window)) {
+            return@withActiveTargetRoot BrowsePageEvidence(
+                packageName = packageName, activityClass = activity,
+                pageKind = BrowsePageKind.UNKNOWN, fingerprint = "", confidence = 0,
+                reason = "页面检查完成前活动窗口身份已变化"
+            )
+        }
+        if (kind in setOf(BrowsePageKind.HOME, BrowsePageKind.DYNAMIC_FEED, BrowsePageKind.DETAIL,
+                BrowsePageKind.VIDEO_VIEWER) &&
             windowScopedFingerprint.isNotBlank()
         ) {
             browseComponents.pageIdentityMemory.remember(
@@ -710,6 +719,7 @@ internal class MomoSocialAdapter(
                 BrowsePageKind.HOME.name -> BrowsePageKind.HOME
                 BrowsePageKind.DYNAMIC_FEED.name -> BrowsePageKind.DYNAMIC_FEED
                 BrowsePageKind.DETAIL.name -> BrowsePageKind.DETAIL
+                BrowsePageKind.VIDEO_VIEWER.name -> BrowsePageKind.VIDEO_VIEWER
                 else -> null
             }
             if (retained != null && retainedKind != null) {
@@ -745,12 +755,12 @@ internal class MomoSocialAdapter(
                 BrowsePageKind.OTHER -> 20
                 BrowsePageKind.HOME -> 85
                 BrowsePageKind.DYNAMIC_FEED, BrowsePageKind.DETAIL -> 100
-                BrowsePageKind.IMAGE_VIEWER -> 100
+                BrowsePageKind.IMAGE_VIEWER, BrowsePageKind.VIDEO_VIEWER -> 100
             },
             reason = when (kind) {
                 BrowsePageKind.UNKNOWN -> "当前窗口不是目标陌陌窗口"
                 BrowsePageKind.DYNAMIC_FEED -> readiness.reason.ifBlank { "已确认动态列表结构指纹" }
-                BrowsePageKind.DETAIL -> detail?.reason.orEmpty()
+                BrowsePageKind.DETAIL, BrowsePageKind.VIDEO_VIEWER -> detail?.reason.orEmpty()
                 BrowsePageKind.HOME -> "首页导航结构指纹确认"
                 BrowsePageKind.OTHER -> "当前陌陌窗口未匹配已验证的页面结构指纹"
                 BrowsePageKind.IMAGE_VIEWER -> "图片动态内容已通过原有图片浏览器安全检查与当前窗口身份确认"
@@ -1086,7 +1096,7 @@ internal class MomoSocialAdapter(
             val scopedFingerprint = MomoWindowPageFingerprint.create(
                 window = window,
                 targetPackage = targetPackage,
-                pageKind = "DETAIL",
+                pageKind = if (result.videoViewer) BrowsePageKind.VIDEO_VIEWER.name else BrowsePageKind.DETAIL.name,
                 structuralSignature = result.fingerprint.signature
             ).orEmpty()
             DetailEvidence(

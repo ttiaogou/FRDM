@@ -2400,7 +2400,8 @@ internal class AndroidAccountBrowseWorkflow(
             }
             if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
                 accountBrowseSession.detailFingerprint = fingerprint
-                accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+                accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER ||
+                    page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     page.activityClass
                 } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
                 val dwell = scrollExecutor.randomBrowseDelayMs()

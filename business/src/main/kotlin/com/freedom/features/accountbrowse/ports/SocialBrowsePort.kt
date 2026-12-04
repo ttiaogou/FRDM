@@ -23,11 +23,12 @@ enum class BrowsePageKind {
     DYNAMIC_FEED,
     DETAIL,
     IMAGE_VIEWER,
+    VIDEO_VIEWER,
     OTHER;
 
-    /** Both are normal dynamic content; the same detail lifecycle consumes either. */
+    /** All confirmed dynamic content uses the same detail lifecycle; image paging stays image-only. */
     val isDynamicContent: Boolean
-        get() = this == DETAIL || this == IMAGE_VIEWER
+        get() = this == DETAIL || this == IMAGE_VIEWER || this == VIDEO_VIEWER
 }
 
 data class DynamicTabEvidence(

@@ -1,5 +1,8 @@
 package com.freedom.application.runtime
 
+import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintPolicy
+import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintSignals
+import com.freedom.adapters.social.momo.MomoVideoViewerFingerprintSignals
 import com.freedom.adapters.social.momo.MomoChatListSessionPolicy
 import com.freedom.adapters.social.momo.MomoChatPageClassifier
 import com.freedom.adapters.social.momo.MomoChatPageSignals
@@ -102,6 +105,46 @@ class PageRecoveryHandoffTest {
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
         }
+    }
+
+    @Test fun dynamicDetailAlternateAndVideoPathsPreserveIndependentStructuralEvidence() {
+        val ordinary = MomoDynamicDetailFingerprintSignals(
+            packageMatches = true, snapshotComplete = true,
+            authorAvatarEntry = true, followAction = true, overflowAction = true,
+            mainContentList = true, fixedBottomCommentAction = true,
+            headerControlsShareShell = true, commentActionOutsideContentList = true,
+            alternateAuthorHeaderAndContentShell = true
+        )
+        val primary = "AUTHOR_HEADER_TRIO_AND_FIXED_BOTTOM_COMMENT"
+        val alternate = "BACK_AUTHOR_HEADER_AND_SIBLING_CONTENT_LIST"
+        assertEquals(primary, MomoDynamicDetailFingerprintPolicy.matchedPath(ordinary))
+        // Real detail visits retain the sibling author header/list while the comment
+        // launcher moves from the bottom band to 1841/2340 during comment loading.
+        val moved = ordinary.copy(fixedBottomCommentAction = false, commentActionOutsideContentList = false)
+        assertEquals(alternate, MomoDynamicDetailFingerprintPolicy.matchedPath(moved))
+        assertEquals(alternate, MomoDynamicDetailFingerprintPolicy.matchedPath(
+            moved.copy(authorAvatarEntry = false, headerControlsShareShell = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(
+            alternateAuthorHeaderAndContentShell = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(mainContentList = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(snapshotComplete = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.matchedPath(moved.copy(packageMatches = false)))
+        val video = MomoVideoViewerFingerprintSignals(
+            packageMatches = true, snapshotComplete = true, videoActivityMatches = true,
+            conflictingHome = false, fullScreenMedia = true, pairedTopTabs = true,
+            topPublishEntry = true
+        )
+        assertEquals("FULL_SCREEN_MEDIA_AND_PAIRED_TOP_TABS",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video))
+        assertEquals("FULL_SCREEN_MEDIA_AND_TOP_PUBLISH_ENTRY",
+            MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(pairedTopTabs = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(fullScreenMedia = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(
+            pairedTopTabs = false, topPublishEntry = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(videoActivityMatches = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(conflictingHome = true)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(snapshotComplete = false)))
+        assertNull(MomoDynamicDetailFingerprintPolicy.videoMatchedPath(video.copy(packageMatches = false)))
     }
 
     @Test fun readableNonScrollableInboxSupportsColdEntryAndBothIndependentPageSwitches() {
