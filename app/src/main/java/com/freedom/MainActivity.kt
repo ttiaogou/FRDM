@@ -18,6 +18,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -50,6 +54,10 @@ import com.freedom.ui.logs.SessionSampleArchiveManager.ExportPhase
 import com.freedom.ui.logs.SessionSampleArchiveManager.ExportOutcome
 import com.freedom.ui.logs.SessionSampleArchiveManager.ExportFacts
 import com.freedom.ui.logs.SessionSampleArchiveManager.DestinationDisposition
+import com.freedom.ui.logs.SessionSampleArchiveManager.DocumentEvidence
+import com.freedom.ui.logs.SessionSampleArchiveManager.DescriptorReadback
+import com.freedom.ui.logs.SessionSampleArchiveManager.DeliveryFailure
+import com.freedom.ui.logs.SessionSampleArchiveManager.ExportDeliveryUnconfirmed
 import com.freedom.ui.theme.FreedomUi
 import com.freedom.ocr.OcrPluginInstaller
 import com.freedom.ocr.OcrPluginInstallAction
@@ -2523,6 +2531,70 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Query the actual chosen SAF document. Its name may legitimately differ from the
+     * suggested archive name, but its identity and name must stay stable through delivery.
+     * Never infer an absolute filesystem path from an opaque document ID.
+     */
+    private fun exportDocumentEvidence(uri: Uri): DocumentEvidence {
+        if (!DocumentsContract.isDocumentUri(this, uri) || uri.scheme != "content")
+            throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_IDENTITY_UNCONFIRMED)
+        val authority = uri.authority ?: throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_IDENTITY_UNCONFIRMED)
+        val expectedId = DocumentsContract.getDocumentId(uri)
+        val idColumn = DocumentsContract.Document.COLUMN_DOCUMENT_ID
+        val nameColumn = DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        val sizeColumn = DocumentsContract.Document.COLUMN_SIZE
+        try {
+            val cursor = contentResolver.query(uri, arrayOf(idColumn, nameColumn, sizeColumn), null, null, null)
+                ?: throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_METADATA_UNAVAILABLE)
+            return cursor.use {
+                if (!it.moveToFirst()) throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_METADATA_UNAVAILABLE)
+                val idIndex = it.getColumnIndex(idColumn)
+                val nameIndex = it.getColumnIndex(nameColumn)
+                val sizeIndex = it.getColumnIndex(sizeColumn)
+                if (idIndex < 0 || nameIndex < 0 || it.isNull(idIndex) || it.isNull(nameIndex))
+                    throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_IDENTITY_UNCONFIRMED)
+                val id = it.getString(idIndex)
+                val name = it.getString(nameIndex)
+                if (id != expectedId || id.isBlank() || name.isBlank())
+                    throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_IDENTITY_UNCONFIRMED)
+                DocumentEvidence(authority, exportIdentityHash("$authority\u0000$id"), exportIdentityHash(name),
+                    if (sizeIndex >= 0 && !it.isNull(sizeIndex)) it.getLong(sizeIndex) else null)
+            }
+        } catch (error: ExportDeliveryUnconfirmed) {
+            throw error
+        } catch (error: Exception) {
+            throw ExportDeliveryUnconfirmed(DeliveryFailure.DOCUMENT_METADATA_UNAVAILABLE, error)
+        }
+    }
+
+    private fun exportIdentityHash(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    /** Hash only the actual backing file's device/inode; never persist its raw identifier. */
+    private fun exportBackingFile(descriptor: ParcelFileDescriptor): Pair<Long, String> {
+        val stat = Os.fstat(descriptor.fileDescriptor)
+        check(OsConstants.S_ISREG(stat.st_mode) && stat.st_ino > 0L)
+        return stat.st_size to exportIdentityHash("${stat.st_dev}:${stat.st_ino}")
+    }
+
+    private fun reopenExportDescriptor(uri: Uri): DescriptorReadback {
+        val descriptor = try {
+            contentResolver.openFileDescriptor(uri, "r")
+                ?: throw ExportDeliveryUnconfirmed(DeliveryFailure.FINAL_DESCRIPTOR_UNAVAILABLE)
+        } catch (error: ExportDeliveryUnconfirmed) {
+            throw error
+        } catch (error: Exception) {
+            throw ExportDeliveryUnconfirmed(DeliveryFailure.FINAL_DESCRIPTOR_UNAVAILABLE, error)
+        }
+        try {
+            val (size, identity) = exportBackingFile(descriptor)
+            return DescriptorReadback(ParcelFileDescriptor.AutoCloseInputStream(descriptor), size, identity)
+        } catch (error: Exception) {
+            runCatching { descriptor.close() }
+            throw ExportDeliveryUnconfirmed(DeliveryFailure.FINAL_DESCRIPTOR_UNAVAILABLE, error)
+        }
+    }
+
     /** ACTION_CREATE_DOCUMENT returns the newly created document, not an arbitrary file path.
      * Some providers cannot delete it. Never claim deletion when they reject the operation.
      */
@@ -2570,9 +2642,23 @@ class MainActivity : Activity() {
             var readbackHash: String? = null
             var cleanupFacts: SessionSampleArchiveManager.CleanupResult? = null
             var displayClearedFact: Boolean? = null
+            var initialDocument: DocumentEvidence? = null
+            var observedDocument: DocumentEvidence? = null
+            var syncedBytes: Long? = null
+            var syncedIdentityHash: String? = null
+            var finalDescriptorBytes: Long? = null
+            var finalDescriptorIdentityHash: String? = null
+            var finalReadbackBytes: Long? = null
+            var finalReadbackHash: String? = null
             fun facts(destination: DestinationDisposition? = null, error: Throwable? = null) =
                 ExportFacts(expectedBytes, expectedHash, copiedBytes, readbackBytes, readbackHash,
-                    verified, destination, cleanupFacts, displayClearedFact, errorType = error?.javaClass?.simpleName)
+                    verified, destination, cleanupFacts, displayClearedFact, errorType = error?.javaClass?.simpleName,
+                    provider = observedDocument?.provider, documentIdentityHash = observedDocument?.identityHash,
+                    documentNameHash = observedDocument?.displayNameHash, documentBytes = observedDocument?.sizeBytes,
+                    syncedBytes = syncedBytes, syncedIdentityHash = syncedIdentityHash,
+                    finalDescriptorBytes = finalDescriptorBytes, finalDescriptorIdentityHash = finalDescriptorIdentityHash,
+                    finalReadbackBytes = finalReadbackBytes, finalReadbackSha256 = finalReadbackHash,
+                    deliveryFailure = (error as? ExportDeliveryUnconfirmed)?.code)
             val result = runCatching {
                 val export = checkNotNull(
                     SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory(), exportName)
@@ -2580,11 +2666,53 @@ class MainActivity : Activity() {
                 expectedBytes = export.sizeBytes
                 expectedHash = export.receipt.zipSha256
                 recordExportStage(exportName, ExportStage.TRANSACTION_RESTORED, phase, ExportOutcome.SUCCEEDED, facts())
+                phase = ExportPhase.DOCUMENT_IDENTITY
+                val chosen = exportDocumentEvidence(destinationUri)
+                initialDocument = chosen
+                observedDocument = chosen
+                recordExportStage(exportName, ExportStage.DOCUMENT_IDENTIFIED, phase, ExportOutcome.SUCCEEDED, facts())
                 phase = ExportPhase.WRITE
-                copiedBytes = SessionSampleArchiveManager.writePendingExport(export, onCopied = { copiedBytes = it }) {
+                var writeDescriptor: ParcelFileDescriptor? = null
+                copiedBytes = SessionSampleArchiveManager.writePendingExport(export, onCopied = { copiedBytes = it },
+                    onFlushed = { _ ->
+                        val descriptor = checkNotNull(writeDescriptor)
+                        try {
+                            descriptor.fileDescriptor.sync()
+                        } catch (error: Exception) {
+                            throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_SYNC_FAILED, error)
+                        }
+                        val (size, identity) = try {
+                            exportBackingFile(descriptor)
+                        } catch (error: Exception) {
+                            throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE, error)
+                        }
+                        syncedBytes = size
+                        syncedIdentityHash = identity
+                        if (syncedBytes != export.sizeBytes)
+                            throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_DESCRIPTOR_SIZE_MISMATCH)
+                        recordExportStage(exportName, ExportStage.WRITE_SYNCED, phase, ExportOutcome.SUCCEEDED, facts())
+                    }) {
                     recordExportStage(exportName, ExportStage.WRITE_STARTED, phase, facts = facts())
-                    contentResolver.openOutputStream(destinationUri, "wt")
-                        ?: throw java.io.IOException("无法打开所选文件")
+                    val descriptor = try {
+                        contentResolver.openFileDescriptor(destinationUri, "rwt")
+                            ?: throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE)
+                    } catch (error: ExportDeliveryUnconfirmed) {
+                        throw error
+                    } catch (error: Exception) {
+                        throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE, error)
+                    }
+                    try {
+                        try {
+                            exportBackingFile(descriptor)
+                        } catch (error: Exception) {
+                            throw ExportDeliveryUnconfirmed(DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE, error)
+                        }
+                        writeDescriptor = descriptor
+                        ParcelFileDescriptor.AutoCloseOutputStream(descriptor)
+                    } catch (error: Exception) {
+                        runCatching { descriptor.close() }
+                        throw error
+                    }
                 }
                 written = true
                 recordExportStage(exportName, ExportStage.WRITE_COMPLETED, phase, ExportOutcome.SUCCEEDED, facts())
@@ -2601,10 +2729,36 @@ class MainActivity : Activity() {
                         readbackBytes = bytes
                         readbackHash = hash
                         recordExportStage(exportName, ExportStage.READBACK_MEASURED, phase, facts = facts())
+                        if (bytes == expectedBytes && hash == expectedHash)
+                            recordExportStage(exportName, ExportStage.READBACK_VERIFIED, phase, ExportOutcome.SUCCEEDED, facts())
                     },
+                    finalDelivery = SessionSampleArchiveManager.FinalDeliveryProbe(
+                        initial = chosen,
+                        syncedBytes = syncedBytes,
+                        syncedIdentityHash = syncedIdentityHash,
+                        queryDocument = {
+                            phase = ExportPhase.FINAL_DELIVERY
+                            exportDocumentEvidence(destinationUri)
+                        },
+                        reopenDescriptor = { reopenExportDescriptor(destinationUri) },
+                        onMetadata = { metadata ->
+                            observedDocument = metadata
+                            recordExportStage(exportName, ExportStage.FINAL_METADATA_MEASURED, phase, facts = facts())
+                        },
+                        onDescriptor = { bytes, identity ->
+                            finalDescriptorBytes = bytes
+                            finalDescriptorIdentityHash = identity
+                            recordExportStage(exportName, ExportStage.FINAL_DESCRIPTOR_OPENED, phase, facts = facts())
+                        },
+                        onReadback = { bytes, hash ->
+                            finalReadbackBytes = bytes
+                            finalReadbackHash = hash
+                            recordExportStage(exportName, ExportStage.FINAL_READBACK_MEASURED, phase, facts = facts())
+                        }
+                    ),
                     onVerified = {
                         verified = true
-                        recordExportStage(exportName, ExportStage.READBACK_VERIFIED, phase, ExportOutcome.SUCCEEDED, facts())
+                        recordExportStage(exportName, ExportStage.FINAL_DELIVERY_VERIFIED, phase, ExportOutcome.SUCCEEDED, facts())
                         phase = ExportPhase.CLEANUP
                     },
                     withSealedHistory = diagnostics::withSealedHistoryForExport
@@ -2622,7 +2776,17 @@ class MainActivity : Activity() {
                 cleanup to displayCleared
             }
             val destinationDisposition = result.exceptionOrNull()?.let { error ->
-                if (!verified && (!written || error is SessionSampleArchiveManager.ExportReadbackMismatch)) {
+                // Only a definite incomplete write or corrupt first readback on the same
+                // identified document may trigger deletion. A final-delivery uncertainty
+                // (including sync failure after copying) may conceal a valid file; retain it.
+                val sameDocument = initialDocument?.let { before ->
+                    runCatching { exportDocumentEvidence(destinationUri) }.getOrNull()?.let { after ->
+                        before.provider == after.provider && before.identityHash == after.identityHash &&
+                            before.displayNameHash == after.displayNameHash
+                    }
+                } == true
+                if (!verified && sameDocument && error !is ExportDeliveryUnconfirmed &&
+                    ((!written && copiedBytes != expectedBytes) || error is SessionSampleArchiveManager.ExportReadbackMismatch)) {
                     if (deleteIncompleteExport(destinationUri)) DestinationDisposition.REMOVED
                     else DestinationDisposition.NOT_REMOVED
                 } else if (verified) DestinationDisposition.VERIFIED_RETAINED
@@ -2644,11 +2808,12 @@ class MainActivity : Activity() {
                     if (!isFinishing && !isDestroyed) refreshScreen()
                     val failed = cleanup.failed + if (displayCleared) 0 else 1
                     Toast.makeText(this,
-                        "ZIP 已导出并校验；已清理 " + cleanup.deleted + " 项，保护性保留 " +
+                        "ZIP 已导出并完成最终校验；已清理 " + cleanup.deleted + " 项，保护性保留 " +
                             cleanup.retained + " 项，清理失败 " + failed + " 项", Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
                     val message = when {
                         verified -> "ZIP 已校验，但清理未完成；请检查剩余数据"
+                        error is ExportDeliveryUnconfirmed -> "ZIP 最终交付未确认（${error.code.name}）；快照与源数据保留，请检查目标文件"
                         failedFileRemoved -> "ZIP 保存失败，已清理无效文件；快照与源数据保留"
                         !written || error is SessionSampleArchiveManager.ExportReadbackMismatch ->
                             "ZIP 保存失败，目标可能为空或损坏且无法自动删除；请检查并重试"

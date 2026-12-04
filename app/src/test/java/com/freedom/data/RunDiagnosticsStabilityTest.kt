@@ -824,7 +824,8 @@ class RunDiagnosticsStabilityTest {
             // A corrupt readback must not authorize any cleanup.
             val rejected = runCatching {
                 SessionSampleArchiveManager.cleanupAfterVerifiedExport(
-                    receipt, byteArrayOf(1, 2, 3).inputStream(), samples, runs
+                    receipt, byteArrayOf(1, 2, 3).inputStream(), samples, runs,
+                    finalDelivery = localDelivery(destination)
                 ) { it(setOf("active")) }
             }
             assertTrue(rejected.isFailure)
@@ -832,7 +833,7 @@ class RunDiagnosticsStabilityTest {
             assertTrue(File(samples, "second.zip").isFile)
             assertTrue(legacy.isDirectory)
             assertTrue(active.isDirectory)
-            SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, destination.inputStream(), samples, runs) { it(setOf("active")) }
+            SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, destination.inputStream(), samples, runs, finalDelivery = localDelivery(destination)) { it(setOf("active")) }
             assertFalse(File(samples, "first.zip").exists())
             assertTrue(File(samples, "unsealed.zip").isFile)
             assertTrue(legacy.isDirectory) // Legacy evidence has no deletion-authorizing manifest.
@@ -897,7 +898,7 @@ class RunDiagnosticsStabilityTest {
         val rejected = runCatching {
             SessionSampleArchiveManager.cleanupAfterVerifiedExport(
                 recovered.receipt, byteArrayOf().inputStream(), samples, runs,
-                expectedBytes = recovered.sizeBytes, onVerified = { verified = true }) { it(emptySet()) }
+                expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), onVerified = { verified = true }) { it(emptySet()) }
         }
         assertTrue(rejected.exceptionOrNull() is SessionSampleArchiveManager.ExportReadbackMismatch)
         assertFalse(verified)
@@ -905,7 +906,7 @@ class RunDiagnosticsStabilityTest {
         assertTrue(archive.isFile)
         SessionSampleArchiveManager.cleanupAfterVerifiedExport(
             recovered.receipt, target.inputStream(), samples, runs,
-            expectedBytes = recovered.sizeBytes, onVerified = { verified = true }) { it(emptySet()) }
+            expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), onVerified = { verified = true }) { it(emptySet()) }
         assertTrue(verified)
         assertFalse(File(samples, "first.zip").exists())
         SessionSampleArchiveManager.discardPendingExport(directory, "stale-picker.zip")
@@ -974,6 +975,7 @@ class RunDiagnosticsStabilityTest {
                 manager.cleanupAfterVerifiedExport(receipt, bytes.inputStream(), samples, runs,
                     expectedBytes = pending.sizeBytes,
                     onReadback = { length, hash -> measured = length to hash },
+                    finalDelivery = localDelivery(archive),
                     onVerified = { verified = true }) {
                     historyEntered = true
                     it(emptySet())
@@ -994,6 +996,7 @@ class RunDiagnosticsStabilityTest {
                 override fun read(): Int { throw java.io.IOException("injected readback failure") }
             }, samples, runs, expectedBytes = pending.sizeBytes,
                 onReadback = { _, _ -> measuredBrokenRead = true },
+                finalDelivery = localDelivery(archive),
                 onVerified = { verifiedBrokenRead = true }) { fail("unreadable target must not enter cleanup") }
         }
         assertTrue(unreadable.isFailure)
@@ -1011,7 +1014,7 @@ class RunDiagnosticsStabilityTest {
             onReadback = { bytes, hash ->
                 assertEquals(receipt.zipSha256, hash)
                 order += "readback:$bytes"
-            }, onVerified = { order += "verified" }) {
+            }, finalDelivery = localDelivery(saved), onVerified = { order += "verified" }) {
             order += "cleanup"
             it(emptySet())
         }
@@ -1105,6 +1108,116 @@ class RunDiagnosticsStabilityTest {
         assertTrue(captures.isEmpty())
         assertEquals(1L, store.stats.captured)
     }
+
+    @Test fun finalDeliveryContradictionCannotAuthorizeAnyCleanupOrDiscard() {
+        val manager = SessionSampleArchiveManager
+        val root = temporary.newFolder("export-final-delivery")
+        val directory = File(root, "exports")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        val samples = File(root, "samples").apply { mkdirs() }
+        combinedArchiveSample(samples, "first", "none")
+        manager.prepareFreshExport(directory)
+        val archive = File(directory, "Freedom-运行诊断与会话采集-20261204-120000-006.zip")
+        val receipt = manager.createExportBundle(manager.listSealedArchives(samples), runs, archive, includeAllDiagnostics = true)
+        val pending = manager.savePendingExport(archive, receipt)
+        val target = File(root, "saved.zip")
+        val failedSync = runCatching {
+            manager.writePendingExport(pending, onFlushed = {
+                throw SessionSampleArchiveManager.ExportDeliveryUnconfirmed(
+                    SessionSampleArchiveManager.DeliveryFailure.WRITE_SYNC_FAILED)
+            }) { target.outputStream() }
+        }
+        assertEquals(SessionSampleArchiveManager.DeliveryFailure.WRITE_SYNC_FAILED,
+            (failedSync.exceptionOrNull() as? SessionSampleArchiveManager.ExportDeliveryUnconfirmed)?.code)
+        assertTrue(File(samples, "first.zip").exists())
+        assertTrue(archive.exists())
+        assertEquals(pending.sizeBytes, manager.writePendingExport(pending, onFlushed = {
+            (it as java.io.FileOutputStream).fd.sync()
+        }) { target.outputStream() })
+        val good = localDelivery(target)
+        val goodMetadata = good.queryDocument()
+        val actual = target.readBytes()
+        val modified = actual.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        val failure = SessionSampleArchiveManager.DeliveryFailure.DOCUMENT_SIZE_MISMATCH
+        fun reject(probe: SessionSampleArchiveManager.FinalDeliveryProbe,
+                   code: SessionSampleArchiveManager.DeliveryFailure) {
+            var firstMeasured = false
+            var authorized = false
+            var cleanupEntered = false
+            val result = runCatching {
+                manager.cleanupAfterVerifiedExport(receipt, target.inputStream(), samples, runs,
+                    expectedBytes = pending.sizeBytes, finalDelivery = probe,
+                    onReadback = { bytes, hash ->
+                        assertEquals(pending.sizeBytes, bytes)
+                        assertEquals(receipt.zipSha256, hash)
+                        firstMeasured = true
+                    }, onVerified = { authorized = true }) {
+                    cleanupEntered = true
+                    it(emptySet())
+                }
+            }
+            assertTrue(firstMeasured)
+            assertEquals(code, (result.exceptionOrNull() as? SessionSampleArchiveManager.ExportDeliveryUnconfirmed)?.code)
+            assertFalse(authorized)
+            assertFalse(cleanupEntered)
+            assertTrue(File(samples, "first.zip").exists())
+            assertTrue(archive.exists())
+            assertNotNull(manager.loadPendingExport(directory, archive.name))
+        }
+        reject(good.copy(queryDocument = { goodMetadata.copy(sizeBytes = 0L) }), failure)
+        reject(good.copy(queryDocument = { goodMetadata.copy(sizeBytes = null) }),
+            SessionSampleArchiveManager.DeliveryFailure.DOCUMENT_SIZE_UNCONFIRMED)
+        reject(good.copy(queryDocument = { goodMetadata.copy(identityHash = "c".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.DOCUMENT_IDENTITY_CHANGED)
+        reject(good.copy(queryDocument = { goodMetadata.copy(displayNameHash = "d".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.DOCUMENT_IDENTITY_CHANGED)
+        reject(good.copy(syncedBytes = null),
+            SessionSampleArchiveManager.DeliveryFailure.WRITE_DESCRIPTOR_SIZE_MISMATCH)
+        reject(good.copy(syncedIdentityHash = null),
+            SessionSampleArchiveManager.DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE)
+        reject(good.copy(reopenDescriptor = { SessionSampleArchiveManager.DescriptorReadback(
+            target.inputStream(), pending.sizeBytes, "d".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.FINAL_DESCRIPTOR_IDENTITY_MISMATCH)
+        reject(good.copy(reopenDescriptor = { SessionSampleArchiveManager.DescriptorReadback(byteArrayOf().inputStream(), 0L, "c".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.FINAL_DESCRIPTOR_SIZE_MISMATCH)
+        reject(good.copy(reopenDescriptor = { SessionSampleArchiveManager.DescriptorReadback(byteArrayOf().inputStream(), pending.sizeBytes, "c".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.FINAL_READBACK_MISMATCH)
+        reject(good.copy(reopenDescriptor = { SessionSampleArchiveManager.DescriptorReadback(modified.inputStream(), pending.sizeBytes, "c".repeat(64)) }),
+            SessionSampleArchiveManager.DeliveryFailure.FINAL_READBACK_MISMATCH)
+        var queries = 0
+        reject(good.copy(queryDocument = {
+            queries++
+            if (queries == 1) goodMetadata else goodMetadata.copy(sizeBytes = 0L)
+        }), failure)
+        assertEquals(2, queries)
+        // The happy path still enters the original sealed-source cleanup only after
+        // both metadata queries and the fresh descriptor read have finished.
+        val order = mutableListOf<String>()
+        val checked = good.copy(onMetadata = { order += "metadata" }, onDescriptor = { _, _ -> order += "descriptor" },
+            onReadback = { bytes, hash ->
+                assertEquals(pending.sizeBytes, bytes)
+                assertEquals(receipt.zipSha256, hash)
+                order += "final-read"
+            })
+        val cleanup = manager.cleanupAfterVerifiedExport(receipt, target.inputStream(), samples, runs,
+            expectedBytes = pending.sizeBytes, finalDelivery = checked, onVerified = { order += "authorized" }) {
+            order += "cleanup"
+            it(emptySet())
+        }
+        assertEquals(listOf("metadata", "descriptor", "final-read", "metadata", "authorized", "cleanup"), order)
+        assertEquals(1, cleanup.deleted)
+        assertFalse(File(samples, "first.zip").exists())
+    }
+
+    /** Local test document stand-in: actual file bytes and separately reopened stream.
+     * Android/provider semantics are not simulated by this fixture.
+     */
+    private fun localDelivery(file: File) = SessionSampleArchiveManager.FinalDeliveryProbe(
+        initial = SessionSampleArchiveManager.DocumentEvidence("test.local", "a".repeat(64), "b".repeat(64), 0L),
+        syncedBytes = file.length(), syncedIdentityHash = "c".repeat(64),
+        queryDocument = { SessionSampleArchiveManager.DocumentEvidence("test.local", "a".repeat(64), "b".repeat(64), file.length()) },
+        reopenDescriptor = { SessionSampleArchiveManager.DescriptorReadback(file.inputStream(), file.length(), "c".repeat(64)) }
+    )
 
     private fun combinedArchiveSample(root: File, id: String, diagnostic: String) {
         ZipOutputStream(File(root, "$id.zip").outputStream()).use { zip ->

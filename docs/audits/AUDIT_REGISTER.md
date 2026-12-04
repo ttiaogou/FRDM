@@ -474,3 +474,11 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 现有 SessionSampleArchiveManager 提供只读阶段观测契约，MainActivity 按实际 prepare/pack/publish/picker/恢复/写入/回读/清理/终态报告。统一使用原有有界展示日志及原真实运行的 recordInputForRun（仅该运行仍接受事件时）；无运行不创建虚假 run，导出为非页面故障，无窗口/节点/截图伪造。以生成的匿名事务 ID 关联同一运行中的 EXPORT Incident，精确重试/成功/取消推进原生命周期；明确非页面故障在原截图入口标 CAPTURE_NOT_APPLICABLE，节点状态注明 NON_PAGE_EXPORT_TRANSACTION，不占业务截图 worker。实际 copy 字节数与实际回读字节数/哈希分开，未取得的值为 UNOBSERVED；拒绝回调、取消、缺 URI、明确失败、回读未知和清理部分失败区分。记录不含 URI、源路径、聊天文本或异常原文，不增加日志文件、队列、容量或导出入口。
 - 已封存待保存 ZIP 不改写；打包完成后产生的阶段记录保留在原展示缓冲，下一次新综合导出可纳入；重试仍交付原字节。无活动运行时展示记录为现有进程内有界记录，进程被强杀后可能丢失，未新增持久日志体系；真实 SAF 提供者和 Android 生命周期仍需真机验证。
 - 复用 RunDiagnosticsStabilityTest 增加真实 copy 后 close 失败、0 字节/截断/同长度篡改回读、读取异常、验证后变化源拒绝删除、观测匿名关联及未知字节区别、非页面故障不申请截图和精确重试终态测试；保留第一批测试与既有 CI 入口。架构检查补充实际回读观测先于验证、原 run 精确入口及独立显示缓冲；现有业务能力证据 diagnostics 已关联该套件，不新增入口。CI PENDING，设备 NOT_RUN，退化注入为待 CI 执行的生产组件测试，不冒充 Android 真机。EX-F 留真机验收。
+
+
+## 2026-12-04 EX-G1/G2/G3/G4：P0 最终交付完整性保护（第一批）
+
+- PP 基线 `34e6cff7086e11a37fc91bb68575470208737124`，Freedom CI 47334839344 success。真机反馈三次目标 ZIP 0B 且手机端打不开；对照 20:40 独立 OCR ZIP 308102 字节、CRC 通过、8 个文件，SHA-256 `ad8fb9b65b2a725caa840d6f629d92741a7d3204e2545d2b6efc66aaf5fe3efe`。其 recent-display 证实 20:36 同一事务内部/复制/即时回读均 3160514 字节，哈希一致，随后 deleted=1、SUCCEEDED；对照包无业务归档和诊断历史。具体被删来源及目标实际归零机制未证实。不得将即时 URI 回读等同于最终交付。
+- 保留唯一 SAF ACTION_CREATE_DOCUMENT 与原打包、源指纹/封存门禁。选中文档 ID 与查询 ID 一致、名称/身份稳定（允许用户修改建议文件名）；rwt 常规文件描述符写入、flush、fd.sync、fstat 长度和匿名设备/inode 身份后关闭；原即时流回读仍执行。最终交付在清理入口内强制完成两次文档元数据核验（同一身份/名称/正数长度）及一次独立重新打开只读文件描述符的 fstat/匿名 backing 身份/字节/SHA-256 校验。任何未知、0、不同身份或不一致直接拒绝清理，保留待保存快照与源数据；不确定交付不主动删除可能有效的目标。provider authority、身份/名称哈希、同步长度、文档大小、最终描述符/回读长度和哈希、失败分类复用现有观测，无原始路径/URI。
+- Android SAF 提供者可能不支持 rwt、sync、文件 stat 或 SIZE 元数据；此时保守拒绝确认和清理，不绕过权限。两次读取仍由同一提供者服务，不等同于第三方文件管理器独立验证、云端持久性或永久可用；后续 G5 保留最近成功副本，EX-F 真机检查实际文件可打开/解压。已发生的历史丢失不可承诺恢复。
+- 现有 RunDiagnosticsStabilityTest/OcrProtectionTest 补齐强制最终门禁及实际本地文件 fixture；新增即时读回正确而文档 0/未知、身份/名称改变、同步异常/未同步、最终描述符 0/不同 backing 身份、后续读回 0/同长篡改、末次元数据归零注入及正常因果顺序。原断言不删除，架构门禁跟踪新的 rwt/sync/独立描述符/清理授权。CI PENDING、设备 NOT_RUN；第二批 G5/G6 未施工。

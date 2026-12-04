@@ -104,6 +104,70 @@ internal object SessionSampleArchiveManager {
     data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
     data class PendingExport(val archive: File, val receipt: ExportReceipt, val sizeBytes: Long)
     class ExportReadbackMismatch : IllegalStateException("已保存 ZIP 回读校验失败，原始数据未清理")
+    enum class DeliveryFailure {
+        DOCUMENT_IDENTITY_UNCONFIRMED, WRITE_DESCRIPTOR_NOT_FILE, WRITE_SYNC_FAILED,
+        WRITE_DESCRIPTOR_SIZE_MISMATCH, DOCUMENT_METADATA_UNAVAILABLE, DOCUMENT_IDENTITY_CHANGED,
+        DOCUMENT_SIZE_UNCONFIRMED, DOCUMENT_SIZE_MISMATCH, FINAL_DESCRIPTOR_UNAVAILABLE,
+        FINAL_DESCRIPTOR_SIZE_MISMATCH, FINAL_DESCRIPTOR_IDENTITY_MISMATCH, FINAL_READBACK_MISMATCH
+    }
+    class ExportDeliveryUnconfirmed(val code: DeliveryFailure, cause: Throwable? = null) :
+        IllegalStateException(code.name, cause)
+
+    /** These are observations of the chosen document, not a guessed public filesystem path. */
+    data class DocumentEvidence(val provider: String, val identityHash: String,
+                                val displayNameHash: String, val sizeBytes: Long?)
+    data class DescriptorReadback(val stream: InputStream, val statBytes: Long, val backingIdentityHash: String)
+    data class FinalDeliveryProbe(
+        val initial: DocumentEvidence,
+        val syncedBytes: Long?,
+        val syncedIdentityHash: String?,
+        val queryDocument: () -> DocumentEvidence,
+        val reopenDescriptor: () -> DescriptorReadback,
+        val onMetadata: (DocumentEvidence) -> Unit = {},
+        val onDescriptor: (Long, String) -> Unit = { _, _ -> },
+        val onReadback: (Long, String) -> Unit = { _, _ -> }
+    )
+
+    private fun deliveryCheck(condition: Boolean, failure: DeliveryFailure) {
+        if (!condition) throw ExportDeliveryUnconfirmed(failure)
+    }
+
+    /** A different descriptor is opened after the writer and the first readback are closed.
+     * The provider must report the same document and positive matching size both before and
+     * after that independent open. Missing/zero/unstable observations never authorize cleanup.
+     * SAF does not guarantee remote durability or future availability.
+     */
+    private fun verifyFinalDelivery(receipt: ExportReceipt, size: Long, probe: FinalDeliveryProbe) {
+        val first = probe.initial
+        deliveryCheck(first.provider.isNotBlank() &&
+            first.identityHash.matches(Regex("[a-f0-9]{64}")) &&
+            first.displayNameHash.matches(Regex("[a-f0-9]{64}")),
+            DeliveryFailure.DOCUMENT_IDENTITY_UNCONFIRMED)
+        deliveryCheck(probe.syncedBytes == size && size > 0L, DeliveryFailure.WRITE_DESCRIPTOR_SIZE_MISMATCH)
+        deliveryCheck(probe.syncedIdentityHash?.matches(Regex("[a-f0-9]{64}")) == true,
+            DeliveryFailure.WRITE_DESCRIPTOR_NOT_FILE)
+        fun verifyMetadata() {
+            val observed = probe.queryDocument()
+            probe.onMetadata(observed)
+            deliveryCheck(observed.provider == first.provider && observed.identityHash == first.identityHash &&
+                observed.displayNameHash == first.displayNameHash, DeliveryFailure.DOCUMENT_IDENTITY_CHANGED)
+            val reported = observed.sizeBytes
+            deliveryCheck(reported != null && reported >= 0L, DeliveryFailure.DOCUMENT_SIZE_UNCONFIRMED)
+            deliveryCheck(reported == size, DeliveryFailure.DOCUMENT_SIZE_MISMATCH)
+        }
+        verifyMetadata()
+        val reopened = probe.reopenDescriptor()
+        reopened.stream.use { input ->
+            probe.onDescriptor(reopened.statBytes, reopened.backingIdentityHash)
+            deliveryCheck(reopened.statBytes == size, DeliveryFailure.FINAL_DESCRIPTOR_SIZE_MISMATCH)
+            deliveryCheck(reopened.backingIdentityHash == probe.syncedIdentityHash,
+                DeliveryFailure.FINAL_DESCRIPTOR_IDENTITY_MISMATCH)
+            val (hash, bytes) = digestAndSize(input)
+            probe.onReadback(bytes, hash)
+            deliveryCheck(bytes == size && hash == receipt.zipSha256, DeliveryFailure.FINAL_READBACK_MISMATCH)
+        }
+        verifyMetadata()
+    }
 
     // One app-private retry slot; no additional export writer or evidence stream.
     private const val PENDING_NAME = "pending.json"
@@ -113,11 +177,13 @@ internal object SessionSampleArchiveManager {
     enum class ExportStage {
         STARTED, ARCHIVE_VERIFIED, PICKER_OPENED, PICKER_STATE_RESTORED, PICKER_RETURNED,
         TRANSACTION_RESTORED, RETRY_REQUESTED, WRITE_STARTED, WRITE_COMPLETED,
-        READBACK_MEASURED, READBACK_VERIFIED, CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
+        READBACK_MEASURED, READBACK_VERIFIED, DOCUMENT_IDENTIFIED, WRITE_SYNCED,
+        FINAL_METADATA_MEASURED, FINAL_DESCRIPTOR_OPENED, FINAL_READBACK_MEASURED,
+        FINAL_DELIVERY_VERIFIED, CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
     }
     enum class ExportPhase {
         PREPARE, PACKAGING, SNAPSHOT_PUBLISH, PICKER_LAUNCH, PICKER_CALLBACK,
-        TRANSACTION_RESTORE, RETRY_LOAD, WRITE, READBACK, CLEANUP
+        TRANSACTION_RESTORE, RETRY_LOAD, DOCUMENT_IDENTITY, WRITE, READBACK, FINAL_DELIVERY, CLEANUP
     }
     enum class ExportOutcome { OBSERVED, SUCCEEDED, FAILED, PARTIAL, CANCELLED, REJECTED }
     enum class DestinationDisposition { NOT_ATTEMPTED, REMOVED, NOT_REMOVED, UNCONFIRMED, VERIFIED_RETAINED }
@@ -132,7 +198,18 @@ internal object SessionSampleArchiveManager {
         val cleanup: CleanupResult? = null,
         val displayCleared: Boolean? = null,
         val pickerResultCode: Int? = null,
-        val errorType: String? = null
+        val errorType: String? = null,
+        val provider: String? = null,
+        val documentIdentityHash: String? = null,
+        val documentNameHash: String? = null,
+        val documentBytes: Long? = null,
+        val syncedBytes: Long? = null,
+        val syncedIdentityHash: String? = null,
+        val finalDescriptorBytes: Long? = null,
+        val finalDescriptorIdentityHash: String? = null,
+        val finalReadbackBytes: Long? = null,
+        val finalReadbackSha256: String? = null,
+        val deliveryFailure: DeliveryFailure? = null
     )
 
     /** Only generated transaction identities and measured facts enter the existing observation sink.
@@ -173,6 +250,17 @@ internal object SessionSampleArchiveManager {
             }
             facts.displayCleared?.let { append(";displayCleared=").append(it) }
             errorType?.let { append(";errorType=").append(it) }
+            facts.provider?.takeIf { it.matches(Regex("[A-Za-z0-9_.-]{1,120}")) }?.let { append(";provider=").append(it) }
+            facts.documentIdentityHash?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";documentIdentityHash=").append(it) }
+            facts.documentNameHash?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";documentNameHash=").append(it) }
+            append(";documentBytes=").append(facts.documentBytes ?: "UNOBSERVED")
+            append(";syncedBytes=").append(facts.syncedBytes ?: "UNOBSERVED")
+            facts.syncedIdentityHash?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";syncedIdentityHash=").append(it) }
+            append(";finalDescriptorBytes=").append(facts.finalDescriptorBytes ?: "UNOBSERVED")
+            facts.finalDescriptorIdentityHash?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";finalDescriptorIdentityHash=").append(it) }
+            append(";finalReadbackBytes=").append(facts.finalReadbackBytes ?: "UNOBSERVED")
+            facts.finalReadbackSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";finalReadbackSha256=").append(it) }
+            facts.deliveryFailure?.let { append(";deliveryFailure=").append(it.name) }
         }
         return RunDiagnosticInput(eventType = type, level = level, category = RunLogCategory.ARCHIVE,
             component = "CollectionExport", message = message, taskId = "COLLECTION_EXPORT",
@@ -259,6 +347,7 @@ internal object SessionSampleArchiveManager {
 
     /** Verify before opening the destination; the stream owner always closes it on failure. */
     fun writePendingExport(pending: PendingExport, onCopied: (Long) -> Unit = {},
+                           onFlushed: (OutputStream) -> Unit = {},
                            openOutput: () -> OutputStream): Long {
         verifyPendingArchive(pending)
         return openOutput().use { output ->
@@ -267,6 +356,7 @@ internal object SessionSampleArchiveManager {
             onCopied(copied)
             check(copied == pending.sizeBytes && copied > 0L) { "ZIP 实际复制字节数不一致" }
             output.flush()
+            onFlushed(output)
             copied
         }
     }
@@ -383,6 +473,7 @@ internal object SessionSampleArchiveManager {
         diagnosticsRunsDirectory: File,
         expectedBytes: Long? = null,
         onReadback: (Long, String) -> Unit = { _, _ -> },
+        finalDelivery: FinalDeliveryProbe,
         onVerified: () -> Unit = {},
         withSealedHistory: ((Set<String>) -> Unit) -> Unit
     ): CleanupResult {
@@ -390,6 +481,7 @@ internal object SessionSampleArchiveManager {
         onReadback(size, hash)
         if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)
             throw ExportReadbackMismatch()
+        verifyFinalDelivery(receipt, size, finalDelivery)
         onVerified()
         var deleted = 0
         var retained = 0

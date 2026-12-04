@@ -356,6 +356,13 @@ class OcrProtectionTest {
             assertTrue(manifest.contains("活动或未封存事务未打包"))
         }
 
+        val localMetadata = com.freedom.ui.logs.SessionSampleArchiveManager.DocumentEvidence(
+            "test.local", "a".repeat(64), "b".repeat(64), destination.length())
+        val finalDelivery = com.freedom.ui.logs.SessionSampleArchiveManager.FinalDeliveryProbe(
+            initial = localMetadata, syncedBytes = destination.length(), syncedIdentityHash = "c".repeat(64),
+            queryDocument = { localMetadata },
+            reopenDescriptor = { com.freedom.ui.logs.SessionSampleArchiveManager.DescriptorReadback(
+                destination.inputStream(), destination.length(), "c".repeat(64)) })
         var rejectedTamperedZip = false
         try {
             com.freedom.ui.logs.SessionSampleArchiveManager.cleanupAfterVerifiedExport(
@@ -363,6 +370,7 @@ class OcrProtectionTest {
                 savedZip = java.io.ByteArrayInputStream("not the exported archive".toByteArray()),
                 sampleRoot = sampleRoot,
                 diagnosticsRunsDirectory = diagnosticsRuns,
+                finalDelivery = finalDelivery,
                 withSealedHistory = { copy -> copy(emptySet()) },
             )
         } catch (_: IllegalStateException) {
@@ -376,6 +384,7 @@ class OcrProtectionTest {
             savedZip = destination.inputStream(),
             sampleRoot = sampleRoot,
             diagnosticsRunsDirectory = diagnosticsRuns,
+            finalDelivery = finalDelivery,
             withSealedHistory = { copy -> copy(emptySet()) },
         )
         assertEquals(1, cleanup.deleted)
