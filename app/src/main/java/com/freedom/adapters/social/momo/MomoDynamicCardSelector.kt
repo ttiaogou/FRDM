@@ -241,9 +241,14 @@ object MomoDynamicCardSelector {
                     val childCount = node.childCount
                     val hasSpans = textValue is Spanned &&
                         textValue.getSpans(0, textValue.length, ClickableSpan::class.java).isNotEmpty()
-                    val actions = node.actionList.map { it.id }
-                    val clickable = node.isClickable || AccessibilityNodeInfo.ACTION_CLICK in actions
-                    val longClick = node.isLongClickable || AccessibilityNodeInfo.ACTION_LONG_CLICK in actions
+                    val clickCapabilities = node.actionList.let { actions ->
+                        Pair(
+                            actions.any { it.id == AccessibilityNodeInfo.ACTION_CLICK },
+                            actions.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK },
+                        )
+                    }
+                    val clickable = node.isClickable || clickCapabilities.first
+                    val longClick = node.isLongClickable || clickCapabilities.second
                     // A normal content View declares both CLICK and LONG_CLICK in the real feed.
                     // The existing gesture is a single tap: a co-located long press is not a
                     // separate tap destination. Interaction attributes are only used for

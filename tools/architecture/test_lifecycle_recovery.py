@@ -1047,10 +1047,20 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
     def test_unattributedScrollRecoveryDoesNotSynthesizeTouchEndOrRepeatPreparation(self):
         workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
         fallback = workflow.split("internal fun handleManualInteractionFallback(", 1)[-1].split("private fun checkFeedListReturned()", 1)[0]
-        self.assertTrue(("eventType == AccessibilityEventType.VIEW_SCROLLED" in fallback))
-        self.assertTrue(("!evidence.hasIndependentTouchEvidence" in fallback))
-        self.assertTrue(("!accountBrowseSession.touchActive" in fallback))
-        self.assertTrue(("pauseAccountBrowse(" in fallback))
+        classifier = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEventClassifier.kt").read_text(encoding="utf-8")
+        tracked = classifier.split("fun isTrackedInteractionEvent(", 1)[-1].split("fun isVerifiedSelfClick(", 1)[0]
+        hint = classifier.split("fun isUnattributedObservationHint(", 1)[-1].split("fun classifyOrigin(", 1)[0]
+        self.assertIn("eventType == AccessibilityEventType.VIEW_SCROLLED", tracked)
+        self.assertIn("val eventType = event.type", fallback)
+        self.assertIn("if (!isTrackedInteractionEvent(eventType)) return", fallback)
+        self.assertIn("!evidence.hasIndependentTouchEvidence", hint)
+        self.assertIn("!touchActive", hint)
+        self.assertIn('"UNATTRIBUTED_TARGET_SCROLL"', hint)
+        for origin in ("InputOrigin.PHYSICAL_USER", "InputOrigin.EXTERNAL_INJECTED", "InputOrigin.SELF_INJECTED"):
+            self.assertIn(origin, hint)
+        self.assertIn("event.inputOriginDecision?.origin !in setOf(", hint)
+        self.assertRegex(fallback, r"val observationHint = interactionEventClassifier\.isUnattributedObservationHint\(\s*event, evidence, accountBrowseSession\.touchActive\s*\)")
+        self.assertIn('pauseAccountBrowse("$reason；停止危险操作并交由统一恢复观察", observationHint)', fallback)
         self.assertFalse(("onUserInteractionEnded()" in fallback))
         runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
         request = runtime.split("fun requestRecovery(", 1)[-1].split("fun beginNavigationRecovery(", 1)[0]

@@ -977,10 +977,24 @@ class BrowseGoldenClosureTest {
                     ?.contains("动态详情刚确认载入") == true
             )
             assertEquals(null, classifier.startupScrollSuppressionLog(scrollEvent, 12_000L, true, context))
-            assertTrue(
-                classifier.classifyOrigin(scrollEvent, 12_000L, true, context)
-                    .contains("作为用户手动操作候选")
+            val origin = classifier.classifyOrigin(scrollEvent, 12_000L, true, context)
+            assertTrue(origin.contains("来源未知"))
+            assertTrue(origin.contains("不认定为人工操作"))
+            val event = AccessibilityEventEnvelope(
+                scrollEvent, "pkg", "RecyclerView", emptySet(), 12_000L, emptyList(), null, null
             )
+            val diagnostic = AccountBrowseInteractionEvidenceClassifier(classifier)
+            val early = diagnostic.classifyTargetEvent(
+                AccessibilityEventEnvelope(
+                    scrollEvent, "pkg", "RecyclerView", emptySet(), 11_999L, emptyList(), null, null
+                ), 11_999L, true, context, 0L, ""
+            )
+            assertEquals("STARTUP_OR_LAYOUT_EVENT", early.category)
+            val late = diagnostic.classifyTargetEvent(event, 12_000L, true, context, 0L, "")
+            assertEquals("UNATTRIBUTED_TARGET_SCROLL", late.category)
+            assertFalse(late.hasIndependentTouchEvidence)
+            assertTrue(classifier.isUnattributedObservationHint(event, late, false))
+            assertFalse(classifier.isUnattributedObservationHint(event, late, true))
         }
 
         private fun context(

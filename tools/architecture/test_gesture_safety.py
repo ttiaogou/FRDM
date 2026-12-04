@@ -313,6 +313,7 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
     _command = "gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt"
     _touch = re.compile(r"(?:AccessibilityNodeInfo\.)?ACTION_(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)")
     _projection = re.compile("(?m)^[ \\t]*val scrollCapabilities = runCatching \\{\\s*listNode\\.actionList\\.let \\{ actions ->\\s*Pair\\(\\s*actions\\.any \\{ it\\.id == AccessibilityNodeInfo\\.ACTION_SCROLL_FORWARD \\},\\s*actions\\.any \\{ it\\.id == AccessibilityNodeInfo\\.ACTION_SCROLL_BACKWARD \\}\\s*\\)\\s*\\}\\s*\\}\\.getOrNull\\(\\)[ \\t]*$")
+    _click_projection = re.compile(r"(?m)^[ \t]*val clickCapabilities = node\.actionList\.let \{ actions ->\s*Pair\(\s*actions\.any \{ it\.id == AccessibilityNodeInfo\.ACTION_CLICK \},\s*actions\.any \{ it\.id == AccessibilityNodeInfo\.ACTION_LONG_CLICK \},\s*\)\s*\}[ \t]*$")
     _node = re.compile(r"NodeAction\.(?:CLICK|LONG_CLICK|SCROLL_FORWARD|SCROLL_BACKWARD)")
     _raw = tuple(re.compile(p) for p in (r"\bGestureCommand\b", r"\bGesturePoint\b", r"\bGesturePathCommand\b",
         r"\bGestureStrokeSpec\b", r"\bGestureSpec\b", r"\bGestureDispatchPurpose\b", r"\bGestureExecutor\b",
@@ -336,8 +337,11 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         for token in tokens:
             self.assertNotIn(token, source)
 
-    def has_touch_action(self, source):
-        return self._touch.search(self._projection.sub("", source)) is not None
+    def has_touch_action(self, source, allow_click_capabilities=False):
+        source = self._projection.sub("", source)
+        if allow_click_capabilities:
+            source = self._click_projection.sub("", source)
+        return self._touch.search(source) is not None
 
     # ArchitectureBoundaryTest#touchActionGuardDistinguishesOnlyBooleanScrollCapabilityReadFromActionUse
     def test_touchActionGuardDistinguishesOnlyBooleanScrollCapabilityReadFromActionUse(self):
@@ -359,13 +363,36 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
                        projection.replace("ACTION_SCROLL_FORWARD", "ACTION_CLICK")):
             self.assertTrue(self.has_touch_action(source))
 
+    # Only the card selector's exact boolean projection is read-only; raw action IDs,
+    # other consumers, and actual node actions remain forbidden.
+    def test_touchActionGuardDistinguishesBooleanCardClickCapabilityReadFromActionUse(self):
+        projection = "\n".join((
+            "val clickCapabilities = node.actionList.let { actions ->",
+            "    Pair(",
+            "        actions.any { it.id == AccessibilityNodeInfo.ACTION_CLICK },",
+            "        actions.any { it.id == AccessibilityNodeInfo.ACTION_LONG_CLICK },",
+            "    )",
+            "}",
+        ))
+        self.assertFalse(self.has_touch_action(projection, allow_click_capabilities=True))
+        self.assertTrue(self.has_touch_action(projection))
+        for source in ("val id = AccessibilityNodeInfo.ACTION_CLICK",
+                       "import android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK",
+                       projection + "\nnode.performAction(AccessibilityNodeInfo.ACTION_CLICK)",
+                       projection.replace("actions.any", "actions.first"),
+                       projection.replace("Pair(", "listOf("),
+                       projection.replace("ACTION_LONG_CLICK", "ACTION_SCROLL_FORWARD")):
+            self.assertTrue(self.has_touch_action(source, allow_click_capabilities=True))
+
     # ArchitectureBoundaryTest#allAutomatedScreenTapsAndScrollsUseCoordinateGesturesOnly
     def test_allAutomatedScreenTapsAndScrollsUseCoordinateGesturesOnly(self):
         files = self.files()
         violations = []
         for path in files:
             source = self.source(path)
-            if self.has_touch_action(source):
+            if self.has_touch_action(source, allow_click_capabilities=(
+                path == self._app + "adapters/social/momo/MomoDynamicCardSelector.kt"
+            )):
                 violations.append((path, "Android touch Action"))
             if self._node.search(source):
                 violations.append((path, "NodeAction touch enum"))
