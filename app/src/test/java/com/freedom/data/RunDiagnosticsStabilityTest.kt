@@ -1382,6 +1382,129 @@ class RunDiagnosticsStabilityTest {
         assertTrue(File(incident, "node_tree_status.json").isFile)
     }
 
+    @Test fun firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported() {
+        for (scenario in listOf("AI", "BROWSE", "QUEUE_LOSS", "PUBLISH_FAILED", "STAGE_SWITCH", "PARTIAL_BUDGET")) {
+            val browse = scenario == "BROWSE"
+            val dir = temporary.newFolder("resume-$scenario", "run")
+            val rolling = RunEventRollingStore(dir, normalLimit = 256L * 1024,
+                warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L, segmentLimit = 8192L)
+            val incidents = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+            val projection = RunBusinessCycleEvidence()
+            val main = if (browse) "ACCOUNT_BROWSE" else "AI_REPLY"
+            val task = if (browse) "ACCOUNT_BROWSE" else "AI_REPLY_PRIVATE_MESSAGES"
+            val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+            val starts = if (browse) BusinessCycleBoundary.BROWSE_STARTED else BusinessCycleBoundary.PRIVATE_STARTED
+            val closes = if (browse) BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED else BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED
+            var seq = 0L
+            fun boundary(fact: BusinessCycleBoundary, owner: String = task): RunDiagnosticEvent {
+                val component = if (fact == BusinessCycleBoundary.MAIN_READY ||
+                    fact == BusinessCycleBoundary.MAIN_SWITCHED) "RunSessionCoordinator"
+                    else if (browse) "AccountBrowseRuntime" else "AiReplyObservationRuntime"
+                val input = requireNotNull(projection.observe(fact.input(main, owner, 1L, component, "PROOF")))
+                return input.toEvent("run", ++seq, seq, seq).also { projection.noteBoundaryEvent(it) }
+            }
+            var lossEpoch = 0L
+            fun write(row: RunDiagnosticEvent, forceFault: Boolean = false): RunEventRollingStore.AppendResult {
+                incidents.observe(row, emptyList()) { rolling.cycleBefore(row) }
+                val fault = forceFault || RunIncidentEvidencePolicy.triggerLevel(row) != null ||
+                    incidents.hasIncidentForCycle(rolling.currentCycleStartId()) || row.component == "UnifiedRecovery"
+                val result = rolling.append(if (row.level == RunLogLevel.WARN) RunEventRollingStore.Lane.WARNING
+                    else RunEventRollingStore.Lane.NORMAL, RunDiagnosticEventJsonCodec.encode(row), row, lossEpoch, fault)
+                incidents.observeContinuation(row, lossEpoch, result) { rolling.publishedCycle(row) }
+                return result
+            }
+            fun recovery(type: String, trace: String, result: String, level: RunLogLevel,
+                         origin: BusinessCycleOrigin? = null): RunDiagnosticEvent {
+                val input = RunDiagnosticInput(type, level, RunLogCategory.TASK, "UnifiedRecovery", "proof",
+                    taskId = task, traceId = trace, requestGeneration = 1L, result = result, cycleOrigin = origin)
+                return requireNotNull(projection.observe(input)).toEvent("run", ++seq, seq, seq)
+            }
+            fun finishCycle(forceFault: Boolean = false): RunDiagnosticEvent {
+                if (browse) {
+                    write(boundary(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED))
+                    write(boundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED))
+                    write(boundary(BusinessCycleBoundary.BROWSE_BACK_ADMITTED))
+                } else write(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+                return boundary(closes).also { write(it, forceFault) }
+            }
+            write(boundary(BusinessCycleBoundary.MAIN_READY))
+            write(boundary(starts))
+            val opened = recovery("RECOVERY_TRANSACTION_OPENED", "recovery", "RECOVERING", RunLogLevel.WARN,
+                projection.capture("run", task, 1L))
+            write(opened)
+            val incident = File(dir, "incidents/incident-${opened.sequence}")
+            val latest = File(incident, "latest_evidence.json")
+            // Wrong identity is neither recovery nor a continuation permit.
+            write(recovery("RECOVERY_TRANSACTION_RESOLVED", "wrong", "ACTIVE", RunLogLevel.INFO))
+            assertFalse(latest.isFile)
+            val terminal = recovery("RECOVERY_TRANSACTION_RESOLVED", "recovery", "ACTIVE", RunLogLevel.INFO)
+            write(terminal)
+            assertFalse(JSONObject(latest.readText()).has("firstEffectiveCycle"))
+            val recoveredBoundary = finishCycle()
+            assertEquals("RECOVERY_BOUNDARY", recoveredBoundary.currentState)
+            assertFalse(JSONObject(latest.readText()).has("firstEffectiveCycle"))
+            if (scenario == "STAGE_SWITCH") {
+                write(boundary(BusinessCycleBoundary.MAIN_SWITCHED))
+                val proof = JSONObject(latest.readText()).getJSONObject("firstEffectiveCycle")
+                assertEquals("AUTHORITY_STAGE_CHANGED", proof.getString("status"))
+                assertFalse(proof.has("rows"))
+                incidents.finish()
+                continue
+            }
+            val first = boundary(starts)
+            write(first)
+            if (scenario == "QUEUE_LOSS") lossEpoch++
+            val process = RunDiagnosticInput("READ_PROCESS", RunLogLevel.INFO, RunLogCategory.TASK,
+                "Test", "first resumed process", taskId = task, cycleOrigin = projection.capture("run", task, 1L))
+                .toEvent("run", ++seq, seq, seq)
+            write(process)
+            if (scenario == "PARTIAL_BUDGET") repeat(12) {
+                val row = RunDiagnosticInput("READ_PROCESS", RunLogLevel.INFO, RunLogCategory.TASK,
+                    "Test", "x".repeat(3000), taskId = task, cycleOrigin = projection.capture("run", task, 1L))
+                    .toEvent("run", ++seq, seq, seq)
+                assertEquals(RunEventRollingStore.OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE, write(row).ordinaryAdmission)
+            }
+            val completed = finishCycle(forceFault = scenario == "PUBLISH_FAILED")
+            assertEquals("BOUNDARY_CONFIRMED", completed.currentState)
+            val frozen = latest.readText()
+            val doc = JSONObject(frozen)
+            assertEquals(terminal.eventId, doc.getJSONObject("event").getString("eventId"))
+            val proof = doc.getJSONObject("firstEffectiveCycle")
+            val expected = when (scenario) {
+                "QUEUE_LOSS" -> "QUEUE_LOSS_AFTER_RECOVERY_OPEN"
+                "PUBLISH_FAILED" -> "FIRST_CONFIRMED_CYCLE_NOT_PUBLISHED"
+                "PARTIAL_BUDGET" -> "FIRST_CONFIRMED_CYCLE_BOUNDARIES_FROZEN"
+                else -> "FIRST_CONFIRMED_CYCLE_FROZEN"
+            }
+            assertEquals(expected, proof.getString("status"))
+            if (scenario in setOf("QUEUE_LOSS", "PUBLISH_FAILED")) {
+                assertFalse(proof.has("rows"))
+                repeat(3) { write(boundary(starts)); finishCycle() }
+                assertEquals(frozen, latest.readText())
+                incidents.finish()
+                continue
+            }
+            assertTrue(frozen.contains(first.eventId))
+            if (scenario != "PARTIAL_BUDGET") assertTrue(frozen.contains(process.eventId))
+            else assertTrue(proof.getLong("availableRecords") > proof.getLong("frozenRecords"))
+            assertTrue(frozen.contains(completed.eventId))
+            repeat(10) { write(boundary(starts)); finishCycle() }
+            assertEquals(frozen, latest.readText())
+            assertFalse(RunEventRollingStore.sources(dir).any { it.readText().contains(first.eventId) })
+            assertTrue(latest.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+            incidents.finish()
+            incidents.writeNodeEvidenceStatuses(emptyMap())
+            RunEventRollingStore.seal(dir) { JSONObject(it).getLong("sequence") }
+            RunIncidentAiExport.writeSealedRun(dir, "run", 1L, 2000L, main, "STOPPED")
+            val export = JSONObject(File(incident, "recovery_result.json").readText())
+            assertEquals("EXPLICIT_TRANSACTION_TERMINAL", export.getString("status"))
+            assertEquals(expected, export.getString("firstEffectiveCycleStatus"))
+            assertEquals(first.sequence, export.getLong("firstEffectiveCycleOpeningSequence"))
+            assertEquals(completed.sequence, export.getLong("firstEffectiveCycleClosingSequence"))
+            assertTrue(RunIncidentEvidenceStore.files(dir).contains(latest))
+        }
+    }
+
     @Test fun postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene() {
         val dir = temporary.newFolder("post-recovery-node-only", "run")
         val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)

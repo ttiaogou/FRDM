@@ -1704,6 +1704,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             event.evidenceMissingReason != null || event.evidenceTruncated == true ||
             event.component == "UnifiedRecovery"
         val outcome = state.rollingStore.append(lane(event), line, bounded, cycleLossEpoch, faultContext)
+        runCatching {
+            state.incidentStore.observeContinuation(bounded, cycleLossEpoch, outcome) {
+                state.rollingStore.publishedCycle(bounded)
+            }
+        }.onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
         synchronized(this) {
             state.normalEvictedEvents += outcome.evictedRecords
             state.normalEvictedBytes += outcome.evictedBytes

@@ -50,6 +50,51 @@ internal class RunEventRollingStore(
         val availableRecords: Long = 0L,
         val rows: List<RunDiagnosticEvent> = emptyList()
     )
+    data class PublishedCycleEvidence(val availableRecords: Long, val rows: List<RunDiagnosticEvent>)
+
+    /**
+     * Read only the just-published immutable slot, in writer order. Keep every
+     * authoritative boundary ahead of representative process rows; the existing
+     * incident latest-proof cap also bounds this temporary selection.
+     */
+    fun publishedCycle(terminal: RunDiagnosticEvent): PublishedCycleEvidence? {
+        val stage = stageOf(terminal) ?: return null
+        val source = latest[stage.main] ?: return null
+        return runCatching {
+            check(source.file.isFile && source.file.length() == source.bytes && source.bytes in 1L..cycleLimit)
+            val boundaries = mutableListOf<RunDiagnosticEvent>()
+            val process = ArrayDeque<Pair<RunDiagnosticEvent, Int>>()
+            var boundaryBytes = 0
+            var processBytes = 0
+            var records = 0L
+            var priorSequence = -1L
+            source.file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { raw ->
+                    val row = RunDiagnosticEventJsonCodec.decode(org.json.JSONObject(raw))
+                    check(row.runId == terminal.runId && row.sequence > priorSequence)
+                    priorSequence = row.sequence
+                    records++
+                    val size = raw.toByteArray(Charsets.UTF_8).size + 1
+                    if (row.eventType == BusinessCycleBoundary.EVENT_TYPE) {
+                        boundaryBytes += size
+                        check(boundaryBytes <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+                        boundaries.add(row)
+                    } else if (size <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) {
+                        while (process.isNotEmpty() &&
+                            processBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+                            processBytes -= process.removeFirst().second
+                        process.addLast(row to size)
+                        processBytes += size
+                    }
+                }
+            }
+            check(records == source.records && source.file.length() == source.bytes &&
+                boundaries.lastOrNull()?.eventId == terminal.eventId && priorSequence == terminal.sequence &&
+                confirmedCycleRows(boundaries))
+            PublishedCycleEvidence(records, (boundaries + process.map { it.first }).sortedBy { it.sequence })
+        }.getOrNull()
+    }
+
     private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0,
                                var ordinaryRecords: Long = 0, var ordinaryBytes: Long = 0)
     private val spool = File(directory, SPOOL)
@@ -269,42 +314,6 @@ internal class RunEventRollingStore(
         }
     }
 
-    private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
-        if (event == null || event.eventType != BusinessCycleBoundary.EVENT_TYPE ||
-            event.inputOrigin != BusinessCycleBoundary.ORIGIN ||
-            event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED ||
-            event.level != RunLogLevel.INFO || event.category != RunLogCategory.TASK) return null
-        val generation = event.requestGeneration?.takeIf { it >= 0 } ?: return null
-        val main = when (event.taskId) {
-            "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
-            "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
-            else -> return null
-        }
-        if (event.inputOriginEvidence != main || event.requestId != "business-stage:$generation:$main") return null
-        return StageKey(event.runId, generation, main, requireNotNull(event.requestId))
-    }
-
-    private fun isCycleTrace(event: RunDiagnosticEvent, stage: StageKey): Boolean {
-        val serial = event.traceId.substringAfterLast(':').toLongOrNull() ?: return false
-        return serial > 0L && event.traceId == "business-cycle:${stage.generation}:$serial"
-    }
-
-    /** Presence of persisted evidence, not a second business completion decision. */
-    private fun hasWrittenBoundaryProof(pending: Candidate, terminal: BusinessCycleBoundary): Boolean {
-        val facts = pending.writtenFacts
-        return when (terminal) {
-            BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED ->
-                BusinessCycleBoundary.PRIVATE_STARTED in facts && BusinessCycleBoundary.PRIVATE_HANDOFF in facts
-            BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED ->
-                BusinessCycleBoundary.BROWSE_STARTED in facts &&
-                    (BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED in facts ||
-                        BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED in facts) &&
-                    BusinessCycleBoundary.BROWSE_BACK_ADMITTED in facts &&
-                    (BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED !in facts ||
-                        BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in facts)
-            else -> false
-        }
-    }
 
     init {
         require(normalLimit > 0 && warningLimit > 0 && criticalLimit > 0 && lifecycleLimit > 0)
@@ -425,7 +434,7 @@ internal class RunEventRollingStore(
                     }
                     normalBytes += bytes.size
                     if (event.currentState == "BOUNDARY_CONFIRMED") {
-                        if (hasWrittenBoundaryProof(pending, fact) && pending.openTransactions.isEmpty()) {
+                        if (hasWrittenBoundaryProof(pending.writtenFacts, fact) && pending.openTransactions.isEmpty()) {
                             val destination = File(spool, "normal-latest-${stage.main}.jsonl")
                             val old = latest[stage.main]
                             // Publish only after every admitted boundary/process row was written.
@@ -502,6 +511,75 @@ internal class RunEventRollingStore(
     }
 
     companion object {
+        private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
+            if (event == null || event.eventType != BusinessCycleBoundary.EVENT_TYPE ||
+                event.inputOrigin != BusinessCycleBoundary.ORIGIN ||
+                event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED ||
+                event.level != RunLogLevel.INFO || event.category != RunLogCategory.TASK) return null
+            val generation = event.requestGeneration?.takeIf { it >= 0 } ?: return null
+            val main = when (event.taskId) {
+                "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+                "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+                else -> return null
+            }
+            if (event.inputOriginEvidence != main || event.requestId != "business-stage:$generation:$main") return null
+            return StageKey(event.runId, generation, main, requireNotNull(event.requestId))
+        }
+
+        private fun isCycleTrace(event: RunDiagnosticEvent, stage: StageKey): Boolean {
+            val serial = event.traceId.substringAfterLast(':').toLongOrNull() ?: return false
+            return serial > 0L && event.traceId == "business-cycle:${stage.generation}:$serial"
+        }
+
+        /** Presence of persisted evidence, not a second business completion decision. */
+        private fun hasWrittenBoundaryProof(facts: Set<BusinessCycleBoundary>, terminal: BusinessCycleBoundary): Boolean {
+            return when (terminal) {
+                BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED ->
+                    BusinessCycleBoundary.PRIVATE_STARTED in facts && BusinessCycleBoundary.PRIVATE_HANDOFF in facts
+                BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED ->
+                    BusinessCycleBoundary.BROWSE_STARTED in facts &&
+                        (BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED in facts ||
+                            BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED in facts) &&
+                        BusinessCycleBoundary.BROWSE_BACK_ADMITTED in facts &&
+                        (BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED !in facts ||
+                            BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in facts)
+                else -> false
+            }
+        }
+
+
+        /** Shared persisted-boundary proof, also used when exporting incident evidence. */
+        fun confirmedCycleRows(rows: List<RunDiagnosticEvent>): Boolean {
+            val first = rows.firstOrNull() ?: return false
+            val last = rows.last()
+            val stage = stageOf(first) ?: return false
+            val opening = if (stage.main == "AI_REPLY") BusinessCycleBoundary.PRIVATE_STARTED
+                else BusinessCycleBoundary.BROWSE_STARTED
+            val terminal = if (stage.main == "AI_REPLY") BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED
+                else BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED
+            if (first.result != opening.name || first.currentState != "IN_PROGRESS" ||
+                stageOf(last) != stage || last.result != terminal.name || last.currentState != "BOUNDARY_CONFIRMED" ||
+                !isCycleTrace(first, stage) || rows.any {
+                    it.runId != first.runId || it.eventId.isBlank() ||
+                        (if (stage.main == "AI_REPLY") it.taskId !in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+                        else it.taskId != "ACCOUNT_BROWSE")
+                } ||
+                rows.zipWithNext().any { (a, b) -> a.sequence >= b.sequence } ||
+                rows.map { it.eventId }.toSet().size != rows.size) return false
+            val boundaryRows = rows.filter { it.eventType == BusinessCycleBoundary.EVENT_TYPE }
+            if (boundaryRows.any {
+                    stageOf(it) != stage || it.traceId != first.traceId ||
+                        it.currentState !in setOf("IN_PROGRESS", "BOUNDARY_CONFIRMED") ||
+                        (it.currentState == "BOUNDARY_CONFIRMED" && it.eventId != last.eventId) ||
+                        it.component != (if (stage.main == "AI_REPLY") "AiReplyObservationRuntime" else "AccountBrowseRuntime")
+                }) return false
+            val facts = boundaryRows.map {
+                runCatching { BusinessCycleBoundary.valueOf(it.result.orEmpty()) }.getOrNull()
+                    ?: return false
+            }.toSet()
+            return hasWrittenBoundaryProof(facts, terminal)
+        }
+
         private const val SPOOL = "event_segments"
         private const val SEALED = "events.jsonl"
         private const val TEMP = "events.jsonl.sealing"

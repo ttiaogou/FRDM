@@ -86,8 +86,8 @@ internal object RunIncidentAiExport {
             // Only the exact producer transaction key and recorded terminal sequence
             // can associate it; never infer recovery from another task or proximity.
             val transactionKey = event?.let(RunIncidentEvidencePolicy::transactionKey)
-            val latest = jsonFile(File(incident, "latest_evidence.json"))
-                ?.optJSONObject("event")
+            val latestDocument = jsonFile(File(incident, "latest_evidence.json"))
+            val latest = latestDocument?.optJSONObject("event")
                 ?.let { runCatching { RunDiagnosticEventJsonCodec.decode(it) }.getOrNull() }
             val terminalEvidence = listOfNotNull(latest, event).firstOrNull { proof ->
                 transactionKey != null && proof.sequence >= (event?.sequence ?: Long.MAX_VALUE) &&
@@ -108,6 +108,64 @@ internal object RunIncidentAiExport {
             if (selection.incidentId != null) terminalEvidence?.let {
                 selectedIncidentSequences.add(it.sequence)
             }
+            val continuation = latestDocument?.optJSONObject("firstEffectiveCycle")
+            val continuationRows = continuation?.optJSONArray("rows")?.let { array ->
+                runCatching {
+                    check(array.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+                    (0 until array.length()).map { RunDiagnosticEventJsonCodec.decode(array.getJSONObject(it)) }
+                }.getOrNull()
+            }
+            val continuationOpening = continuationRows?.firstOrNull()
+            val continuationEnd = continuationRows?.lastOrNull()
+            val continuationStatus = continuation?.optString("status")
+            val originalCycleRoot = if (continuationRows != null && event != null &&
+                !event.parentEventId.isNullOrBlank()) runCatching {
+                File(incident, "timeline.jsonl").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.mapNotNull { raw ->
+                        val row = JSONObject(raw)
+                        if (row.optString("phase") != "BEFORE") null
+                        else row.optJSONObject("event")?.let { RunDiagnosticEventJsonCodec.decode(it) }
+                    }.firstOrNull { it.eventId == event.parentEventId }
+                }
+            }.getOrNull() else null
+            val continuationVerified = transactionKey?.family == "RECOVERY" && outcome == "RESOLVED" &&
+                terminalEvidence != null && event != null && continuation != null &&
+                continuationRows != null && continuationOpening != null && continuationEnd != null &&
+                continuationStatus in setOf("FIRST_CONFIRMED_CYCLE_FROZEN", "FIRST_CONFIRMED_CYCLE_BOUNDARIES_FROZEN") &&
+                continuation.optLong("recoverySequence") == terminalEvidence.sequence &&
+                !event.parentEventId.isNullOrBlank() &&
+                continuation.optString("originalRootEventId") == event.parentEventId &&
+                capture?.optString("cycleBeforeRootEventId") == event.parentEventId &&
+                originalCycleRoot != null && originalCycleRoot.runId == runId &&
+                originalCycleRoot.sequence < event.sequence &&
+                originalCycleRoot.eventType == "BUSINESS_CYCLE_BOUNDARY" &&
+                originalCycleRoot.currentState == "IN_PROGRESS" &&
+                originalCycleRoot.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED") &&
+                originalCycleRoot.requestId == continuationOpening.requestId &&
+                originalCycleRoot.requestGeneration == event.requestGeneration &&
+                continuationOpening.eventId != event.parentEventId &&
+                continuationOpening.sequence > terminalEvidence.sequence &&
+                continuationOpening.runId == runId &&
+                continuationOpening.requestGeneration == event.requestGeneration &&
+                continuationOpening.inputOriginEvidence == (if (event.taskId == "ACCOUNT_BROWSE")
+                    "ACCOUNT_BROWSE" else if (event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS"))
+                    "AI_REPLY" else null) &&
+                continuation.optLong("frozenRecords") == continuationRows.size.toLong() &&
+                (if (continuationStatus == "FIRST_CONFIRMED_CYCLE_FROZEN")
+                    continuation.optLong("availableRecords") == continuationRows.size.toLong()
+                else continuation.optLong("availableRecords") > continuationRows.size.toLong()) &&
+                RunEventRollingStore.confirmedCycleRows(continuationRows)
+            val resumedStatus = when {
+                continuationVerified -> continuationStatus
+                continuationRows != null -> "MISMATCHED_CONTINUATION_PROOF"
+                continuationStatus != null && continuationStatus in setOf(
+                    "QUEUE_LOSS_AFTER_RECOVERY_OPEN", "AUTHORITY_STAGE_CHANGED", "SUPERSEDED_BY_RECOVERY",
+                    "FIRST_CONFIRMED_CYCLE_NOT_PUBLISHED", "FIRST_CONFIRMED_CYCLE_SOURCE_UNPROVEN",
+                    "FIRST_CONFIRMED_CYCLE_BOUNDARY_BUDGET", "NO_CONFIRMED_CYCLE_BEFORE_RUN_END") -> continuationStatus
+                else -> "NOT_RETAINED_OR_UNPROVEN"
+            }
+            if (selection.incidentId != null && continuationVerified)
+                continuationRows.orEmpty().forEach { selectedIncidentSequences.add(it.sequence) }
             val linkedPages = pages.mapNotNull { file ->
                 val doc = jsonFile(file) ?: return@mapNotNull null
                 val node = doc.optJSONObject("evidence") ?: return@mapNotNull null
@@ -358,6 +416,8 @@ internal object RunIncidentAiExport {
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
                 .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcomeSource", "TRANSACTION_STATE_NOT_BUSINESS_PROOF")
+                .put("firstEffectiveCycleStatus", resumedStatus)
+                .put("firstEffectiveCyclePath", if (continuationVerified) "latest_evidence.json" else JSONObject.NULL)
                 .put("terminalEvidenceStatus", terminalStatus)
                 .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
                 .put("terminalEvidencePath", terminalPath ?: JSONObject.NULL)
@@ -378,6 +438,12 @@ internal object RunIncidentAiExport {
                 .put("terminalEvidenceStatus", terminalStatus)
                 .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
                 .put("terminalEvidencePath", terminalPath ?: JSONObject.NULL)
+                .put("firstEffectiveCycleStatus", resumedStatus)
+                .put("firstEffectiveCyclePath", if (continuationVerified) "latest_evidence.json" else JSONObject.NULL)
+                .put("firstEffectiveCycleOpeningSequence", if (continuationVerified) continuationOpening?.sequence else JSONObject.NULL)
+                .put("firstEffectiveCycleClosingSequence", if (continuationVerified) continuationEnd?.sequence else JSONObject.NULL)
+                .put("firstEffectiveCycleFrozenRecords", if (continuationVerified) continuationRows?.size else JSONObject.NULL)
+                .put("firstEffectiveCycleAvailableRecords", if (continuationVerified) continuation?.optLong("availableRecords") else JSONObject.NULL)
                 .toString())
             if (canonical) {
                 writeAtomic(File(incident, "incident.json"), summary.toString())
@@ -410,6 +476,9 @@ internal object RunIncidentAiExport {
                 .put("terminalEvidenceStatus", terminalStatus)
                 .put("terminalEvidenceSequence", terminalEvidence?.sequence ?: JSONObject.NULL)
                 .put("terminalEvidencePath", terminalPath?.let { sourcePrefix + "/incidents/" + incident.name + "/" + it } ?: JSONObject.NULL)
+                .put("firstEffectiveCycleStatus", resumedStatus)
+                .put("firstEffectiveCyclePath", if (continuationVerified)
+                    sourcePrefix + "/incidents/" + incident.name + "/latest_evidence.json" else JSONObject.NULL)
                 .put("recoveryPath", sourcePrefix + "/incidents/" + incident.name + "/recovery_result.json")
                 .put("incidentPath", sourcePrefix + "/incidents/" + incident.name + "/incident.json")
                 .put("timelinePath", sourcePrefix + "/incidents/" + incident.name + "/timeline.jsonl")

@@ -557,6 +557,7 @@
       "neverTouchesRunOwnedByCurrentProcess",
       "opensCaptureThenExpiresWithoutNextBusinessEvent",
       "exactIncidentContinuationSurvivesWindowAndDoesNotVetoNewCycle",
+      "firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported",
       "incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow",
       "ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence",
       "postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene",

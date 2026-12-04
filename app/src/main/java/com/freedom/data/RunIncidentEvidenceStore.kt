@@ -89,7 +89,10 @@ internal class RunIncidentEvidenceStore(
         val frozenParents: MutableMap<String, Pair<String, Long>> = linkedMapOf(),
         var closeReason: String? = null,
         var relatedAfterLimited: Boolean = false,
-        var lastAfterSequence: Long = trigger.sequence
+        var lastAfterSequence: Long = trigger.sequence,
+        var continuationEpoch: Long? = null,
+        var continuationBlocked: String? = null,
+        var continuationFinished: Boolean = false
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -464,6 +467,135 @@ internal class RunIncidentEvidenceStore(
         // The BEFORE and AFTER row limits bound this index; no arbitrary history.
         if (event.eventId.isNotBlank() && capture.frozenParents.size < MAX_CONTEXT_RECORDS * 2 + 1)
             capture.frozenParents.putIfAbsent(event.eventId, event.taskId to event.sequence)
+    }
+
+    /**
+     * Called after the sole rolling writer has attempted persistence. A recovery
+     * terminal is not a business closure. Only the first subsequent complete
+     * published cycle of the same uninterrupted authority stage is eligible.
+     */
+    fun observeContinuation(event: RunDiagnosticEvent, lossEpoch: Long,
+                            outcome: RunEventRollingStore.AppendResult,
+                            published: () -> RunEventRollingStore.PublishedCycleEvidence?) {
+        for (capture in transactions) {
+            if (capture.key?.family != "RECOVERY" || capture.continuationFinished ||
+                capture.trigger.runId != event.runId) continue
+            val root = capture.cycleRoot
+            if (root == null || capture.trigger.parentEventId != root.eventId) continue
+            if (event.sequence == capture.trigger.sequence) {
+                capture.continuationEpoch = lossEpoch
+                continue
+            }
+            val epoch = capture.continuationEpoch ?: continue
+            if (event.sequence <= capture.trigger.sequence) continue
+            val main = root.inputOriginEvidence
+            val sameMain = if (main == "AI_REPLY")
+                event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+            else main == "ACCOUNT_BROWSE" && event.taskId == "ACCOUNT_BROWSE"
+            val sameGeneration = event.requestGeneration == root.requestGeneration
+            if (capture.continuationBlocked == null) {
+                val boundary = event.eventType == BusinessCycleBoundary.EVENT_TYPE &&
+                    event.inputOrigin == BusinessCycleBoundary.ORIGIN &&
+                    event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED
+                capture.continuationBlocked = when {
+                    lossEpoch != epoch -> "QUEUE_LOSS_AFTER_RECOVERY_OPEN"
+                    boundary && event.component == "RunSessionCoordinator" &&
+                        ((sameMain && sameGeneration && event.result in setOf("MAIN_SWITCHED",
+                            "MAIN_STOPPED", "MAIN_INTERRUPTED", "MAIN_UNCONFIRMED")) ||
+                            (event.result == "MAIN_READY" && event.currentState == "STAGE_READY" &&
+                                (event.requestGeneration ?: -1L) > (root.requestGeneration ?: -1L))) ->
+                        "AUTHORITY_STAGE_CHANGED"
+                    sameMain && sameGeneration && event.component == "UnifiedRecovery" &&
+                        event.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+                        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                        RunIncidentEvidencePolicy.transactionKey(event) != capture.key -> "SUPERSEDED_BY_RECOVERY"
+                    else -> null
+                }
+            }
+            val recovery = capture.transaction
+            if (recovery.state != Outcome.RESOLVED || recovery.recoveryConfirmedAt == null) continue
+            val blocked = capture.continuationBlocked
+            if (blocked != null) {
+                persistContinuation(capture, blocked)
+                continue
+            }
+            if (event.sequence <= recovery.lastEvidenceSequence || !sameMain || !sameGeneration ||
+                event.component != (if (main == "AI_REPLY") "AiReplyObservationRuntime" else "AccountBrowseRuntime") ||
+                event.eventType != BusinessCycleBoundary.EVENT_TYPE ||
+                event.inputOrigin != BusinessCycleBoundary.ORIGIN ||
+                event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED ||
+                event.requestId != root.requestId || event.currentState != "BOUNDARY_CONFIRMED") continue
+            // A first claimed closure with a missing/failed spool must not be
+            // silently replaced by a later convenient cycle.
+            if (outcome.status != RunEventRollingStore.Status.WRITTEN || outcome.publishedMainTask != main) {
+                persistContinuation(capture, "FIRST_CONFIRMED_CYCLE_NOT_PUBLISHED")
+                continue
+            }
+            val source = published()
+            val opening = source?.rows?.firstOrNull()
+            if (source == null || opening == null || opening.sequence <= recovery.lastEvidenceSequence ||
+                opening.eventId == root.eventId || opening.requestId != root.requestId ||
+                source.rows.lastOrNull()?.eventId != event.eventId ||
+                !RunEventRollingStore.confirmedCycleRows(source.rows)) {
+                persistContinuation(capture, "FIRST_CONFIRMED_CYCLE_SOURCE_UNPROVEN")
+                continue
+            }
+            persistContinuation(capture, "FIRST_CONFIRMED_CYCLE", source)
+        }
+    }
+
+    /** Extend the existing terminal envelope once, without replacing its event or cap. */
+    private fun persistContinuation(capture: OpenCapture, status: String,
+                                    source: RunEventRollingStore.PublishedCycleEvidence? = null) {
+        if (capture.continuationFinished) return
+        capture.continuationFinished = true
+        try {
+            val file = File(capture.directory, LATEST)
+            check(file.isFile && file.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+            val document = org.json.JSONObject(file.readText(Charsets.UTF_8))
+            val terminal = RunDiagnosticEventJsonCodec.decode(document.getJSONObject("event"))
+            val key = requireNotNull(capture.key)
+            check(terminal.sequence == capture.transaction.lastEvidenceSequence &&
+                RunIncidentEvidencePolicy.outcome(terminal, key) == Outcome.RESOLVED &&
+                !document.has("firstEffectiveCycle"))
+            val proof = org.json.JSONObject()
+                .put("status", status)
+                .put("recoverySequence", terminal.sequence)
+                .put("originalRootEventId", capture.cycleRoot?.eventId ?: org.json.JSONObject.NULL)
+            document.put("firstEffectiveCycle", proof)
+            if (source != null) {
+                val retained = source.rows.filter { it.eventType == BusinessCycleBoundary.EVENT_TYPE }.toMutableList()
+                fun update() {
+                    val rows = org.json.JSONArray()
+                    retained.sortedBy { it.sequence }.forEach { rows.put(org.json.JSONObject(encode(it))) }
+                    proof.put("rows", rows)
+                        .put("availableRecords", source.availableRecords)
+                        .put("frozenRecords", retained.size)
+                        .put("status", if (retained.size.toLong() == source.availableRecords)
+                            "FIRST_CONFIRMED_CYCLE_FROZEN" else "FIRST_CONFIRMED_CYCLE_BOUNDARIES_FROZEN")
+                }
+                update()
+                if (bytes(document.toString() + "\n") > RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) {
+                    proof.remove("rows")
+                    proof.put("frozenRecords", 0).put("status", "FIRST_CONFIRMED_CYCLE_BOUNDARY_BUDGET")
+                } else {
+                    for (row in source.rows.asReversed()) {
+                        if (row.eventType == BusinessCycleBoundary.EVENT_TYPE) continue
+                        retained.add(row)
+                        update()
+                        if (bytes(document.toString() + "\n") > RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) {
+                            retained.removeAt(retained.lastIndex)
+                            update()
+                        }
+                    }
+                }
+            }
+            val payload = document.toString() + "\n"
+            check(bytes(payload) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+            writeAtomic(file, payload)
+        } catch (_: Exception) {
+            stats = stats.copy(writeFailures = stats.writeFailures + 1)
+        }
     }
 
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
@@ -1048,6 +1180,10 @@ internal class RunIncidentEvidenceStore(
         drainScreenshot(sealing = true)
         open.toList().forEach { close(it, "RUN_ENDED") }
         for (capture in transactions) {
+            if (capture.key?.family == "RECOVERY" && capture.transaction.state == Outcome.RESOLVED &&
+                capture.cycleRoot != null && capture.trigger.parentEventId == capture.cycleRoot.eventId &&
+                !capture.continuationFinished)
+                persistContinuation(capture, capture.continuationBlocked ?: "NO_CONFIRMED_CYCLE_BEFORE_RUN_END")
             if (capture.transaction.state in Lifecycle.active) {
                 persistTransaction(capture, capture.transaction.copy(state = Outcome.UNRESOLVED,
                     endReason = "RUN_ENDED_WITHOUT_PROOF"), null)
