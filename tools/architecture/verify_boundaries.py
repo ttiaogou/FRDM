@@ -2348,6 +2348,14 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     def order(path: str, start: str, end: str | None, *tokens: str) -> str:
         source = section(path, start, end)
         source = re.sub(r"\s+", " ", source)
+        # Pure Boolean operand reorderings do not change the guarded transition.
+        for equivalent, canonical in (
+            ("terminationClaimed || retired || nowMs() - startedAtMs < budgetMs",
+             "retired || terminationClaimed || nowMs() - startedAtMs < budgetMs"),
+            ("escalated || finished", "finished || escalated"),
+            ("!escalated && !finished", "!finished && !escalated"),
+        ):
+            source = source.replace(equivalent, canonical)
         cursor = 0
         for token in tokens:
             index = source.find(token, cursor)
@@ -2357,47 +2365,133 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
             cursor = index + len(token)
         return source
 
+    def callback_outside_guard_lock(start: str, end: str, callback: str) -> None:
+        body = section(hard, start, end)
+        source = mask_kotlin_non_code(body)
+        callback_at = source.find(callback)
+        if callback_at < 0:
+            issues.append(f"L10 recovery callback missing from {start}")
+            return
+        lock_positions = [match.start() for match in re.finditer(r"synchronized\s*\(lock\)", source)]
+        if not lock_positions:
+            issues.append(f"L10 recovery state claim missing from {start}")
+            return
+        for lock_at in lock_positions:
+            open_at = source.find("{", lock_at)
+            if open_at < 0:
+                issues.append(f"L10 malformed recovery lock in {start}")
+                return
+            depth = 0
+            close_at = -1
+            for index in range(open_at, len(source)):
+                if source[index] == "{":
+                    depth += 1
+                elif source[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        close_at = index
+                        break
+            if close_at < 0 or open_at < callback_at < close_at:
+                issues.append(f"L10 recovery callback must run outside guard lock: {start}")
+                return
+
     order(ort, "fun <T> withInferenceDeadline(", "fun checkInferenceDeadline(",
           "check(activeRequest == null)", "val options = OrtSession.RunOptions()",
-          "options.setTerminate(true)", "activeRequest = scope", "DEADLINE_WATCHDOG.schedule(",
+          "options.setTerminate(true)", "activeRequest = scope", "scheduleElapsedDeadlineWatchdog(",
+          "DEADLINE_WATCHDOG, SystemClock::elapsedRealtime, dueAt", "deadline.requestTerminationIfDue()",
           "val result = run()", "deadline.complete()", "return result",
           "deadline.retire()", "watchdog.cancel(false)", "deadline.retire()",
-          "activeRequest = null", "options.close()")
+          "activeRequest = null", "closeOcrNativeResource(", "options.close()")
     order(ort, "fun runSession(", "companion object",
           "scope.deadline.checkActive()", "OnnxTensor.createTensor(",
           "scope.deadline.checkActive()", "session.run(mapOf(inputName to tensor), scope.options)",
           "tensor.close()", "scope.deadline.checkActive()", "result.close()")
-    # Local deadline decisions are exercised by the required OCR behavior cases.
-    # Keep the transition/callback ordering and the cross-component wiring here.
+    order(ort, "fun runSession(", "companion object",
+          "result.close()", "deadline.checkActive()", "deadline.recordCompletedProgress(progressSequence, modelName)")
+    order(deadline, "fun recordCompletedProgress(", "fun requestTerminationIfDue(",
+          "checkActive()", "sequence <= lastProgressSequence", "softDeadlineAtMs = min(totalDeadlineAtMs",
+          "budgetMs = (softDeadlineAtMs - startedAtMs)")
+    for required in ("TOTAL_BUDGET_MS = 30_000L", "HOT_INFERENCE_BUDGET_MS = 5_000L",
+                     "NO_PROGRESS_BUDGET_MS = 5_000L", "EXIT_GRACE_MS = 2_000L",
+                     "hostDeadlineElapsedMs?.let", "hostDeadlineElapsedMs ="):
+        source = code_by_path.get(deadline, "") + code_by_path.get(service, "")
+        if required not in source:
+            issues.append(f"L10 OCR deadline contract missing: {required}")
+    if "if (!deadline.isHardExitDue()) return null" not in code_by_path.get(hard, ""):
+        issues.append("L10 recovery guard must observe the shared inference deadline")
+    if "EXTRA_HOST_REQUEST_DEADLINE_ELAPSED_MS" not in code_by_path.get(manager, ""):
+        issues.append("L10 OCR host request deadline must cross the plugin boundary")
+    if "requestDeadlineElapsedMs = batchDeadlineElapsedAt" not in code_by_path.get(processor, ""):
+        issues.append("L10 Momo OCR retries must share one absolute batch deadline")
     order(deadline, "fun requestTerminationIfDue(", "fun checkActive(",
-          "expired = true", "terminate()", "return true")
-    order(deadline, "fun complete(", "fun retire(", "checkActive()", "retired = true")
-    order(hard, "fun escalateOnce(", "fun finish(",
-          "escalated = true", "escalate(reason)")
+          "val claimed = synchronized(this)", "if (retired || terminationClaimed || nowMs() - startedAtMs < budgetMs) return false",
+          "if (status == Status.ACTIVE) freezeTimeoutLocked()", "terminationClaimed = true",
+          "try { terminate() } finally", "terminationExited.countDown()", "return true")
+    order(deadline, "fun checkActive(", "fun complete(",
+          "requestTerminationIfDue()", "if (terminationClaimed) throw timeoutExceptionLocked()",
+          "if (nowMs() - startedAtMs >= budgetMs) throw timeoutExceptionLocked()")
+    order(deadline, "fun retire(", "companion object", "synchronized(this)", "retired = true",
+          "terminationClaimed", "if (!mustAwaitTermination) return", "terminationExited.await()")
+    order(deadline, "fun scheduleElapsedDeadlineWatchdog(", None,
+          "(dueAtMs - nowMs()).coerceIn(0L, ELAPSED_DEADLINE_RECHECK_MS)",
+          "val task = Runnable", "try {", "if (nowMs() >= dueAtMs) onDue()",
+          "else if (recheckBeforeDue) onDue()", "catch (failure: Throwable)",
+          "runCatching { onFailure(failure) }", "executor.scheduleWithFixedDelay(", "task,",
+          "ELAPSED_DEADLINE_RECHECK_MS = 250L")
+    order(deadline, "fun complete(", "fun hardDeadlineAtMs(", "checkActive()", "status = Status.COMPLETED", "retired = true")
+    order(deadline, "private fun freezeTimeoutLocked()", "private fun timeoutExceptionLocked(",
+          "timeoutKind = when", "hostSoftDeadlineAtMs", "OcrInferenceTimeoutKind.HOST_REQUEST",
+          "localTotalDeadlineAtMs", "OcrInferenceTimeoutKind.TOTAL_BUDGET",
+          "OcrInferenceTimeoutKind.NO_PROGRESS")
+    order(deadline, "private fun timeoutExceptionLocked(", "companion object",
+          "timeoutKind ?: OcrInferenceTimeoutKind.NO_PROGRESS")
+    order(hard, "fun escalateOnce(", "fun finish()",
+          "val claimed = synchronized(lock)", "if (finished || escalated) false",
+          "escalated = true", "if (!claimed) return false", "escalate(reason)")
+    order(hard, "fun escalateIfDue()", "fun observeInferenceDeadline(",
+          "val reason = synchronized(lock)", "if (finished || escalated) return false",
+          "dueReasonLocked()?.also { escalated = true; escalationReason = it }", "} ?: return false", "escalate(reason)")
+    callback_outside_guard_lock("fun escalateIfDue()", "fun observeInferenceDeadline(", "escalate(reason)")
+    callback_outside_guard_lock("private fun escalateOnce(", "fun finish()", "escalate(reason)")
+    callback_outside_guard_lock("fun finish()", "companion object", "reason?.let(escalate)")
     order(hard, "companion object", None,
           "HARD_EXIT_BUDGET_MS = OcrInferenceDeadline.HOT_INFERENCE_BUDGET_MS + EXIT_GRACE_MS")
-    order(hard, "fun escalateIfDue(", "fun escalateReleaseFailure(",
-          "return escalateOnce(")
-    order(hard, "fun finish(", "companion object",
-          "escalateIfDue()", "finished = true", "return !escalated")
+    order(hard, "private fun dueReasonLocked()", "private fun escalateOnce(",
+          "val deadline = inferenceDeadline", "if (phase == Phase.INFERENCE && deadline != null)",
+          "if (!deadline.isHardExitDue()) return null", "return", 
+          "val budgetMs = if (phase == Phase.COLD_LOAD) COLD_LOAD_BUDGET_MS else HARD_EXIT_BUDGET_MS",
+          "if (nowMs() - startedAtMs < budgetMs) return null",
+          "return if (phase == Phase.COLD_LOAD)")
+    order(hard, "fun finish()", "companion object",
+          "val safeExit = synchronized(lock)", "if (!finished && !escalated)",
+          "reason = dueReasonLocked()", "finished = true", "!escalated",
+          "reason?.let(escalate)", "return safeExit")
     order(hard, "companion object", None, "COLD_LOAD_BUDGET_MS = 30_000L")
     order(service, "fun recognizeBitmap(", "fun <T> withColdLoadRecovery(",
           "synchronized(engineLock)", "check(!PROCESS_QUARANTINED.get())",
           "val acquisition = withColdLoadRecovery(requestId)",
           "modelManager.ensureInstalled(modelId)", "engineHolder.get(files, options)", "acquired",
-          "val inferenceStartedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(inferenceStartedAt",
-          "restartOcrPluginProcess(requestId, reason)",
-          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
-          "acquisition.engine.recognize(bitmap, acquisition.detMaxSideLimit, requestId, inferenceStartedAt)",
+          "val inferenceStartedAt = SystemClock.elapsedRealtime()", "armRecoveryWatchdog(",
+          "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE",
+          "acquisition.engine.recognizeWithDeadline(bitmap, acquisition.detMaxSideLimit, requestId, inferenceDeadline)",
+          "catch (cleanup: OcrNativeCleanupFailure)", "recovery.escalateReleaseFailure()",
+          "throw IllegalStateException(OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL)",
           "catch (timeout: OcrInferenceTimeout)", "engineHolder.isolateAfterTimeout(acquisition)",
           "if (!released) recovery.escalateReleaseFailure()", "throw timeout",
-          "recovery.finish()", "hardWatchdog.cancel(false)", "if (!safeExit) throw OcrInferenceTimeout()")
-    order(service, "fun <T> withColdLoadRecovery(", "fun restartOcrPluginProcess(",
-          "val startedAt = SystemClock.elapsedRealtime()", "OcrEngineRecoveryGuard(",
-          "restartOcrPluginProcess(requestId, reason)", "OcrEngineRecoveryGuard.Phase.COLD_LOAD",
-          "RECOVERY_WATCHDOG.schedule(", "recovery.escalateIfDue()",
-          "OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS", "return acquire()",
-          "recovery.finish()", "coldWatchdog.cancel(false)", "if (!safeExit) throw OcrColdLoadTimeout()")
+          "recovery.finish()", "hardWatchdog.cancel(false)",
+          "if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))")
+    order(service, "fun <T> withColdLoadRecovery(", "fun armRecoveryWatchdog(",
+          "val startedAt = SystemClock.elapsedRealtime()", "armRecoveryWatchdog(",
+          "requestId, startedAt, OcrEngineRecoveryGuard.Phase.COLD_LOAD", "return acquire()",
+          "recovery.finish()", "coldWatchdog.cancel(false)",
+          "if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))")
+    order(service, "fun armRecoveryWatchdog(", "fun restartOcrPluginProcess(",
+          "if (phase == OcrEngineRecoveryGuard.Phase.COLD_LOAD)", "OcrEngineRecoveryGuard.COLD_LOAD_BUDGET_MS",
+          "else OcrEngineRecoveryGuard.HARD_EXIT_BUDGET_MS", "val dueAt = inferenceDeadline?.hardDeadlineAtMs() ?: (startedAt + budgetMs)",
+          "OcrEngineRecoveryGuard(startedAt, SystemClock::elapsedRealtime",
+          "restartOcrPluginProcess(requestId, reason, phase, inferenceDeadline?.snapshot()?.hardDeadlineAtMs ?: dueAt, armedElapsed, armedUptime)", "}, phase, inferenceDeadline)",
+          "scheduleElapsedDeadlineWatchdog(", "RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt",
+          "recovery.escalateIfDue()", "recovery to watchdog", "watchdog.cancel(false)", "throw failure")
     order(service, "fun restartOcrPluginProcess(", "fun <T> traceStage(",
           "PROCESS_QUARANTINED.set(true)", "android.os.Process.killProcess(android.os.Process.myPid())")
     order(service, "companion object", None, "RECOVERY_WATCHDOG = ScheduledThreadPoolExecutor(1)")
@@ -2416,18 +2510,23 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "typed.failureKind.requiresFreshOcrObservation()", "throw typed",
           "typed.failureKind.isRetryable()", "continue")
     order(manager, "fun Exception.asOcrPluginException(", "fun toLineResult(",
-          "isColdLoadTimeoutSignal(this)", "OcrPluginFailureKind.OCR_TIMEOUT")
+          "ocrPluginFailureKindFromSignal(this)", "OcrPluginFailureKind.OCR_INPUT_INVALID",
+          "OcrPluginFailureKind.UNKNOWN")
     order(processor, "fun recognize(", "fun recognizeNext(",
           "batchAdmission.tryAcquire()", "if (batchLease == null)",
           "admissionDeferred = true", "recognitionReuse.begin()",
           "if (!validResult.invalidated", "recognitionReuse.publish(",
           "timeoutRunnable = Runnable", "ocrManager.markTimedOut(", "deliver(MomoChatOcrResult(",
           "executor.execute", "recognizeNext(", "finally", "batchLease.close()")
-    timeout = section(processor, "timeoutRunnable = Runnable", "if (!timeoutHandler.postDelayed")
+    timeout = section(processor, "timeoutRunnable = Runnable", "val remainingBatchMs = batchDeadlineElapsedAt - SystemClock.elapsedRealtime()")
     if "batchLease.close()" in timeout or "bitmap.recycle()" in timeout:
         issues.append("L10 caller timeout may not release a live worker or bitmap")
+    order(processor, "val remainingBatchMs = batchDeadlineElapsedAt - SystemClock.elapsedRealtime()",
+          "val rootBounds = batch.coordinateRootBounds", "if (remainingBatchMs <= 0L)", "timeoutRunnable.run()", "batchLease.close()")
+
     order(processor, "fun recognizeNext(", "fun recognizeCrop(",
-          "failure.failureKind.requiresFreshOcrObservation()", "crop.recycle()",
+          "kind?.recoveryAction()", "OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION",
+          "retryableFailure = true", "crop.recycle()",
           "onComplete(MomoChatOcrResult(", "invalidated = true", "return",
           "recognizeNext(")
     order(gate, "fun tryAcquire(", "internal class Lease",

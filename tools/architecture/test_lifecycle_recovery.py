@@ -265,51 +265,20 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
     def test_l10_ocr_recovery_guard_accepts_current_graph(self):
         self.assertEqual(guard.ocr_recovery_boundary_violations(self.recovery_code), [])
 
-        # Local equivalent rewrites must not freeze a particular Boolean expression.
-        # The snippets replace bounded method sections in a copy, not production files.
+        # Preserve the PP-DEV equivalence contract without reintroducing the retired fixed deadline.
         plugin = "ocr-plugin/src/main/java/"
-        deadline = plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt"
-        hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
         code = dict(self.recovery_code)
-        for path, start, end, equivalent in (
-            (deadline, "fun requestTerminationIfDue(", "fun checkActive(", """
-                fun requestTerminationIfDue(): Boolean {
-                    if (expired || retired || nowMs() - startedAtMs < budgetMs) { return false }
-                    expired = true
-                    terminate()
-                    return true
-                }
-                @Synchronized
-                """),
-            (hard, "fun escalateOnce(", "fun finish(", """
-                fun escalateOnce(reason: String): Boolean {
-                    if (escalated || finished) { return false }
-                    escalated = true
-                    escalate(reason)
-                    return true
-                }
-                @Synchronized
-                """),
-            (hard, "fun escalateIfDue(", "fun escalateReleaseFailure(", """
-                fun escalateIfDue(): Boolean {
-                    val budgetMs = if (phase == Phase.INFERENCE) HARD_EXIT_BUDGET_MS else COLD_LOAD_BUDGET_MS
-                    if (nowMs() - startedAtMs < budgetMs) { return false }
-                    return escalateOnce(if (phase == Phase.COLD_LOAD) "COLD_LOAD_DEADLINE_EXPIRED" else "EXIT_GRACE_EXPIRED")
-                }
-                @Synchronized
-                """),
-            (hard, "fun finish(", "companion object", """
-                fun finish(): Boolean {
-                    if (!escalated && !finished) { escalateIfDue() }
-                    finished = true
-                    return !escalated
-                }
-                """),
+        for path, old, equivalent in (
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt",
+             "retired || terminationClaimed || nowMs() - startedAtMs < budgetMs",
+             "terminationClaimed || retired || nowMs() - startedAtMs < budgetMs"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "finished || escalated", "escalated || finished"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "!finished && !escalated", "!escalated && !finished"),
         ):
-            source = code[path]
-            first = source.index(start)
-            last = source.index(end, first + len(start))
-            code[path] = source[:first] + guard.mask_kotlin_non_code(equivalent) + source[last:]
+            self.assertIn(old, code[path])
+            code[path] = code[path].replace(old, equivalent)
         self.assertEqual(guard.ocr_recovery_boundary_violations(code), [])
 
     def test_l10_ocr_recovery_guard_rejects_unsafe_bypasses(self):
@@ -325,20 +294,34 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
         coordinator = business + "ChatMessageReadCoordinator.kt"
         for path, old, new in (
             (ort, "options.setTerminate(true)", "Unit"),
+            (ort, "scheduleElapsedDeadlineWatchdog(", "unsafeScheduler("),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "terminationExited.await()", "Unit"),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "if (nowMs() >= dueAtMs) onDue()", "onDue()"),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "terminationClaimed = true", "terminationClaimed = false"),
+            (plugin + "com/paddle/ocr/engine/OcrInferenceDeadline.kt", "timeoutKind ?: OcrInferenceTimeoutKind.NO_PROGRESS", "OcrInferenceTimeoutKind.TOTAL_BUDGET"),
+            (service, "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.INFERENCE", "requestId, inferenceStartedAt, OcrEngineRecoveryGuard.Phase.COLD_LOAD"),
+            (service, "recovery.escalateReleaseFailure()", "Unit"),
+            (service, "RECOVERY_WATCHDOG, SystemClock::elapsedRealtime, dueAt", "OTHER_WATCHDOG, SystemClock::elapsedRealtime, dueAt"),
             (ort, "session.run(mapOf(inputName to tensor), scope.options)", "session.run(mapOf(inputName to tensor))"),
             (ort, "deadline.complete()", "Unit"),
             (service, "android.os.Process.killProcess(android.os.Process.myPid())", "android.os.Process.killProcess(1)"),
             (service, "engineHolder.isolateAfterTimeout(acquisition)", "true"),
             (service, "if (!released) recovery.escalateReleaseFailure()", "Unit"),
-            (service, "if (!safeExit) throw OcrInferenceTimeout()", "Unit"),
+            (service, "if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))", "Unit"),
             (service, "val acquisition = withColdLoadRecovery(requestId)", "val acquisition = run"),
             (service, "OcrEngineRecoveryGuard.Phase.COLD_LOAD", "OcrEngineRecoveryGuard.Phase.INFERENCE"),
-            (service, "if (!safeExit) throw OcrColdLoadTimeout()", "Unit"),
-            (manager, "isColdLoadTimeoutSignal(this)", "false"),
+            (service, "if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))", "Unit"),
+            (manager, "ocrPluginFailureKindFromSignal(this)", "null"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "reason?.let(escalate)", "Unit"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "        escalate(reason)\n        return true", "        synchronized(lock) { escalate(reason) }\n        return true"),
+            (plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt",
+             "if (!deadline.isHardExitDue()) return null", "if (true) return null"),
             (holder, "cachedEngine === acquisition.engine && engineCreateCount == acquisition.creationCount", "true"),
             (manager, "typed.failureKind.requiresFreshOcrObservation()", "false"),
             (processor, "timeoutRunnable = Runnable {", "timeoutRunnable = Runnable {\\n                    batchLease.close()"),
-            (processor, "failure.failureKind.requiresFreshOcrObservation()", "false"),
+            (processor, "OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION", "OcrRecoveryAction.FAIL_CURRENT_INPUT"),
             (coordinator, "else if (onRejectedResult())", "else if (false)"),
             (runtime, "if (batch.status == MessageReadStatus.WINDOW_STALE) return false", "Unit"),
             (runtime, "if (hasProtectedSendInspection()) return", "Unit"),
@@ -352,18 +335,32 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
                 code[path] = code[path].replace(old, new)
                 self.assertTrue(guard.ocr_recovery_boundary_violations(code))
 
-        # Removing the completion deadline check must still fail the wiring guard.
-        # Mutate the call inside finish only, not its declaration or another caller.
+        # Each completion gate must independently reject late success.
+        signal = "if (!safeExit) throw IllegalStateException(recoveryFailureSignal(recovery.failureReason()))"
+        for start, end in (
+            ("fun recognizeBitmap(", "fun <T> withColdLoadRecovery("),
+            ("fun <T> withColdLoadRecovery(", "fun armRecoveryWatchdog("),
+        ):
+            with self.subTest(phase=start):
+                code = dict(self.recovery_code)
+                source = code[service]
+                a = source.index(start)
+                b = source.index(end, a + len(start))
+                body = source[a:b]
+                self.assertIn(signal, body)
+                code[service] = source[:a] + body.replace(signal, "Unit", 1) + source[b:]
+                self.assertTrue(guard.ocr_recovery_boundary_violations(code))
+
         hard = plugin + "com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt"
         code = dict(self.recovery_code)
         source = code[hard]
         start = source.index("fun finish(")
         end = source.index("companion object", start)
         body = source[start:end]
-        self.assertIn("escalateIfDue()", body)
-        code[hard] = source[:start] + body.replace("escalateIfDue()", "Unit", 1) + source[end:]
+        self.assertIn("reason = dueReasonLocked()", body)
+        code[hard] = source[:start] + body.replace("reason = dueReasonLocked()", "reason = null", 1) + source[end:]
         self.assertIn(
-            f"L10 fun finish( lost ordered gate escalateIfDue(): {hard}",
+            f"L10 fun finish() lost ordered gate reason = dueReasonLocked(): {hard}",
             guard.ocr_recovery_boundary_violations(code),
         )
 

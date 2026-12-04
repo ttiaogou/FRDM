@@ -109,7 +109,9 @@ class OcrProtectionTest {
         machine.transition(OcrLifecycleState.OCR_RUNNING, "request-image", reason = "detect")
         assertTrue(machine.transition(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED, "request-image", reason = "pipe failed"))
         assertEquals(OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED, machine.current())
-        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.recoveryAction())
     }
 
     @Test
@@ -131,7 +133,9 @@ class OcrProtectionTest {
             OcrLifecycleState.OCR_IMAGE_TRANSFER_FAILED,
             OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.toLifecycleState(),
         )
-        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.recoveryAction())
     }
 
     @Test
@@ -144,7 +148,9 @@ class OcrProtectionTest {
         assertTrue(OcrPluginFailureKind.BIND_TIMEOUT.isRetryable())
         assertFalse(OcrPluginFailureKind.PERMISSION_DENIED.isRetryable())
         assertFalse(OcrPluginFailureKind.PLUGIN_DISABLED.isRetryable())
-        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.recoveryAction())
     }
 
     @Test
@@ -272,9 +278,11 @@ class OcrProtectionTest {
         assertEquals(ScreenRect(140, 1_269, 268, 1_328), bounds)
     }
 
-    @Test fun exactTypedSignalIsNonRetryableTimeout() {
+    @Test fun exactTypedSignalRequiresFreshObservationNotSameRequestRetry() {
         assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
-        assertFalse(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.OCR_TIMEOUT.recoveryAction())
         assertEquals(OcrLifecycleState.OCR_TIMEOUT, OcrPluginFailureKind.OCR_TIMEOUT.toLifecycleState())
     }
 
@@ -285,8 +293,15 @@ class OcrProtectionTest {
         assertFalse(isColdLoadTimeoutSignal(IllegalStateException("prefix $marker")))
         assertFalse(isColdLoadTimeoutSignal(IllegalArgumentException(marker)))
         assertFalse(isColdLoadTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
-        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.requiresFreshOcrObservation())
-        assertFalse(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+        assertEquals(OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            ocrPluginFailureKindFromSignal(IllegalStateException(marker)))
+        assertTrue(OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT.recoveryAction())
+        assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.OCR_TIMEOUT.recoveryAction())
     }
 
     @Test fun unrelatedErrorsCannotMasqueradeAsTimeout() {
@@ -294,14 +309,22 @@ class OcrProtectionTest {
         assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("prefix " + OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
         assertFalse(isNativeInferenceTimeoutSignal(IllegalArgumentException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
     }
-    @Test fun engineChannelFaultsRequireFreshFrameButOrdinaryFailuresKeepExistingPolicy() {
+    @Test fun engineChannelFaultsRequireFreshFrameButRemoteCallCanRetryCurrentRequest() {
         assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.requiresFreshOcrObservation())
         assertTrue(OcrPluginFailureKind.BINDER_DIED.requiresFreshOcrObservation())
         assertTrue(OcrPluginFailureKind.SERVICE_DISCONNECTED.requiresFreshOcrObservation())
-        assertFalse(OcrPluginFailureKind.UNKNOWN.requiresFreshOcrObservation())
-        assertFalse(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
-        assertFalse(OcrPluginFailureKind.BIND_TIMEOUT.requiresFreshOcrObservation())
+        assertTrue(OcrPluginFailureKind.UNKNOWN.requiresFreshOcrObservation())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.UNKNOWN.recoveryAction())
+        assertTrue(OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.requiresFreshOcrObservation())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.IMAGE_TRANSFER_FAILED.recoveryAction())
+        assertTrue(OcrPluginFailureKind.BIND_TIMEOUT.requiresFreshOcrObservation())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.BIND_TIMEOUT.recoveryAction())
         assertFalse(OcrPluginFailureKind.REMOTE_CALL_FAILED.requiresFreshOcrObservation())
+        assertEquals(OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+            OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
     }
 
     @get:Rule val temporary = TemporaryFolder()
@@ -2246,4 +2269,73 @@ class MomoOcrVisualSymbolGuardTest {
             )
         )
     }
+
+    @Test fun stablePluginSignalsMapToExactFailureKinds() {
+        val signals = mapOf(
+            OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TIMEOUT,
+            OcrPluginContract.INFERENCE_TOTAL_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginContract.INFERENCE_NO_PROGRESS_SIGNAL to OcrPluginFailureKind.OCR_NO_PROGRESS,
+            OcrPluginContract.HOST_REQUEST_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            OcrPluginContract.NATIVE_EXIT_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginContract.NATIVE_CLEANUP_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+            OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL to OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginContract.WATCHDOG_FAILURE_SIGNAL to OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+            OcrPluginContract.INPUT_INVALID_SIGNAL to OcrPluginFailureKind.OCR_INPUT_INVALID,
+        )
+        signals.forEach { (signal, kind) ->
+            assertEquals(kind, ocrPluginFailureKindFromSignal(IllegalStateException(signal)))
+        }
+        assertNull(ocrPluginFailureKindFromSignal(IllegalStateException("unrecognized plugin signal")))
+    }
+
+    @Test fun recoveryDecisionDoesNotReplayUnknownFailuresAndSeparatesControlOutcomes() {
+        assertEquals(OcrRecoveryAction.RETRY_CURRENT_REQUEST,
+            OcrPluginFailureKind.REMOTE_CALL_FAILED.recoveryAction())
+        assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
+            OcrPluginFailureKind.UNKNOWN.recoveryAction())
+        assertEquals(OcrRecoveryAction.CANCELLED,
+            OcrPluginFailureKind.REQUEST_CANCELLED.recoveryAction())
+        assertEquals(OcrRecoveryAction.INVALIDATED,
+            OcrPluginFailureKind.REQUEST_INVALIDATED.recoveryAction())
+        assertEquals(OcrRecoveryAction.DEFER_BUSY,
+            OcrPluginFailureKind.BUSY_DEFERRED.recoveryAction())
+        for (kind in listOf(
+            OcrPluginFailureKind.BIND_REJECTED,
+            OcrPluginFailureKind.BIND_TIMEOUT,
+            OcrPluginFailureKind.BINDER_DIED,
+            OcrPluginFailureKind.SERVICE_DISCONNECTED,
+            OcrPluginFailureKind.OCR_TOTAL_BUDGET_EXHAUSTED,
+            OcrPluginFailureKind.OCR_NO_PROGRESS,
+            OcrPluginFailureKind.OCR_NATIVE_EXIT_TIMEOUT,
+            OcrPluginFailureKind.OCR_CLEANUP_FAILED,
+            OcrPluginFailureKind.OCR_COLD_LOAD_TIMEOUT,
+            OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT,
+            OcrPluginFailureKind.OCR_WATCHDOG_FAILED,
+        )) {
+            assertEquals(kind.name, OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION, kind.recoveryAction())
+            assertTrue(kind.name, kind.requiresFreshOcrObservation())
+        }
+    }
+
+    @Test fun batchDispositionDistinguishesEmptyFailureCancellationInvalidationAndDeferral() {
+        assertEquals(MomoChatOcrDisposition.EMPTY_RESULT,
+            MomoChatOcrResult(emptyMap(), 1, 1, emptyResult = true).disposition)
+        assertEquals(MomoChatOcrDisposition.FAILED,
+            MomoChatOcrResult(emptyMap(), 1, 1,
+                failureKind = OcrPluginFailureKind.OCR_CLEANUP_FAILED).disposition)
+        assertEquals(MomoChatOcrDisposition.CANCELLED,
+            MomoChatOcrResult(emptyMap(), 0, 0,
+                failureKind = OcrPluginFailureKind.REQUEST_CANCELLED).disposition)
+        assertEquals(MomoChatOcrDisposition.INVALIDATED,
+            MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
+                failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED).disposition)
+        assertEquals(MomoChatOcrDisposition.BUSY_DEFERRED,
+            MomoChatOcrResult(emptyMap(), 0, 0, admissionDeferred = true,
+                failureKind = OcrPluginFailureKind.BUSY_DEFERRED).disposition)
+        val timeout = MomoChatOcrResult.hostBatchTimeout(3)
+        assertEquals(MomoChatOcrDisposition.RETRYABLE_FAILURE, timeout.disposition)
+        assertTrue(timeout.retryableFailure)
+        assertEquals(OcrPluginFailureKind.OCR_HOST_BATCH_TIMEOUT, timeout.failureKind)
+    }
+
 }
