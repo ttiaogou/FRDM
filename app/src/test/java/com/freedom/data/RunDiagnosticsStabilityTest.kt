@@ -526,6 +526,7 @@ class RunDiagnosticsStabilityTest {
         val samples = File(root, "samples").apply { mkdirs() }
         val run = File(runs, "run").apply { mkdirs() }
         val data = File(run, "events.jsonl").apply { writeText("original") }
+        val resource = File(run, "resource_usage.json").apply { writeText("resource-checkpoint") }
         val ai = File(run, "ai_evidence").apply { mkdirs() }
         val pointer = File(ai, "timeline.jsonl").apply { writeText("pointer") }
         fun entry(file: File, base: File): JSONObject = JSONObject()
@@ -539,7 +540,7 @@ class RunDiagnosticsStabilityTest {
         }
         seal(ai, "manifest.json", pointer)
         val manifest = File(ai, "manifest.json")
-        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest, resource)
         val output = File(root, "out.zip")
         fun export() = SessionSampleArchiveManager.createExportBundle(emptyList(), runs, output,
             includeAllDiagnostics = true)
@@ -548,7 +549,14 @@ class RunDiagnosticsStabilityTest {
         ZipFile(output).use { zip ->
             val text = zip.getInputStream(zip.getEntry("EXPORT-MANIFEST.txt")).bufferedReader().use { it.readText() }
             assertTrue(text.contains("VERIFIED_LISTED_FILES_AI_INDEX"))
+            assertEquals("resource-checkpoint", zip.getInputStream(zip.getEntry("diagnostics/run/resource_usage.json"))
+                .bufferedReader().use { it.readText() })
         }
+        resource.writeText("resource-checkpoinu") // Same length, different hash.
+        assertTrue(runCatching { export() }.isFailure)
+        assertFalse(output.exists())
+        assertTrue(resource.isFile)
+        resource.writeText("resource-checkpoint")
         // Same-length mutation: ZIP CRC and fresh directory fingerprint alone would pass.
         data.writeText("altered!")
         assertTrue(runCatching { export() }.isFailure)
@@ -557,12 +565,12 @@ class RunDiagnosticsStabilityTest {
         data.writeText("original")
         pointer.writeText("changed")
         // Recompute only the outer manifest; the stale inner manifest must still reject.
-        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest, resource)
         assertTrue(runCatching { export() }.isFailure)
         assertFalse(output.exists())
         assertTrue(run.isDirectory)
         pointer.writeText("pointer")
-        seal(run, "diagnostic_manifest.json", data, pointer, manifest)
+        seal(run, "diagnostic_manifest.json", data, pointer, manifest, resource)
         val restored = export()
         val result = SessionSampleArchiveManager.cleanupAfterVerifiedExport(restored,
             output.inputStream(), samples, runs) { it(emptySet()) }
@@ -598,6 +606,28 @@ class RunDiagnosticsStabilityTest {
         assertEquals(0L, metrics.getLong("eventQueueDropped"))
         assertTrue(metrics.isNull("incidentRejected"))
         assertEquals("MISSING", metrics.getString("sourceEventsStatus"))
+        assertEquals("NOT_COLLECTED", metrics.getString("resourceUsageStatus"))
+        assertTrue(metrics.isNull("resourceUsagePath"))
+        val resource = File(directory, "resource_usage.json")
+        fun readResourceMetrics(result: String = "STOPPED"): JSONObject {
+            RunIncidentAiExport.writeSealedRun(directory, "run", 1L, 200L, "AI", result)
+            return JSONObject(File(directory, "ai_evidence/resource_metrics.jsonl").readText().trim())
+        }
+        resource.writeText("{bad")
+        assertEquals("INVALID_OR_UNREADABLE_CHECKPOINT", readResourceMetrics().getString("resourceUsageStatus"))
+        fun checkpoint(id: String, complete: Boolean) = JSONObject().put("schemaVersion", 1)
+            .put("runId", id).put("latest", JSONObject().put("elapsedMs", 300000L)
+                .put("knownDiskBytes", 123L).put("allKnownRootsRead", complete)).toString()
+        resource.writeText(checkpoint("other-run", true))
+        assertTrue(readResourceMetrics().isNull("resourceUsagePath"))
+        resource.writeText(checkpoint("run", false))
+        assertEquals("PARTIAL_CHECKPOINT_FILE_AVAILABLE", readResourceMetrics().getString("resourceUsageStatus"))
+        resource.writeText(checkpoint("run", true))
+        val valid = readResourceMetrics()
+        assertEquals("CHECKPOINT_FILE_AVAILABLE", valid.getString("resourceUsageStatus"))
+        assertEquals("../resource_usage.json", valid.getString("resourceUsagePath"))
+        assertEquals("RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE",
+            readResourceMetrics("ABORTED_UNCLEANLY").getString("resourceUsageStatus"))
         assertEquals("INDEX_PARTIAL", JSONObject(File(directory, "ai_evidence/run_summary.json").readText()).getString("completeness"))
         val altered = JSONObject(original)
         altered.getJSONObject("evidence").put("windowId", 99)
@@ -1420,6 +1450,43 @@ class RunDiagnosticsStabilityTest {
         assertEquals("PARTIAL", measure().getString("status"))
         assertEquals(112L, measure().getLong("knownBytes"))
         assertEquals("ABSENT", measureObservationFiles(File(root, "absent")) { "OTHER" }.getString("status"))
+        var charged = 0
+        val interrupted = measureObservationFiles(root, { if (charged >= 1) "WRITER_PRESSURE" else null }) {
+            charged++
+            observationResourceCategory("DIAGNOSTICS", it, "active")
+        }
+        assertEquals("PARTIAL", interrupted.getString("status"))
+        assertEquals("WRITER_PRESSURE", interrupted.getString("stopReason"))
+        assertEquals(1L, interrupted.getLong("knownFiles"))
+        assertTrue(interrupted.getLong("knownBytes") in 1L until 112L)
+        val skipped = measureObservationFiles(root, { "CHECKPOINT_TIME_SLICE" }) { error("must not visit") }
+        assertEquals("PARTIAL", skipped.getString("status"))
+        assertEquals("CHECKPOINT_TIME_SLICE", skipped.getString("stopReason"))
+        assertEquals(0L, skipped.getLong("knownFiles"))
+    }
+
+    @Test fun physicalSpaceRejectionPreservesOriginalEventSegmentsUntilRetry() {
+        val directory = temporary.newFolder("seal-space-pressure")
+        val store = RunEventRollingStore(directory, normalLimit = 1024L,
+            warningLimit = 512L, criticalLimit = 512L, lifecycleLimit = 512L, segmentLimit = 256L)
+        assertEquals(RunEventRollingStore.Status.WRITTEN,
+            store.append(RunEventRollingStore.Lane.NORMAL, "2:normal").status)
+        assertEquals(RunEventRollingStore.Status.WRITTEN,
+            store.append(RunEventRollingStore.Lane.CRITICAL, "1:fault").status)
+        val before = RunEventRollingStore.sources(directory).associate { it.name to it.readText() }
+        File(directory, "events.jsonl.sealing").writeText("stale partial")
+        val error = runCatching {
+            RunEventRollingStore.seal(directory, availableBytes = { 0L }) { it.substringBefore(':').toLong() }
+        }.exceptionOrNull()
+        assertEquals("EVENT_SEAL_SPACE_UNAVAILABLE", error?.message)
+        assertFalse(File(directory, "events.jsonl").exists())
+        assertFalse(File(directory, "events.jsonl.sealing").exists())
+        assertEquals(before, RunEventRollingStore.sources(directory).associate { it.name to it.readText() })
+        val sealed = RunEventRollingStore.seal(directory, availableBytes = { Long.MAX_VALUE }) {
+            it.substringBefore(':').toLong()
+        }
+        assertTrue(sealed.newlySealed)
+        assertEquals(listOf("1:fault", "2:normal"), RunEventRollingStore.sources(directory).single().readLines())
     }
 
     @Test fun incidentHistoryBudgetProtectsCurrentAndReportsEvictionImpact() {

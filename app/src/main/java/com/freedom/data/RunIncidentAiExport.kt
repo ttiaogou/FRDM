@@ -582,6 +582,21 @@ internal object RunIncidentAiExport {
         // An absent field is unknown, not a measured zero.
         fun measured(name: String): Any =
             (counters?.opt(name) as? Number)?.toLong()?.takeIf { it >= 0L } ?: JSONObject.NULL
+        val resourceFile = File(directory, "resource_usage.json")
+        val resource = jsonFile(resourceFile)
+        val latestResource = resource?.optJSONObject("latest")
+        val validResource = resource != null && resource.optInt("schemaVersion") == 1 &&
+            resource.optString("runId") == runId && latestResource != null &&
+            (latestResource.opt("elapsedMs") as? Number)?.toLong()?.let { it >= 0L } == true &&
+            (latestResource.opt("knownDiskBytes") as? Number)?.toLong()?.let { it >= 0L } == true &&
+            latestResource.opt("allKnownRootsRead") is Boolean
+        val resourceStatus = when {
+            !resourceFile.exists() -> "NOT_COLLECTED"
+            !validResource -> "INVALID_OR_UNREADABLE_CHECKPOINT"
+            result == "ABORTED_UNCLEANLY" -> "RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE"
+            latestResource?.optBoolean("allKnownRootsRead") != true -> "PARTIAL_CHECKPOINT_FILE_AVAILABLE"
+            else -> "CHECKPOINT_FILE_AVAILABLE"
+        }
         val metrics = protocol(JSONObject()
             .put("runId", runId)
             .put("incidentCount", totalIncidentCount)
@@ -636,11 +651,9 @@ internal object RunIncidentAiExport {
             .put("incidentResolved", measured("incidentResolved"))
             .put("incidentUnresolved", measured("incidentUnresolved"))
             .put("incidentInterrupted", measured("incidentInterrupted"))
-            .put("resourceUsagePath", if (File(directory, "resource_usage.json").isFile)
+            .put("resourceUsagePath", if (validResource)
                 sourcePrefix + "/resource_usage.json" else JSONObject.NULL)
-            .put("resourceUsageStatus", if (!File(directory, "resource_usage.json").isFile) "NOT_COLLECTED"
-                else if (result == "ABORTED_UNCLEANLY") "RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE"
-                else "CHECKPOINT_FILE_AVAILABLE")
+            .put("resourceUsageStatus", resourceStatus)
             .put("deviceResourceMeasurementStatus", "NOT_COLLECTED_NO_SYNTHESIS"),
             "resource_metrics", runId)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")

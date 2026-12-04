@@ -660,7 +660,8 @@ internal class RunEventRollingStore(
          */
         data class SealUsage(val sourceBytes: Long, val temporaryBytes: Long, val newlySealed: Boolean)
 
-        fun seal(directory: File, sequenceOf: (String) -> Long): SealUsage {
+        fun seal(directory: File, availableBytes: () -> Long = { directory.usableSpace },
+                 sequenceOf: (String) -> Long): SealUsage {
             val sealed = File(directory, SEALED)
             val spool = File(directory, SPOOL)
             if (sealed.isFile) {
@@ -673,7 +674,7 @@ internal class RunEventRollingStore(
             val temporary = File(directory, TEMP)
             // Only an uncommitted derived copy is disposable while the segments survive.
             if (temporary.exists()) check(temporary.delete()) { "EVENT_SEAL_TEMP_CLEANUP_FAILED" }
-            check(sourceBytes <= directory.usableSpace) { "EVENT_SEAL_SPACE_UNAVAILABLE" }
+            check(sourceBytes <= availableBytes()) { "EVENT_SEAL_SPACE_UNAVAILABLE" }
             val lines = files.flatMap { it.readLines(Charsets.UTF_8) }
                 .filter(String::isNotBlank)
                 .map { line -> sequenceOf(line) to line }

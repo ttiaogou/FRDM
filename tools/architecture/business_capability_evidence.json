@@ -562,6 +562,7 @@
       "repeatedScenesReuseContentAndPreserveFirstAndLatestProof",
       "contextReferencesSurviveIncidentHistoryWithoutUnrelatedRows",
       "resourceInventoryChargesOwnedFilesAndReportsUnknownsWithoutDoubleCounting",
+      "physicalSpaceRejectionPreservesOriginalEventSegmentsUntilRetry",
       "incidentHistoryBudgetProtectsCurrentAndReportsEvictionImpact",
       "abandonedExportCacheCleanupKeepsCurrentAndUnknownFiles",
       "incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow",

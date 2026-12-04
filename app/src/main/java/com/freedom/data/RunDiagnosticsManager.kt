@@ -56,6 +56,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private const val HISTORY_LIMIT = 20
     private const val HISTORY_TOTAL_BYTES = 64L * 1024L * 1024L
     private const val MAX_RECENT_EVENTS = 512
+    private const val COUNTER_CHECKPOINT_INTERVAL_MS = 2_000L
     private const val WRITER_QUEUE_CAPACITY = 1024
     private const val DEDUP_WINDOW_MS = RunLogBudgetPolicy.DEDUPLICATION_WINDOW_MS
     private const val MARKER_FILE = "active_run.json"
@@ -1675,7 +1676,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     private fun persistCountersSnapshot(state: ActiveRun, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && now - state.lastCounterPersistAtMs < 2_000L) return
+        if (!force && now - state.lastCounterPersistAtMs < COUNTER_CHECKPOINT_INTERVAL_MS) return
         if (!hasQueueRoom(RunEventRollingStore.Lane.NORMAL)) return
         state.lastCounterPersistAtMs = now
         val snapshot = RunDiagnosticEventJsonCodec.counters(counters(state)).toString()
@@ -1728,8 +1729,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             val volumes = JSONObject()
             var total = 0L
             var complete = true
+            // Optional inventory must yield to the existing fault/finish reserves.
+            // Reuse the counter cadence as a cooperative time slice, not a storage quota.
+            fun stopReason(): String? = when {
+                retention == null && activeRun !== state -> "RUN_DETACHED"
+                !hasQueueRoom(RunEventRollingStore.Lane.NORMAL) -> "WRITER_PRESSURE"
+                SystemClock.elapsedRealtime() - nowElapsed >= COUNTER_CHECKPOINT_INTERVAL_MS -> "CHECKPOINT_TIME_SLICE"
+                else -> null
+            }
             roots.forEach { (owner, root) ->
-                val usage = measureObservationFiles(root) { relative ->
+                val usage = measureObservationFiles(root, ::stopReason) { relative ->
                     if (owner == "SAMPLES" && relative.startsWith("runs/") && relative.endsWith(".zip") &&
                         File(root, relative.removeSuffix(".zip")).isDirectory) "TEMPORARY"
                     else observationResourceCategory(owner, relative, state.runId)
@@ -2402,16 +2411,27 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 /** File-length accounting shared by the existing diagnostic owner and its tests.
  * Do not follow symlinks or return path names; every regular file is charged once.
  * A failed walk is explicitly partial, not zero usage. */
-internal fun measureObservationFiles(root: File, category: (String) -> String): JSONObject {
+internal fun measureObservationFiles(root: File, stopReason: () -> String? = { null },
+                                     category: (String) -> String): JSONObject {
     val bytes = linkedMapOf<String, Long>()
     val counts = linkedMapOf<String, Long>()
     var complete = true
+    var stopped: String? = null
+    fun shouldStop(): Boolean {
+        if (stopped == null) stopped = stopReason()
+        if (stopped != null) complete = false
+        return stopped != null
+    }
     val path = root.toPath()
-    val absent = Files.notExists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-    if (!absent) {
+    val absent = !shouldStop() && Files.notExists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    if (!absent && !shouldStop()) {
         runCatching {
             Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
+                    if (shouldStop()) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
+
                 override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (shouldStop()) return FileVisitResult.TERMINATE
                     if (!attrs.isRegularFile) { complete = false; return FileVisitResult.CONTINUE }
                     val key = category(path.relativize(file).toString().replace(File.separatorChar, '/'))
                     bytes[key] = Math.addExact(bytes[key] ?: 0L, attrs.size())
@@ -2420,11 +2440,11 @@ internal fun measureObservationFiles(root: File, category: (String) -> String): 
                 }
                 override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
                     complete = false
-                    return FileVisitResult.CONTINUE
+                    return if (shouldStop()) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
                 }
                 override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
                     if (exc != null) complete = false
-                    return FileVisitResult.CONTINUE
+                    return if (shouldStop()) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
                 }
             })
         }.onFailure { complete = false }
@@ -2432,6 +2452,7 @@ internal fun measureObservationFiles(root: File, category: (String) -> String): 
     val groups = JSONObject()
     for ((key, value) in bytes) groups.put(key, JSONObject().put("bytes", value).put("files", counts[key]))
     return JSONObject().put("status", if (absent) "ABSENT" else if (complete) "MEASURED" else "PARTIAL")
+        .put("stopReason", stopped ?: JSONObject.NULL)
         .put("knownBytes", bytes.values.sum()).put("knownFiles", counts.values.sum()).put("categories", groups)
 }
 
