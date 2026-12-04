@@ -538,7 +538,9 @@
     ],
     "RunDiagnosticsStabilityTest": [
       "boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof",
+      "cycleSlotPublicationFailureAndOversizedCandidateNeverClaimReplacement",
       "detectsChangedSourceFileAfterManifestCreation",
+      "exactNormalBoundaryEvidenceReplacesOnlyItsOwnMainTaskWithinOriginalBudget",
       "exactRecoveryTerminalClearsOnlyItsOwnStreakAndNewIncidentStartsAtOne",
       "explicitErrorSeverityIsNotDowngradedWithObservationQualityText",
       "explicitFailedModelRequestRemainsCountedAsUnresolved",

@@ -135,6 +135,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var writtenEventBytes: Long = 0L,
         var normalEvictedEvents: Long = 0L,
         var normalEvictedBytes: Long = 0L,
+        var aiReplyBoundaryCyclesPublished: Long = 0L,
+        var browseBoundaryCyclesPublished: Long = 0L,
+        var cycleBoundaryReplacedEvents: Long = 0L,
+        var cycleBoundaryReplacedBytes: Long = 0L,
+        var cycleBoundaryPublishFailures: Long = 0L,
         var queueDroppedEvents: Long = 0L,
         var budgetDroppedEvents: Long = 0L,
         var acceptedEvents: Long = 0L,
@@ -1547,8 +1552,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         RunEventRollingStore.canEnqueue(lane, writer.queue.remainingCapacity())
 
     private fun enqueueEvent(state: ActiveRun, event: RunDiagnosticEvent) {
+        // Snapshot ingress loss when this event enters the FIFO, not when the
+        // writer eventually handles it. A dropped row between start and end
+        // prevents a candidate from replacing prior evidence.
+        val cycleLossEpoch = state.queueDroppedEvents
         val task = Runnable {
-            if (appendEventLine(state, event)) {
+            if (appendEventLine(state, event, cycleLossEpoch)) {
                 event.errorDetail?.let { appendErrorDetailLine(state, event, it) }
             }
         }
@@ -1630,12 +1639,13 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
     }
 
-    private fun appendEventLine(state: ActiveRun, event: RunDiagnosticEvent): Boolean {
+    private fun appendEventLine(state: ActiveRun, event: RunDiagnosticEvent,
+                                cycleLossEpoch: Long = state.queueDroppedEvents): Boolean {
         val bounded = boundEventFields(event)
         val incidentStatsBefore = state.incidentStore.stats
         // Freeze before rolling storage can evict anything. Even a main-lane budget
         // rejection does not prevent independent incident evidence capture.
-        runCatching { state.incidentStore.observe(bounded, state.recentEvents) }
+        val incidentObservation = runCatching { state.incidentStore.observe(bounded, state.recentEvents) }
             .onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
         // One clock-driven diagnostic expiry per run. The existing scheduler
         // posts back to the existing FIFO evidence writer; no business timer or
@@ -1644,10 +1654,26 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         addRecent(state, bounded)
         val line = RunDiagnosticEventJsonCodec.encode(bounded)
         val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
-        val outcome = state.rollingStore.append(lane(event), line)
+        val incidentStatsAfter = state.incidentStore.stats
+        val faultContext = incidentObservation.isFailure || RunIncidentEvidencePolicy.triggerLevel(event) != null ||
+            incidentStatsAfter.activeCaptures > 0L || incidentStatsAfter.unresolved > 0L ||
+            incidentStatsAfter.writeFailures > incidentStatsBefore.writeFailures ||
+            event.evidenceMissingReason != null || event.evidenceTruncated == true ||
+            event.component == "UnifiedRecovery"
+        val outcome = state.rollingStore.append(lane(event), line, bounded, cycleLossEpoch, faultContext)
         synchronized(this) {
             state.normalEvictedEvents += outcome.evictedRecords
             state.normalEvictedBytes += outcome.evictedBytes
+            when (outcome.publishedMainTask) {
+                "AI_REPLY" -> state.aiReplyBoundaryCyclesPublished++
+                "ACCOUNT_BROWSE" -> state.browseBoundaryCyclesPublished++
+            }
+            state.cycleBoundaryReplacedEvents += outcome.replacedCycleRecords
+            state.cycleBoundaryReplacedBytes += outcome.replacedCycleBytes
+            if (outcome.cyclePublishFailed) {
+                state.cycleBoundaryPublishFailures++
+                state.writeFailures++
+            }
             state.writtenEventBytes = (state.writtenEventBytes - outcome.evictedBytes).coerceAtLeast(0L)
             when (outcome.status) {
                 RunEventRollingStore.Status.WRITTEN -> {
@@ -1663,12 +1689,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     recordDroppedEvent(state, event)
                 }
             }
-            if (outcome.evictedRecords > 0L || outcome.status != RunEventRollingStore.Status.WRITTEN ||
+            if (outcome.publishedMainTask != null || outcome.cyclePublishFailed ||
+                outcome.evictedRecords > 0L || outcome.status != RunEventRollingStore.Status.WRITTEN ||
                 incidentStatsBefore != state.incidentStore.stats
             ) {
                 // Called by the writer. The optional snapshot remains asynchronous and
                 // is suppressed after detachment so it cannot follow the seal barrier.
-                if (activeRun === state) persistCountersSnapshot(state)
+                if (activeRun === state) persistCountersSnapshot(state,
+                    force = outcome.publishedMainTask != null || outcome.cyclePublishFailed)
             }
         }
         return outcome.status == RunEventRollingStore.Status.WRITTEN
@@ -1885,6 +1913,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         errorDetailDroppedBytes = state.errorDetailDroppedBytes,
         normalEvictedEvents = state.normalEvictedEvents,
         normalEvictedBytes = state.normalEvictedBytes,
+        aiReplyBoundaryCyclesPublished = state.aiReplyBoundaryCyclesPublished,
+        browseBoundaryCyclesPublished = state.browseBoundaryCyclesPublished,
+        cycleBoundaryReplacedEvents = state.cycleBoundaryReplacedEvents,
+        cycleBoundaryReplacedBytes = state.cycleBoundaryReplacedBytes,
+        cycleBoundaryPublishFailures = state.cycleBoundaryPublishFailures,
         retainedEvents = (state.writtenEvents - state.normalEvictedEvents).coerceAtLeast(0L),
         queueDroppedEvents = state.queueDroppedEvents,
         budgetDroppedEvents = state.budgetDroppedEvents,
@@ -1922,6 +1955,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             errorDetailDroppedBytes = markerCounts?.optLong("errorDetailDroppedBytes") ?: 0L,
             normalEvictedEvents = markerCounts?.optLong("normalEvictedEvents") ?: 0L,
             normalEvictedBytes = markerCounts?.optLong("normalEvictedBytes") ?: 0L,
+            aiReplyBoundaryCyclesPublished = (markerCounts?.opt("aiReplyBoundaryCyclesPublished") as? Number)?.toLong(),
+            browseBoundaryCyclesPublished = (markerCounts?.opt("browseBoundaryCyclesPublished") as? Number)?.toLong(),
+            cycleBoundaryReplacedEvents = (markerCounts?.opt("cycleBoundaryReplacedEvents") as? Number)?.toLong(),
+            cycleBoundaryReplacedBytes = (markerCounts?.opt("cycleBoundaryReplacedBytes") as? Number)?.toLong(),
+            cycleBoundaryPublishFailures = (markerCounts?.opt("cycleBoundaryPublishFailures") as? Number)?.toLong(),
             retainedEvents = events.size.toLong(),
             queueDroppedEvents = markerCounts?.optLong("queueDroppedEvents") ?: 0L,
             budgetDroppedEvents = markerCounts?.optLong("budgetDroppedEvents") ?: 0L,

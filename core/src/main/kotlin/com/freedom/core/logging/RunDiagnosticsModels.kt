@@ -334,7 +334,14 @@ data class RunDiagnosticCounters(
     val incidentMerged: Long = 0,
     val incidentResolved: Long = 0,
     val incidentUnresolved: Long = 0,
-    val incidentInterrupted: Long = 0
+    val incidentInterrupted: Long = 0,
+    // Exact boundary-slot publications, not business success or reply counts.
+    // Null means unavailable in older/recovered counter checkpoints.
+    val aiReplyBoundaryCyclesPublished: Long? = null,
+    val browseBoundaryCyclesPublished: Long? = null,
+    val cycleBoundaryReplacedEvents: Long? = null,
+    val cycleBoundaryReplacedBytes: Long? = null,
+    val cycleBoundaryPublishFailures: Long? = null
 )
 
 data class RunDiagnosticIssue(

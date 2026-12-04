@@ -1,6 +1,11 @@
 package com.freedom.data
 
 import com.freedom.core.logging.RunLogBudgetPolicy
+import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.RunDiagnosticEvent
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+import com.freedom.core.logging.RunLogSeveritySource
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -25,7 +30,11 @@ internal class RunEventRollingStore(
     data class AppendResult(
         val status: Status,
         val evictedRecords: Long = 0,
-        val evictedBytes: Long = 0
+        val evictedBytes: Long = 0,
+        val publishedMainTask: String? = null,
+        val replacedCycleRecords: Long = 0,
+        val replacedCycleBytes: Long = 0,
+        val cyclePublishFailed: Boolean = false
     )
     private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0)
     private val spool = File(directory, SPOOL)
@@ -33,19 +42,114 @@ internal class RunEventRollingStore(
     private var nextSegment = 0L
     private var normalBytes = 0L
 
+    // These are evidence slots, not business state. Only the explicitly scoped
+    // boundary stream may use them. Unattributed ordinary events keep their
+    // existing rolling lane and are never erased on a boundary's authority.
+    private data class StageKey(val runId: String, val generation: Long, val main: String, val id: String)
+    private data class Candidate(val stage: StageKey, val trace: String, val lossEpoch: Long,
+                                 val segment: Segment,
+                                 val writtenFacts: MutableSet<BusinessCycleBoundary> = mutableSetOf())
+    private var readyStage: StageKey? = null
+    private var candidate: Candidate? = null
+    private val latest = mutableMapOf<String, Segment>()
+    // At most two latest slots and one current slot, within the SAME normal
+    // byte budget; reserve at least one quarter for the existing fallback lane.
+    private val cycleLimit = normalLimit / 4
+
+    private fun releaseCandidate() {
+        candidate?.segment?.let { segment ->
+            if (segment.records > 0L) normal.addLast(segment)
+            else if (segment.file.exists()) segment.file.delete()
+        }
+        candidate = null
+    }
+
+    private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
+        if (event == null || event.eventType != BusinessCycleBoundary.EVENT_TYPE ||
+            event.inputOrigin != BusinessCycleBoundary.ORIGIN ||
+            event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED ||
+            event.level != RunLogLevel.INFO || event.category != RunLogCategory.TASK) return null
+        val generation = event.requestGeneration?.takeIf { it >= 0 } ?: return null
+        val main = when (event.taskId) {
+            "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+            "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+            else -> return null
+        }
+        if (event.inputOriginEvidence != main || event.requestId != "business-stage:$generation:$main") return null
+        return StageKey(event.runId, generation, main, requireNotNull(event.requestId))
+    }
+
+    private fun isCycleTrace(event: RunDiagnosticEvent, stage: StageKey): Boolean {
+        val serial = event.traceId.substringAfterLast(':').toLongOrNull() ?: return false
+        return serial > 0L && event.traceId == "business-cycle:${stage.generation}:$serial"
+    }
+
+    /** Presence of persisted evidence, not a second business completion decision. */
+    private fun hasWrittenBoundaryProof(pending: Candidate, terminal: BusinessCycleBoundary): Boolean {
+        val facts = pending.writtenFacts
+        return when (terminal) {
+            BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED ->
+                BusinessCycleBoundary.PRIVATE_STARTED in facts && BusinessCycleBoundary.PRIVATE_HANDOFF in facts
+            BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED ->
+                BusinessCycleBoundary.BROWSE_STARTED in facts &&
+                    (BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED in facts ||
+                        BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED in facts) &&
+                    BusinessCycleBoundary.BROWSE_BACK_ADMITTED in facts &&
+                    (BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED !in facts ||
+                        BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in facts)
+            else -> false
+        }
+    }
+
     init {
         require(normalLimit > 0 && warningLimit > 0 && criticalLimit > 0 && lifecycleLimit > 0)
         require(segmentLimit > 0 && segmentLimit <= normalLimit)
     }
 
-    fun append(lane: Lane, line: String): AppendResult {
+    fun append(lane: Lane, line: String, event: RunDiagnosticEvent? = null,
+               queueLossEpoch: Long = 0L, faultContext: Boolean = false): AppendResult {
         val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
         var evictedRecords = 0L
         var evictedBytes = 0L
-        fun result(status: Status) = AppendResult(status, evictedRecords, evictedBytes)
+        var published: String? = null
+        var replacedRecords = 0L
+        var replacedBytes = 0L
+        var publishFailed = false
+        fun result(status: Status): AppendResult {
+            if (status != Status.WRITTEN) releaseCandidate()
+            return AppendResult(status, evictedRecords, evictedBytes, published,
+                replacedRecords, replacedBytes, publishFailed)
+        }
+        fun makeRoom(): Boolean {
+            while (normalBytes + bytes.size > normalLimit) {
+                val oldest = normal.peekFirst() ?: return false
+                check(oldest.file.delete()) { "cannot evict oldest normal segment" }
+                normal.removeFirst()
+                normalBytes -= oldest.bytes
+                evictedBytes += oldest.bytes
+                evictedRecords += oldest.records
+            }
+            return true
+        }
         return try {
             check(!File(directory, SEALED).exists()) { "sealed event store is immutable" }
             check(spool.isDirectory || spool.mkdirs()) { "cannot create diagnostic spool" }
+            if (faultContext || lane == Lane.WARNING || lane == Lane.CRITICAL ||
+                candidate?.let { it.lossEpoch != queueLossEpoch } == true) releaseCandidate()
+            val stage = stageOf(event)
+            val fact = if (stage != null) runCatching {
+                BusinessCycleBoundary.valueOf(event?.result.orEmpty())
+            }.getOrNull() else null
+            if (event?.eventType == BusinessCycleBoundary.EVENT_TYPE &&
+                (stage == null || fact == null || event.currentState in setOf(
+                    "UNBOUND", "PARTIAL", "DEFERRED", "RECOVERY_PENDING", "RECOVERY_BOUNDARY",
+                    "SWITCHED", "STOPPED", "INTERRUPTED"))) releaseCandidate()
+            if (fact in setOf(BusinessCycleBoundary.MAIN_READY, BusinessCycleBoundary.MAIN_SWITCHED,
+                    BusinessCycleBoundary.MAIN_STOPPED, BusinessCycleBoundary.MAIN_INTERRUPTED,
+                    BusinessCycleBoundary.MAIN_UNCONFIRMED)) {
+                releaseCandidate()
+                readyStage = null
+            }
             if (lane != Lane.NORMAL) {
                 val (name, limit) = when (lane) {
                     Lane.WARNING -> "warning.jsonl" to warningLimit
@@ -59,14 +163,65 @@ internal class RunEventRollingStore(
                 return result(Status.WRITTEN)
             }
             if (bytes.size > normalLimit || bytes.size > segmentLimit) return result(Status.BUDGET_REJECTED)
-            while (normalBytes + bytes.size > normalLimit) {
-                val oldest = normal.peekFirst() ?: error("missing normal segment")
-                check(oldest.file.delete()) { "cannot evict oldest normal segment" }
-                normal.removeFirst()
-                normalBytes -= oldest.bytes
-                evictedBytes += oldest.bytes
-                evictedRecords += oldest.records
+            if (event != null && stage != null && fact != null && !faultContext &&
+                readyStage == stage && isCycleTrace(event, stage)) {
+                val start = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED
+                if (start) {
+                    val duplicateStart = candidate?.trace == event.traceId
+                    releaseCandidate()
+                    if (!duplicateStart && event.currentState == "IN_PROGRESS" && bytes.size <= cycleLimit)
+                        candidate = Candidate(stage, event.traceId, queueLossEpoch,
+                            Segment(File(spool, "normal-${nextSegment++}.jsonl")))
+                }
+                val pending = candidate
+                if (pending != null && pending.stage == stage && pending.trace == event.traceId &&
+                    pending.lossEpoch == queueLossEpoch &&
+                    event.currentState in setOf("IN_PROGRESS", "BOUNDARY_CONFIRMED") &&
+                    pending.segment.bytes + bytes.size <= cycleLimit) {
+                    if (!makeRoom()) return result(Status.BUDGET_REJECTED)
+                    appendRecord(pending.segment.file, bytes)
+                    pending.segment.bytes += bytes.size
+                    pending.segment.records++
+                    pending.writtenFacts.add(fact)
+                    normalBytes += bytes.size
+                    if (event.currentState == "BOUNDARY_CONFIRMED") {
+                        if (hasWrittenBoundaryProof(pending, fact)) {
+                            val destination = File(spool, "normal-latest-${stage.main}.jsonl")
+                            val old = latest[stage.main]
+                            // Publish only after all retained boundary rows were written.
+                            // A failed sync or rename must not replace the last good slot.
+                            try {
+                                check(pending.segment.file.length() == pending.segment.bytes)
+                                RandomAccessFile(pending.segment.file, "rw").use { it.fd.sync() }
+                                Files.move(pending.segment.file.toPath(), destination.toPath(),
+                                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                            } catch (_: Exception) {
+                                publishFailed = true
+                                releaseCandidate()
+                                return result(Status.WRITTEN)
+                            }
+                            latest[stage.main] = Segment(destination, pending.segment.records, pending.segment.bytes)
+                            candidate = null
+                            published = stage.main
+                            if (old != null) {
+                                normalBytes -= old.bytes
+                                evictedBytes += old.bytes
+                                evictedRecords += old.records
+                                replacedBytes = old.bytes
+                                replacedRecords = old.records
+                            }
+                        } else releaseCandidate()
+                    }
+                    return result(Status.WRITTEN)
+                }
+                // A different trace or an oversized/partial candidate is not
+                // eligible for replacement. Its already written rows remain in
+                // the original byte-bounded fallback lane.
+                releaseCandidate()
+            } else if (event?.eventType == BusinessCycleBoundary.EVENT_TYPE && candidate != null) {
+                releaseCandidate()
             }
+            if (!makeRoom()) return result(Status.BUDGET_REJECTED)
             val current = normal.peekLast()
             if (current == null || current.bytes + bytes.size > segmentLimit) {
                 val next = Segment(File(spool, "normal-${nextSegment++}.jsonl"))
@@ -80,6 +235,9 @@ internal class RunEventRollingStore(
                 current.records++
             }
             normalBytes += bytes.size
+            if (fact == BusinessCycleBoundary.MAIN_READY && event != null &&
+                event.currentState == "STAGE_READY" && stage != null &&
+                event.traceId == stage.id) readyStage = stage
             result(Status.WRITTEN)
         } catch (_: Exception) {
             result(Status.WRITE_FAILED)
@@ -118,7 +276,8 @@ internal class RunEventRollingStore(
             if (sealed.isFile) return listOf(sealed)
             return File(directory, SPOOL).listFiles().orEmpty().filter {
                 it.isFile && (it.name.matches(Regex("normal-[0-9]+\\.jsonl")) ||
-                    it.name in setOf("warning.jsonl", "critical.jsonl", "lifecycle.jsonl"))
+                    it.name in setOf("warning.jsonl", "critical.jsonl", "lifecycle.jsonl",
+                        "normal-latest-AI_REPLY.jsonl", "normal-latest-ACCOUNT_BROWSE.jsonl"))
             }
         }
 

@@ -450,6 +450,18 @@ internal object RunIncidentAiExport {
             .put("eventQueueDropped", measured("queueDroppedEvents"))
             .put("eventBudgetDropped", measured("budgetDroppedEvents"))
             .put("normalEvictedEvents", measured("normalEvictedEvents"))
+            .put("aiReplyBoundaryCyclesPublished", measured("aiReplyBoundaryCyclesPublished"))
+            .put("browseBoundaryCyclesPublished", measured("browseBoundaryCyclesPublished"))
+            .put("cycleBoundaryReplacedEvents", measured("cycleBoundaryReplacedEvents"))
+            .put("cycleBoundaryReplacedBytes", measured("cycleBoundaryReplacedBytes"))
+            .put("cycleBoundaryPublishFailures", measured("cycleBoundaryPublishFailures"))
+            .put("cycleRetentionScope", if (counters?.opt("aiReplyBoundaryCyclesPublished") is Number)
+                "EXACT_BOUNDARY_ROWS_ONLY" else "NOT_COLLECTED")
+            .put("cycleRetentionCountStatus", when {
+                counters?.opt("aiReplyBoundaryCyclesPublished") !is Number -> "NOT_COLLECTED"
+                result == "ABORTED_UNCLEANLY" -> "RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE"
+                else -> "COUNTER_SNAPSHOT"
+            })
             .put("eventWriteFailures", measured("writeFailures"))
             .put("eventBytes", measured("eventBytes"))
             .put("incidentRejected", measured("incidentRejected"))

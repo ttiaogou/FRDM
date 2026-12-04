@@ -686,6 +686,167 @@ class RunDiagnosticsStabilityTest {
         }
     }
 
+    @Test fun exactNormalBoundaryEvidenceReplacesOnlyItsOwnMainTaskWithinOriginalBudget() {
+        val directory = temporary.newFolder("cycle-boundary-slots")
+        val limit = 64L * 1024
+        val store = RunEventRollingStore(directory, normalLimit = limit,
+            warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L,
+            segmentLimit = 4096L)
+        val projection = RunBusinessCycleEvidence()
+        var sequence = 0L
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        val browseTask = "ACCOUNT_BROWSE"
+        fun event(fact: BusinessCycleBoundary, task: String, generation: Long): RunDiagnosticEvent {
+            val main = if (task == browseTask) browseTask else "AI_REPLY"
+            val component = when {
+                fact.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == browseTask -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            return requireNotNull(projection.observe(fact.input(main, task, generation, component, "PROOF")))
+                .toEvent("run", ++sequence, sequence, sequence)
+        }
+        fun write(event: RunDiagnosticEvent, epoch: Long = 0L, fault: Boolean = false,
+                  lane: RunEventRollingStore.Lane = RunEventRollingStore.Lane.NORMAL):
+            RunEventRollingStore.AppendResult {
+            val result = store.append(lane, RunDiagnosticEventJsonCodec.encode(event), event, epoch, fault)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, result.status)
+            assertTrue(RunEventRollingStore.sources(directory).filter { it.name.startsWith("normal-") }
+                .sumOf { it.length() } <= limit)
+            return result
+        }
+        fun emit(fact: BusinessCycleBoundary, task: String, generation: Long,
+                 epoch: Long = 0L, fault: Boolean = false) =
+            write(event(fact, task, generation), epoch, fault)
+        fun slot(main: String) = RunEventRollingStore.sources(directory)
+            .single { it.name == "normal-latest-$main.jsonl" }
+        fun traces(main: String) = slot(main).readLines().map {
+            JSONObject(it).getString("traceId")
+        }.distinct()
+        fun pair(generation: Long): RunEventRollingStore.AppendResult {
+            emit(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, generation)
+            emit(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings, generation)
+            return emit(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, generation)
+        }
+        fun browse(generation: Long): RunEventRollingStore.AppendResult {
+            emit(BusinessCycleBoundary.BROWSE_STARTED, browseTask, generation)
+            emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, browseTask, generation)
+            emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browseTask, generation)
+            return emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, generation)
+        }
+        write(fault(++sequence).copy(level = RunLogLevel.INFO, eventType = "run_started"),
+            lane = RunEventRollingStore.Lane.LIFECYCLE)
+        emit(BusinessCycleBoundary.MAIN_READY, privateTask, 1L)
+        assertEquals("AI_REPLY", pair(1L).publishedMainTask)
+        val first = traces("AI_REPLY").single()
+        var replaced = 0L
+        repeat(99) {
+            val result = pair(1L)
+            assertEquals("AI_REPLY", result.publishedMainTask)
+            replaced += result.replacedCycleRecords
+            assertEquals(3L, result.replacedCycleRecords)
+        }
+        assertEquals(297L, replaced)
+        assertNotEquals(first, traces("AI_REPLY").single())
+        val privateLatest = slot("AI_REPLY").readText()
+        emit(BusinessCycleBoundary.MAIN_SWITCHED, privateTask, 1L)
+        emit(BusinessCycleBoundary.MAIN_READY, browseTask, 2L)
+        repeat(100) {
+            assertEquals(browseTask, browse(2L).publishedMainTask)
+        }
+        assertEquals(privateLatest, slot("AI_REPLY").readText())
+        assertEquals(4, slot(browseTask).readLines().size)
+        val browseLatest = slot(browseTask).readText()
+
+        // Missing persisted row, early return, unresolved evidence and ordinary
+        // fallback pressure must never replace either last confirmed slot.
+        emit(BusinessCycleBoundary.BROWSE_STARTED, browseTask, 2L)
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, browseTask, 2L)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browseTask, 2L)
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 2L,
+            epoch = 1L).publishedMainTask)
+        assertEquals(browseLatest, slot(browseTask).readText())
+        // The ingress projection saw detail, but the writer never received it.
+        // Even a confirmed terminal and unchanged loss token cannot replace
+        // the old slot without its actual minimum persisted proof rows.
+        emit(BusinessCycleBoundary.BROWSE_STARTED, browseTask, 2L, epoch = 1L)
+        event(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, browseTask, 2L)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browseTask, 2L, epoch = 1L)
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 2L,
+            epoch = 1L).publishedMainTask)
+        assertEquals(browseLatest, slot(browseTask).readText())
+        emit(BusinessCycleBoundary.BROWSE_STARTED, browseTask, 2L, epoch = 1L)
+        emit(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED, browseTask, 2L, epoch = 1L)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browseTask, 2L, epoch = 1L)
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 2L,
+            epoch = 1L).publishedMainTask)
+        emit(BusinessCycleBoundary.BROWSE_STARTED, browseTask, 2L, epoch = 1L)
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, browseTask, 2L, epoch = 1L)
+        val failure = fault(++sequence)
+        write(failure, epoch = 1L, fault = true, lane = RunEventRollingStore.Lane.CRITICAL)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, browseTask, 2L, epoch = 1L)
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 2L,
+            epoch = 1L, fault = true).publishedMainTask)
+        assertEquals(browseLatest, slot(browseTask).readText())
+        repeat(150) {
+            write(fault(++sequence).copy(level = RunLogLevel.INFO, eventType = "unbound_ordinary"),
+                epoch = 1L)
+        }
+        assertEquals(privateLatest, slot("AI_REPLY").readText())
+        assertEquals(browseLatest, slot(browseTask).readText())
+
+        // The canonical sealed stream includes the new owned slot names once,
+        // preserves critical/start evidence and remains sequence ordered.
+        RunEventRollingStore.seal(directory) { JSONObject(it).getLong("sequence") }
+        val sealed = RunEventRollingStore.sources(directory).single().readLines().map { JSONObject(it) }
+        val sequences = sealed.map { it.getLong("sequence") }
+        assertEquals(sequences.sorted().distinct(), sequences)
+        assertTrue(sealed.any { it.getLong("sequence") == failure.sequence })
+        assertTrue(sealed.any { it.getString("eventType") == "run_started" })
+        for (line in (privateLatest + browseLatest).lineSequence().filter { it.isNotBlank() })
+            assertTrue(sequences.contains(JSONObject(line).getLong("sequence")))
+    }
+
+    @Test fun cycleSlotPublicationFailureAndOversizedCandidateNeverClaimReplacement() {
+        val directory = temporary.newFolder("cycle-boundary-failed-publish")
+        val store = RunEventRollingStore(directory, normalLimit = 32L * 1024,
+            warningLimit = 4096, criticalLimit = 4096, lifecycleLimit = 4096, segmentLimit = 4096)
+        val projection = RunBusinessCycleEvidence()
+        var sequence = 0L
+        fun emit(fact: BusinessCycleBoundary, padding: String = ""): RunEventRollingStore.AppendResult {
+            val input = fact.input("ACCOUNT_BROWSE", "ACCOUNT_BROWSE", 1L,
+                if (fact == BusinessCycleBoundary.MAIN_READY) "RunSessionCoordinator" else "AccountBrowseRuntime",
+                "PROOF")
+            val event = requireNotNull(projection.observe(input))
+                .toEvent("run", ++sequence, sequence, sequence).copy(message = padding)
+            return store.append(RunEventRollingStore.Lane.NORMAL,
+                RunDiagnosticEventJsonCodec.encode(event), event)
+        }
+        emit(BusinessCycleBoundary.MAIN_READY)
+        val destination = File(directory, "event_segments/normal-latest-ACCOUNT_BROWSE.jsonl")
+        assertTrue(destination.mkdir())
+        emit(BusinessCycleBoundary.BROWSE_STARTED)
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        val failed = emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)
+        assertTrue(failed.cyclePublishFailed)
+        assertNull(failed.publishedMainTask)
+        assertEquals(0L, failed.replacedCycleRecords)
+        assertTrue(destination.isDirectory)
+        assertTrue(destination.delete())
+        emit(BusinessCycleBoundary.BROWSE_STARTED)
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        assertEquals("ACCOUNT_BROWSE", emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED).publishedMainTask)
+        val good = destination.readText()
+        emit(BusinessCycleBoundary.BROWSE_STARTED, "x".repeat(3000))
+        emit(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED, "x".repeat(3000))
+        emit(BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "x".repeat(3000))
+        assertNull(emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED).publishedMainTask)
+        assertEquals(good, destination.readText())
+    }
+
     @Test fun longNormalEventStreamRotatesWithoutErasingFaultOrLifecycleEvidence() {
         val directory = temporary.newFolder("rolling")
         val store = RunEventRollingStore(directory, normalLimit = 1024L,
