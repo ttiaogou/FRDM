@@ -147,7 +147,8 @@ EDGES = {
   "business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt": [
     "private val pending = AtomicBoolean(false)",
     "private val generation = AtomicLong(0L)",
-    "createGateway(configuration).decide("
+    "createGatewayForOrigin(configuration, cycleOrigin).decide(",
+    "{ configuration, _ -> createGateway(configuration) }"
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt": [
     "private val engine = AiReplyDecisionEngine(",
@@ -231,11 +232,14 @@ class DomainOwnershipTest(unittest.TestCase):
             del changed["unexpected/src/main/kotlin/Duplicate.kt"]
             self.assertTrue(any(issue.startswith(name + ":") for issue in owner_violations(changed)), name)
         for path, tokens in EDGES.items():
-            token = tokens[0]
-            self.assertIn(token, self.sources[path])
-            changed = dict(self.sources)
-            changed[path] = changed[path].replace(token, "R09A_REMOVED_EDGE")
-            self.assertTrue(any(token in issue for issue in edge_violations(changed)), path)
+            # Retain the original first-edge probe, and independently protect the
+            # migrated model gateway call and its default injected factory.
+            checked = tokens if path == DOMAIN_OWNERS["AiReplyDraftCoordinator"] else tokens[:1]
+            for token in checked:
+                self.assertIn(token, self.sources[path])
+                changed = dict(self.sources)
+                changed[path] = changed[path].replace(token, "R09A_REMOVED_EDGE")
+                self.assertTrue(any(token in issue for issue in edge_violations(changed)), path)
 
 MOMO = "app/src/main/java/com/freedom/adapters/social/momo/"
 RULES = {
