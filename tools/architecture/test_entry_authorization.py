@@ -506,7 +506,13 @@ class FloatingMenuEntryBoundaryTest(unittest.TestCase):
         activity = (ROOT / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
         config = (ROOT / "app/src/main/java/com/freedom/ui/config/ConfigPanel.kt").read_text(encoding="utf-8")
         toggle = activity.split("private fun toggleMonitoring()", 1)[-1].split("private fun showTargetEditor()", 1)[0]
-        start = activity.split("private fun startMonitoringAfterPermissionChecks()", 1)[-1].split("@Suppress(\"DEPRECATION\")\n    override fun onRequestPermissionsResult", 1)[0]
+        self.assertIn("private fun startMonitoringAfterPermissionChecks(", activity)
+        start = activity.split("private fun startMonitoringAfterPermissionChecks(", 1)[1].split("@Suppress(\"DEPRECATION\")\n    override fun onRequestPermissionsResult", 1)[0]
+        self.assertIn("runSessionCommands.requestStart()", start)
+        self.assertIn("if (!isAccessibilityEnabled())", start)
+        self.assertIn("if (!prepareRunStart(ocrPreflightAttempted)) return", start)
+        self.assertNotIn("hasNotificationPermission()", toggle)
+        self.assertNotIn("isNotificationEnabled()", toggle)
         self.assertTrue(("通知发布" in config))
         self.assertTrue(("isNotificationEnabled" in config))
         self.assertTrue(("requestNotificationPermission" in config))

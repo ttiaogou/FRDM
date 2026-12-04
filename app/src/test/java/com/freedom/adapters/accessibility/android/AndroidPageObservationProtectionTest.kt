@@ -125,7 +125,7 @@ class AndroidAccessibilityEventPipelineTest {
     }
 
     @Test
-    fun aiReplyDispatchesAfterVisibleLogAndNeverLogsEventTextOrDescription() {
+    fun aiReplyClickDispatchesBeforeVisibleLogAndNeverLogsEventTextOrDescription() {
         val trace = mutableListOf<String>()
         val logged = mutableListOf<String>()
         val pipeline = pipeline(trace, appendLog = { logged += it; trace += "append-log" })
@@ -134,7 +134,9 @@ class AndroidAccessibilityEventPipelineTest {
 
         pipeline.processNormalized(event, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2_000L)
 
-        assertTrue(trace.indexOf("append-log") < trace.indexOf("dispatch-target"))
+        assertEquals(1, trace.count { it == "dispatch-target" })
+        assertEquals(1, trace.count { it == "append-log" })
+        assertTrue(trace.indexOf("dispatch-target") < trace.indexOf("append-log"))
         assertFalse(logged.joinToString().contains("private message text"))
         assertFalse(logged.joinToString().contains("private accessibility description"))
         assertFalse(trace.contains("manual-fallback"))
@@ -153,7 +155,12 @@ class AndroidAccessibilityEventPipelineTest {
         pipeline.processNormalized(click, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2_150L)
         pipeline.processNormalized(scroll, AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.AI_REPLY, 2_300L)
 
-        assertEquals(2, trace.count { it == "dispatch-target" })
+        pipeline.processNormalized(scroll, AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.AI_REPLY, 2_350L)
+
+        // Both clicks reach the observer; the repeated scroll is still coalesced.
+        assertEquals(3, trace.count { it == "dispatch-target" })
+        assertEquals(2, trace.count { it == "append-log" })
+        assertTrue(trace.lastIndexOf("append-log") < trace.lastIndexOf("dispatch-target"))
         assertFalse(trace.contains("manual-fallback"))
         assertTrue(trace.contains("append-log"))
     }
@@ -576,7 +583,7 @@ class AndroidAccessibilityEventPipelineTest {
     }
 
     @Test
-    fun unifiedEntryPreservesBrowsePreDedupAndAiPostDedupOrder() {
+    fun unifiedEntryPreservesBrowseAndAiClickPreDedupAndNonClickPostDedupOrder() {
         val trace = mutableListOf<String>()
         val delivered = mutableListOf<com.freedom.core.accessibility.api.UnifiedAccessibilityEvent>()
         val unified = com.freedom.core.accessibility.api.UnifiedAccessibilityEntry { notification ->
@@ -612,9 +619,25 @@ class AndroidAccessibilityEventPipelineTest {
         delivered.clear()
         pipeline.resetDuplicateWindow()
         val ai = event(AccessibilityEventType.VIEW_CLICKED, TARGET_PACKAGE, "android.view.View")
-        pipeline.processNormalized(ai, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2000L)
-        pipeline.processNormalized(ai, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2100L)
+        val firstClick = ai.copy(source = ai.source!!.copy(viewId = "first", bounds = ScreenRect(0, 0, 10, 10)))
+        val secondClick = ai.copy(source = ai.source!!.copy(viewId = "second", bounds = ScreenRect(10, 10, 20, 20)))
+        pipeline.processNormalized(firstClick, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2000L)
+        pipeline.processNormalized(secondClick, AccessibilityEvent.TYPE_VIEW_CLICKED, RunMode.AI_REPLY, 2100L)
+        val clicks = delivered.filterIsInstance<com.freedom.core.accessibility.api.UnifiedAccessibilityEvent.TargetApplication>()
+        assertEquals(2, clicks.size)
+        assertEquals(listOf("first", "second"), clicks.map { it.event.source?.viewId })
+        assertEquals(listOf(ScreenRect(0, 0, 10, 10), ScreenRect(10, 10, 20, 20)),
+            clicks.map { it.event.source?.bounds })
+        assertEquals(1, trace.count { it == "append-log" })
+        assertTrue(trace.indexOf("unified-target") < trace.indexOf("append-log"))
+
+        trace.clear()
+        delivered.clear()
+        val scroll = event(AccessibilityEventType.VIEW_SCROLLED, TARGET_PACKAGE)
+        pipeline.processNormalized(scroll, AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.AI_REPLY, 2300L)
+        pipeline.processNormalized(scroll, AccessibilityEvent.TYPE_VIEW_SCROLLED, RunMode.AI_REPLY, 2400L)
         assertEquals(1, delivered.filterIsInstance<com.freedom.core.accessibility.api.UnifiedAccessibilityEvent.TargetApplication>().size)
+        assertEquals(1, trace.count { it == "append-log" })
         assertTrue(trace.indexOf("append-log") < trace.indexOf("unified-target"))
     }
 

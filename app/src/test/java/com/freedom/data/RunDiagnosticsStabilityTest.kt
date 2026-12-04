@@ -83,7 +83,8 @@ class RunDiagnosticsStabilityTest {
         assertEquals(3L, store.stats.activeCaptures)
         fun recovery(n: Long, trace: String, kind: String, result: String, level: RunLogLevel,
                      generation: Long = 7L) = evidenceEvent(n, level, trace = trace, result = result).copy(
-            component = "UnifiedRecovery", eventType = kind, requestGeneration = generation)
+            component = "UnifiedRecovery", eventType = kind, requestGeneration = generation,
+            reason = if (kind == "RECOVERY_TRANSACTION_OPENED") "UNKNOWN_PAGE" else null)
         for (n in 21L..24L) store.observe(recovery(n, "recovery-$n",
             "RECOVERY_TRANSACTION_OPENED", "RECOVERING", RunLogLevel.WARN), emptyList())
         assertEquals(16L, store.stats.captured)
@@ -206,6 +207,131 @@ class RunDiagnosticsStabilityTest {
         val node = JSONObject(File(directory, "incidents/incident-1/node_tree_status.json").readText())
         assertEquals("MISSING", node.getString("status"))
         assertEquals("NODE_SNAPSHOT_UNAVAILABLE", node.getString("reason"))
+    }
+
+    @Test fun severeIncidentRetainsPriorityWhileContextCaptureIsBusy() {
+        val directory = temporary.newFolder("priority")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val low = fault(1L).copy(level = RunLogLevel.WARN, eventType = "RETRYABLE")
+        val high = fault(2L)
+        store.observe(low, emptyList())
+        store.observe(high, emptyList())
+        assertEquals(1, tasks.size)
+        assertEquals("PRIORITY_CAPTURE_WAITING", captureStatus(directory, 2L).getString("reason"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        assertEquals(high, selectPendingPageTrigger(listOf(high, low.copy(sequence = 3L)), "task", window, 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "another-task", window, 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "task", window.copy(generation = 3L), 3L))
+        assertNull(selectPendingPageTrigger(listOf(high), "task", window, 5_003L))
+        tasks.first().run()
+        store.drainScreenshot()
+        assertEquals(2, tasks.size)
+        tasks.last().run()
+        store.drainScreenshot()
+        assertEquals("CAPTURED", captureStatus(directory, 2L).getString("status"))
+        assertEquals("TRIGGER_WINDOW_MATCHED", captureStatus(directory, 2L).getString("contextStatus"))
+        store.finish()
+    }
+
+    @Test fun activityUnavailableRecoveryEvidenceRequiresExactIngressWindowAndRun() {
+        val directory = temporary.newFolder("activity-unknown")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val event = fault(1L).copy(level = RunLogLevel.WARN, component = "UnifiedRecovery",
+            eventType = "RECOVERY_TRANSACTION_OPENED", reason = "UNKNOWN_PAGE", result = "RECOVERING",
+            requestGeneration = 1L, activityClass = "", windowGeneration = 2L,
+            inputOrigin = "RECOVERY_TRIGGER_WINDOW", inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.isRecoveryOpening(event))
+        assertFalse(policy.isRecoveryOpening(event.copy(component = "AiModel",
+            eventType = "MODEL_REQUEST_FINISHED", requestGeneration = 99L)))
+        assertFalse(policy.isRecoveryOpening(event.copy(component = "AiSend",
+            eventType = "SEND_REQUEST_FINISHED", requestGeneration = 99L)))
+        assertFalse(policy.isRecoveryOpening(event.copy(eventType = "RECOVERY_TRANSACTION_PROGRESS")))
+        assertTrue(policy.hasWindowOnlyRecoveryEvidence(event))
+        assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(inputOriginEvidence = null)))
+        assertFalse(policy.hasWindowOnlyRecoveryEvidence(event.copy(windowGeneration = 3L)))
+        store.observe(event, emptyList())
+        tasks.single().run()
+        store.drainScreenshot()
+        assertEquals("TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE",
+            captureStatus(directory, 1L).getString("contextStatus"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 103L)
+        assertTrue(store.recordPageEvidence("task", 2L, "FAULT", snapshot, 1L))
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot, 1L))
+        val records = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map {
+            JSONObject(it.readText()).getJSONObject("evidence")
+        }
+        assertTrue(records[0].isNull("incidentId"))
+        assertEquals("incident-1", records[1].getString("incidentId"))
+        assertEquals("EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE",
+            records[1].getString("incidentLinkStatus"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val status = JSONObject(File(directory, "incidents/incident-1/node_tree_status.json").readText())
+        assertEquals("CAPTURED", status.getString("status"))
+    }
+
+    @Test fun lateUnknownFaultRetainsIncidentAndNodeReserveAfterEarlyContextWarnings() {
+        val directory = temporary.newFolder("late-fault-reserve")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        fun snapshot(sequence: Long) = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false,
+            capturedAtEpochMs = 100L + sequence)
+        fun submit(event: RunDiagnosticEvent) {
+            store.observe(event, emptyList())
+            tasks.lastOrNull()?.let { task -> tasks.removeAt(tasks.lastIndex); task.run() }
+            store.drainScreenshot()
+        }
+        for (sequence in 1L..20L) {
+            val warning = fault(sequence).copy(level = RunLogLevel.WARN, eventType = "RETRYABLE")
+            submit(warning)
+            val admitted = store.recordPageEvidence("task", 1L, "RETRYABLE", snapshot(sequence), sequence)
+            assertEquals(sequence <= 12L, admitted)
+        }
+        assertEquals(12L, store.stats.captured)
+        assertEquals(12L, store.stats.pageEvidenceCount)
+        assertFalse(store.hasPageEvidenceCapacityFor(null))
+        for (sequence in 21L..24L) {
+            val critical = fault(sequence).copy(level = RunLogLevel.WARN, eventType = "UNKNOWN_IMAGE_RESULT",
+                reason = "UNKNOWN_IMAGE_STATUS_NODE")
+            assertTrue(store.hasPageEvidenceCapacityFor(critical))
+            submit(critical)
+            assertTrue(store.recordPageEvidence("task", 1L, "UNKNOWN_IMAGE_STATUS_NODE", snapshot(sequence), sequence))
+            assertEquals("CAPTURED", captureStatus(directory, sequence).getString("status"))
+        }
+        assertEquals(16L, store.stats.captured)
+        assertEquals(16L, store.stats.pageEvidenceCount)
+        assertFalse(store.hasPageEvidenceCapacity)
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val late = JSONObject(File(directory, "incidents/incident-24/node_tree_status.json").readText())
+        assertEquals("CAPTURED", late.getString("status"))
     }
 
     @Test fun successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit() {
@@ -656,11 +782,34 @@ class RunDiagnosticsStabilityTest {
                 ), emptyList())
             }
             assertTrue(store.stats.rejected > 0)
-            for (i in 1..RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE) {
+            // Context evidence can fill only its 12 slots; the last four are reserved for exact faults.
+            val contextLimit = 12
+            for (i in 1..contextLimit) {
                 assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "REASON_$i", snapshot()))
             }
+            val firstFile = RunIncidentEvidenceStore.pageEvidenceFiles(directory).first()
+            val first = firstFile.readBytes()
+            assertTrue(store.hasPageEvidenceCapacity)
+            assertFalse(store.hasPageEvidenceCapacityFor(null))
+            assertFalse(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "CONTEXT_OVER_LIMIT", snapshot()))
+            for (i in 41L..44L) {
+                val tree = snapshot(at = 100L + i)
+                val fault = RunDiagnosticEvent(
+                    sequence = i, eventId = "event-$i", runId = "run", taskId = "ACCOUNT_BROWSE",
+                    traceId = "trace-$i", timestampEpochMs = tree.capturedAtEpochMs,
+                    elapsedRealtimeMs = i, level = RunLogLevel.WARN, category = RunLogCategory.NAVIGATION,
+                    component = "Test", eventType = "UNKNOWN_PAGE", message = "bounded fault",
+                    reason = "UNKNOWN_PAGE", packageName = tree.window.packageName,
+                    activityClass = tree.window.activityClass, windowId = tree.windowId,
+                    pageGeneration = tree.window.generation, requestGeneration = 1L,
+                    severitySource = RunLogSeveritySource.PRODUCER_DECLARED
+                )
+                assertTrue(store.hasPageEvidenceCapacityFor(fault))
+                store.observe(fault, emptyList())
+                assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "UNKNOWN_PAGE", tree, i))
+            }
             val files = RunIncidentEvidenceStore.pageEvidenceFiles(directory)
-            val first = files.first().readBytes()
+            assertEquals(16L, store.stats.captured)
             assertFalse(store.hasPageEvidenceCapacity)
             assertFalse(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "OVER_LIMIT", snapshot()))
             assertEquals(RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE, files.size)
@@ -2492,11 +2641,17 @@ class RunIncidentEvidenceStoreTest {
         assertTrue(RunIncidentEvidenceStore.directories(directory).isEmpty())
         // Distinct request identities, not repeats of the same transaction.
         for (n in 10L..29L) store.observe(event(n, RunLogLevel.WARN, trace = "request-$n"), emptyList())
-        assertEquals(16L, store.stats.captured)
-        assertEquals(4L, store.stats.rejected)
+        assertEquals(12L, store.stats.captured)
+        assertEquals(8L, store.stats.rejected)
         assertTrue(store.stats.postLimited > 0)
-        store.observe(event(30, RunLogLevel.ERROR, trace = "error-request"), emptyList())
-        store.observe(event(31, RunLogLevel.FATAL, trace = "fatal-request"), emptyList())
+        // Distinct, explicit unknown failures, not merely keyed routine warnings.
+        for (n in 30L..33L) {
+            store.observe(event(n, RunLogLevel.WARN, trace = "unknown-$n").copy(
+                eventType = "UNKNOWN_PAGE", reason = "UNKNOWN_PAGE"), emptyList())
+        }
+        assertEquals(16L, store.stats.captured)
+        store.observe(event(34, RunLogLevel.ERROR, trace = "error-request"), emptyList())
+        store.observe(event(35, RunLogLevel.FATAL, trace = "fatal-request"), emptyList())
         assertEquals(18L, store.stats.captured)
         store.finish()
     }
