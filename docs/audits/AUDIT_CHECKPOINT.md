@@ -1,5 +1,14 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-E 私聊与招呼业务职责归位
+
+- 阶段基线：`5bfcc616dd5087c76eb62d661b47ab6b07c93140`；施工前确认 `origin` 为 `https://github.com/ttiaogou/FRDM.git`、当前及远端分支均为 `PP-DEV`、工作区干净。范围仅为 PDC-E，本阶段不授权进入 PDC-F。
+- 已审计私聊读取→回复/发送确认→返回检查点→配额/交接链路，以及招呼任务入口、列表/返回确认、配额收据与交还。`AiReplyObservationRuntime` 的页面身份、新鲜快照、READY、操作租约、业务收据准入与跨任务编排属于合法职责并保留；`ReceivedGreetingsTaskController`、`ReceivedGreetingsTaskFlowController` 当前业务阶段裁决无已证明重复，不移动；`PrivateMessagesTaskController` 保留为既有租约门面；`AiReplyDraftCoordinator` 的草稿、发送确认与幂等语义不变。
+- 已确认并施工两个职责越界：Runtime 原先直接写 `PrivateMessagesTraversalTaskExecutor` 的确认发送运行代次/收据/返回游标，现归为 executor 内部的单一转换；Runtime 原先直接操作 `AiReplyTaskOwnership` 的配额记录/切片、私聊交接与重定位义务、pair wake due/退避/接管状态，现通过 owner 方法执行。owner 方法仍只在原有证据和租约判断通过后由 Runtime 调用；收据身份、去重、配额限制、任务顺序、调度节奏、恢复与持久化顺序保持。
+- 有限候选裁决：OWN-09 `RELOCATE`（确认发送检查点字段写入归遍历执行器）；OWN-12 `RELOCATE`（配对任务状态转换归现有 owner）；OWN-10、OWN-13、OWN-16 的合法流程/页面/业务编排、OWN-18 草稿与确认事务 `RETAIN`。L10-003 继续 `VERIFY_PENDING`，本阶段单测不能替代真实设备闭环验收。无新增恢复体系、任务中心、生产文件或测试文件。
+- 本地基线阶段回归（修改前）：`PrivateMessagesTraversalTaskExecutorTest`、`PrivateMessagesGoldenClosureTest`、`ReceivedGreetingsGoldenClosureTest`、`AiReplyObservationRuntimeProtectionTest` 通过。修改后相同四组测试通过；全量 `:business:test --rerun` 同次多模块 CI 测试尝试执行。架构 unittest 292 项通过，`tools/architecture/verify_boundaries.py --root .` 通过。完整多模块测试命令因 `:ocr-plugin:prepareBundledOcrModels` 下载模型时环境代理返回 HTTP 403 失败，不能据此宣称所有模块门禁通过；远端 CI 待阶段提交后核验。设备/三闭环真机验收 NOT_RUN。
+- 实际修改限于既有 `PrivateMessagesTraversalTaskExecutor.kt`、`AiReplyTaskOwnership.kt`、`AiReplyObservationRuntime.kt`、两份既有业务测试、`test_entry_authorization.py`、`test_lifecycle_recovery.py`、`verify_boundaries.py`、职责表及本检查点；无删除/新增文件。最终 diff 与提交后回读仍待核验；远端 CI/设备验收尚未完成。
+
 ## PDC-D AI 读取协调器模型失败重试生命周期
 
 - PP-DEV 阶段基线 `d1685270c8e9e3dbdb623fc3a0a708a2bbf3d7c4`，远端 PP-DEV 同 SHA、工作区干净。`ChatMessageReadCoordinator` 现独占私聊与招呼两条模型失败重试 lane 的失败引用、定时句柄、重试代次、完成和清理；两条 lane 使用独立状态实例。Runtime 通过只读状态查询及协调器事务方法建立/调度/完成事务，保留业务资格、当前租约、运行代次、会话/页面新鲜度、空输入框、发送未知阻断和最终重试动作。招呼的 `readyToDefer`、安全 BACK 和延期规则保持原位置。

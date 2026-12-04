@@ -156,12 +156,15 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
             "observedVisit && observedPrivateDetailVerified(snapshot)",
             "verifiedPrivateLedgerContactKey() != null",
             "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
-            "taskOwnership.privateSliceQuota.record(receipt, participant)",
+            "taskOwnership.recordPrivateSliceReceipt(receipt, participant ?: receipt)",
             "ensureAndroidRecoveryReady(snapshot, \"PRIVATE_QUOTA_RETURN\")",
             "reason=VERIFIED_GREETINGS_TAKEOVER",
-            "taskOwnership.privateSliceQuota.finishSlice()",
+            "taskOwnership.completeVerifiedGreetingsTakeover()",
         ):
             self.assertIn(token, runtime)
+        self.assertIn("privateSliceQuota.record(receipt, participantKey)", owner)
+        self.assertIn("privateSliceQuota.finishSlice()", owner)
+        self.assertIn("privateToGreetingsHandoff = reason", owner)
         self.assertIn("!countedReceipts.add(receipt)", owner)
         self.assertIn("!countedParticipants.add(participantKey)", owner)
         self.assertIn("countedParticipants.clear()", owner)

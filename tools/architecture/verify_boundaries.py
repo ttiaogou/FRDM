@@ -2226,7 +2226,7 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     require_order(runtime, "handlePrivateQuotaBoundary", "isPrivateFollowUpActive()",
                   "snapshot.pageKind != ChatPageKind.CHAT_LIST",
                   "if (taskOwnership.privateQuotaReturnReady)", "ensureAndroidRecoveryReady(",
-                  "taskOwnership.privateSliceQuota.record(receipt)", "startReceivedGreetingsTask(")
+                  "taskOwnership.recordPrivateSliceReceipt(receipt, participant ?: receipt)", "startReceivedGreetingsTask(")
 
     # L09: one run-local position owner; task handoffs retire search progress only.
     momo = "app/src/main/java/com/freedom/adapters/social/momo/"
@@ -2335,6 +2335,7 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     adapter = host + "adapters/social/momo/MomoSocialAdapter.kt"
     runtime = business + "AiReplyObservationRuntime.kt"
     coordinator = business + "ChatMessageReadCoordinator.kt"
+    traversal = business + "PrivateMessagesTraversalTaskExecutor.kt"
 
     def section(path: str, start: str, end: str | None = None) -> str:
         source = code_by_path.get(path, "")
@@ -2575,17 +2576,21 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
     # verified inbox return. Protect the same pre-BACK checkpoint ordering and
     # the stronger durable terminal/retirement gates, not the obsolete early deletion.
     finish = order(runtime, "fun finishConfirmedPrivateSend(", "fun handleSendConfirmationResult(",
-          "checkpointNextCursorKey = currentSessionKey", "if (!linkedReturn)",
+          "prepareConfirmedSendReturnCheckpoint(", "if (!linkedReturn)",
           "if (!completePrivateBusinessObservation(", "return true",
           "rememberRecoveryAnchor(candidate)", "privateMessagesCheckpointRepository?.save(",
           "if (!checkpointWritten)", "return true",
           "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)", "scheduleReturnToSessionList(snapshot)")
     if "completeCurrentUnfinishedSession(" in finish:
         issues.append("L10 terminal private visit must not be removed before verified inbox return")
+    order(traversal,
+          "fun prepareConfirmedSendReturnCheckpoint(", "fun checkpoint(",
+          "checkpointRunGeneration = runGeneration", "if (sendConfirmationId != null)",
+          "checkpointLastSuccessfulTaskId = sendConfirmationId", "if (!observedVisit)",
+          "checkpointNextCursorKey = currentSessionKey", "checkpointTraversalDirection =")
     order(runtime, "fun completePrivateBusinessObservation(", "fun scheduleReturnToSessionList(",
           "traversal.markCurrentUnfinishedReturnPending", "privateMessagesCheckpointRepository?.save(it)",
           ".getOrDefault(false)", "return retained")
-    traversal = business + "PrivateMessagesTraversalTaskExecutor.kt"
     order(traversal, "fun markCurrentUnfinishedReturnPending(", "fun retireTerminalReturns(",
           "if (entry.awaitingDetailVerification) return false",
           "UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING",

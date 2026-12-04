@@ -356,6 +356,38 @@ class PrivateMessagesGoldenClosureTest {
     }
 
     @Test
+    fun pairedTaskOwnerCommitsQuotaHandoffsAndWakeTransitions() {
+        val owner = AiReplyTaskOwnership(TaskCoordinator(UiOperationOwnershipCoordinator()), { 1L }, {})
+        assertTrue(owner.recordPrivateSliceReceipt("private-a", "contact-a"))
+        assertFalse(owner.recordPrivateSliceReceipt("private-a", "contact-b"))
+        assertTrue(owner.recordPrivateSliceReceipt("private-b", "contact-b"))
+        assertTrue(owner.privateSliceReached)
+        assertEquals(2, owner.completePrivateHandoff(AiReplyTaskYieldReason.DEFERRED_WORK))
+        assertEquals(AiReplyTaskYieldReason.DEFERRED_WORK, owner.privateToGreetingsHandoff)
+        assertTrue(owner.privateRelocationRetryOwed)
+        assertEquals(0, owner.privateSliceCompleted)
+        owner.markPrivateRelocationRetryCompleted()
+        assertFalse(owner.privateRelocationRetryOwed)
+
+        assertTrue(owner.recordGreetingSliceReceipt("greeting-a"))
+        assertEquals(1, owner.finishGreetingSliceTransfer())
+        assertNull(owner.privateToGreetingsHandoff)
+        assertEquals(0, owner.greetingSliceCompleted)
+
+        val staleWake = owner.requestPairWake(AiReplyTaskOwnership.PairWakeMode.REFRESH_PRIVATE, due = false)
+        owner.clearPairWake()
+        val currentWake = owner.requestPairWake(AiReplyTaskOwnership.PairWakeMode.RESUME_PRIVATE, due = false)
+        assertNull(owner.markPairWakeDue(staleWake))
+        assertFalse(currentWake.due)
+        assertEquals(currentWake, owner.deferPairWakeObservation())
+        assertTrue(currentWake.due)
+        assertEquals(1, currentWake.retryAttempt)
+        assertEquals(AiReplyTaskYieldReason.DEFERRED_WORK, owner.completeGreetingsTakeoverFromPairWake())
+        assertNull(owner.pairWake)
+        assertEquals(AiReplyTaskYieldReason.DEFERRED_WORK, owner.privateToGreetingsHandoff)
+    }
+
+    @Test
     fun readsConfirmsCountsReturnsAndContinuesToNextPrivateUser() {
         // Production observation/return and follow-up contracts; platform/model outcomes are fixture inputs.
         AiReplyObservationRuntimeTest()

@@ -3634,9 +3634,8 @@ class AiReplyObservationRuntime(
     /** Retire only old task callbacks and transient page evidence; never discard private cursor. */
     private fun finishGreetingsToPrivateHandoff() {
         receivedGreetingsTaskFlow.finishVerifiedHandoff()
-        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=GREETINGS;completed=${taskOwnership.greetingSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
-        taskOwnership.greetingSliceQuota.finishSlice()
-        taskOwnership.privateToGreetingsHandoff = null
+        val completedGreetingSlice = taskOwnership.finishGreetingSliceTransfer()
+        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=GREETINGS;completed=$completedGreetingSlice/${AiReplyTaskSliceQuota.LIMIT}")
         pageRecoveryVerificationGate.reset(GREETINGS_TO_PRIVATE_HANDOFF_GATE)
         sessionActionGeneration += 1L
         invalidatePendingMessageRead()
@@ -6114,13 +6113,10 @@ class AiReplyObservationRuntime(
             if (!isPrivateFollowUpActive()) scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             return true
         }
-        privateMessagesTraversalTaskExecutor.checkpointRunGeneration = currentRunGeneration()
-        if (sendConfirmationId != null) privateMessagesTraversalTaskExecutor.checkpointLastSuccessfulTaskId = sendConfirmationId
         val observedVisit = privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedBusinessAdmitted == true
-        if (!observedVisit) {
-            privateMessagesTraversalTaskExecutor.checkpointNextCursorKey = currentSessionKey
-            privateMessagesTraversalTaskExecutor.checkpointTraversalDirection = "BOTTOM_TO_TOP"
-        }
+        privateMessagesTraversalTaskExecutor.prepareConfirmedSendReturnCheckpoint(
+            currentRunGeneration(), sendConfirmationId, observedVisit, currentSessionKey
+        )
         val originalVisit = privateMessagesTraversalTaskExecutor.currentUnfinishedSession()
         val linkedReturn = sendConfirmationId != null && originalVisit != null &&
             !originalVisit.verifiedKey.isNullOrBlank() && !originalVisit.replyRequestKey.isNullOrBlank()
@@ -7517,7 +7513,7 @@ class AiReplyObservationRuntime(
         // A recovery handoff may invoke the list handler directly. The pending paired
         // wake must be consumed by the next verified observation, not this callback.
         if (taskOwnership.pairWake != null && !receivedGreetingsTaskActive) {
-            taskOwnership.pairWake?.due = true
+            taskOwnership.markPairWakeDue()
             scheduleFullInspectionAfter(0L)
             return
         }
@@ -8209,7 +8205,7 @@ class AiReplyObservationRuntime(
                 scheduleSessionListStabilityRetry("异常会话重新定位准入已变化")
                 return true
             }
-            taskOwnership.privateRelocationRetryOwed = false
+            taskOwnership.markPrivateRelocationRetryCompleted()
             privateMessagesCheckpointRepository?.save(executor.checkpoint())
             if (executor.historicalRelocationActive) {
                 onLog("PRIVATE_HISTORY COMPENSATION_STARTED;ordinaryTopVerified=true;crossReadBoundary=true")
@@ -8338,7 +8334,7 @@ class AiReplyObservationRuntime(
             onLog("PRIVATE_HISTORY TERMINAL_RETURN_VERIFIED;retired=$retired;newCount=false")
         }
         if (!reconcileConfirmedPrivateReturn(snapshot)) return true
-        if (!taskOwnership.privateQuotaReturnReady && !taskOwnership.privateSliceQuota.reached) return false
+        if (!taskOwnership.privateQuotaReturnReady && !taskOwnership.privateSliceReached) return false
         if (!canPerformPrivateMessagesUiAction() ||
             currentSessionKey != null || privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed || isPrivateFollowUpActive() ||
             isSendControlRecoveryPending() ||
@@ -8358,17 +8354,16 @@ class AiReplyObservationRuntime(
             val receipt = taskOwnership.pendingPrivateQuotaReceipt
             val participant = taskOwnership.pendingPrivateQuotaParticipantKey
             if (receipt != null) {
-                val counted = if (participant == null) taskOwnership.privateSliceQuota.record(receipt)
-                    else taskOwnership.privateSliceQuota.record(receipt, participant)
+                val counted = taskOwnership.recordPrivateSliceReceipt(receipt, participant ?: receipt)
                 if (counted) {
-                    onLog("PAIRED_QUOTA[COUNT] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
+                    onLog("PAIRED_QUOTA[COUNT] task=PRIVATE;completed=${taskOwnership.privateSliceCompleted}/${AiReplyTaskSliceQuota.LIMIT}")
                 } else {
                     onLog("PAIRED_QUOTA[RECEIPT_IGNORED] task=PRIVATE;reason=DUPLICATE_OR_SLICE_FULL")
                 }
             }
             taskOwnership.clearPrivateQuotaReceipt()
         }
-        if (!taskOwnership.privateSliceQuota.reached || !receivedGreetingsTaskFlow.supportsWorkflow()) return false
+        if (!taskOwnership.privateSliceReached || !receivedGreetingsTaskFlow.supportsWorkflow()) return false
         onLog("PAIRED_QUOTA[YIELD] task=PRIVATE;reason=SAFE_SESSION_BOUNDARY")
         startReceivedGreetingsTask("私人消息已处理两次未读会话", snapshot, AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY)
         return true
@@ -8394,11 +8389,11 @@ class AiReplyObservationRuntime(
                 return true
             }
         for (receipt in receipts) {
-            if (taskOwnership.greetingSliceQuota.record(receipt)) {
-                onLog("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=${taskOwnership.greetingSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT}")
+            if (taskOwnership.recordGreetingSliceReceipt(receipt)) {
+                onLog("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=${taskOwnership.greetingSliceCompleted}/${AiReplyTaskSliceQuota.LIMIT}")
             }
         }
-        if (!taskOwnership.greetingSliceQuota.reached) return false
+        if (!taskOwnership.greetingSliceReached) return false
         if (!ensureAndroidRecoveryReady(inspection, "GREETING_QUOTA_RETURN") ||
             !receivedGreetingsTaskFlow.requestSafeHandoffReturn()
         ) {
@@ -8474,7 +8469,7 @@ class AiReplyObservationRuntime(
                 runGeneration != currentRunGeneration() || actionGeneration != sessionActionGeneration
             ) return@schedule
             sessionTransitionTask = null
-            wake.due = true
+            if (taskOwnership.markPairWakeDue(wake) == null) return@schedule
             onLog("自主轮询[ROUND_DUE]：双任务待机到期；仅请求新鲜页面观察；mode=$mode")
             scheduleFullInspectionAfter(0L)
         }
@@ -8482,7 +8477,7 @@ class AiReplyObservationRuntime(
 
     private fun invalidatePairWakeEvidence() {
         pageRecoveryVerificationGate.reset(NEXT_PAIR_WAKE_GATE)
-        taskOwnership.pairWake?.due = true
+        taskOwnership.markPairWakeDue()
     }
 
     private fun resetPairWake() {
@@ -8491,10 +8486,8 @@ class AiReplyObservationRuntime(
     }
 
     private fun waitForPairWakeEvidence(reason: String) {
-        val wake = taskOwnership.pairWake ?: return
+        val wake = taskOwnership.deferPairWakeObservation() ?: return
         pageRecoveryVerificationGate.reset(NEXT_PAIR_WAKE_GATE)
-        wake.due = true
-        wake.retryAttempt += 1
         val delay = RecoveryScheduler.readOnlyRetryDelayMs(wake.retryAttempt)
         onLog("自主轮询[READ_ONLY_WAIT]：reason=$reason；delayMs=$delay；mode=${wake.mode}；保留原检查点")
         scheduleFullInspectionAfter(delay)
@@ -8542,7 +8535,7 @@ class AiReplyObservationRuntime(
         }
         val unread = executor.hasUnparkedUnread(snapshot)
         if (!wake.due && !unread) return
-        wake.due = true
+        if (taskOwnership.markPairWakeDue(wake) == null) return
         if (userInteractionActive || activeSessionGestureRequestId != null ||
             isSendControlRecoveryPending() ||
             isSendConfirmationPending() || isConversationDraftPending() || isPrivateFollowUpActive()
@@ -8595,7 +8588,7 @@ class AiReplyObservationRuntime(
         // Rebuild first. Only a successfully admitted new round can retire the parked
         // round's intent; a same-round checkpoint resume must never use this path.
         executor.renewExhaustedPrivateSelection()
-        taskOwnership.privateRelocationRetryOwed = false
+        taskOwnership.markPrivateRelocationRetryCompleted()
         resetPairWake()
         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
         privateMessagesCheckpointRepository?.save(executor.checkpoint())
@@ -8682,7 +8675,7 @@ class AiReplyObservationRuntime(
         // An alternate exhaustion/deferred callback must not skip a confirmed
         // return receipt. Prefer the reached quota's safe-session yield, if any.
         if (handoff != AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY &&
-            (taskOwnership.privateQuotaReturnReady || taskOwnership.privateSliceQuota.reached) &&
+            (taskOwnership.privateQuotaReturnReady || taskOwnership.privateSliceReached) &&
             handlePrivateQuotaBoundary(snapshot)
         ) return
         if (!ensureAndroidRecoveryReady(snapshot, "PRIVATE_TO_GREETINGS_HANDOFF")) {
@@ -8706,13 +8699,11 @@ class AiReplyObservationRuntime(
             recoverRetryablePrivateList("GREETING_HANDOFF_${start.name}")
             return
         }
-        taskOwnership.privateToGreetingsHandoff = handoff
+        val handedOffQuota = taskOwnership.completePrivateHandoff(handoff)
         recordBusinessBoundary(if (handoff == AiReplyTaskYieldReason.DEFERRED_WORK)
             BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED else BusinessCycleBoundary.PRIVATE_HANDOFF,
             RECEIVED_GREETINGS_TASK_ID, handoff.name)
-        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT};reason=$handoff")
-        taskOwnership.privateSliceQuota.finishSlice()
-        if (handoff == AiReplyTaskYieldReason.DEFERRED_WORK) taskOwnership.privateRelocationRetryOwed = true
+        onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=$handedOffQuota/${AiReplyTaskSliceQuota.LIMIT};reason=$handoff")
         privateMessagesTraversalTaskExecutor.incompleteUnreadRelocationWait = null
         sessionActionGeneration += 1L
         pageRecoveryVerificationGate.reset(GREETINGS_TO_PRIVATE_HANDOFF_GATE)
@@ -8809,17 +8800,13 @@ class AiReplyObservationRuntime(
         // through observation/recovery instead of the ordinary handoff callback.
         // Retire that slice only now, after successful destination admission. Partial
         // credit survives an exceptional takeover; no unverified receipt is counted.
-        if (taskOwnership.privateToGreetingsHandoff == null && taskOwnership.privateSliceQuota.reached) {
-            taskOwnership.privateToGreetingsHandoff = AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY
-            onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT};reason=VERIFIED_GREETINGS_TAKEOVER")
-            taskOwnership.privateSliceQuota.finishSlice()
+        val takeoverQuota = taskOwnership.completeVerifiedGreetingsTakeover()
+        if (takeoverQuota != null) {
+            onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=$takeoverQuota/${AiReplyTaskSliceQuota.LIMIT};reason=VERIFIED_GREETINGS_TAKEOVER")
         }
         // Manual takeover can interrupt an idle wake; keep its private intent, not
         // its old timer. On return the paired scheduler makes a fresh decision.
-        taskOwnership.pairWake?.let { wake ->
-            taskOwnership.privateToGreetingsHandoff = if (wake.mode == AiReplyTaskOwnership.PairWakeMode.REFRESH_PRIVATE) {
-                AiReplyTaskYieldReason.TRAVERSAL_EXHAUSTED
-            } else AiReplyTaskYieldReason.DEFERRED_WORK
+        taskOwnership.completeGreetingsTakeoverFromPairWake()?.let {
             resetPairWake()
         }
         sessionActionGeneration += 1L

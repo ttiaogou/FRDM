@@ -3012,6 +3012,38 @@ class PrivateMessagesTraversalTaskExecutorTest {
     }
 
     @Test
+    fun confirmedSendCheckpointTransitionPreservesObservedVisitCursor() {
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        executor.checkpointRunGeneration = 4L
+        executor.checkpointLastSuccessfulTaskId = "prior-receipt"
+        executor.checkpointNextCursorKey = "prior-cursor"
+        executor.checkpointTraversalDirection = "TOP_TO_BOTTOM"
+
+        executor.prepareConfirmedSendReturnCheckpoint(
+            runGeneration = 5L,
+            sendConfirmationId = null,
+            observedVisit = true,
+            currentSessionKey = "current-session"
+        )
+
+        assertEquals(5L, executor.checkpointRunGeneration)
+        assertEquals("prior-receipt", executor.checkpointLastSuccessfulTaskId)
+        assertEquals("prior-cursor", executor.checkpointNextCursorKey)
+        assertEquals("TOP_TO_BOTTOM", executor.checkpointTraversalDirection)
+
+        executor.prepareConfirmedSendReturnCheckpoint(
+            runGeneration = 6L,
+            sendConfirmationId = "confirmed-receipt",
+            observedVisit = false,
+            currentSessionKey = "current-session"
+        )
+        assertEquals(6L, executor.checkpointRunGeneration)
+        assertEquals("confirmed-receipt", executor.checkpointLastSuccessfulTaskId)
+        assertEquals("current-session", executor.checkpointNextCursorKey)
+        assertEquals("BOTTOM_TO_TOP", executor.checkpointTraversalDirection)
+    }
+
+    @Test
     fun clearingChildBindingDoesNotRetireParentReceiptOrAlterCheckpointEvidence() {
         val executor = PrivateMessagesTraversalTaskExecutor()
         val row = candidate(1, "Alice", ChatUnreadStatus.UNREAD)

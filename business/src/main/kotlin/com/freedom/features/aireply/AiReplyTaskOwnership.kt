@@ -56,8 +56,13 @@ internal class AiReplyTaskOwnership(
     // R07-G: run-local paired-task scheduling facts; the delegate alone owns leases.
     // Task-local yield and pair wake are independent facts.
     var privateToGreetingsHandoff: AiReplyTaskYieldReason? = null
+        private set
     val privateSliceQuota = AiReplyTaskSliceQuota()
     val greetingSliceQuota = AiReplyTaskSliceQuota()
+    val privateSliceCompleted: Int get() = privateSliceQuota.completed
+    val privateSliceReached: Boolean get() = privateSliceQuota.reached
+    val greetingSliceCompleted: Int get() = greetingSliceQuota.completed
+    val greetingSliceReached: Boolean get() = greetingSliceQuota.reached
     var pendingPrivateQuotaReceipt: String? = null
         private set
     var pendingPrivateQuotaParticipantKey: String? = null
@@ -65,11 +70,23 @@ internal class AiReplyTaskOwnership(
     var privateQuotaReturnReady = false
         private set
     enum class PairWakeMode { REFRESH_PRIVATE, RESUME_PRIVATE }
-    data class PairWake(val mode: PairWakeMode, var due: Boolean, var retryAttempt: Int = 0)
+    class PairWake(val mode: PairWakeMode, due: Boolean, retryAttempt: Int = 0) {
+        var due: Boolean = due
+            private set
+        var retryAttempt: Int = retryAttempt
+            private set
+
+        internal fun markDue() { due = true }
+        internal fun deferObservation() {
+            due = true
+            retryAttempt += 1
+        }
+    }
     var pairWake: PairWake? = null
         private set
     // A deferred yield owes the original relocation a retry before yielding again.
     var privateRelocationRetryOwed = false
+        private set
     /** Limits repeated handoff lease churn while the original private checkpoint stays pending. */
     val crossTaskGreetingsHandoffRetryGate = CrossTaskGreetingsHandoffRetryGate()
     var crossTaskGreetingsHandoffRetryTask: ScheduledTask? = null
@@ -100,6 +117,41 @@ internal class AiReplyTaskOwnership(
         privateQuotaReturnReady = false
     }
 
+    fun recordPrivateSliceReceipt(receipt: String, participantKey: String = receipt): Boolean =
+        privateSliceQuota.record(receipt, participantKey)
+
+    fun recordGreetingSliceReceipt(receipt: String): Boolean = greetingSliceQuota.record(receipt)
+
+    /** Ends the greeting slice only after its verified task transfer. */
+    fun finishGreetingSliceTransfer(): Int {
+        val completed = greetingSliceQuota.completed
+        greetingSliceQuota.finishSlice()
+        privateToGreetingsHandoff = null
+        return completed
+    }
+
+    /** Commits the private yield and its retry obligation after greeting lease admission. */
+    fun completePrivateHandoff(reason: AiReplyTaskYieldReason): Int {
+        val completed = privateSliceQuota.completed
+        privateToGreetingsHandoff = reason
+        privateSliceQuota.finishSlice()
+        if (reason == AiReplyTaskYieldReason.DEFERRED_WORK) privateRelocationRetryOwed = true
+        return completed
+    }
+
+    /** Applies a verified greeting takeover to a reached private quota, if still unhanded. */
+    fun completeVerifiedGreetingsTakeover(): Int? {
+        if (privateToGreetingsHandoff != null || !privateSliceQuota.reached) return null
+        val completed = privateSliceQuota.completed
+        privateToGreetingsHandoff = AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY
+        privateSliceQuota.finishSlice()
+        return completed
+    }
+
+    fun markPrivateRelocationRetryCompleted() {
+        privateRelocationRetryOwed = false
+    }
+
     fun requestPairWake(mode: PairWakeMode, due: Boolean): PairWake {
         val wake = PairWake(mode, due)
         pairWake = wake
@@ -108,6 +160,32 @@ internal class AiReplyTaskOwnership(
 
     fun clearPairWake() {
         pairWake = null
+    }
+
+    /** Marks the current wake due, optionally rejecting a stale scheduled callback. */
+    fun markPairWakeDue(expected: PairWake? = null): PairWake? {
+        val wake = pairWake ?: return null
+        if (expected != null && wake !== expected) return null
+        wake.markDue()
+        return wake
+    }
+
+    /** Marks a wake due and advances its read-only observation retry interval. */
+    fun deferPairWakeObservation(): PairWake? {
+        val wake = pairWake ?: return null
+        wake.deferObservation()
+        return wake
+    }
+
+    /** Transfers a verified wake intent into the private task yield and retires the wake. */
+    fun completeGreetingsTakeoverFromPairWake(): AiReplyTaskYieldReason? {
+        val wake = pairWake ?: return null
+        val reason = if (wake.mode == PairWakeMode.REFRESH_PRIVATE) {
+            AiReplyTaskYieldReason.TRAVERSAL_EXHAUSTED
+        } else AiReplyTaskYieldReason.DEFERRED_WORK
+        privateToGreetingsHandoff = reason
+        clearPairWake()
+        return reason
     }
 
     fun resetPairedRun() {

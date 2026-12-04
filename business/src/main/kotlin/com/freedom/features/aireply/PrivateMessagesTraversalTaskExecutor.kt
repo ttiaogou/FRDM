@@ -211,6 +211,25 @@ internal class PrivateMessagesTraversalTaskExecutor {
     var checkpointLastSuccessfulTaskId: String? = null
     var checkpointNextCursorKey: String? = null
     var checkpointTraversalDirection: String = "BOTTOM_TO_TOP"
+
+    /**
+     * Records the confirmed-send cursor facts owned by this traversal. The caller
+     * remains responsible for proving the send and the current visit before invoking it.
+     */
+    fun prepareConfirmedSendReturnCheckpoint(
+        runGeneration: Long,
+        sendConfirmationId: String?,
+        observedVisit: Boolean,
+        currentSessionKey: String?
+    ) {
+        checkpointRunGeneration = runGeneration
+        if (sendConfirmationId != null) checkpointLastSuccessfulTaskId = sendConfirmationId
+        if (!observedVisit) {
+            checkpointNextCursorKey = currentSessionKey
+            checkpointTraversalDirection = "BOTTOM_TO_TOP"
+        }
+    }
+
     fun checkpoint(): PrivateMessagesTraversalCheckpoint = PrivateMessagesTraversalCheckpoint(
         // A submitted but not yet verified navigation is not processed work.
         // A restart may reselect it only through fresh row admission; a durable
