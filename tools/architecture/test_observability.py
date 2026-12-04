@@ -298,12 +298,35 @@ class NodeExportReferenceTest(unittest.TestCase):
         self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
         self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]
-        order = [transaction.index(token) for token in ("output.use {", "contentResolver.openInputStream(destinationUri)",
-                "SessionSampleArchiveManager.cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(")]
+        order = [transaction.index(token) for token in (
+            "SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory(), exportName)",
+            "SessionSampleArchiveManager.writePendingExport(export,",
+            "contentResolver.openOutputStream(destinationUri,",
+            "written = true", "contentResolver.openInputStream(destinationUri)",
+            "SessionSampleArchiveManager.cleanupAfterVerifiedExport(",
+            "expectedBytes = export.sizeBytes", "onVerified = {", "verified = true",
+            "clearExportedDisplayLogs(", "SessionSampleArchiveManager.discardPendingExport(")]
         self.assertEqual(sorted(order), order)
         self.assertIn("原始数据保留", transaction)
+        self.assertIn("if (exportName == null || activePickerExportName != exportName)", transaction)
+        self.assertIn("exportDisplayWatermark?.takeIf { it.first == export.archive.name }", transaction)
+        writer = manager.split("fun writePendingExport(", 1)[1].split("fun discardPendingExport(", 1)[0]
+        write_order = [writer.index(token) for token in (
+            "verifyPendingArchive(pending)", "return openOutput().use { output ->",
+            "pending.archive.inputStream().use { it.copyTo(output) }",
+            "check(copied == pending.sizeBytes && copied > 0L)", "output.flush()")]
+        self.assertEqual(sorted(write_order), write_order)
+        verification = manager.split("private fun verifyPendingArchive(", 1)[1].split("fun writePendingExport(", 1)[0]
+        for token in ("directChild(", "archive.isFile", "pending.sizeBytes > 0L",
+                      "archive.length() == pending.sizeBytes",
+                      "archive.inputStream().use(::sha256) == pending.receipt.zipSha256"):
+            self.assertIn(token, verification)
         cleanup = manager.split("fun cleanupAfterVerifiedExport(", 1)[1].split("fun createExportBundle(", 1)[0]
-        self.assertLess(cleanup.index("savedZip.use(::sha256) == receipt.zipSha256"), cleanup.index("source.file.delete()"))
+        cleanup_order = [cleanup.index(token) for token in (
+            "savedZip.use(::digestAndSize)", "onReadback(size, hash)",
+            "if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)",
+            "throw ExportReadbackMismatch()", "onVerified()", "source.file.delete()", "withSealedHistory { excluded ->")]
+        self.assertEqual(sorted(cleanup_order), cleanup_order)
         for token in ("fingerprint(source.file) != source.fingerprint", "sampleIsSealed(sampleRoot, source)",
                       "!unknownReference && source.runId !in excluded && source.runId !in referenced"):
             self.assertIn(token, cleanup)
@@ -622,7 +645,21 @@ class FloatingWindowExportBoundaryTest(unittest.TestCase):
         self.assertIn("RunLogBudgetPolicy::redactSensitivePayload", formatter)
         self.assertTrue(("SessionSampleArchiveManager.createExportBundle(" in bundleExport))
         self.assertTrue(("withSealedHistory = diagnostics::withSealedHistoryForExport" in bundleExport))
-        self.assertTrue(("launchSessionSampleSavePicker(PendingCollectionExport(combinedArchive, it, displayLogs))" in bundleExport))
+        fresh = bundleExport.split("private fun retryPendingSessionSampleExport()", 1)[0]
+        retry = bundleExport.split("private fun retryPendingSessionSampleExport()", 1)[1]
+        fresh_order = [fresh.index(token) for token in (
+            "SessionSampleArchiveManager.createExportBundle(",
+            "SessionSampleArchiveManager.savePendingExport(combinedArchive, receipt)",
+            "exportDisplayWatermark = displayLogs?.let { combinedArchive.name to it.copy(records = emptyList()) }",
+            "result.onSuccess {", "launchSessionSampleSavePicker(it)")]
+        self.assertEqual(sorted(fresh_order), fresh_order)
+        self.assertLess(retry.index("SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory())"),
+                        retry.index("result.onSuccess(::launchSessionSampleSavePicker)"))
+        self.assertNotIn("createExportBundle(", retry)
+        self.assertNotIn("prepareFreshExport(", retry)
+        self.assertIn("export: SessionSampleArchiveManager.PendingExport", picker)
+        self.assertIn("pendingSessionSampleExportName = export.archive.name", picker)
+        self.assertIn("activePickerExportName = export.archive.name", picker)
         self.assertTrue(("Intent.ACTION_CREATE_DOCUMENT" in picker))
         self.assertTrue(("type = \"application/zip\"" in picker))
         self.assertTrue(("startActivityForResult(intent, REQUEST_EXPORT_SESSION_SAMPLES)" in picker))
@@ -646,11 +683,16 @@ class FloatingWindowExportBoundaryTest(unittest.TestCase):
         self.assertFalse(("pendingLogExportContent" in activity))
         saveResult = activity.split("private fun exportSessionSampleArchive(", 1)[-1].split("private fun buildLogExportContent(", 1)[0]
         save_code = mask_kotlin_non_code(saveResult)
-        self.assertTrue(0 <= save_code.find("output.use")
+        self.assertTrue(0 <= save_code.find("SessionSampleArchiveManager.loadPendingExport(")
+                        < save_code.find("SessionSampleArchiveManager.writePendingExport(")
+                        < save_code.find("contentResolver.openOutputStream(destinationUri,")
+                        < save_code.find("written = true")
                         < save_code.find("contentResolver.openInputStream(destinationUri)")
                         < save_code.find("cleanupAfterVerifiedExport(")
-                        < save_code.find("clearExportedDisplayLogs("),
-                        "Write, readback, verified cleanup and log clearing must all exist in order")
+                        < save_code.find("verified = true")
+                        < save_code.find("clearExportedDisplayLogs(")
+                        < save_code.find("SessionSampleArchiveManager.discardPendingExport("),
+                        "Restore, write, readback, verified cleanup, log clearing and retry-slot release must all exist in order")
 
 
 class FloatingCollectionExportBoundaryTest(unittest.TestCase):
