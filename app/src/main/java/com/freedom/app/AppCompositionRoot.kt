@@ -551,6 +551,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             onReadinessDiagnostic = addLog,
             onActivityBindingMissing = {
                 activityRecoveryCoordinator.ensureStarted()
+            },
+            onBoundDispatchReadinessRejected = { commandId, readiness ->
+                momoSocialAdapter.onBoundTextSendReadinessRejected(commandId, readiness)
             }
         )
     }
@@ -590,7 +593,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             val expectedPackage = currentWindow.packageName
             val expectedActivity = currentWindow.activityClass
             val windowOnlyRecovery =
-                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event)
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(event)
             if (expectedPackage.isBlank() || (expectedActivity.isBlank() && !windowOnlyRecovery))
                 unavailable("ACTIVITY_NOT_CONFIRMED")
             val runGeneration = root.runGenerationClock.current()
@@ -602,10 +605,15 @@ internal class AccessibilityServiceDependencies internal constructor(
             ) unavailable("TRIGGER_WINDOW_CHANGED")
             val recoveryOpening = com.freedom.core.logging.RunIncidentEvidencePolicy.isRecoveryOpening(event)
             val messageReadFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isMessageReadBlocked(event)
-            val readFaultLease = if (messageReadFault) root.taskCoordinator.currentLease() else null
-            if ((recoveryOpening || messageReadFault) && event.requestGeneration != runGeneration)
+            val textSendFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event)
+            if (textSendFault &&
+                !com.freedom.core.logging.RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event))
+                unavailable("TRIGGER_WINDOW_NOT_CURRENT")
+            val ownedPageFault = messageReadFault || textSendFault
+            val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
+            if ((recoveryOpening || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
-            if (messageReadFault && (readFaultLease == null || readFaultLease.taskId != event.taskId ||
+            if (ownedPageFault && (readFaultLease == null || readFaultLease.taskId != event.taskId ||
                     readFaultLease.runGeneration != runGeneration))
                 unavailable("TRIGGER_TASK_LEASE_CHANGED")
 
@@ -649,7 +657,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 fun contextStillCurrent(): Boolean =
                     !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
                         root.runGenerationClock.current() == runGeneration &&
-                        (!messageReadFault || root.taskCoordinator.currentLease() == readFaultLease) &&
+                        (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
                         accessibilityGateway.currentGestureWindow() == currentWindow
                 if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
                 if (frame.bitmap.allocationByteCount > 128 * 1024 * 1024)

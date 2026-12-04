@@ -269,6 +269,75 @@ class RunDiagnosticsStabilityTest {
         assertEquals("CAPTURED", status.getString("status"))
     }
 
+    @Test fun blockedTextSendRetainsPhysicalWindowEvidenceWithoutInventingActivity() {
+        val directory = temporary.newFolder("text-send-unknown-activity")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val event = fault(1L).copy(level = RunLogLevel.WARN, component = "AiTextSendAdmission",
+            eventType = "TEXT_SEND_DISPATCH_BLOCKED", reason = "SEND_ACTIVITY_OR_TARGET_NOT_CONFIRMED",
+            result = "NOT_DISPATCHED", taskId = "AI_REPLY_RECEIVED_GREETINGS",
+            traceId = "momo-send-1", actionId = "momo-send-1", requestGeneration = 7L,
+            activityClass = "", windowGeneration = 2L, inputOrigin = "TEXT_SEND_ADMISSION",
+            inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        assertTrue(policy.isTextSendDispatchBlocked(event))
+        assertTrue(policy.hasWindowOnlyTriggerEvidence(event))
+        assertFalse(policy.hasWindowOnlyRecoveryEvidence(event))
+        assertFalse(policy.hasWindowOnlyTriggerEvidence(event.copy(inputOriginEvidence = null)))
+        assertFalse(policy.hasWindowOnlyTriggerEvidence(event.copy(windowGeneration = 3L)))
+        assertFalse(policy.hasWindowOnlyTriggerEvidence(event.copy(actionId = "momo-send-2")))
+        assertFalse(policy.hasWindowOnlyTriggerEvidence(event.copy(taskId = "ACCOUNT_BROWSE")))
+        assertFalse(policy.hasWindowOnlyTriggerEvidence(event.copy(result = "UNKNOWN")))
+        assertEquals(com.freedom.core.logging.RunIncidentCaptureTier.SUMMARY,
+            com.freedom.core.logging.RunIncidentClassificationPolicy.classify(event).captureTier)
+        assertEquals("TEXT_SEND_ADMISSION", policy.transactionKey(event)?.family)
+        assertNull(policy.relation(event, event.copy(eventId = "wrong", windowId = 2)))
+        store.observe(event, emptyList())
+        tasks.single().run()
+        store.drainScreenshot()
+        assertEquals("TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE",
+            captureStatus(directory, 1L).getString("contextStatus"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 103L)
+        assertTrue(store.recordPageEvidence(event.taskId, 8L, "FAULT", snapshot, 1L))
+        assertTrue(store.recordPageEvidence(event.taskId, 7L, "FAULT", snapshot, 1L))
+        val records = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map {
+            JSONObject(it.readText()).getJSONObject("evidence")
+        }
+        assertTrue(records[0].isNull("incidentId"))
+        assertEquals("incident-1", records[1].getString("incidentId"))
+        assertEquals("EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE",
+            records[1].getString("incidentLinkStatus"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("CAPTURED", JSONObject(File(directory,
+            "incidents/incident-1/node_tree_status.json").readText()).getString("status"))
+
+        val missingDirectory = temporary.newFolder("text-send-missing-window")
+        var captureCalls = 0
+        val missingStore = RunIncidentEvidenceStore(missingDirectory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { captureCalls++; byteArrayOf(1, 2, 3) },
+            submitScreenshot = { it.run(); true })
+        missingStore.observe(event.copy(inputOriginEvidence = null), emptyList())
+        missingStore.drainScreenshot()
+        assertEquals(0, captureCalls)
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", captureStatus(missingDirectory, 1L).getString("reason"))
+        missingStore.finish()
+        missingStore.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", JSONObject(File(missingDirectory,
+            "incidents/incident-1/node_tree_status.json").readText()).getString("reason"))
+    }
+
     @Test fun successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit() {
         val directory = temporary.newFolder("completed")
         val tasks = mutableListOf<Runnable>()

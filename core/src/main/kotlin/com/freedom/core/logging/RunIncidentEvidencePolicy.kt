@@ -38,6 +38,15 @@ object RunIncidentEvidencePolicy {
             event.inputOrigin == "MESSAGE_READ_ADMISSION" && event.result == "READ_BLOCKED" &&
             event.level == RunLogLevel.WARN
 
+    /** Actual pre-platform refusal of a text-send command, not a queued gesture or receipt. */
+    fun isTextSendDispatchBlocked(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "AiTextSendAdmission" && event.eventType == "TEXT_SEND_DISPATCH_BLOCKED" &&
+            event.inputOrigin == "TEXT_SEND_ADMISSION" && event.result == "NOT_DISPATCHED" &&
+            event.level == RunLogLevel.WARN && event.actionId?.startsWith("momo-send-") == true &&
+            event.actionId == event.traceId &&
+            event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+
     /** Recovery opening uses the run generation; model/send requests have their own counters. */
     fun isRecoveryOpening(event: RunDiagnosticEvent): Boolean =
         event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
@@ -52,6 +61,19 @@ object RunIncidentEvidencePolicy {
             event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
             event.pageGeneration != null && event.pageGeneration == event.windowGeneration &&
             event.activityClass.isNullOrBlank()
+
+    /** Only exact typed physical-window triggers may retain evidence without Activity.
+     * This rule is diagnostic-only and grants no gesture or page authority. */
+    fun hasTextSendTriggerWindowEvidence(event: RunDiagnosticEvent): Boolean =
+        isTextSendDispatchBlocked(event) &&
+            event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
+            event.requestGeneration != null && !event.packageName.isNullOrBlank() &&
+            event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
+            event.pageGeneration != null && event.pageGeneration == event.windowGeneration
+
+    fun hasWindowOnlyTriggerEvidence(event: RunDiagnosticEvent): Boolean =
+        hasWindowOnlyRecoveryEvidence(event) ||
+            (hasTextSendTriggerWindowEvidence(event) && event.activityClass.isNullOrBlank())
 
     /** Source admission is identical before queueing and at the writer boundary.
      * It is not incident linkage: capture time and exact transaction are checked separately.
@@ -100,6 +122,7 @@ object RunIncidentEvidencePolicy {
                 event.requestGeneration != null -> "MODEL"
             event.component == "AiSend" && event.eventType.startsWith("MESSAGE_SEND_") &&
                 event.requestGeneration != null -> "SEND"
+            hasTextSendTriggerWindowEvidence(event) -> "TEXT_SEND_ADMISSION"
             event.component == "AiReplyMessageRead" && event.inputOrigin == "MESSAGE_READ_ADMISSION" &&
                 event.eventType in setOf("AI_MESSAGE_READ_BLOCKED", "AI_MESSAGE_READ_ADMITTED", "AI_MESSAGE_READ_INTERRUPTED") &&
                 event.requestGeneration != null && (event.windowId ?: -1) >= 0 &&
@@ -117,7 +140,7 @@ object RunIncidentEvidencePolicy {
             else -> "EVENT:${event.component}:${event.eventType}"
         }
         return TransactionKey(event.runId, task, trace, event.requestGeneration, family,
-            if (family in setOf("OCR", "MESSAGE_READ")) "${event.packageName}|${event.activityClass}|${event.windowId}|${event.pageGeneration}"
+            if (family in setOf("OCR", "MESSAGE_READ", "TEXT_SEND_ADMISSION")) "${event.packageName}|${event.activityClass}|${event.windowId}|${event.pageGeneration}"
             else event.reason.takeIf { family.startsWith("EVENT:") })
     }
 
@@ -176,8 +199,8 @@ object RunIncidentEvidencePolicy {
         // Explicitly different request traces cannot be silently associated by page proximity.
         if (trace != null && otherTrace != null && trace != otherTrace) return null
         if (trace != null && trace == otherTrace &&
-            (transactionKey(trigger)?.family in setOf("OCR", "MESSAGE_READ") ||
-                transactionKey(candidate)?.family in setOf("OCR", "MESSAGE_READ")) &&
+            (transactionKey(trigger)?.family in setOf("OCR", "MESSAGE_READ", "TEXT_SEND_ADMISSION") ||
+                transactionKey(candidate)?.family in setOf("OCR", "MESSAGE_READ", "TEXT_SEND_ADMISSION")) &&
             transactionKey(trigger) != transactionKey(candidate)) return null
         if (trace != null && trace == otherTrace) return Relation.SAME_TRACE
         if (action != null && otherAction != null && action != otherAction) return null

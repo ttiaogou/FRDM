@@ -262,12 +262,14 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
-                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ") ||
+                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION") ||
                         previous.trigger.requestGeneration == runGeneration) &&
+                    (!RunIncidentEvidencePolicy.isTextSendDispatchBlocked(previous.trigger) ||
+                        RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(previous.trigger)) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     ((!previous.trigger.activityClass.isNullOrBlank() &&
                         previous.trigger.activityClass == snapshot.window.activityClass) ||
-                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(previous.trigger)) &&
+                        RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(previous.trigger)) &&
                     previous.trigger.windowId == snapshot.windowId &&
                     previous.trigger.pageGeneration == snapshot.window.generation &&
                     (if (source != null) previous.key?.family == "OCR" &&
@@ -354,7 +356,7 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"incidentLinkStatus\":\"")
                     .append(if (source != null) "EXACT_OCR_SOURCE_PAGE"
                         else if (matched != null &&
-                            RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(matched.trigger))
+                            RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(matched.trigger))
                             "EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE"
                         else if (matched != null) "EXACT_TASK_WINDOW_GENERATION"
                         else "MISSING_MATCHING_TRIGGER").append("\"")
@@ -652,6 +654,11 @@ internal class RunIncidentEvidenceStore(
     /** Every admitted incident gets one bounded admission attempt, never a writer wait. */
     private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent) {
         drainScreenshot()
+        if (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
+            !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) {
+            writeScreenshotStatus(directory, "CAPTURE_FAILED", "TRIGGER_WINDOW_NOT_CURRENT")
+            return
+        }
         if (captureScreenshot == null) {
             writeScreenshotStatus(directory, "CAPTURE_NOT_REGISTERED", "NO_ANDROID_CAPTURE_PROVIDER")
             return
@@ -759,7 +766,7 @@ internal class RunIncidentEvidenceStore(
                     phase = "POST_TRIGGER",
                     contextStatus = when {
                         completeContext -> "TRIGGER_WINDOW_MATCHED"
-                        RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event) ->
+                        RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(event) ->
                             "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE"
                         else -> "TRIGGER_CONTEXT_INCOMPLETE"
                     },
@@ -895,10 +902,14 @@ internal class RunIncidentEvidenceStore(
             val reason = when {
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
+                RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
+                    !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger) ->
+                    "TRIGGER_WINDOW_NOT_CURRENT"
                 capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
                     safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))
                 (trigger.windowId ?: -1) < 0 || trigger.pageGeneration == null ||
-                    trigger.packageName.isNullOrBlank() || trigger.activityClass.isNullOrBlank() ->
+                    trigger.packageName.isNullOrBlank() || (trigger.activityClass.isNullOrBlank() &&
+                        !RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(trigger)) ->
                     "TRIGGER_CONTEXT_INCOMPLETE"
                 else -> "NO_VERIFIED_MATCHING_NODE_TREE"
             }

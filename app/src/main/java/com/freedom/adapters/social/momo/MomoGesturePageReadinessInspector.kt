@@ -108,6 +108,23 @@ internal class MomoGesturePageReadinessInspector(
         // Explicit media capability only; never grant generic AI_REPLY album access.
         // All existing popup and independent-window checks above still apply.
         if (albumPermit != null) {
+            if (albumPermit.textSendLease != null) {
+                // No new fingerprint, no generic chat Activity exception. Only the exact
+                // admitted send command may use a fresh chat-detail fingerprint plus
+                // its live composer/button proof after all overlay checks.
+                val detail = chatPageInspector.inspectRoot(
+                    AccessibilityNodeInfo.obtain(root), targetPackage, currentActivity
+                )
+                val permitted = albumPermit.permitsTextSend(mode, packageName, rootWindowId,
+                    currentActivity, detail.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE)
+                return TargetAppPageReadiness(
+                    permitted,
+                    if (permitted) "AI Reply: verified bound text send target"
+                    else "Text send transaction target not confirmed",
+                    retryable = !permitted,
+                    transactionChildWindowConfirmed = permitted
+                )
+            }
             val permitted = albumPermit.permits(mode, packageName, rootWindowId, currentActivity) &&
                 albumPermit.confirmsCurrentTarget()
             return TargetAppPageReadiness(
