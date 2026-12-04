@@ -3,6 +3,13 @@ package com.freedom.ocr
 import com.freedom.data.OcrReviewStore
 import com.freedom.adapters.social.momo.MomoChatOcrDisposition
 import com.freedom.adapters.social.momo.MomoChatOcrResult
+import com.freedom.adapters.social.momo.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
+import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.features.aireply.domain.message.ChatMessageBatch
+import com.freedom.features.aireply.domain.message.ChatMessageDirection
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
@@ -448,4 +455,64 @@ class OcrProtectionTest {
         assertFalse(records.any { it.second.contains("status=PLUGIN_END") })
     }
 
+
+    @Test fun positiveMessageOwnershipDoesNotDependOnPresentationSubtype() {
+        fun node(id: String, type: String, path: List<Int>, vararg ancestors: String) =
+            MomoChatMessageLayoutNodeEvidence(id, type, path, ancestors.toList() + id)
+        val root = node("message_root", "RelativeLayout", emptyList())
+        val avatar = node("message_iv_avatar_container", "RelativeLayout", listOf(0), "message_root")
+        val content = node("message_content_layout", "RelativeLayout", listOf(1), "message_root")
+        val direction = node("message_layout_rightcontainer", "RelativeLayout", listOf(1, 0),
+            "message_root", "message_content_layout")
+        val container = node("message_layout_messagecontainer", "LinearLayout", listOf(1, 0, 0),
+            "message_root", "message_content_layout", "message_layout_rightcontainer")
+        val shell = listOf(root, avatar, content, direction, container)
+        val ancestors = container.viewIdTrail.toTypedArray()
+        val body = node("message_tv_layouttextview", "View", listOf(1, 0, 0, 0), *ancestors)
+        val messageBounds = ScreenRect(0, 100, 720, 200)
+        val extraBounds = ScreenRect(0, 200, 720, 400)
+        val message = MomoChatRowCandidatePolicy.classifyCollectedRow(
+            0, messageBounds, shell + body, listOf(body), true, rowFullyVisible = true)
+        assertEquals(ChatMessageRowKind.CHAT_MESSAGE, message.kind)
+        assertEquals(ChatMessageRowReason.FORMAL_MESSAGE_BODY, message.reason)
+        assertEquals(ChatMessageDirection.INCOMING, message.direction)
+
+        // Same message chrome, two unrelated payload shapes. Neither needs a renderer allowlist.
+        val extra = node("content_layout", "LinearLayout", listOf(1, 0, 0, 0), *ancestors)
+        val title = node("content_tv_title", "TextView", listOf(1, 0, 0, 0, 0),
+            *extra.viewIdTrail.toTypedArray())
+        val actions = node("content_action_list", "LinearLayout", listOf(1, 0, 0, 0, 1),
+            *extra.viewIdTrail.toTypedArray())
+        val button = node("actionlist_tv_action_0", "TextView", listOf(1, 0, 0, 0, 1, 0),
+            *actions.viewIdTrail.toTypedArray())
+        val card = shell + listOf(extra, title, actions, button)
+        val novel = shell + node("new_platform_surface", "WebView", listOf(1, 0, 0, 0), *ancestors)
+        fun classify(nodes: List<MomoChatMessageLayoutNodeEvidence>, complete: Boolean = true,
+                     fullyVisible: Boolean = true) =
+            MomoChatRowCandidatePolicy.classifyCollectedRow(1, extraBounds, nodes, emptyList(),
+                complete, rowFullyVisible = fullyVisible)
+        for (nodes in listOf(card, novel)) {
+            val auxiliary = classify(nodes)
+            assertEquals(ChatMessageRowKind.NON_MESSAGE, auxiliary.kind)
+            assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, auxiliary.reason)
+            assertNull(auxiliary.direction)
+            assertEquals(messageBounds, ChatMessageBatch.resolveCompleteEffectiveTail(
+                listOf(message, auxiliary), 1, mapOf(0 to messageBounds),
+                ScreenRect(0, 0, 720, 600), true))
+        }
+
+        // A known body with missing visibility/ownership is not an auxiliary row.
+        val media = node("message_image", "ImageView", listOf(1, 0, 0, 0), *ancestors)
+        for (nodes in listOf(shell + body, shell + media)) {
+            val unresolved = classify(nodes)
+            assertEquals(ChatMessageRowKind.UNKNOWN, unresolved.kind)
+            assertNull(ChatMessageBatch.resolveCompleteEffectiveTail(
+                listOf(message, unresolved), 1, mapOf(0 to messageBounds),
+                ScreenRect(0, 0, 720, 600), true))
+        }
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card, complete = false).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card, fullyVisible = false).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card - actions).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card + title).kind)
+    }
 }

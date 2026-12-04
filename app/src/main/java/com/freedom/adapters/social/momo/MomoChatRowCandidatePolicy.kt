@@ -146,85 +146,24 @@ internal object MomoChatRowCandidatePolicy {
                     type, direction, directionEvidence, MessageContentQuality.UNVERIFIED)
             }
         }
-        // An embedded presentation can reuse message chrome without owning a formal
-        // chat payload. Require its independently observed renderer contract, not a
-        // card subtype, label, avatar, or the mere absence of recognized text.
-        if (candidate == null && ocrTarget == null && visibleFormalBodies.isEmpty() &&
-            ocrFallbackBodies.isEmpty() && rowFullyVisible && root != null && hasCompleteRowHierarchy(rowNodes) &&
-            hasExclusiveEmbeddedPresentation(root, rowNodes)
-        ) return result(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
-
-        // A possible real message with missing body or conflicting ownership is not auxiliary.
-        // An already generated candidate/target without matching ownership also fails closed.
+        // Only positive payload evidence can make an otherwise unresolved row a possible
+        // chat message. Shared root/content/avatar chrome does not own a payload and
+        // cannot turn every new presentation structure into a business blocker.
         if (candidate != null || ocrTarget != null || visibleFormalBodies.isNotEmpty() ||
             ocrFallbackBodies.isNotEmpty() || rowNodes.any { node ->
-                val id = normalizedId(node.viewId)
-                id in messageRowAnchorIds || id in messageContentContainerIds ||
-                    id in setOf("message_iv_avatar_container", "message_layout_avatarcontainer") ||
-                    isFormalTextContainer(id) ||
-                    id in MomoChatMessageTextEvidencePolicy.classifiedMediaBodyIds()
-            })
-            return unknown(ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
-        if (!hasCompleteRowHierarchy(rowNodes))
-            return unknown(ChatMessageRowReason.INCOMPLETE_STRUCTURE)
-
-        return result(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
-    }
-
-    /**
-     * The platform's embedded presentation renderer uses the same outer chat chrome.
-     * Recognize the renderer ownership, not what the web surface displays. A bare
-     * WebView, unknown sibling payload, missing parent, or formal/media body is
-     * not evidence of a presentation-only row.
-     */
-    private fun hasExclusiveEmbeddedPresentation(
-        root: MomoChatMessageLayoutNodeEvidence,
-        nodes: List<MomoChatMessageLayoutNodeEvidence>
-    ): Boolean {
-        if (root.path.isNotEmpty() || classEntry(root) != "relativelayout" ||
-            nodes.any { node ->
                 isFormalTextContainer(node.viewId) ||
                     normalizedId(node.viewId) in MomoChatMessageTextEvidencePolicy.classifiedMediaBodyIds()
-            }
-        ) return false
-        val host = nodes.singleOrNull { normalizedId(it.viewId) == "mgs_show_web" &&
-            classEntry(it) == "framelayout" } ?: return false
-        val trail = host.viewIdTrail.map(::normalizedId)
-        if (trail.size < 6 || trail.take(2) != listOf("message_root", "message_content_layout") ||
-            trail[2] !in setOf("message_layout_leftcontainer", "message_layout_rightcontainer") ||
-            trail[3] != "message_layout_messagecontainer" ||
-            trail.takeLast(3) != listOf("rlroot", "root_relative_layout", "mgs_show_web")
-        ) return false
-        val rendererParent = host.path.dropLast(1)
-        // Distinguish the observed display renderer from an arbitrary WebView or
-        // a newly introduced message payload using a similar resource name.
-        val rendererSiblings = nodes.filter { it.path.size == host.path.size &&
-            it.path.dropLast(1) == rendererParent }
-        if (rendererSiblings.none { normalizedId(it.viewId) == "im_bg_cover_root" && classEntry(it) == "framelayout" } ||
-            rendererSiblings.none { normalizedId(it.viewId) == "rl_show_default" && classEntry(it) == "relativelayout" }
-        ) return false
-        if (nodes.none { node -> node.path.size > host.path.size &&
-                node.path.take(host.path.size) == host.path && classEntry(node) == "webview" }) return false
+            }) return unknown(ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
 
-        // Outside the host only the already observed layout chrome and the renderer's
-        // cover/default presentation siblings are permitted. A second payload branch
-        // is unresolved, even if it has no known text or media resource ID.
-        for (depth in host.path.indices) {
-            val parent = host.path.take(depth)
-            val branch = host.path.take(depth + 1)
-            val chrome = when (depth) {
-                0 -> setOf("message_iv_avatar_container", "message_layout_avatarcontainer",
-                    "message_layout_top_container", "message_end_view", "message_tv_timestamp", "message_layout_tail")
-                1 -> setOf("message_status_view")
-                2 -> setOf("message_layout_bubble_anim")
-                host.path.lastIndex -> setOf("im_bg_cover_root", "rl_show_default")
-                else -> emptySet()
-            }
-            if (nodes.any { node -> node.path.size == depth + 1 &&
-                    node.path.take(depth) == parent && node.path != branch &&
-                    normalizedId(node.viewId) !in chrome }) return false
-        }
-        return true
+        // Absence of positive evidence is meaningful only for a complete visible observation.
+        // Missing/clipped hierarchy is not a negative classification, and competing message
+        // roots are not evidence that the row is outside the supported message sequence.
+        if (!rowFullyVisible || !hasCompleteRowHierarchy(rowNodes))
+            return unknown(ChatMessageRowReason.INCOMPLETE_STRUCTURE)
+        if (roots.size > 1)
+            return unknown(ChatMessageRowReason.UNRECOGNIZED_STRUCTURE)
+
+        return result(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
     }
 
     /** A generic non-message decision requires a coherent, bounded observed row.
