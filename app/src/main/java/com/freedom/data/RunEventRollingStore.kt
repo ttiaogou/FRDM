@@ -154,6 +154,8 @@ internal class RunEventRollingStore(
         return CycleBeforeEvidence(if (readFailed) "SOURCE_READ_FAILED" else "SOURCE_NOT_RETAINED_OR_UNPROVEN")
     }
 
+    fun currentCycleStartId(): String? = candidate?.writtenStartEventId
+
     private fun releaseCandidate() {
         candidate?.segment?.let { segment ->
             if (segment.records > 0L) normal.addLast(segment)

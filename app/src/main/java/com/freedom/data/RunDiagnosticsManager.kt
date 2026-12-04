@@ -534,7 +534,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         } else input
         val associatedInput = current.businessCycleEvidence.observe(scopedInput) ?: return
         val event = associatedInput.let { input ->
-            input.toEvent(
+            // The accepted recovery opening is emitted by the existing authority
+            // synchronously for its exact generation. Later progress keeps its
+            // own transaction key; never recapture a newer cycle for callbacks.
+            val scoped = if (input.component == "UnifiedRecovery" &&
+                input.eventType == "RECOVERY_TRANSACTION_OPENED" && input.cycleOrigin == null)
+                input.copy(cycleOrigin = current.businessCycleEvidence.capture(
+                    current.runId, input.taskId, input.requestGeneration))
+            else input
+            scoped.toEvent(
                 current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
                 processSessionId = current.processSessionId
             )
@@ -1673,6 +1681,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                                 cycleLossEpoch: Long = state.queueDroppedEvents): Boolean {
         val bounded = boundEventFields(event)
         val incidentStatsBefore = state.incidentStore.stats
+        val cycleRootBefore = state.rollingStore.currentCycleStartId()
         // Freeze before rolling storage can evict anything. Even a main-lane budget
         // rejection does not prevent independent incident evidence capture.
         val incidentObservation = runCatching {
@@ -1690,8 +1699,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
         val incidentStatsAfter = state.incidentStore.stats
         val faultContext = incidentObservation.isFailure || RunIncidentEvidencePolicy.triggerLevel(event) != null ||
-            incidentStatsBefore.activeCaptures > 0L || incidentStatsBefore.unresolved > 0L ||
-            incidentStatsAfter.activeCaptures > 0L || incidentStatsAfter.unresolved > 0L ||
+            state.incidentStore.hasIncidentForCycle(cycleRootBefore) ||
             incidentStatsAfter.writeFailures > incidentStatsBefore.writeFailures ||
             event.evidenceMissingReason != null || event.evidenceTruncated == true ||
             event.component == "UnifiedRecovery"

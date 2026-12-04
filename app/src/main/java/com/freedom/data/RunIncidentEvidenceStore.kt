@@ -7,6 +7,8 @@ import com.freedom.core.accessibility.diagnostics.NodeDumpFormat
 import com.freedom.core.accessibility.diagnostics.NodeDumpOptions
 import java.security.MessageDigest
 import com.freedom.core.logging.RunDiagnosticEvent
+import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.RunLogSeveritySource
 import com.freedom.core.logging.RunIncidentClassificationPolicy
 import com.freedom.core.logging.RunIncidentClassification
 import com.freedom.core.logging.RunIncidentEvidencePolicy
@@ -81,7 +83,13 @@ internal class RunIncidentEvidenceStore(
         var nearbyRecords: Int = 0,
         var nearbyBytes: Long = 0,
         var afterBytes: Long = 0,
-        var sourceNodeReason: String = "NO_VERIFIED_SOURCE_NODE_TREE"
+        var sourceNodeReason: String = "NO_VERIFIED_SOURCE_NODE_TREE",
+        val cycleRoot: RunDiagnosticEvent? = null,
+        // Only identities of rows already frozen in the existing timeline.
+        val frozenParents: MutableMap<String, Pair<String, Long>> = linkedMapOf(),
+        var closeReason: String? = null,
+        var relatedAfterLimited: Boolean = false,
+        var lastAfterSequence: Long = trigger.sequence
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -217,6 +225,7 @@ internal class RunIncidentEvidenceStore(
         }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
     }
     private val linkedNodeIncidents = mutableSetOf<String>()
+    private val postRecoveryNodeIncidents = mutableSetOf<String>()
     private val open = mutableListOf<OpenCapture>()
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
     private val transactions = mutableListOf<OpenCapture>()
@@ -410,7 +419,10 @@ internal class RunIncidentEvidenceStore(
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
             if (!highPriority(priorityEvent)) contextPageEvidenceCount++
-            if (source == null) matched?.let { linkedNodeIncidents.add(it.directory.name) }
+            if (source == null) matched?.let {
+                if (recoveryConfirmedAt != null) postRecoveryNodeIncidents.add(it.directory.name)
+                else linkedNodeIncidents.add(it.directory.name)
+            }
             stats = stats.copy(
                 pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
                 pageEvidenceCount = pageEvidenceCount.toLong()
@@ -424,6 +436,35 @@ internal class RunIncidentEvidenceStore(
 
     @Volatile var stats: Stats = Stats()
         private set
+
+    /** An old unresolved transaction is not a global normal-cycle veto. */
+    fun hasIncidentForCycle(rootEventId: String?): Boolean =
+        rootEventId != null && transactions.any { it.cycleRoot?.eventId == rootEventId }
+
+    private fun sameFrozenCycle(capture: OpenCapture, event: RunDiagnosticEvent): Boolean {
+        val root = capture.cycleRoot ?: return false
+        if (event.runId != root.runId || event.sequence <= capture.trigger.sequence) return false
+        val sameMain = if (root.taskId == "ACCOUNT_BROWSE") event.taskId == root.taskId
+            else event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+        if (!sameMain || (event.component == "UnifiedRecovery" &&
+                (event.requestGeneration != root.requestGeneration || event.result == "STALE_DISCARDED"))) return false
+        if (event.eventType == BusinessCycleBoundary.EVENT_TYPE) {
+            return event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                event.inputOrigin == BusinessCycleBoundary.ORIGIN &&
+                event.traceId == root.traceId && event.requestId == root.requestId &&
+                event.requestGeneration == root.requestGeneration &&
+                event.currentState != "UNBOUND"
+        }
+        if (event.parentEventId == root.eventId) return true
+        val parent = event.parentEventId?.let { capture.frozenParents[it] } ?: return false
+        return parent.first == event.taskId && parent.second < event.sequence
+    }
+
+    private fun rememberFrozenParent(capture: OpenCapture, event: RunDiagnosticEvent) {
+        // The BEFORE and AFTER row limits bound this index; no arbitrary history.
+        if (event.eventId.isNotBlank() && capture.frozenParents.size < MAX_CONTEXT_RECORDS * 2 + 1)
+            capture.frozenParents.putIfAbsent(event.eventId, event.taskId to event.sequence)
+    }
 
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>,
@@ -545,41 +586,72 @@ internal class RunIncidentEvidenceStore(
                 mergedTrigger = level != null
             }
         }
-        for (capture in open.toList()) {
-            val elapsed = event.elapsedRealtimeMs - capture.trigger.elapsedRealtimeMs
-            if (elapsed > WINDOW_MS) {
-                close(capture, "WINDOW_ELAPSED")
-                continue
-            }
-            if (elapsed < 0 || event.sequence <= capture.trigger.sequence) continue
+        // Closing the short contextual window does not end exact transaction
+        // evidence. Continue only verified cycle or recovery identity, using the
+        // same AFTER byte/row budget (not another buffer, file or capture slot).
+        for (capture in transactions.toList()) {
+            if (event.sequence <= capture.lastAfterSequence ||
+                event.elapsedRealtimeMs < capture.trigger.elapsedRealtimeMs ||
+                capture.closeReason == "WRITE_FAILED") continue
             if (mergedTrigger && capture === matching) continue
-            val relation = RunIncidentEvidencePolicy.relation(capture.trigger, event) ?: continue
-            if (relation == Relation.NEARBY_UNCORRELATED && capture.nearbyRecords >= MAX_NEARBY) continue
-            val line = envelope("AFTER", relation.name, event)
+            if (capture in open && event.elapsedRealtimeMs - capture.trigger.elapsedRealtimeMs > WINDOW_MS)
+                close(capture, "WINDOW_ELAPSED")
+            val withinWindow = capture in open
+            val cycleRelated = sameFrozenCycle(capture, event)
+            val recoveryRelated = capture === matching && key?.family == "RECOVERY" &&
+                event.result != "STALE_DISCARDED"
+            if (!withinWindow && !cycleRelated && !recoveryRelated) continue
+            val originalRelation = RunIncidentEvidencePolicy.relation(capture.trigger, event)
+            val relation = when {
+                recoveryRelated -> "EXACT_IDENTITY"
+                originalRelation == Relation.SAME_TRACE || originalRelation == Relation.SAME_ACTION ->
+                    originalRelation.name
+                cycleRelated -> "SAME_BUSINESS_CYCLE"
+                withinWindow -> originalRelation?.name ?: continue
+                else -> continue
+            }
+            val nearby = relation == Relation.NEARBY_UNCORRELATED.name
+            if (nearby && capture.nearbyRecords >= MAX_NEARBY) continue
+            val line = envelope("AFTER", relation, event)
             val size = bytes(line)
-            // Uncorrelated background observations cannot exhaust the related-evidence budget
-            // or terminate the window before a subsequent exact request/action match.
-            if (relation == Relation.NEARBY_UNCORRELATED &&
-                (capture.nearbyBytes + size > MAX_NEARBY_AFTER_BYTES ||
-                    capture.afterBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES)
-            ) continue
-            if (capture.afterBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES) {
-                close(capture, "POST_BYTE_LIMIT")
+            if (nearby && (capture.nearbyBytes + size > MAX_NEARBY_AFTER_BYTES ||
+                    capture.afterBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES)) continue
+            if (capture.afterRecords >= MAX_CONTEXT_RECORDS ||
+                capture.afterBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES) {
+                if (withinWindow) close(capture, if (capture.afterRecords >= MAX_CONTEXT_RECORDS)
+                    "POST_RECORD_LIMIT" else "POST_BYTE_LIMIT")
+                // A closed context window may also exhaust its remaining budget.
+                // Record the first such omission without growing the timeline.
+                if ((cycleRelated || recoveryRelated) && !capture.relatedAfterLimited) {
+                    capture.relatedAfterLimited = true
+                    if (capture.closeReason !in setOf("POST_WINDOW_LIMIT", "POST_BYTE_LIMIT"))
+                        stats = stats.copy(postLimited = stats.postLimited + 1)
+                    persistAfterEnd(capture)
+                }
                 continue
             }
             try {
                 appendLine(File(capture.directory, TIMELINE), line)
                 capture.afterBytes += size
                 capture.afterRecords++
+                capture.lastAfterSequence = event.sequence
                 stats = stats.copy(afterBytes = stats.afterBytes + size)
-                if (relation == Relation.NEARBY_UNCORRELATED) {
+                if (cycleRelated) rememberFrozenParent(capture, event)
+                if (nearby) {
                     capture.nearbyRecords++
                     capture.nearbyBytes += size
                 }
-                if (capture.afterRecords >= MAX_CONTEXT_RECORDS) close(capture, "POST_RECORD_LIMIT")
+                if (withinWindow && capture.afterRecords >= MAX_CONTEXT_RECORDS)
+                    close(capture, "POST_RECORD_LIMIT")
+                else if (!withinWindow) persistAfterEnd(capture)
             } catch (_: Exception) {
                 stats = stats.copy(writeFailures = stats.writeFailures + 1)
-                close(capture, "WRITE_FAILED")
+                if (withinWindow) close(capture, "WRITE_FAILED")
+                else {
+                    capture.relatedAfterLimited = true
+                    capture.closeReason = "WRITE_FAILED"
+                    persistAfterEnd(capture)
+                }
             }
         }
 
@@ -642,6 +714,11 @@ internal class RunIncidentEvidenceStore(
                     .put("cycleBeforeAvailableRecords", cycle?.availableRecords ?: org.json.JSONObject.NULL)
                     .put("cycleBeforeFrozenRecords", frozenCycleRecords)
                     .toString())
+            val root = cycle?.let { source ->
+                source.rows.firstOrNull()?.takeIf { row ->
+                    row.eventId == source.rootEventId && before.any { it.first == row.sequence }
+                }
+            }
             val capture = OpenCapture(directory, event, level, key,
                 Transaction(state = key?.let { RunIncidentEvidencePolicy.outcome(event, it) } ?: Outcome.OPEN,
                     lastTriggerSequence = event.sequence, lastTriggerAt = event.timestampEpochMs,
@@ -650,7 +727,14 @@ internal class RunIncidentEvidenceStore(
                     highestClassification = classification,
                     highestClassificationSequence = event.sequence,
                     endReason = if (key?.let { RunIncidentEvidencePolicy.outcome(event, it) } == Outcome.UNRESOLVED)
-                        "EXPLICIT_EVENT" else "NONE"))
+                        "EXPLICIT_EVENT" else "NONE"), cycleRoot = root)
+            if (root != null) {
+                val written = before.map { it.first }.toSet()
+                cycle?.rows.orEmpty().filter { it.sequence in written }.forEach {
+                    rememberFrozenParent(capture, it)
+                }
+                rememberFrozenParent(capture, event)
+            }
             check(persistTransaction(capture, capture.transaction, null)) { "initial transaction persistence failed" }
             transactions.add(capture)
             if (key != null) byKey[key] = capture
@@ -897,12 +981,18 @@ internal class RunIncidentEvidenceStore(
 
     private fun close(capture: OpenCapture, status: String) {
         open.remove(capture)
+        capture.closeReason = status
         refreshOutcomes()
         if (status == "POST_WINDOW_LIMIT" || status == "POST_BYTE_LIMIT") {
             stats = stats.copy(postLimited = stats.postLimited + 1)
         }
+        persistAfterEnd(capture)
+    }
+
+    private fun persistAfterEnd(capture: OpenCapture) {
+        val status = capture.closeReason ?: return
         try {
-            writeEnd(capture.directory, status, capture.afterRecords)
+            writeEnd(capture.directory, status, capture.afterRecords, capture.relatedAfterLimited)
         } catch (_: Exception) {
             stats = stats.copy(writeFailures = stats.writeFailures + 1)
         }
@@ -977,8 +1067,10 @@ internal class RunIncidentEvidenceStore(
         for (capture in transactions) {
             val trigger = capture.trigger
             val linked = capture.directory.name in linkedNodeIncidents
+            val postRecoveryLinked = capture.directory.name in postRecoveryNodeIncidents
             val reason = when {
                 linked -> "EXACT_INCIDENT_NODE_LINK"
+                postRecoveryLinked -> "ONLY_POST_RECOVERY_NODE_AVAILABLE"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
                 capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
                     safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))
@@ -993,6 +1085,9 @@ internal class RunIncidentEvidenceStore(
                     .put("triggerSequence", trigger.sequence)
                     .put("status", if (linked) "CAPTURED" else "MISSING")
                     .put("reason", reason)
+                    .put("postRecoveryStatus", if (postRecoveryLinked) "CAPTURED" else "MISSING")
+                    .put("postRecoveryReason", if (postRecoveryLinked) "EXACT_RECOVERY_TERMINAL_NODE"
+                        else "NO_VERIFIED_POST_RECOVERY_NODE")
                 if (capture.key?.family == "OCR") status
                     .put("lastKnownStatus", if (capture.sourceNodeReason == "EXACT_OCR_SOURCE_PAGE") "CAPTURED" else "MISSING")
                     .put("lastKnownReason", capture.sourceNodeReason)
@@ -1104,9 +1199,9 @@ internal class RunIncidentEvidenceStore(
             return failures
         }
 
-        private fun writeEnd(directory: File, status: String, after: Int) {
+        private fun writeEnd(directory: File, status: String, after: Int, relatedAfterLimited: Boolean = false) {
             writeAtomic(File(directory, END),
-                """{"schemaVersion":1,"captureStatus":"$status","afterRecords":$after,"businessRecoveryOutcome":"NOT_EVALUATED"}""")
+                """{"schemaVersion":1,"captureStatus":"$status","afterRecords":$after,"relatedAfterLimited":$relatedAfterLimited,"businessRecoveryOutcome":"NOT_EVALUATED"}""")
         }
 
         private fun writeAtomic(file: File, text: String) {

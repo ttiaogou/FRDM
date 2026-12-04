@@ -1272,6 +1272,146 @@ class RunDiagnosticsStabilityTest {
         assertEquals("SOURCE_NOT_RETAINED_OR_UNPROVEN", store.cycleBefore(trigger).status)
     }
 
+    @Test fun exactIncidentContinuationSurvivesWindowAndDoesNotVetoNewCycle() {
+        val directory = temporary.newFolder("incident-cycle-after")
+        val rolling = RunEventRollingStore(directory, normalLimit = 64L * 1024,
+            warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L, segmentLimit = 4096L)
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val projection = RunBusinessCycleEvidence()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        var seq = 0L
+        fun boundary(fact: BusinessCycleBoundary, owner: String = task): RunDiagnosticEvent {
+            val component = if (fact == BusinessCycleBoundary.MAIN_READY)
+                "RunSessionCoordinator" else "AiReplyObservationRuntime"
+            val row = requireNotNull(projection.observe(fact.input("AI_REPLY", owner, 1L, component, "PROOF")))
+                .toEvent("run", ++seq, seq, seq)
+            projection.noteBoundaryEvent(row)
+            return row
+        }
+        fun write(row: RunDiagnosticEvent, fault: Boolean = false,
+                  lane: RunEventRollingStore.Lane = RunEventRollingStore.Lane.NORMAL) =
+            rolling.append(lane, RunDiagnosticEventJsonCodec.encode(row), row, faultContext = fault).also {
+                assertEquals(RunEventRollingStore.Status.WRITTEN, it.status)
+            }
+        write(boundary(BusinessCycleBoundary.MAIN_READY))
+        val start = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        write(start)
+        val source = projection.capture("run", task, 1L)
+        fun event(type: String, component: String, trace: String, result: String,
+                  origin: BusinessCycleOrigin? = null, level: RunLogLevel = RunLogLevel.INFO,
+                  generation: Long = 1L, elapsed: Long = 100_000L): RunDiagnosticEvent =
+            RunDiagnosticInput(type, level, RunLogCategory.TASK, component, "metadata",
+                taskId = task, traceId = trace, requestGeneration = generation,
+                result = result, cycleOrigin = origin).toEvent("run", ++seq, seq, elapsed)
+        val trigger = event("RECOVERY_TRANSACTION_OPENED", "UnifiedRecovery", "recovery", "RECOVERING",
+            source, RunLogLevel.WARN, elapsed = 5L)
+        store.observe(trigger, emptyList()) { rolling.cycleBefore(trigger) }
+        assertTrue(store.hasIncidentForCycle(start.eventId))
+        write(trigger, true, RunEventRollingStore.Lane.WARNING)
+        store.expireAt(40_000L)
+        val incident = File(directory, "incidents/incident-${trigger.sequence}")
+        val end = File(incident, "capture_end.json")
+        assertEquals("WINDOW_ELAPSED_TIMER", JSONObject(end.readText()).getString("captureStatus"))
+        val progress = event("RECOVERY_TRANSACTION_PROGRESS", "UnifiedRecovery", "recovery", "VERIFYING")
+        store.observe(progress, emptyList())
+        val late = event("READ_PROCESS", "Test", "read", "OBSERVED", source)
+        store.observe(late, emptyList())
+        val chained = event("READ_PROCESS", "Test", "read2", "OBSERVED")
+            .copy(parentEventId = late.eventId)
+        store.observe(chained, emptyList())
+        val wrongRun = event("READ_PROCESS", "Test", "wrong", "OBSERVED", source).copy(runId = "other")
+        val wrongTask = event("READ_PROCESS", "Test", "wrong", "OBSERVED").copy(
+            taskId = "ACCOUNT_BROWSE", parentEventId = late.eventId)
+        val wrongGeneration = event("RECOVERY_TRANSACTION_PROGRESS", "UnifiedRecovery", "recovery", "VERIFYING",
+            generation = 2L)
+        val stale = event("RECOVERY_TRANSACTION_OBSERVED", "UnifiedRecovery", "recovery", "STALE_DISCARDED")
+        listOf(wrongRun, wrongTask, wrongGeneration, stale).forEach { store.observe(it, emptyList()) }
+        val resolved = event("RECOVERY_TRANSACTION_RESOLVED", "UnifiedRecovery", "recovery", "ACTIVE")
+        store.observe(resolved, emptyList())
+        val timeline = File(incident, "timeline.jsonl")
+        val saved = timeline.readLines().map { JSONObject(it) }
+        val ids = saved.map { it.getJSONObject("event").getString("eventId") }
+        assertTrue(ids.containsAll(listOf(progress.eventId, late.eventId, chained.eventId, resolved.eventId)))
+        assertTrue(listOf(wrongRun, wrongTask, wrongGeneration, stale).none { it.eventId in ids })
+        assertEquals(4, JSONObject(end.readText()).getInt("afterRecords"))
+        assertEquals("WINDOW_ELAPSED_TIMER", JSONObject(end.readText()).getString("captureStatus"))
+        assertEquals("EXACT_IDENTITY", saved.single {
+            it.getJSONObject("event").getString("eventId") == resolved.eventId
+        }.getString("relation"))
+        assertEquals("SAME_BUSINESS_CYCLE", saved.single {
+            it.getJSONObject("event").getString("eventId") == chained.eventId
+        }.getString("relation"))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            RunIncidentEvidenceStore.transactionState(incident))
+        // A separate unresolved fault remains recorded, without globally vetoing
+        // the next root or pretending that the fault was recovered.
+        val unresolved = event("RECOVERY_TRANSACTION_OPENED", "UnifiedRecovery", "other-recovery",
+            "RECOVERING", level = RunLogLevel.WARN)
+        store.observe(unresolved, emptyList())
+        assertTrue(store.stats.unresolved > 0L)
+        // The completed incident stays frozen and is not a veto for a new root.
+        write(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+        write(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED))
+        val next = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        write(next)
+        assertFalse(store.hasIncidentForCycle(rolling.currentCycleStartId()))
+        val unrelated = event("READ_PROCESS", "Test", "new", "OBSERVED",
+            projection.capture("run", task, 1L))
+        store.observe(unrelated, emptyList())
+        assertFalse(timeline.readText().contains(unrelated.eventId))
+        assertEquals(RunEventRollingStore.OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE, write(unrelated).ordinaryAdmission)
+        write(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+        assertEquals("AI_REPLY", write(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED)).publishedMainTask)
+        assertTrue(store.hasIncidentForCycle(start.eventId))
+        assertTrue(store.stats.unresolved > 0L)
+        // Further same-source evidence cannot exceed the original AFTER limits.
+        repeat(100) {
+            store.observe(event("READ_PROCESS", "Test", "old-read", "OBSERVED", source), emptyList())
+        }
+        val boundedEnd = JSONObject(end.readText())
+        assertTrue(boundedEnd.getInt("afterRecords") <= 32)
+        assertTrue(boundedEnd.getBoolean("relatedAfterLimited"))
+        val afterBytes = timeline.readLines().filter { JSONObject(it).getString("phase") == "AFTER" }
+            .sumOf { it.toByteArray(Charsets.UTF_8).size + 1 }
+        assertTrue(afterBytes <= RunLogBudgetPolicy.MAX_INCIDENT_AFTER_BYTES)
+        // The original attachment remains a separate exact trigger record.
+        assertTrue(File(incident, "screenshot_status.json").isFile)
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertTrue(File(incident, "node_tree_status.json").isFile)
+    }
+
+    @Test fun postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene() {
+        val dir = temporary.newFolder("post-recovery-node-only", "run")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        val trigger = RunDiagnosticInput("RECOVERY_TRANSACTION_OPENED", RunLogLevel.WARN,
+            RunLogCategory.TASK, "UnifiedRecovery", "start", taskId = "AI_REPLY_PRIVATE_MESSAGES",
+            traceId = "recovery-1", result = "RECOVERING", requestGeneration = 1L,
+            packageName = "com.immomo.momo", activityClass = "Chat", windowId = 7, pageGeneration = 4)
+        store.observe(trigger.toEvent("run", 1, 100, 100), emptyList())
+        store.observe(trigger.copy(eventType = "RECOVERY_TRANSACTION_RESOLVED", level = RunLogLevel.INFO,
+            result = "ACTIVE").toEvent("run", 2, 120, 120), emptyList())
+        val window = WindowRef("com.immomo.momo", "Chat", 4, 7)
+        val node = AccessibilityNodeSnapshot(NodePath(emptyList()), "android.view.View",
+            "com.immomo.momo:id/container", null, null, ScreenRect(0, 0, 100, 100),
+            true, true, false, false, false, false, false, false, false, false, 0)
+        assertTrue(store.recordPageEvidence("AI_REPLY_PRIVATE_MESSAGES", 1L, "RECOVERY",
+            AccessibilityTreeSnapshot(window, listOf(node), 1, false, capturedAtEpochMs = 121L,
+                windowId = 7, textCapture = NodeTextCapture.NONE), triggerSequence = 1L))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        val incident = File(dir, "incidents/incident-1")
+        val nodeStatus = JSONObject(File(incident, "node_tree_status.json").readText())
+        assertEquals("MISSING", nodeStatus.getString("status"))
+        assertEquals("CAPTURED", nodeStatus.getString("postRecoveryStatus"))
+        RunIncidentAiExport.writeSealedRun(dir, "run", 1L, 200L, "AI", "STOPPED")
+        val evidence = JSONObject(File(incident, "evidence.json").readText())
+        assertEquals("MISSING", evidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("ONLY_POST_RECOVERY_NODE_AVAILABLE", evidence.getJSONObject("nodeTree").getString("reason"))
+        assertEquals("CAPTURED", evidence.getJSONObject("postRecoveryNodeTree").getString("status"))
+    }
+
     @Test fun pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal() {
         val directory = temporary.newFolder("pending")
         val tasks = mutableListOf<Runnable>()

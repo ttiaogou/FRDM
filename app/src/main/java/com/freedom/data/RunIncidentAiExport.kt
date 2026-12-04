@@ -176,7 +176,18 @@ internal object RunIncidentAiExport {
                 it.optString("phase") == "LAST_KNOWN" &&
                     it.optString("observationIdSource") == "OCR_SOURCE_PAGE_OBSERVATION"
             } else emptyList()
-            val liveNodePages = linkedPages.filterNot { it in sourceNodePages }
+            // Post-recovery observations must not satisfy a missing fault-time
+            // node attachment. Recheck the persisted exact recovery terminal.
+            val postRecoveryNodePages = linkedPages.filter {
+                it.optString("phase") == "POST_RECOVERY" &&
+                    transactionKey?.family == "RECOVERY" && outcome == "RESOLVED" &&
+                    terminalEvidence?.let { proof ->
+                        it.optLong("capturedAtEpochMs", -1L) > proof.timestampEpochMs
+                    } == true
+            }
+            val liveNodePages = linkedPages.filter {
+                it.optString("phase") in setOf("AT_TRIGGER", "POST_TRIGGER")
+            }
             val multimodal = collectMultimodalReferences(File(incident, "timeline.jsonl"),
                 timestamp, event?.traceId, event?.runId, event?.taskId)
             val screenshotRefs = multimodal.first
@@ -233,10 +244,15 @@ internal object RunIncidentAiExport {
                     .put("status", if (liveNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
                     .put("reason", when {
                         liveNodePages.isNotEmpty() -> "EXACT_INCIDENT_NODE_LINK"
+                        postRecoveryNodePages.isNotEmpty() -> "ONLY_POST_RECOVERY_NODE_AVAILABLE"
                         nodeStatus?.optString("status") == "CAPTURED" -> "NODE_ATTACHMENT_MISSING_OR_UNLINKED"
                         nodeStatus != null -> nodeStatus.optString("reason", "NO_VERIFIED_MATCHING_NODE_TREE")
                         else -> "NO_VERIFIED_NODE_LINK_OR_STATUS"
                     }))
+                .put("postRecoveryNodeTree", JSONObject()
+                    .put("status", if (postRecoveryNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
+                    .put("reason", if (postRecoveryNodePages.isNotEmpty()) "EXACT_RECOVERY_TERMINAL_NODE"
+                        else "NO_VERIFIED_POST_RECOVERY_NODE"))
                 .put("lastKnownNodeTree", JSONObject()
                     .put("status", if (sourceNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
                     .put("reason", if (sourceNodePages.isNotEmpty()) "EXACT_OCR_SOURCE_PAGE"
