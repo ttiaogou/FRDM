@@ -1,9 +1,77 @@
 package com.freedom.adapters.ai
 
+import com.freedom.features.aireply.ai.AiModelCallStage
+import com.freedom.features.aireply.ai.AiModelConfiguration
 import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.nio.charset.StandardCharsets
 
 /** Stateless HTTP primitives shared by the existing independent model transports. */
 internal object AiHttpTransportSupport {
+    fun <T> execute(
+        endpoint: String,
+        connectionFactory: AiHttpConnectionFactory,
+        config: AiModelConfiguration,
+        trace: AiModelHttpCallTrace,
+        wire: AiContextWireDiagnostics,
+        maxResponseBytes: Int,
+        encodeBody: () -> ByteArray,
+        parseResponse: (String, HttpURLConnection) -> T
+    ): T {
+        trace.stage = AiModelCallStage.CONNECTION_OPEN
+        val connection = connectionFactory.open(URL(endpoint))
+        try {
+            trace.stage = AiModelCallStage.CONNECTION_SETUP
+            connection.requestMethod = "POST"
+            val timeoutMillis = config.requestTimeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            connection.connectTimeout = timeoutMillis
+            connection.readTimeout = timeoutMillis
+            connection.doOutput = true
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            val bodyBytes = encodeBody()
+            connection.setFixedLengthStreamingMode(bodyBytes.size)
+            wire.prepared(bodyBytes)
+            trace.stage = AiModelCallStage.REQUEST_WRITE
+            connection.outputStream.use { it.write(bodyBytes) }
+            wire.event("REQUEST_WRITTEN")
+
+            trace.stage = AiModelCallStage.RESPONSE_STATUS
+            val status = connection.responseCode
+            trace.httpStatus = status
+            wire.event("HTTP_RESPONSE", status)
+            if (status !in 200..299) {
+                runCatching {
+                    connection.errorStream?.use {
+                        trace.captureProviderError(String(readBounded(it, maxResponseBytes), StandardCharsets.UTF_8))
+                    }
+                }
+                throw httpFailure(status)
+            }
+            trace.stage = AiModelCallStage.RESPONSE_READ
+            val responseText = connection.inputStream.use {
+                String(readBounded(it, maxResponseBytes), StandardCharsets.UTF_8)
+            }
+            trace.stage = AiModelCallStage.RESPONSE_PARSE
+            return parseResponse(responseText, connection)
+        } catch (timeout: SocketTimeoutException) {
+            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            throw AiModelHttpException("HTTP_TIMEOUT", retryable = true, cause = timeout)
+        } catch (failure: AiModelHttpException) {
+            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            throw failure
+        } catch (failure: Exception) {
+            wire.event("TRANSPORT_FAILED", trace.httpStatus)
+            throw AiModelHttpException("HTTP_TRANSPORT_FAILED", retryable = true, cause = failure)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun chatCompletionsEndpoint(baseUrl: String, completionsPath: String): String {
         val normalized = baseUrl.trim().trimEnd('/')
         require(normalized.startsWith("https://", ignoreCase = true)) { "HTTPS_REQUIRED" }

@@ -10,8 +10,6 @@ import com.freedom.features.aireply.ai.AiModelServiceProvider
 import com.freedom.features.aireply.ai.AiModelTransport
 import com.freedom.features.aireply.ai.TokenUsage
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
-import java.net.URL
 import java.nio.charset.StandardCharsets
 
 /** DeepSeek 专用的 Chat Completions 适配器，不暴露服务商响应正文。 */
@@ -33,54 +31,14 @@ class DeepSeekAiModelTransport(
         val wire = AiContextWireDiagnostics(request, "DEEPSEEK", config.apiKey, wireDiagnostic, wireDiagnosticLog)
         trace.stage = AiModelCallStage.ENDPOINT
         val endpoint = AiHttpTransportSupport.chatCompletionsEndpoint(config.apiBaseUrl, CHAT_COMPLETIONS_PATH)
-        trace.stage = AiModelCallStage.CONNECTION_OPEN
-        val connection = connectionFactory.open(URL(endpoint))
-        try {
-            trace.stage = AiModelCallStage.CONNECTION_SETUP
-            connection.requestMethod = "POST"
-            connection.connectTimeout = config.requestTimeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            connection.readTimeout = config.requestTimeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            connection.doOutput = true
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Accept", "application/json")
-            trace.stage = AiModelCallStage.REQUEST_ENCODING
-            val bodyBytes = buildRequestPayload(config.modelName, request)
-                .toByteArray(StandardCharsets.UTF_8)
-            connection.setFixedLengthStreamingMode(bodyBytes.size)
-            wire.prepared(bodyBytes)
-            trace.stage = AiModelCallStage.REQUEST_WRITE
-            connection.outputStream.use { output -> output.write(bodyBytes) }
-            wire.event("REQUEST_WRITTEN")
-
-            trace.stage = AiModelCallStage.RESPONSE_STATUS
-            val status = connection.responseCode
-            trace.httpStatus = status
-            wire.event("HTTP_RESPONSE", status)
-            if (status !in 200..299) {
-                runCatching { connection.errorStream?.use {
-                    trace.captureProviderError(String(AiHttpTransportSupport.readBounded(it, MAX_RESPONSE_BYTES), StandardCharsets.UTF_8))
-                } }
-                throw AiHttpTransportSupport.httpFailure(status)
+        AiHttpTransportSupport.execute(
+            endpoint, connectionFactory, config, trace, wire, MAX_RESPONSE_BYTES,
+            encodeBody = {
+                trace.stage = AiModelCallStage.REQUEST_ENCODING
+                buildRequestPayload(config.modelName, request).toByteArray(StandardCharsets.UTF_8)
             }
-            trace.stage = AiModelCallStage.RESPONSE_READ
-            val responseText = connection.inputStream.use {
-                String(AiHttpTransportSupport.readBounded(it, MAX_RESPONSE_BYTES), StandardCharsets.UTF_8)
-            }
-            trace.stage = AiModelCallStage.RESPONSE_PARSE
-            parseResponse(responseText, config.modelName, request, connection.getHeaderField("x-request-id"))
-        } catch (timeout: SocketTimeoutException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw AiModelHttpException("HTTP_TIMEOUT", retryable = true, cause = timeout)
-        } catch (failure: AiModelHttpException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw failure
-        } catch (failure: Exception) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw AiModelHttpException("HTTP_TRANSPORT_FAILED", retryable = true, cause = failure)
-        } finally {
-            connection.disconnect()
+        ) { response, connection ->
+            parseResponse(response, config.modelName, request, connection.getHeaderField("x-request-id"))
         }
     }
 

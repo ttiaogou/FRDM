@@ -10,7 +10,6 @@ import com.freedom.features.aireply.ai.AiModelTransport
 import com.freedom.features.aireply.ai.TokenUsage
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 
@@ -177,53 +176,11 @@ class OpenAiCompatibleAiModelTransport(
         val endpoint = AiHttpTransportSupport.chatCompletionsEndpoint(config.apiBaseUrl, CHAT_COMPLETIONS_PATH)
         trace.stage = AiModelCallStage.REQUEST_ENCODING
         val payload = buildRequestPayload(config.modelName, request)
-        trace.stage = AiModelCallStage.CONNECTION_OPEN
-        val connection = connectionFactory.open(URL(endpoint))
-        try {
-            trace.stage = AiModelCallStage.CONNECTION_SETUP
-            connection.requestMethod = "POST"
-            connection.connectTimeout = config.requestTimeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            connection.readTimeout = config.requestTimeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            connection.doOutput = true
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("Accept", "application/json")
-            val bodyBytes = payload.toByteArray(StandardCharsets.UTF_8)
-            connection.setFixedLengthStreamingMode(bodyBytes.size)
-            wire.prepared(bodyBytes)
-            trace.stage = AiModelCallStage.REQUEST_WRITE
-            connection.outputStream.use { output -> output.write(bodyBytes) }
-            wire.event("REQUEST_WRITTEN")
-
-            trace.stage = AiModelCallStage.RESPONSE_STATUS
-            val status = connection.responseCode
-            trace.httpStatus = status
-            wire.event("HTTP_RESPONSE", status)
-            if (status !in 200..299) {
-                // 仅在长度限制内读取并释放响应流，不向日志暴露服务商返回文本。
-                runCatching { connection.errorStream?.use {
-                    trace.captureProviderError(String(AiHttpTransportSupport.readBounded(it, MAX_RESPONSE_BYTES), StandardCharsets.UTF_8))
-                } }
-                throw AiHttpTransportSupport.httpFailure(status)
-            }
-            trace.stage = AiModelCallStage.RESPONSE_READ
-            val responseText = connection.inputStream.use {
-                String(AiHttpTransportSupport.readBounded(it, MAX_RESPONSE_BYTES), StandardCharsets.UTF_8)
-            }
-            trace.stage = AiModelCallStage.RESPONSE_PARSE
-            parseResponse(responseText, config.modelName)
-        } catch (timeout: SocketTimeoutException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw AiModelHttpException("HTTP_TIMEOUT", retryable = true, cause = timeout)
-        } catch (failure: AiModelHttpException) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw failure
-        } catch (failure: Exception) {
-            wire.event("TRANSPORT_FAILED", trace.httpStatus)
-            throw AiModelHttpException("HTTP_TRANSPORT_FAILED", retryable = true, cause = failure)
-        } finally {
-            connection.disconnect()
+        AiHttpTransportSupport.execute(
+            endpoint, connectionFactory, config, trace, wire, MAX_RESPONSE_BYTES,
+            encodeBody = { payload.toByteArray(StandardCharsets.UTF_8) }
+        ) { response, _ ->
+            parseResponse(response, config.modelName)
         }
     }
 

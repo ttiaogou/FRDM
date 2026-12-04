@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import com.freedom.features.aireply.ai.AiModelCallStage
 import com.freedom.features.aireply.ai.AiModelConfiguration
 import com.freedom.features.aireply.ai.AiModelMessage
 import com.freedom.features.aireply.ai.AiModelRequest
@@ -14,21 +15,28 @@ import com.freedom.features.aireply.ai.AiModelResponseFormat
 import com.freedom.features.aireply.ai.AiModelServiceProvider
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.nio.charset.StandardCharsets
 
 private class FakeConnection(
     url: URL,
     private val status: Int,
-    private val responseBody: String
+    private val responseBody: String,
+    private val writeFailure: Exception? = null
 ) : HttpURLConnection(url) {
     val requestBody = ByteArrayOutputStream()
     val requestProperties = linkedMapOf<String, String>()
 
     override fun connect() = Unit
-    override fun disconnect() = Unit
+    var disconnectCount = 0
+        private set
+
+    override fun disconnect() {
+        disconnectCount++
+    }
     override fun usingProxy(): Boolean = false
-    override fun getOutputStream() = requestBody
+    override fun getOutputStream() = writeFailure?.let { throw it } ?: requestBody
     override fun getInputStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
     override fun getErrorStream() = ByteArrayInputStream(responseBody.toByteArray(StandardCharsets.UTF_8))
     override fun getResponseCode(): Int = status
@@ -96,6 +104,22 @@ class AiHttpTransportSupportTest {
 
 class DeepSeekAiModelTransportTest {
     @Test
+    fun encodingFailureAfterConnectionSetupReleasesConnection() {
+        val connection = FakeConnection(URL("https://api.deepseek.com/chat/completions"), 200, "")
+        val transport = DeepSeekAiModelTransport(configuration()) { connection }
+        transport.diagnosticLog = {
+            assertEquals("POST", connection.requestMethod)
+            assertFalse(connection.instanceFollowRedirects)
+            throw IllegalStateException("Encoding interrupted")
+        }
+        val failure = transport.execute(request()).exceptionOrNull() as AiModelHttpException
+        assertEquals(AiModelCallStage.REQUEST_ENCODING, failure.stage)
+        assertEquals("HTTP_TRANSPORT_FAILED", failure.safeCode)
+        assertEquals(0, connection.requestBody.size())
+        assertEquals(1, connection.disconnectCount)
+    }
+
+    @Test
     fun postsDeepSeekSpecificTokenAndJsonModeParameters() {
         val connection = FakeConnection(
             URL("https://api.deepseek.com/chat/completions"),
@@ -115,6 +139,10 @@ class DeepSeekAiModelTransportTest {
         assertEquals(18, result.usage?.inputTokens)
         assertEquals(9, result.usage?.outputTokens)
         assertEquals("POST", connection.requestMethod)
+        assertFalse(connection.instanceFollowRedirects)
+        assertEquals(5_000, connection.connectTimeout)
+        assertEquals(5_000, connection.readTimeout)
+        assertEquals(1, connection.disconnectCount)
         assertEquals("Bearer deepseek-secret-key", connection.requestProperties["Authorization"])
         val body = connection.requestBody.toString(StandardCharsets.UTF_8.name())
         assertTrue(body.contains("\"model\":\"deepseek-flash\""))
@@ -437,6 +465,43 @@ class OpenAiCompatibleAiModelTransportTest {
             .execute(request(format = AiModelResponseFormat.PlainText)).exceptionOrNull()
         assertTrue(failure is AiModelHttpException)
         assertTrue((failure as AiModelHttpException).retryable)
+        assertEquals(AiModelCallStage.RESPONSE_STATUS, failure.stage)
+        assertEquals(1, connection.disconnectCount)
+    }
+
+    @Test
+    fun invalidSchemaFailsBeforeOpeningConnection() {
+        var factoryCalls = 0
+        val transport = OpenAiCompatibleAiModelTransport(configuration()) {
+            factoryCalls++
+            error("Invalid schema must fail before opening a connection")
+        }
+        val failure = transport.execute(request(AiModelResponseFormat.JsonSchema(
+            name = "reply", schema = "{"
+        ))).exceptionOrNull() as AiModelHttpException
+        assertEquals(0, factoryCalls)
+        assertEquals(AiModelCallStage.REQUEST_ENCODING, failure.stage)
+        assertEquals("HTTP_PREPARATION_FAILED", failure.safeCode)
+    }
+
+    @Test
+    fun failuresDuringWriteReadAndParseReleaseConnection() {
+        val url = URL("https://api.example.com/v1/chat/completions")
+        val timeout = FakeConnection(url, 200, "", SocketTimeoutException())
+        val oversized = FakeConnection(url, 200, "x".repeat(OpenAiCompatibleAiModelTransport.MAX_RESPONSE_BYTES + 1))
+        val malformed = FakeConnection(url, 200, "{}")
+        for ((connection, stage, code) in listOf(
+            Triple(timeout, AiModelCallStage.REQUEST_WRITE, "HTTP_TIMEOUT"),
+            Triple(oversized, AiModelCallStage.RESPONSE_READ, "HTTP_RESPONSE_TOO_LARGE"),
+            Triple(malformed, AiModelCallStage.RESPONSE_PARSE, "HTTP_RESPONSE_MISSING_CHOICES")
+        )) {
+            val failure = OpenAiCompatibleAiModelTransport(configuration()) { connection }
+                .execute(request(AiModelResponseFormat.PlainText)).exceptionOrNull() as AiModelHttpException
+            assertEquals(stage, failure.stage)
+            assertEquals(code, failure.safeCode)
+            assertEquals(connection === timeout, failure.retryable)
+            assertEquals(1, connection.disconnectCount)
+        }
     }
 
     private fun configuration() = AiModelConfiguration(

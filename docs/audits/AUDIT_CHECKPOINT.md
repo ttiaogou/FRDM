@@ -1,5 +1,10 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-C AI HTTP 公共机制收敛
+
+- PP-DEV 基线 `19f69b0ae16f31d41cd1e8a463f9cc443fe0269e`。OWN-17 两个 Transport 复用现有 `AiHttpTransportSupport` 的连接配置、提交、限长读取、诊断阶段、异常映射及释放。OpenAI 兼容 JSON 在连接前构建，DeepSeek JSON 在配置连接后构建；服务商选择、解析、请求 ID 和诊断脱敏保持原契约。
+- 原测试保留，针对编码失败边界、超时、响应超限、解析失败与断开补回归。R09G-G03 其他相似组沿用保留裁决。真机未运行，完整验证以本阶段 CI 终态为准。
+
 ## PDC-B 私有代码清理
 
 - PP-DEV 执行基线 `65cb52314e16be3909f38209085600475b174c7f`。RD-01 清理无调用的 Gateway 私有 `safeBoolean`，保留其他节点读取与回收方法。RD-02 清理无调用的 Activity 日志格式化委托，保留现有格式化器和导出链路。A09 改用相邻的活动结果回调作为检查范围终点，保留写入、回读、清理与重试槽释放的原顺序断言。
