@@ -7,6 +7,7 @@ import com.freedom.adapters.accessibility.android.AndroidDialogWindowObservation
 import com.freedom.application.ports.GestureSettingsRepository
 import com.freedom.application.ports.OcrReviewRepository
 import com.freedom.application.ports.RunDiagnosticsPort
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.application.ports.SessionSampleArchivePort
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityManager
@@ -84,7 +85,8 @@ internal class MomoMessageAdapterComponents(
     ocrReviewRepository: OcrReviewRepository,
     onLog: (String) -> Unit,
     onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
-    diagnostics: RunDiagnosticsPort? = null
+    diagnostics: RunDiagnosticsPort? = null,
+    onScopedLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
 ) {
     val reader = MomoChatMessageReader(
         rootAccess = rootAccess,
@@ -99,7 +101,8 @@ internal class MomoMessageAdapterComponents(
             ocrReviewRepository,
             onLog,
             onEvidence,
-            diagnostics
+            diagnostics,
+            onScopedLog
         )
     }
     val ocrProcessor by ocrProcessorDelegate

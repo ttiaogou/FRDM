@@ -258,6 +258,7 @@ internal class MomoSocialAdapter(
         ocrReviewRepository = ocrReviewRepository,
         onLog = onLog,
         diagnostics = diagnostics,
+        onScopedLog = onCycleLog,
         onEvidence = { observationId, kind, status, sampleName, capturedAt ->
             // The OCR producer already hashed the batch identity. This log is
             // provenance-only: neither sample attachments nor text are copied.

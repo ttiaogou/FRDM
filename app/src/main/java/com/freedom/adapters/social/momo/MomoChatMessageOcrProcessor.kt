@@ -13,6 +13,7 @@ import android.os.SystemClock
 import com.freedom.adapters.accessibility.android.AndroidScreenshotCapture
 import com.freedom.adapters.accessibility.android.AndroidScreenshotScope
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.application.ports.OcrReviewRepository
 import java.io.ByteArrayOutputStream
 import com.freedom.features.aireply.domain.message.ChatMessageBatch
@@ -32,6 +33,7 @@ import com.freedom.ocr.OcrRequestCancelledException
 import com.freedom.ocr.OcrRequestInvalidatedException
 import com.freedom.ocr.OcrRecoveryAction
 import com.freedom.ocr.recoveryAction
+import com.freedom.ocr.resolveOcrDiagnosticOrigin
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import com.freedom.ocr.isRetryable
 import com.freedom.ocr.requiresFreshOcrObservation
@@ -54,6 +56,7 @@ internal class MomoChatMessageOcrProcessor(
     onLog: (String) -> Unit = {},
     private val onEvidence: (String, String, String, String?, Long) -> Unit = { _, _, _, _, _ -> },
     private val diagnostics: com.freedom.application.ports.RunDiagnosticsPort? = null,
+    private val onScopedLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
 ) : Closeable {
     private data class OcrDetectionBox(
         val text: String,
@@ -136,7 +139,9 @@ internal class MomoChatMessageOcrProcessor(
     // worker remains blocked in Binder. A companion-level gate prevents cross-instance queueing.
     private val batchAdmission = PROCESS_BATCH_ADMISSION
     private val onLog = onLog
-    private val ocrDiagnosticSubscription = ocrManager.addDiagnosticListener(onLog)
+    private val ocrDiagnosticSubscription = ocrManager.addScopedDiagnosticListener { origin, message ->
+        onScopedLog(origin, if (origin == null) "$message;diagnosticSource=UNBOUND" else message)
+    }
     @Volatile
     private var lastEngineFailureReason: String? = null
     @Volatile
@@ -163,6 +168,8 @@ internal class MomoChatMessageOcrProcessor(
         onComplete: (MomoChatOcrResult) -> Unit
     ) {
         fun log(message: String) { runCatching { (cycleLog ?: onLog)(message) } }
+        val relayOrigin = resolveOcrDiagnosticOrigin(observation,
+            diagnosticRunId?.let { BusinessCycleOrigin(it, null, null, null) })
         // The screenshot and OCR result share the actual producer observation,
         // reduced to an opaque hash to avoid logging conversation/session identifiers.
         val evidenceId = java.security.MessageDigest.getInstance("SHA-256")
@@ -424,7 +431,7 @@ internal class MomoChatMessageOcrProcessor(
                             // captured batch, verify/reacquire one live connection for the whole
                             // batch. A transient bind failure retires this frame and returns a
                             // retryable result; the runtime will request a fresh snapshot.
-                            runCatching { ocrManager.preflight() }.onFailure { failure ->
+                            runCatching { ocrManager.preflight(diagnosticOrigin = relayOrigin) }.onFailure { failure ->
                                 if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
                                     log("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
                                     deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}", failure.failureKind))
@@ -459,6 +466,7 @@ internal class MomoChatMessageOcrProcessor(
                                 currentRecognition = currentRecognition,
                                 observation = observation,
                                 log = ::log,
+                                relayOrigin = relayOrigin,
                                 isCompleted = { completionDelivered.get() },
                                 isRequestCurrent = isCurrent,
                                 onComplete = deliver
@@ -519,6 +527,7 @@ internal class MomoChatMessageOcrProcessor(
         currentRecognition: LinkedHashMap<CropReuseKey, CropRecognition>,
         observation: com.freedom.core.logging.OcrObservationContext?,
         log: (String) -> Unit,
+        relayOrigin: BusinessCycleOrigin?,
         isCompleted: () -> Boolean,
         isRequestCurrent: () -> Boolean,
         onComplete: (MomoChatOcrResult) -> Unit
@@ -582,7 +591,7 @@ internal class MomoChatMessageOcrProcessor(
                 latinRecognized, qualityByRowIndex, tokensByRowIndex, textProjectionsByRowIndex,
                 confidenceByRowIndex, lineCountByRowIndex,
                 captureDescription, sampleScreenshotPath, reviewBatchId, cropPaths, failed + 1,
-                batch, requestDeadlineElapsedMs, reuseCandidates, currentRecognition, observation, log, isCompleted, isRequestCurrent, onComplete
+                batch, requestDeadlineElapsedMs, reuseCandidates, currentRecognition, observation, log, relayOrigin, isCompleted, isRequestCurrent, onComplete
             )
             return
         }
@@ -619,7 +628,7 @@ internal class MomoChatMessageOcrProcessor(
                     target.identityDirectionHint != ChatMessageDirection.OUTGOING ||
                     target.identityDirectionHint == ChatMessageDirection.INCOMING &&
                     target.explicitDirectionHint != ChatMessageDirection.OUTGOING
-                recognizeCrop(crop, incoming, observation, requestDeadlineElapsedMs, log) { !isCompleted() && isRequestCurrent() }
+                recognizeCrop(crop, incoming, observation, requestDeadlineElapsedMs, log, relayOrigin) { !isCompleted() && isRequestCurrent() }
             }
                 .getOrElse { failure ->
                     val kind = (failure as? OcrPluginException)?.failureKind
@@ -759,6 +768,7 @@ internal class MomoChatMessageOcrProcessor(
             currentRecognition = currentRecognition,
             observation = observation,
             log = log,
+            relayOrigin = relayOrigin,
             isCompleted = isCompleted,
             isRequestCurrent = isRequestCurrent,
             onComplete = onComplete
@@ -775,10 +785,11 @@ internal class MomoChatMessageOcrProcessor(
         observation: com.freedom.core.logging.OcrObservationContext?,
         requestDeadlineElapsedMs: Long,
         log: (String) -> Unit,
+        relayOrigin: BusinessCycleOrigin?,
         isRequestCurrent: () -> Boolean
     ): CropRecognition {
         if (!isRequestCurrent()) return CropRecognition("", "", "", null, 0)
-        val result = ocrManager.recognize(crop, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent)
+        val result = ocrManager.recognize(crop, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent, diagnosticOrigin = relayOrigin)
         if (!isRequestCurrent()) return CropRecognition("", "", "", null, 0)
         val colorRegions = MomoOcrVisualSymbolGuard.detectColorRegions(
             width = crop.width,
@@ -810,7 +821,7 @@ internal class MomoChatMessageOcrProcessor(
         val finalText = normalizeRecognizedText(reconciled.text)
         val evidenceTokens = if (allowIsolatedText && lines.size == 1 && colorRegions.isNotEmpty() &&
             reconciled.text.length <= MAX_RECOGNIZED_TEXT_LENGTH && isRequestCurrent()
-        ) isolateEdgeText(crop, reconciled, colorRegions, observation, requestDeadlineElapsedMs, log, isRequestCurrent) else reconciled.tokens
+        ) isolateEdgeText(crop, reconciled, colorRegions, observation, requestDeadlineElapsedMs, log, relayOrigin, isRequestCurrent) else reconciled.tokens
         // Projection is separate from the existing P0 text/quality. A truncated OCR render
         // cannot prove that its tokens align with the complete captured message.
         val textProjection = reconciled.text.takeIf { it.length <= MAX_RECOGNIZED_TEXT_LENGTH }
@@ -855,6 +866,7 @@ internal class MomoChatMessageOcrProcessor(
         observation: com.freedom.core.logging.OcrObservationContext?,
         requestDeadlineElapsedMs: Long,
         log: (String) -> Unit,
+        relayOrigin: BusinessCycleOrigin?,
         isRequestCurrent: () -> Boolean
     ): List<OcrContentToken> {
         val tokens = reconciled.tokens
@@ -878,7 +890,7 @@ internal class MomoChatMessageOcrProcessor(
                     isolated.getPixel(x, y)
                 }.isNotEmpty() || !isRequestCurrent()
             ) return tokens
-            val result = runCatching { ocrManager.recognize(isolated, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent) }
+            val result = runCatching { ocrManager.recognize(isolated, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent, diagnosticOrigin = relayOrigin) }
                 .getOrElse { failure ->
                     if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) throw failure
                     log("OCR_ISOLATED_TEXT_EVIDENCE outcome=FAILED;reason=LOCAL_OCR_FAILED")

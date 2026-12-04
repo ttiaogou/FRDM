@@ -920,13 +920,27 @@ class RunDiagnosticsStabilityTest {
         val evidence = ordinary(source)
         assertEquals(2L, evidence.requestGeneration)
         assertEquals(eligible, append(evidence).ordinaryAdmission)
+        val linked = ordinary(source).copy(parentEventId = evidence.eventId)
+        assertEquals(eligible, append(linked).ordinaryAdmission)
+        assertEquals(eligible, append(ordinary(source).copy(parentEventId = linked.eventId)).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(parentEventId = linked.eventId,
+            sequence = linked.sequence)).ordinaryAdmission)
         val greeting = projection.capture("run", greetings, 7L)
         assertEquals(eligible, append(ordinary(greeting, greetings)).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(greeting, greetings).copy(parentEventId = linked.eventId)).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(source).copy(parentEventId = null)).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(source).copy(parentEventId = "indirect-parent")).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(source).copy(runId = "other-run")).ordinaryAdmission)
         assertEquals(unproven, append(ordinary(source).copy(taskId = "ACCOUNT_BROWSE")).ordinaryAdmission)
         assertEquals(protectedAdmission, append(ordinary(source).copy(evidencePhase = EvidencePhase.POST_RECOVERY)).ordinaryAdmission)
+        val sample = ordinary(source).copy(eventType = "DIAGNOSTIC_SCREENSHOT_OBSERVED")
+        assertEquals(protectedAdmission, append(sample).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(parentEventId = sample.eventId)).ordinaryAdmission)
+        assertEquals(protectedAdmission, append(ordinary(source).copy(component = "ProcessRecovery")).ordinaryAdmission)
+        // Rotate the fallback lane while leaving the boundary candidate intact.
+        repeat(100) { append(ordinary(source).copy(parentEventId = null, message = "x".repeat(2048))) }
+        assertEquals(unproven, append(ordinary(source).copy(parentEventId = linked.eventId)).ordinaryAdmission)
+        assertEquals(eligible, append(ordinary(source)).ordinaryAdmission)
         // Ordinary detail still uses the old fallback lane in ER4-C.
         append(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
         assertEquals("AI_REPLY", append(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED)).publishedMainTask)

@@ -614,6 +614,7 @@
       "engineChannelFaultsRequireFreshFrameButOrdinaryFailuresKeepExistingPolicy",
       "exactTypedSignalIsNonRetryableTimeout",
       "exceptionalBindingAndInterruptedWaitReleaseExactlyOnce",
+      "globalDiagnosticOriginRetainsOnlyExactBoundedRequestIdentity",
       "independentlyRecognizedLinesSurviveASeparateUncertainVisualLine",
       "lowConfidencePunctuationIsMarkedForReviewInsteadOfPassedAsCertain",
       "mapsScreenCoordinatesToScaledScreenshotAndClampsToBubble",

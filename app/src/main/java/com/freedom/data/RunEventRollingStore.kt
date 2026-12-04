@@ -48,11 +48,14 @@ internal class RunEventRollingStore(
     // boundary stream may use them. Unattributed ordinary events keep their
     // existing rolling lane and are never erased on a boundary's authority.
     private data class StageKey(val runId: String, val generation: Long, val main: String, val id: String)
+    private data class WrittenParent(val sequence: Long, val taskId: String,
+                                     val parentId: String, val segment: Segment)
     private data class Candidate(val stage: StageKey, val trace: String, val lossEpoch: Long,
                                  val segment: Segment,
                                  val writtenFacts: MutableSet<BusinessCycleBoundary> = mutableSetOf(),
                                  var writtenStartEventId: String? = null,
-                                 var writtenStartSequence: Long = -1L)
+                                 var writtenStartSequence: Long = -1L,
+                                 val ordinaryParents: LinkedHashMap<String, WrittenParent> = linkedMapOf())
     private var readyStage: StageKey? = null
     private var candidate: Candidate? = null
     private val latest = mutableMapOf<String, Segment>()
@@ -69,8 +72,8 @@ internal class RunEventRollingStore(
     }
 
     // Admission to a candidate is not proof of a completed normal cycle.
-    // Only a direct causal parent actually persisted by this writer can qualify.
-    // Indirect/legacy parents stay in fallback until their chain is proven.
+    // Direct or bounded indirect causal links must point to records actually
+    // written and still present in this run. Unknown/expired chains remain fallback.
     private fun ordinaryAdmission(lane: Lane, event: RunDiagnosticEvent?,
                                   queueLossEpoch: Long, faultContext: Boolean): OrdinaryAdmission {
         if (event == null || event.eventType == BusinessCycleBoundary.EVENT_TYPE)
@@ -81,7 +84,10 @@ internal class RunEventRollingStore(
                 RunLogCategory.ERROR, RunLogCategory.DATA_QUALITY) ||
             event.incidentId != null || event.evidencePhase != null ||
             event.evidenceMissingReason != null || event.evidenceTruncated == true ||
-            event.errorType != null || event.errorDetail != null || event.component == "UnifiedRecovery")
+            event.errorType != null || event.errorDetail != null ||
+            event.component in setOf("UnifiedRecovery", "ProcessRecovery") ||
+            event.eventType in setOf("DIAGNOSTIC_SCREENSHOT_OBSERVED", "OCR_SOURCE_SCREENSHOT_EVIDENCE",
+                "OCR_SOURCE_NODE_EVIDENCE"))
             return OrdinaryAdmission.PROTECTED
         val pending = candidate ?: return OrdinaryAdmission.UNPROVEN
         val main = when (event.taskId) {
@@ -89,12 +95,42 @@ internal class RunEventRollingStore(
             "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
             else -> null
         }
-        return if (pending.lossEpoch == queueLossEpoch && pending.stage.runId == event.runId &&
-            pending.stage.main == main && pending.writtenStartEventId != null &&
-            pending.writtenStartEventId == event.parentEventId &&
-            event.sequence > pending.writtenStartSequence &&
-            pending.segment.records > 0 && pending.segment.file.length() == pending.segment.bytes)
-            OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE else OrdinaryAdmission.UNPROVEN
+        val root = pending.writtenStartEventId ?: return OrdinaryAdmission.UNPROVEN
+        if (pending.lossEpoch != queueLossEpoch || pending.stage.runId != event.runId ||
+            pending.stage.main != main || event.sequence <= pending.writtenStartSequence ||
+            event.eventId.isBlank() || event.eventId == root ||
+            pending.segment.records <= 0 || pending.segment.file.length() != pending.segment.bytes)
+            return OrdinaryAdmission.UNPROVEN
+        var parentId = event.parentEventId
+        var childSequence = event.sequence
+        // A direct start can legitimately connect the two AI subtasks. Indirect
+        // links must stay in their original subtask, and every sequence decreases.
+        repeat(32) {
+            if (parentId == root)
+                return OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE
+            val parent = parentId?.let { pending.ordinaryParents[it] } ?: return OrdinaryAdmission.UNPROVEN
+            if (parent.taskId != event.taskId || parent.sequence >= childSequence ||
+                parent.sequence <= pending.writtenStartSequence ||
+                !parent.segment.file.isFile || parent.segment.file.length() != parent.segment.bytes)
+                return OrdinaryAdmission.UNPROVEN
+            childSequence = parent.sequence
+            parentId = parent.parentId
+        }
+        return OrdinaryAdmission.UNPROVEN
+    }
+
+    private fun rememberOrdinaryParent(event: RunDiagnosticEvent, segment: Segment) {
+        val pending = candidate ?: return
+        val parentId = event.parentEventId ?: return
+        // The map only remembers identities, not payloads; an expired proof is
+        // not reconstructed from timing or a later cycle.
+        if (event.eventId in pending.ordinaryParents) {
+            pending.ordinaryParents.clear()
+            return
+        }
+        pending.ordinaryParents[event.eventId] = WrittenParent(event.sequence, event.taskId, parentId, segment)
+        if (pending.ordinaryParents.size > 512)
+            pending.ordinaryParents.remove(pending.ordinaryParents.keys.first())
     }
 
     private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
@@ -263,18 +299,27 @@ internal class RunEventRollingStore(
             }
             if (!makeRoom()) return result(Status.BUDGET_REJECTED)
             val current = normal.peekLast()
-            if (current == null || current.bytes + bytes.size > segmentLimit) {
+            val written = if (current == null || current.bytes + bytes.size > segmentLimit) {
                 val next = Segment(File(spool, "normal-${nextSegment++}.jsonl"))
                 appendRecord(next.file, bytes)
                 next.bytes = bytes.size.toLong()
                 next.records = 1
                 normal.addLast(next)
+                next
             } else {
                 appendRecord(current.file, bytes)
                 current.bytes += bytes.size
                 current.records++
+                current
             }
             normalBytes += bytes.size
+            // Recheck after makeRoom: a parent may have rotated out while admitting
+            // this record. No record is moved into a replacement slot in ER4-C.
+            if (event != null && event.eventType != BusinessCycleBoundary.EVENT_TYPE) {
+                admission = ordinaryAdmission(lane, event, queueLossEpoch, faultContext)
+                if (admission == OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE)
+                    rememberOrdinaryParent(event, written)
+            }
             if (fact == BusinessCycleBoundary.MAIN_READY && event != null &&
                 event.currentState == "STAGE_READY" && stage != null &&
                 event.traceId == stage.id) readyStage = stage

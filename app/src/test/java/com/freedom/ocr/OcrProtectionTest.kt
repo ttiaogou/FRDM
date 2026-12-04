@@ -53,6 +53,27 @@ class OcrProtectionTest {
         PaddleOcrPluginCapabilityKeys.SUPPORTS_TEXT_RECOGNITION to true,
     )
 
+    @Test fun globalDiagnosticOriginRetainsOnlyExactBoundedRequestIdentity() {
+        val index = OcrDiagnosticOriginIndex(limit = 2)
+        val old = com.freedom.core.logging.BusinessCycleOrigin("old-run", "AI_REPLY_PRIVATE_MESSAGES", 1L, "old-start")
+        val newer = old.copy(runId = "new-run", runGeneration = 2L, startEventId = "new-start")
+        assertNull(resolveOcrDiagnosticOrigin(null, null))
+        assertEquals(old, resolveOcrDiagnosticOrigin(null, old))
+        index.remember("ocr-1", old)
+        index.remember("ocr-2", newer)
+        assertEquals(old, index.find("ocr-1"))
+        assertEquals(newer, index.find("ocr-2"))
+        index.remember("ocr-1", newer)
+        assertEquals(old, index.find("ocr-1"))
+        index.remember("standalone", null)
+        assertNull(index.find("standalone"))
+        assertNull(index.find(null))
+        assertNull(index.find("unknown"))
+        index.remember("ocr-3", newer)
+        assertNull(index.find("ocr-1"))
+        assertEquals(newer, index.find("ocr-2"))
+    }
+
     @Test fun ordinaryOcrRecoveryNeverLaunchesActivityEvenForStoppedPackage() {
         for (stopped in listOf<Boolean?>(null, false, true)) {
             assertEquals("WAKE_SKIPPED_SERVICE_ONLY", ocrActivityWakeRejection(false, true, true, stopped))

@@ -14,6 +14,8 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import com.freedom.data.RunDiagnosticsManager
+import com.freedom.core.logging.BusinessCycleOrigin
+import com.freedom.core.logging.OcrObservationContext
 import org.autojs.plugin.paddle.ocr.api.OcrOptions
 import org.autojs.plugin.paddle.ocr.api.OcrPluginContract
 import org.autojs.plugin.paddle.ocr.api.OcrPerformanceDiagnostics
@@ -67,6 +69,33 @@ internal fun isNativeInferenceTimeoutSignal(failure: Exception): Boolean =
 internal fun isColdLoadTimeoutSignal(failure: Exception): Boolean =
     failure is IllegalStateException && failure.message == OcrPluginContract.COLD_LOAD_TIMEOUT_SIGNAL
 
+/** Only source facts can select a diagnostic run; never query the active run at callback time. */
+internal fun resolveOcrDiagnosticOrigin(observation: OcrObservationContext?,
+                                        fallback: BusinessCycleOrigin?): BusinessCycleOrigin? =
+    observation?.let { source ->
+        source.cycleOrigin?.takeIf {
+            it.runId == source.runId && it.taskId == source.taskId &&
+                it.runGeneration == source.runGeneration
+        } ?: BusinessCycleOrigin(source.runId, source.taskId, source.runGeneration, null)
+    } ?: fallback
+
+/** Bounded diagnostic metadata only; neither an active OCR request nor a lease owner.
+ * Evicted and unknown identities deliberately remain unbound, never borrowed from a current run.
+ */
+internal class OcrDiagnosticOriginIndex(private val limit: Int = 64) {
+    private val origins = LinkedHashMap<String, BusinessCycleOrigin>()
+    init { require(limit > 0) }
+
+    @Synchronized fun remember(requestId: String, origin: BusinessCycleOrigin?) {
+        if (origin?.runId == null || requestId in origins) return
+        origins[requestId] = origin
+        if (origins.size > limit) origins.remove(origins.keys.first())
+    }
+
+    @Synchronized fun find(requestId: String?): BusinessCycleOrigin? =
+        if (requestId == null) null else origins[requestId]
+}
+
 /**
  * Freedom's OCR entry point and owner of the process-wide plugin Binder connection.
  * Startup preflight and real OCR calls share this instance so preflight does not immediately unbind
@@ -85,7 +114,8 @@ class OcrManager(context: android.content.Context) : Closeable {
     /** Serializes startup preflight and OCR requests so one request cannot invalidate another's state. */
     private val operationLock = ReentrantLock(true)
     private val idleHandler = Handler(Looper.getMainLooper())
-    private val diagnosticListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    private val diagnosticListeners = CopyOnWriteArrayList<(BusinessCycleOrigin?, String) -> Unit>()
+    private val diagnosticOrigins = OcrDiagnosticOriginIndex()
     private val testIdByRequestId = ConcurrentHashMap<String, String>()
     private var idleUnbindRunnable: Runnable? = null
     private val requestSequence = AtomicLong(0L)
@@ -107,7 +137,11 @@ class OcrManager(context: android.content.Context) : Closeable {
     @Volatile
     private var activeRequestId: String? = null
 
-    fun addDiagnosticListener(listener: (String) -> Unit): Closeable {
+    fun addDiagnosticListener(listener: (String) -> Unit): Closeable =
+        addScopedDiagnosticListener { _, message -> listener(message) }
+
+    /** Same relay; consumers which persist logs must use original request provenance. */
+    internal fun addScopedDiagnosticListener(listener: (BusinessCycleOrigin?, String) -> Unit): Closeable {
         diagnosticListeners += listener
         return Closeable { diagnosticListeners -= listener }
     }
@@ -121,10 +155,12 @@ class OcrManager(context: android.content.Context) : Closeable {
      */
     fun preflight(
         allowActivityWake: () -> Boolean = { false },
-        standaloneTestId: String? = null
+        standaloneTestId: String? = null,
+        diagnosticOrigin: BusinessCycleOrigin? = null
     ): InstalledOcrPlugin = operationLock.withLock {
         val requestId = "preflight-${requestSequence.incrementAndGet()}"
         standaloneTestId?.let { testIdByRequestId[requestId] = it }
+        if (standaloneTestId == null) diagnosticOrigins.remember(requestId, diagnosticOrigin)
         try {
             if (activePlugin == null) {
                 transition(OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
@@ -170,7 +206,8 @@ class OcrManager(context: android.content.Context) : Closeable {
         standaloneTest: Boolean = false,
         requestDeadlineElapsedMs: Long?,
         isRequestCurrent: () -> Boolean = { true },
-        standaloneTestId: String? = null
+        standaloneTestId: String? = null,
+        diagnosticOrigin: BusinessCycleOrigin? = null
     ): List<OcrLineResult> = operationLock.withLock {
         val requestStartedAt = SystemClock.elapsedRealtime()
         val hostDeadlineElapsedMs = minOf(requestDeadlineElapsedMs ?: (requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS), requestStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS)
@@ -200,8 +237,10 @@ class OcrManager(context: android.content.Context) : Closeable {
         standaloneTestId?.let { testIdByRequestId[requestId] = it }
         // Explicit independent tests have an isolated OCR test transaction, never borrow a
         // coincidentally active business run's ID for plugin evidence.
-        val diagnosticRunId = if (standaloneTest || standaloneTestId != null) null else
-            observation?.runId ?: runCatching { diagnostics.activeRunId() }.getOrNull()
+        val sourceOrigin = if (standaloneTest || standaloneTestId != null) null
+            else resolveOcrDiagnosticOrigin(observation, diagnosticOrigin)
+        val diagnosticRunId = sourceOrigin?.runId
+        diagnosticOrigins.remember(requestId, sourceOrigin)
         var attemptsUsed = 0
         var requestOutcome = "FAILED"
         val options = OcrOptions().apply {
@@ -834,7 +873,8 @@ class OcrManager(context: android.content.Context) : Closeable {
                 diagnostics.recordOcrTestEvent(testId, requestId, attempt, eventType, level, scopedMessage)
             }
         }
-        diagnosticListeners.forEach { listener -> runCatching { listener(delivered) } }
+        val source = if (testId == null) diagnosticOrigins.find(requestId) else null
+        diagnosticListeners.forEach { listener -> runCatching { listener(source, delivered) } }
     }
 
     private fun Exception.asOcrPluginException(): OcrPluginException {
