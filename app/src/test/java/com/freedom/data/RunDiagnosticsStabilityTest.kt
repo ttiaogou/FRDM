@@ -1382,6 +1382,71 @@ class RunDiagnosticsStabilityTest {
         assertTrue(File(incident, "node_tree_status.json").isFile)
     }
 
+    @Test fun boundedFailureVariantsKeepLatestTriggerAcrossTerminalAndIsolateConflictingRoots() {
+        val dir = temporary.newFolder("variant-run")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        var seq = 0L
+        fun event(reason: String = "SAME", parent: String? = "root-a", trace: String = "request",
+                  type: String = "MODEL_ATTEMPT_FINISHED", result: String = "FAILED",
+                  level: RunLogLevel = RunLogLevel.WARN, page: Long = 1L) =
+            RunDiagnosticInput(type, level, RunLogCategory.TASK, "AiModel", "bounded",
+                taskId = "private", traceId = trace, requestGeneration = 1L, reason = reason,
+                result = result, parentEventId = parent, windowId = 7, pageGeneration = page)
+                .toEvent(dir.name, ++seq, seq * 100L, seq * 100L)
+        val first = event()
+        store.observe(first, emptyList())
+        val incident = File(dir, "incidents/incident-1")
+        val timeline = File(incident, "timeline.jsonl")
+        repeat(100) { store.observe(event(), emptyList()) }
+        assertEquals(1L, store.stats.captured)
+        assertEquals(100L, store.stats.merged)
+        val initial = JSONObject(File(incident, "transaction.json").readText())
+        assertEquals(1, initial.getJSONArray("failureVariants").length())
+        assertEquals(101L, initial.getJSONArray("failureVariants").getJSONObject(0).getLong("occurrences"))
+        assertEquals(1, timeline.readLines().size)
+        repeat(12) { store.observe(event(reason = "CAUSE_$it", page = it.toLong() + 2L), emptyList()) }
+        val last = event("LAST", page = 55L)
+        store.observe(last, emptyList())
+        val other = event(parent = "root-b")
+        store.observe(other, emptyList())
+        val independent = event(trace = "other-request")
+        store.observe(independent, emptyList())
+        assertEquals(3L, store.stats.captured)
+        fun terminal(parent: String?) = event(parent = parent, type = "MODEL_REQUEST_FINISHED",
+            result = "SUCCEEDED", level = RunLogLevel.INFO)
+        val ambiguous = terminal(null)
+        store.observe(ambiguous, emptyList())
+        assertEquals(0L, store.stats.resolved)
+        assertFalse(timeline.readText().contains(ambiguous.eventId))
+        assertFalse(timeline.readText().contains(other.eventId))
+        val resolved = terminal("root-a")
+        store.observe(resolved, emptyList())
+        assertEquals(1L, store.stats.resolved)
+        val transaction = JSONObject(File(incident, "transaction.json").readText())
+        val variants = transaction.getJSONArray("failureVariants")
+        assertEquals(8, variants.length())
+        assertTrue(transaction.getLong("variantOmittedOccurrences") > 0L)
+        assertEquals(114L, transaction.getLong("occurrences"))
+        assertEquals(114L, (0 until variants.length()).sumOf {
+            variants.getJSONObject(it).getLong("occurrences")
+        } + transaction.getLong("variantOmittedOccurrences"))
+        assertEquals(first.sequence, variants.getJSONObject(0).getLong("firstSequence"))
+        val latestFile = File(incident, "latest_evidence.json")
+        val latest = JSONObject(latestFile.readText())
+        assertEquals(resolved.eventId, latest.getJSONObject("event").getString("eventId"))
+        assertEquals(last.eventId, latest.getJSONObject("latestTrigger").getString("eventId"))
+        assertTrue(latestFile.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+        store.finish()
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1L, 100_000L, "AI", "STOPPED")
+        val summary = JSONObject(File(incident, "incident.json").readText())
+        assertEquals("BOUNDED_WRITER_SUMMARY", summary.getString("failureVariantStatus"))
+        assertEquals("LATEST_ENVELOPE", summary.getString("latestTriggerStatus"))
+        assertEquals(last.sequence, summary.getLong("latestTriggerSequence"))
+        assertEquals("RESOLVED", summary.getString("recoveryOutcome"))
+        assertEquals(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
+            RunIncidentEvidenceStore.transactionState(File(dir, "incidents/incident-${other.sequence}")))
+    }
+
     @Test fun firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported() {
         for (scenario in listOf("AI", "BROWSE", "QUEUE_LOSS", "PUBLISH_FAILED", "STAGE_SWITCH", "PARTIAL_BUDGET")) {
             val browse = scenario == "BROWSE"

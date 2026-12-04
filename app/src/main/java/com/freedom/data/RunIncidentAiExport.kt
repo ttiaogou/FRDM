@@ -80,6 +80,14 @@ internal object RunIncidentAiExport {
                 }
             }
             val occurrenceCount = transaction?.optLong("occurrences", 1L) ?: 1L
+            val variants = transaction?.optJSONArray("failureVariants")
+            val omittedVariants = transaction?.optLong("variantOmittedOccurrences", -1L) ?: -1L
+            val variantCountsVerified = variants != null && variants.length() in 1..8 &&
+                omittedVariants >= 0L && runCatching {
+                    (0 until variants.length()).sumOf { index ->
+                        variants.getJSONObject(index).getLong("occurrences").also { check(it > 0L) }
+                    } + omittedVariants == occurrenceCount
+                }.getOrDefault(false)
             val status = end?.optString("captureStatus") ?: "MISSING_END"
             val outcome = transaction?.optString("state") ?: "NOT_EVALUATED"
             // A terminal proof may arrive after the bounded timeline has closed.
@@ -95,6 +103,23 @@ internal object RunIncidentAiExport {
                     RunIncidentEvidencePolicy.outcome(proof, transactionKey)?.let {
                         RunIncidentEvidencePolicy.Lifecycle.isTerminal(it) && it.name == outcome
                     } == true
+            }
+            val latestTrigger = listOfNotNull(event, latest,
+                latestDocument?.optJSONObject("latestTrigger")?.let {
+                    runCatching { RunDiagnosticEventJsonCodec.decode(it) }.getOrNull()
+                }).firstOrNull { candidate ->
+                    event != null && candidate.sequence == transaction?.optLong("lastTriggerSequence", -1L) &&
+                        candidate.sequence >= event.sequence &&
+                        candidate.runId == event.runId && candidate.taskId == event.taskId &&
+                        candidate.parentEventId == event.parentEventId &&
+                        RunIncidentEvidencePolicy.triggerLevel(candidate) != null &&
+                        (candidate.eventId == event.eventId || (transactionKey != null &&
+                            RunIncidentEvidencePolicy.transactionKey(candidate) == transactionKey))
+                }
+            val latestTriggerStatus = when {
+                latestTrigger == null -> if (variantCountsVerified) "SUMMARY_ONLY" else "NOT_VERIFIED"
+                latestTrigger.eventId == event?.eventId -> "FIRST_TRIGGER_TIMELINE"
+                else -> "LATEST_ENVELOPE"
             }
             val terminalPath = terminalEvidence?.let {
                 if (it === latest) "latest_evidence.json" else "timeline.jsonl"
@@ -411,6 +436,16 @@ internal object RunIncidentAiExport {
                 .put("severity", event?.level?.name ?: "UNKNOWN")
                 .put("highestAdmittedLevel", transaction?.optString("highestLevel")?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 .put("occurrences", occurrenceCount)
+                .put("failureVariantStatus", if (variantCountsVerified) "BOUNDED_WRITER_SUMMARY" else "NOT_VERIFIED")
+                .put("failureVariantCount", if (variantCountsVerified) variants?.length() else JSONObject.NULL)
+                .put("variantOmittedOccurrences", if (variantCountsVerified) omittedVariants else JSONObject.NULL)
+                .put("latestTriggerStatus", latestTriggerStatus)
+                .put("latestTriggerSequence", latestTrigger?.sequence ?: JSONObject.NULL)
+                .put("latestTriggerPath", when (latestTriggerStatus) {
+                    "FIRST_TRIGGER_TIMELINE" -> "timeline.jsonl"
+                    "LATEST_ENVELOPE" -> "latest_evidence.json"
+                    else -> JSONObject.NULL
+                })
                 .put("captureStatus", status)
                 .put("recoveryOutcome", outcome)
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
@@ -470,6 +505,11 @@ internal object RunIncidentAiExport {
                 .put("highestClassificationSequence", summary.opt("highestClassificationSequence"))
                 .put("highestAdmittedLevel", summary.opt("highestAdmittedLevel"))
                 .put("occurrences", occurrenceCount)
+                .put("failureVariantStatus", summary.opt("failureVariantStatus"))
+                .put("failureVariantCount", summary.opt("failureVariantCount"))
+                .put("variantOmittedOccurrences", summary.opt("variantOmittedOccurrences"))
+                .put("latestTriggerStatus", latestTriggerStatus)
+                .put("latestTriggerSequence", latestTrigger?.sequence ?: JSONObject.NULL)
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
                 .put("consecutiveFailures", consecutiveFailures)
                 .put("recoveryOutcome", outcome)

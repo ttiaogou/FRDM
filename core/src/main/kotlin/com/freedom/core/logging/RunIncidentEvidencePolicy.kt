@@ -165,6 +165,12 @@ object RunIncidentEvidencePolicy {
         val generationConflict = trigger.requestGeneration != null && candidate.requestGeneration != null &&
             trigger.requestGeneration != candidate.requestGeneration
         if (generationConflict) return null
+        // Explicitly conflicting causal parents on the same producer key
+        // are separate incident sources, not exact trace evidence.
+        val triggerKey = transactionKey(trigger)
+        if (triggerKey != null && triggerKey == transactionKey(candidate) &&
+            trigger.parentEventId != null && candidate.parentEventId != null &&
+            trigger.parentEventId != candidate.parentEventId) return null
         // Explicitly different request traces cannot be silently associated by page proximity.
         if (trace != null && otherTrace != null && trace != otherTrace) return null
         if (trace != null && trace == otherTrace &&

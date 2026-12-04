@@ -558,6 +558,7 @@
       "opensCaptureThenExpiresWithoutNextBusinessEvent",
       "exactIncidentContinuationSurvivesWindowAndDoesNotVetoNewCycle",
       "firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported",
+      "boundedFailureVariantsKeepLatestTriggerAcrossTerminalAndIsolateConflictingRoots",
       "incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow",
       "ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence",
       "postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene",

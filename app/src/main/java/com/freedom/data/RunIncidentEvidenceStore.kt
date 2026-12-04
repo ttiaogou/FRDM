@@ -56,6 +56,13 @@ internal class RunIncidentEvidenceStore(
         val budgetRejected: Long = 0
     )
 
+    /** Fixed-size diagnostic summaries, not another incident lifecycle. */
+    private data class FailureVariant(
+        val identity: String, val signature: String, val reason: String,
+        val firstSequence: Long, val firstAt: Long, val lastSequence: Long,
+        val lastAt: Long, val occurrences: Long = 1L
+    )
+
     private data class Transaction(
         val state: Outcome = Outcome.OPEN,
         val occurrences: Long = 1,
@@ -70,7 +77,9 @@ internal class RunIncidentEvidenceStore(
         val recoveryConfirmedAt: Long? = null,
         val currentClassification: RunIncidentClassification,
         val highestClassification: RunIncidentClassification,
-        val highestClassificationSequence: Long
+        val highestClassificationSequence: Long,
+        val variants: List<FailureVariant> = emptyList(),
+        val variantOmittedOccurrences: Long = 0L
     )
 
     private data class OpenCapture(
@@ -92,7 +101,8 @@ internal class RunIncidentEvidenceStore(
         var lastAfterSequence: Long = trigger.sequence,
         var continuationEpoch: Long? = null,
         var continuationBlocked: String? = null,
-        var continuationFinished: Boolean = false
+        var continuationFinished: Boolean = false,
+        var latestTrigger: RunDiagnosticEvent = trigger
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -232,11 +242,11 @@ internal class RunIncidentEvidenceStore(
     private val open = mutableListOf<OpenCapture>()
     // Capture windows and transaction lifetimes are independent. Bounded by claimed slots.
     private val transactions = mutableListOf<OpenCapture>()
-    private val byKey = mutableMapOf<TransactionKey, OpenCapture>()
+    private val byKey = mutableMapOf<TransactionKey, MutableList<OpenCapture>>()
     // Writer-owned, bounded streaks. Only explicitly identified transactions can
     // accumulate failures or clear their own streak on authoritative terminal proof.
     private data class FailureStreak(val signature: String, val count: Long, val elapsedMs: Long)
-    private val failureStreaks = linkedMapOf<TransactionKey, FailureStreak>()
+    private val failureStreaks = linkedMapOf<Pair<TransactionKey, String?>, FailureStreak>()
     private var claimed = 0
     private var warningClaims = 0
     private var contextWarningClaims = 0
@@ -598,6 +608,44 @@ internal class RunIncidentEvidenceStore(
         }
     }
 
+    /** Preserve cause, window, phase and decision variations independently of
+     * the transaction lifecycle. Hash content, never store another raw payload. */
+    private fun failureVariant(event: RunDiagnosticEvent, classification: RunIncidentClassification): FailureVariant {
+        val fields = listOf(classification.signature, event.packageName, event.activityClass,
+            event.windowId?.toString(), event.pageGeneration?.toString(), event.windowGeneration?.toString(),
+            event.parentEventId, event.previousState, event.currentState, event.evidencePhase?.name,
+            event.evidenceMissingReason, event.evidenceTruncated?.toString(), event.errorType,
+            event.errorDetail, event.inputOrigin, event.inputOriginEvidence)
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(fields.joinToString("") { if (it == null) "-1:" else "${it.length}:$it" }
+                .toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return FailureVariant(digest, classification.signature, safeCode(event.reason ?: event.eventType),
+            event.sequence, event.timestampEpochMs, event.sequence, event.timestampEpochMs)
+    }
+
+    private fun withFailureVariant(prior: Transaction, event: RunDiagnosticEvent,
+                                   classification: RunIncidentClassification): Transaction {
+        val observed = failureVariant(event, classification)
+        val variants = prior.variants.toMutableList()
+        val match = variants.indexOfFirst { it.identity == observed.identity }
+        var omitted = prior.variantOmittedOccurrences
+        if (match >= 0) {
+            val old = variants[match]
+            variants[match] = old.copy(lastSequence = observed.lastSequence, lastAt = observed.lastAt,
+                occurrences = old.occurrences + 1L)
+        } else {
+            if (variants.size == MAX_FAILURE_VARIANTS) {
+                // Preserve first and a bounded recent set. Report occurrences no
+                // longer represented, rather than pretending identical causes.
+                val oldest = (1 until variants.size).minByOrNull { variants[it].lastSequence } ?: 1
+                omitted += variants.removeAt(oldest).occurrences
+            }
+            variants.add(observed)
+        }
+        return prior.copy(variants = variants, variantOmittedOccurrences = omitted)
+    }
+
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>,
                 cycleBefore: (() -> RunEventRollingStore.CycleBeforeEvidence)? = null) {
@@ -641,36 +689,40 @@ internal class RunIncidentEvidenceStore(
         }
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
+        val candidates = key?.let(byKey::get).orEmpty().filter { Lifecycle.canMerge(it.transaction.state) }
+        // A producer key is necessary, but conflicting explicit causal roots
+        // must not merge. An unscoped progress/terminal may settle only one
+        // unambiguous existing transaction, never choose among competing roots.
+        val matching = if (level != null || event.parentEventId != null)
+            candidates.singleOrNull { it.trigger.parentEventId == event.parentEventId }
+        else candidates.singleOrNull()
+        val streakKey = key?.let { it to (matching?.trigger?.parentEventId ?: event.parentEventId) }
         failureStreaks.entries.removeAll { (_, streak) ->
             event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS
         }
         val terminal = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }
-        if (Lifecycle.isTerminal(terminal)) {
-            if (key != null) failureStreaks.remove(key)
-        }
-        val consecutiveFailures = if (level != null && key != null &&
+        if (Lifecycle.isTerminal(terminal) && matching != null && streakKey != null)
+            failureStreaks.remove(streakKey)
+        val consecutiveFailures = if (level != null && streakKey != null &&
             !Lifecycle.isTerminal(terminal)) {
             val signature = RunIncidentClassificationPolicy.signature(event).value
-            val previous = failureStreaks.remove(key)
+            val previous = failureStreaks.remove(streakKey)
             val count = if (previous != null && previous.signature == signature &&
                 event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS)
                 (previous.count + 1L).coerceAtMost(999L) else 1L
             if (failureStreaks.size >= MAX_FAILURE_STREAKS) {
                 failureStreaks.remove(failureStreaks.keys.first())
             }
-            failureStreaks[key] = FailureStreak(signature, count, event.elapsedRealtimeMs)
+            failureStreaks[streakKey] = FailureStreak(signature, count, event.elapsedRealtimeMs)
             count
         } else 1L
         val classification = RunIncidentClassificationPolicy.classify(event, consecutiveFailures.coerceAtLeast(1L))
-        val matching = key?.let(byKey::get)?.takeUnless {
-            !Lifecycle.canMerge(it.transaction.state)
-        }
         var mergedTrigger = false
         if (matching != null && event.sequence > matching.transaction.lastEvidenceSequence) {
             val outcome = RunIncidentEvidencePolicy.outcome(event, requireNotNull(key))
             if (level != null || outcome != null) {
                 val prior = matching.transaction
-                val updated = prior.copy(
+                val updated = (if (level != null) withFailureVariant(prior, event, classification) else prior).copy(
                     state = Lifecycle.advance(prior.state, outcome),
                     occurrences = prior.occurrences + if (level != null) 1L else 0L,
                     lastTriggerSequence = if (level != null) event.sequence else prior.lastTriggerSequence,
@@ -710,7 +762,10 @@ internal class RunIncidentEvidenceStore(
                             .onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
                     }
                     if (level != null) stats = stats.copy(merged = stats.merged + 1)
-                    if (Lifecycle.isTerminal(updated.state)) byKey.remove(key)
+                    if (Lifecycle.isTerminal(updated.state)) {
+                        byKey[key]?.remove(matching)
+                        if (byKey[key].isNullOrEmpty()) byKey.remove(key)
+                    }
                     refreshOutcomes()
                 }
                 // A failed summary update is an evidence failure, not permission to fabricate
@@ -726,6 +781,10 @@ internal class RunIncidentEvidenceStore(
                 event.elapsedRealtimeMs < capture.trigger.elapsedRealtimeMs ||
                 capture.closeReason == "WRITE_FAILED") continue
             if (mergedTrigger && capture === matching) continue
+            // Same producer key with conflicting or ambiguous roots cannot
+            // enter another incident as exact trace/recovery evidence.
+            if (key != null && capture.key == key && capture !== matching &&
+                (level != null || candidates.size > 1 || event.parentEventId != null)) continue
             if (capture in open && event.elapsedRealtimeMs - capture.trigger.elapsedRealtimeMs > WINDOW_MS)
                 close(capture, "WINDOW_ELAPSED")
             val withinWindow = capture in open
@@ -789,6 +848,7 @@ internal class RunIncidentEvidenceStore(
 
         if (level == null || mergedTrigger) return
         if (key?.family == "OCR" && transactions.any { it.key == key &&
+                it.trigger.parentEventId == event.parentEventId &&
                 Lifecycle.isTerminal(it.transaction.state) }) return
         // Preserve the existing total/WARN/error/fatal ceilings. Unattributed
         // context warnings cannot consume the last four WARN slots reserved for
@@ -858,6 +918,7 @@ internal class RunIncidentEvidenceStore(
                     currentClassification = classification,
                     highestClassification = classification,
                     highestClassificationSequence = event.sequence,
+                    variants = listOf(failureVariant(event, classification)),
                     endReason = if (key?.let { RunIncidentEvidencePolicy.outcome(event, it) } == Outcome.UNRESOLVED)
                         "EXPLICIT_EVENT" else "NONE"), cycleRoot = root)
             if (root != null) {
@@ -869,7 +930,8 @@ internal class RunIncidentEvidenceStore(
             }
             check(persistTransaction(capture, capture.transaction, null)) { "initial transaction persistence failed" }
             transactions.add(capture)
-            if (key != null) byKey[key] = capture
+            if (key != null && Lifecycle.canMerge(capture.transaction.state))
+                byKey.getOrPut(key) { mutableListOf() }.add(capture)
             writeIncidentScreenshot(directory, event)
             writeOcrSourceScreenshot(capture)
             writeOcrSourceTree(capture)
@@ -1138,11 +1200,48 @@ internal class RunIncidentEvidenceStore(
             if (evidence != null) {
                 val line = envelope("TRANSACTION", "EXACT_IDENTITY", evidence)
                 check(bytes(line) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
-                // Latest proof is separately bounded and atomically replaced, never append-only.
-                writeAtomic(File(capture.directory, LATEST), line)
+                val document = org.json.JSONObject(line)
+                val latestTrigger = if (updated.lastTriggerSequence == evidence.sequence) evidence else capture.latestTrigger
+                if (latestTrigger.sequence != evidence.sequence && latestTrigger.sequence != capture.trigger.sequence) {
+                    document.put("latestTrigger", org.json.JSONObject(encode(latestTrigger)))
+                    if (bytes(document.toString() + "\n") > RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+                        document.remove("latestTrigger")
+                }
+                val extended = document.toString() + "\n"
+                // Preserve original terminal event even if a second event cannot fit.
+                writeAtomic(File(capture.directory, LATEST),
+                    if (bytes(extended) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) extended else line)
             }
-            writeAtomic(File(capture.directory, TRANSACTION),
-                """{"schemaVersion":1,"state":"${updated.state.name}","occurrences":${updated.occurrences},"firstTriggerSequence":${capture.trigger.sequence},"firstTriggerAt":${capture.trigger.timestampEpochMs},"lastTriggerSequence":${updated.lastTriggerSequence},"lastTriggerAt":${updated.lastTriggerAt},"highestLevel":"${updated.highestLevel.name}","lastEvidenceSequence":${updated.lastEvidenceSequence},"progressEvents":${updated.progressEvents},"lastProgressSequence":${updated.lastProgressSequence ?: "null"},"lastProgressCode":"${updated.lastProgressCode}","endReason":"${updated.endReason}","incidentSignature":"${updated.currentClassification.signature}","consecutiveFailures":${updated.currentClassification.consecutiveFailures},"currentKind":"${updated.currentClassification.kind}","currentCaptureTier":"${updated.currentClassification.captureTier}","highestKind":"${updated.highestClassification.kind}","highestCaptureTier":"${updated.highestClassification.captureTier}","highestClassificationSequence":${updated.highestClassificationSequence}}""")
+            val variants = org.json.JSONArray()
+            updated.variants.forEach { variant ->
+                variants.put(org.json.JSONObject()
+                    .put("identity", variant.identity).put("incidentSignature", variant.signature)
+                    .put("reason", variant.reason)
+                    .put("firstSequence", variant.firstSequence).put("firstAt", variant.firstAt)
+                    .put("lastSequence", variant.lastSequence).put("lastAt", variant.lastAt)
+                    .put("occurrences", variant.occurrences))
+            }
+            val transaction = org.json.JSONObject("""{"schemaVersion":1,"state":"${updated.state.name}","occurrences":${updated.occurrences},"firstTriggerSequence":${capture.trigger.sequence},"firstTriggerAt":${capture.trigger.timestampEpochMs},"lastTriggerSequence":${updated.lastTriggerSequence},"lastTriggerAt":${updated.lastTriggerAt},"highestLevel":"${updated.highestLevel.name}","lastEvidenceSequence":${updated.lastEvidenceSequence},"progressEvents":${updated.progressEvents},"lastProgressSequence":${updated.lastProgressSequence ?: "null"},"lastProgressCode":"${updated.lastProgressCode}","endReason":"${updated.endReason}","incidentSignature":"${updated.currentClassification.signature}","consecutiveFailures":${updated.currentClassification.consecutiveFailures},"currentKind":"${updated.currentClassification.kind}","currentCaptureTier":"${updated.currentClassification.captureTier}","highestKind":"${updated.highestClassification.kind}","highestCaptureTier":"${updated.highestClassification.captureTier}","highestClassificationSequence":${updated.highestClassificationSequence}}""")
+                .put("failureVariants", variants)
+                .put("variantOmittedOccurrences", updated.variantOmittedOccurrences)
+                .put("latestTriggerEvidenceStatus", when {
+                    updated.lastTriggerSequence == capture.trigger.sequence -> "FIRST_TRIGGER_TIMELINE"
+                    evidence?.sequence == updated.lastTriggerSequence -> "LATEST_ENVELOPE_EVENT"
+                    else -> runCatching {
+                        val document = org.json.JSONObject(File(capture.directory, LATEST).readText())
+                        when {
+                            document.optJSONObject("event")?.optLong("sequence", -1L) ==
+                                updated.lastTriggerSequence -> "LATEST_ENVELOPE_EVENT"
+                            document.optJSONObject("latestTrigger")?.optLong("sequence", -1L) ==
+                                updated.lastTriggerSequence -> "LATEST_ENVELOPE_TRIGGER"
+                            else -> "SUMMARY_ONLY"
+                        }
+                    }.getOrDefault("SUMMARY_ONLY")
+                })
+            check(bytes(transaction.toString()) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+            writeAtomic(File(capture.directory, TRANSACTION), transaction.toString())
+            if (evidence != null && evidence.sequence == updated.lastTriggerSequence)
+                capture.latestTrigger = evidence
             capture.transaction = updated
             true
         } catch (_: Exception) {
@@ -1248,6 +1347,7 @@ internal class RunIncidentEvidenceStore(
         private const val LATEST = "latest_evidence.json"
         private const val WINDOW_MS = 30_000L
         private const val MAX_FAILURE_STREAKS = 64
+        private const val MAX_FAILURE_VARIANTS = 8
         private const val MAX_CONTEXT_RECORDS = 32
         private const val MAX_NEARBY = 8
         private const val MAX_NEARBY_AFTER_BYTES = 8 * 1024
