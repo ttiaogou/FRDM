@@ -304,7 +304,7 @@ class NodeExportReferenceTest(unittest.TestCase):
             "contentResolver.openOutputStream(destinationUri,",
             "written = true", "contentResolver.openInputStream(destinationUri)",
             "SessionSampleArchiveManager.cleanupAfterVerifiedExport(",
-            "expectedBytes = export.sizeBytes", "onVerified = {", "verified = true",
+            "expectedBytes = export.sizeBytes,", "onVerified = {", "verified = true",
             "clearExportedDisplayLogs(", "SessionSampleArchiveManager.discardPendingExport(")]
         self.assertEqual(sorted(order), order)
         self.assertIn("原始数据保留", transaction)
