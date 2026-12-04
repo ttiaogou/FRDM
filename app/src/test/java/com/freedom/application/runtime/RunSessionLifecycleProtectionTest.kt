@@ -134,6 +134,7 @@ class RunSessionCoordinatorTest {
             val state = FakeState().apply { requested = true }
             val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
             val trace = mutableListOf<String>()
+            val boundaries = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
             lateinit var coordinator: RunSessionCoordinator
             fun runtime(runtimeMode: RunMode) = object : ModeRuntimePort {
                 override val mode = runtimeMode
@@ -160,7 +161,7 @@ class RunSessionCoordinatorTest {
             }
             coordinator = RunSessionCoordinator(state,
                 routes.map { it.first }.distinct().associateWith { runtime(it) }, RuntimeLogSink { },
-                taskCoordinator = tasks)
+                taskCoordinator = tasks, onDiagnosticLog = { boundaries += it })
             coordinator.synchronizeRunRequest()
             val first = requireNotNull(coordinator.routeIndependentPageTask(source.first, source.second))
             val sourceLease = requireNotNull(tasks.tryAcquire(source.second, first.runGeneration))
@@ -191,6 +192,13 @@ class RunSessionCoordinatorTest {
             ))
             assertEquals(listOf("start:${source.second}", "save:${source.second}", "isolated",
                 "start:${destination.second}", "execute:${destination.second}"), trace)
+            val facts = boundaries.filter { it.eventType == "BUSINESS_CYCLE_BOUNDARY" }
+            assertEquals(listOf("MAIN_READY",
+                if (source.first != destination.first) "MAIN_SWITCHED" else "MAIN_UNCONFIRMED",
+                "MAIN_READY"), facts.map { it.result })
+            assertEquals(listOf(first.runGeneration, first.runGeneration, next.runGeneration),
+                facts.map { it.requestGeneration })
+            assertEquals(listOf(source.second, source.second, destination.second), facts.map { it.taskId })
             assertTrue(state.requested)
         }
     }

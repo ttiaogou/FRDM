@@ -58,6 +58,121 @@ import com.freedom.core.logging.RunDiagnosticInput
 
 /** Independent resource boundaries; this does not represent an Android ANR or heap measurement. */
 class RunDiagnosticsStabilityTest {
+    @Test fun businessCycleEvidenceUsesExactGenerationAndPreservesOriginalTrace() {
+        val evidence = RunBusinessCycleEvidence()
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetingsTask = "AI_REPLY_RECEIVED_GREETINGS"
+        val browseTask = "ACCOUNT_BROWSE"
+        fun fact(boundary: BusinessCycleBoundary, task: String, generation: Long = 7L): RunDiagnosticInput {
+            val main = if (task == browseTask) "ACCOUNT_BROWSE" else "AI_REPLY"
+            val component = when {
+                boundary.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == browseTask -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            return boundary.input(main, task, generation, component, "TEST_PROOF")
+        }
+        fun observe(boundary: BusinessCycleBoundary, task: String, generation: Long = 7L) =
+            evidence.observe(fact(boundary, task, generation))
+
+        val stage = requireNotNull(observe(BusinessCycleBoundary.MAIN_READY, privateTask))
+        val start = requireNotNull(observe(BusinessCycleBoundary.PRIVATE_STARTED, privateTask))
+        assertEquals(stage.traceId, start.requestId)
+        assertNull(observe(BusinessCycleBoundary.PRIVATE_STARTED, privateTask))
+        assertNull(observe(BusinessCycleBoundary.MAIN_READY, greetingsTask))
+        val handoff = requireNotNull(observe(BusinessCycleBoundary.PRIVATE_HANDOFF, greetingsTask))
+        assertEquals(start.traceId, handoff.traceId)
+        val original = RunDiagnosticInput("MODEL_REQUEST_FINISHED", RunLogLevel.INFO,
+            RunLogCategory.TASK, "Model", "fact", taskId = privateTask, traceId = "model-trace",
+            requestGeneration = 7L)
+        assertSame(original, evidence.observe(original))
+        val returned = requireNotNull(observe(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask))
+        assertEquals("BOUNDARY_CONFIRMED", returned.currentState)
+        assertEquals(start.traceId, returned.traceId)
+        val event = returned.toEvent("run", 17L, 100L, 10L)
+        val decoded = RunDiagnosticEventJsonCodec.decode(JSONObject(RunDiagnosticEventJsonCodec.encode(event)))
+        assertEquals(returned.traceId, decoded.traceId)
+        assertEquals(returned.requestId, decoded.requestId)
+        assertEquals(returned.currentState, decoded.currentState)
+        assertEquals(7L, decoded.requestGeneration)
+        assertEquals("PARTIAL", observe(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask)?.currentState)
+
+        val next = requireNotNull(observe(BusinessCycleBoundary.PRIVATE_STARTED, privateTask))
+        assertNotEquals(start.traceId, next.traceId)
+        val exit = requireNotNull(observe(BusinessCycleBoundary.MAIN_SWITCHED, privateTask))
+        assertEquals("SWITCHED", exit.currentState)
+        assertEquals(next.traceId, exit.traceId)
+        val browseStage = requireNotNull(observe(BusinessCycleBoundary.MAIN_READY, browseTask, 8L))
+        assertNotEquals(stage.traceId, browseStage.traceId)
+        assertEquals("UNBOUND", observe(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask)?.currentState)
+        assertEquals("UNBOUND", observe(BusinessCycleBoundary.MAIN_READY, privateTask)?.currentState)
+        val browse = requireNotNull(observe(BusinessCycleBoundary.BROWSE_STARTED, browseTask, 8L))
+        assertEquals(browseStage.traceId, browse.requestId)
+        assertEquals("INTERRUPTED", observe(BusinessCycleBoundary.MAIN_INTERRUPTED, browseTask, 8L)?.currentState)
+        assertEquals("UNBOUND", observe(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 8L)?.currentState)
+    }
+
+    @Test fun incompleteDeferredRecoveredAndImageReturnFactsNeverBecomePristineCompletion() {
+        val evidence = RunBusinessCycleEvidence()
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetingsTask = "AI_REPLY_RECEIVED_GREETINGS"
+        val browseTask = "ACCOUNT_BROWSE"
+        fun observe(boundary: BusinessCycleBoundary, task: String, generation: Long = 1L): RunDiagnosticInput? {
+            val main = if (task == browseTask) "ACCOUNT_BROWSE" else "AI_REPLY"
+            val component = when {
+                boundary.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == browseTask -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            return evidence.observe(boundary.input(main, task, generation, component, "TEST_PROOF"))
+        }
+        observe(BusinessCycleBoundary.MAIN_READY, greetingsTask)
+        assertEquals("PARTIAL", observe(BusinessCycleBoundary.PRIVATE_RETURN_PARTIAL, privateTask)?.currentState)
+        observe(BusinessCycleBoundary.PRIVATE_STARTED, privateTask)
+        observe(BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED, greetingsTask)
+        assertEquals("DEFERRED", observe(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask)?.currentState)
+        observe(BusinessCycleBoundary.PRIVATE_STARTED, privateTask)
+        observe(BusinessCycleBoundary.PRIVATE_HANDOFF, greetingsTask)
+        assertEquals("RECOVERY_PENDING", observe(BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED, greetingsTask)?.currentState)
+        assertEquals("RECOVERY_BOUNDARY", observe(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask)?.currentState)
+        observe(BusinessCycleBoundary.MAIN_SWITCHED, privateTask)
+        observe(BusinessCycleBoundary.MAIN_READY, browseTask, 2L)
+        fun browse(boundary: BusinessCycleBoundary) = observe(boundary, browseTask, 2L)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        browse(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED)
+        browse(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        assertEquals("PARTIAL", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        browse(BusinessCycleBoundary.BROWSE_RETURN_RECONCILED)
+        assertEquals("PARTIAL", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        browse(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED)
+        browse(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED)
+        browse(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        assertEquals("BOUNDARY_CONFIRMED", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        evidence.observe(RunDiagnosticInput("RECOVERY_TRANSACTION_OPENED", RunLogLevel.WARN,
+            RunLogCategory.TASK, "UnifiedRecovery", "fact", taskId = browseTask, requestGeneration = 2L))
+        browse(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        assertEquals("RECOVERY_BOUNDARY", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        val abandoned = requireNotNull(browse(BusinessCycleBoundary.BROWSE_STARTED))
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        browse(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        val restarted = requireNotNull(browse(BusinessCycleBoundary.BROWSE_STARTED))
+        assertNotEquals(abandoned.traceId, restarted.traceId)
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        assertEquals("PARTIAL", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        browse(BusinessCycleBoundary.BROWSE_BACK_ADMITTED)
+        browse(BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED)
+        assertEquals("PARTIAL", browse(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED)?.currentState)
+        browse(BusinessCycleBoundary.BROWSE_STARTED)
+        assertEquals("STOPPED", browse(BusinessCycleBoundary.MAIN_STOPPED)?.currentState)
+    }
+
     @Test fun sealedIncidentClassificationRetainsInitialCurrentAndPeakWithoutReclassifyingExport() {
         val directory = temporary.newFolder("classification-run")
         val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)

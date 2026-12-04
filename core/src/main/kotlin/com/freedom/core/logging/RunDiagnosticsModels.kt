@@ -133,6 +133,32 @@ data class OcrObservationContext(
             event.captureId == observationId && event.inputOrigin == "OCR_BATCH_HASH"
 }
 
+/**
+ * Typed observations of existing business boundaries. These facts do not authorize
+ * business actions or declare that a cycle is eligible for normal evidence replacement.
+ * The diagnostic writer associates them using the existing v2 event fields.
+ */
+enum class BusinessCycleBoundary {
+    MAIN_READY, MAIN_SWITCHED, MAIN_STOPPED, MAIN_INTERRUPTED, MAIN_UNCONFIRMED,
+    PRIVATE_STARTED, PRIVATE_HANDOFF, PRIVATE_HANDOFF_DEFERRED,
+    PRIVATE_RETURN_CONFIRMED, PRIVATE_RETURN_DEFERRED, PRIVATE_RETURN_PARTIAL, PRIVATE_RECOVERY_REARMED,
+    BROWSE_STARTED, BROWSE_DETAIL_CONFIRMED, BROWSE_IMAGE_DETAIL_CONFIRMED,
+    BROWSE_IMAGE_VERIFIED, BROWSE_BACK_ADMITTED, BROWSE_RETURN_RECONCILED, BROWSE_RETURN_CONFIRMED;
+
+    fun input(mainTask: String, taskId: String, generation: Long, component: String,
+              reason: String): RunDiagnosticInput = RunDiagnosticInput(
+        eventType = EVENT_TYPE, level = RunLogLevel.INFO, category = RunLogCategory.TASK,
+        component = component, message = "Business boundary: $name",
+        taskId = taskId, requestGeneration = generation, result = name, reason = reason,
+        inputOrigin = ORIGIN, inputOriginEvidence = mainTask
+    )
+
+    companion object {
+        const val EVENT_TYPE: String = "BUSINESS_CYCLE_BOUNDARY"
+        const val ORIGIN: String = "EXISTING_BUSINESS_BOUNDARY"
+    }
+}
+
 /** A producer-owned observation, without storage identities or any business/UI authority.
  *  Text is for display; typed fields, not its wording, govern classification.
  */

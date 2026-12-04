@@ -1,6 +1,7 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.core.runtime.TaskScheduler
+import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
@@ -60,6 +61,14 @@ class AccountBrowseRuntime(
         "phase=${phase.name};step=${stepScheduler.diagnosticState()};recovery=${recoveryState().name};" +
             "checkpointPending=${hasPendingCheckpointVerification()};imagePaging=${session.imagePagingProgress != null}"
 
+    /** The platform workflow supplies facts only after its existing decision branches. */
+    fun recordBusinessBoundary(fact: BusinessCycleBoundary, reason: String) {
+        runCatching {
+            onDiagnosticLog(fact.input("ACCOUNT_BROWSE", "ACCOUNT_BROWSE",
+                currentRunGeneration(), "AccountBrowseRuntime", reason))
+        }
+    }
+
     private fun newStepTrace(token: Long): (String, String) -> Unit {
         val run = currentRunGeneration()
         val originalPhase = phase.name
@@ -112,6 +121,8 @@ class AccountBrowseRuntime(
             deadlineAt = session.detailDwellDueAt + navigationActionVerifyTimeoutMs,
             finished = evidence?.position?.total == 1
         )
+        if (evidence?.position?.total == 1)
+            recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
         addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；保留原详情停留")
     }
 
@@ -119,6 +130,9 @@ class AccountBrowseRuntime(
     fun markImagePagingVerified(progress: ImagePagingProgress, nextDeadlineAt: Long): ImagePagingProgress {
         val verified = progress.markVerified(nextDeadlineAt)
         session.imagePagingProgress = verified
+        if (verified.finished && !verified.stopAfterVerification &&
+            verified.confirmedSwipes == verified.plan?.swipeCount)
+            recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "PLANNED_IMAGE_SWIPES_CONFIRMED")
         recordBrowseRecovery(recoveryOutcomeEvidence, phase.name, "IMAGE_VIEWER",
             "FRESH_IMAGE_INDEX_VERIFIED", "IMAGE_SWIPE_CONFIRMED")
         return verified

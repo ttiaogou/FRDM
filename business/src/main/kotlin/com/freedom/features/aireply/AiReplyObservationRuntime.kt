@@ -1,6 +1,7 @@
 package com.freedom.features.aireply
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.gesture.api.GestureApi
@@ -202,6 +203,14 @@ class AiReplyObservationRuntime(
     private val onRecoveredGreetingSendTransaction: (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) ->
         ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) }
 ) {
+    /** Observes only already-admitted task boundaries; never changes business decisions. */
+    private fun recordBusinessBoundary(fact: BusinessCycleBoundary, taskId: String, reason: String) {
+        runCatching {
+            onDiagnosticLog(fact.input("AI_REPLY", taskId, currentRunGeneration(),
+                "AiReplyObservationRuntime", reason))
+        }
+    }
+
     /** Private evidence only; logging is not a recovery decision or operation permit. */
     private fun recordPrivateUnreadDiagnostic(
         type: String, level: RunLogLevel, result: String, message: String
@@ -3195,6 +3204,14 @@ class AiReplyObservationRuntime(
                         // stale viewport baseline are invalid after returning from another page.
                         privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()
                         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+                        recordBusinessBoundary(when {
+                            privateYield == AiReplyTaskYieldReason.DEFERRED_WORK ||
+                                greetingYield == AiReplyTaskYieldReason.DEFERRED_WORK ->
+                                BusinessCycleBoundary.PRIVATE_RETURN_DEFERRED
+                            privateYield == null || greetingYield == null ->
+                                BusinessCycleBoundary.PRIVATE_RETURN_PARTIAL
+                            else -> BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED
+                        }, PRIVATE_MESSAGES_TASK_ID, "PRIVATE=${privateYield?.name};GREETINGS=${greetingYield?.name}")
                         val eligibleUnread = countEligiblePrivateRows(inspection, ChatUnreadStatus.UNREAD)
                         val eligibleUnknown = countEligiblePrivateRows(inspection, ChatUnreadStatus.UNKNOWN)
                         onLog("跨任务交接[PRIVATE_LEASE_TRANSFERRED]：普通消息列表已双快照确认；私聊任务取得唯一操作权")
@@ -3675,6 +3692,8 @@ class AiReplyObservationRuntime(
         releaseTaskOwnership("收到的招呼任务已确认返回普通消息路由；恢复原私聊检查点")
         suspendedPrivateRecovery = null
         sessionManagerState = SessionManagerState.PAUSED
+        recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED,
+            RECEIVED_GREETINGS_TASK_ID, "PRIVATE_CHECKPOINT_REARMED_NOT_RESUMED")
         pageRecoveryVerificationGate.reset(MESSAGE_LIST_RECOVERY_ROUTE_ID)
         onLog(
             "跨任务恢复[PRIVATE_CHECKPOINT_REARMED]：已返回普通消息路由；" +
@@ -7549,6 +7568,11 @@ class AiReplyObservationRuntime(
         // READ-boundary search or the restored phase. Never reset saved business evidence here.
         if (!privateMessagesTraversalTaskExecutor.initialInboxPositionCheckCompleted && !receivedGreetingsTaskActive) {
             privateMessagesTraversalTaskExecutor.initialInboxPositionCheckCompleted = true
+            if (snapshot.pageKind == ChatPageKind.CHAT_LIST && !snapshot.chatListExtractionTruncated &&
+                snapshot.windowIdentityKey() != null && !isSemanticallyUnconfirmed(snapshot) &&
+                !recoveryContext.pending && ownsTask(PRIVATE_MESSAGES_TASK_ID)
+            ) recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_STARTED, PRIVATE_MESSAGES_TASK_ID,
+                "INITIAL_INBOX_ADMITTED")
             onLog(
                 "AI Reply 启动检查：已确认消息工作区域；当前视口行=${snapshot.chatListCandidates.size}；" +
                     "phase=${privateMessagesTraversalTaskExecutor.phase.name}；直接复核当前未读证据"
@@ -8529,6 +8553,8 @@ class AiReplyObservationRuntime(
             messageListCheckpointRestored = true
             reanchorRestoredMessageList(snapshot)
             sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
+            recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_STARTED, PRIVATE_MESSAGES_TASK_ID,
+                "VERIFIED_CURSOR_CONTINUATION")
             // A verified normal handoff is progress, never a text-inferred failure.
             runCatching {
                 onDiagnosticLog(RunDiagnosticInput(
@@ -8553,6 +8579,8 @@ class AiReplyObservationRuntime(
         resetPairWake()
         sessionManagerState = SessionManagerState.WAITING_FOR_SESSION_LIST
         privateMessagesCheckpointRepository?.save(executor.checkpoint())
+        recordBusinessBoundary(BusinessCycleBoundary.PRIVATE_STARTED, PRIVATE_MESSAGES_TASK_ID,
+            "VERIFIED_NEW_PRIVATE_ROUND")
         onLog("自主轮询[ROUND_STATE_REBUILT]：旧已尝试=$previousAttempted；旧未读锁定=$previousLockedUnread；" +
             "旧视口去重=$previousViewportSamples；仅退休私聊已耗尽候选；" +
             "确认发送审计保留=$previousSendReceiptPreserved")
@@ -8659,6 +8687,9 @@ class AiReplyObservationRuntime(
             return
         }
         taskOwnership.privateToGreetingsHandoff = handoff
+        recordBusinessBoundary(if (handoff == AiReplyTaskYieldReason.DEFERRED_WORK)
+            BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED else BusinessCycleBoundary.PRIVATE_HANDOFF,
+            RECEIVED_GREETINGS_TASK_ID, handoff.name)
         onLog("PAIRED_QUOTA[SLICE_TRANSFERRED] task=PRIVATE;completed=${taskOwnership.privateSliceQuota.completed}/${AiReplyTaskSliceQuota.LIMIT};reason=$handoff")
         taskOwnership.privateSliceQuota.finishSlice()
         if (handoff == AiReplyTaskYieldReason.DEFERRED_WORK) taskOwnership.privateRelocationRetryOwed = true

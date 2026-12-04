@@ -1,5 +1,7 @@
 package com.freedom.adapters.accessibility.android
 
+import com.freedom.core.logging.BusinessCycleBoundary
+
 import com.freedom.gesture.api.GestureApi
 import android.view.accessibility.AccessibilityEvent
 import com.freedom.core.accessibility.api.AccessibilityGateway
@@ -1875,6 +1877,7 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_STARTED, "FEED_SCROLL_SOURCE_READY")
         accountBrowseSession.sourceSnapshot = socialBrowsePort.captureVisibleFeedSnapshot(listOnly = false)
         addLog("第 ${accountBrowseSession.swipeCount + 1} 轮滑动前可见节点快照：${accountBrowseSession.sourceSnapshot.ifBlank { "未提取到可见文字节点" }}")
         val profile = socialBrowsePort.loadFeedGestureProfile()
@@ -2369,6 +2372,8 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
         val previous = accountBrowsePhase
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
+        accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_RETURN_RECONCILED,
+            "FEED_OBSERVED_WITHOUT_NEW_BACK")
         activeBrowseGestureRequestId?.takeIf { it.startsWith("accountbrowse-image-") }?.let {
             gesturePolicy.cancelActive(it, "account_browse_image_feed_return")
         }
@@ -2409,6 +2414,11 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
                 accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
                 addLog("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                accountBrowseRuntime.recordBusinessBoundary(
+                    if (page.pageKind == BrowsePageKind.IMAGE_VIEWER)
+                        BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED
+                    else BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED,
+                    "CONTENT_STABLE")
                 initializeImagePaging(page)
                 scheduleAccountBrowseStep(dwell)
                 return
@@ -2646,6 +2656,8 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.lastReturnedSnapshot = ""
         accountBrowseSession.returnMismatchLogged = false
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(
+            BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "PLATFORM_ACCEPTED_BACK")
         addLog("动态详情身份已确认；阅读停留结束，正在返回并验证原动态列表位置")
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
@@ -2789,6 +2801,9 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
             accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + accountBrowseSession.detailDwellRemainingMs
             accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
+            if (currentDetailPage.pageKind == BrowsePageKind.IMAGE_VIEWER)
+                accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED,
+                    "CONTENT_RESTABILIZED")
             val remaining = accountBrowseSession.detailDwellRemainingMs
             addLog(
                 "动态内容已重新确认；页面身份连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次确认，" +
@@ -2970,6 +2985,8 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.returnedStableSamples = 0
                 accountBrowseSession.lastReturnedSnapshot = ""
                 accountBrowseSession.returnMismatchLogged = false
+                accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED,
+                    "ORIGINAL_FEED_POSITION_RESTORED")
                 val delay = scrollExecutor.randomScrollIntervalMs()
                 addLog("已返回原动态列表，位置快照连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次匹配；下一轮滑动将在随机等待 ${delay / 1000.0} 秒后进行")
                 scheduleAccountBrowseStep(delay)

@@ -4,6 +4,7 @@ import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunLogSeveritySource
 import android.content.Context
 import android.app.ActivityManager
@@ -166,7 +167,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var immediateFinalizationScheduled: Boolean = false,
         var incidentExpiryFuture: ScheduledFuture<*>? = null,
         val finishLatch: CountDownLatch = CountDownLatch(1),
-        val recentEvents: ArrayDeque<RunDiagnosticEvent> = ArrayDeque()
+        val recentEvents: ArrayDeque<RunDiagnosticEvent> = ArrayDeque(),
+        val businessCycleEvidence: RunBusinessCycleEvidence = RunBusinessCycleEvidence()
     )
 
     private val appContext = context.applicationContext
@@ -496,7 +498,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
             } ?: input
         } else input
-        val event = scopedInput.let { input ->
+        val associatedInput = current.businessCycleEvidence.observe(scopedInput) ?: return
+        val event = associatedInput.let { input ->
             input.toEvent(
                 current.runId, current.nextSequence++, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
                 processSessionId = current.processSessionId
@@ -2112,3 +2115,183 @@ internal fun createIncidentScreenshotWorker(): ThreadPoolExecutor = ThreadPoolEx
     { runnable -> Thread(runnable, "Freedom-IncidentScreenshot").apply { isDaemon = true } },
     ThreadPoolExecutor.AbortPolicy()
 )
+
+
+/**
+ * Bounded, run-local diagnostic projection of authoritative boundary facts.
+ * No page inspection, business state ownership, scheduling, or retention decisions.
+ * Existing traceId identifies a cycle; requestId identifies its main-task stage.
+ * Unbound evidence is deliberately not assigned to a later cycle by arrival time.
+ * Called under the existing diagnostic ingress monitor.
+ */
+internal class RunBusinessCycleEvidence {
+    private data class Cycle(
+        val id: String,
+        val started: Boolean,
+        var privateHandoff: Boolean = false,
+        var deferred: Boolean = false,
+        var detailConfirmed: Boolean = false,
+        var imageRequired: Boolean = false,
+        var imageVerified: Boolean = false,
+        var backAdmitted: Boolean = false,
+        var partial: Boolean = false,
+        var recoverySeen: Boolean = false
+    )
+
+    private data class Stage(
+        val mainTask: String,
+        val generation: Long,
+        val id: String,
+        var cycle: Cycle? = null,
+        var recoveryBeforeCycle: Boolean = false
+    )
+
+    private var stage: Stage? = null
+    private var latestGeneration = -1L
+    private var nextCycle = 0L
+
+    private fun mainOf(taskId: String?): String? = when (taskId) {
+        "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+        "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+        else -> null
+    }
+
+    fun observe(input: RunDiagnosticInput): RunDiagnosticInput? {
+        val generation = input.requestGeneration
+        val current = stage
+        if (input.eventType != BusinessCycleBoundary.EVENT_TYPE) {
+            // A declared recovery opening is evidence of a non-pristine cycle, not
+            // a completion. Never mutate other producers' original trace identities.
+            if (current != null && generation == current.generation &&
+                mainOf(input.taskId) == current.mainTask &&
+                ((input.component == "UnifiedRecovery" && input.eventType == "RECOVERY_TRANSACTION_OPENED") ||
+                    (input.component == "RunSessionCoordinator" && input.eventType == "PAGE_RECOVERY_HANDOFF" &&
+                        input.result == "INTERRUPTED"))) {
+                val cycle = current.cycle
+                if (cycle != null) cycle.recoverySeen = true else current.recoveryBeforeCycle = true
+            }
+            return input
+        }
+
+        val fact = runCatching { BusinessCycleBoundary.valueOf(input.result.orEmpty()) }.getOrNull()
+        val main = mainOf(input.taskId)
+        if (input.inputOrigin != BusinessCycleBoundary.ORIGIN || fact == null ||
+            generation == null || generation < 0L || main == null || main != input.inputOriginEvidence) {
+            return input.copy(currentState = "UNBOUND")
+        }
+        val validOwner = when (fact) {
+            BusinessCycleBoundary.MAIN_READY, BusinessCycleBoundary.MAIN_SWITCHED,
+            BusinessCycleBoundary.MAIN_STOPPED, BusinessCycleBoundary.MAIN_INTERRUPTED,
+            BusinessCycleBoundary.MAIN_UNCONFIRMED -> input.component == "RunSessionCoordinator"
+            BusinessCycleBoundary.PRIVATE_STARTED, BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED,
+            BusinessCycleBoundary.PRIVATE_RETURN_DEFERRED, BusinessCycleBoundary.PRIVATE_RETURN_PARTIAL ->
+                input.component == "AiReplyObservationRuntime" && input.taskId == "AI_REPLY_PRIVATE_MESSAGES"
+            BusinessCycleBoundary.PRIVATE_HANDOFF, BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED,
+            BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED ->
+                input.component == "AiReplyObservationRuntime" && input.taskId == "AI_REPLY_RECEIVED_GREETINGS"
+            else -> input.component == "AccountBrowseRuntime" && main == "ACCOUNT_BROWSE"
+        }
+        if (!validOwner) return input.copy(currentState = "UNBOUND")
+
+        if (fact == BusinessCycleBoundary.MAIN_READY) {
+            if (current != null && current.generation == generation && current.mainTask == main) return null
+            if (generation <= latestGeneration) return input.copy(currentState = "UNBOUND")
+            // A missing previous exit is not a successful cycle. Its old evidence
+            // remains incomplete; a fresh generation can only open a new stage.
+            val opened = Stage(main, generation, "business-stage:$generation:$main")
+            stage = opened
+            latestGeneration = generation
+            return input.copy(traceId = opened.id, requestId = opened.id, currentState = "STAGE_READY")
+        }
+        if (current == null || generation != current.generation || main != current.mainTask)
+            return input.copy(currentState = "UNBOUND")
+
+        fun associated(cycle: Cycle?, state: String) = input.copy(
+            traceId = cycle?.id ?: current.id, requestId = current.id, currentState = state
+        )
+
+        val exit = when (fact) {
+            BusinessCycleBoundary.MAIN_SWITCHED -> "SWITCHED"
+            BusinessCycleBoundary.MAIN_STOPPED -> "STOPPED"
+            BusinessCycleBoundary.MAIN_INTERRUPTED -> "INTERRUPTED"
+            BusinessCycleBoundary.MAIN_UNCONFIRMED -> "PARTIAL"
+            else -> null
+        }
+        if (exit != null) {
+            val result = associated(current.cycle, exit)
+            stage = null
+            return result
+        }
+
+        val starts = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED
+        if (starts && current.cycle != null) {
+            val previous = requireNotNull(current.cycle)
+            // Repeated searches before opening content remain one observation.
+            // A new feed-scroll source after an abandoned content visit must not
+            // inherit its old image or BACK proof. The old cycle stays incomplete.
+            if (fact != BusinessCycleBoundary.BROWSE_STARTED ||
+                (!previous.detailConfirmed && !previous.backAdmitted && !previous.partial)) return null
+            current.recoveryBeforeCycle = previous.recoverySeen
+            current.cycle = null
+        }
+        val cycle = current.cycle ?: Cycle(
+            id = "business-cycle:$generation:${++nextCycle}", started = starts,
+            recoverySeen = current.recoveryBeforeCycle
+        ).also {
+            current.cycle = it
+            current.recoveryBeforeCycle = false
+        }
+        fun close(state: String): RunDiagnosticInput {
+            current.cycle = null
+            return associated(cycle, state)
+        }
+        fun completedBoundary(complete: Boolean): String = when {
+            cycle.deferred -> "DEFERRED"
+            !cycle.started || cycle.partial || !complete -> "PARTIAL"
+            cycle.recoverySeen -> "RECOVERY_BOUNDARY"
+            else -> "BOUNDARY_CONFIRMED"
+        }
+        when (fact) {
+            BusinessCycleBoundary.PRIVATE_STARTED, BusinessCycleBoundary.BROWSE_STARTED -> Unit
+            BusinessCycleBoundary.PRIVATE_HANDOFF -> cycle.privateHandoff = true
+            BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED -> {
+                cycle.privateHandoff = true
+                cycle.deferred = true
+            }
+            BusinessCycleBoundary.PRIVATE_RETURN_DEFERRED -> {
+                cycle.deferred = true
+                return close("DEFERRED")
+            }
+            BusinessCycleBoundary.PRIVATE_RETURN_PARTIAL -> return close("PARTIAL")
+            BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED ->
+                return close(completedBoundary(cycle.privateHandoff))
+            BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED -> {
+                cycle.recoverySeen = true
+                return associated(cycle, "RECOVERY_PENDING")
+            }
+            BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED -> {
+                cycle.detailConfirmed = true
+                cycle.backAdmitted = false
+            }
+            BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED -> {
+                cycle.detailConfirmed = true
+                cycle.backAdmitted = false
+                cycle.imageRequired = true
+                cycle.imageVerified = false
+            }
+            BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED -> {
+                if (cycle.imageRequired && cycle.detailConfirmed) cycle.imageVerified = true
+            }
+            BusinessCycleBoundary.BROWSE_BACK_ADMITTED -> cycle.backAdmitted = true
+            BusinessCycleBoundary.BROWSE_RETURN_RECONCILED -> {
+                cycle.partial = true
+                cycle.backAdmitted = false
+            }
+            BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED ->
+                return close(completedBoundary(cycle.detailConfirmed && cycle.backAdmitted &&
+                    (!cycle.imageRequired || cycle.imageVerified)))
+            else -> return associated(cycle, "UNBOUND")
+        }
+        return associated(cycle, if (cycle.started) "IN_PROGRESS" else "PARTIAL")
+    }
+}

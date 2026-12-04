@@ -1,6 +1,7 @@
 package com.freedom.application.runtime
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.ModeRuntimePort
@@ -125,6 +126,15 @@ class RunSessionCoordinator(
         }
     }
 
+    /** Existing route lifecycle facts, never a new route or lease authority. */
+    private fun recordBusinessBoundary(state: PageRuntimeSessionState, fact: BusinessCycleBoundary) {
+        runCatching {
+            if (state.runGeneration == runGeneration) onDiagnosticLog(fact.input(
+                state.mode.name, state.taskId, state.runGeneration, "RunSessionCoordinator", fact.name
+            ))
+        }
+    }
+
     /** Read-only description of the existing route and owner, not a recovery decision. */
     private fun recordPageRecovery(state: PageRuntimeSessionState, result: String, reason: String,
                                    previousRouteRevision: Long? = null) {
@@ -170,6 +180,8 @@ class RunSessionCoordinator(
 
     /** STOPPING is visible throughout cleanup; revocation precedes any teardown callback. */
     private fun stopPageRuntime(reason: String, preserveProgress: Boolean,
+                                boundary: BusinessCycleBoundary = if (preserveProgress)
+                                    BusinessCycleBoundary.MAIN_UNCONFIRMED else BusinessCycleBoundary.MAIN_STOPPED,
                                 cleanup: ((ModeRuntimePort) -> Unit)? = null): Boolean {
         val previous = pageRuntime
         if (previous?.lifecycle == PageRuntimeLifecycle.STOPPING && pendingCleanup != null) {
@@ -187,6 +199,7 @@ class RunSessionCoordinator(
         }
         val stopping = markPageStopping(previous) ?: return false
         logPageLifecycle(stopping, reason)
+        recordBusinessBoundary(stopping, boundary)
         runtimePrepared = false
         val runtime = runtimes[previous.mode]
         if (preserveProgress && runtime != null) {
@@ -312,7 +325,10 @@ class RunSessionCoordinator(
                 } != true
             ) return null
         } else if (current !== ready) publishPageRuntime(ready)
-        if (current !== ready) logPageLifecycle(ready, "运行时准备完成且任务租约已确认")
+        if (current !== ready) {
+            logPageLifecycle(ready, "运行时准备完成且任务租约已确认")
+            if (lease != null) recordBusinessBoundary(ready, BusinessCycleBoundary.MAIN_READY)
+        }
         // The task monitor above must be released before notifying a runtime.
         if (lease != null) schedulePageRecoveryHandoff(lease, ready.routeRevision)
         return ready
@@ -453,7 +469,9 @@ class RunSessionCoordinator(
         if (current != null && (current.mode != mode || current.taskId != taskId)) {
             pageTransitionInProgress = true
             try {
-                val suspended = stopPageRuntime("独立页面业务交接：${current.taskId} -> $taskId", preserveProgress = true)
+                val suspended = stopPageRuntime("独立页面业务交接：${current.taskId} -> $taskId", preserveProgress = true,
+                    boundary = if (current.mode != mode) BusinessCycleBoundary.MAIN_SWITCHED
+                        else BusinessCycleBoundary.MAIN_UNCONFIRMED)
                 if (suspended && isPageObservationAllowed()) onObserveCurrentPage()
                 return pageRuntime
             } finally {
@@ -527,7 +545,8 @@ class RunSessionCoordinator(
         pageTransitionInProgress = true
         try {
             cancelCurrentPageObservation()
-            val stopped = stopPageRuntime("运行请求已变化", preserveProgress = false)
+            val stopped = stopPageRuntime("运行请求已变化", preserveProgress = false,
+                boundary = if (requestedRun) BusinessCycleBoundary.MAIN_UNCONFIRMED else BusinessCycleBoundary.MAIN_STOPPED)
             if (requestedRun) {
                 if (isPageObservationAllowed()) onObserveCurrentPage.invoke()
             } else finishPageUserRun(stopped, "运行请求状态变化")
@@ -568,7 +587,8 @@ class RunSessionCoordinator(
         cancelCurrentPageObservation()
         pageTransitionInProgress = true
         try {
-            stopPageRuntime("SERVICE_DISCONNECTED", preserveProgress = true) {
+            stopPageRuntime("SERVICE_DISCONNECTED", preserveProgress = true,
+                boundary = BusinessCycleBoundary.MAIN_INTERRUPTED) {
                 it.onAccessibilityServiceDisconnected()
             }
         } finally {
@@ -628,7 +648,9 @@ class RunSessionCoordinator(
                 return pageRuntime
             }
             if (currentPage != null &&
-                !stopPageRuntime("页面任务路由切换", preserveProgress = true)
+                !stopPageRuntime("页面任务路由切换", preserveProgress = true,
+                    boundary = if (currentPage.mode != mode) BusinessCycleBoundary.MAIN_SWITCHED
+                        else BusinessCycleBoundary.MAIN_UNCONFIRMED)
             ) return pageRuntime
             val runtime = runtimes[mode] ?: return null
             val next = beginPageRuntime(runGeneration, taskId, mode)
@@ -744,7 +766,8 @@ class RunSessionCoordinator(
         cancelCurrentPageObservation()
         pageTransitionInProgress = true
         try {
-            stopPageRuntime(reason, preserveProgress = true) { it.onAccessibilityServiceInterrupted(reason) }
+            stopPageRuntime(reason, preserveProgress = true,
+                boundary = BusinessCycleBoundary.MAIN_INTERRUPTED) { it.onAccessibilityServiceInterrupted(reason) }
         } finally {
             pageTransitionInProgress = false
         }
@@ -762,7 +785,8 @@ class RunSessionCoordinator(
         pageTransitionInProgress = true
         try {
             val requested = state.isRunRequested()
-            val stopped = stopPageRuntime("SERVICE_DESTROYED", preserveProgress = requested) {
+            val stopped = stopPageRuntime("SERVICE_DESTROYED", preserveProgress = requested,
+                boundary = if (requested) BusinessCycleBoundary.MAIN_INTERRUPTED else BusinessCycleBoundary.MAIN_STOPPED) {
                 if (requested) it.onServiceDestroyed() else it.onRunStopped("用户运行授权已关闭")
             }
             if (!requested) finishPageUserRun(stopped, "SERVICE_DESTROYED")

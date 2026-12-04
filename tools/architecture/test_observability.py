@@ -450,6 +450,34 @@ class ObservabilityProducerLinkageTest(unittest.TestCase):
         self.assertIn('output.toPath().toAbsolutePath().normalize()', export)
         self.assertNotIn('dispatchGesture(', business)
 
+class BusinessCycleBoundaryLinkageTest(unittest.TestCase):
+    def test_observation_boundaries_follow_existing_owner_decisions(self):
+        def read(path):
+            return (ROOT / path).read_text(encoding="utf-8")
+        manager = read(MANAGER)
+        ai = read("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt")
+        browse = read("app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt")
+        coordinator = read("app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt")
+        ingress = manager.split("private fun recordTypedInput(", 1)[1].split("private fun scheduleScreenshotCommit(", 1)[0]
+        self.assertLess(ingress.index("current.businessCycleEvidence.observe(scopedInput)"),
+                        ingress.index("input.toEvent("))
+        self.assertLess(ingress.index("input.toEvent("), ingress.index("recordInternal(current, event"))
+        returned = ai.split("verifiedGreetingsInboxReturn -> {", 1)[1].split("sessionRunStarted -> {", 1)[0]
+        self.assertLess(returned.index("claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID"),
+                        returned.index("privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()"))
+        self.assertLess(returned.index("privateMessagesTraversalTaskExecutor.resumeAfterReturnedInbox()"),
+                        returned.index("BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED"))
+        self.assertIn("BusinessCycleBoundary.PRIVATE_RETURN_DEFERRED", returned)
+        self.assertIn("BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED", ai)
+        restored = browse.split("private fun checkFeedListReturned()", 1)[1]
+        self.assertLess(restored.index("FeedReturnVerificationPolicy.Decision.RESTORED ->"),
+                        restored.index("BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED"))
+        self.assertIn("if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(", browse)
+        self.assertIn("BusinessCycleBoundary.BROWSE_RETURN_RECONCILED", browse)
+        ready = coordinator.split("private fun tryCompletePageStart(", 1)[1].split("private fun schedulePageRecoveryHandoff(", 1)[0]
+        self.assertLess(ready.index("tasks.withCurrentLease(lease)"), ready.index("BusinessCycleBoundary.MAIN_READY"))
+
+
 class AnomalyNodeEvidenceTest(unittest.TestCase):
     def test_live_read_only_shared_path_and_sealed_evidence(self):
         def read(name):
