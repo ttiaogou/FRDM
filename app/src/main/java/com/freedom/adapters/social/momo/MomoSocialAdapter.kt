@@ -991,7 +991,8 @@ internal class MomoSocialAdapter(
     ): FeedSelectionResult = rootAccess.withActiveTargetRoot { root, window ->
         val list = browseComponents.feedGestureController.findScrollableFeedContainer(root)
             ?: return@withActiveTargetRoot FeedSelectionResult(
-                null, 0, 0, 0, 0, "未找到可安全滚动的动态列表容器"
+                null, 0, 0, 0, 0, "未找到可安全滚动的动态列表容器",
+                scanIncomplete = true, observationWindow = window
             )
         val sourceFingerprint = browseComponents.pageInspector.pageFingerprint(root).signature
         val sourceSnapshot = try {
@@ -1030,9 +1031,13 @@ internal class MomoSocialAdapter(
             noSafeRegionCount = selection.noSafeRegionCount,
             reason = selection.reason,
             sourceFingerprint = sourceFingerprint,
-            sourceSnapshot = sourceSnapshot
+            sourceSnapshot = sourceSnapshot,
+            scanIncomplete = selection.scanIncomplete,
+            candidateInvalidated = selectedNode != null && candidate == null,
+            observationWindow = window
         )
-    } ?: FeedSelectionResult(null, 0, 0, 0, 0, "当前没有可用的陌陌活动窗口")
+    } ?: FeedSelectionResult(null, 0, 0, 0, 0, "当前没有可用的陌陌活动窗口",
+        scanIncomplete = true)
 
     /** Read only the image counter; never use it to identify or authorize a page. */
     override fun readImageIndex(expectedFingerprint: String): ImageIndexReadResult =

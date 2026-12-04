@@ -497,3 +497,9 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 现有 PageRecoveryHandoffTest 原正文白名单断言按授权迁移为真实正向/区域排除契约；固定五份匿名几何与结构 preorder（无文字、资源 ID 或个人数据，解压 SHA256 2f73cc6642582386a4530a20d26b2b080339e8fbc3cd2620610e0bffc75029de），16/16 结构分类及符合原尺寸的 6/6 生成区域在隔离 Kotlin 生产纯策略回放通过；新增完整性、独立控件无相交、覆盖整个区域拒绝、附加独立控件只扣除区域、正文链接、移除互动栏反例，保留原其余回归。Android 节点扫描、实际手势、完整 CI、真机及独立退化验证仍 PENDING/NOT_RUN，不宣称闭环通过。无新建或删除文件。
 
 - DC-R1 提交后补充验证纠错：完整导出 332e87a 的 440 份源文件发现 AccountBrowseAndroidModels.kt 中无调用者的旧 FeedCardSelectionInspection 分类数据类，删除该定义（不删除文件、不触及弹窗 advertising 字段）。真实 23_15_05/1 正文 View 同时有 CLICK/LONG_CLICK，原 otherInteraction 错将共址长按当成独立单击目的，集中反例回放 requireNotNull(body) 失败。修复原节点事实提取：共址长按不排除单击普通入口，长按专用、可编辑、上下文、checkable、滚动及 ClickableSpan 等仍作为独立交互证据；全部 16 样本由同一原始文件重新提取对应事实，脱敏 fixture SHA256 bb8518552ec0ee9864ac4a855c1408be4698caf974fcbdb1f7e56e412bee875e。隔离 Kotlin 回放 16/16、6/6 尺寸合格候选及独立区域相交、附加控件、全覆盖、缺互动栏、正文独立动作反例全部通过，补充正文正常单击区域保留断言。因已推送前一原子提交且禁止强推，另以独立纠错提交接续；完整 CI/Android 真机仍待验证。
+
+## 2026-12-04 DC-R2：动态选卡连续无推进与统一故障取证
+- PP 基线 `aba4f611a72df234f8bd0c97e14d792fd6a5d3de`；Freedom CI 47370326114 success，完整源码导出 47370326295 success。下载对应四 TXT，逐文件字节长度及 SHA256 核对 440 份生产源码；广告/直播仅剩底部导航语义、独立弹窗安全处理及关闭语义证据，未见旧动态分类日志；不删除其他职责。
+- A/B：原选卡准入、几何、排序、派发及恢复保持不变。独立诊断结构化阶段 STRUCTURE_UNCONFIRMED / SAFE_REGION_INSUFFICIENT / SCAN_INCOMPLETE / PRE_DISPATCH_INVALIDATED / NO_ELIGIBLE_CONTAINER / FEED_NOT_READY，允许同次多原因，记录顶层读取缺失和候选最终失效；不将非目标容器分类。C：同运行选卡无推进跨复查/滑动累积，第三次观察触发一次 WARN，普通观察 INFO；详情稳定确认才关闭此选卡诊断事务，退出/重置中断。阈值仅取证，不改变任何业务时序；后续观察保留同 trace。
+- D：实际扫描窗口/失败点窗口、运行、任务、事务、派发动作及阶段进入唯一诊断入口；仅现有 lease/run 入口确认相同窗口代次才标记为现场；拒绝缺失/过期窗口的截图及节点关联，保留明确缺失原因。仍依赖现有异步截图和有界节点树机制，不能保证内容未变化或 Android 采集成功。统一 Incident 事务及导出不另建。
+- E：现有 BrowseGoldenClosureTest 增加混合阶段、跨轮连续计数、阈值、同事务详情确认、代次及中断反例；RunDiagnosticsStabilityTest 增加实际存储入口的严格窗口/截图拒绝、节点树触发序列/代次及终态关联测试。完整 CI PENDING，真机截图/节点树与独立退化变体 NOT_RUN；既有回归不删除、不放宽。无新增/删除文件。

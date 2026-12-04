@@ -86,6 +86,12 @@ data class FeedCardCandidate(
     val safeTapBounds: ScreenRect? = null
 )
 
+/** Diagnostic stages only; never an alternative card admission or retry policy. */
+enum class FeedCardAdmissionStage {
+    STRUCTURE_UNCONFIRMED, SAFE_REGION_INSUFFICIENT, SCAN_INCOMPLETE,
+    PRE_DISPATCH_INVALIDATED, NO_ELIGIBLE_CONTAINER, FEED_NOT_READY
+}
+
 data class FeedSelectionResult(
     val candidate: FeedCardCandidate?,
     val inspectedCount: Int,
@@ -94,8 +100,21 @@ data class FeedSelectionResult(
     val noSafeRegionCount: Int,
     val reason: String,
     val sourceFingerprint: String = "",
-    val sourceSnapshot: String = ""
-)
+    val sourceSnapshot: String = "",
+    val scanIncomplete: Boolean = false,
+    val candidateInvalidated: Boolean = false,
+    val observationWindow: WindowRef? = null
+) {
+    fun blockedStages(): Set<FeedCardAdmissionStage> = buildSet {
+        if (candidate != null && candidate.safeTapBounds != null && !candidateInvalidated) return@buildSet
+        if (unconfirmedCount > 0) add(FeedCardAdmissionStage.STRUCTURE_UNCONFIRMED)
+        if (noSafeRegionCount > 0 || (candidate != null && candidate.safeTapBounds == null))
+            add(FeedCardAdmissionStage.SAFE_REGION_INSUFFICIENT)
+        if (scanIncomplete || incompleteCount > 0) add(FeedCardAdmissionStage.SCAN_INCOMPLETE)
+        if (candidateInvalidated) add(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED)
+        if (isEmpty()) add(FeedCardAdmissionStage.NO_ELIGIBLE_CONTAINER)
+    }
+}
 
 /** Operational timing estimate for AccountBrowse scheduling; geometry policy remains in Runtime. */
 data class FeedGestureProfile(

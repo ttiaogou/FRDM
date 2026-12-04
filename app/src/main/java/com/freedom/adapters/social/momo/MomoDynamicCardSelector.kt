@@ -23,7 +23,8 @@ object MomoDynamicCardSelector {
         val noSafeRegionCount: Int,
         val reason: String,
         val safeBounds: ScreenRect? = null,
-        val targetFingerprint: String = ""
+        val targetFingerprint: String = "",
+        val scanIncomplete: Boolean = false
     )
 
     private data class CardContentInspection(
@@ -43,8 +44,13 @@ object MomoDynamicCardSelector {
     ): SelectionResult {
         val listBounds = Rect()
         runCatching { scrollNode.getBoundsInScreen(listBounds) }
-        if (listBounds.isEmpty) return SelectionResult(null, 0, 0, 0, 0, "动态列表边界不可用")
-        val childCount = runCatching { scrollNode.childCount }.getOrDefault(0)
+        if (listBounds.isEmpty) return SelectionResult(null, 0, 0, 0, 0, "动态列表边界不可用",
+            scanIncomplete = true)
+        var scanIncomplete = false
+        val childCount = runCatching { scrollNode.childCount }.getOrElse {
+            scanIncomplete = true
+            0
+        }
         var inspected = 0
         var unconfirmed = 0
         var incomplete = 0
@@ -56,7 +62,11 @@ object MomoDynamicCardSelector {
         var bestFingerprint = ""
 
         for (index in 0 until childCount) {
-            val child = runCatching { scrollNode.getChild(index) }.getOrNull() ?: continue
+            val child = runCatching { scrollNode.getChild(index) }.getOrNull() ?: run {
+                scanIncomplete = true
+                null
+            }
+            if (child == null) continue
             try {
                 if (!child.isVisibleToUser || !child.isClickable || !child.isEnabled || child.isEditable ||
                     child.windowId != scrollNode.windowId || child.packageName?.toString() != scrollNode.packageName?.toString()
@@ -92,7 +102,7 @@ object MomoDynamicCardSelector {
             else -> "当前没有具备普通动态正向证据及有效安全区域的候选"
         }
         return SelectionResult(bestNode, inspected, unconfirmed, incomplete, noSafeRegion,
-            reason, bestSafeBounds, bestFingerprint)
+            reason, bestSafeBounds, bestFingerprint, scanIncomplete)
     }
 
     /** Snapshot-local facts, never retained Android handles. */

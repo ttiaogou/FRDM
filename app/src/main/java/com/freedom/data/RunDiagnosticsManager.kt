@@ -469,6 +469,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     windowGeneration = window.generation, inputOrigin = "RECOVERY_TRIGGER_WINDOW",
                     inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
             } ?: input
+        } else if (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(input)) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                RunIncidentEvidencePolicy.verifyBrowseAdmissionWindow(input, window)
+            } ?: input
         } else if (RunIncidentEvidencePolicy.isPageFaultIngressCandidate(input)) {
             runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
                 RunIncidentEvidencePolicy.attachPageFaultIngressWindow(input, window)
@@ -1367,6 +1371,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     RunLogCategory.TASK, RunLogCategory.INPUT) ||
                     RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
                 RunIncidentEvidencePolicy.triggerLevel(event) != null &&
+                (!RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) ||
+                    RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event)) &&
                 (!RunIncidentEvidencePolicy.isMessageReadBlocked(event) ||
                     event.inputOriginEvidence == "FAULT_AT_TRIGGER")) {
                 val now = SystemClock.elapsedRealtime()

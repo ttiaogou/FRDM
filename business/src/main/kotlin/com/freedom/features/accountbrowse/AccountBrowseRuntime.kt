@@ -1,6 +1,12 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.core.runtime.TaskScheduler
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
+import com.freedom.features.accountbrowse.ports.FeedSelectionResult
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
@@ -78,6 +84,65 @@ class AccountBrowseRuntime(
                     inputOriginEvidence = "token=$token;businessCompletion=false"
                 ))
             }
+        }
+    }
+
+    // Diagnostic-only episode. A scroll, candidate, or gesture receipt is not detail progress.
+    // Retain across normal rechecks/swipes; retire on actual detail verification or task exit.
+    private data class CardAdmissionEpisode(val run: Long, val trace: String, val count: Int)
+    private var cardAdmissionEpisode: CardAdmissionEpisode? = null
+
+    fun recordCardAdmissionBlocked(
+        stages: Set<FeedCardAdmissionStage>,
+        window: WindowRef?,
+        selection: FeedSelectionResult? = null,
+        actionId: String? = null
+    ) {
+        if (stages.isEmpty() || !isSessionEnabled() || isTouchActive()) return
+        val run = currentRunGeneration()
+        val input = synchronized(this) {
+            val prior = cardAdmissionEpisode?.takeIf { it.run == run }
+            val count = ((prior?.count ?: 0) + 1).coerceAtMost(999)
+            val trace = prior?.trace ?: "browse-card:$run:${java.util.UUID.randomUUID()}"
+            cardAdmissionEpisode = CardAdmissionEpisode(run, trace, count)
+            val reason = stages.map { it.name }.sorted().joinToString("+")
+            // Only the threshold crossing opens the incident; further observations are
+            // context for the same episode, not new capture requests.
+            val trigger = count == 3
+            RunDiagnosticInput(
+                eventType = "BROWSE_CARD_ADMISSION", component = "AccountBrowseRuntime",
+                level = if (trigger) RunLogLevel.WARN else RunLogLevel.INFO,
+                category = RunLogCategory.NAVIGATION, taskId = "ACCOUNT_BROWSE",
+                requestGeneration = run, traceId = trace, requestId = trace, actionId = actionId,
+                previousState = phase.name, currentState = phase.name,
+                result = if (trigger) "CONTINUOUS_NO_PROGRESS" else "RETRY_PENDING", reason = reason,
+                message = "Browse card admission: stages=$reason; consecutiveNoProgress=$count;" +
+                    " inspected=${selection?.inspectedCount}; unconfirmed=${selection?.unconfirmedCount};" +
+                    " incomplete=${selection?.incompleteCount}; noSafeRegion=${selection?.noSafeRegionCount}",
+                windowId = window?.windowId, packageName = window?.packageName,
+                activityClass = window?.activityClass, pageGeneration = window?.generation,
+                windowGeneration = window?.generation
+            )
+        }
+        runCatching { onDiagnosticLog(input) }
+    }
+
+    fun recordCardAdmissionDetailConfirmed() = finishCardAdmissionEpisode("DETAIL_CONFIRMED")
+
+    private fun finishCardAdmissionEpisode(result: String) {
+        val prior = synchronized(this) {
+            cardAdmissionEpisode.also { cardAdmissionEpisode = null }
+        } ?: return
+        if (prior.run != currentRunGeneration()) return
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "BROWSE_CARD_ADMISSION", component = "AccountBrowseRuntime",
+                level = RunLogLevel.INFO, category = RunLogCategory.NAVIGATION,
+                taskId = "ACCOUNT_BROWSE", requestGeneration = prior.run,
+                traceId = prior.trace, requestId = prior.trace, previousState = phase.name,
+                result = result, reason = result,
+                message = "Browse card admission: $result; consecutiveNoProgress=${prior.count}"
+            ))
         }
     }
 
@@ -253,6 +318,7 @@ class AccountBrowseRuntime(
 
     /** Reset transient execution state; persisted progress and recovery schedule survive. */
     fun suspendSession() {
+        finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         dynamicPageRecovery.suspendAndResetVolatileState()
         recoveryOutcomeEvidence = null
@@ -625,6 +691,7 @@ class AccountBrowseRuntime(
         afterReset: () -> Unit
     ) {
         beforeReset()
+        finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         checkpointRepository?.clear()
         stateMachine.reset()

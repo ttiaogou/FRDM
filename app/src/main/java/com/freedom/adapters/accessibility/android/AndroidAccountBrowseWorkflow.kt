@@ -2251,12 +2251,16 @@ internal class AndroidAccountBrowseWorkflow(
         if (obtainTargetPageOrPause() == null) return
         val feed = socialBrowsePort.inspectFeed()
         if (!feed.ready) {
-            addLog("滑动后动态列表指纹暂时不可见；不认定已离开动态页，等待备用路径或遮挡恢复后重扫")
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.FEED_NOT_READY), accessibilityGateway.currentGestureWindow())
+            addLog("滑动后等待动态列表重新确认；保留当前阶段，等待备用路径或遮挡恢复后重扫")
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
         if (feed.scrollBounds == null) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE), accessibilityGateway.currentGestureWindow())
             pauseAccountBrowse("滑动后未找到动态列表；已暂停")
             return
         }
@@ -2264,18 +2268,18 @@ internal class AndroidAccountBrowseWorkflow(
         val minHeight = (displayMetrics.heightPixels * MIN_FEED_CARD_HEIGHT_RATIO).toInt()
         val result = socialBrowsePort.selectVisibleFeedCard(minWidth, minHeight)
         if (result.sourceFingerprint.isBlank()) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE), result.observationWindow, result)
             pauseAccountBrowse("滑动后未找到动态列表；已暂停")
             return
         }
         accountBrowseSession.sourceFingerprint = result.sourceFingerprint
         accountBrowseSession.sourceSnapshot = result.sourceSnapshot
-        if (result.unconfirmedCount > 0 || result.incompleteCount > 0 || result.noSafeRegionCount > 0) {
-            addLog("普通动态正向识别：结构未确认=${result.unconfirmedCount}；节点不完整=${result.incompleteCount}；无安全区域=${result.noSafeRegionCount}")
-        }
         val candidate = result.candidate
         accountBrowseRuntime.clearCardEntryEvidence()
         if (candidate == null || candidate.safeTapBounds == null) {
-            addLog("普通动态候选未就绪：${result.reason}；检查候选=${result.inspectedCount}，结构未确认=${result.unconfirmedCount}，扫描不完整=${result.incompleteCount}，无安全区域=${result.noSafeRegionCount}")
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                result.blockedStages(), result.observationWindow, result)
             if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
                 accountBrowseSession.safeCardRecheckCount++
                 if (accountBrowseSession.safeCardRecheckCount >= MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE) {
@@ -2286,7 +2290,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                     val nextSwipeDelay = scrollExecutor.randomScrollIntervalMs()
-                    addLog("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；继续遍历未确认容器，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
+                    addLog("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；继续遍历列表，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
                     scheduleAccountBrowseStep(nextSwipeDelay)
                 } else {
                     addLog("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击未确认容器")
@@ -2295,7 +2299,7 @@ internal class AndroidAccountBrowseWorkflow(
             } else {
                 accountBrowseSession.safeCardRecheckCount = 0
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-                addLog("本轮没有找到可安全打开的普通动态；未确认容器不参与操作，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
+                addLog("本轮选卡进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
                 scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             }
             return
@@ -2310,10 +2314,13 @@ internal class AndroidAccountBrowseWorkflow(
             feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY
         )
         if (tap == null) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                accessibilityGateway.currentGestureWindow(), result)
             accountBrowseSession.sourceFingerprint = ""
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-            addLog("普通动态卡片的安全坐标或窗口上下文暂时失效；丢弃该候选及旧坐标，重新扫描，不执行节点级或猜测性点击")
+            addLog("普通动态卡片进入重新扫描；不执行节点级或猜测性点击")
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
@@ -2323,6 +2330,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.ignoreManualEventsUntil = 0L
         accountBrowseSession.gestureInFlight = true
         val receipt = beginBrowseGesture(tap.request.id)
+        val admissionInvalidationReported = java.util.concurrent.atomic.AtomicBoolean(false)
         val submission = runCatching {
             gesturePolicy.execute(tap.request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean {
@@ -2336,7 +2344,11 @@ internal class AndroidAccountBrowseWorkflow(
                         fresh.sourceFingerprint == result.sourceFingerprint &&
                         fresh.sourceSnapshot == result.sourceSnapshot &&
                         candidate.targetWindow?.let(accessibilityGateway::isWindowCurrent) == true
-                    if (!verified) addLog("动态卡片派发前复核失败：普通结构/安全区域/列表内容或窗口已变化；拒绝旧坐标")
+                    if (!verified && admissionInvalidationReported.compareAndSet(false, true)) {
+                        accountBrowseRuntime.recordCardAdmissionBlocked(
+                            setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED) + fresh.blockedStages(),
+                            fresh.observationWindow, fresh, commandId)
+                    }
                     return verified
                 }
 
@@ -2357,6 +2369,11 @@ internal class AndroidAccountBrowseWorkflow(
                 }
                 if (result.status != GestureExecutionStatus.COMPLETED) accountBrowseRuntime.clearCardEntryEvidence()
                 if (result.status == GestureExecutionStatus.DEFERRED) {
+                    if (admissionInvalidationReported.compareAndSet(false, true)) {
+                        accountBrowseRuntime.recordCardAdmissionBlocked(
+                            setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                            accessibilityGateway.currentGestureWindow(), actionId = tap.request.id)
+                    }
                     accountBrowseSession.programmaticActionLabel = ""
                     accountBrowseSession.sourceFingerprint = ""
                     accountBrowseSession.sourceSnapshot = ""
@@ -2391,6 +2408,11 @@ internal class AndroidAccountBrowseWorkflow(
             activeBrowseGestureRequestId = null
         }
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+            if (admissionInvalidationReported.compareAndSet(false, true)) {
+                accountBrowseRuntime.recordCardAdmissionBlocked(
+                    setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                    accessibilityGateway.currentGestureWindow(), actionId = tap.request.id)
+            }
             accountBrowseRuntime.clearCardEntryEvidence()
             accountBrowseSession.gestureInFlight = false
             accountBrowseSession.programmaticActionLabel = ""
@@ -2471,6 +2493,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.stableSamples = 1
             }
             if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
+                accountBrowseRuntime.recordCardAdmissionDetailConfirmed()
                 accountBrowseRuntime.clearCardEntryEvidence()
                 accountBrowseSession.detailFingerprint = fingerprint
                 accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER ||

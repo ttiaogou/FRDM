@@ -72,6 +72,38 @@ object RunIncidentEvidencePolicy {
             event.packageName != "UNKNOWN" && (event.windowId ?: -1) >= 0 &&
             event.pageGeneration != null && event.pageGeneration == event.windowGeneration
 
+    private const val BROWSE_CARD_ADMISSION = "BROWSE_CARD_ADMISSION"
+
+    private fun isBrowseAdmissionIdentity(component: String, eventType: String, taskId: String?,
+                                          generation: Long?, trace: String?): Boolean =
+        component == "AccountBrowseRuntime" && eventType == BROWSE_CARD_ADMISSION &&
+            taskId == "ACCOUNT_BROWSE" && generation != null &&
+            trace?.startsWith("browse-card:$generation:") == true
+
+    fun isBrowseAdmissionTrigger(input: RunDiagnosticInput): Boolean =
+        isBrowseAdmissionIdentity(input.component, input.eventType, input.taskId,
+            input.requestGeneration, input.traceId) &&
+            input.level == RunLogLevel.WARN && input.result == "CONTINUOUS_NO_PROGRESS"
+
+    fun isBrowseAdmissionTrigger(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            isBrowseAdmissionIdentity(event.component, event.eventType, event.taskId,
+                event.requestGeneration, event.traceId) &&
+            event.level == RunLogLevel.WARN && event.result == "CONTINUOUS_NO_PROGRESS"
+
+    /** The producer's actual scan/failure window must still match at owned ingress.
+     * Never acquire a replacement window for a missing/stale scan. */
+    fun verifyBrowseAdmissionWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
+        if (isBrowseAdmissionTrigger(input) && window.windowId >= 0 && window.generation >= 0L &&
+            window.packageName.isNotBlank() && window.packageName != "UNKNOWN" &&
+            input.windowId == window.windowId && input.pageGeneration == window.generation &&
+            input.windowGeneration == window.generation && input.packageName == window.packageName &&
+            input.activityClass == window.activityClass &&
+            input.inputOrigin == null && input.inputOriginEvidence == null)
+            input.copy(inputOrigin = "PAGE_FAULT_TRIGGER_WINDOW",
+                inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        else input
+
     private val pageFaultCategories = setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
         RunLogCategory.TASK, RunLogCategory.INPUT)
 
@@ -80,7 +112,7 @@ object RunIncidentEvidencePolicy {
      * The Android registration must independently check the live run and lease.
      */
     fun isPageFaultIngressCandidate(input: RunDiagnosticInput): Boolean =
-        input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+        !isBrowseAdmissionTrigger(input) && input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
             input.category in pageFaultCategories &&
             input.component !in setOf("AiModel", "AiSend", "OcrManager", "OcrPlugin", "ChatOcrEvidence",
                 "AiReplyMessageRead", "AiTextSendAdmission", "UnifiedRecovery") &&
@@ -171,6 +203,8 @@ object RunIncidentEvidencePolicy {
             isNonPageExport(event) &&
                 trace.matches(Regex("export-[0-9]{8}-[0-9]{6}-[0-9]{3}")) &&
                 event.requestId == trace && event.actionId == trace -> "EXPORT"
+            isBrowseAdmissionIdentity(event.component, event.eventType, event.taskId,
+                event.requestGeneration, trace) -> "BROWSE_CARD_ADMISSION"
             event.component == "UnifiedRecovery" && event.eventType.startsWith("RECOVERY_TRANSACTION_") -> "RECOVERY"
             event.component == "AiModel" && event.eventType.startsWith("MODEL_") &&
                 event.requestGeneration != null -> "MODEL"
@@ -207,6 +241,11 @@ object RunIncidentEvidencePolicy {
                 event.eventType == "EXPORT_COMPLETED" && event.result == "PARTIAL" -> Outcome.UNRESOLVED
                 event.eventType == "EXPORT_CANCELLED" && event.result == "CANCELLED" -> Outcome.INTERRUPTED
                 event.eventType == "EXPORT_RETRY_REQUESTED" && event.result == "SUCCEEDED" -> Outcome.RECOVERING
+                else -> null
+            }
+            "BROWSE_CARD_ADMISSION" -> when {
+                event.result == "DETAIL_CONFIRMED" && event.level == RunLogLevel.INFO -> Outcome.RESOLVED
+                event.result == "INTERRUPTED" && event.level == RunLogLevel.INFO -> Outcome.INTERRUPTED
                 else -> null
             }
             "RECOVERY" -> when {

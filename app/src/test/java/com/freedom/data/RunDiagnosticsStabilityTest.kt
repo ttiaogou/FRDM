@@ -338,6 +338,75 @@ class RunDiagnosticsStabilityTest {
             "incidents/incident-1/node_tree_status.json").readText()).getString("reason"))
     }
 
+    @Test fun browseStallRequiresExactOwnedFailureWindowAndTerminalDetailProof() {
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val trace = "browse-card:7:episode"
+        val input = com.freedom.core.logging.RunDiagnosticInput(
+            eventType = "BROWSE_CARD_ADMISSION", level = RunLogLevel.WARN,
+            category = RunLogCategory.NAVIGATION, component = "AccountBrowseRuntime",
+            taskId = "ACCOUNT_BROWSE", requestGeneration = 7L, traceId = trace, requestId = trace,
+            result = "CONTINUOUS_NO_PROGRESS", reason = "PRE_DISPATCH_INVALIDATED",
+            message = "consecutiveNoProgress=3", previousState = "WAIT_FOR_CARD_OPEN",
+            packageName = window.packageName, activityClass = window.activityClass,
+            windowId = window.windowId, pageGeneration = window.generation, windowGeneration = window.generation)
+        assertFalse(policy.isPageFaultIngressCandidate(input))
+        assertEquals(input, policy.verifyBrowseAdmissionWindow(input, window.copy(generation = 3L)))
+        val missing = input.copy(windowId = null, packageName = null, activityClass = null,
+            pageGeneration = null, windowGeneration = null)
+        assertEquals(missing, policy.verifyBrowseAdmissionWindow(missing, window))
+        val scoped = policy.verifyBrowseAdmissionWindow(input, window).toEvent("run", 1L, 100L, 1L)
+        assertTrue(policy.hasOwnedPageFaultIngressEvidence(scoped))
+        assertEquals(com.freedom.core.logging.RunIncidentKind.CONTINUOUS_FAILURE,
+            com.freedom.core.logging.RunIncidentClassificationPolicy.classify(scoped).kind)
+        val directory = temporary.newFolder("browse-admission")
+        val captureCalls = mutableListOf<Long>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { captureCalls.add(it.sequence); byteArrayOf(1, 2, 3) },
+            submitScreenshot = { it.run(); true })
+        store.observe(scoped, emptyList())
+        store.drainScreenshot()
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 101L)
+        assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 7L, "PRE_DISPATCH_INVALIDATED", snapshot, 1L))
+        val evidence = JSONObject(RunIncidentEvidenceStore.pageEvidenceFiles(directory).single().readText())
+            .getJSONObject("evidence")
+        assertEquals("incident-1", evidence.getString("incidentId"))
+        assertEquals(1L, evidence.getLong("triggerSequence"))
+        assertEquals("POST_TRIGGER", evidence.getString("phase"))
+        assertEquals("INCIDENT_TRIGGER_CAPTURED", evidence.getString("screenshotStatus"))
+        assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 8L, "WRONG_GENERATION", snapshot, 1L))
+        val unmatched = RunIncidentEvidenceStore.pageEvidenceFiles(directory).map {
+            JSONObject(it.readText()).getJSONObject("evidence")
+        }.single { it.isNull("incidentId") }
+        assertEquals("LAST_KNOWN", unmatched.getString("phase"))
+        val key = requireNotNull(policy.transactionKey(scoped))
+        val terminal = input.copy(level = RunLogLevel.INFO, result = "DETAIL_CONFIRMED",
+            reason = "DETAIL_CONFIRMED").toEvent("run", 2L, 102L, 2L)
+        assertNull(policy.outcome(terminal.copy(requestGeneration = 8L), key))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            policy.outcome(terminal, key))
+        store.observe(terminal, emptyList())
+        val bad = input.copy(traceId = "browse-card:7:stale", requestId = "browse-card:7:stale")
+            .toEvent("run", 3L, 103L, 3L)
+        store.observe(bad, emptyList())
+        store.drainScreenshot()
+        assertEquals(listOf(1L), captureCalls)
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", captureStatus(directory, 3L).getString("reason"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", JSONObject(File(directory,
+            "incidents/incident-3/node_tree_status.json").readText()).getString("reason"))
+        assertEquals(1L, store.stats.resolved)
+    }
+
     @Test fun scopedFaultIngressAndWindowOnlyExportCoverAllThreeBusinessOwners() {
         val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
         val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)

@@ -50,7 +50,8 @@ object RunIncidentClassificationPolicy {
                 RunIncidentKind.SEVERE
             // occurrences comes from consecutive, same-signature observations; the
             // evidence store resets it on an explicit recovery or identity change.
-            occurrences >= 3L && event.level == RunLogLevel.WARN ->
+            RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) ||
+                (occurrences >= 3L && event.level == RunLogLevel.WARN) ->
                 RunIncidentKind.CONTINUOUS_FAILURE
             event.level == RunLogLevel.WARN ->
                 RunIncidentKind.RETRYABLE

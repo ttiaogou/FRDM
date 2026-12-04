@@ -9,6 +9,9 @@ import com.freedom.features.aireply.GoldenExternalWindowInterference
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
+import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
+import com.freedom.features.accountbrowse.ports.FeedSelectionResult
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.PageRuntimeSessionState
 import com.freedom.core.runtime.RunMode
@@ -124,6 +127,66 @@ class BrowseGoldenClosureTest {
         verifyDynamicContentReturnAfterObstruction()
         verifyUnattributedInteractionKeepsRecoveryEvidence()
         verifyLocationRecoveryRequiresLiveCardNavigation()
+        verifyContinuousCardAdmissionDiagnostics()
+    }
+
+    private fun verifyContinuousCardAdmissionDiagnostics() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val events = mutableListOf<RunDiagnosticInput>()
+        var generation = 7L
+        val noAction: () -> Unit = { error("Diagnostic observation must not dispatch") }
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { generation }, onDiagnosticLog = { events.add(it) }
+        )
+        val window = com.freedom.core.accessibility.api.WindowRef("pkg", "feed", 15L, 275)
+        val selection = FeedSelectionResult(null, 3, 1, 1, 1, "fixture", observationWindow = window)
+        val mixed = selection.blockedStages()
+        assertEquals(setOf(FeedCardAdmissionStage.STRUCTURE_UNCONFIRMED,
+            FeedCardAdmissionStage.SCAN_INCOMPLETE, FeedCardAdmissionStage.SAFE_REGION_INSUFFICIENT), mixed)
+        val empty = FeedSelectionResult(null, 0, 0, 0, 0, "fixture")
+        assertEquals(setOf(FeedCardAdmissionStage.NO_ELIGIBLE_CONTAINER), empty.blockedStages())
+        assertEquals(setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE),
+            empty.copy(scanIncomplete = true).blockedStages())
+        assertEquals(setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+            empty.copy(candidateInvalidated = true).blockedStages())
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_SAFE_CARD)
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_SCROLL)
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        runtime.recordCardAdmissionBlocked(setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+            window, actionId = "card-action")
+        assertFalse(events.any { it.result == "CONTINUOUS_NO_PROGRESS" })
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        val warning = events.single { it.result == "CONTINUOUS_NO_PROGRESS" }
+        assertEquals(RunLogLevel.WARN, warning.level)
+        assertEquals("WAIT_FOR_CARD_OPEN", warning.previousState)
+        assertEquals(window.windowId, warning.windowId)
+        assertTrue(warning.message.contains("consecutiveNoProgress=3"))
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        assertEquals(1, events.count { it.result == "CONTINUOUS_NO_PROGRESS" })
+        assertEquals(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, runtime.phase)
+        runtime.recordCardAdmissionDetailConfirmed()
+        val terminal = events.single { it.result == "DETAIL_CONFIRMED" }
+        assertEquals(warning.traceId, terminal.traceId)
+        runtime.recordCardAdmissionBlocked(mixed, window)
+        assertFalse(events.last().traceId == warning.traceId)
+        generation++
+        runtime.recordCardAdmissionBlocked(mixed, window)
+        assertTrue(events.last().message.contains("consecutiveNoProgress=1"))
+        runtime.suspendSession()
+        assertEquals("INTERRUPTED", events.last().result)
     }
 
     private fun verifyLocationRecoveryRequiresLiveCardNavigation() {

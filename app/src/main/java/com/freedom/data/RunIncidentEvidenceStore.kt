@@ -268,6 +268,8 @@ internal class RunIncidentEvidenceStore(
                         previous.trigger.requestGeneration == runGeneration) &&
                     (!RunIncidentEvidencePolicy.isTextSendDispatchBlocked(previous.trigger) ||
                         RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(previous.trigger)) &&
+                    (!RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(previous.trigger) ||
+                        RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(previous.trigger)) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     ((!previous.trigger.activityClass.isNullOrBlank() &&
                         previous.trigger.activityClass == snapshot.window.activityClass) ||
@@ -661,8 +663,10 @@ internal class RunIncidentEvidenceStore(
             writeScreenshotStatus(directory, "CAPTURE_NOT_APPLICABLE", "NON_PAGE_EXPORT_TRANSACTION")
             return
         }
-        if (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
-            !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) {
+        if ((RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
+                !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) ||
+            (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) &&
+                !RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event))) {
             writeScreenshotStatus(directory, "CAPTURE_FAILED", "TRIGGER_WINDOW_NOT_CURRENT")
             return
         }
@@ -917,8 +921,10 @@ internal class RunIncidentEvidenceStore(
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 RunIncidentEvidencePolicy.isNonPageExport(trigger) -> "NON_PAGE_EXPORT_TRANSACTION"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
-                RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
-                    !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger) ->
+                (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
+                    !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
+                    (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(trigger) &&
+                    !RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(trigger)) ->
                     "TRIGGER_WINDOW_NOT_CURRENT"
                 capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
                     safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))
