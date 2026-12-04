@@ -107,12 +107,27 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
         self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]
-        order = [transaction.index(token) for token in ("output.use {", "contentResolver.openInputStream(destinationUri)",
-                "SessionSampleArchiveManager.cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(")]
+        order = [transaction.index(token) for token in ("SessionSampleArchiveManager.loadPendingExport(",
+                "SessionSampleArchiveManager.writePendingExport(", "contentResolver.openOutputStream(destinationUri",
+                "contentResolver.openInputStream(destinationUri)",
+                "SessionSampleArchiveManager.cleanupAfterVerifiedExport(", "clearExportedDisplayLogs(",
+                "SessionSampleArchiveManager.discardPendingExport(")]
         self.assertEqual(sorted(order), order)
         self.assertIn("原始数据保留", transaction)
+        writer = manager.split("fun writePendingExport(", 1)[1].split("fun discardPendingExport(", 1)[0]
+        write_order = [writer.index(token) for token in ("verifyPendingArchive(pending)", "openOutput().use {",
+                       "it.copyTo(output)", "copied == pending.sizeBytes && copied > 0L", "output.flush()")]
+        self.assertEqual(sorted(write_order), write_order)
         cleanup = manager.split("fun cleanupAfterVerifiedExport(", 1)[1].split("fun createExportBundle(", 1)[0]
-        self.assertLess(cleanup.index("savedZip.use(::sha256) == receipt.zipSha256"), cleanup.index("source.file.delete()"))
+        for token in ("savedZip.use(::digestAndSize)", "size <= 0L", "size != expectedBytes",
+                      "hash != receipt.zipSha256", "throw ExportReadbackMismatch()", "onVerified()"):
+            self.assertLess(cleanup.index(token), cleanup.index("source.file.delete()"))
+        self.assertIn("expectedBytes = export.sizeBytes", transaction)
+        self.assertIn("onVerified = { verified = true }", transaction)
+        self.assertIn("savedInstanceState?.getString(EXPORT_PICKER_NAME)", activity)
+        self.assertIn("outState.putString(EXPORT_PICKER_NAME, it)", activity)
+        self.assertIn("name != expectedName", manager)
+        self.assertIn("StandardCopyOption.ATOMIC_MOVE", manager)
         for token in ("fingerprint(source.file) != source.fingerprint", "sampleIsSealed(sampleRoot, source)",
                       "!unknownReference && source.runId !in excluded && source.runId !in referenced"):
             self.assertIn(token, cleanup)

@@ -4,6 +4,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.StandardCopyOption
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.CRC32
@@ -97,17 +99,123 @@ internal object SessionSampleArchiveManager {
     data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
     data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
     data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
+    data class PendingExport(val archive: File, val receipt: ExportReceipt, val sizeBytes: Long)
+    class ExportReadbackMismatch : IllegalStateException("已保存 ZIP 回读校验失败，原始数据未清理")
 
-    private fun sha256(input: InputStream): String {
+    // One app-private retry slot; no additional export writer or evidence stream.
+    private const val PENDING_NAME = "pending.json"
+    private val exportNamePattern = Regex("""Freedom-运行诊断与会话采集-\d{8}-\d{6}-\d{3}\.zip""")
+
+    private fun pendingName(directory: File): String? {
+        val marker = File(directory, PENDING_NAME)
+        if (!marker.isFile) return null
+        check(!Files.isSymbolicLink(marker.toPath()))
+        return JSONObject(marker.readText(Charsets.UTF_8)).getString("archive").also {
+            check(exportNamePattern.matches(it)) { "无效的待导出文件名" }
+        }
+    }
+
+    /** Only an explicit fresh export supersedes the previous retry snapshot. */
+    fun prepareFreshExport(directory: File) {
+        check(directory.isDirectory || directory.mkdirs()) { "无法创建导出事务目录" }
+        check(!Files.isSymbolicLink(directory.toPath()))
+        val marker = File(directory, PENDING_NAME)
+        if (marker.exists()) check(marker.delete()) { "无法释放上次导出凭证" }
+        val children = checkNotNull(directory.listFiles()) { "无法读取导出事务目录" }
+        children.filter { exportNamePattern.matches(it.name) || it.name == PENDING_NAME + ".tmp" }
+            .forEach { check(it.delete()) { "无法释放上次导出快照" } }
+    }
+
+    /** Publish only a complete immutable archive and its receipt, before opening SAF. */
+    fun savePendingExport(archive: File, receipt: ExportReceipt): PendingExport {
+        val directory = checkNotNull(archive.parentFile)
+        check(exportNamePattern.matches(archive.name) && directChild(directory, archive))
+        val pending = PendingExport(archive, receipt, archive.length())
+        verifyPendingArchive(pending)
+        val sources = JSONArray()
+        receipt.sources.forEach { source ->
+            sources.put(JSONObject().put("path", source.file.absolutePath)
+                .put("runId", source.runId).put("kind", source.kind.name)
+                .put("fingerprint", source.fingerprint))
+        }
+        val marker = JSONObject().put("version", 1).put("archive", archive.name)
+            .put("sizeBytes", pending.sizeBytes).put("sha256", receipt.zipSha256).put("sources", sources)
+        val temp = File(directory, PENDING_NAME + ".tmp")
+        try {
+            FileOutputStream(temp).use { stream ->
+                stream.write(marker.toString().toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            Files.move(temp.toPath(), File(directory, PENDING_NAME).toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+        return pending
+    }
+
+    /** An Activity recreation must match its own picker token, never borrow a newer export. */
+    fun loadPendingExport(directory: File, expectedName: String? = null): PendingExport? {
+        val name = pendingName(directory) ?: return null
+        if (expectedName != null && name != expectedName) return null
+        val marker = JSONObject(File(directory, PENDING_NAME).readText(Charsets.UTF_8))
+        check(marker.getInt("version") == 1)
+        val sha = marker.getString("sha256")
+        check(sha.matches(Regex("[a-f0-9]{64}")))
+        val array = marker.getJSONArray("sources")
+        val sources = (0 until array.length()).map { index ->
+            val source = array.getJSONObject(index)
+            val id = source.getString("runId")
+            val fingerprint = source.getString("fingerprint")
+            check(safeDiagnosticId(id) && fingerprint.matches(Regex("[a-f0-9]{64}")))
+            ExportSource(File(source.getString("path")), id,
+                SourceKind.valueOf(source.getString("kind")), fingerprint)
+        }
+        return PendingExport(File(directory, name), ExportReceipt(sha, sources),
+            marker.getLong("sizeBytes")).also(::verifyPendingArchive)
+    }
+
+    private fun verifyPendingArchive(pending: PendingExport) {
+        val archive = pending.archive
+        check(directChild(checkNotNull(archive.parentFile), archive) && archive.isFile &&
+            pending.sizeBytes > 0L && archive.length() == pending.sizeBytes &&
+            archive.inputStream().use(::sha256) == pending.receipt.zipSha256) { "待导出 ZIP 已失效或损坏" }
+    }
+
+    /** Verify before opening the destination; the stream owner always closes it on failure. */
+    fun writePendingExport(pending: PendingExport, openOutput: () -> OutputStream): Long {
+        verifyPendingArchive(pending)
+        return openOutput().use { output ->
+            val copied = pending.archive.inputStream().use { it.copyTo(output) }
+            check(copied == pending.sizeBytes && copied > 0L) { "ZIP 实际复制字节数不一致" }
+            output.flush()
+            copied
+        }
+    }
+
+    fun discardPendingExport(directory: File, expectedName: String) {
+        if (pendingName(directory) != expectedName) return
+        val archive = File(directory, expectedName)
+        if (archive.exists()) check(archive.delete()) { "无法释放已结束的导出快照" }
+        check(File(directory, PENDING_NAME).delete()) { "无法释放已结束的导出凭证" }
+    }
+
+    private fun digestAndSize(input: InputStream): Pair<String, Long> {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
+        var size = 0L
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            if (count > 0) digest.update(buffer, 0, count)
+            if (count > 0) {
+                digest.update(buffer, 0, count)
+                size += count
+            }
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) } to size
     }
+
+    private fun sha256(input: InputStream): String = digestAndSize(input).first
 
     private fun fingerprint(file: File): String {
         check(!Files.isSymbolicLink(file.toPath())) { "导出源不能是符号链接" }
@@ -195,9 +303,14 @@ internal object SessionSampleArchiveManager {
         savedZip: InputStream,
         sampleRoot: File,
         diagnosticsRunsDirectory: File,
+        expectedBytes: Long? = null,
+        onVerified: () -> Unit = {},
         withSealedHistory: ((Set<String>) -> Unit) -> Unit
     ): CleanupResult {
-        check(savedZip.use(::sha256) == receipt.zipSha256) { "已保存 ZIP 回读校验失败，原始数据未清理" }
+        val (hash, size) = savedZip.use(::digestAndSize)
+        if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)
+            throw ExportReadbackMismatch()
+        onVerified()
         var deleted = 0
         var retained = 0
         var failed = 0

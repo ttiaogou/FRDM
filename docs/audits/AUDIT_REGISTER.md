@@ -459,3 +459,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 同一 RunDiagnosticsManager 入口为具备明确任务与当前运行代次、无冲突生产者上下文的 typed 页面失败补实时窗口（由现有 Android 注册再次确认租约、目标包、窗口），不覆盖 OCR/模型/发送/消息读取或既有字段。允许严格匹配物理窗口且 Activity 未知的 owned fault，复用原节点异常捕获、原始 incident 及唯一 AI 导出。无真实上下文仍标记不完整，禁止将近邻截图当现场。首页安全点击范围失败新增 typed 导航事件，理由变化才记录，不修改业务决策。
 - 截图关联在实际平台 frame 回调处重新检查原 run/lease/window/代次/浮层及 5 秒触发时限；错误/过期 frame 丢弃并保留原因。已匹配帧不再因后续 PNG 编码期间切页被丢弃，写入仍受原 ticket 封存隔离、原单 worker、8MiB/32MiB 容量限制；同优先级明确 owned fault 可使用现有空闲等待槽，第三个仍明确拒绝，不新增队列、定时器或截图缓存。AI evidence 对严格的 window-only 触发正确标明 CAPTURED + ACTIVITY_UNAVAILABLE；其余不完整上下文仍未验证。Android API、截图速率、窗口瞬时变化、停止/封存及资源限制仍可能缺图。
 - 集中回归沿现有 RunDiagnosticsStabilityTest、PageRecoveryHandoffTest、BrowseGoldenClosureTest 及私聊/招呼黄金闭环门禁，不新增测试文件、不删除断言；新增三任务同一入口/窗口缺失与不完整拒绝/AI 导出、同级有界等待槽用例。前两批已通过 CI；本批 CI PENDING、真机 NOT_RUN，未执行真实 Android 截图、故障回放或退化注入实跑，不宣称 100% 截图成功或最终验收。全局页面主备指纹规范保持未改。
+
+
+## 2026-12-04 EX-A/B/C：统一导出交付事务修复（第一批）
+
+- PP 基线 `92a4375920668cfb1c2b5f6a91de6b04e3ff0f12`，Freedom CI 47324507982 success。设备报告目标 ZIP 0 字节；源代码确认原 Activity 内存事务在重建时可能丢失、目标创建后写入失败/回读失败可遗留无效文件；具体真机触发尚未证实。最新截图修复未直接改保存逻辑。
+- 保留唯一综合导出入口与原封存/CRC/SHA-256/源指纹清理门禁。现有归档管理器在应用私有目录原子发布单个待保存快照及凭证；Activity 保存 picker 文件名并按精确匹配恢复，复制前校验长度与 SHA-256，记录复制字节数并回读校验长度与哈希后才清理。进程重启不使用旧展示日志水位，防止误清新日志。显式重试原快照，重新导出显式替换旧快照；取消/失败保留单个快照，不积累历史。明确无效的 ACTION_CREATE_DOCUMENT 目标尝试通过提供者删除，不能删除或回读不可确认时明确提示；进程被杀时平台仍可能留下未完成文档。
+- 既有 RunDiagnosticsStabilityTest 补充真实打包/持久化凭证/重建读取/旧 token 拒绝/零字节回读拒绝/写失败保留/精确重试/损坏源不打开目标/单槽回收。Android 生命周期及真实 SAF 提供者需真机复核，CI PENDING、设备 NOT_RUN；完整统一观测及集中退化验证在 EX-D/E 另批处理。

@@ -864,6 +864,80 @@ class RunDiagnosticsStabilityTest {
         }
     }
 
+    @Test fun pendingExportSurvivesRecreationRejectsStaleTokenAndRetriesExactBytes() {
+        val root = temporary.newFolder("pending-export")
+        val directory = File(root, "exports")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        val samples = File(root, "samples").apply { mkdirs() }
+        combinedArchiveSample(samples, "first", "none")
+        SessionSampleArchiveManager.prepareFreshExport(directory)
+        val archive = File(directory, "Freedom-运行诊断与会话采集-20261204-120000-000.zip")
+        val receipt = SessionSampleArchiveManager.createExportBundle(
+            SessionSampleArchiveManager.listSealedArchives(samples), runs, archive, includeAllDiagnostics = true)
+        val pending = SessionSampleArchiveManager.savePendingExport(archive, receipt)
+        assertTrue(pending.sizeBytes > 0)
+        assertNull(SessionSampleArchiveManager.loadPendingExport(directory, "stale-picker.zip"))
+        val recovered = requireNotNull(SessionSampleArchiveManager.loadPendingExport(directory, archive.name))
+        assertEquals(pending, recovered)
+        // A real output failure must not remove the immutable snapshot or original sources.
+        assertTrue(runCatching {
+            SessionSampleArchiveManager.writePendingExport(recovered) {
+                object : java.io.OutputStream() {
+                    override fun write(b: Int) { throw java.io.IOException("injected write failure") }
+                }
+            }
+        }.isFailure)
+        assertTrue(archive.isFile)
+        assertTrue(File(samples, "first.zip").isFile)
+        val target = File(root, "saved.zip")
+        assertEquals(pending.sizeBytes, SessionSampleArchiveManager.writePendingExport(recovered) { target.outputStream() })
+        assertArrayEquals(archive.readBytes(), target.readBytes())
+        // A provider can accept the copy calls but expose a zero-byte document on readback.
+        var verified = false
+        val rejected = runCatching {
+            SessionSampleArchiveManager.cleanupAfterVerifiedExport(
+                recovered.receipt, byteArrayOf().inputStream(), samples, runs,
+                expectedBytes = recovered.sizeBytes, onVerified = { verified = true }) { it(emptySet()) }
+        }
+        assertTrue(rejected.exceptionOrNull() is SessionSampleArchiveManager.ExportReadbackMismatch)
+        assertFalse(verified)
+        assertTrue(File(samples, "first.zip").isFile)
+        assertTrue(archive.isFile)
+        SessionSampleArchiveManager.cleanupAfterVerifiedExport(
+            recovered.receipt, target.inputStream(), samples, runs,
+            expectedBytes = recovered.sizeBytes, onVerified = { verified = true }) { it(emptySet()) }
+        assertTrue(verified)
+        assertFalse(File(samples, "first.zip").exists())
+        SessionSampleArchiveManager.discardPendingExport(directory, "stale-picker.zip")
+        assertTrue(archive.exists())
+        SessionSampleArchiveManager.discardPendingExport(directory, archive.name)
+        assertFalse(archive.exists())
+        assertNull(SessionSampleArchiveManager.loadPendingExport(directory))
+    }
+
+    @Test fun invalidPendingArchiveNeverOpensDestinationAndFreshExportBoundsRetrySlot() {
+        val root = temporary.newFolder("pending-invalid")
+        val directory = File(root, "exports")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        SessionSampleArchiveManager.prepareFreshExport(directory)
+        val archive = File(directory, "Freedom-运行诊断与会话采集-20261204-120000-001.zip")
+        val receipt = SessionSampleArchiveManager.createExportBundle(emptyList(), runs, archive, includeAllDiagnostics = true)
+        val pending = SessionSampleArchiveManager.savePendingExport(archive, receipt)
+        archive.writeBytes(byteArrayOf())
+        var opened = false
+        assertTrue(runCatching {
+            SessionSampleArchiveManager.writePendingExport(pending) {
+                opened = true
+                java.io.ByteArrayOutputStream()
+            }
+        }.isFailure)
+        assertFalse(opened)
+        assertTrue(runCatching { SessionSampleArchiveManager.loadPendingExport(directory, archive.name) }.isFailure)
+        SessionSampleArchiveManager.prepareFreshExport(directory)
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+        assertNull(SessionSampleArchiveManager.loadPendingExport(directory))
+    }
+
     private fun combinedArchiveSample(root: File, id: String, diagnostic: String) {
         ZipOutputStream(File(root, "$id.zip").outputStream()).use { zip ->
             fun entry(name: String, body: String) {
