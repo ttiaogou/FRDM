@@ -133,6 +133,7 @@ class PageRecoveryHandoffTest {
         var total = 0
         var ordinary = 0
         var eligible = 0
+        var retainedMedia = 0
         for (section in raw.trim().split("!").filter { it.isNotBlank() }) {
             val lines = section.trim().lines()
             val header = lines.first().split(' ')
@@ -162,12 +163,22 @@ class PageRecoveryHandoffTest {
             } else {
                 ordinary++
                 // The bare View at this path is the real empty-text ordinary entry, when present.
-                // Independently check every other visible actionable node, including media.
+                // Independently check every other visible actionable node. The media
+                // paths below are the actual corpus layout, not the production matcher.
                 val body = facts.singleOrNull { it.path == listOf(0, 0, 1, 0) &&
                     it.kind == "View" && it.clickable && !it.otherInteraction }
                 val root = facts.first().bounds
+                val media = facts.filter { it.path.size == 6 && it.path.take(3) == listOf(0, 0, 1) &&
+                    it.kind == "FrameLayout" && it.clickable && it.visible && !it.bounds.isEmpty }
                 val blockers = facts.filter { it.path.isNotEmpty() && it.visible &&
-                    (it.clickable || it.otherInteraction) && it != body }
+                    (it.clickable || it.otherInteraction) && it != body && it !in media }
+                for (tile in media) {
+                    assertTrue(header[0], regions.any { region ->
+                        region.left <= tile.bounds.left && region.top <= tile.bounds.top &&
+                            region.right >= tile.bounds.right && region.bottom >= tile.bounds.bottom
+                    })
+                    retainedMedia++
+                }
                 regions.forEach { region ->
                     assertTrue(region.left >= root.left && region.top >= root.top &&
                         region.right <= root.right && region.bottom <= root.bottom)
@@ -180,7 +191,24 @@ class PageRecoveryHandoffTest {
                     assertTrue(regions.contains(safe))
                 }
                 if (header[0] == "23_15_05/1") {
-                    // Real full nine-image/VIP card. Moving or adding an independent control
+                    // Real full nine-image/VIP card. A content tile with an independent
+                    // overlay still retains the rest of its area. Unknown poster shapes
+                    // and other actions must not gain the media exception.
+                    assertEquals(9, media.size)
+                    val tile = media.first()
+                    val tileBounds = tile.bounds
+                    val overlay = MomoDynamicCardSelector.CardNodeFact(tile.path + 1, "TextView",
+                        ScreenRect(tileBounds.left, tileBounds.top, tileBounds.left + 10, tileBounds.top + 10),
+                        clickable = true)
+                    val overlaid = facts.map { if (it == tile) it.copy(childCount = 2) else it } + overlay
+                    val overlayRegions = policy.safeCardRegions(overlaid, true)
+                    assertTrue(overlayRegions.none { overlaps(it, overlay.bounds) })
+                    assertTrue(overlayRegions.any { overlaps(it, tileBounds) })
+                    val unknownPoster = facts.map { if (it.path == tile.path + 0) it.copy(kind = "View") else it }
+                    assertTrue(policy.safeCardRegions(unknownPoster, true).none { overlaps(it, tileBounds) })
+                    val independentTile = facts.map { if (it == tile) it.copy(otherInteraction = true) else it }
+                    assertTrue(policy.safeCardRegions(independentTile, true).none { overlaps(it, tileBounds) })
+                    // Moving or adding an independent control
                     // must carve a hole, not reject an otherwise valid ordinary card.
                     val selected = requireNotNull(safe)
                     val added = MomoDynamicCardSelector.CardNodeFact(listOf(99), "ViewGroup",
@@ -209,6 +237,7 @@ class PageRecoveryHandoffTest {
         assertEquals(16, total)
         assertEquals(11, ordinary)
         assertEquals(6, eligible)
+        assertEquals(22, retainedMedia)
     }
 
 

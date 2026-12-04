@@ -170,7 +170,56 @@ object MomoDynamicCardSelector {
         ).filterNot { it.isEmpty }
     }
 
-    /** Card-sized entry minus independent interactions. Normal body is not a mandatory target. */
+    /** A media entry belongs to the ordinary card's body, not merely to an ImageView.
+     * The observed layout has a separate author branch, content branch and action bar;
+     * the content grid contains passive rows and clickable tiles with a full-tile poster.
+     * The poster may open an image or video; no media-type or text classification is needed.
+     * Unknown structures stay subject to the existing independent-interaction subtraction.
+     */
+    private fun confirmedMediaEntries(facts: List<CardNodeFact>, structure: OrdinaryStructure): Set<CardNodeFact> {
+        fun CardNodeFact.passiveGroup() = kind == "ViewGroup" && enabled && !clickable && !otherInteraction
+        fun ScreenRect.contains(other: ScreenRect) = !isEmpty && !other.isEmpty &&
+            left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom
+        val groups = children(facts, structure.shell).filter { it.passiveGroup() }
+        val author = groups.singleOrNull { group ->
+            val parts = children(facts, group)
+            parts.any { avatar -> avatar.kind == "FrameLayout" && avatar.clickable &&
+                children(facts, avatar).any { it.kind == "ImageView" } } &&
+                parts.any { identity -> identity.kind == "ViewGroup" &&
+                    facts.any { it.kind == "TextView" && it.clickable && it.isDescendantOf(identity) } }
+        } ?: return emptySet()
+        // Relative branch order, not a fixed child index; clipped header/footer facts can
+        // still establish ownership, but only visible and contained tiles can be admitted.
+        val body = groups.filter { group -> group.path.last() > author.path.last() &&
+            group.path.last() < structure.interactionGroup.path.last() }
+        return buildSet {
+            for (content in body) {
+                for (grid in children(facts, content).filter { it.passiveGroup() }) {
+                    val rows = children(facts, grid)
+                    if (rows.isEmpty() || rows.any { !it.passiveGroup() }) continue
+                    for (row in rows) {
+                        for (tile in children(facts, row)) {
+                            if (tile.kind != "FrameLayout" || !tile.visible || !tile.enabled ||
+                                !tile.clickable || tile.otherInteraction ||
+                                !structure.root.bounds.contains(tile.bounds) || !content.bounds.contains(tile.bounds) ||
+                                !grid.bounds.contains(tile.bounds) || !row.bounds.contains(tile.bounds)) continue
+                            val poster = children(facts, tile).singleOrNull { image ->
+                                image.kind == "ImageView" && image.visible && image.enabled &&
+                                    !image.clickable && !image.otherInteraction && image.childCount == 0 &&
+                                    image.bounds == tile.bounds
+                            } ?: continue
+                            // Only the proven tile is exempt, never all descendants. An independent
+                            // overlay inside the tile still subtracts its own area below.
+                            if (children(facts, tile).any { it != poster && !it.clickable && !it.otherInteraction }) continue
+                            add(tile)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Card-sized entry minus independent non-browse interactions. */
     internal fun safeCardRegions(facts: List<CardNodeFact>, complete: Boolean): List<ScreenRect> {
         val structure = ordinaryStructure(facts, complete) ?: return emptyList()
         // In the observed ordinary layout a bare content View is itself an ordinary entry,
@@ -181,10 +230,11 @@ object MomoDynamicCardSelector {
             .filter { it.kind == "ViewGroup" && it != structure.interactionGroup && !it.clickable }
             .flatMap { group -> children(facts, group).filter { it.kind == "View" && it.clickable && !it.otherInteraction } }
         val ordinaryEntry = entrySurfaces.singleOrNull()
+        val mediaEntries = confirmedMediaEntries(facts, structure)
         var regions = listOf(structure.root.bounds)
         for (blocker in facts) {
             if (blocker.path.isEmpty() || !blocker.visible || blocker.bounds.isEmpty ||
-                (!blocker.clickable && !blocker.otherInteraction) || blocker == ordinaryEntry) continue
+                (!blocker.clickable && !blocker.otherInteraction) || blocker == ordinaryEntry || blocker in mediaEntries) continue
             // An independently interactive descendant, even if disabled or unnamed, is not
             // part of the ordinary entry region. Non-interactive layout/content is retained.
             regions = regions.flatMap { subtract(it, blocker.bounds) }
