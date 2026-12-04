@@ -656,6 +656,11 @@ internal class RunIncidentEvidenceStore(
     /** Every admitted incident gets one bounded admission attempt, never a writer wait. */
     private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent) {
         drainScreenshot()
+        // Delivery faults have no page trigger. Never borrow the foreground business frame.
+        if (RunIncidentEvidencePolicy.isNonPageExport(event)) {
+            writeScreenshotStatus(directory, "CAPTURE_NOT_APPLICABLE", "NON_PAGE_EXPORT_TRANSACTION")
+            return
+        }
         if (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
             !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) {
             writeScreenshotStatus(directory, "CAPTURE_FAILED", "TRIGGER_WINDOW_NOT_CURRENT")
@@ -910,6 +915,7 @@ internal class RunIncidentEvidenceStore(
             val linked = capture.directory.name in linkedNodeIncidents
             val reason = when {
                 linked -> "EXACT_INCIDENT_NODE_LINK"
+                RunIncidentEvidencePolicy.isNonPageExport(trigger) -> "NON_PAGE_EXPORT_TRANSACTION"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
                 RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
                     !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger) ->

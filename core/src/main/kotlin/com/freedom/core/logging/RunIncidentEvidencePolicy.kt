@@ -153,11 +153,24 @@ object RunIncidentEvidencePolicy {
         }
     }
 
+    /** Export delivery is a non-page transaction, not a fault of the foreground business.
+     * Only the explicit typed producer may select this evidence disposition.
+     */
+    fun isNonPageExport(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "CollectionExport" && event.taskId == "COLLECTION_EXPORT" &&
+            event.category == RunLogCategory.ARCHIVE && event.eventType.startsWith("EXPORT_") &&
+            event.windowId == null && event.pageGeneration == null && event.windowGeneration == null &&
+            event.packageName == null && event.activityClass == null
+
     fun transactionKey(event: RunDiagnosticEvent): TransactionKey? {
         if (event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED) return null
         val task = known(event.taskId, event.runId) ?: return null
         val trace = known(event.traceId, event.runId) ?: known(event.actionId, event.runId) ?: return null
         val family = when {
+            isNonPageExport(event) &&
+                trace.matches(Regex("export-[0-9]{8}-[0-9]{6}-[0-9]{3}")) &&
+                event.requestId == trace && event.actionId == trace -> "EXPORT"
             event.component == "UnifiedRecovery" && event.eventType.startsWith("RECOVERY_TRANSACTION_") -> "RECOVERY"
             event.component == "AiModel" && event.eventType.startsWith("MODEL_") &&
                 event.requestGeneration != null -> "MODEL"
@@ -189,6 +202,13 @@ object RunIncidentEvidencePolicy {
     fun outcome(event: RunDiagnosticEvent, key: TransactionKey): Outcome? {
         if (transactionKey(event) != key) return null
         return when (key.family) {
+            "EXPORT" -> when {
+                event.eventType == "EXPORT_COMPLETED" && event.result == "SUCCEEDED" -> Outcome.RESOLVED
+                event.eventType == "EXPORT_COMPLETED" && event.result == "PARTIAL" -> Outcome.UNRESOLVED
+                event.eventType == "EXPORT_CANCELLED" && event.result == "CANCELLED" -> Outcome.INTERRUPTED
+                event.eventType == "EXPORT_RETRY_REQUESTED" && event.result == "SUCCEEDED" -> Outcome.RECOVERING
+                else -> null
+            }
             "RECOVERY" -> when {
                 event.eventType == "RECOVERY_TRANSACTION_RESOLVED" && event.result == "ACTIVE" -> Outcome.RESOLVED
                 event.eventType == "RECOVERY_TRANSACTION_INTERRUPTED" && event.result == "STOPPED_BY_USER" -> Outcome.INTERRUPTED

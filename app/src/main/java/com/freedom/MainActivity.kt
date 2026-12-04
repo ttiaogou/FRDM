@@ -45,6 +45,11 @@ import com.freedom.ui.logs.CollectionExportDialog
 import com.freedom.ui.logs.LogTextFormatter
 import com.freedom.ui.logs.SessionSampleArchive
 import com.freedom.ui.logs.SessionSampleArchiveManager
+import com.freedom.ui.logs.SessionSampleArchiveManager.ExportStage
+import com.freedom.ui.logs.SessionSampleArchiveManager.ExportPhase
+import com.freedom.ui.logs.SessionSampleArchiveManager.ExportOutcome
+import com.freedom.ui.logs.SessionSampleArchiveManager.ExportFacts
+import com.freedom.ui.logs.SessionSampleArchiveManager.DestinationDisposition
 import com.freedom.ui.theme.FreedomUi
 import com.freedom.ocr.OcrPluginInstaller
 import com.freedom.ocr.OcrPluginInstallAction
@@ -170,6 +175,9 @@ class MainActivity : Activity() {
         showConfigurationPage()
         maybeStartOcrPluginPreflight()
         enqueueFloatingAction(intent)
+        pendingSessionSampleExportName?.takeIf { it == activePickerExportName }?.let {
+            recordExportStage(it, ExportStage.PICKER_STATE_RESTORED, ExportPhase.PICKER_CALLBACK)
+        }
     }
 
     /**
@@ -2377,6 +2385,21 @@ class MainActivity : Activity() {
         archiveSealHandler.post(poll)
     }
 
+    /** Use the existing bounded display history for standalone exports, and the original
+     * real run's typed diagnostic ingress only while that run still accepts events.
+     * A recovered process never invents an originating run. Observation is best effort.
+     */
+    private fun recordExportStage(name: String?, stage: ExportStage, phase: ExportPhase,
+                                  outcome: ExportOutcome = ExportOutcome.OBSERVED,
+                                  facts: ExportFacts = ExportFacts()) {
+        runCatching {
+            val input = SessionSampleArchiveManager.exportObservation(name, stage, phase, outcome, facts)
+            runCatching { monitorRepository.addDisplayLog(timestamp() + "  " + input.message) }
+            val runId = exportObservationOrigin?.takeIf { it.first == name }?.second
+            if (runId != null) runCatching { diagnostics.recordInputForRun(runId, input) }
+        }
+    }
+
     private fun beginSessionSampleExport(
         archives: List<SessionSampleArchive>,
         includeAllDiagnostics: Boolean = false,
@@ -2396,11 +2419,15 @@ class MainActivity : Activity() {
             .format(java.util.Date())
         val combinedArchive = File(exportDirectory, "Freedom-运行诊断与会话采集-$stamp.zip")
         val diagnosticsRunsDirectory = File(filesDir, "freedom_diagnostics/runs")
+        exportObservationOrigin = runCatching { diagnostics.activeRunId() }.getOrNull()?.let { combinedArchive.name to it }
+        recordExportStage(combinedArchive.name, ExportStage.STARTED, ExportPhase.PREPARE)
         Toast.makeText(this, "正在整理运行记录和对应诊断报告……", Toast.LENGTH_SHORT).show()
         Thread {
+            var phase = ExportPhase.PREPARE
             val result = runCatching {
                 SessionSampleArchiveManager.prepareFreshExport(exportDirectory)
                 exportDisplayWatermark = null
+                phase = ExportPhase.PACKAGING
                 archives.mapNotNull { it.diagnosticRunId }.distinct().forEach { diagnosticRunId ->
                     diagnostics.awaitFinalizedRun(diagnosticRunId)
                 }
@@ -2412,9 +2439,17 @@ class MainActivity : Activity() {
                     recentLogText = displayLogs?.let { LogTextFormatter.buildOptionalLogExportContent(it.records) },
                     withSealedHistory = diagnostics::withSealedHistoryForExport
                 )
+                phase = ExportPhase.SNAPSHOT_PUBLISH
                 val pending = SessionSampleArchiveManager.savePendingExport(combinedArchive, receipt)
+                recordExportStage(combinedArchive.name, ExportStage.ARCHIVE_VERIFIED, phase,
+                    ExportOutcome.SUCCEEDED, ExportFacts(expectedBytes = pending.sizeBytes,
+                        expectedSha256 = receipt.zipSha256))
                 exportDisplayWatermark = displayLogs?.let { combinedArchive.name to it.copy(records = emptyList()) }
                 pending
+            }
+            result.exceptionOrNull()?.let {
+                recordExportStage(combinedArchive.name, ExportStage.FAILED, phase,
+                    ExportOutcome.FAILED, ExportFacts(errorType = it.javaClass.simpleName))
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) {
@@ -2424,8 +2459,6 @@ class MainActivity : Activity() {
                         launchSessionSampleSavePicker(it)
                     }.onFailure { error ->
                         sessionSampleExportRunning = false
-                        monitorRepository.addLog(timestamp() + "  运行诊断与会话样本打包失败：${error.javaClass.simpleName}: " +
-                            (error.message ?: "无详细信息"))
                         Toast.makeText(this, "运行诊断 ZIP 生成失败：${error.message ?: error.javaClass.simpleName}", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -2436,11 +2469,21 @@ class MainActivity : Activity() {
     private fun retryPendingSessionSampleExport() {
         if (sessionSampleExportRunning) return
         sessionSampleExportRunning = true
+        val retryRunId = runCatching { diagnostics.activeRunId() }.getOrNull()
         Thread {
             val result = runCatching {
                 checkNotNull(SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory())) {
                     "没有可重试的导出快照，请重新导出"
                 }
+            }
+            result.onSuccess { pending ->
+                exportObservationOrigin = retryRunId?.let { pending.archive.name to it }
+                recordExportStage(pending.archive.name, ExportStage.RETRY_REQUESTED, ExportPhase.RETRY_LOAD,
+                    ExportOutcome.SUCCEEDED, ExportFacts(expectedBytes = pending.sizeBytes,
+                        expectedSha256 = pending.receipt.zipSha256))
+            }.onFailure {
+                recordExportStage(null, ExportStage.FAILED, ExportPhase.RETRY_LOAD,
+                    ExportOutcome.FAILED, ExportFacts(errorType = it.javaClass.simpleName))
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) {
@@ -2466,12 +2509,16 @@ class MainActivity : Activity() {
             suppressFloatingButtonOnPause = true
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_EXPORT_SESSION_SAMPLES)
+            recordExportStage(export.archive.name, ExportStage.PICKER_OPENED, ExportPhase.PICKER_LAUNCH,
+                facts = ExportFacts(expectedBytes = export.sizeBytes, expectedSha256 = export.receipt.zipSha256))
         } catch (error: Exception) {
             suppressFloatingButtonOnPause = false
             pendingSessionSampleExportName = null
             activePickerExportName = null
             sessionSampleExportRunning = false
-            monitorRepository.addLog(timestamp() + "  启动会话样本导出失败：" + error.javaClass.simpleName)
+            recordExportStage(export.archive.name, ExportStage.FAILED, ExportPhase.PICKER_LAUNCH,
+                ExportOutcome.FAILED, ExportFacts(expectedBytes = export.sizeBytes,
+                    errorType = error.javaClass.simpleName))
             Toast.makeText(this, "无法打开文件保存窗口，快照保留，可重试上次保存", Toast.LENGTH_LONG).show()
         }
     }
@@ -2490,15 +2537,24 @@ class MainActivity : Activity() {
         if (exportName == null || activePickerExportName != exportName) {
             // A duplicate or unassociated callback must not release another transaction,
             // write another snapshot, or delete a document that may already be valid.
-            monitorRepository.addLog(timestamp() + "  导出保存回调与当前事务不匹配；原始数据保留")
+            recordExportStage(exportName, ExportStage.PICKER_RETURNED, ExportPhase.PICKER_CALLBACK,
+                ExportOutcome.REJECTED, ExportFacts(pickerResultCode = resultCode))
             Toast.makeText(this, "导出事务未匹配，请检查目标文件并重试上次保存", Toast.LENGTH_LONG).show()
             return
         }
         activePickerExportName = null
+        recordExportStage(exportName, ExportStage.PICKER_RETURNED, ExportPhase.PICKER_CALLBACK,
+            facts = ExportFacts(pickerResultCode = resultCode))
         if (resultCode != RESULT_OK || data?.data == null) {
             // No destination was granted. Keep the bounded snapshot for explicit retry.
             sessionSampleExportRunning = false
-            Toast.makeText(this, "已取消导出，快照与原始数据保留", Toast.LENGTH_SHORT).show()
+            // RESULT_OK without a URI is a missing destination, not a user cancellation.
+            val cancelled = resultCode == RESULT_CANCELED
+            recordExportStage(exportName, if (cancelled) ExportStage.CANCELLED else ExportStage.FAILED,
+                ExportPhase.PICKER_CALLBACK, if (cancelled) ExportOutcome.CANCELLED else ExportOutcome.FAILED,
+                ExportFacts(pickerResultCode = resultCode, destination = DestinationDisposition.NOT_ATTEMPTED))
+            Toast.makeText(this, if (cancelled) "已取消导出，快照与原始数据保留"
+                else "未取得有效保存位置，快照与原始数据保留", Toast.LENGTH_SHORT).show()
             return
         }
         val destinationUri = data.data!!
@@ -2506,16 +2562,33 @@ class MainActivity : Activity() {
         Thread {
             var written = false
             var verified = false
-            var copiedBytes = 0L
+            var phase = ExportPhase.TRANSACTION_RESTORE
+            var expectedBytes: Long? = null
+            var expectedHash: String? = null
+            var copiedBytes: Long? = null
+            var readbackBytes: Long? = null
+            var readbackHash: String? = null
+            var cleanupFacts: SessionSampleArchiveManager.CleanupResult? = null
+            var displayClearedFact: Boolean? = null
+            fun facts(destination: DestinationDisposition? = null, error: Throwable? = null) =
+                ExportFacts(expectedBytes, expectedHash, copiedBytes, readbackBytes, readbackHash,
+                    verified, destination, cleanupFacts, displayClearedFact, errorType = error?.javaClass?.simpleName)
             val result = runCatching {
                 val export = checkNotNull(
                     SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory(), exportName)
                 ) { "导出事务已失效，请重新导出" }
-                copiedBytes = SessionSampleArchiveManager.writePendingExport(export) {
+                expectedBytes = export.sizeBytes
+                expectedHash = export.receipt.zipSha256
+                recordExportStage(exportName, ExportStage.TRANSACTION_RESTORED, phase, ExportOutcome.SUCCEEDED, facts())
+                phase = ExportPhase.WRITE
+                copiedBytes = SessionSampleArchiveManager.writePendingExport(export, onCopied = { copiedBytes = it }) {
+                    recordExportStage(exportName, ExportStage.WRITE_STARTED, phase, facts = facts())
                     contentResolver.openOutputStream(destinationUri, "wt")
                         ?: throw java.io.IOException("无法打开所选文件")
                 }
                 written = true
+                recordExportStage(exportName, ExportStage.WRITE_COMPLETED, phase, ExportOutcome.SUCCEEDED, facts())
+                phase = ExportPhase.READBACK
                 val saved = contentResolver.openInputStream(destinationUri)
                     ?: throw java.io.IOException("无法回读已保存的 ZIP")
                 val cleanup = SessionSampleArchiveManager.cleanupAfterVerifiedExport(
@@ -2524,22 +2597,47 @@ class MainActivity : Activity() {
                     sampleRoot = sessionSampleRunsDirectory(),
                     diagnosticsRunsDirectory = File(filesDir, "freedom_diagnostics/runs"),
                     expectedBytes = export.sizeBytes,
-                    onVerified = { verified = true },
+                    onReadback = { bytes, hash ->
+                        readbackBytes = bytes
+                        readbackHash = hash
+                        recordExportStage(exportName, ExportStage.READBACK_MEASURED, phase, facts = facts())
+                    },
+                    onVerified = {
+                        verified = true
+                        recordExportStage(exportName, ExportStage.READBACK_VERIFIED, phase, ExportOutcome.SUCCEEDED, facts())
+                        phase = ExportPhase.CLEANUP
+                    },
                     withSealedHistory = diagnostics::withSealedHistoryForExport
                 )
                 // The display watermark is process-local: never clear new-process records
                 // using a sequence number persisted by a previous process.
                 val display = exportDisplayWatermark?.takeIf { it.first == export.archive.name }?.second
+                cleanupFacts = cleanup
                 val displayCleared = display?.let { monitorRepository.clearExportedDisplayLogs(it) } ?: true
+                displayClearedFact = display?.let { displayCleared }
+                recordExportStage(exportName, ExportStage.CLEANUP_COMPLETED, phase,
+                    if (cleanup.failed > 0 || !displayCleared) ExportOutcome.PARTIAL else ExportOutcome.SUCCEEDED, facts())
                 SessionSampleArchiveManager.discardPendingExport(exportTransactionDirectory(), export.archive.name)
                 exportDisplayWatermark = null
                 cleanup to displayCleared
             }
-            val failedFileRemoved = result.exceptionOrNull()?.let { error ->
-                if (!verified && (!written || error is SessionSampleArchiveManager.ExportReadbackMismatch))
-                    deleteIncompleteExport(destinationUri)
-                else false // Unknown readback/cleanup failure: do not delete a potentially valid external copy.
-            } ?: false
+            val destinationDisposition = result.exceptionOrNull()?.let { error ->
+                if (!verified && (!written || error is SessionSampleArchiveManager.ExportReadbackMismatch)) {
+                    if (deleteIncompleteExport(destinationUri)) DestinationDisposition.REMOVED
+                    else DestinationDisposition.NOT_REMOVED
+                } else if (verified) DestinationDisposition.VERIFIED_RETAINED
+                else DestinationDisposition.UNCONFIRMED // Never delete a potentially valid external copy.
+            }
+            val failedFileRemoved = destinationDisposition == DestinationDisposition.REMOVED
+            result.onSuccess { (cleanup, displayCleared) ->
+                recordExportStage(exportName, ExportStage.COMPLETED, phase,
+                    if (cleanup.failed > 0 || !displayCleared) ExportOutcome.PARTIAL else ExportOutcome.SUCCEEDED,
+                    facts(DestinationDisposition.VERIFIED_RETAINED))
+            }.onFailure { error ->
+                recordExportStage(exportName, ExportStage.FAILED, phase,
+                    ExportOutcome.FAILED, facts(destinationDisposition, error))
+            }
+            exportObservationOrigin = null
             runOnUiThread {
                 sessionSampleExportRunning = false
                 result.onSuccess { (cleanup, displayCleared) ->
@@ -2549,9 +2647,6 @@ class MainActivity : Activity() {
                         "ZIP 已导出并校验；已清理 " + cleanup.deleted + " 项，保护性保留 " +
                             cleanup.retained + " 项，清理失败 " + failed + " 项", Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
-                    monitorRepository.addLog(timestamp() + "  ZIP 导出或清理失败：" + error.javaClass.simpleName +
-                        "；copiedBytes=" + copiedBytes + "；verified=" + verified +
-                        "；failedDestinationRemoved=" + failedFileRemoved)
                     val message = when {
                         verified -> "ZIP 已校验，但清理未完成；请检查剩余数据"
                         failedFileRemoved -> "ZIP 保存失败，已清理无效文件；快照与源数据保留"
@@ -2666,6 +2761,8 @@ class MainActivity : Activity() {
         private var sessionSampleExportRunning = false
         private var activePickerExportName: String? = null
         @Volatile private var exportDisplayWatermark: Pair<String, DisplayLogExportSnapshot>? = null
+        // Diagnostic scope only, never used for export admission or cleanup authorization.
+        @Volatile private var exportObservationOrigin: Pair<String, String>? = null
         private const val ARCHIVE_SEAL_WAIT_TIMEOUT_MS = 45_000L
         private const val ARCHIVE_SEAL_POLL_INTERVAL_MS = 350L
         private const val OCR_PREFLIGHT_COOLDOWN_MS = 10_000L

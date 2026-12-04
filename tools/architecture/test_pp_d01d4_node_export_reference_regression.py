@@ -123,7 +123,17 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
                       "hash != receipt.zipSha256", "throw ExportReadbackMismatch()", "onVerified()"):
             self.assertLess(cleanup.index(token), cleanup.index("source.file.delete()"))
         self.assertIn("expectedBytes = export.sizeBytes", transaction)
-        self.assertIn("onVerified = { verified = true }", transaction)
+        verified_callback = transaction.split("onVerified = {", 1)[1].split("withSealedHistory", 1)[0]
+        self.assertIn("verified = true", verified_callback)
+        self.assertIn("ExportStage.READBACK_VERIFIED", verified_callback)
+        self.assertIn("phase = ExportPhase.CLEANUP", verified_callback)
+        self.assertLess(verified_callback.index("verified = true"), verified_callback.index("ExportStage.READBACK_VERIFIED"))
+        self.assertLess(cleanup.index("onReadback(size, hash)"), cleanup.index("throw ExportReadbackMismatch()"))
+        self.assertIn("onCopied(copied)", writer)
+        self.assertIn("diagnostics.recordInputForRun(runId, input)", activity)
+        self.assertIn("monitorRepository.addDisplayLog", activity)
+        self.assertIn("exportObservationOrigin?.takeIf { it.first == name }", activity)
+        self.assertIn("NON_PAGE_EXPORT_TRANSACTION", manager)
         self.assertIn("savedInstanceState?.getString(EXPORT_PICKER_NAME)", activity)
         self.assertIn("outState.putString(EXPORT_PICKER_NAME, it)", activity)
         self.assertIn("name != expectedName", manager)

@@ -938,6 +938,174 @@ class RunDiagnosticsStabilityTest {
         assertNull(SessionSampleArchiveManager.loadPendingExport(directory))
     }
 
+    @Test fun exportDeliveryObservesRealCopyAndReadbackWithoutAuthorizingFailedCleanup() {
+        val manager = SessionSampleArchiveManager
+        val root = temporary.newFolder("export-delivery-observation")
+        val directory = File(root, "exports")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        val samples = File(root, "samples").apply { mkdirs() }
+        combinedArchiveSample(samples, "first", "none")
+        manager.prepareFreshExport(directory)
+        val archive = File(directory, "Freedom-运行诊断与会话采集-20261204-120000-003.zip")
+        val receipt = manager.createExportBundle(manager.listSealedArchives(samples), runs, archive, includeAllDiagnostics = true)
+        val pending = manager.savePendingExport(archive, receipt)
+        val observations = mutableListOf<Long>()
+        // Copy returned its real byte count, but the provider failed while closing.
+        val failedClose = runCatching {
+            manager.writePendingExport(pending, onCopied = observations::add) {
+                object : java.io.ByteArrayOutputStream() {
+                    override fun close() { throw java.io.IOException("injected close failure") }
+                }
+            }
+        }
+        assertTrue(failedClose.isFailure)
+        assertEquals(listOf(pending.sizeBytes), observations)
+        assertTrue(archive.exists())
+        assertTrue(File(samples, "first.zip").exists())
+
+        val original = archive.readBytes()
+        val altered = original.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        val variants = listOf(byteArrayOf(), original.copyOf(original.size - 1), altered)
+        for (bytes in variants) {
+            var measured: Pair<Long, String>? = null
+            var verified = false
+            var historyEntered = false
+            val failure = runCatching {
+                manager.cleanupAfterVerifiedExport(receipt, bytes.inputStream(), samples, runs,
+                    expectedBytes = pending.sizeBytes,
+                    onReadback = { length, hash -> measured = length to hash },
+                    onVerified = { verified = true }) {
+                    historyEntered = true
+                    it(emptySet())
+                }
+            }
+            assertTrue(failure.exceptionOrNull() is SessionSampleArchiveManager.ExportReadbackMismatch)
+            assertEquals(bytes.size.toLong(), requireNotNull(measured).first)
+            assertNotEquals(receipt.zipSha256, requireNotNull(measured).second)
+            assertFalse(verified)
+            assertFalse(historyEntered)
+            assertTrue(File(samples, "first.zip").exists())
+            assertTrue(archive.exists())
+        }
+        var measuredBrokenRead = false
+        var verifiedBrokenRead = false
+        val unreadable = runCatching {
+            manager.cleanupAfterVerifiedExport(receipt, object : java.io.InputStream() {
+                override fun read(): Int { throw java.io.IOException("injected readback failure") }
+            }, samples, runs, expectedBytes = pending.sizeBytes,
+                onReadback = { _, _ -> measuredBrokenRead = true },
+                onVerified = { verifiedBrokenRead = true }) { fail("unreadable target must not enter cleanup") }
+        }
+        assertTrue(unreadable.isFailure)
+        assertFalse(measuredBrokenRead)
+        assertFalse(verifiedBrokenRead)
+
+        // A successful copy and readback do not authorize deletion of a source changed after export.
+        val source = File(samples, "first.zip")
+        source.appendBytes(byteArrayOf(1))
+        val order = mutableListOf<String>()
+        val saved = File(root, "saved.zip")
+        manager.writePendingExport(pending, onCopied = { order += "copy:$it" }) { saved.outputStream() }
+        val result = manager.cleanupAfterVerifiedExport(receipt, saved.inputStream(), samples, runs,
+            expectedBytes = pending.sizeBytes,
+            onReadback = { bytes, hash ->
+                assertEquals(receipt.zipSha256, hash)
+                order += "readback:$bytes"
+            }, onVerified = { order += "verified" }) {
+            order += "cleanup"
+            it(emptySet())
+        }
+        assertEquals(listOf("copy:${pending.sizeBytes}", "readback:${pending.sizeBytes}", "verified", "cleanup"), order)
+        assertEquals(0, result.deleted)
+        assertEquals(1, result.retained)
+        assertTrue(source.exists())
+    }
+
+    @Test fun exportObservationUsesMeasuredFactsAndNeverLeaksUnrelatedContext() {
+        val manager = SessionSampleArchiveManager
+        val name = "Freedom-运行诊断与会话采集-20261204-120000-003.zip"
+        val failure = manager.exportObservation(name,
+            SessionSampleArchiveManager.ExportStage.FAILED,
+            SessionSampleArchiveManager.ExportPhase.READBACK,
+            SessionSampleArchiveManager.ExportOutcome.FAILED,
+            SessionSampleArchiveManager.ExportFacts(expectedBytes = 64L, copiedBytes = 64L,
+                readbackBytes = 0L, verified = false,
+                destination = SessionSampleArchiveManager.DestinationDisposition.NOT_REMOVED,
+                errorType = "ExportReadbackMismatch"))
+        assertEquals("EXPORT_FAILED", failure.eventType)
+        assertEquals("COLLECTION_EXPORT", failure.taskId)
+        assertEquals("export-20261204-120000-003", failure.traceId)
+        assertEquals(failure.traceId, failure.requestId)
+        assertEquals(RunLogCategory.ARCHIVE, failure.category)
+        assertEquals(RunLogLevel.ERROR, failure.level)
+        assertEquals("READBACK", failure.reason)
+        assertEquals("FAILED", failure.result)
+        assertEquals("NON_PAGE_EXPORT_TRANSACTION", failure.evidenceMissingReason)
+        assertNull(failure.windowId)
+        assertNull(failure.packageName)
+        assertNull(failure.pageGeneration)
+        assertTrue(failure.message.contains("expectedBytes=64;copiedBytes=64;readbackBytes=0"))
+        assertTrue(failure.message.contains("destinationDisposition=NOT_REMOVED"))
+        val unknown = manager.exportObservation("content://private/user/path",
+            SessionSampleArchiveManager.ExportStage.FAILED,
+            SessionSampleArchiveManager.ExportPhase.WRITE,
+            SessionSampleArchiveManager.ExportOutcome.FAILED,
+            SessionSampleArchiveManager.ExportFacts(errorType = "/private/path", expectedSha256 = "secret"))
+        assertNull(unknown.traceId)
+        assertNull(unknown.errorType)
+        assertTrue(unknown.message.contains("copiedBytes=UNOBSERVED;readbackBytes=UNOBSERVED"))
+        assertFalse(unknown.message.contains("private"))
+        assertFalse(unknown.message.contains("secret"))
+        val cancelled = manager.exportObservation(name, SessionSampleArchiveManager.ExportStage.CANCELLED,
+            SessionSampleArchiveManager.ExportPhase.PICKER_CALLBACK, SessionSampleArchiveManager.ExportOutcome.CANCELLED)
+        assertEquals(RunLogLevel.INFO, cancelled.level)
+        assertEquals("CANCELLED", cancelled.result)
+    }
+
+    @Test fun nonPageExportFaultNeverUsesBusinessScreenshotAndOnlyExactRetryClosesIncident() {
+        val manager = SessionSampleArchiveManager
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        val directory = temporary.newFolder("export-incident")
+        val captures = mutableListOf<Long>()
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { captures.add(it.sequence); byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val name = "Freedom-运行诊断与会话采集-20261204-120000-004.zip"
+        val other = "Freedom-运行诊断与会话采集-20261204-120000-005.zip"
+        fun event(sequence: Long, archive: String, stage: SessionSampleArchiveManager.ExportStage,
+                  outcome: SessionSampleArchiveManager.ExportOutcome) =
+            manager.exportObservation(archive, stage, SessionSampleArchiveManager.ExportPhase.READBACK, outcome)
+                .toEvent("run", sequence, 100L + sequence, sequence)
+        val failed = event(1L, name, SessionSampleArchiveManager.ExportStage.FAILED, SessionSampleArchiveManager.ExportOutcome.FAILED)
+        assertTrue(policy.isNonPageExport(failed))
+        assertFalse(policy.isNonPageExport(failed.copy(component = "AiReply")))
+        assertFalse(policy.isNonPageExport(failed.copy(windowId = 1)))
+        assertFalse(policy.isNonPageExport(failed.copy(severitySource = RunLogSeveritySource.LEGACY_INFERRED)))
+        val key = requireNotNull(policy.transactionKey(failed))
+        assertEquals("EXPORT", key.family)
+        store.observe(failed, emptyList())
+        assertTrue(tasks.isEmpty())
+        assertEquals("CAPTURE_NOT_APPLICABLE", captureStatus(directory, 1L).getString("status"))
+        assertEquals("NON_PAGE_EXPORT_TRANSACTION", captureStatus(directory, 1L).getString("reason"))
+        val unrelated = event(2L, other, SessionSampleArchiveManager.ExportStage.COMPLETED, SessionSampleArchiveManager.ExportOutcome.SUCCEEDED)
+        assertNull(policy.outcome(unrelated, key))
+        store.observe(unrelated, emptyList())
+        val retry = event(3L, name, SessionSampleArchiveManager.ExportStage.RETRY_REQUESTED, SessionSampleArchiveManager.ExportOutcome.SUCCEEDED)
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RECOVERING, policy.outcome(retry, key))
+        store.observe(retry, emptyList())
+        val completed = event(4L, name, SessionSampleArchiveManager.ExportStage.COMPLETED, SessionSampleArchiveManager.ExportOutcome.SUCCEEDED)
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED, policy.outcome(completed, key))
+        store.observe(completed, emptyList())
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("NON_PAGE_EXPORT_TRANSACTION", JSONObject(File(directory,
+            "incidents/incident-1/node_tree_status.json").readText()).getString("reason"))
+        assertFalse(File(directory, "incidents/incident-1/screenshot.png").exists())
+        assertTrue(captures.isEmpty())
+        assertEquals(1L, store.stats.captured)
+    }
+
     private fun combinedArchiveSample(root: File, id: String, diagnostic: String) {
         ZipOutputStream(File(root, "$id.zip").outputStream()).use { zip ->
             fun entry(name: String, body: String) {

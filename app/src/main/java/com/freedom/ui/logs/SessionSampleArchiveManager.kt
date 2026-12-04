@@ -1,6 +1,9 @@
 package com.freedom.ui.logs
 
 import java.io.BufferedOutputStream
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -106,6 +109,78 @@ internal object SessionSampleArchiveManager {
     private const val PENDING_NAME = "pending.json"
     private val exportNamePattern = Regex("""Freedom-运行诊断与会话采集-\d{8}-\d{6}-\d{3}\.zip""")
 
+    // Observation only: this vocabulary cannot authorize writing, cleanup or retry.
+    enum class ExportStage {
+        STARTED, ARCHIVE_VERIFIED, PICKER_OPENED, PICKER_STATE_RESTORED, PICKER_RETURNED,
+        TRANSACTION_RESTORED, RETRY_REQUESTED, WRITE_STARTED, WRITE_COMPLETED,
+        READBACK_MEASURED, READBACK_VERIFIED, CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
+    }
+    enum class ExportPhase {
+        PREPARE, PACKAGING, SNAPSHOT_PUBLISH, PICKER_LAUNCH, PICKER_CALLBACK,
+        TRANSACTION_RESTORE, RETRY_LOAD, WRITE, READBACK, CLEANUP
+    }
+    enum class ExportOutcome { OBSERVED, SUCCEEDED, FAILED, PARTIAL, CANCELLED, REJECTED }
+    enum class DestinationDisposition { NOT_ATTEMPTED, REMOVED, NOT_REMOVED, UNCONFIRMED, VERIFIED_RETAINED }
+    data class ExportFacts(
+        val expectedBytes: Long? = null,
+        val expectedSha256: String? = null,
+        val copiedBytes: Long? = null,
+        val readbackBytes: Long? = null,
+        val readbackSha256: String? = null,
+        val verified: Boolean? = null,
+        val destination: DestinationDisposition? = null,
+        val cleanup: CleanupResult? = null,
+        val displayCleared: Boolean? = null,
+        val pickerResultCode: Int? = null,
+        val errorType: String? = null
+    )
+
+    /** Only generated transaction identities and measured facts enter the existing observation sink.
+     * No destination URI, source paths, exception message, chat content or fabricated page context.
+     */
+    fun exportObservation(
+        archiveName: String?,
+        stage: ExportStage,
+        phase: ExportPhase,
+        outcome: ExportOutcome = ExportOutcome.OBSERVED,
+        facts: ExportFacts = ExportFacts()
+    ): RunDiagnosticInput {
+        val id = archiveName?.takeIf(exportNamePattern::matches)
+            ?.removePrefix("Freedom-运行诊断与会话采集-")?.removeSuffix(".zip")?.let { "export-$it" }
+        val errorType = facts.errorType?.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) }
+        val expectedHash = facts.expectedSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val readbackHash = facts.readbackSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val type = "EXPORT_" + stage.name
+        val level = when (outcome) {
+            ExportOutcome.FAILED -> RunLogLevel.ERROR
+            ExportOutcome.PARTIAL, ExportOutcome.REJECTED -> RunLogLevel.WARN
+            else -> RunLogLevel.INFO
+        }
+        val message = buildString {
+            append(type).append(";scope=GLOBAL_EXPORT;transaction=").append(id ?: "UNOBSERVED")
+            append(";phase=").append(phase.name).append(";outcome=").append(outcome.name)
+            append(";expectedBytes=").append(facts.expectedBytes ?: "UNOBSERVED")
+            append(";copiedBytes=").append(facts.copiedBytes ?: "UNOBSERVED")
+            append(";readbackBytes=").append(facts.readbackBytes ?: "UNOBSERVED")
+            expectedHash?.let { append(";expectedSha256=").append(it) }
+            readbackHash?.let { append(";readbackSha256=").append(it) }
+            facts.verified?.let { append(";verified=").append(it) }
+            facts.destination?.let { append(";destinationDisposition=").append(it.name) }
+            facts.pickerResultCode?.let { append(";pickerResultCode=").append(it) }
+            facts.cleanup?.let {
+                append(";deleted=").append(it.deleted).append(";retained=").append(it.retained)
+                append(";cleanupFailed=").append(it.failed)
+            }
+            facts.displayCleared?.let { append(";displayCleared=").append(it) }
+            errorType?.let { append(";errorType=").append(it) }
+        }
+        return RunDiagnosticInput(eventType = type, level = level, category = RunLogCategory.ARCHIVE,
+            component = "CollectionExport", message = message, taskId = "COLLECTION_EXPORT",
+            traceId = id, requestId = id, actionId = id, result = outcome.name, reason = phase.name,
+            errorType = errorType, evidenceMissingReason = if (level == RunLogLevel.ERROR || level == RunLogLevel.WARN)
+                "NON_PAGE_EXPORT_TRANSACTION" else null)
+    }
+
     private fun pendingName(directory: File): String? {
         val marker = File(directory, PENDING_NAME)
         if (!marker.isFile) return null
@@ -183,10 +258,13 @@ internal object SessionSampleArchiveManager {
     }
 
     /** Verify before opening the destination; the stream owner always closes it on failure. */
-    fun writePendingExport(pending: PendingExport, openOutput: () -> OutputStream): Long {
+    fun writePendingExport(pending: PendingExport, onCopied: (Long) -> Unit = {},
+                           openOutput: () -> OutputStream): Long {
         verifyPendingArchive(pending)
         return openOutput().use { output ->
             val copied = pending.archive.inputStream().use { it.copyTo(output) }
+            // Submitted bytes are known even if flush/close later fails; never equate them to readback.
+            onCopied(copied)
             check(copied == pending.sizeBytes && copied > 0L) { "ZIP 实际复制字节数不一致" }
             output.flush()
             copied
@@ -304,10 +382,12 @@ internal object SessionSampleArchiveManager {
         sampleRoot: File,
         diagnosticsRunsDirectory: File,
         expectedBytes: Long? = null,
+        onReadback: (Long, String) -> Unit = { _, _ -> },
         onVerified: () -> Unit = {},
         withSealedHistory: ((Set<String>) -> Unit) -> Unit
     ): CleanupResult {
         val (hash, size) = savedZip.use(::digestAndSize)
+        onReadback(size, hash)
         if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)
             throw ExportReadbackMismatch()
         onVerified()
