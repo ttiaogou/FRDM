@@ -776,7 +776,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                 uiWriteAuthorization.permitsBound(UiWriteScope.AI_COMPOSER, lease) ||
                     uiWriteAuthorization.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease)
             },
-            captureOcrTaskLease = { root.taskCoordinator.currentLease() }
+            captureOcrTaskLease = { root.taskCoordinator.currentLease() },
+            isBrowseLocationRecoveryWindow = { windowId -> accountBrowseWorkflow.isLocationRecoveryWindow(windowId) }
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
@@ -1167,6 +1168,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                         val attached = notification.attachedSelfNavigation
                         if (attached != null) aiReplyObservationRuntime.onSelfNavigationAttached(attached)
                         else aiReplyObservationRuntime.onUnmatchedNavigationObserved(notification.activityClass)
+                    } else if (runSessionCoordinator.isRuntimeObserving(RunMode.ACCOUNT_BROWSE)) {
+                        notification.attachedSelfNavigation?.let(accountBrowseWorkflow::onSelfNavigationAttached)
                     }
                 }
             }

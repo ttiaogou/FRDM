@@ -123,6 +123,60 @@ class BrowseGoldenClosureTest {
         verifySilentExternalWindowRecovery()
         verifyDynamicContentReturnAfterObstruction()
         verifyUnattributedInteractionKeepsRecoveryEvidence()
+        verifyLocationRecoveryRequiresLiveCardNavigation()
+    }
+
+    private fun verifyLocationRecoveryRequiresLiveCardNavigation() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val noAction: () -> Unit = { error("Read-only recovery must not dispatch") }
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { 7L },
+            recoveryTransactionManager = UnifiedRecoveryTransactionManager({ 7L })
+        )
+        val source = com.freedom.core.accessibility.api.WindowRef("pkg", "feed", 15L, 275)
+        val destination = com.freedom.core.accessibility.api.WindowRef("pkg", "location", 16L, 367)
+        val transition = com.freedom.core.accessibility.events.SelfNavigationTransition(
+            "registered-action", 15L, "location", 16L, 367, 1002L)
+        runtime.session.sourceFingerprint = "source"
+        runtime.session.sourceSnapshot = "original-position"
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        runtime.recordCardEntryDispatch(source, 1000L)
+        runtime.attachCardNavigation(transition.copy(sourcePageGeneration = 14L))
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        runtime.attachCardNavigation(transition)
+        runtime.completeCardEntryDispatch()
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        assertTrue(runtime.isLocationRecoveryWindow(destination))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(generation = 17L)))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(windowId = 368)))
+        val page = BrowsePageEvidence("pkg", "location", BrowsePageKind.LOCATION_FEED,
+            "location-window", 100, "fresh", locationWindow = destination)
+        assertFalse(page.pageKind.isDynamicContent)
+        runtime.observeRecoveryPage(page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page.copy(
+            locationWindow = destination.copy(generation = 17L)), true, 100L, 1001L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+        assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+        assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, runtime.phase)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        runtime.clearCardEntryEvidence()
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        assertEquals("original-position", runtime.session.sourceSnapshot)
     }
 
     private fun verifyUnattributedInteractionKeepsRecoveryEvidence() {

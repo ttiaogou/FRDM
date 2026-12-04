@@ -14,7 +14,9 @@ data class BrowsePageEvidence(
     val nodeCount: Int = 0,
     val windowAvailable: Boolean = true,
     val windowId: Int? = null,
-    val windowSessionKey: String? = null
+    val windowSessionKey: String? = null,
+    /** Fresh window for a verified non-content location page. */
+    val locationWindow: WindowRef? = null
 )
 
 enum class BrowsePageKind {
@@ -24,6 +26,7 @@ enum class BrowsePageKind {
     DETAIL,
     IMAGE_VIEWER,
     VIDEO_VIEWER,
+    LOCATION_FEED,
     OTHER;
 
     /** All confirmed dynamic content uses the same detail lifecycle; image paging stays image-only. */
@@ -79,7 +82,9 @@ data class FeedCardCandidate(
     val cardType: FeedCardType,
     val fingerprint: String,
     /** Exact target window from which [bounds] were captured. */
-    val targetWindow: WindowRef? = null
+    val targetWindow: WindowRef? = null,
+    /** Positive content region, never the full card or arbitrary residual whitespace. */
+    val safeTapBounds: ScreenRect? = null
 )
 
 enum class FeedCardType {

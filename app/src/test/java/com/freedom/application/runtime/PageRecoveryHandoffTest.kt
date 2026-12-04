@@ -1,6 +1,7 @@
 package com.freedom.application.runtime
 
 import com.freedom.adapters.social.momo.MomoNavigationController
+import com.freedom.adapters.social.momo.MomoDynamicCardSelector
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintPolicy
 import com.freedom.adapters.social.momo.MomoDynamicDetailFingerprintSignals
@@ -107,6 +108,45 @@ class PageRecoveryHandoffTest {
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
         }
+    }
+
+    @Test fun dynamicCardBodyDoesNotIncludeLocationAuthorOrInteractionTargets() {
+        // Geometry is normalized from the complete location-page row (page-2);
+        // text-bearing body is an explicit candidate, not an assertion about redacted text.
+        fun fact(path: List<Int>, kind: String, bounds: ScreenRect, click: Boolean = false,
+                 count: Int = 0, body: Boolean = false, other: Boolean = false) =
+            MomoDynamicCardSelector.CardNodeFact(path, kind, bounds, clickable = click,
+                childCount = count, bodyText = body, otherInteraction = other)
+        val root = ScreenRect(0, 517, 1080, 1534)
+        val body = ScreenRect(38, 704, 1042, 756)
+        val facts = listOf(
+            fact(emptyList(), "FrameLayout", root, true, 1),
+            fact(listOf(0), "ViewGroup", root, count = 4),
+            fact(listOf(0,0), "ViewGroup", ScreenRect(0,555,1080,683), count = 2),
+            fact(listOf(0,0,0), "FrameLayout", ScreenRect(25,555,153,683), true, 1),
+            fact(listOf(0,0,0,0), "ImageView", ScreenRect(37,567,140,670)),
+            fact(listOf(0,0,1), "TextView", ScreenRect(161,568,313,624), true),
+            fact(listOf(0,1), "ViewGroup", ScreenRect(0,704,1080,1328), count = 2),
+            fact(listOf(0,1,0), "View", body, true, body = true),
+            fact(listOf(0,1,1), "ImageView", ScreenRect(38,777,348,1328), true),
+            fact(listOf(0,2), "View", ScreenRect(38,1349,1080,1390), true),
+            fact(listOf(0,3), "ViewGroup", ScreenRect(0,1408,1080,1511), count = 3),
+            fact(listOf(0,3,0), "FrameLayout", ScreenRect(13,1408,220,1511), true),
+            fact(listOf(0,3,1), "ViewGroup", ScreenRect(233,1408,440,1511), true),
+            fact(listOf(0,3,2), "ViewGroup", ScreenRect(484,1408,691,1511), true)
+        )
+        assertEquals(body, MomoDynamicCardSelector.safeBodyBounds(facts, true))
+        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts, false))
+        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts.map {
+            if (it.path == listOf(0,1,0)) it.copy(bodyText = false) else it
+        }, true))
+        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts.map {
+            if (it.path == listOf(0,1,0)) it.copy(otherInteraction = true) else it
+        }, true))
+        val overlap = fact(listOf(0,4), "ViewGroup", ScreenRect(38,704,338,756), true)
+        assertEquals(ScreenRect(338,704,1042,756),
+            MomoDynamicCardSelector.safeBodyBounds(facts + overlap, true))
+        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts + overlap.copy(bounds = body), true))
     }
 
     @Test fun homeRefreshTargetRequiresLiveExactBottomBarAndLabelGeometry() {

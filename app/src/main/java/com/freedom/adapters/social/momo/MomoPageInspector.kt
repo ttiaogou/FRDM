@@ -216,6 +216,57 @@ internal class MomoPageInspector(
         return MomoAlternativeFingerprintPolicy.firstMatch(paths)
     }
 
+    /** The observed location page has a distinct title/header and a place-information first row.
+     * This is a recovery-only page, not a normal post or a general feed route. */
+    fun hasLocationFeedFingerprint(root: AccessibilityNodeInfo): Boolean {
+        if (root.packageName?.toString() != config.targetPackage) return false
+        val scan = scanPageFacts(root, pruneDynamicDetailPayload = true)
+        if (scan.truncated) return false
+        val nodes = scan.nodes.filter { it.visible }
+        val width = context.resources.displayMetrics.widthPixels
+        val height = context.resources.displayMetrics.heightPixels
+        if (width <= 0 || height <= 0) return false
+        fun children(node: PageNodeFact) = nodes.filter {
+            it.path.size == node.path.size + 1 && it.path.isDescendantOf(node.path)
+        }
+        val title = nodes.singleOrNull { it.className == "TextView" && it.text.trim() == "地点动态" &&
+            it.bounds.top < height * .10f && !it.clickable } ?: return false
+        val header = nodes.singleOrNull { group ->
+            group.className == "ViewGroup" && group.bounds.width() >= width * .90f &&
+                children(group).let { items ->
+                    items.size == 3 && title in items &&
+                        items.count { it.className == "ImageView" && it.clickable } == 2 &&
+                        items.any { it.className == "ImageView" && it.clickable && it.bounds.right <= title.bounds.left } &&
+                        items.any { it.className == "ImageView" && it.clickable && it.bounds.left >= title.bounds.right }
+                }
+        } ?: return false
+        val headerFrame = nodes.singleOrNull { it.className == "FrameLayout" &&
+            children(it).contains(header) && it.bounds.width() >= width * .90f } ?: return false
+        val content = nodes.singleOrNull { it.className == "ViewGroup" &&
+            it.path.dropLast(1) == headerFrame.path.dropLast(1) &&
+            kotlin.math.abs(it.bounds.top - headerFrame.bounds.bottom) <= height * .03f
+        } ?: return false
+        val list = children(content).singleOrNull { it.className == "RecyclerView" &&
+            it.bounds.width() >= width * .88f && it.bounds.height() >= height * .55f
+        } ?: return false
+        val place = children(list).singleOrNull { it.path.last() == 0 &&
+            it.className == "FrameLayout" && it.clickable && it.bounds.width() >= width * .88f
+        } ?: return false
+        val section = children(place).singleOrNull { it.className == "ViewGroup" } ?: return false
+        val info = children(section).singleOrNull { it.path.last() == 0 && it.className == "FrameLayout" }
+            ?: return false
+        // Place title/address row and directional icon are distinct from an author header.
+        return children(info).any { it.className == "ImageView" } &&
+            children(info).any { group ->
+                group.className == "ViewGroup" && children(group).any { it.className == "TextView" && !it.clickable } &&
+                    children(group).any { address ->
+                        address.className == "ViewGroup" &&
+                            children(address).any { it.className == "ImageView" } &&
+                            children(address).any { it.className == "TextView" && !it.clickable }
+                    }
+            }
+    }
+
     private data class DynamicDetailAnchors(
         val authorAvatarEntry: Boolean,
         val followAction: Boolean,

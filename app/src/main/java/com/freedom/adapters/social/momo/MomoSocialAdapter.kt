@@ -136,7 +136,8 @@ internal class MomoSocialAdapter(
     private val isAiReplyUiOperationOwned: () -> Boolean = { true },
     /** Exact lease captured at model admission; task handoff revokes old async callbacks. */
     private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
-    private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null }
+    private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
+    private val isBrowseLocationRecoveryWindow: (Int) -> Boolean = { false }
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
     ChatDraftSendPort, PrivateChatFollowUpPort {
 
@@ -426,7 +427,9 @@ internal class MomoSocialAdapter(
         commandId: String? = null
     ): TargetAppPageReadiness = pageInspectionComponents.gestureReadinessInspector.inspect(
         root, currentActivity, mode,
-        activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) }
+        activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) },
+        allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE && commandId == null &&
+            isBrowseLocationRecoveryWindow(root.windowId)
     )
 
     // One short-lived exact-command capability for media or text, not a task owner.
@@ -658,15 +661,18 @@ internal class MomoSocialAdapter(
                 currentActivity = activity
             )
         } else null
-        val homeFingerprint = if (readiness.fingerprint == null && detail?.identityConfirmed != true) {
+        val locationFingerprint = readiness.fingerprint == null && detail?.identityConfirmed != true &&
+            browseComponents.pageInspector.hasLocationFeedFingerprint(root)
+        val homeFingerprint = if (readiness.fingerprint == null && detail?.identityConfirmed != true && !locationFingerprint) {
             browseComponents.pageInspector.hasMomoHomePageNavigationFingerprint(root)
         } else false
         val imageBrowserIdentity = if (readiness.fingerprint == null &&
-            detail?.identityConfirmed != true && !homeFingerprint
+            detail?.identityConfirmed != true && !homeFingerprint && !locationFingerprint
         ) confirmedImageBrowserIdentity(root, window) else null
         val fingerprint = when {
             readiness.fingerprint != null -> readiness.fingerprint.signature
             detail?.identityConfirmed == true -> detail.fingerprint.signature
+            locationFingerprint -> "momo-location-feed-v1"
             homeFingerprint -> "momo-home-navigation-v1"
             else -> browseComponents.pageInspector.pageFingerprint(root).signature
         }
@@ -674,6 +680,7 @@ internal class MomoSocialAdapter(
             readiness.fingerprint != null -> BrowsePageKind.DYNAMIC_FEED
             detail?.identityConfirmed == true && detail.videoViewer -> BrowsePageKind.VIDEO_VIEWER
             detail?.identityConfirmed == true -> BrowsePageKind.DETAIL
+            locationFingerprint -> BrowsePageKind.LOCATION_FEED
             homeFingerprint -> BrowsePageKind.HOME
             imageBrowserIdentity != null -> BrowsePageKind.IMAGE_VIEWER
             else -> BrowsePageKind.OTHER
@@ -755,7 +762,7 @@ internal class MomoSocialAdapter(
                 BrowsePageKind.OTHER -> 20
                 BrowsePageKind.HOME -> 85
                 BrowsePageKind.DYNAMIC_FEED, BrowsePageKind.DETAIL -> 100
-                BrowsePageKind.IMAGE_VIEWER, BrowsePageKind.VIDEO_VIEWER -> 100
+                BrowsePageKind.IMAGE_VIEWER, BrowsePageKind.VIDEO_VIEWER, BrowsePageKind.LOCATION_FEED -> 100
             },
             reason = when (kind) {
                 BrowsePageKind.UNKNOWN -> "当前窗口不是目标陌陌窗口"
@@ -763,13 +770,15 @@ internal class MomoSocialAdapter(
                 BrowsePageKind.DETAIL, BrowsePageKind.VIDEO_VIEWER -> detail?.reason.orEmpty()
                 BrowsePageKind.HOME -> "首页导航结构指纹确认"
                 BrowsePageKind.OTHER -> "当前陌陌窗口未匹配已验证的页面结构指纹"
+                BrowsePageKind.LOCATION_FEED -> "地点动态结构已确认；非普通详情，仅可按当前访问证据恢复"
                 BrowsePageKind.IMAGE_VIEWER -> "图片动态内容已通过原有图片浏览器安全检查与当前窗口身份确认"
             },
             nodeCount = when {
                 readiness.fingerprint != null -> readiness.fingerprint.nodeCount
                 detail?.identityConfirmed == true -> detail.fingerprint.nodeCount
                 else -> 0
-            }
+            },
+            locationWindow = window.takeIf { kind == BrowsePageKind.LOCATION_FEED }
         )
     } ?: BrowsePageEvidence(
         packageName = "",
@@ -1000,11 +1009,14 @@ internal class MomoSocialAdapter(
             try {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
-                if (bounds.isEmpty) null else FeedCardCandidate(
+                val safe = selection.safeBounds
+                if (bounds.isEmpty || safe == null || selection.targetFingerprint.isBlank() ||
+                    !accessibilityGateway.isWindowCurrent(window)) null else FeedCardCandidate(
                     bounds = bounds.toScreenRect(),
                     cardType = FeedCardType.NORMAL_SOCIAL,
-                    fingerprint = "${safeString { node.className?.toString().orEmpty() }}@${bounds.toShortString()}",
-                    targetWindow = window
+                    fingerprint = selection.targetFingerprint,
+                    targetWindow = window,
+                    safeTapBounds = safe
                 )
             } finally {
                 runCatching { node.recycle() }

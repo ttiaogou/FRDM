@@ -1,6 +1,10 @@
 package com.freedom.adapters.social.momo
 
 import android.graphics.Rect
+import android.text.Spanned
+import android.text.style.ClickableSpan
+import com.freedom.core.accessibility.api.ScreenRect
+import java.security.MessageDigest
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
 import java.util.Locale
@@ -18,13 +22,17 @@ object MomoDynamicCardSelector {
         val skippedLiveStreamCount: Int,
         val skippedAdvertisementCount: Int,
         val skippedUnknownCount: Int,
-        val reason: String
+        val reason: String,
+        val safeBounds: ScreenRect? = null,
+        val targetFingerprint: String = ""
     )
 
     private data class CardContentInspection(
         val isLiveStream: Boolean,
         val isAdvertisement: Boolean,
-        val hasKnownNormalStructure: Boolean
+        val hasKnownNormalStructure: Boolean,
+        val safeBounds: ScreenRect? = null,
+        val targetFingerprint: String = ""
     )
 
     private val liveRoomMarkers = listOf(
@@ -83,6 +91,8 @@ object MomoDynamicCardSelector {
         var bestNode: AccessibilityNodeInfo? = null
         var bestTop = Int.MAX_VALUE
         var bestArea = 0L
+        var bestSafeBounds: ScreenRect? = null
+        var bestFingerprint = ""
 
         for (index in 0 until childCount) {
             val child = runCatching { scrollNode.getChild(index) }.getOrNull() ?: continue
@@ -99,7 +109,7 @@ object MomoDynamicCardSelector {
                 if (!listBounds.contains(bounds)) continue
 
                 inspected++
-                val content = inspectCardContent(child)
+                val content = inspectCardContent(child, index)
                 if (content.isLiveStream) {
                     skippedLive++
                     continue
@@ -114,7 +124,8 @@ object MomoDynamicCardSelector {
                     continue
                 }
 
-                if (!content.hasKnownNormalStructure) {
+                if (!content.hasKnownNormalStructure || content.safeBounds == null ||
+                    content.targetFingerprint.isBlank()) {
                     skippedUnknown++
                     continue
                 }
@@ -125,6 +136,8 @@ object MomoDynamicCardSelector {
                     bestNode = AccessibilityNodeInfo.obtain(child)
                     bestTop = bounds.top
                     bestArea = area
+                    bestSafeBounds = content.safeBounds
+                    bestFingerprint = content.targetFingerprint
                 }
             } finally {
                 runCatching { child.recycle() }
@@ -132,7 +145,7 @@ object MomoDynamicCardSelector {
         }
 
         val reason = when {
-            bestNode != null -> "已找到具有可识别社交卡片结构、且未命中广告或直播标记的候选动态"
+            bestNode != null -> "已找到普通候选及独立复核的正文安全区域；未命中原广告或直播标记"
             inspected == 0 -> "列表中没有满足尺寸、可见性和可点击条件的完整卡片"
             skippedAds + skippedLive + skippedUnknown == inspected ->
                 "所有候选均为广告、直播或无法确认类型的卡片，已全部跳过"
@@ -145,82 +158,191 @@ object MomoDynamicCardSelector {
             skippedLiveStreamCount = skippedLive,
             skippedAdvertisementCount = skippedAds,
             skippedUnknownCount = skippedUnknown,
-            reason = reason
+            reason = reason,
+            safeBounds = bestSafeBounds,
+            targetFingerprint = bestFingerprint
         )
     }
 
-    private fun inspectCardContent(card: AccessibilityNodeInfo): CardContentInspection {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(AccessibilityNodeInfo.obtain(card))
+    /** Snapshot-local facts, never retained Android handles. Text is hashed, not logged. */
+    internal data class CardNodeFact(
+        val path: List<Int>,
+        val kind: String,
+        val bounds: ScreenRect,
+        val visible: Boolean = true,
+        val enabled: Boolean = true,
+        val clickable: Boolean = false,
+        val otherInteraction: Boolean = false,
+        val childCount: Int = 0,
+        val bodyText: Boolean = false
+    )
+
+    private fun ScreenRect.contains(other: ScreenRect): Boolean =
+        !isEmpty && !other.isEmpty && left <= other.left && top <= other.top &&
+            right >= other.right && bottom >= other.bottom
+
+    private fun CardNodeFact.isDescendantOf(parent: CardNodeFact): Boolean =
+        path.size > parent.path.size && path.take(parent.path.size) == parent.path
+
+    private fun subtract(rect: ScreenRect, blocker: ScreenRect): List<ScreenRect> {
+        val left = maxOf(rect.left, blocker.left)
+        val top = maxOf(rect.top, blocker.top)
+        val right = minOf(rect.right, blocker.right)
+        val bottom = minOf(rect.bottom, blocker.bottom)
+        if (left >= right || top >= bottom) return listOf(rect)
+        return listOf(
+            ScreenRect(rect.left, rect.top, rect.right, top),
+            ScreenRect(rect.left, bottom, rect.right, rect.bottom),
+            ScreenRect(rect.left, top, left, bottom),
+            ScreenRect(right, top, rect.right, bottom)
+        ).filterNot { it.isEmpty }
+    }
+
+    /**
+     * This is a tap-target contract, not a new ad/live/card classifier. The observed normal
+     * social row contains a sibling author header, content group and interaction row. Only the
+     * wide, labeled, clickable first body leaf is admitted; no whitespace/media-only fallback.
+     * Other descendants, including unlabelled interactive controls, cannot become tap targets.
+     */
+    internal fun safeBodyBounds(facts: List<CardNodeFact>, complete: Boolean): ScreenRect? {
+        if (!complete) return null
+        val root = facts.singleOrNull { it.path.isEmpty() } ?: return null
+        if (!root.visible || !root.enabled || !root.clickable || root.bounds.isEmpty) return null
+        val visible = facts.filter { it.visible && !it.bounds.isEmpty }
+        fun children(parent: CardNodeFact) = visible.filter {
+            it.path.size == parent.path.size + 1 && it.isDescendantOf(parent)
+        }.sortedBy { it.path.last() }
+        fun wide(node: CardNodeFact) = node.bounds.width >= root.bounds.width * .65f
+        fun authorHeader(node: CardNodeFact): Boolean {
+            if (node.kind != "ViewGroup" || !wide(node)) return false
+            val descendants = visible.filter { it.isDescendantOf(node) }
+            val avatars = descendants.filter { it.kind == "ImageView" && it.bounds.width > 0 }
+            return descendants.any { it.kind == "TextView" && it.clickable } &&
+                avatars.any { image -> descendants.any { owner ->
+                    owner.clickable && image.isDescendantOf(owner) && owner.bounds.contains(image.bounds)
+                } || image.clickable }
+        }
+        fun interactionRow(node: CardNodeFact): Boolean =
+            node.kind == "ViewGroup" && wide(node) && visible.any { shell ->
+                (shell == node || shell.isDescendantOf(node)) &&
+                    children(shell).count { it.clickable && it.enabled } >= 3
+            }
+        val bodies = visible.filter { parent ->
+            parent.kind == "ViewGroup" && wide(parent) && root.bounds.contains(parent.bounds)
+        }.flatMap { shell ->
+            val siblings = children(shell)
+            siblings.mapNotNull { body ->
+                if (body.kind != "ViewGroup" || !wide(body) ||
+                    siblings.none { it.bounds.bottom <= body.bounds.top && authorHeader(it) } ||
+                    siblings.none { it.bounds.top >= body.bounds.bottom && interactionRow(it) }
+                ) return@mapNotNull null
+                children(body).firstOrNull()?.takeIf {
+                    it.path.last() == 0 && it.kind in setOf("View", "TextView") &&
+                        it.clickable && it.enabled && !it.otherInteraction &&
+                        it.bodyText && it.childCount == 0 && wide(it) &&
+                        body.bounds.contains(it.bounds) && root.bounds.contains(it.bounds)
+                }
+            }
+        }.distinctBy { it.path }
+        val body = bodies.singleOrNull() ?: return null
+        // Subtract every other visible non-ancestor node, not just named controls.
+        // Ancestors only define the containing card/body; siblings and overlays may intercept.
+        var regions = listOf(body.bounds)
+        for (blocker in visible) {
+            if (blocker.path == body.path || body.isDescendantOf(blocker)) continue
+            regions = regions.flatMap { subtract(it, blocker.bounds) }
+            // Bound geometric work; never fall back to the whole card.
+            if (regions.size > MAX_CONTENT_NODES_PER_CARD || regions.isEmpty()) return null
+        }
+        return regions.filter { it.width > 1 && it.height > 1 }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+    }
+
+    private fun inspectCardContent(card: AccessibilityNodeInfo, cardIndex: Int): CardContentInspection {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, List<Int>>>()
+        queue.add(AccessibilityNodeInfo.obtain(card) to emptyList())
+        val facts = ArrayList<CardNodeFact>()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val deadline = System.nanoTime() + 350_000_000L
         var visited = 0
+        var complete = true
         var hasVisibleContentText = false
         var hasVisibleMedia = false
         var hasSocialAction = false
         var isLiveStream = false
         var isAdvertisement = false
-
+        val cardWindow = card.windowId
+        val cardPackage = card.packageName?.toString()
         try {
-            while (queue.isNotEmpty() && visited < MAX_CONTENT_NODES_PER_CARD) {
-                val node = queue.removeFirst()
+            while (queue.isNotEmpty() && visited < MAX_CONTENT_NODES_PER_CARD &&
+                System.nanoTime() < deadline) {
+                val (node, path) = queue.removeFirst()
                 visited++
                 try {
-                    if (runCatching { node.isVisibleToUser }.getOrDefault(false)) {
-                        val text = runCatching { node.text?.toString().orEmpty() }.getOrDefault("")
-                        val description = runCatching {
-                            node.contentDescription?.toString().orEmpty()
-                        }.getOrDefault("")
-
-                        if (containsAdvertisementMarker(text) || containsAdvertisementMarker(description)) {
-                            isAdvertisement = true
-                        }
-                        if (containsLiveRoomMarker(text) || containsLiveRoomMarker(description)) {
-                            isLiveStream = true
-                        }
-
-                        if (text.isNotBlank() || description.isNotBlank()) {
-                            if (isSocialActionText(text) || isSocialActionText(description)) {
-                                hasSocialAction = true
-                            }
-                            if (isMeaningfulCardText(text) || isMeaningfulCardText(description)) {
-                                hasVisibleContentText = true
-                            }
-                        }
-
-                        val className = runCatching { node.className?.toString().orEmpty() }
-                            .getOrDefault("")
-                        if (isVisibleMediaNode(className, node)) {
-                            hasVisibleMedia = true
-                        }
+                    if (node.windowId != cardWindow || node.packageName?.toString() != cardPackage) {
+                        complete = false
+                        break
                     }
-
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    val visible = node.isVisibleToUser
+                    val textValue = node.text
+                    val text = textValue?.toString().orEmpty()
+                    val description = node.contentDescription?.toString().orEmpty()
+                    val kind = node.className?.toString().orEmpty().substringAfterLast('.')
+                    val childCount = node.childCount
+                    val hasSpans = textValue is Spanned &&
+                        textValue.getSpans(0, textValue.length, ClickableSpan::class.java).isNotEmpty()
+                    val otherInteraction = node.isEditable || node.isLongClickable ||
+                        node.isContextClickable || node.isCheckable || node.isScrollable || hasSpans
+                    val bodyLabel = sequenceOf(text, description).any { value ->
+                        isMeaningfulCardText(value) && !isSocialActionText(value) &&
+                            value.trim() !in setOf("看直播", "去聊天室", "地点", "定位", "关注", "加入")
+                    }
+                    val fact = CardNodeFact(path, kind,
+                        ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                        visible, node.isEnabled, node.isClickable, otherInteraction, childCount, bodyLabel)
+                    facts += fact
+                    // The value is used only to reject stale geometry/content at real dispatch.
+                    digest.update((fact.toString() + "\u0000" + node.viewIdResourceName.orEmpty() +
+                        "\u0000" + text + "\u0000" + description + "\u0001").toByteArray(Charsets.UTF_8))
+                    if (visible) {
+                        isAdvertisement = isAdvertisement || containsAdvertisementMarker(text) ||
+                            containsAdvertisementMarker(description)
+                        isLiveStream = isLiveStream || containsLiveRoomMarker(text) ||
+                            containsLiveRoomMarker(description)
+                        hasSocialAction = hasSocialAction || isSocialActionText(text) ||
+                            isSocialActionText(description)
+                        hasVisibleContentText = hasVisibleContentText || isMeaningfulCardText(text) ||
+                            isMeaningfulCardText(description)
+                        hasVisibleMedia = hasVisibleMedia || isVisibleMediaNode(kind, node)
+                    }
                     if (isAdvertisement || isLiveStream) break
-
-                    val childCount = runCatching { node.childCount }.getOrDefault(0)
                     for (index in 0 until childCount) {
-                        if (visited + queue.size >= MAX_CONTENT_NODES_PER_CARD) break
-                        val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
-                        queue.add(child)
+                        if (visited + queue.size >= MAX_CONTENT_NODES_PER_CARD ||
+                            System.nanoTime() >= deadline) {
+                            complete = false
+                            break
+                        }
+                        val child = node.getChild(index)
+                        if (child == null) { complete = false; continue }
+                        queue.add(child to (path + index))
                     }
                 } finally {
                     runCatching { node.recycle() }
                 }
             }
+        } catch (_: Exception) {
+            complete = false
         } finally {
-            while (queue.isNotEmpty()) {
-                runCatching { queue.removeFirst().recycle() }
-            }
+            if (queue.isNotEmpty()) complete = false
+            while (queue.isNotEmpty()) runCatching { queue.removeFirst().first.recycle() }
         }
-
-        // Require both an interaction control and actual user/media content.
-        // A large clickable container with arbitrary text or an image is unknown.
-        val hasKnownNormalStructure = hasSocialAction &&
-            (hasVisibleContentText || hasVisibleMedia)
-
-        return CardContentInspection(
-            isLiveStream = isLiveStream,
-            isAdvertisement = isAdvertisement,
-            hasKnownNormalStructure = hasKnownNormalStructure
-        )
+        val normal = hasSocialAction && (hasVisibleContentText || hasVisibleMedia)
+        val safe = if (normal && !isAdvertisement && !isLiveStream) safeBodyBounds(facts, complete) else null
+        val fingerprint = if (safe == null) "" else cardIndex.toString() + ":" +
+            digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return CardContentInspection(isLiveStream, isAdvertisement, normal, safe, fingerprint)
     }
 
     private fun collectAdvertisementBadgeBounds(

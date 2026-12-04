@@ -441,6 +441,44 @@ class AccountBrowseRuntime(
      * away to the feed. Persisted checkpoint restoration still requires its own feed
      * verifier. This method neither changes the phase nor grants a UI lease.
      */
+    fun clearCardEntryEvidence() { session.cardEntryEvidence = null }
+
+    fun recordCardEntryDispatch(source: com.freedom.core.accessibility.api.WindowRef, dispatchedAtUptimeMs: Long) {
+        if (phase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || source.windowId < 0 ||
+            source.packageName != targetPackage() || dispatchedAtUptimeMs < 0L ||
+            session.sourceFingerprint.isBlank() || session.sourceSnapshot.isBlank()) return
+        session.cardEntryEvidence = BrowseCardEntryEvidence(source, currentRunGeneration(), dispatchedAtUptimeMs)
+    }
+
+    fun completeCardEntryDispatch() {
+        session.cardEntryEvidence?.let { session.cardEntryEvidence = it.copy(completed = true) }
+    }
+
+    fun attachCardNavigation(transition: com.freedom.core.accessibility.events.SelfNavigationTransition) {
+        val entry = session.cardEntryEvidence ?: return
+        if (phase !in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) ||
+            entry.runGeneration != currentRunGeneration() || entry.destination != null ||
+            transition.sourcePageGeneration != entry.source.generation ||
+            transition.targetPageGeneration <= entry.source.generation ||
+            transition.targetWindowId < 0 || transition.targetWindowId == entry.source.windowId ||
+            transition.transitionAtUptimeMs < entry.dispatchedAtUptimeMs ||
+            transition.actionId.isBlank() || isTouchActive()) return
+        session.cardEntryEvidence = entry.copy(destination = transition)
+    }
+
+    /** Does not grant a lease; the normal runtime, recovery and global write gates still apply. */
+    fun isLocationRecoveryWindow(window: com.freedom.core.accessibility.api.WindowRef): Boolean {
+        val entry = session.cardEntryEvidence ?: return false
+        val destination = entry.destination ?: return false
+        return isSessionEnabled() && !isTouchActive() && restoredBusinessCheckpoint == null &&
+            phase in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) &&
+            (phase == AccountBrowsePhase.WAIT_FOR_CARD_OPEN || entry.completed) &&
+            entry.runGeneration == currentRunGeneration() && session.sourceFingerprint.isNotBlank() &&
+            session.sourceSnapshot.isNotBlank() && window.packageName == targetPackage() &&
+            window.windowId == destination.targetWindowId && window.generation == destination.targetPageGeneration &&
+            window.activityClass == destination.targetActivityClass
+    }
+
     fun observeDetailFingerprintReadOnly(
         page: BrowsePageEvidence,
         identityConfirmed: Boolean,
@@ -454,12 +492,14 @@ class AccountBrowseRuntime(
                 AccountBrowsePhase.DETAIL_DWELL, AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE,
                 AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN, AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
         ) return false
-        val confirmed = !isTouchActive() && identityConfirmed && page.pageKind.isDynamicContent &&
+        val location = page.pageKind == BrowsePageKind.LOCATION_FEED &&
+            page.locationWindow?.let(::isLocationRecoveryWindow) == true
+        val confirmed = !isTouchActive() && identityConfirmed && (page.pageKind.isDynamicContent || location) &&
             page.packageName == targetPackage() && page.confidence >= 80 &&
             page.windowAvailable && page.fingerprint.isNotBlank() &&
             session.sourceFingerprint.isNotBlank() && page.fingerprint != session.sourceFingerprint
         // Detail and feed observations must never count as two samples of one page.
-        val fingerprint = if (confirmed) "detail:${page.fingerprint}" else ""
+        val fingerprint = if (confirmed) "${if (location) "location" else "detail"}:${page.fingerprint}" else ""
         val transaction = recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE")
         return dynamicPageRecovery.observeFingerprint(fingerprint).also { recovered ->
             if (recovered) {
