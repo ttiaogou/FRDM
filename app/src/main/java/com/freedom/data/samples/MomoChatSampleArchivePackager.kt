@@ -27,7 +27,11 @@ internal object MomoChatSampleArchivePackager {
 
         val zip = File(runDirectory.parentFile, "${runDirectory.name}.zip")
         if (zip.exists()) check(zip.delete()) { "无法清理上一次失败的临时 ZIP" }
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { output ->
+        val sourceBytes = snapshot.files.sumOf { it.sizeBytes } + snapshot.manifestSizeBytes
+        check(sourceBytes <= runDirectory.parentFile.usableSpace) { "SAMPLE_SEAL_SPACE_UNAVAILABLE" }
+        var committed = false
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { output ->
             runDirectory.walkTopDown().filter(File::isFile).forEach { file ->
                 val entryName = file.relativeTo(runDirectory).invariantSeparatorsPath
                 output.putNextEntry(ZipEntry(entryName))
@@ -40,6 +44,10 @@ internal object MomoChatSampleArchivePackager {
         check(zipVerification.valid) {
             "采集 ZIP 完整性检查失败：${zipVerification.errors.joinToString("；")}"
         }
-        return zip
+            committed = true
+            return zip
+        } finally {
+            if (!committed) runCatching { zip.delete() }
+        }
     }
 }

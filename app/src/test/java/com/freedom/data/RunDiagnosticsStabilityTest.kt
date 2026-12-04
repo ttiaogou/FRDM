@@ -1163,7 +1163,10 @@ class RunDiagnosticsStabilityTest {
         }
         assertTrue(evicted > 0L)
         assertEquals(written, store.append(RunEventRollingStore.Lane.LIFECYCLE, "5003:finished").status)
-        RunEventRollingStore.seal(directory) { it.substringBefore(':').toLong() }
+        val sourceBytes = RunEventRollingStore.sources(directory).sumOf(File::length)
+        val seal = RunEventRollingStore.seal(directory) { it.substringBefore(':').toLong() }
+        assertEquals(sourceBytes, seal.sourceBytes)
+        assertEquals(RunEventRollingStore.sources(directory).single().length(), seal.temporaryBytes)
         val lines = RunEventRollingStore.sources(directory).single().readLines()
         assertTrue(lines.containsAll(listOf("0:started", "1:warning", "2:fault", "5003:finished")))
         assertTrue(lines.any { it.startsWith("5002:") })
@@ -1388,6 +1391,78 @@ class RunDiagnosticsStabilityTest {
         store.finish()
         store.writeNodeEvidenceStatuses(emptyMap())
         assertTrue(File(incident, "node_tree_status.json").isFile)
+    }
+
+    @Test fun resourceInventoryChargesOwnedFilesAndReportsUnknownsWithoutDoubleCounting() {
+        val root = temporary.newFolder("resource-inventory")
+        fun put(path: String, bytes: Int) {
+            File(root, path).apply { parentFile?.mkdirs(); writeBytes(ByteArray(bytes)) }
+        }
+        put("runs/active/event_segments/normal-latest-ai.jsonl", 11)
+        put("runs/active/incidents/incident-1/first.png", 13)
+        put("runs/active/incidents/incident-1/page_nodes/tree.json", 17)
+        put("runs/active/ai_context_diagnostics.jsonl", 19)
+        put("runs/old/events.jsonl", 23)
+        put("runs/active/events.sealing", 29)
+        fun measure() = measureObservationFiles(root) { observationResourceCategory("DIAGNOSTICS", it, "active") }
+        val result = measure()
+        assertEquals("MEASURED", result.getString("status"))
+        assertEquals(112L, result.getLong("knownBytes"))
+        assertEquals(6L, result.getLong("knownFiles"))
+        val classes = result.getJSONObject("categories")
+        for ((name, bytes) in mapOf("ACTIVE_LATEST_NORMAL_CYCLES" to 11L,
+                "ACTIVE_INCIDENT_SCREENSHOTS" to 13L, "ACTIVE_INCIDENT_NODES" to 17L,
+                "ACTIVE_AI_CONTEXT" to 19L, "DIAGNOSTIC_HISTORY" to 23L, "TEMPORARY" to 29L)) {
+            assertEquals(bytes, classes.getJSONObject(name).getLong("bytes"))
+        }
+        val outside = temporary.newFile("outside-resource").apply { writeBytes(ByteArray(97)) }
+        Files.createSymbolicLink(File(root, "alias").toPath(), outside.toPath())
+        assertEquals("PARTIAL", measure().getString("status"))
+        assertEquals(112L, measure().getLong("knownBytes"))
+        assertEquals("ABSENT", measureObservationFiles(File(root, "absent")) { "OTHER" }.getString("status"))
+    }
+
+    @Test fun incidentHistoryBudgetProtectsCurrentAndReportsEvictionImpact() {
+        val history = temporary.newFolder("protected-history")
+        val sources = temporary.newFolder("protected-sources")
+        val store = RunIncidentHistoryStore(history, maxRuns = 1, maxBytes = 1L)
+        for (id in listOf("current", "resolved", "unresolved")) {
+            val run = File(sources, id).apply { mkdirs() }
+            val incident = File(run, "incidents/incident-1").apply { mkdirs() }
+            File(incident, "transaction.json").writeText(
+                JSONObject().put("state", if (id == "unresolved") "OPEN" else "RESOLVED").toString())
+            assertTrue(store.preserve(run) { File(it, "diagnostic_manifest.json").writeText("{}") })
+        }
+        val removedBytes = listOf("resolved", "unresolved").sumOf { id ->
+            File(history, id).walkTopDown().filter(File::isFile).sumOf(File::length)
+        }
+        var summary: RunIncidentHistoryStore.PruneSummary? = null
+        assertEquals(2, store.prune(setOf("current")) { summary = it })
+        val report = requireNotNull(summary)
+        assertEquals(1L, report.resolvedRuns)
+        assertEquals(1L, report.unresolvedRuns)
+        assertEquals(removedBytes, report.removedBytes)
+        assertEquals(1L, report.protectedSkippedRuns)
+        assertTrue(report.overBudget)
+        assertTrue(File(history, "current/incidents/incident-1/transaction.json").isFile)
+        assertTrue(File(sources, "resolved/incidents/incident-1/transaction.json").isFile)
+    }
+
+    @Test fun abandonedExportCacheCleanupKeepsCurrentAndUnknownFiles() {
+        val root = temporary.newFolder("export-cache")
+        val name = "Freedom-运行诊断与会话采集-20261204-123456-001.zip"
+        val legacy = File(root, name).apply { writeText("legacy") }
+        val old = File(root, "session-00000000-0000-0000-0000-000000000000").apply { mkdirs() }
+        val stale = File(old, name).apply { writeText("stale") }
+        val unknown = File(old, "user-file").apply { writeText("keep") }
+        val current = SessionSampleArchiveManager.temporaryExportPath(root, name).apply {
+            parentFile?.mkdirs(); writeText("current")
+        }
+        SessionSampleArchiveManager.prepareTemporaryExport(root)
+        assertFalse(legacy.exists())
+        assertFalse(stale.exists())
+        assertEquals("keep", unknown.readText())
+        assertEquals("current", current.readText())
     }
 
     @Test fun boundedFailureVariantsKeepLatestTriggerAcrossTerminalAndIsolateConflictingRoots() {

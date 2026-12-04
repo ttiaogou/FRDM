@@ -185,7 +185,10 @@ internal object SessionSampleArchiveRecovery {
 
         val temporaryZip = File(runsDirectory, "$runId.recovery.tmp")
         if (temporaryZip.exists()) check(temporaryZip.delete()) { "无法清理上一次恢复的临时 ZIP" }
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(temporaryZip))).use { output ->
+        val sourceBytes = snapshot.files.sumOf { it.sizeBytes } + snapshot.manifestSizeBytes
+        check(sourceBytes <= runsDirectory.usableSpace) { "SAMPLE_RECOVERY_SEAL_SPACE_UNAVAILABLE" }
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(temporaryZip))).use { output ->
             directory.walkTopDown().filter(File::isFile).forEach { file ->
                 val entryName = file.relativeTo(directory).invariantSeparatorsPath
                 output.putNextEntry(ZipEntry(entryName))
@@ -215,7 +218,9 @@ internal object SessionSampleArchiveRecovery {
             runCatching { destination.delete() }
             if (backup.exists()) runCatching { backup.renameTo(destination) }
             throw error
+        }
         } finally {
+            // Includes failures before verification or backup publication.
             runCatching { temporaryZip.delete() }
         }
 

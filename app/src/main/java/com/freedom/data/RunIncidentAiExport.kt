@@ -636,6 +636,11 @@ internal object RunIncidentAiExport {
             .put("incidentResolved", measured("incidentResolved"))
             .put("incidentUnresolved", measured("incidentUnresolved"))
             .put("incidentInterrupted", measured("incidentInterrupted"))
+            .put("resourceUsagePath", if (File(directory, "resource_usage.json").isFile)
+                sourcePrefix + "/resource_usage.json" else JSONObject.NULL)
+            .put("resourceUsageStatus", if (!File(directory, "resource_usage.json").isFile) "NOT_COLLECTED"
+                else if (result == "ABORTED_UNCLEANLY") "RECOVERED_CHECKPOINT_MAY_BE_INCOMPLETE"
+                else "CHECKPOINT_FILE_AVAILABLE")
             .put("deviceResourceMeasurementStatus", "NOT_COLLECTED_NO_SYNTHESIS"),
             "resource_metrics", runId)
         writeAtomic(File(output, "resource_metrics.jsonl"), metrics.toString() + "\n")

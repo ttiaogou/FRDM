@@ -658,29 +658,38 @@ internal class RunEventRollingStore(
          * wins, so interrupted cleanup cannot duplicate evidence. Sort by event sequence
          * because the separate lanes and dedup summaries can be written out of sequence.
          */
-        fun seal(directory: File, sequenceOf: (String) -> Long) {
+        data class SealUsage(val sourceBytes: Long, val temporaryBytes: Long, val newlySealed: Boolean)
+
+        fun seal(directory: File, sequenceOf: (String) -> Long): SealUsage {
             val sealed = File(directory, SEALED)
             val spool = File(directory, SPOOL)
             if (sealed.isFile) {
                 spool.deleteRecursively()
                 File(directory, TEMP).delete()
-                return
+                return SealUsage(sealed.length(), 0L, false)
             }
             val files = sources(directory)
+            val sourceBytes = files.sumOf(File::length)
+            val temporary = File(directory, TEMP)
+            // Only an uncommitted derived copy is disposable while the segments survive.
+            if (temporary.exists()) check(temporary.delete()) { "EVENT_SEAL_TEMP_CLEANUP_FAILED" }
+            check(sourceBytes <= directory.usableSpace) { "EVENT_SEAL_SPACE_UNAVAILABLE" }
             val lines = files.flatMap { it.readLines(Charsets.UTF_8) }
                 .filter(String::isNotBlank)
                 .map { line -> sequenceOf(line) to line }
                 .sortedBy { it.first }
-            val temporary = File(directory, TEMP)
+            val temporaryBytes: Long
             try {
                 temporary.bufferedWriter(Charsets.UTF_8).use { output ->
                     lines.forEach { (_, line) -> output.write(line); output.newLine() }
                 }
+                temporaryBytes = temporary.length()
                 Files.move(temporary.toPath(), sealed.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } finally {
                 temporary.delete()
             }
             spool.deleteRecursively()
+            return SealUsage(sourceBytes, temporaryBytes, true)
         }
     }
 }

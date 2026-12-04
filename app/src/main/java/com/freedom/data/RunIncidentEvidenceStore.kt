@@ -122,6 +122,8 @@ internal class RunIncidentEvidenceStore(
             return true
         }
 
+        @Synchronized fun retainedPayloadBytes(): Long = completion?.result?.getOrNull()?.size?.toLong() ?: 0L
+
         @Synchronized fun take(sealing: Boolean): Completion? {
             val value = completion
             if (value != null || sealing) {
@@ -154,6 +156,14 @@ internal class RunIncidentEvidenceStore(
     private var ocrSourceTree: OcrSourceTree? = null
     // Only the most recent explicit missing record; never a source tree fallback.
     private var ocrSourceNodeMissing: RunDiagnosticEvent? = null
+
+    /** Writer-owned counts and payload lengths; not JVM/Android heap measurement. */
+    fun resourceBufferUsage(): JSONObject = JSONObject()
+        .put("ocrSourceFrameBytes", ocrSourceFrame?.png?.size ?: 0)
+        .put("ocrSourceTreeNodes", ocrSourceTree?.snapshot?.nodes?.size ?: 0)
+        .put("completedScreenshotPayloadBytes", pendingScreenshot?.retainedPayloadBytes() ?: 0L)
+        .put("pendingScreenshotTickets", (if (pendingScreenshot != null) 1 else 0) + (if (priorityScreenshot != null) 1 else 0))
+        .put("providerInFlightHeapBytes", JSONObject.NULL)
 
     private fun sameOcrSourceContext(candidate: RunDiagnosticEvent, trigger: RunDiagnosticEvent): Boolean =
         candidate.runId == trigger.runId && candidate.taskId == trigger.taskId &&

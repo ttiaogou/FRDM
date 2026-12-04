@@ -360,6 +360,10 @@ class MainActivity : Activity() {
         archiveReadWorker = null
         modelConfigurationReadWorker?.interrupt()
         modelConfigurationReadWorker = null
+        // The pending save-picker receipt is Activity-owned and cannot survive
+        // destruction. Discard only its derived ZIP, never the selected sources.
+        pendingSessionSampleExport?.let { runCatching { it.archive.delete() } }
+        pendingSessionSampleExport = null
         cancelPendingRunStart()
         super.onDestroy()
     }
@@ -2379,11 +2383,13 @@ class MainActivity : Activity() {
         val exportDirectory = File(cacheDir, "FreedomExports")
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.US)
             .format(java.util.Date())
-        val combinedArchive = File(exportDirectory, "Freedom-运行诊断与会话采集-$stamp.zip")
+        val combinedArchive = SessionSampleArchiveManager.temporaryExportPath(
+            exportDirectory, "Freedom-运行诊断与会话采集-$stamp.zip")
         val diagnosticsRunsDirectory = File(filesDir, "freedom_diagnostics/runs")
         Toast.makeText(this, "正在整理运行记录和对应诊断报告……", Toast.LENGTH_SHORT).show()
         Thread {
             val result = runCatching {
+                SessionSampleArchiveManager.prepareTemporaryExport(exportDirectory)
                 archives.mapNotNull { it.diagnosticRunId }.distinct().forEach { diagnosticRunId ->
                     diagnostics.awaitFinalizedRun(diagnosticRunId)
                 }

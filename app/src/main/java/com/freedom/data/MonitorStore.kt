@@ -228,6 +228,9 @@ object MonitorStore {
     }
 
     @Synchronized
+    internal fun displayResourceUsage(): Pair<Int, Long> = displayLogs.size to displayLogBytes
+
+    @Synchronized
     fun logs(context: Context): List<String> {
         initializeDisplayLogs(context)
         return displayLogs.toList()

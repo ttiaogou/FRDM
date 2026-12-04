@@ -2,7 +2,9 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `37dd03a958073fd2d58cd0f2654713b888541357` [CI 47380414517](https://github.com/ttiaogou/FRDM/actions/runs/47380414517) SUCCESS（ER5-C）；真机 NOT_RUN。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `2d4859f0a24b672db971a0f9beb3d2107c28e6a5` [CI 47389066715](https://github.com/ttiaogou/FRDM/actions/runs/47389066715) SUCCESS（第一批）；真机 NOT_RUN。
+
+- 第二批 CAP-A–D：原诊断 writer 增加 resource_usage.json 分项逻辑字节、文件数、已知缓冲、5m/1h/5h/24h 检查点及封存峰值计量，纳入原清单/导出；未测堆、队列载荷等不置零。原诊断及独立故障保留按价值优先级、活动保护及有界淘汰汇总执行；临时归档/导出预检物理空间，清理可识别废弃副本而不删原证据。既有分项预算不变；真实长期样本尚缺，CAP-B 全局数值及统一总量写入准入未定标，会话图片/索引及完整堆占用仍无全局上限；CAP-C/D 部分施工，设备 NOT_RUN，当前 CI PENDING。
 
 ## 当前治理任务
 

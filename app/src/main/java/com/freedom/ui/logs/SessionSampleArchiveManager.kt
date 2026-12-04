@@ -93,6 +93,44 @@ internal data class SessionSampleArchive(
 
 /** Reads the sealed per-run ZIPs and builds a combined ZIP without modifying source archives. */
 internal object SessionSampleArchiveManager {
+    // Derived ZIP cache, not an archive or a second export entry. An old process
+    // cannot have a live save picker after its death; current-process files are
+    // never removed by this sweep.
+    private val temporaryProcessDirectory = "session-" + java.util.UUID.randomUUID().toString()
+    private val temporarySessionPattern = Regex("session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+    private val ownedExportPattern = Regex("Freedom-运行诊断与会话采集-[0-9]{8}-[0-9]{6}-[0-9]{3}\\.zip")
+
+    fun temporaryExportPath(root: File, name: String): File {
+        require(ownedExportPattern.matches(name))
+        return File(File(root, temporaryProcessDirectory), name)
+    }
+
+    /** Background-only cache cleanup. Unknown files/dirs and current process ZIPs stay untouched. */
+    @Synchronized
+    fun prepareTemporaryExport(root: File) {
+        check(root.isDirectory || root.mkdirs()) { "EXPORT_CACHE_CREATE_FAILED" }
+        check(!Files.isSymbolicLink(root.toPath())) { "EXPORT_CACHE_SYMLINK" }
+        root.listFiles().orEmpty().forEach { entry ->
+            if (Files.isSymbolicLink(entry.toPath())) return@forEach
+            if (entry.isFile && ownedExportPattern.matches(entry.name)) {
+                check(entry.delete()) { "EXPORT_LEGACY_TEMP_CLEANUP_FAILED" }
+            } else if (entry.isDirectory && entry.name != temporaryProcessDirectory &&
+                temporarySessionPattern.matches(entry.name)) {
+                entry.listFiles().orEmpty().forEach { child ->
+                    if (child.isFile && !Files.isSymbolicLink(child.toPath()) &&
+                        ownedExportPattern.matches(child.name)) {
+                        check(child.delete()) { "EXPORT_ABANDONED_TEMP_CLEANUP_FAILED" }
+                    }
+                }
+                if (entry.listFiles()?.isEmpty() == true) check(entry.delete()) { "EXPORT_EMPTY_TEMP_CLEANUP_FAILED" }
+            }
+        }
+        val current = File(root, temporaryProcessDirectory)
+        check(!Files.isSymbolicLink(current.toPath()) && (current.isDirectory || current.mkdirs())) {
+            "EXPORT_TEMP_DIRECTORY_CREATE_FAILED"
+        }
+    }
+
     enum class SourceKind { SAMPLE, DIAGNOSTIC, RETAINED_INCIDENT, OCR_TEST }
     data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
     data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
@@ -438,6 +476,8 @@ internal object SessionSampleArchiveManager {
             check(parent.isDirectory || parent.mkdirs()) { "无法创建运行诊断导出临时目录" }
         }
         if (destination.exists()) check(destination.delete()) { "无法覆盖临时导出文件" }
+        val targetDirectory = requireNotNull(destination.parentFile)
+        check(targetDirectory.usableSpace > 0L) { "EXPORT_TEMP_SPACE_UNAVAILABLE" }
 
         try {
             ZipOutputStream(BufferedOutputStream(FileOutputStream(destination))).use { output ->
@@ -465,6 +505,9 @@ internal object SessionSampleArchiveManager {
                             val entry = entries.nextElement()
                             if (entry.isDirectory) continue
                             val entryName = safeEntryPath(entry.name)
+                            check(entry.size >= 0L && entry.size <= targetDirectory.usableSpace) {
+                                "EXPORT_SAMPLE_ENTRY_SPACE_UNAVAILABLE"
+                            }
                             output.putNextEntry(ZipEntry("samples/$sampleName/$entryName").apply {
                                 if (entry.time > 0L) time = entry.time
                             })
@@ -498,7 +541,7 @@ internal object SessionSampleArchiveManager {
                         val snapshot = sourceSnapshot(directory, id, kind)
                         val integrity = verifyDiagnosticSeal(directory, id)
                         manifest.append("封存校验=").append(prefix).append(" | ").append(integrity).append('\n')
-                        val report = copyDiagnosticDirectory(output, directory, prefix)
+                        val report = copyDiagnosticDirectory(output, directory, prefix, targetDirectory)
                         check(fingerprint(directory) == snapshot.fingerprint) { "导出期间诊断历史发生变化" }
                         exportedSources += snapshot
                         return report
@@ -571,7 +614,7 @@ internal object SessionSampleArchiveManager {
                         val id = directory.name
                         val snapshot = sourceSnapshot(directory, id, SourceKind.OCR_TEST)
                         check(isSealedOcrTest(ocrTestRoot, directory, id)) { "OCR 专项测试尚未完整封存" }
-                        copyDiagnosticDirectory(output, directory, "ocr_tests/$id")
+                        copyDiagnosticDirectory(output, directory, "ocr_tests/$id", targetDirectory)
                         check(fingerprint(directory) == snapshot.fingerprint &&
                             isSealedOcrTest(ocrTestRoot, directory, id)) { "导出期间 OCR 测试证据发生变化" }
                         exportedSources += snapshot
@@ -616,7 +659,8 @@ internal object SessionSampleArchiveManager {
     private fun isContainedDirectory(root: File, directory: File): Boolean =
         directory.isDirectory && directory.canonicalFile.path.startsWith(root.canonicalPath + File.separator)
 
-    private fun copyDiagnosticDirectory(output: ZipOutputStream, directory: File, prefix: String): Boolean {
+    private fun copyDiagnosticDirectory(output: ZipOutputStream, directory: File, prefix: String,
+                                        targetDirectory: File): Boolean {
         val canonicalRoot = directory.canonicalFile
         var reportIncluded = false
         val canonicalEventsExist = File(canonicalRoot, "events.jsonl").isFile
@@ -630,6 +674,7 @@ internal object SessionSampleArchiveManager {
             .forEach { file ->
                 check(file.canonicalPath.startsWith(canonicalRoot.path + File.separator)) { "诊断文件路径越界" }
                 val relative = safeEntryPath(file.relativeTo(canonicalRoot).invariantSeparatorsPath)
+                check(file.length() <= targetDirectory.usableSpace) { "EXPORT_DIAGNOSTIC_ENTRY_SPACE_UNAVAILABLE" }
                 output.putNextEntry(ZipEntry("$prefix/$relative").apply { time = file.lastModified() })
                 file.inputStream().use { it.copyTo(output) }
                 output.closeEntry()

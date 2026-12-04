@@ -23,11 +23,13 @@ internal class RunIncidentHistoryStore(
 
         private fun safeId(id: String) = id.matches(Regex("[A-Za-z0-9._-]{1,120}")) && id != "." && id != ".."
         private fun size(dir: File): Long = dir.walkTopDown().filter(File::isFile).sumOf(File::length)
-        private fun unresolved(dir: File): Boolean =
-            RunIncidentEvidenceStore.pageEvidenceFiles(dir).isNotEmpty() ||
-            RunIncidentEvidenceStore.directories(dir).any {
-                RunIncidentEvidenceStore.transactionState(it) != Outcome.RESOLVED
-            }
+        internal fun retentionPriority(dir: File): Int {
+            val incidents = RunIncidentEvidenceStore.directories(dir)
+            if (RunIncidentEvidenceStore.pageEvidenceFiles(dir).isNotEmpty() || incidents.any {
+                    RunIncidentEvidenceStore.transactionState(it) != Outcome.RESOLVED
+                }) return 2
+            return if (incidents.isEmpty()) 0 else 1
+        }
     }
 
     /** A failed copy, manifest or verification must leave the original run untouched. */
@@ -53,6 +55,8 @@ internal class RunIncidentHistoryStore(
                         matchingContextRows(File(destination, "ai_context_diagnostics.jsonl"), contextHashes) == contextRows)
             if (target.exists()) return@runCatching matchesCopy(target)
             check(!pending.exists() || pending.deleteRecursively())
+            val required = sourceFiles.sumOf(File::length) + contextRows.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() + 1L }
+            check(required <= root.usableSpace) { "INCIDENT_HISTORY_COPY_SPACE_UNAVAILABLE" }
             check(pending.mkdirs())
             try {
                 // Preserve all known incident directories, including a partially written one.
@@ -135,25 +139,46 @@ internal class RunIncidentHistoryStore(
         }
     }
 
-    /** Resolved histories are evicted first, then oldest unresolved ones only at the independent cap. */
-    fun prune(): Int {
+    data class PruneSummary(
+        val resolvedRuns: Long, val unresolvedRuns: Long, val removedBytes: Long,
+        val failedRuns: Long, val protectedSkippedRuns: Long,
+        val remainingBytes: Long, val remainingRuns: Int, val overBudget: Boolean
+    )
+
+    /** Resolved histories first; never evict a protected run even at the existing cap.
+     * The optional summary is fixed-size and reports exact successful removals and failures. */
+    fun prune(protectedRunIds: Set<String> = emptySet(), onSummary: (PruneSummary) -> Unit = {}): Int {
         val directories = root.listFiles().orEmpty().filter {
             it.isDirectory && !it.name.startsWith(".") && safeId(it.name) && File(it, RETENTION_MARKER).isFile
-        }.sortedWith(compareBy<File> { unresolved(it) }.thenBy {
+        }.sortedWith(compareBy<File> { retentionPriority(it) }.thenBy {
             File(it, RETENTION_MARKER).lastModified()
         }.thenBy { it.name })
         var remaining = directories.size
         var total = directories.sumOf(::size)
         var removed = 0
+        var resolved = 0L
+        var unresolved = 0L
+        var removedBytes = 0L
+        var failed = 0L
+        var protected = 0L
         for (directory in directories) {
             if (remaining <= maxRuns && total <= maxBytes) break
+            if (directory.name in protectedRunIds) { protected++; continue }
             val bytes = size(directory)
+            val priority = retentionPriority(directory)
             if (directory.deleteRecursively()) {
                 total = (total - bytes).coerceAtLeast(0L)
                 remaining--
                 removed++
+                removedBytes += bytes
+                if (priority < 2) resolved++ else unresolved++
+            } else {
+                failed++
+                total = (total - (bytes - size(directory)).coerceAtLeast(0L)).coerceAtLeast(0L)
             }
         }
+        onSummary(PruneSummary(resolved, unresolved, removedBytes, failed, protected,
+            total, remaining, remaining > maxRuns || total > maxBytes))
         return removed
     }
 }

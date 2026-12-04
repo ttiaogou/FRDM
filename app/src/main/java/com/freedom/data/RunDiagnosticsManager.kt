@@ -29,6 +29,11 @@ import java.io.File
 import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.FileVisitResult
+import java.nio.file.attribute.BasicFileAttributes
+import java.io.IOException
 import java.util.UUID
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
@@ -175,6 +180,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var aiContextWrittenRecords: Long = 0L,
         var aiContextDroppedRecords: Long = 0L,
         var lastCounterPersistAtMs: Long = 0L,
+        // Writer-only resource measurements; fixed checkpoint slots, not a new event log.
+        val startedElapsedMs: Long = SystemClock.elapsedRealtime(),
+        var lastResourceMeasurementElapsedMs: Long? = null,
+        val resourceMeasurements: JSONObject = JSONObject().put("checkpoints", JSONObject()),
         var lastSignature: String = "",
         var lastEventAt: Long = 0L,
         var pendingDuplicateCount: Long = 0L,
@@ -1230,7 +1239,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             try {
                 appendEventLine(state, finishEvent)
                 finishIncidentEvidence(state)
-                sealEvents(state.directory)
+                val sealUsage = sealEvents(state.directory)
+                state.resourceMeasurements.put("eventSeal", JSONObject()
+                    .put("sourceBytes", sealUsage.sourceBytes)
+                    .put("temporaryBytes", sealUsage.temporaryBytes)
+                    .put("coexistingBytesAtPublication", sealUsage.sourceBytes + sealUsage.temporaryBytes)
+                    .put("newlySealed", sealUsage.newlySealed))
                 val finishedAt = System.currentTimeMillis()
                 val storedEvents = readEvents(state.directory)
                 val reportEvents = if (storedEvents.isNotEmpty()) storedEvents else state.recentEvents.toList()
@@ -1256,6 +1270,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     loadHistoricalIssueCodes(excludingRunId = state.runId)
                 )
                 writeReport(state.directory, report)
+                // Existing history owner applies the existing budgets before the
+                // final measurement. The current run and its evidence are protected.
+                val retention = runCatching { pruneHistory(state.runId) }.getOrElse {
+                    JSONObject().put("status", "RETENTION_FAILED")
+                }
+                measureResourceUsage(state, "FINALIZING_BEFORE_MANIFEST", retention)
                 // The run is already detached; export indexes only surviving sealed
                 // evidence on the writer. Never stall or change a business recovery.
                 runCatching {
@@ -1287,7 +1307,6 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         .put("directory", state.runId)
                 )
                 runCatching { appendCompletionSummary(report) }
-                runCatching { pruneHistory(state.runId) }
             } catch (error: Exception) {
                 synchronized(this) { state.writeFailures++ }
                 finishIncidentEvidence(state)
@@ -1665,6 +1684,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             writer.execute {
                 runCatching {
                     writeCounterSnapshot(state.directory, snapshot)
+                    // Optional observation, after the existing counter commit.
+                    // Never contend for the writer's reserved fault slots.
+                    if (activeRun === state && hasQueueRoom(RunEventRollingStore.Lane.NORMAL)) {
+                        measureResourceUsage(state, "ACTIVE_CHECKPOINT")
+                    }
                 }.onFailure {
                     synchronized(this) { state.writeFailures++ }
                 }
@@ -1672,6 +1696,113 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         } catch (_: RejectedExecutionException) {
             // A deferred optional checkpoint is not a disk write failure.
             // The finalizer writes a fresh snapshot after draining the writer queue.
+        }
+    }
+
+    /**
+     * Storage measurements are logical file lengths, not allocated filesystem blocks.
+     * Fixed owner roots exclude conversation databases, reply ledgers, media pools and
+     * user-selected SAF destinations. A live cross-owner scan is explicitly non-atomic.
+     * Only the existing writer calls this function; no UI/producer I/O or new scheduler.
+     */
+    private fun measureResourceUsage(state: ActiveRun, phase: String, retention: JSONObject? = null) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val elapsed = (nowElapsed - state.startedElapsedMs).coerceAtLeast(0L)
+        val previous = state.lastResourceMeasurementElapsedMs
+        // The original acceptance intervals are measurement checkpoints, not storage budgets.
+        val interval = TimeUnit.MINUTES.toMillis(5)
+        if (retention == null && previous != null && nowElapsed - previous < interval) return
+        state.lastResourceMeasurementElapsedMs = nowElapsed
+        runCatching {
+            val documents = appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS)
+                ?: appContext.filesDir
+            val layouts = appContext.getExternalFilesDir("layouts") ?: File(appContext.filesDir, "layouts")
+            val roots = linkedMapOf(
+                "DIAGNOSTICS" to rootDirectory,
+                "SAMPLES" to File(documents, "FreedomSamples"),
+                "OCR_REVIEW" to File(documents, "FreedomOcrReview"),
+                "MANUAL_LAYOUTS" to layouts,
+                "EXPORT_CACHE" to File(appContext.cacheDir, "FreedomExports")
+            )
+            val categories = JSONObject()
+            val volumes = JSONObject()
+            var total = 0L
+            var complete = true
+            roots.forEach { (owner, root) ->
+                val usage = measureObservationFiles(root) { relative ->
+                    if (owner == "SAMPLES" && relative.startsWith("runs/") && relative.endsWith(".zip") &&
+                        File(root, relative.removeSuffix(".zip")).isDirectory) "TEMPORARY"
+                    else observationResourceCategory(owner, relative, state.runId)
+                }
+                categories.put(owner, usage)
+                total = Math.addExact(total, usage.getLong("knownBytes"))
+                if (usage.optString("status") !in setOf("MEASURED", "ABSENT")) complete = false
+                val anchor = generateSequence(root) { it.parentFile }.firstOrNull { it.isDirectory }
+                volumes.put(owner, anchor?.usableSpace?.takeIf { it >= 0L } ?: JSONObject.NULL)
+            }
+            val display = MonitorStore.displayResourceUsage()
+            val buffer = JSONObject()
+                .put("recentEvents", state.recentEvents.size)
+                .put("recentEventRecordLimit", MAX_RECENT_EVENTS)
+                .put("recentSerializedPayloadBytes", state.recentEvents.sumOf {
+                    RunLogBudgetPolicy.utf8Size(RunDiagnosticEventJsonCodec.encode(it)).toLong() +
+                        (it.errorDetail?.let(RunLogBudgetPolicy::utf8Size)?.toLong() ?: 0L)
+                })
+                .put("displayRecords", display.first).put("displayUtf8Bytes", display.second)
+                .put("displayByteLimit", RunLogBudgetPolicy.MAX_MONITOR_TOTAL_BYTES)
+                .put("writerQueuedTasks", writer.queue.size).put("writerTaskLimit", WRITER_QUEUE_CAPACITY)
+                .put("writerQueuedPayloadBytes", JSONObject.NULL)
+                .put("selectorRecords", com.freedom.core.accessibility.diagnostics.NodeSelectorDiagnosticsBuffer.snapshot().size)
+                .put("incidentBuffers", state.incidentStore.resourceBufferUsage())
+                .put("sampleIndexHeapBytes", JSONObject.NULL)
+                .put("status", "MEASURED_PAYLOADS_AND_COUNTS_NOT_TOTAL_HEAP")
+            val sample = JSONObject()
+                .put("capturedAtEpochMs", System.currentTimeMillis())
+                .put("elapsedMs", elapsed).put("phase", phase)
+                .put("knownDiskBytes", total).put("allKnownRootsRead", complete)
+                .put("disk", categories).put("usableBytesByRootNotAdditive", volumes)
+                .put("memory", buffer)
+            val ledger = state.resourceMeasurements
+            val checkpoints = ledger.getJSONObject("checkpoints")
+            val thresholds = linkedMapOf("5m" to interval, "1h" to TimeUnit.HOURS.toMillis(1),
+                "5h" to TimeUnit.HOURS.toMillis(5), "24h" to TimeUnit.HOURS.toMillis(24))
+            // A late sample keeps its true elapsed time. It is never an invented
+            // measurement at the requested timestamp.
+            thresholds.forEach { (name, at) ->
+                if (elapsed >= at && !checkpoints.has(name)) checkpoints.put(name, sample)
+            }
+            ledger.put("schemaVersion", 1).put("runId", state.runId)
+                .put("measurementScope", "OWNED_OBSERVATION_ROOTS_LOGICAL_BYTES_NON_ATOMIC")
+                .put("globalBudgetStatus", "UNSET_PENDING_REAL_DEVICE_CALIBRATION")
+                .put("globalBudgetBytes", JSONObject.NULL)
+                .put("latest", sample)
+                .put("sampledPeakKnownDiskBytes", maxOf(total, ledger.optLong("sampledPeakKnownDiskBytes", 0L)))
+                .put("peakStatus", "CHECKPOINT_MAX_NOT_CONTINUOUS_PEAK")
+                .put("existingLimits", JSONObject()
+                    .put("diagnosticHistoryBytes", HISTORY_TOTAL_BYTES)
+                    .put("diagnosticHistoryRuns", HISTORY_LIMIT)
+                    .put("incidentHistoryBytes", RunIncidentHistoryStore.MAX_BYTES)
+                    .put("incidentHistoryRuns", RunIncidentHistoryStore.MAX_RUNS)
+                    .put("eventBytes", RunLogBudgetPolicy.MAX_RUN_EVENT_BYTES + RunLogBudgetPolicy.MAX_CRITICAL_EVENT_EXTRA_BYTES)
+                    .put("aiContextBytes", AI_CONTEXT_RUN_LIMIT)
+                    .put("ocrTestBytes", MAX_OCR_TEST_TOTAL_BYTES)
+                    .put("sampleRuntimeLogBytes", RunLogBudgetPolicy.MAX_SAMPLE_RUNTIME_LOG_BYTES)
+                    .put("sampleTimelineBytes", RunLogBudgetPolicy.MAX_SAMPLE_EVENT_TIMELINE_BYTES)
+                    .put("sampleImagesAndArchivesBytes", JSONObject.NULL)
+                    .put("exportTemporaryGlobalBytes", JSONObject.NULL))
+            retention?.let { ledger.put("retention", it) }
+            val destination = File(state.directory, "resource_usage.json")
+            val temporary = File(state.directory, "resource_usage.json.tmp")
+            try {
+                temporary.writeText(ledger.toString(), Charsets.UTF_8)
+                Files.move(temporary.toPath(), destination.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+        }.onFailure {
+            // Keep the previous valid checkpoint. Failure is diagnostic-only.
+            synchronized(this) { state.writeFailures++ }
         }
     }
 
@@ -1870,11 +2001,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
     }
 
-    private fun sealEvents(directory: File) {
+    private fun sealEvents(directory: File): RunEventRollingStore.Companion.SealUsage =
         RunEventRollingStore.seal(directory) { line ->
             runCatching { JSONObject(line).getLong("sequence") }.getOrDefault(Long.MAX_VALUE)
         }
-    }
 
     private fun errorDetailLine(event: RunDiagnosticEvent, detail: String): String =
         RunDiagnosticEventJsonCodec.errorDetailLine(event, detail)
@@ -1916,6 +2046,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             "ai_context_diagnostics.jsonl",
             "ai_context_diagnostics_summary.json",
             "diagnostic_counters.json",
+            "resource_usage.json",
             "diagnostic_report.json",
             "diagnostic_report.txt",
             "diagnostic_summary.txt",
@@ -2190,29 +2321,75 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         }
     }
 
-    private fun pruneHistory(protectedRunId: String): Unit = synchronized(historyLock) {
-        val directories = runsDirectory.listFiles().orEmpty()
-            .filter { it.isDirectory }
-            .sortedBy { File(it, "diagnostic_report.json").lastModified().takeIf { time -> time > 0L } ?: it.lastModified() }
+    private fun pruneHistory(protectedRunId: String): JSONObject = synchronized(historyLock) {
+        val protected = setOfNotNull(protectedRunId, activeRun?.runId, finalizingRun?.runId)
+        // Normal-only runs first. Do not sacrifice fault evidence while an
+        // older ordinary history can satisfy the existing owner budget.
+        val directories = runsDirectory.listFiles().orEmpty().filter { it.isDirectory }
+            .sortedWith(compareBy<File> { RunIncidentHistoryStore.retentionPriority(it) }
+                .thenBy { File(it, "diagnostic_report.json").lastModified().takeIf { time -> time > 0L } ?: it.lastModified() }
+                .thenBy { it.name })
         var remaining = directories.size
         var totalBytes = directories.sumOf { dir -> dir.walkTopDown().filter(File::isFile).sumOf(File::length) }
+        var removed = 0L
+        var removedBytes = 0L
+        var faultCopiesProtected = 0L
+        var blocked = 0L
+        var failed = 0L
         for (directory in directories) {
             if (remaining <= HISTORY_LIMIT && totalBytes <= HISTORY_TOTAL_BYTES) break
-            if (directory.name == protectedRunId || directory.name == activeRun?.runId ||
-                directory.name == finalizingRun?.runId || !File(directory, "diagnostic_report.json").isFile) continue
+            if (directory.name in protected ||
+                !File(directory, "diagnostic_report.json").isFile ||
+                !File(directory, "diagnostic_manifest.json").isFile ||
+                File(directory, "events.jsonl.sealing").exists()) {
+                blocked++
+                continue
+            }
             val size = directory.walkTopDown().filter(File::isFile).sumOf(File::length)
-            // Normal history must never erase unarchived incident evidence. The history
-            // store has its own cap and prefers keeping unresolved transactions.
-            if (!incidentHistory.preserve(directory) { archived -> writeDiagnosticManifest(archived, directory.name) }) continue
+            val priority = RunIncidentHistoryStore.retentionPriority(directory)
+            // The independent incident copy must be published and verified before
+            // removing the primary source. No user/business database is eligible.
+            if (!incidentHistory.preserve(directory) { archived -> writeDiagnosticManifest(archived, directory.name) }) {
+                failed++
+                continue
+            }
             if (directory.deleteRecursively()) {
                 remaining--
                 totalBytes = (totalBytes - size).coerceAtLeast(0L)
+                removed++
+                removedBytes += size
+                if (priority > 0) faultCopiesProtected++
+            } else {
+                failed++
+                // A partial deletion must not claim the entire directory's bytes.
+                val after = directory.walkTopDown().filter(File::isFile).sumOf(File::length)
+                totalBytes = (totalBytes - (size - after).coerceAtLeast(0L)).coerceAtLeast(0L)
             }
         }
-        val removedIncidentRuns = incidentHistory.prune()
+        val independent = JSONObject()
+        val removedIncidentRuns = incidentHistory.prune(protected) { result ->
+            independent.put("resolvedRuns", result.resolvedRuns)
+                .put("unresolvedOrUnknownRuns", result.unresolvedRuns)
+                .put("removedBytes", result.removedBytes)
+                .put("failedRuns", result.failedRuns)
+                .put("protectedSkippedRuns", result.protectedSkippedRuns)
+                .put("remainingBytes", result.remainingBytes)
+                .put("remainingRuns", result.remainingRuns)
+                .put("overExistingBudget", result.overBudget)
+                .put("reason", "INDEPENDENT_HISTORY_EXISTING_LIMIT")
+        }
         if (removedIncidentRuns > 0) {
             android.util.Log.i("RunDiagnostics", "INCIDENT_HISTORY_RETENTION_EVICTED runs=$removedIncidentRuns")
         }
+        JSONObject().put("status", if (failed > 0L || independent.optLong("failedRuns", 0L) > 0L)
+                "PARTIAL_OR_FAILED" else if (remaining > HISTORY_LIMIT || totalBytes > HISTORY_TOTAL_BYTES ||
+                independent.optBoolean("overExistingBudget")) "PROTECTED_OR_UNSEALED_OVER_LIMIT" else "WITHIN_EXISTING_LIMITS")
+            .put("reason", "DIAGNOSTIC_HISTORY_EXISTING_LIMIT")
+            .put("removedPrimaryRuns", removed).put("removedPrimaryBytes", removedBytes)
+            .put("verifiedFaultCopiesBeforePrimaryRemoval", faultCopiesProtected)
+            .put("protectedOrUnsealedSkippedRuns", blocked).put("failedPrimaryRuns", failed)
+            .put("remainingPrimaryRuns", remaining).put("remainingPrimaryBytes", totalBytes)
+            .put("independentIncidentHistory", independent)
     }
 
     private fun addRecent(state: ActiveRun, event: RunDiagnosticEvent) {
@@ -2221,6 +2398,76 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 }
 
+
+/** File-length accounting shared by the existing diagnostic owner and its tests.
+ * Do not follow symlinks or return path names; every regular file is charged once.
+ * A failed walk is explicitly partial, not zero usage. */
+internal fun measureObservationFiles(root: File, category: (String) -> String): JSONObject {
+    val bytes = linkedMapOf<String, Long>()
+    val counts = linkedMapOf<String, Long>()
+    var complete = true
+    val path = root.toPath()
+    val absent = Files.notExists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    if (!absent) {
+        runCatching {
+            Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!attrs.isRegularFile) { complete = false; return FileVisitResult.CONTINUE }
+                    val key = category(path.relativize(file).toString().replace(File.separatorChar, '/'))
+                    bytes[key] = Math.addExact(bytes[key] ?: 0L, attrs.size())
+                    counts[key] = Math.addExact(counts[key] ?: 0L, 1L)
+                    return FileVisitResult.CONTINUE
+                }
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    complete = false
+                    return FileVisitResult.CONTINUE
+                }
+                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) complete = false
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        }.onFailure { complete = false }
+    }
+    val groups = JSONObject()
+    for ((key, value) in bytes) groups.put(key, JSONObject().put("bytes", value).put("files", counts[key]))
+    return JSONObject().put("status", if (absent) "ABSENT" else if (complete) "MEASURED" else "PARTIAL")
+        .put("knownBytes", bytes.values.sum()).put("knownFiles", counts.values.sum()).put("categories", groups)
+}
+
+/** Stable, disjoint resource classes. Neither raw run IDs nor file names are exported. */
+internal fun observationResourceCategory(owner: String, relative: String, activeRunId: String): String {
+    val parts = relative.split('/')
+    val name = parts.last()
+    if (owner == "EXPORT_CACHE" || parts.any { it.endsWith(".pending") } ||
+        name.endsWith(".tmp") || name.endsWith(".bak") || name.endsWith(".sealing"))
+        return "TEMPORARY"
+    if (owner == "DIAGNOSTICS") {
+        if (parts.first() == "incident_history") return "INCIDENT_HISTORY"
+        if (parts.first() == "ocr_tests") return "OCR_TEST"
+        if (parts.first() != "runs") return "DIAGNOSTIC_METADATA"
+        if (parts.getOrNull(1) != activeRunId) return "DIAGNOSTIC_HISTORY"
+        return when {
+            parts.getOrNull(2) == "incidents" && name.endsWith(".png") -> "ACTIVE_INCIDENT_SCREENSHOTS"
+            parts.getOrNull(2) == "incidents" &&
+                ("page_nodes" in parts || name.startsWith("recent-node-")) -> "ACTIVE_INCIDENT_NODES"
+            parts.getOrNull(2) == "incidents" -> "ACTIVE_INCIDENT_OTHER"
+            parts.getOrNull(2) == "event_segments" && name.startsWith("normal-latest-") -> "ACTIVE_LATEST_NORMAL_CYCLES"
+            parts.getOrNull(2) == "event_segments" || name == "events.jsonl" -> "ACTIVE_EVENTS"
+            name.startsWith("ai_context_diagnostics") -> "ACTIVE_AI_CONTEXT"
+            name == "errors.jsonl" -> "ACTIVE_ERROR_DETAILS"
+            else -> "ACTIVE_REPORTS_AND_INDEXES"
+        }
+    }
+    if (owner == "SAMPLES") return when {
+        name.endsWith(".zip") && parts.size == 2 -> "SAMPLE_ARCHIVES"
+        "screenshots" in parts || "message_crops" in parts -> "SAMPLE_IMAGES"
+        "node_trees" in parts -> "SAMPLE_NODES"
+        name.endsWith("index.jsonl") || name.endsWith("index_summary.json") -> "SAMPLE_INDEXES"
+        else -> "SAMPLE_RAW_METADATA_AND_LOGS"
+    }
+    return owner
+}
 
 /** Construction of the existing single diagnostic finalization scheduler. */
 /** Read-only trigger selection, not a verified incident link.
