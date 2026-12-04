@@ -102,7 +102,10 @@ internal object SessionSampleArchiveManager {
     data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
     data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
     data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
-    data class PendingExport(val archive: File, val receipt: ExportReceipt, val sizeBytes: Long)
+    data class PendingExport(val archive: File, val receipt: ExportReceipt, val sizeBytes: Long,
+                             val recoveryOnly: Boolean = false) {
+        val pickerToken: String get() = if (recoveryOnly) "recovery:" + archive.name + ":" + receipt.zipSha256 else archive.name
+    }
     class ExportReadbackMismatch : IllegalStateException("已保存 ZIP 回读校验失败，原始数据未清理")
     enum class DeliveryFailure {
         DOCUMENT_IDENTITY_UNCONFIRMED, WRITE_DESCRIPTOR_NOT_FILE, WRITE_SYNC_FAILED,
@@ -171,6 +174,13 @@ internal object SessionSampleArchiveManager {
 
     // One app-private retry slot; no additional export writer or evidence stream.
     private const val PENDING_NAME = "pending.json"
+    private const val RECOVERY_DIRECTORY = "recovery"
+    private const val RECOVERY_MARKER = "latest.json"
+    // New recovery-only budget; the existing source, packing and pending budgets are unchanged.
+    internal const val MAX_RECOVERY_BYTES = 512L * 1024 * 1024
+    enum class RecoveryFailure { CAPACITY, SNAPSHOT_INVALID, PUBLISH_FAILED }
+    class ExportRecoveryUnconfirmed(val code: RecoveryFailure, cause: Throwable? = null) :
+        IllegalStateException(code.name, cause)
     private val exportNamePattern = Regex("""Freedom-运行诊断与会话采集-\d{8}-\d{6}-\d{3}\.zip""")
 
     // Observation only: this vocabulary cannot authorize writing, cleanup or retry.
@@ -179,11 +189,12 @@ internal object SessionSampleArchiveManager {
         TRANSACTION_RESTORED, RETRY_REQUESTED, WRITE_STARTED, WRITE_COMPLETED,
         READBACK_MEASURED, READBACK_VERIFIED, DOCUMENT_IDENTIFIED, WRITE_SYNCED,
         FINAL_METADATA_MEASURED, FINAL_DESCRIPTOR_OPENED, FINAL_READBACK_MEASURED,
-        FINAL_DELIVERY_VERIFIED, CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
+        FINAL_DELIVERY_VERIFIED, RECOVERY_PUBLISHED, RECOVERY_REPLAY_REQUESTED,
+        CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
     }
     enum class ExportPhase {
         PREPARE, PACKAGING, SNAPSHOT_PUBLISH, PICKER_LAUNCH, PICKER_CALLBACK,
-        TRANSACTION_RESTORE, RETRY_LOAD, DOCUMENT_IDENTITY, WRITE, READBACK, FINAL_DELIVERY, CLEANUP
+        TRANSACTION_RESTORE, RETRY_LOAD, DOCUMENT_IDENTITY, WRITE, READBACK, FINAL_DELIVERY, RECOVERY_PUBLISH, CLEANUP
     }
     enum class ExportOutcome { OBSERVED, SUCCEEDED, FAILED, PARTIAL, CANCELLED, REJECTED }
     enum class DestinationDisposition { NOT_ATTEMPTED, REMOVED, NOT_REMOVED, UNCONFIRMED, VERIFIED_RETAINED }
@@ -209,7 +220,10 @@ internal object SessionSampleArchiveManager {
         val finalDescriptorIdentityHash: String? = null,
         val finalReadbackBytes: Long? = null,
         val finalReadbackSha256: String? = null,
-        val deliveryFailure: DeliveryFailure? = null
+        val deliveryFailure: DeliveryFailure? = null,
+        val recoveryFailure: RecoveryFailure? = null,
+        val recoveryOnly: Boolean? = null,
+        val recoveryBytes: Long? = null
     )
 
     /** Only generated transaction identities and measured facts enter the existing observation sink.
@@ -261,6 +275,9 @@ internal object SessionSampleArchiveManager {
             append(";finalReadbackBytes=").append(facts.finalReadbackBytes ?: "UNOBSERVED")
             facts.finalReadbackSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let { append(";finalReadbackSha256=").append(it) }
             facts.deliveryFailure?.let { append(";deliveryFailure=").append(it.name) }
+            facts.recoveryFailure?.let { append(";recoveryFailure=").append(it.name) }
+            facts.recoveryOnly?.let { append(";recoveryOnly=").append(it) }
+            facts.recoveryBytes?.let { append(";recoveryBytes=").append(it) }
         }
         return RunDiagnosticInput(eventType = type, level = level, category = RunLogCategory.ARCHIVE,
             component = "CollectionExport", message = message, taskId = "COLLECTION_EXPORT",
@@ -336,6 +353,107 @@ internal object SessionSampleArchiveManager {
         }
         return PendingExport(File(directory, name), ExportReceipt(sha, sources),
             marker.getLong("sizeBytes")).also(::verifyPendingArchive)
+    }
+
+    private data class RecoveryPointer(val slot: String, val name: String, val sha: String, val bytes: Long)
+
+    private fun recoveryRoot(directory: File): File = File(directory, RECOVERY_DIRECTORY).also {
+        check(directChild(directory, it))
+    }
+
+    private fun readRecoveryPointer(root: File): RecoveryPointer? {
+        val marker = File(root, RECOVERY_MARKER)
+        check(directChild(root, marker))
+        if (!marker.exists()) return null
+        check(marker.isFile && marker.length() in 1L..4096L)
+        val json = JSONObject(marker.readText(Charsets.UTF_8))
+        check(json.getInt("version") == 1)
+        return RecoveryPointer(json.getString("slot"), json.getString("archive"),
+            json.getString("sha256"), json.getLong("sizeBytes")).also {
+            check(it.slot in setOf("a", "b") && exportNamePattern.matches(it.name) &&
+                it.sha.matches(Regex("[a-f0-9]{64}")) && it.bytes in 1L..MAX_RECOVERY_BYTES)
+        }
+    }
+
+    /** Recovery has no source deletion receipt, and is never selected implicitly. */
+    fun loadRecoveryExport(directory: File): PendingExport? {
+        val root = recoveryRoot(directory)
+        val pointer = readRecoveryPointer(root) ?: return null
+        val slot = File(root, pointer.slot)
+        check(directChild(root, slot) && slot.isDirectory)
+        return PendingExport(File(slot, pointer.name), ExportReceipt(pointer.sha, emptyList()),
+            pointer.bytes, recoveryOnly = true).also(::verifyPendingArchive)
+    }
+
+    fun loadPickerExport(directory: File, token: String): PendingExport? =
+        if (token.startsWith("recovery:")) loadRecoveryExport(directory)?.takeIf { it.pickerToken == token }
+        else loadPendingExport(directory, token)
+
+    /** Only the existing cleanup gate invokes publication, after external final verification.
+     * Stage into the inactive slot, sync and re-read, then atomically replace the tiny pointer.
+     * A crash or copy failure before the pointer swap cannot replace the last good recovery.
+     * At most two slot files during replacement (one committed, one staging); no history queue.
+     */
+    private fun publishRecovery(pending: PendingExport) {
+        check(!pending.recoveryOnly)
+        if (pending.sizeBytes !in 1L..MAX_RECOVERY_BYTES)
+            throw ExportRecoveryUnconfirmed(RecoveryFailure.CAPACITY)
+        try {
+            verifyPendingArchive(pending)
+            check(exportNamePattern.matches(pending.archive.name))
+            val directory = checkNotNull(pending.archive.parentFile)
+            check(loadPendingExport(directory, pending.archive.name) == pending)
+            val root = recoveryRoot(directory)
+            check(root.isDirectory || root.mkdir())
+            val previous = readRecoveryPointer(root)
+            val slotName = if (previous?.slot == "a") "b" else "a"
+            val slot = File(root, slotName)
+            check(directChild(root, slot))
+            fun clearSlot(target: File) {
+                check(directChild(root, target))
+                if (!target.exists()) return
+                check(target.isDirectory)
+                val children = checkNotNull(target.listFiles())
+                children.forEach { child ->
+                    check(directChild(target, child) && child.isFile && exportNamePattern.matches(child.name))
+                    check(child.delete()) { "无法回收非活动恢复槽" }
+                }
+                check(target.delete())
+            }
+            clearSlot(slot)
+            check(slot.mkdir())
+            val staged = File(slot, pending.archive.name)
+            check(directChild(slot, staged))
+            FileOutputStream(staged).use { output ->
+                val copied = pending.archive.inputStream().use { it.copyTo(output) }
+                check(copied == pending.sizeBytes)
+                output.flush()
+                output.fd.sync()
+            }
+            val recovery = PendingExport(staged, ExportReceipt(pending.receipt.zipSha256, emptyList()),
+                pending.sizeBytes, recoveryOnly = true)
+            verifyPendingArchive(recovery)
+            verifyZip(staged)
+            val marker = File(root, RECOVERY_MARKER)
+            val temp = File(root, RECOVERY_MARKER + ".tmp")
+            check(directChild(root, marker) && directChild(root, temp))
+            try {
+                FileOutputStream(temp).use { output ->
+                    val json = JSONObject().put("version", 1).put("slot", slotName)
+                        .put("archive", staged.name).put("sha256", recovery.receipt.zipSha256)
+                        .put("sizeBytes", recovery.sizeBytes)
+                    output.write(json.toString().toByteArray(Charsets.UTF_8))
+                    output.fd.sync()
+                }
+                Files.move(temp.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                if (temp.exists()) temp.delete()
+            }
+            check(loadRecoveryExport(directory) == recovery)
+            if (previous != null) clearSlot(File(root, previous.slot))
+        } catch (error: Exception) {
+            throw ExportRecoveryUnconfirmed(RecoveryFailure.PUBLISH_FAILED, error)
+        }
     }
 
     private fun verifyPendingArchive(pending: PendingExport) {
@@ -474,7 +592,9 @@ internal object SessionSampleArchiveManager {
         expectedBytes: Long? = null,
         onReadback: (Long, String) -> Unit = { _, _ -> },
         finalDelivery: FinalDeliveryProbe,
+        recoverySource: PendingExport,
         onVerified: () -> Unit = {},
+        onRecoveryPublished: (Long) -> Unit = {},
         withSealedHistory: ((Set<String>) -> Unit) -> Unit
     ): CleanupResult {
         val (hash, size) = savedZip.use(::digestAndSize)
@@ -483,6 +603,16 @@ internal object SessionSampleArchiveManager {
             throw ExportReadbackMismatch()
         verifyFinalDelivery(receipt, size, finalDelivery)
         onVerified()
+        if (recoverySource.receipt != receipt || recoverySource.sizeBytes != size)
+            throw ExportRecoveryUnconfirmed(RecoveryFailure.SNAPSHOT_INVALID)
+        if (recoverySource.recoveryOnly) {
+            check(receipt.sources.isEmpty())
+            val directory = checkNotNull(recoverySource.archive.parentFile?.parentFile?.parentFile)
+            check(loadRecoveryExport(directory) == recoverySource)
+            return CleanupResult(0, 0, 0) // Replay never touches current sources or rotates the recovery slot.
+        }
+        publishRecovery(recoverySource)
+        onRecoveryPublished(recoverySource.sizeBytes)
         var deleted = 0
         var retained = 0
         var failed = 0

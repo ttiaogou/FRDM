@@ -825,7 +825,7 @@ class RunDiagnosticsStabilityTest {
             val rejected = runCatching {
                 SessionSampleArchiveManager.cleanupAfterVerifiedExport(
                     receipt, byteArrayOf(1, 2, 3).inputStream(), samples, runs,
-                    finalDelivery = localDelivery(destination)
+                    finalDelivery = localDelivery(destination), recoverySource = localRecovery(destination, receipt)
                 ) { it(setOf("active")) }
             }
             assertTrue(rejected.isFailure)
@@ -833,7 +833,7 @@ class RunDiagnosticsStabilityTest {
             assertTrue(File(samples, "second.zip").isFile)
             assertTrue(legacy.isDirectory)
             assertTrue(active.isDirectory)
-            SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, destination.inputStream(), samples, runs, finalDelivery = localDelivery(destination)) { it(setOf("active")) }
+            SessionSampleArchiveManager.cleanupAfterVerifiedExport(receipt, destination.inputStream(), samples, runs, finalDelivery = localDelivery(destination), recoverySource = localRecovery(destination, receipt)) { it(setOf("active")) }
             assertFalse(File(samples, "first.zip").exists())
             assertTrue(File(samples, "unsealed.zip").isFile)
             assertTrue(legacy.isDirectory) // Legacy evidence has no deletion-authorizing manifest.
@@ -898,7 +898,7 @@ class RunDiagnosticsStabilityTest {
         val rejected = runCatching {
             SessionSampleArchiveManager.cleanupAfterVerifiedExport(
                 recovered.receipt, byteArrayOf().inputStream(), samples, runs,
-                expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), onVerified = { verified = true }) { it(emptySet()) }
+                expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), recoverySource = recovered, onVerified = { verified = true }) { it(emptySet()) }
         }
         assertTrue(rejected.exceptionOrNull() is SessionSampleArchiveManager.ExportReadbackMismatch)
         assertFalse(verified)
@@ -906,7 +906,7 @@ class RunDiagnosticsStabilityTest {
         assertTrue(archive.isFile)
         SessionSampleArchiveManager.cleanupAfterVerifiedExport(
             recovered.receipt, target.inputStream(), samples, runs,
-            expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), onVerified = { verified = true }) { it(emptySet()) }
+            expectedBytes = recovered.sizeBytes, finalDelivery = localDelivery(target), recoverySource = recovered, onVerified = { verified = true }) { it(emptySet()) }
         assertTrue(verified)
         assertFalse(File(samples, "first.zip").exists())
         SessionSampleArchiveManager.discardPendingExport(directory, "stale-picker.zip")
@@ -975,7 +975,7 @@ class RunDiagnosticsStabilityTest {
                 manager.cleanupAfterVerifiedExport(receipt, bytes.inputStream(), samples, runs,
                     expectedBytes = pending.sizeBytes,
                     onReadback = { length, hash -> measured = length to hash },
-                    finalDelivery = localDelivery(archive),
+                    finalDelivery = localDelivery(archive), recoverySource = pending,
                     onVerified = { verified = true }) {
                     historyEntered = true
                     it(emptySet())
@@ -996,7 +996,7 @@ class RunDiagnosticsStabilityTest {
                 override fun read(): Int { throw java.io.IOException("injected readback failure") }
             }, samples, runs, expectedBytes = pending.sizeBytes,
                 onReadback = { _, _ -> measuredBrokenRead = true },
-                finalDelivery = localDelivery(archive),
+                finalDelivery = localDelivery(archive), recoverySource = pending,
                 onVerified = { verifiedBrokenRead = true }) { fail("unreadable target must not enter cleanup") }
         }
         assertTrue(unreadable.isFailure)
@@ -1014,7 +1014,7 @@ class RunDiagnosticsStabilityTest {
             onReadback = { bytes, hash ->
                 assertEquals(receipt.zipSha256, hash)
                 order += "readback:$bytes"
-            }, finalDelivery = localDelivery(saved), onVerified = { order += "verified" }) {
+            }, finalDelivery = localDelivery(saved), recoverySource = pending, onVerified = { order += "verified" }) {
             order += "cleanup"
             it(emptySet())
         }
@@ -1146,7 +1146,7 @@ class RunDiagnosticsStabilityTest {
             var cleanupEntered = false
             val result = runCatching {
                 manager.cleanupAfterVerifiedExport(receipt, target.inputStream(), samples, runs,
-                    expectedBytes = pending.sizeBytes, finalDelivery = probe,
+                    expectedBytes = pending.sizeBytes, finalDelivery = probe, recoverySource = pending,
                     onReadback = { bytes, hash ->
                         assertEquals(pending.sizeBytes, bytes)
                         assertEquals(receipt.zipSha256, hash)
@@ -1200,13 +1200,134 @@ class RunDiagnosticsStabilityTest {
                 order += "final-read"
             })
         val cleanup = manager.cleanupAfterVerifiedExport(receipt, target.inputStream(), samples, runs,
-            expectedBytes = pending.sizeBytes, finalDelivery = checked, onVerified = { order += "authorized" }) {
+            expectedBytes = pending.sizeBytes, finalDelivery = checked, recoverySource = pending, onVerified = { order += "authorized" }) {
             order += "cleanup"
             it(emptySet())
         }
         assertEquals(listOf("metadata", "descriptor", "final-read", "metadata", "authorized", "cleanup"), order)
         assertEquals(1, cleanup.deleted)
         assertFalse(File(samples, "first.zip").exists())
+    }
+
+    @Test fun recoverySurvivesFailedReplacementAndReplayCannotCleanNewSources() {
+        val manager = SessionSampleArchiveManager
+        val root = temporary.newFolder("export-recovery-rotation")
+        val directory = File(root, "exports")
+        val runs = File(root, "diagnostics/runs").apply { mkdirs() }
+        val samples = File(root, "samples").apply { mkdirs() }
+        val target = File(root, "saved.zip")
+        fun prepare(id: String, stamp: String): SessionSampleArchiveManager.PendingExport {
+            combinedArchiveSample(samples, id, "none")
+            manager.prepareFreshExport(directory)
+            val archive = File(directory, "Freedom-运行诊断与会话采集-$stamp.zip")
+            val receipt = manager.createExportBundle(manager.listSealedArchives(samples), runs, archive,
+                includeAllDiagnostics = true)
+            return manager.savePendingExport(archive, receipt)
+        }
+        fun deliver(export: SessionSampleArchiveManager.PendingExport,
+                    probe: SessionSampleArchiveManager.FinalDeliveryProbe = localDelivery(target),
+                    onRecovery: (Long) -> Unit = {},
+                    onHistory: () -> Unit = {}): SessionSampleArchiveManager.CleanupResult =
+            manager.cleanupAfterVerifiedExport(export.receipt, target.inputStream(), samples, runs,
+                expectedBytes = export.sizeBytes, finalDelivery = probe, recoverySource = export,
+                onRecoveryPublished = onRecovery) {
+                onHistory()
+                it(emptySet())
+            }
+        val first = prepare("first", "20261204-120000-010")
+        manager.writePendingExport(first) { target.outputStream() }
+        val expectedFirst = first.archive.readBytes()
+        val order = mutableListOf<String>()
+        assertEquals(1, deliver(first, onRecovery = { bytes ->
+            assertEquals(first.sizeBytes, bytes)
+            val committed = requireNotNull(manager.loadRecoveryExport(directory))
+            assertArrayEquals(expectedFirst, committed.archive.readBytes())
+            order += "recovery"
+        }, onHistory = { order += "cleanup" }).deleted)
+        assertEquals(listOf("recovery", "cleanup"), order)
+        manager.discardPendingExport(directory, first.archive.name)
+        assertFalse(first.archive.exists())
+        val old = requireNotNull(manager.loadRecoveryExport(directory))
+        assertTrue(old.recoveryOnly)
+        assertTrue(old.receipt.sources.isEmpty())
+        assertEquals(first.receipt.zipSha256, old.receipt.zipSha256)
+        // Emulate the observed device fault *after* all provider checks and source cleanup.
+        target.writeBytes(byteArrayOf())
+        assertEquals(0L, target.length())
+        assertArrayEquals(expectedFirst, old.archive.readBytes())
+
+        val second = prepare("second", "20261204-120000-011")
+        assertEquals(old, manager.loadRecoveryExport(directory))
+        assertEquals(second, manager.loadPendingExport(directory))
+        assertEquals(old, manager.loadPickerExport(directory, old.pickerToken))
+        assertNull(manager.loadPickerExport(directory, old.pickerToken + "stale"))
+        assertEquals(second, manager.loadPickerExport(directory, second.pickerToken))
+
+        manager.writePendingExport(second) { target.outputStream() }
+        val good = localDelivery(target)
+        val badMetadata = good.queryDocument().copy(sizeBytes = 0L)
+        val inconsistent = runCatching {
+            deliver(second, good.copy(queryDocument = { badMetadata }),
+                onHistory = { fail("must not authorize cleanup on contradiction") })
+        }
+        assertTrue(inconsistent.exceptionOrNull() is SessionSampleArchiveManager.ExportDeliveryUnconfirmed)
+        assertEquals(old, manager.loadRecoveryExport(directory))
+        assertTrue(File(samples, "second.zip").exists())
+
+        // A real filesystem publication obstruction must retain the previous pointer.
+        val recoveryRoot = File(directory, "recovery")
+        val obstruction = File(recoveryRoot, "latest.json.tmp").apply { mkdirs() }
+        File(obstruction, "block").writeText("injected")
+        val blocked = runCatching {
+            deliver(second, onHistory = { fail("publication failure must not clean sources") })
+        }
+        assertEquals(SessionSampleArchiveManager.RecoveryFailure.PUBLISH_FAILED,
+            (blocked.exceptionOrNull() as? SessionSampleArchiveManager.ExportRecoveryUnconfirmed)?.code)
+        assertEquals(old, manager.loadRecoveryExport(directory))
+        assertArrayEquals(expectedFirst, old.archive.readBytes())
+        assertEquals(second, manager.loadPendingExport(directory))
+        assertTrue(File(samples, "second.zip").exists())
+        assertTrue(obstruction.deleteRecursively())
+
+        // Replay the old immutable bytes while the second export is still pending.
+        manager.writePendingExport(old) { target.outputStream() }
+        val replay = deliver(old, onRecovery = { fail("replay must not rotate") },
+            onHistory = { fail("replay must never enter live history cleanup") })
+        assertEquals(SessionSampleArchiveManager.CleanupResult(0, 0, 0), replay)
+        assertArrayEquals(expectedFirst, target.readBytes())
+        assertEquals(second, manager.loadPendingExport(directory))
+        assertEquals(old, manager.loadRecoveryExport(directory))
+        assertTrue(File(samples, "second.zip").exists())
+
+        // The interrupted inactive slot is reclaimed by the next successful publication.
+        manager.writePendingExport(second) { target.outputStream() }
+        val expectedSecond = second.archive.readBytes()
+        assertEquals(1, deliver(second).deleted)
+        manager.discardPendingExport(directory, second.archive.name)
+        val latest = requireNotNull(manager.loadRecoveryExport(directory))
+        assertArrayEquals(expectedSecond, latest.archive.readBytes())
+        assertEquals(second.receipt.zipSha256, latest.receipt.zipSha256)
+        assertNull(manager.loadPickerExport(directory, old.pickerToken))
+        assertFalse(old.archive.exists())
+        assertEquals(1, recoveryRoot.walkTopDown().count { it.isFile && it.extension == "zip" })
+        // A changed recovery file cannot open a destination.
+        latest.archive.writeBytes(byteArrayOf())
+        var opened = false
+        assertTrue(runCatching {
+            manager.writePendingExport(latest) {
+                opened = true
+                java.io.ByteArrayOutputStream()
+            }
+        }.isFailure)
+        assertFalse(opened)
+        assertTrue(runCatching { manager.loadRecoveryExport(directory) }.isFailure)
+    }
+
+    private fun localRecovery(file: File, receipt: SessionSampleArchiveManager.ExportReceipt): SessionSampleArchiveManager.PendingExport {
+        val directory = File(file.parentFile, "recovery-fixture").apply { mkdirs() }
+        val archive = File(directory, "Freedom-运行诊断与会话采集-20261204-120000-099.zip")
+        file.copyTo(archive, overwrite = true)
+        return SessionSampleArchiveManager.savePendingExport(archive, receipt)
     }
 
     /** Local test document stand-in: actual file bytes and separately reopened stream.

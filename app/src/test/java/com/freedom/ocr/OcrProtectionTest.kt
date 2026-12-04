@@ -363,6 +363,10 @@ class OcrProtectionTest {
             queryDocument = { localMetadata },
             reopenDescriptor = { com.freedom.ui.logs.SessionSampleArchiveManager.DescriptorReadback(
                 destination.inputStream(), destination.length(), "c".repeat(64)) })
+        val recoveryDirectory = File(destination.parentFile, "recovery-fixture").apply { mkdirs() }
+        val recoveryArchive = File(recoveryDirectory, "Freedom-运行诊断与会话采集-20261204-120000-099.zip")
+        destination.copyTo(recoveryArchive, overwrite = true)
+        val recoverySource = com.freedom.ui.logs.SessionSampleArchiveManager.savePendingExport(recoveryArchive, receipt)
         var rejectedTamperedZip = false
         try {
             com.freedom.ui.logs.SessionSampleArchiveManager.cleanupAfterVerifiedExport(
@@ -370,7 +374,7 @@ class OcrProtectionTest {
                 savedZip = java.io.ByteArrayInputStream("not the exported archive".toByteArray()),
                 sampleRoot = sampleRoot,
                 diagnosticsRunsDirectory = diagnosticsRuns,
-                finalDelivery = finalDelivery,
+                finalDelivery = finalDelivery, recoverySource = recoverySource,
                 withSealedHistory = { copy -> copy(emptySet()) },
             )
         } catch (_: IllegalStateException) {
@@ -384,7 +388,7 @@ class OcrProtectionTest {
             savedZip = destination.inputStream(),
             sampleRoot = sampleRoot,
             diagnosticsRunsDirectory = diagnosticsRuns,
-            finalDelivery = finalDelivery,
+            finalDelivery = finalDelivery, recoverySource = recoverySource,
             withSealedHistory = { copy -> copy(emptySet()) },
         )
         assertEquals(1, cleanup.deleted)

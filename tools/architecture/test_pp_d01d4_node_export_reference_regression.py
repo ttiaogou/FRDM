@@ -107,7 +107,7 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         self.assertIn("beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)", activity)
         self.assertEqual(2, activity.count("beginSessionSampleExport("))
         transaction = activity.split("private fun exportSessionSampleArchive(", 1)[1]
-        order = [transaction.index(token) for token in ("SessionSampleArchiveManager.loadPendingExport(",
+        order = [transaction.index(token) for token in ("SessionSampleArchiveManager.loadPickerExport(",
                 "exportDocumentEvidence(destinationUri)", "SessionSampleArchiveManager.writePendingExport(",
                 "contentResolver.openFileDescriptor(destinationUri, \"rwt\")",
                 "contentResolver.openInputStream(destinationUri)",
@@ -122,14 +122,24 @@ class D01d4NodeExportReferenceRegressionTest(unittest.TestCase):
         cleanup = manager.split("fun cleanupAfterVerifiedExport(", 1)[1].split("fun createExportBundle(", 1)[0]
         for token in ("savedZip.use(::digestAndSize)", "size <= 0L", "size != expectedBytes",
                       "hash != receipt.zipSha256", "throw ExportReadbackMismatch()",
-                      "verifyFinalDelivery(receipt, size, finalDelivery)", "onVerified()"):
+                      "verifyFinalDelivery(receipt, size, finalDelivery)", "onVerified()", "publishRecovery(recoverySource)", "onRecoveryPublished(recoverySource.sizeBytes)"):
             self.assertLess(cleanup.index(token), cleanup.index("source.file.delete()"))
         self.assertIn("expectedBytes = export.sizeBytes", transaction)
         verified_callback = transaction.split("onVerified = {", 1)[1].split("withSealedHistory", 1)[0]
         self.assertIn("verified = true", verified_callback)
         self.assertIn("ExportStage.READBACK_VERIFIED", transaction)
         self.assertIn("ExportStage.FINAL_DELIVERY_VERIFIED", verified_callback)
+        self.assertIn("phase = ExportPhase.RECOVERY_PUBLISH", verified_callback)
         self.assertIn("phase = ExportPhase.CLEANUP", verified_callback)
+        self.assertIn("recoverySource = export", transaction)
+        self.assertLess(cleanup.index("publishRecovery(recoverySource)"), cleanup.index("source.file.delete()"))
+        self.assertLess(cleanup.index("if (recoverySource.recoveryOnly)"), cleanup.index("publishRecovery(recoverySource)"))
+        self.assertIn("if (export.recoveryOnly)", transaction)
+        self.assertLess(transaction.index("if (export.recoveryOnly)"), transaction.index("clearExportedDisplayLogs("))
+        self.assertIn("export.pickerToken", activity)
+        self.assertIn("it.pickerToken == token", manager)
+        self.assertIn("MAX_RECOVERY_BYTES", manager)
+        self.assertIn("Files.move(temp.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE", manager)
         self.assertLess(verified_callback.index("verified = true"), verified_callback.index("ExportStage.FINAL_DELIVERY_VERIFIED"))
         self.assertIn("descriptor.fileDescriptor.sync()", transaction)
         self.assertIn("syncedBytes != export.sizeBytes", transaction)

@@ -184,7 +184,8 @@ class MainActivity : Activity() {
         maybeStartOcrPluginPreflight()
         enqueueFloatingAction(intent)
         pendingSessionSampleExportName?.takeIf { it == activePickerExportName }?.let {
-            recordExportStage(it, ExportStage.PICKER_STATE_RESTORED, ExportPhase.PICKER_CALLBACK)
+            recordExportStage(it.removePrefix("recovery:").substringBefore(":"), ExportStage.PICKER_STATE_RESTORED,
+                ExportPhase.PICKER_CALLBACK, facts = ExportFacts(recoveryOnly = it.startsWith("recovery:")))
         }
     }
 
@@ -2242,10 +2243,16 @@ class MainActivity : Activity() {
             .setMessage(
                 "全部可用已封存采集归档（${archives.size} 条）、OCR 独立测试事务、运行诊断、异常证据和最近展示日志将合并为一个 ZIP。\n\n" +
                     "正在运行或尚未封存的目录不会打包；没有采集归档时仍可导出运行诊断。\n\n" +
-                    "内容可能包含聊天文本、截图及其他个人信息。保存并回读校验成功后，仅清理符合保护条件的源数据及已导出的展示日志；取消或保存失败保留原始数据。重新导出将替换上次未完成的快照；重试上次保存只使用原快照。"
+                    "内容可能包含聊天文本、截图及其他个人信息。最终交付校验及恢复副本保留成功后，仅清理符合保护条件的源数据及已导出的展示日志。重新导出替换上次未完成的快照，不影响最近已交付的恢复副本。恢复与重试均使用原 ZIP 字节。"
             )
             .setNegativeButton("取消", null)
-            .setNeutralButton("重试上次保存") { _, _ -> retryPendingSessionSampleExport() }
+            .setNeutralButton("恢复与重试") { _, _ ->
+                AlertDialog.Builder(this).setTitle("恢复与重试")
+                    .setItems(arrayOf("重试上次未完成保存", "重新保存最近已交付 ZIP")) { _, which ->
+                        retryPendingSessionSampleExport(recoveryOnly = which == 1)
+                    }
+                    .setNegativeButton("取消", null).show()
+            }
             .setPositiveButton("导出 ZIP") { _, _ ->
                 val snapshot = monitorRepository.snapshotDisplayLogsForExport()
                 beginSessionSampleExport(archives, includeAllDiagnostics = true, displayLogs = snapshot)
@@ -2474,21 +2481,23 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun retryPendingSessionSampleExport() {
+    private fun retryPendingSessionSampleExport(recoveryOnly: Boolean = false) {
         if (sessionSampleExportRunning) return
         sessionSampleExportRunning = true
         val retryRunId = runCatching { diagnostics.activeRunId() }.getOrNull()
         Thread {
             val result = runCatching {
-                checkNotNull(SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory())) {
-                    "没有可重试的导出快照，请重新导出"
+                checkNotNull(if (recoveryOnly) SessionSampleArchiveManager.loadRecoveryExport(exportTransactionDirectory())
+                    else SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory())) {
+                    if (recoveryOnly) "没有可用的已交付恢复副本" else "没有可重试的导出快照，请重新导出"
                 }
             }
             result.onSuccess { pending ->
                 exportObservationOrigin = retryRunId?.let { pending.archive.name to it }
-                recordExportStage(pending.archive.name, ExportStage.RETRY_REQUESTED, ExportPhase.RETRY_LOAD,
-                    ExportOutcome.SUCCEEDED, ExportFacts(expectedBytes = pending.sizeBytes,
-                        expectedSha256 = pending.receipt.zipSha256))
+                recordExportStage(pending.archive.name,
+                    if (recoveryOnly) ExportStage.RECOVERY_REPLAY_REQUESTED else ExportStage.RETRY_REQUESTED,
+                    ExportPhase.RETRY_LOAD, ExportOutcome.SUCCEEDED, ExportFacts(expectedBytes = pending.sizeBytes,
+                        expectedSha256 = pending.receipt.zipSha256, recoveryOnly = recoveryOnly))
             }.onFailure {
                 recordExportStage(null, ExportStage.FAILED, ExportPhase.RETRY_LOAD,
                     ExportOutcome.FAILED, ExportFacts(errorType = it.javaClass.simpleName))
@@ -2511,8 +2520,8 @@ class MainActivity : Activity() {
             type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, export.archive.name)
         }
-        pendingSessionSampleExportName = export.archive.name
-        activePickerExportName = export.archive.name
+        pendingSessionSampleExportName = export.pickerToken
+        activePickerExportName = export.pickerToken
         try {
             suppressFloatingButtonOnPause = true
             @Suppress("DEPRECATION")
@@ -2604,9 +2613,11 @@ class MainActivity : Activity() {
     }.getOrDefault(false)
 
     private fun exportSessionSampleArchive(resultCode: Int, data: Intent?) {
-        val exportName = pendingSessionSampleExportName
+        val exportToken = pendingSessionSampleExportName
+        val exportName = exportToken?.removePrefix("recovery:")?.substringBefore(":")
+        val recoveryOnly = exportToken?.startsWith("recovery:") == true
         pendingSessionSampleExportName = null
-        if (exportName == null || activePickerExportName != exportName) {
+        if (exportToken == null || exportName == null || activePickerExportName != exportToken) {
             // A duplicate or unassociated callback must not release another transaction,
             // write another snapshot, or delete a document that may already be valid.
             recordExportStage(exportName, ExportStage.PICKER_RETURNED, ExportPhase.PICKER_CALLBACK,
@@ -2650,6 +2661,7 @@ class MainActivity : Activity() {
             var finalDescriptorIdentityHash: String? = null
             var finalReadbackBytes: Long? = null
             var finalReadbackHash: String? = null
+            var recoveryBytes: Long? = null
             fun facts(destination: DestinationDisposition? = null, error: Throwable? = null) =
                 ExportFacts(expectedBytes, expectedHash, copiedBytes, readbackBytes, readbackHash,
                     verified, destination, cleanupFacts, displayClearedFact, errorType = error?.javaClass?.simpleName,
@@ -2658,10 +2670,12 @@ class MainActivity : Activity() {
                     syncedBytes = syncedBytes, syncedIdentityHash = syncedIdentityHash,
                     finalDescriptorBytes = finalDescriptorBytes, finalDescriptorIdentityHash = finalDescriptorIdentityHash,
                     finalReadbackBytes = finalReadbackBytes, finalReadbackSha256 = finalReadbackHash,
-                    deliveryFailure = (error as? ExportDeliveryUnconfirmed)?.code)
+                    deliveryFailure = (error as? ExportDeliveryUnconfirmed)?.code,
+                    recoveryFailure = (error as? SessionSampleArchiveManager.ExportRecoveryUnconfirmed)?.code,
+                    recoveryOnly = recoveryOnly, recoveryBytes = recoveryBytes)
             val result = runCatching {
                 val export = checkNotNull(
-                    SessionSampleArchiveManager.loadPendingExport(exportTransactionDirectory(), exportName)
+                    SessionSampleArchiveManager.loadPickerExport(exportTransactionDirectory(), exportToken)
                 ) { "导出事务已失效，请重新导出" }
                 expectedBytes = export.sizeBytes
                 expectedHash = export.receipt.zipSha256
@@ -2756,15 +2770,25 @@ class MainActivity : Activity() {
                             recordExportStage(exportName, ExportStage.FINAL_READBACK_MEASURED, phase, facts = facts())
                         }
                     ),
+                    recoverySource = export,
                     onVerified = {
                         verified = true
                         recordExportStage(exportName, ExportStage.FINAL_DELIVERY_VERIFIED, phase, ExportOutcome.SUCCEEDED, facts())
+                        if (!recoveryOnly) phase = ExportPhase.RECOVERY_PUBLISH
+                    },
+                    onRecoveryPublished = { bytes ->
+                        recoveryBytes = bytes
+                        recordExportStage(exportName, ExportStage.RECOVERY_PUBLISHED, phase, ExportOutcome.SUCCEEDED, facts())
                         phase = ExportPhase.CLEANUP
                     },
                     withSealedHistory = diagnostics::withSealedHistoryForExport
                 )
                 // The display watermark is process-local: never clear new-process records
                 // using a sequence number persisted by a previous process.
+                if (export.recoveryOnly) {
+                    recoveryBytes = export.sizeBytes
+                    return@runCatching cleanup to true
+                }
                 val display = exportDisplayWatermark?.takeIf { it.first == export.archive.name }?.second
                 cleanupFacts = cleanup
                 val displayCleared = display?.let { monitorRepository.clearExportedDisplayLogs(it) } ?: true
@@ -2808,10 +2832,13 @@ class MainActivity : Activity() {
                     if (!isFinishing && !isDestroyed) refreshScreen()
                     val failed = cleanup.failed + if (displayCleared) 0 else 1
                     Toast.makeText(this,
-                        "ZIP 已导出并完成最终校验；已清理 " + cleanup.deleted + " 项，保护性保留 " +
+                        if (recoveryOnly) "恢复 ZIP 已保存并完成最终校验；未清理任何当前数据"
+                        else "ZIP 已导出并完成最终校验；已保留恢复副本；已清理 " + cleanup.deleted + " 项，保护性保留 " +
                             cleanup.retained + " 项，清理失败 " + failed + " 项", Toast.LENGTH_LONG).show()
                 }.onFailure { error ->
                     val message = when {
+                        error is SessionSampleArchiveManager.ExportRecoveryUnconfirmed ->
+                            "外部 ZIP 已校验，恢复副本保留未确认（${error.code.name}）；原始数据与待保存快照保留"
                         verified -> "ZIP 已校验，但清理未完成；请检查剩余数据"
                         error is ExportDeliveryUnconfirmed -> "ZIP 最终交付未确认（${error.code.name}）；快照与源数据保留，请检查目标文件"
                         failedFileRemoved -> "ZIP 保存失败，已清理无效文件；快照与源数据保留"
