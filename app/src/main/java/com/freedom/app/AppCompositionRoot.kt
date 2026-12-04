@@ -770,11 +770,18 @@ internal class AccessibilityServiceDependencies internal constructor(
                     { line: String -> diagnostics.recordAiContextDiagnostic(runId, line) }
                 }
                 val contextLog: (String) -> Unit = { line ->
-                    if (contextRunId != null && diagnostics.activeRunId() == contextRunId) addLog(line)
+                    val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    val display = "$timestamp  $line"
+                    if (contextRunId != null && diagnostics.recordLogForRun(contextRunId, display)) {
+                        // Already submitted exactly once; display must not re-enter diagnostics.
+                        monitorRepository.addDisplayLog(display)
+                        refreshViews()
+                    }
                 }
                 val transport = when (configuration.provider) {
                     AiModelServiceProvider.DEEPSEEK -> DeepSeekAiModelTransport(configuration).also {
-                        it.diagnosticLog = addLog
+                        it.diagnosticLog = contextLog
                         it.wireDiagnostic = contextSink
                         it.wireDiagnosticLog = contextLog
                     }

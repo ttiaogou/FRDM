@@ -87,7 +87,6 @@ class OcrManager(context: android.content.Context) : Closeable {
     private val idleHandler = Handler(Looper.getMainLooper())
     private val diagnosticListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val testIdByRequestId = ConcurrentHashMap<String, String>()
-    @Volatile private var currentDiagnosticRequestId: String? = null
     private var idleUnbindRunnable: Runnable? = null
     private val requestSequence = AtomicLong(0L)
 
@@ -126,7 +125,6 @@ class OcrManager(context: android.content.Context) : Closeable {
     ): InstalledOcrPlugin = operationLock.withLock {
         val requestId = "preflight-${requestSequence.incrementAndGet()}"
         standaloneTestId?.let { testIdByRequestId[requestId] = it }
-        currentDiagnosticRequestId = requestId
         try {
             if (activePlugin == null) {
                 transition(OcrLifecycleState.DISCOVERING, requestId, reason = "启动预检：查询 OCR 服务目录")
@@ -138,7 +136,6 @@ class OcrManager(context: android.content.Context) : Closeable {
             scheduleIdleUnbind()
             val descriptor = plugin.descriptor
             testIdByRequestId.remove(requestId)
-            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
             return@withLock descriptor
         } catch (failure: Exception) {
             val typed = failure.asOcrPluginException()
@@ -153,7 +150,6 @@ class OcrManager(context: android.content.Context) : Closeable {
             transition(state, requestId, reason = typed.message ?: typed.javaClass.simpleName)
             releaseBinding()
             testIdByRequestId.remove(requestId)
-            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
             throw typed
         }
     }
@@ -202,7 +198,6 @@ class OcrManager(context: android.content.Context) : Closeable {
         }
         val requestId = "ocr-${requestSequence.incrementAndGet()}"
         standaloneTestId?.let { testIdByRequestId[requestId] = it }
-        currentDiagnosticRequestId = requestId
         // Explicit independent tests have an isolated OCR test transaction, never borrow a
         // coincidentally active business run's ID for plugin evidence.
         val diagnosticRunId = if (standaloneTest || standaloneTestId != null) null else
@@ -514,7 +509,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                         failedPlugin,
                         failedProxy.proxyGeneration,
                         remainingMs,
-                        ::emitDiagnostic,
+                        { message -> emitDiagnostic(message, requestId) },
                     )
                     if (reconnected != null &&
                         isActiveRequestGeneration(requestGeneration) &&
@@ -559,7 +554,6 @@ class OcrManager(context: android.content.Context) : Closeable {
                 "slow=${requestMs >= OcrPerformanceDiagnostics.SLOW_REQUEST_MS};diagnosticOnly=true")
             scheduleIdleUnbind()
             testIdByRequestId.remove(requestId)
-            if (currentDiagnosticRequestId == requestId) currentDiagnosticRequestId = null
         }
     }
 
@@ -675,7 +669,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                     cached,
                     cached.currentProxyGeneration,
                     remainingMs,
-                    ::emitDiagnostic,
+                    { message -> emitDiagnostic(message, requestId) },
                 )
                 reconnected = proxy != null
             }
@@ -684,7 +678,7 @@ class OcrManager(context: android.content.Context) : Closeable {
                 admissionFailure = host.cachedBindingFailure(cached)
             } else {
                 if (!cached.isProxyVerified(proxy)) {
-                    val verificationFailure = host.verifyCurrentProxy(cached, proxy, ::emitDiagnostic)
+                    val verificationFailure = host.verifyCurrentProxy(cached, proxy, { message -> emitDiagnostic(message, requestId) })
                     admissionFailure = verificationFailure?.failureKind
                     if (verificationFailure == null) reconnected = true
                 }
@@ -701,10 +695,10 @@ class OcrManager(context: android.content.Context) : Closeable {
             if (retained) {
                 val currentProxy = requireNotNull(proxy)
                 if (reconnected) rememberVerifiedRecovery(cached, currentProxy, requestId, attempt, requestGeneration)
-                emitDiagnostic("OCR Binder 复用：package=${cached.descriptor.packageName};registrationGeneration=${currentProxy.registrationGeneration};proxyGeneration=${currentProxy.proxyGeneration};verified=true")
+                emitDiagnostic("OCR Binder 复用：package=${cached.descriptor.packageName};registrationGeneration=${currentProxy.registrationGeneration};proxyGeneration=${currentProxy.proxyGeneration};verified=true", requestId)
                 return cached
             }
-            emitDiagnostic("OCR Binder 缓存验证失败：package=${cached.descriptor.packageName};reason=${admissionFailure ?: OcrPluginFailureKind.BINDER_DIED};丢弃旧连接并重新发现")
+            emitDiagnostic("OCR Binder 缓存验证失败：package=${cached.descriptor.packageName};reason=${admissionFailure ?: OcrPluginFailureKind.BINDER_DIED};丢弃旧连接并重新发现", requestId)
             runCatching { cached.close() }
         }
         val selected = host.selectDefault(
@@ -739,10 +733,11 @@ class OcrManager(context: android.content.Context) : Closeable {
                 emitDiagnostic(
                         "OCR_HOST[${event.stage}]：attempt=${event.attempt};" +
                             "package=${event.packageName ?: "UNKNOWN"};" +
-                            "component=${event.componentName ?: "NONE"};detail=${event.detail}"
+                            "component=${event.componentName ?: "NONE"};detail=${event.detail}",
+                        requestId
                     )
                 },
-            onDiagnostic = ::emitDiagnostic,
+            onDiagnostic = { message -> emitDiagnostic(message, requestId) },
         )
         val admissionFailure = host.cachedBindingFailure(selected)
         val selectedProxy = selected.currentProxy()
@@ -816,11 +811,17 @@ class OcrManager(context: android.content.Context) : Closeable {
         }
     }
 
-    private fun emitDiagnostic(message: String) {
-        val explicitRequestId = Regex("(?:^|[; ])requestId=([^; ]+)").find(message)?.groupValues?.getOrNull(1)
-        val requestId = explicitRequestId ?: currentDiagnosticRequestId
+    private fun emitDiagnostic(message: String, originalRequestId: String? = null) {
+        val explicitRequestId = Regex("(?:^|[;； :：])requestId=([A-Za-z0-9_.-]+)(?=$|[;； ])")
+            .find(message)?.groupValues?.getOrNull(1)
+        // Binding callbacks retain their registration/request context. An unscoped
+        // process or idle event must never borrow a newer independent test's identity.
+        val requestId = originalRequestId ?: explicitRequestId
         val testId = requestId?.let(testIdByRequestId::get)
-        val delivered = if (testId == null || message.contains("testId=$testId")) message else "$message;testId=$testId"
+        val scopedMessage = if (originalRequestId != null && explicitRequestId != originalRequestId)
+            "$message;requestId=$originalRequestId" else message
+        val delivered = if (testId == null || scopedMessage.contains("testId=$testId"))
+            scopedMessage else "$scopedMessage;testId=$testId"
         if (testId != null) {
             val eventType = Regex("^[A-Z][A-Z0-9_]{1,80}").find(message)?.value ?: "OCR_DIAGNOSTIC"
             val level = when {
@@ -830,7 +831,7 @@ class OcrManager(context: android.content.Context) : Closeable {
             }
             val attempt = Regex("(?:^|[; ])attempt=(\\d+)").find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
             runCatching {
-                diagnostics.recordOcrTestEvent(testId, requestId, attempt, eventType, level, message)
+                diagnostics.recordOcrTestEvent(testId, requestId, attempt, eventType, level, scopedMessage)
             }
         }
         diagnosticListeners.forEach { listener -> runCatching { listener(delivered) } }

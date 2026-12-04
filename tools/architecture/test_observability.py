@@ -154,6 +154,30 @@ class TypedDiagnosticIngressTest(unittest.TestCase):
                       "pageGeneration", "inputOrigin", "inputOriginEvidence", "viewId"):
             self.assertIn(field + " = " + field, text)
 
+    def test_exception_and_late_transport_logs_use_one_fact_ingress(self):
+        base = ROOT / "app/src/main/java/com/freedom"
+        repo = (base / "data/MonitorStoreRepository.kt").read_text(encoding="utf-8")
+        exception = repo.split("override fun recordException(", 1)[1].split("override fun finishRun(", 1)[0]
+        self.assertEqual(1, exception.count(".recordException("))
+        self.assertEqual(1, exception.count("addDisplayLog("))
+        self.assertNotIn("addLog(", exception)
+        self.assertNotIn("error.message", exception)
+        display = (base / "data/MonitorStore.kt").read_text(encoding="utf-8")
+        self.assertIn("RunLogBudgetPolicy.redactSensitivePayload(line).take(MAX_LOG_CHARS_PER_ENTRY)", display)
+        scoped = self.manager.split("override fun recordLogForRun(", 1)[1].split("override fun recordInput(", 1)[0]
+        self.assertIn("if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return false", scoped)
+        self.assertEqual(1, scoped.count("recordLog(message)"))
+        self.assertIn("@Synchronized\n    override fun recordLogForRun(", self.manager)
+        composition = (base / "app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        self.assertIn("diagnostics.recordLogForRun(contextRunId, display)", composition)
+        self.assertIn("it.diagnosticLog = contextLog", composition)
+        self.assertNotIn("it.diagnosticLog = addLog", composition)
+        ocr = (base / "ocr/OcrManager.kt").read_text(encoding="utf-8")
+        self.assertNotIn("currentDiagnosticRequestId", ocr)
+        self.assertIn("originalRequestId ?: explicitRequestId", ocr)
+        self.assertIn("onDiagnostic = { message -> emitDiagnostic(message, requestId) }", ocr)
+
+
 class RetiredNodeZipEntryTest(unittest.TestCase):
     def test_retired_zip_has_no_production_reference(self):
         retired = re.compile(r"\b(?:launchNodeDumpExport|exportNodeDumpArchive|pendingNodeDumpExportFile|REQUEST_EXPORT_NODE_DUMP)\b|LatestAccessibilityNodeDump\s*\.\s*createArchive\s*\(|Freedom-Node-Dump-|导出最近节点预览 ZIP")

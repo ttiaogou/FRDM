@@ -373,6 +373,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
     }
 
+    /** Do not let an asynchronous legacy callback borrow a later active run. */
+    @Synchronized
+    override fun recordLogForRun(runId: String, message: String): Boolean {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return false
+        recordLog(message)
+        return true
+    }
+
     /** Typed producers share the same sequence, storage and lifecycle as legacy logs. */
     @Synchronized
     override fun recordInput(input: RunDiagnosticInput) {
@@ -974,14 +982,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 allowDedup = false)
             return
         }
-        recordStructured(
+        recordTypedInput(RunDiagnosticInput(
             eventType = "ocr_plugin_diagnostic",
             category = RunLogCategory.COLLECTION,
             level = level,
             component = "OcrPlugin",
             message = "requestId=$requestId;attempt=$attempt;$message",
+            traceId = requestId,
+            requestId = requestId,
             actionId = "$requestId-attempt-$attempt"
-        )
+        ), allowDedup = false)
     }
 
     /** The caller binds the sink to the original run; late callbacks cannot enter another run. */

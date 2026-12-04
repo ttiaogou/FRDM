@@ -58,6 +58,72 @@ import com.freedom.core.logging.RunDiagnosticInput
 
 /** Independent resource boundaries; this does not represent an Android ANR or heap measurement. */
 class RunDiagnosticsStabilityTest {
+    @Test fun sealedIncidentClassificationRetainsInitialCurrentAndPeakWithoutReclassifyingExport() {
+        val directory = temporary.newFolder("classification-run")
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        fun event(n: Long, level: RunLogLevel, reason: String, type: String = "MODEL_ATTEMPT_FINISHED",
+                  result: String = "FAILED") = RunDiagnosticInput(
+            eventType = type, level = level, category = RunLogCategory.TASK,
+            component = "AiModel", message = "safe", taskId = "private",
+            traceId = "request", requestGeneration = 7L, reason = reason, result = result
+        ).toEvent(directory.name, n, 1_000L + n * 100L, n * 100L)
+        val events = listOf(
+            event(1, RunLogLevel.WARN, "EMPTY"),
+            event(2, RunLogLevel.WARN, "EMPTY"),
+            event(3, RunLogLevel.WARN, "EMPTY"),
+            event(4, RunLogLevel.ERROR, "TRANSPORT_FAILED"),
+            event(5, RunLogLevel.WARN, "EMPTY"),
+            event(6, RunLogLevel.INFO, "NONE", "MODEL_REQUEST_FINISHED", "SUCCEEDED")
+        )
+        events.forEach { store.observe(it, emptyList()) }
+        store.finish()
+        assertEquals(1L, store.stats.captured)
+        assertEquals(1L, store.stats.resolved)
+        File(directory, "events.jsonl").writeText(events.joinToString("\n") {
+            RunDiagnosticEventJsonCodec.encode(it)
+        } + "\n")
+        val incident = RunIncidentEvidenceStore.directories(directory).single()
+        val transaction = JSONObject(File(incident, "transaction.json").readText())
+        assertEquals("RETRYABLE", transaction.getString("currentKind"))
+        assertEquals("SEVERE", transaction.getString("highestKind"))
+        assertEquals(4L, transaction.getLong("highestClassificationSequence"))
+        assertEquals(1L, transaction.getLong("consecutiveFailures"))
+        assertEquals(5L, transaction.getLong("lastTriggerSequence"))
+        assertEquals(6L, transaction.getLong("lastEvidenceSequence"))
+        val peakEvidence = JSONObject(File(incident, "change_evidence.json").readText())
+        assertEquals("SEVERE", peakEvidence.getString("kind"))
+        assertEquals(4L, peakEvidence.getLong("eventSequence"))
+        fun export(): JSONObject {
+            RunIncidentAiExport.writeSealedRun(directory, directory.name, 1_000L, 2_000L, "AI", "STOPPED")
+            return JSONObject(File(incident, "incident.json").readText())
+        }
+        val summary = export()
+        assertEquals("SEALED_TRANSACTION", summary.getString("classificationSource"))
+        assertEquals("RETRYABLE", summary.getString("firstKind"))
+        assertEquals("RETRYABLE", summary.getString("kind"))
+        assertEquals("CONTEXT", summary.getString("captureTier"))
+        assertEquals("SEVERE", summary.getString("highestKind"))
+        assertEquals("FULL", summary.getString("highestCaptureTier"))
+        assertEquals(4L, summary.getLong("highestClassificationSequence"))
+        assertEquals(5L, summary.getLong("classificationSequence"))
+        assertEquals("RESOLVED", summary.getString("recoveryOutcome"))
+        val index = JSONObject(File(directory, "ai_evidence/incident_index.jsonl").readLines().single())
+        assertEquals(summary.getString("classificationSource"), index.getString("classificationSource"))
+        assertEquals(summary.getString("highestKind"), index.getString("highestKind"))
+        // Historical metadata without writer-owned current/peak values must not
+        // pretend the initial WARN occurred with the final transaction's streak.
+        listOf("currentKind", "currentCaptureTier", "highestKind", "highestCaptureTier",
+            "highestClassificationSequence").forEach { transaction.remove(it) }
+        transaction.put("consecutiveFailures", 4)
+        File(incident, "transaction.json").writeText(transaction.toString())
+        val legacy = export()
+        assertEquals("LEGACY_INITIAL_CAPTURE", legacy.getString("classificationSource"))
+        assertEquals("RETRYABLE", legacy.getString("kind"))
+        assertEquals(1L, legacy.getLong("classificationConsecutiveFailures"))
+        assertEquals(4L, legacy.getLong("consecutiveFailures"))
+        assertTrue(legacy.isNull("highestKind"))
+    }
+
     // PP accepted component regressions, retained in the existing protection file.
     @Test fun typedRecoveryProgressKeepsOneIncidentAndExactTerminalProof() {
         val inputs = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()

@@ -20,6 +20,8 @@ interface RunDiagnosticsPort {
     fun recordInput(input: RunDiagnosticInput) {}
     /** Late producer callbacks must remain scoped to their original run. */
     fun recordInputForRun(runId: String, input: RunDiagnosticInput) {}
+    /** Legacy transport metadata is admitted atomically against its original diagnostic run. */
+    fun recordLogForRun(runId: String, message: String): Boolean = false
     /** Existing verified OCR source frame; never a new platform screenshot request. */
     fun recordOcrSourceScreenshot(source: com.freedom.core.logging.OcrObservationContext,
                                   png: ByteArray, capturedAtEpochMs: Long) {}

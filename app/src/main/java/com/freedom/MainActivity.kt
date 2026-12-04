@@ -194,7 +194,8 @@ class MainActivity : Activity() {
         val diagnosticSubscription = ocrManager.addDiagnosticListener { detail ->
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
-                    monitorRepository.addLog(timestamp() + "  " + detail)
+                    // Preflight is not a business run; a posted callback may outlive it.
+                    monitorRepository.addDisplayLog(timestamp() + "  " + detail)
                 }
             }
         }
@@ -226,7 +227,7 @@ class MainActivity : Activity() {
                             "OCR 插件启动预检失败${kind?.let { "[$it]" }.orEmpty()}：${failure.message ?: failure.javaClass.simpleName}"
                         }
                     )
-                    monitorRepository.addLog(timestamp() + "  " + message)
+                    monitorRepository.addDisplayLog(timestamp() + "  " + message)
                 }
             } finally {
                 finishProbe()
@@ -236,7 +237,7 @@ class MainActivity : Activity() {
             worker.start()
         } catch (failure: Exception) {
             finishProbe()
-            monitorRepository.addLog(timestamp() + "  OCR 启动预检线程不可用：${failure.javaClass.simpleName}")
+            monitorRepository.addDisplayLog(timestamp() + "  OCR 启动预检线程不可用：${failure.javaClass.simpleName}")
         }
         return probe
     }

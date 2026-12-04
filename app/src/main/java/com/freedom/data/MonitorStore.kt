@@ -202,7 +202,7 @@ object MonitorStore {
     private fun appendDisplayLog(line: String) {
         if (line.isBlank()) return
         val boundedLine = RunLogBudgetPolicy.truncateUtf8(
-            line.take(MAX_LOG_CHARS_PER_ENTRY),
+            RunLogBudgetPolicy.redactSensitivePayload(line).take(MAX_LOG_CHARS_PER_ENTRY),
             RunLogBudgetPolicy.MAX_MONITOR_ENTRY_BYTES
         )
         displayLogSequence++

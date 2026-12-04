@@ -1,6 +1,8 @@
 package com.freedom.data
 
 import com.freedom.core.logging.RunIncidentClassificationPolicy
+import com.freedom.core.logging.RunIncidentKind
+import com.freedom.core.logging.RunIncidentCaptureTier
 import com.freedom.core.logging.RunIncidentEvidencePolicy
 import com.freedom.core.logging.RunLogBudgetPolicy
 import org.json.JSONObject
@@ -240,8 +242,39 @@ internal object RunIncidentAiExport {
                 ?: capture?.optString("incidentSignature")?.takeIf { it.isNotBlank() }
             val consecutiveFailures = transaction?.optLong("consecutiveFailures")
                 ?: capture?.optLong("consecutiveFailures") ?: 1L
-            // Total occurrences are not necessarily consecutive failures.
-            val classified = event?.let { RunIncidentClassificationPolicy.classify(it, consecutiveFailures) }
+            // The incident writer owns classification. Do not mix the original trigger
+            // with the latest streak or overwrite a sealed classification during export.
+            val currentKind = transaction?.optString("currentKind")
+                ?.takeIf { value -> RunIncidentKind.entries.any { it.name == value } }
+            val currentTier = transaction?.optString("currentCaptureTier")
+                ?.takeIf { value -> RunIncidentCaptureTier.entries.any { it.name == value } }
+            val storedSequence = transaction?.optLong("lastTriggerSequence", -1L) ?: -1L
+            val sealedClassification = currentKind != null && currentTier != null &&
+                event != null && transaction?.optLong("firstTriggerSequence", -1L) == event.sequence &&
+                storedSequence in event.sequence..(transaction?.optLong("lastEvidenceSequence", -1L) ?: -1L)
+            val firstKind = capture?.optString("diagnosticKind")
+                ?.takeIf { value -> RunIncidentKind.entries.any { it.name == value } }
+            val firstTier = capture?.optString("captureTier")
+                ?.takeIf { value -> RunIncidentCaptureTier.entries.any { it.name == value } }
+            // Old directories may lack the writer's latest classification. Preserve their
+            // original capture classification (or derive solely from the first event).
+            val legacyCapture = firstKind != null && firstTier != null
+            val legacyInitial = if (!legacyCapture) event?.let { RunIncidentClassificationPolicy.classify(it) } else null
+            val initialKind = if (legacyCapture) firstKind else legacyInitial?.kind?.name
+            val initialTier = if (legacyCapture) firstTier else legacyInitial?.captureTier?.name
+            val classificationSource = when {
+                sealedClassification -> "SEALED_TRANSACTION"
+                legacyCapture -> "LEGACY_INITIAL_CAPTURE"
+                event != null -> "LEGACY_INITIAL_TRIGGER_DERIVED"
+                else -> "MISSING"
+            }
+            val peakKind = transaction?.optString("highestKind")
+                ?.takeIf { value -> RunIncidentKind.entries.any { it.name == value } }
+            val peakTier = transaction?.optString("highestCaptureTier")
+                ?.takeIf { value -> RunIncidentCaptureTier.entries.any { it.name == value } }
+            val peakSequence = transaction?.optLong("highestClassificationSequence", -1L) ?: -1L
+            val sealedPeak = sealedClassification && peakKind != null && peakTier != null &&
+                event != null && peakSequence in event.sequence..storedSequence
             val summary = protocol(JSONObject()
                 .put("schemaVersion", 1)
                 .put("incidentId", incident.name)
@@ -256,10 +289,20 @@ internal object RunIncidentAiExport {
                 })
                 .put("triggerEventSequence", event?.sequence ?: JSONObject.NULL)
                 .put("triggerAtEpochMs", if (timestamp > 0) timestamp else JSONObject.NULL)
-                .put("kind", classified?.kind?.name ?: "UNKNOWN")
-                .put("captureTier", classified?.captureTier?.name ?: "SUMMARY")
+                .put("kind", (if (sealedClassification) currentKind else initialKind) ?: "UNKNOWN")
+                .put("captureTier", (if (sealedClassification) currentTier else initialTier) ?: "SUMMARY")
+                .put("classificationSource", classificationSource)
+                .put("classificationSequence", if (sealedClassification) storedSequence else event?.sequence ?: JSONObject.NULL)
+                .put("classificationConsecutiveFailures", if (sealedClassification) consecutiveFailures
+                    else if (legacyCapture) capture?.optLong("consecutiveFailures", 1L) ?: 1L else 1L)
+                .put("firstKind", initialKind ?: JSONObject.NULL)
+                .put("firstCaptureTier", initialTier ?: JSONObject.NULL)
+                .put("highestKind", if (sealedPeak) peakKind else JSONObject.NULL)
+                .put("highestCaptureTier", if (sealedPeak) peakTier else JSONObject.NULL)
+                .put("highestClassificationSequence", if (sealedPeak) peakSequence else JSONObject.NULL)
                 .put("captureReason", "DIAGNOSTIC_ONLY")
                 .put("severity", event?.level?.name ?: "UNKNOWN")
+                .put("highestAdmittedLevel", transaction?.optString("highestLevel")?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
                 .put("occurrences", occurrenceCount)
                 .put("captureStatus", status)
                 .put("recoveryOutcome", outcome)
@@ -302,6 +345,15 @@ internal object RunIncidentAiExport {
                 .put("triggerAtEpochMs", if (timestamp > 0) timestamp else JSONObject.NULL)
                 .put("kind", summary.getString("kind"))
                 .put("captureTier", summary.getString("captureTier"))
+                .put("classificationSource", classificationSource)
+                .put("classificationSequence", summary.opt("classificationSequence"))
+                .put("classificationConsecutiveFailures", summary.opt("classificationConsecutiveFailures"))
+                .put("firstKind", summary.opt("firstKind"))
+                .put("firstCaptureTier", summary.opt("firstCaptureTier"))
+                .put("highestKind", summary.opt("highestKind"))
+                .put("highestCaptureTier", summary.opt("highestCaptureTier"))
+                .put("highestClassificationSequence", summary.opt("highestClassificationSequence"))
+                .put("highestAdmittedLevel", summary.opt("highestAdmittedLevel"))
                 .put("occurrences", occurrenceCount)
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
                 .put("consecutiveFailures", consecutiveFailures)

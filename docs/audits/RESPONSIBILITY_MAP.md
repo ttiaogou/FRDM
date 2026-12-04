@@ -39,7 +39,7 @@ OWN 编号稳定。一行中的多个组件承担不同子职责，不代表共�
 | OWN-27 | Android 平台派发 | [AndroidGestureDispatcher](../../gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt) | 实际 service.dispatchGesture 边界及既有门禁 | [test_entry_authorization](../../tools/architecture/test_entry_authorization.py) | B |
 | OWN-28 | OCR Host 与 IPC | [OcrManager](../../app/src/main/java/com/freedom/ocr/OcrManager.kt) / [OcrPluginHost](../../app/src/main/java/com/freedom/ocr/OcrPluginHost.kt) / [OcrPluginInstaller](../../app/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt) | manager 管在途 IPC/绑定寿命；host 发现绑定；installer 目录及安装 | [test_module_boundaries](../../tools/architecture/test_module_boundaries.py) / [test_responsibility_ownership](../../tools/architecture/test_responsibility_ownership.py) | A |
 | OWN-29 | OCR 插件引擎及模型 | [OcrPluginService](../../ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt) / [OcrEngineHolder](../../ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt) / [OcrModelManager](../../ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt) | 插件侧推理、引擎缓存、模型校验安装；真机未验收 | [test_engineering_delivery](../../tools/architecture/test_engineering_delivery.py) | A |
-| OWN-30 | 诊断与日志 | [RunDiagnosticsManager](../../app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt) / [AiModelCallDiagnostics](../../business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelCallDiagnostics.kt) | 诊断寿命、事件记录、安全字段；不是任务授权 | [r08_diagnostic_serialization_migration（历史）](https://github.com/ttiaogou/FRDM/blob/7000ed094517d7ae1236d836ecae0f34e2c1fdd2/tools/architecture/test_pp_r08_diagnostic_serialization_migration.py) | A |
+| OWN-30 | 诊断与日志 | [RunDiagnosticsManager](../../app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt) / [AiModelCallDiagnostics](../../business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelCallDiagnostics.kt) | 诊断寿命、唯一事件提交及序列、安全字段；RunIncidentEvidenceStore 保存分类与生命周期，RunIncidentAiExport 消费封存分类；MonitorStore 展示投影不重复生产事实；不是任务授权 | [r08_diagnostic_serialization_migration（历史）](https://github.com/ttiaogou/FRDM/blob/7000ed094517d7ae1236d836ecae0f34e2c1fdd2/tools/architecture/test_pp_r08_diagnostic_serialization_migration.py) | A |
 | OWN-31 | 配置及 UI | [MainActivity](../../app/src/main/java/com/freedom/MainActivity.kt) / [ConfigurationHome](../../app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt) / [EncryptedAiModelConfigurationRepository](../../app/src/main/java/com/freedom/data/ai/EncryptedAiModelConfigurationRepository.kt) / [SharedPreferencesGestureSettingsRepository](../../app/src/main/java/com/freedom/data/SharedPreferencesGestureSettingsRepository.kt) / [OcrPluginSettingsStore](../../app/src/main/java/com/freedom/data/OcrPluginSettingsStore.kt) | 界面与配置持久化分离；配置键及实际 owner 待细化 | [r08_activity_export_presentation_migration（历史）](https://github.com/ttiaogou/FRDM/blob/7000ed094517d7ae1236d836ecae0f34e2c1fdd2/tools/architecture/test_pp_r08_activity_export_presentation_migration.py) | C |
 | OWN-32 | 节点检查工具 | [NodeInspectorOperations](../../core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorOperations.kt) / [GlobalNodeLayoutVisualizationUseCase](../../app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt) / [NodeBoundsHighlightOverlay](../../app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt) / [NodeHierarchyOverlay](../../app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt) | 检查与展示能力；完整接线和寿命待复核 | [test_module_boundaries](../../tools/architecture/test_module_boundaries.py) / [test_responsibility_ownership](../../tools/architecture/test_responsibility_ownership.py) | C |
 
@@ -76,6 +76,22 @@ OWN 编号稳定。一行中的多个组件承担不同子职责，不代表共�
 ## D01-F 职责补证
 
 - OWN-31：基线 04d704ef6137465f23c46768fe1fb5d4274e850a，R11-B CI 初查运行中；用户授权三范围 UI 收敛为唯一综合入口，MainActivity 唯一事务、SessionSampleArchiveManager 唯一打包与清理、RunDiagnosticsManager 历史封存锁不变，CollectionExportDialog 仅保留通用展示。R10-A/B 异常节点证据沿原综合导出路径，R11-A/B 不覆盖；新 CI/真机待验。
+
+## OWN-30 统一观测事实生产者边界（UO-A/B/C）
+
+本次基线 `64b63753ec72fcf053e6506ca0d289c165a57da5`；原 434 份生产源码文件级扫描基础上按事实用途分类，非每一条日志调用点已迁移。以下是归属补证，不增设运行状态 owner；新测试/CI 待验证。
+
+- **运行及服务（OWN-01/03/04/06）**：FreedomAccessibilityService、RunSessionCoordinator、TaskExecutionController、MonitorStore/Repository；连接、停止、任务代次等真实状态归原 owner；typed 生命周期及异常沿 RunDiagnosticsManager，普通节律/事件文本保留 legacy，非运行预检 display-only。
+- **私聊遍历与身份（OWN-09/13/16/23）**：PrivateMessagesTraversalTaskExecutor、AiReplyObservationRuntime、MomoSocialAdapter；行定位、身份事务、返回等由业务/adapter 提供，既有 typed startup/页面故障保留；仅有文本或缺原 task/window 的关键异常待逐点迁移，不能猜测。
+- **公共消息读取及 OCR（OWN-14/28/29）**：ChatMessageReadCoordinator、MomoChatMessageOcrProcessor、OcrManager、OcrPluginDiagnosticChannel/Relay；原 observation/request/attempt，已有 OCR typed 和源证据；独立测试按 testId，请求回调只用原身份。插件内部 Logcat、旧版本能力及物理取证覆盖仍待验。
+- **AI 模型及发送（OWN-17/18/24）**：AiModelCallDiagnostics/AiReplyDraftCoordinator 输出 MODEL/SEND typed 生命周期，传输 wire 与 legacy 元数据绑定原诊断 run；模型结果、输入、发送确认、收据、计数不同事实；MomoDraftTransactionController 的局部观察文本保留，不伪造新的发送终态。
+- **私聊图片/拦截（OWN-19/20）**：MomoPrivateFollowUpController、MomoImageSendTransactionController、MomoInterceptionTransactionController；原子事务和 adapter 异常入口保留，未具备精确身份的子阶段迁移与现场取证列待办。
+- **招呼（OWN-10/12/13）**：ReceivedGreetingsTaskFlowController、AiReplyObservationRuntime、MomoSayHi 平台适配；列表/档案/回复确认/返回交接依业务证据，复用公共模型/发送/恢复 typed；其余 legacy 阶段待按真实失败点补证。
+- **浏览（OWN-11）**：AccountBrowseRuntime、AndroidAccountBrowseWorkflow 及导航/滚动 executor；图片及返回核验由原业务持有，pending observation typed、平台细节 legacy；不得以日志推断翻页/返回成功。
+- **公共恢复（OWN-08）**：UnifiedRecoveryTransactionManager 产生 RECOVERY typed 开始/进展/精确终态；RecoveryEventDispatcher、RecoveryScheduler 输出已有兼容日志；仅精确事务键允许诊断终态。
+- **手势与路由（OWN-25/26/27）**：GestureExecutionCoordinator、GesturePolicyPipeline、AndroidGestureDispatcher、InputOriginClassifier、AndroidAccessibilityEventPipeline；原 command/回调/许可权威不变；String 诊断不提升为业务证据，待核实跨代关键失败输出。
+- **样本、节点、可视化与持久化（OWN-21/23/24/32）**：MomoChatSessionSampleStore 仅无 paired diagnosticRunId 才保留 legacy fallback；普通样本、手动布局、自动预览、故障证据职责分离。NodeLayoutSnapshotExporter、ContactMessageLedgerDataStore、RecoveryScheduleDataStore 的 Logcat 另按实际业务影响复核。
+- **观测自身（OWN-30/31）**：既有 FIFO/证据存储/诊断封存/唯一综合导出各自所有；异常一次 typed 记录，普通展示经同一脱敏入口；分类/最高分类由 writer 持久化，旧目录仅保守标记初始分类；队列、截图/节点、归档、历史清理与导出全链路留 UO-D/E/F。诊断不持有业务写权。
 
 ## 证据及覆盖边界
 

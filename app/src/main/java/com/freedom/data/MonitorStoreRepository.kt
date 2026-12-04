@@ -88,7 +88,8 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
     }
 
     override fun recordException(component: String, eventType: String, message: String, error: Throwable) {
-        addLog("$component：$message；异常=${error.javaClass.simpleName}：${error.message.orEmpty()}")
+        // Display is a projection, not a second legacy diagnostic event.
+        addDisplayLog("$component：$message；异常=${error.javaClass.simpleName}")
         RunDiagnosticsManager.get(appContext).recordException(component, eventType, message, error)
     }
 
