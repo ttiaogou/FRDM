@@ -328,6 +328,17 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (runtime, "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "true"),
             (runtime, "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED", "false"),
             (runtime, "checkpointNextCursorKey = currentSessionKey", "checkpointNextCursorKey = null"),
+            (runtime, "if (!completePrivateBusinessObservation(", "if (completePrivateBusinessObservation("),
+            (runtime, "traversal.markCurrentUnfinishedReturnPending", "traversal.unprotectedTerminal"),
+            (runtime, "traversal.retireTerminalReturns", "traversal.unprotectedRetirement"),
+            (business + "PrivateMessagesTraversalTaskExecutor.kt",
+             "persist(before.copy(unfinishedSessions = before.unfinishedSessions.map {",
+             "skipSave(before.copy(unfinishedSessions = before.unfinishedSessions.map {"),
+            (business + "PrivateMessagesTraversalTaskExecutor.kt",
+             "persist(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys },",
+             "skipSave(before.copy(unfinishedSessions = before.unfinishedSessions.filterNot { it.sourceKey in keys },"),
+            (runtime, "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)",
+             "taskOwnership.clearPrivateQuotaReceipt()"),
         ):
             with self.subTest(path=path, old=old):
                 code = dict(self.recovery_code)
@@ -1156,17 +1167,18 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         self.assertIn("sayHiRunGenerationGuard.capture()", greeting)
         self.assertIn("sayHiRunGenerationGuard.isCurrent(callbackGeneration)", greeting)
         self.assertIn("sayHiSelectedGreeting?.rowKey == selected.rowKey", greeting)
-        self.assertIn("sayHiProfileScrollRequestId == request.id", greeting)
-        self.assertIn("gate = sayHiProfileDeferredRetryGate", greeting)
-        self.assertIn("sayHiProfileScrollAttempted = outcome == ProfileScrollOutcome.COMPLETED", greeting)
+        self.assertIn("greetingProfile.reserveProfileScroll(request.id, tree.window", greeting)
+        self.assertIn("capture = greetingProfile", greeting)
+        self.assertIn("sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_SCROLL_PENDING", greeting)
         private = body("private fun dispatchInboxProfileIdentityScroll(", "private fun executeIdentityProfileScroll(")
         self.assertIn("sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending", private)
-        self.assertIn("pending.profileScrollRequestId == request.id", private)
-        self.assertIn("gate = pending.profileDeferredRetryGate", private)
-        self.assertIn("pending.profileScrollAttempted = outcome == ProfileScrollOutcome.COMPLETED", private)
+        self.assertIn("pending.stage == InboxIdentityCaptureStage.WAITING_PROFILE", private)
+        self.assertIn("pending.reserveProfileScroll(request.id, tree.window", private)
+        self.assertIn("capture = pending", private)
         settle = body("private fun executeIdentityProfileScroll(", "private fun executeIdentityGesture(")
-        self.assertLess(settle.index("executeIdentityGesture(request, isCurrent)"), settle.index("gate.settle("))
-        self.assertLess(settle.index("gate.settle("), settle.index("onOutcome(settled)"))
+        self.assertLess(settle.index("isVisitCurrent() && capture.profileScrollRequestId == request.id"),
+                        settle.index("if (!isVisitCurrent() || !capture.settleProfileScroll("))
+        self.assertLess(settle.index("capture.settleProfileScroll("), settle.index("if (isVisitCurrent()) onSettled()"))
         terminal = body("private fun executeIdentityGesture(", "private fun recordIdentityAvatarResult(")
         self.assertLess(terminal.index("if (!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()) return"),
                         terminal.index("onOutcome(outcome, reason, dispatchObserved.get(), deferred)"))
@@ -1174,10 +1186,13 @@ class HistoricalAdapterA05BoundaryTest(unittest.TestCase):
         reset = body("private fun resetReceivedGreetingsRunState(", "override fun beginSessionManagement(")
         self.assertLess(reset.index("sayHiRunGenerationGuard.invalidatePreviousRun()"), reset.index("clearSayHiSelectedGreeting()"))
         clear = body("private fun clearSayHiSelectedGreeting(", "private fun returnFromUnverifiedSayHiDetailNavigation(")
-        self.assertIn("sayHiProfileDeferredRetryGate.reset()", clear)
-        self.assertIn("sayHiProfileScrollRequestId = null", clear)
-        self.assertIn("sayHiProfileScrollAttempted = false", clear)
+        self.assertIn("greetingProfile.resetProfileCapture()", clear)
         components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
+        profile_reset = components.split("fun resetProfileCapture() {", 1)[1].split("\n        }", 1)[0]
+        self.assertIn("activeScroll = null", profile_reset)
+        self.assertIn("scrollOutcome = null", profile_reset)
+        self.assertIn("profileDeferredRetryGate.reset()", profile_reset)
+        self.assertIn("profileBackRetryGate.reset()", profile_reset)
         inbox_reset = components.split("fun resetForRun() {", 1)[1].split("\n    }", 1)[0]
         self.assertIn("pendingInboxIdentityCapture = null", inbox_reset)
 

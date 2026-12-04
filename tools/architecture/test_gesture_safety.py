@@ -91,17 +91,73 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
 
     # AccountBrowseManualHandoffBoundaryTest#everyBrowseGestureCompletionChecksGenerationAndRequestBeforeMutatingState
     def test_everyBrowseGestureCompletionChecksGenerationAndRequestBeforeMutatingState(self):
-        workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
-        callbacks = list(re.compile("gesturePolicy\\.execute\\((tap\\.request|gestureRequest)\\) \\{ result ->").finditer(workflow))
-        self.assertEqual(6, len(callbacks))
-        for match in callbacks:
-            callbackStart = workflow[((match.end() - 1) + 1):].lstrip()
-            self.assertTrue(callbackStart.startswith("if (!isCurrentBrowseCallback(callbackGeneration, callbackEpoch)"))
-            self.assertTrue(("return@execute" in callbackStart.split("activeBrowseGestureRequestId = null", 1)[0]))
-        exit = workflow.split("internal fun suspendForPageExit() {", 1)[-1].split("private fun addLog", 1)[0]
-        self.assertTrue(("invalidateBrowseCallbacks()" in exit))
-        self.assertTrue(("accountBrowseTask.suspendForPageExit()" in exit))
-        self.assertFalse(("resetAccountBrowseSession()" in exit))
+        workflow = mask_kotlin_non_code((ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8"))
+        receipt = mask_kotlin_non_code((ROOT / "gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTypes.kt").read_text(encoding="utf-8"))
+
+        def guarded(source, ordered):
+            cursor = 0
+            for token in ordered:
+                position = source.find(token, cursor)
+                if position < 0:
+                    return False
+                cursor = position + len(token)
+            return True
+
+        def check(source, receipt_source):
+            callbacks = list(re.finditer(r"gesturePolicy\.execute\((tap\.request|gestureRequest|request)\)\s*\{\s*result ->", source))
+            if len(callbacks) != 7:
+                return False
+            common = [match for match in callbacks if match.group(1) != "request"]
+            if len(common) != 6:
+                return False
+            for match in common:
+                before = source[:match.start()]
+                if not re.search(r"val receipt = beginBrowseGesture\(" + re.escape(match.group(1)) + r"\.id\)\s+val submission = runCatching \{\s*$", before):
+                    return False
+                after = source[match.end():]
+                if not re.match(r"\s*if \(!receipt\.claimResult\(result\)\) return@execute\s+activeBrowseGestureRequestId = null", after):
+                    return False
+                if not re.search(r"if \(!receipt\.claimSubmission\(submission\)\) return", after.split("private fun ", 1)[0]):
+                    return False
+            owner = source.split("private fun isCurrentBrowseCallback(", 1)[1].split("private fun invalidateBrowseCallbacks(", 1)[0]
+            if not guarded(owner, ("generation == currentRunGeneration()", "epoch == browseCallbackEpoch",
+                                    "isMonitoringRunning()", "isBrowseModeActive()", "activeBrowseGestureRequestId = commandId",
+                                    "GestureTerminalReceipt(commandId)", "isCurrentBrowseCallback(generation, epoch)",
+                                    "activeBrowseGestureRequestId == commandId")):
+                return False
+            token = receipt_source.split("class GestureTerminalReceipt(", 1)[1].split("fun interface GestureExecutionListener", 1)[0]
+            if not all(item in token for item in (
+                "id == commandId && !settled.get() && isCurrent()",
+                "claim(result.commandId)", "submission != GestureSubmission.ACCEPTED && claim(commandId)",
+                "isPending(id) && settled.compareAndSet(false, true) && isCurrent()",
+            )):
+                return False
+            image = source.split("private fun advanceImagePaging(", 1)[1].split("private fun returnFromDetailPage(", 1)[0]
+            return guarded(image, ("val generation = currentRunGeneration()", "val epoch = browseCallbackEpoch",
+                                    "activeBrowseGestureRequestId = request.id", "fun settle(",
+                                    "if (!isCurrentBrowseCallback(generation, epoch) || activeBrowseGestureRequestId != request.id) return",
+                                    "activeBrowseGestureRequestId = null", "gesturePolicy.execute(request)",
+                                    "if (result.commandId == request.id)", "settle(result.status",
+                                    "if (submission != GestureSubmission.ACCEPTED)", "settle(submission"))
+
+        self.assertTrue(check(workflow, receipt))
+        for old, new in (
+            ("if (!receipt.claimResult(result)) return@execute", "Unit"),
+            ("if (!receipt.claimSubmission(submission)) return", "Unit"),
+            ("activeBrowseGestureRequestId == commandId", "true"),
+            ("epoch == browseCallbackEpoch", "true"),
+            ("if (result.commandId == request.id)", "if (true)"),
+            ("activeBrowseGestureRequestId != request.id) return", "false) return"),
+        ):
+            self.assertIn(old, workflow)
+            self.assertFalse(check(workflow.replace(old, new, 1), receipt), old)
+        for old in ("id == commandId", "settled.compareAndSet(false, true)", "&& isCurrent()"):
+            self.assertIn(old, receipt)
+            self.assertFalse(check(workflow, receipt.replace(old, "true" if old != "&& isCurrent()" else "", 1)), old)
+        exit = workflow.split("internal fun suspendForPageExit() {", 1)[1].split("private fun addLog", 1)[0]
+        self.assertIn("invalidateBrowseCallbacks()", exit)
+        self.assertIn("accountBrowseTask.suspendForPageExit()", exit)
+        self.assertNotIn("resetAccountBrowseSession()", exit)
 
 
 class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):

@@ -278,7 +278,7 @@ class OcrProtectionTest {
         assertEquals(ScreenRect(140, 1_269, 268, 1_328), bounds)
     }
 
-    @Test fun exactTypedSignalRequiresFreshObservationNotSameRequestRetry() {
+    @Test fun exactTypedSignalIsNonRetryableTimeout() {
         assertTrue(isNativeInferenceTimeoutSignal(IllegalStateException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
         assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.isRetryable())
         assertEquals(OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
@@ -309,7 +309,7 @@ class OcrProtectionTest {
         assertFalse(isNativeInferenceTimeoutSignal(IllegalStateException("prefix " + OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
         assertFalse(isNativeInferenceTimeoutSignal(IllegalArgumentException(OcrPluginContract.INFERENCE_TIMEOUT_SIGNAL)))
     }
-    @Test fun engineChannelFaultsRequireFreshFrameButRemoteCallCanRetryCurrentRequest() {
+    @Test fun engineChannelFaultsRequireFreshFrameButOrdinaryFailuresKeepExistingPolicy() {
         assertTrue(OcrPluginFailureKind.OCR_TIMEOUT.requiresFreshOcrObservation())
         assertTrue(OcrPluginFailureKind.BINDER_DIED.requiresFreshOcrObservation())
         assertTrue(OcrPluginFailureKind.SERVICE_DISCONNECTED.requiresFreshOcrObservation())

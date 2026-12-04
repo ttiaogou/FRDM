@@ -125,7 +125,7 @@ class AndroidAccessibilityEventPipelineTest {
     }
 
     @Test
-    fun aiReplyClickDispatchesBeforeVisibleLogAndNeverLogsEventTextOrDescription() {
+    fun aiReplyDispatchesAfterVisibleLogAndNeverLogsEventTextOrDescription() {
         val trace = mutableListOf<String>()
         val logged = mutableListOf<String>()
         val pipeline = pipeline(trace, appendLog = { logged += it; trace += "append-log" })
@@ -583,7 +583,7 @@ class AndroidAccessibilityEventPipelineTest {
     }
 
     @Test
-    fun unifiedEntryPreservesBrowseAndAiClickPreDedupAndNonClickPostDedupOrder() {
+    fun unifiedEntryPreservesBrowsePreDedupAndAiPostDedupOrder() {
         val trace = mutableListOf<String>()
         val delivered = mutableListOf<com.freedom.core.accessibility.api.UnifiedAccessibilityEvent>()
         val unified = com.freedom.core.accessibility.api.UnifiedAccessibilityEntry { notification ->

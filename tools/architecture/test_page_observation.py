@@ -578,20 +578,31 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         self.assertTrue(all(i >= 0 for i in positions), tokens)
         self.assertTrue(all(a < b for a, b in zip(positions, positions[1:])), positions)
 
-    def assert_scroll_settlement(self, adapter, gate, scroll, attempted, unknown, inflight):
-        # The historical direct callback branches now share the terminal arbitration and
-        # outcome classifier. Keep completion-only accounting and distinguish retry from unknown.
-        self.assertIn(attempted + " || " + unknown + " || " + inflight, scroll)
-        self.assertIn("executeIdentityProfileScroll(", scroll)
-        self.assertIn(") { outcome ->", scroll)
-        self.assertEqual(1, scroll.count(attempted + " = outcome == ProfileScrollOutcome.COMPLETED"))
-        self.assertNotIn(attempted + " = true", scroll)
-        self.assertIn(unknown + " = outcome == ProfileScrollOutcome.UNKNOWN", scroll)
-        self.assertIn(inflight + " = false", scroll)
-        self.ordered(scroll, ("executeIdentityProfileScroll(", ") { outcome ->",
-                              attempted + " = outcome == ProfileScrollOutcome.COMPLETED"))
+    def assert_scroll_settlement(self, adapter, gate, scroll, owner):
+        components = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt").read_text(encoding="utf-8")
+        capture = self.section(components, "internal open class ProfileCapture(", "fun resetProfileCapture()")
+        self.assertIn("val profileScrollAttempted: Boolean get() = scrollOutcome == ProfileScrollOutcome.COMPLETED", capture)
+        self.assertIn("val profileScrollOutcomeUnknown: Boolean get() = scrollOutcome == ProfileScrollOutcome.UNKNOWN", capture)
+        self.assertIn("val profileScrollInFlight: Boolean get() = activeScroll != null", capture)
+        self.assertIn(owner + ".profileScrollAttempted || " + owner + ".profileScrollOutcomeUnknown || " + owner + ".profileScrollInFlight", scroll)
+        self.ordered(scroll, (owner + ".reserveProfileScroll(request.id, tree.window", "executeIdentityProfileScroll(", "capture = " + owner))
+        decision = self.section(capture, "fun decideRead(", "fun mayAttemptProfileScroll(")
+        self.ordered(decision, ("readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED && !readout.value.isNullOrBlank()",
+                                "ReadDecision.UNIQUE_ID", "profileScrollAttempted || profileScrollOutcomeUnknown",
+                                "ReadDecision.FINAL_UNVERIFIED", "ReadDecision.NEED_SCROLL"))
+        admission = self.section(capture, "fun mayAttemptProfileScroll(", "fun settleProfileScroll(")
+        self.assertIn("!profileReadCompleted && !profileScrollInFlight && !profileScrollAttempted", admission)
+        self.assertIn("!profileScrollOutcomeUnknown && profileDeferredRetryGate.mayAttempt(window, nowUptimeMs)", admission)
+        self.ordered(admission, ("if (requestId.isBlank() || !mayAttemptProfileScroll(window, nowUptimeMs)) return false", "activeScroll = ScrollToken(requestId, window)"))
+        settlement = self.section(capture, "fun settleProfileScroll(", "fun retireProfileScroll(")
+        self.ordered(settlement, ("activeScroll?.takeIf { it.requestId == requestId } ?: return false",
+                                  "scrollOutcome = profileDeferredRetryGate.settle(outcome, requestId, token.window, nowUptimeMs)",
+                                  "activeScroll = null", "return true"))
+        retired = self.section(capture, "fun retireProfileScroll(", "fun isProfileScrollSettling(")
+        self.ordered(retired, ("val token = activeScroll ?: return null", "scrollOutcome = ProfileScrollOutcome.UNKNOWN", "activeScroll = null", "return token"))
         settled = self.section(adapter, "private fun executeIdentityProfileScroll(", "private fun executeIdentityGesture(")
-        self.ordered(settled, ("executeIdentityGesture(request, isCurrent)", "val settled = gate.settle(outcome, request.id, window,", "onOutcome(settled)"))
+        self.ordered(settled, ("executeIdentityGesture(request, isCurrent = {", "isVisitCurrent() && capture.profileScrollRequestId == request.id",
+                               "if (!isVisitCurrent() || !capture.settleProfileScroll(", "if (isVisitCurrent()) onSettled()"))
         callback = self.section(adapter, "private fun executeIdentityGesture(", "private fun recordIdentityAvatarResult(")
         self.assertIn("!isCurrent() || !terminal.compareAndSet(false, true) || !isCurrent()", callback)
         self.assertIn("if (result.commandId != request.id) return", callback)
@@ -600,11 +611,11 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         self.assertIn("GestureExecutionStatus.COMPLETED -> ProfileScrollOutcome.COMPLETED", classify)
         self.assertIn("GestureExecutionStatus.DEFERRED, GestureExecutionStatus.REJECTED -> ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED", classify)
         self.assertIn("GestureExecutionStatus.CANCELLED, GestureExecutionStatus.FAILED -> ProfileScrollOutcome.UNKNOWN", classify)
-        settlement = self.section(gate, "fun settle(", "companion object")
-        self.assertIn("ProfileScrollOutcome.COMPLETED -> reset()", settlement)
-        self.assertIn("ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED -> onDeferred(requestId, window, nowUptimeMs)", settlement)
-        self.assertIn("ProfileScrollOutcome.UNKNOWN -> Unit", settlement)
-        self.assertIn("return outcome", settlement)
+        gate_settlement = self.section(gate, "fun settle(", "companion object")
+        self.assertIn("ProfileScrollOutcome.COMPLETED -> reset()", gate_settlement)
+        self.assertIn("ProfileScrollOutcome.RETRYABLE_NOT_EXECUTED -> onDeferred(requestId, window, nowUptimeMs)", gate_settlement)
+        self.assertIn("ProfileScrollOutcome.UNKNOWN -> Unit", gate_settlement)
+        self.assertIn("return outcome", gate_settlement)
 
     # ArchitectureBoundaryTest#momoGreetingProfileReadsIdBeforeRequiringScrollSafetyAndCountsOnlyCompletedSwipe
     def test_momoGreetingProfileReadsIdBeforeRequiringScrollSafetyAndCountsOnlyCompletedSwipe(self):
@@ -612,14 +623,16 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         scan = self.section(adapter, "private fun inspectPendingSayHiAvatarProfile(", "private fun dispatchSayHiProfileIdentityScroll(")
         scroll = self.section(adapter, "private fun dispatchSayHiProfileIdentityScroll(", "private fun isIdentityProfileActionWindow(")
         self.ordered(scan, ("!accessibilityGateway.isWindowCurrent(tree.window)", "MomoSayHiPlatformIdentityParser.parse(tree.nodes)",
-                           "if (isReceivedGreetingsListConfirmed())", "if (readout.status == MomoSayHiPlatformIdentityStatus.CONFIRMED)",
+                           "if (isReceivedGreetingsListConfirmed())", "val readDecision = greetingProfile.decideRead(readout)",
+                           "if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID)",
+                           "if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL)",
                            "return dispatchSayHiProfileIdentityScroll(tree)"))
         self.assertNotIn("isSayHiProfileTree", scan)
         self.assertIn("!isIdentityProfileActionWindow(tree)", scroll)
         unavailable = self.section(scroll, "if (viewport == null) {", "sayHiSelectedIdentityStatus =")
         self.assertIn("SAYHI_PROFILE_PAGE_TIMEOUT_MS", unavailable)
         self.assertIn("return true", unavailable)
-        self.assert_scroll_settlement(adapter, gate, scroll, "sayHiProfileScrollAttempted", "sayHiProfileScrollOutcomeUnknown", "sayHiProfileScrollInFlight")
+        self.assert_scroll_settlement(adapter, gate, scroll, "greetingProfile")
 
     # ArchitectureBoundaryTest#momoPrivateProfileUsesSameIdAndWindowSafetyBeforeOriginalChatTitleBinding
     def test_momoPrivateProfileUsesSameIdAndWindowSafetyBeforeOriginalChatTitleBinding(self):
@@ -627,12 +640,13 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         scan = self.section(adapter, "private fun inspectPendingInboxIdentityCapture(", "private fun submitInboxIdentityProfileBack(")
         scroll = self.section(adapter, "private fun dispatchInboxProfileIdentityScroll(", "private fun executeIdentityProfileScroll(")
         self.ordered(scan, ("!accessibilityGateway.isWindowCurrent(tree.window)", "MomoSayHiPlatformIdentityParser.parse(tree.nodes)",
-                           "if (pending.platformUserId != null)", "else if (!pending.profileScrollAttempted)"))
+                           "val readDecision = pending.decideRead(readout)", "if (pending.platformUserId != null)",
+                           "else if (readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL)"))
         self.assertNotIn("isInboxProfileTree", scan)
         self.assertIn("!isIdentityProfileActionWindow(tree)", scan)
         self.ordered(scan, ("restoredTitle == anchorTitle", "completePendingInboxIdentityBinding("))
         self.assertIn("MomoSayHiProfileScrollPolicy.resolveIdentityViewport(", scroll)
-        self.assert_scroll_settlement(adapter, gate, scroll, "pending.profileScrollAttempted", "pending.profileScrollOutcomeUnknown", "pending.profileScrollInFlight")
+        self.assert_scroll_settlement(adapter, gate, scroll, "pending")
         back = self.section(adapter, "private fun submitVerifiedProfileBackNavigation(", "private fun selectedContactId(")
         for token in ("!isIdentityProfileActionWindow(profileTree)", "!safety.complete || !safety.blockingReason.isNullOrBlank()",
                       "!accessibilityGateway.isWindowCurrent(inspection.window)"):

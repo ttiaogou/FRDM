@@ -2571,10 +2571,35 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "recordSuccessfulSend(sendConfirmationId)", "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED",
           "return true", "privateMessagesTraversalTaskExecutor.retainPrivateCompletionReceipt(sendConfirmationId)",
           "finishConfirmedPrivateSend(sendConfirmationId, snapshot)")
-    order(runtime, "fun finishConfirmedPrivateSend(", "fun handleSendConfirmationResult(",
-          "checkpointNextCursorKey = currentSessionKey", "completeCurrentUnfinishedSession()",
+    # The authorized private history contract now retains terminal visits until a
+    # verified inbox return. Protect the same pre-BACK checkpoint ordering and
+    # the stronger durable terminal/retirement gates, not the obsolete early deletion.
+    finish = order(runtime, "fun finishConfirmedPrivateSend(", "fun handleSendConfirmationResult(",
+          "checkpointNextCursorKey = currentSessionKey", "if (!linkedReturn)",
+          "if (!completePrivateBusinessObservation(", "return true",
           "rememberRecoveryAnchor(candidate)", "privateMessagesCheckpointRepository?.save(",
-          "if (!checkpointWritten)", "return true", "scheduleReturnToSessionList(snapshot)")
+          "if (!checkpointWritten)", "return true",
+          "taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)", "scheduleReturnToSessionList(snapshot)")
+    if "completeCurrentUnfinishedSession(" in finish:
+        issues.append("L10 terminal private visit must not be removed before verified inbox return")
+    order(runtime, "fun completePrivateBusinessObservation(", "fun scheduleReturnToSessionList(",
+          "traversal.markCurrentUnfinishedReturnPending", "privateMessagesCheckpointRepository?.save(it)",
+          ".getOrDefault(false)", "return retained")
+    traversal = business + "PrivateMessagesTraversalTaskExecutor.kt"
+    order(traversal, "fun markCurrentUnfinishedReturnPending(", "fun retireTerminalReturns(",
+          "if (entry.awaitingDetailVerification) return false",
+          "UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING",
+          "persist(before.copy(", "unfinishedSessions[entry.sourceKey] = terminal", "return true")
+    order(runtime, "fun handlePrivateQuotaBoundary(", "fun ",
+          "UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING",
+          "if (!canPerformPrivateMessagesUiAction()", "snapshot.pageKind != ChatPageKind.CHAT_LIST",
+          "snapshot.windowIdentityKey() == null", "isSemanticallyUnconfirmed(snapshot)", "return true",
+          "if (!ensureAndroidRecoveryReady(", "return true",
+          "traversal.retireTerminalReturns", "privateMessagesCheckpointRepository?.save(it)",
+          ".getOrElse", "return true", "reconcileConfirmedPrivateReturn(snapshot)")
+    order(traversal, "fun retireTerminalReturns(", "fun completeCurrentUnfinishedSession(",
+          "UnfinishedPrivateSessionDisposition.TERMINAL_RETURN_PENDING",
+          "persist(before.copy(", "unfinishedSessions.keys.removeAll(keys)", "attemptedSessionKeys += attempts")
     order(runtime, "fun verifyConfirmedPrivateReturn(", None,
           "canPerformPrivateMessagesUiAction()", "inspectFreshPageSnapshot()",
           "observed?.pageKind == ChatPageKind.CHAT_LIST", "handleSessionListPage(observed)")
