@@ -318,3 +318,8 @@
 
 - G-PRIVATE / G-GREETINGS 读取→草稿准入→合法延期/恢复阶段：UNKNOWN 是未决载荷，不是独立的非文本分类；已分类的视觉尾部必须与同一确认行类型一致，缺失/冲突证据不产生延期证明。保留明确视觉类型、相邻可信前文、两份独立新鲜观察及原返回授权。
 - 现有 G-PRIVATE 调用 verifyUnknownPayloadCannotProveVisualDeferral，并以 verifyPrivateOcrFailureDoesNotReturnOrCount(unknownContent = true) 覆盖真实 Runtime 的未决载荷复读及低频只读恢复；G-GREETINGS 调用 verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn，验证无提前延期或账本成功，恢复文字才进入原草稿回调。组件还验证同观察 ID、同采集时间、换 visit、UNKNOWN 中断、分类冲突、OCR 可重试失败不能形成有效的稳定证明；正例保留四种明确视觉类型和可信前文。无新增测试文件、无原断言删除。CI PENDING，设备 NOT_RUN，不将组件/组合夹具冒充完整真机闭环。
+
+## 2026-12-04 OBS-P1 历史收据正常结算的日志保护
+
+- G-PRIVATE 历史发送收据→返回检查点阶段：重复持久收据不要求重复样本归档，当前访问的样本捕获标记不证明实际归档调用或写失败。仅修正日志；原收据、返回门禁、配额、检查点与真正写入故障报告不变，G-GREETINGS 独立最终归档门禁不改。
+- 原 verifyPrivateBoundDetailRecoveryIgnoresReasonSpelling(settledReturn = true) 增补历史结算 INFO、无重复样本调用及无虚假 CHAT_SAMPLE_NOT_PERSISTED/CHAT_SAMPLE_CALL_FAILED 断言；原实际计数、收据、检查点与返回保护全部保留。CI PENDING，设备 NOT_RUN。

@@ -2462,6 +2462,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(manager.snapshot(PrivateMessagesTaskController.TASK_ID) != null)
             assertEquals(readsBeforeRecovery, port.messageReads)
             assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" })
+            val samplesBeforeRecoveryRead = port.persistedChatSamples
             observeRecovery(runtime)
             assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
             assertTrue(port.messageReads > readsBeforeRecovery)
@@ -2500,6 +2501,21 @@ internal object GoldenRuntimeFailureInjections {
                 assertEquals(1, ContactMessageLedger(contactRepository).successfulSendCount(verifiedKey))
                 assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") })
                 assertTrue(logs.any { it.contains("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT]") })
+                // A confirmed historical receipt can reach RETURN_PENDING without another
+                // sample write. Neither its normal settlement nor absent capture is an error.
+                assertEquals(samplesBeforeRecoveryRead, port.persistedChatSamples)
+                val sampleSettlement = logs.single {
+                    it.startsWith("PRIVATE_COMPLETION HISTORICAL_SAMPLE_SETTLEMENT;")
+                }
+                assertTrue(sampleSettlement.contains("receiptReused=true;repeatArchiveRequired=false"))
+                assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
+                    com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(sampleSettlement))
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_NOT_PERSISTED") })
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
+                for (captureState in logs.filter { it.startsWith("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;") }) {
+                    assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
+                        com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(captureState))
+                }
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[RECEIPT_RETAINED]") })
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
                 return

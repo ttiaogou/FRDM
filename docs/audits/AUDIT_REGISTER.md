@@ -413,3 +413,9 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 唯一准入所有者 VisibleDraftContext 将 UNKNOWN 从可跨越视觉尾部集合移除：未知最新消息及未知前驱保持 READ_ONLY_RECHECK；已有分类的批次须同一正向聊天行与明确 EMOJI/IMAGE/VOICE/VIDEO 类型一致。稳定视觉证明还拒绝未解决 UNKNOWN、类型冲突及 OCR 可重试失败；不以 OCR 成功、内容为空、AMBIGUOUS 或观察重复单独证明非文本。旧无分类的明确类型调用保持原兼容语义，不放宽任何文字、方向、完整性或发送准入。
 - ChatMessageReadCoordinator 原访问、观察 ID、递增采集时间、证据键与无证明清空规则已满足职责，无需改动；AiReplyObservationRuntime 原 READ_ONLY_RECHECK/两次快速复读后有界低频恢复及实际视觉延期页面/租约/检查点/BACK 门禁无需改动。保留合法明确视觉尾部跨越到可信前文以及两次新鲜证明后的无成功计数延期。私聊与招呼共用同一准入；浏览不使用草稿视觉延期，无修改。
 - 回归：现有 G-PRIVATE/G-GREETINGS 主入口共享生产准入/Coordinator 证明测试，并在现有私聊 OCR 失败夹具中加入 SUCCESS/UNKNOWN 重复读、原会话低频重检不返回；招呼 Runtime 夹具验证连续 UNKNOWN 无草稿/延期/收据，独立新鲜文字恢复原准入。保留原断言与旧失败场景，不新增测试文件。CI PENDING，真机 NOT_RUN。OBS-P1 归档日志和 OCR-V1 集中验收另批执行；本批不修改统一观测、资源、历史收据、业务状态、页面指纹、OCR 引擎、手势、配置或持久化契约。
+
+## 2026-12-04 OBS-P1：历史收据结算归档日志语义修复
+
+- PP 基线 `17c221e1dffcc4d2dc5e28c21149a6fac4ff64f1`，OCR-P2 Freedom CI [47307129671](https://github.com/ttiaogou/FRDM/actions/runs/47307129671) 和源码导出 47307129573 均 success（修改前基线）。同 OCR-P1/P2 原始真机 20261204-163827-454：16:32:35 历史收据结算已确认、无新配额、继续安全返回，经用户确认属于正常业务；原 seq13041 CHAT_SAMPLE_NOT_PERSISTED 把当前访问未记录样本等同归档写失败，产生虚假 ERROR/Incident。原始用户数据不入库。
+- 仅 AiReplyObservationRuntime 的归档观测表达：实际 DUPLICATE 收据结算记录 HISTORICAL_SAMPLE_SETTLEMENT、receiptReused=true、repeatArchiveRequired=false 和现有捕获标记；不推断此前是否已归档。完成返回处只报告 SAMPLE_CAPTURE_STATUS，不以 currentSessionReadCaptured=false 推断调用或失败。实际私聊归档调用抛出异常才报告 CHAT_SAMPLE_CALL_FAILED；正常返回非正序号记录 CHAT_SAMPLE_CALL_NO_INDEX，既有成功分支保留。底层 sample_archive_entry_write_failed 等真实写入、封存故障仍由原归档所有者报告；不改严重度推断、Incident、截图、节点、预算、导出接口或持久化契约。原 Int 接口的零值含无活跃归档会话等情形，正序号也不是独立磁盘持久化证明，本批不改变该接口。
+- 扩展既有 G-PRIVATE 历史已结算恢复回归：原检查点、收据、计数和返回门禁断言保留，追加无重复归档调用、结算日志 INFO、无伪归档故障；未新增测试文件。CI PENDING，设备 NOT_RUN。OCR-V1 集中验收另批执行，不提前关闭设备事故。

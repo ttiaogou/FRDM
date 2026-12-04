@@ -6144,7 +6144,9 @@ class AiReplyObservationRuntime(
         taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)
         onLog("AI 发送成功记录：已确认发送并更新实际发送账本")
         if (!currentSessionReadCaptured) {
-            onLog("AI 会话返回门禁[CHAT_SAMPLE_NOT_PERSISTED]：发送已确认；样本归档失败不阻止安全返回")
+            // A visit-local capture flag is not an archive attempt or a write result.
+            // Actual archive errors are reported where the archive operation is performed.
+            onLog("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;sampleCaptured=false;returnContinues=true")
         }
         scheduleReturnToSessionList(snapshot)
         return true
@@ -6210,6 +6212,12 @@ class AiReplyObservationRuntime(
                         (linkedVisit == null && countUpdate.status != ContactSendRecordStatus.DUPLICATE)
                     if (!newQuotaCredit) {
                         onLog("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT] status=${countUpdate.status.name};returnStillRequired=true")
+                    }
+                    if (countUpdate.status == ContactSendRecordStatus.DUPLICATE) {
+                        // A duplicate durable receipt does not require a second sample archive
+                        // to finish its return. Do not infer whether an earlier archive ran.
+                        onLog("PRIVATE_COMPLETION HISTORICAL_SAMPLE_SETTLEMENT;receiptReused=true;" +
+                            "repeatArchiveRequired=false;sampleCaptured=$currentSessionReadCaptured")
                     }
                     if (newQuotaCredit && (verifiedObservedReply ||
                             (!observedVisit && currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD))) {
@@ -7330,11 +7338,12 @@ class AiReplyObservationRuntime(
             sessionManagerState == SessionManagerState.READING_SESSION && !currentSessionReadCaptured
         ) {
             val contactIdentity = identity
-            val sampleIndex = runCatching {
+            val sampleResult = runCatching {
                 chatSessionManagementPort.persistChatSample(
                     snapshot, batch, currentSessionName, contactIdentity
                 )
-            }.getOrDefault(0)
+            }
+            val sampleIndex = sampleResult.getOrDefault(0)
             // 当前行的绑定缺失时，已先通过昵称找回先前采集的平台联系人ID。
             // 用同一已解析身份保存消息并加载历史，不因本次行快照缺少ID而丢失上下文。
             val verifiedContactIdentity = contactIdentity?.takeIf {
@@ -7352,8 +7361,12 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.setSessionReadCaptured(sampleIndex > 0)
             if (sampleIndex > 0) {
                 onLog("AI 会话管理：聊天样本已保存；样本序号=$sampleIndex；消息=${batch.messages.size}；OCR区域=${batch.ocrTargets.size}；方向不明=${batch.messages.count { it.direction == com.freedom.features.aireply.domain.message.ChatMessageDirection.UNKNOWN }}")
+            } else if (sampleResult.isFailure) {
+                onLog("AI 会话管理[CHAT_SAMPLE_CALL_FAILED]：样本归档调用异常；仍保持只读模式")
             } else {
-                onLog("AI 会话管理：聊天样本保存失败或当前存储会话不可用；仍保持只读模式")
+                // The Int port also returns zero when no archive session is available.
+                // An absent index cannot identify a concrete write failure.
+                onLog("AI 会话管理[CHAT_SAMPLE_CALL_NO_INDEX]：归档调用已结束；未返回有效样本序号；仍保持只读模式")
             }
             scheduleReturnToSessionList(snapshot)
         }
