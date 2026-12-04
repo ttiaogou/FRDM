@@ -1028,6 +1028,11 @@ class RunDiagnosticsStabilityTest {
             val result = emit(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, 1L)
             assertEquals("AI_REPLY", result.publishedMainTask)
             assertEquals(5L, result.publishedOrdinaryRecords)
+            val stats = requireNotNull(result.publishedStatistics)
+            assertEquals(1L, stats.privateCompletedSendObservations)
+            assertEquals(0L, stats.greetingsCompletedSendObservations)
+            assertEquals(1L, stats.publishedHandoffCycles)
+            assertTrue(stats.publishedAiCycleElapsedMs > 0L)
             assertEquals(if (index == 0) 0L else 5L, result.replacedOrdinaryRecords)
             assertEquals(if (index == 0) 0L else 8L, result.replacedCycleRecords)
             assertTrue(result.publishedOrdinaryBytes > 0L)
@@ -1072,6 +1077,9 @@ class RunDiagnosticsStabilityTest {
             val result = emit(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browse, 2L)
             assertEquals(browse, result.publishedMainTask)
             assertEquals(1L, result.publishedOrdinaryRecords)
+            val stats = requireNotNull(result.publishedStatistics)
+            assertEquals(1L, stats.publishedImageVerifiedCycles)
+            assertTrue(stats.publishedBrowseCycleElapsedMs > 0L)
             assertEquals(if (index == 0) 0L else 1L, result.replacedOrdinaryRecords)
             assertTrue(rows(browse).any { it.getString("eventId") == action.eventId })
             assertEquals(privateLatest, slot("AI_REPLY").readText())
@@ -1445,6 +1453,98 @@ class RunDiagnosticsStabilityTest {
         assertEquals("RESOLVED", summary.getString("recoveryOutcome"))
         assertEquals(RunIncidentEvidencePolicy.Outcome.UNRESOLVED,
             RunIncidentEvidenceStore.transactionState(File(dir, "incidents/incident-${other.sequence}")))
+    }
+
+    @Test fun repeatedScenesReuseContentAndPreserveFirstAndLatestProof() {
+        val dir = temporary.newFolder("scene-run")
+        var png = byteArrayOf(1, 2, 3)
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { png }, submitScreenshot = { it.run(); true })
+        val base = System.currentTimeMillis() - 10_000L
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val window = WindowRef("example", "ExampleActivity", 4L, 7)
+        val node = AccessibilityNodeSnapshot(
+            path = NodePath(emptyList()), className = "ExampleView", viewId = "example:id/root",
+            text = null, contentDescription = null, bounds = ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 7)
+        var seq = 0L
+        fun capture(n: AccessibilityNodeSnapshot = node) {
+            val event = RunDiagnosticInput("MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, RunLogCategory.TASK,
+                "AiModel", "same", taskId = task, traceId = "request", parentEventId = "root",
+                requestGeneration = 1L, reason = "SAME", result = "FAILED", windowId = 7,
+                pageGeneration = 4L, packageName = "example", activityClass = "ExampleActivity")
+                .toEvent(dir.name, ++seq, base + seq, seq)
+            store.observe(event, emptyList())
+            store.drainScreenshot()
+            val snapshot = AccessibilityTreeSnapshot(window, listOf(n), 1, false,
+                capturedAtEpochMs = base + seq + 1L, windowId = 7, textCapture = NodeTextCapture.NONE)
+            assertTrue(store.recordPageEvidence(task, 1L, "FAULT", snapshot, seq))
+        }
+        capture()
+        val incident = File(dir, "incidents/incident-1")
+        val firstScreenshot = File(incident, "screenshot.png").readBytes()
+        val firstNode = RunIncidentEvidenceStore.pageEvidenceFiles(dir).single().readBytes()
+        repeat(100) { capture() }
+        assertEquals(100L, store.stats.merged)
+        assertTrue(store.stats.aggregatedDetail > 90L)
+        assertTrue(RunIncidentEvidenceStore.recentBlobs(incident, "screenshot").isEmpty())
+        assertTrue(RunIncidentEvidenceStore.recentBlobs(incident, "node").isEmpty())
+        png = byteArrayOf(4, 5, 6)
+        capture(node.copy(bounds = ScreenRect(0, 0, 20, 20)))
+        png = byteArrayOf(7, 8, 9)
+        capture(node.copy(bounds = ScreenRect(0, 0, 30, 30)))
+        assertEquals(2, RunIncidentEvidenceStore.recentBlobs(incident, "screenshot").size)
+        assertEquals(2, RunIncidentEvidenceStore.recentBlobs(incident, "node").size)
+        assertArrayEquals(firstScreenshot, File(incident, "screenshot.png").readBytes())
+        assertArrayEquals(firstNode, RunIncidentEvidenceStore.pageEvidenceFiles(dir).single().readBytes())
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, base, System.currentTimeMillis(), "AI", "STOPPED")
+        val evidence = JSONObject(File(incident, "evidence.json").readText())
+        for (kind in listOf("recentScreenshot", "recentNodeTree")) {
+            val recent = evidence.getJSONObject(kind)
+            assertEquals("CAPTURED", recent.getString("status"))
+            assertEquals(seq, recent.getJSONObject("lastVerifiedCapture").getLong("triggerSequence"))
+            assertEquals("VERIFIED_DISTINCT_CONTENT", recent.getString("representativeStatus"))
+        }
+        val latest = evidence.getJSONObject("recentScreenshot").getJSONObject("lastVerifiedCapture")
+        File(incident, latest.getString("path")).writeBytes(byteArrayOf(0))
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, base, System.currentTimeMillis(), "AI", "STOPPED")
+        assertEquals("MISSING", JSONObject(File(incident, "evidence.json").readText())
+            .getJSONObject("recentScreenshot").getString("status"))
+        assertArrayEquals(firstScreenshot, File(incident, "screenshot.png").readBytes())
+    }
+
+    @Test fun contextReferencesSurviveIncidentHistoryWithoutUnrelatedRows() {
+        val dir = temporary.newFolder("context-run")
+        val history = temporary.newFolder("context-history")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        val event = RunDiagnosticInput("MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, RunLogCategory.TASK,
+            "AiModel", "failure", taskId = "private", traceId = "request", parentEventId = "root",
+            requestGeneration = 1L, result = "FAILED").toEvent(dir.name, 1L, 100L, 100L)
+        store.observe(event, emptyList())
+        store.finish()
+        fun row(task: String, request: String) = JSONObject()
+            .put("diagnosticRunId", dir.name).put("taskId", task).put("requestId", request)
+            .put("cycleStartEventId", "root").put("attemptIndex", 0).put("stage", "REQUEST_PREPARED")
+            .put("capturedAtEpochMs", 99L).put("messages", "redacted-test").toString()
+        val exact = row("private", "request")
+        val context = File(dir, "ai_context_diagnostics.jsonl")
+        context.writeText(listOf(exact, row("other", "request"), row("private", "other")).joinToString("\n", postfix = "\n"))
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 1L, 200L, "AI", "STOPPED")
+        val evidence = JSONObject(File(dir, "incidents/incident-1/evidence.json").readText())
+        val refs = evidence.getJSONObject("aiContextReferences")
+        assertEquals("VERIFIED_REFERENCES", refs.getString("status"))
+        assertEquals(1, refs.getJSONArray("references").length())
+        assertFalse(evidence.toString().contains("redacted-test"))
+        val retention = RunIncidentHistoryStore(history)
+        assertTrue(retention.preserve(dir) { File(it, "diagnostic_manifest.json").writeText("{}") })
+        assertEquals(listOf(exact), File(history, dir.name + "/ai_context_diagnostics.jsonl").readLines())
+        assertEquals(3, context.readLines().size)
+        context.writeText(row("other", "request"))
+        assertFalse(retention.preserve(dir) { File(it, "diagnostic_manifest.json").writeText("{}") })
     }
 
     @Test fun firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported() {

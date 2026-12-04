@@ -23,6 +23,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import org.json.JSONObject
 
 /**
  * Bounded incident evidence capture, owned by the existing diagnostic writer.
@@ -53,7 +54,8 @@ internal class RunIncidentEvidenceStore(
         val pageEvidenceBytes: Long = 0,
         val pageEvidenceCount: Long = 0,
         val activeCaptures: Long = 0,
-        val budgetRejected: Long = 0
+        val budgetRejected: Long = 0,
+        val aggregatedDetail: Long = 0
     )
 
     /** Fixed-size diagnostic summaries, not another incident lifecycle. */
@@ -79,7 +81,8 @@ internal class RunIncidentEvidenceStore(
         val highestClassification: RunIncidentClassification,
         val highestClassificationSequence: Long,
         val variants: List<FailureVariant> = emptyList(),
-        val variantOmittedOccurrences: Long = 0L
+        val variantOmittedOccurrences: Long = 0L,
+        val aggregatedDetailOccurrences: Long = 0L
     )
 
     private data class OpenCapture(
@@ -107,7 +110,7 @@ internal class RunIncidentEvidenceStore(
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
     // The capture worker may complete the ticket, but never touch run files.
-    private class ScreenshotTicket(val directory: File, val event: RunDiagnosticEvent) {
+    private class ScreenshotTicket(val directory: File, val event: RunDiagnosticEvent, val recent: Boolean = false) {
         data class Completion(val result: Result<ByteArray?>, val completedAt: Long,
                               val providerStartedAt: Long)
         private var closed = false
@@ -184,7 +187,7 @@ internal class RunIncidentEvidenceStore(
         // Consume once; share the existing page evidence count/byte limits and writer.
         ocrSourceTree = null
         // Leave one existing evidence slot available for actual fault-time capture.
-        capture.sourceNodeReason = if (pageEvidenceCount >= MAX_PAGE_EVIDENCE - 1) "NODE_EVIDENCE_CAPACITY_REJECTED"
+        capture.sourceNodeReason = if (pageEvidenceCount + recentNodeFiles >= MAX_PAGE_EVIDENCE - 1) "NODE_EVIDENCE_CAPACITY_REJECTED"
         else if (recordPageEvidence(source.context.taskId, source.context.runGeneration,
                 "OCR_SOURCE_PAGE", source.snapshot, capture.trigger.sequence, source.context))
             "EXACT_OCR_SOURCE_PAGE"
@@ -258,7 +261,15 @@ internal class RunIncidentEvidenceStore(
     private val promotedPageSignatures = mutableSetOf<String>()
     @Volatile private var pageEvidenceCount = 0
     @Volatile private var contextPageEvidenceCount = 0
-    val hasPageEvidenceCapacity: Boolean get() = pageEvidenceCount < MAX_PAGE_EVIDENCE
+    @Volatile private var recentNodeFiles = 0
+    @Volatile private var contextRecentNodeFiles = 0
+    // Immutable bounded writer publication: callers may attempt a replacement
+    // even when all original node slots are occupied. The writer decides admission.
+    @Volatile private var recentNodeTriggers: Set<Long> = emptySet()
+    private val hasNewPageEvidenceCapacity: Boolean get() =
+        pageEvidenceCount + recentNodeFiles < MAX_PAGE_EVIDENCE
+    val hasPageEvidenceCapacity: Boolean get() =
+        hasNewPageEvidenceCapacity || recentNodeTriggers.isNotEmpty()
 
     private fun highPriority(event: RunDiagnosticEvent?): Boolean =
         event != null && RunIncidentEvidencePolicy.capturePriority(event) >
@@ -267,7 +278,9 @@ internal class RunIncidentEvidenceStore(
     /** Reserve part of the existing ceiling for exact, fault-time UNKNOWN/severe evidence.
      * Unlinked and source-only trees are context, not proof of a live incident. */
     fun hasPageEvidenceCapacityFor(event: RunDiagnosticEvent?): Boolean =
-        hasPageEvidenceCapacity && (highPriority(event) || contextPageEvidenceCount < MAX_CONTEXT_PAGE_EVIDENCE)
+        event?.sequence in recentNodeTriggers ||
+            (hasNewPageEvidenceCapacity &&
+                (highPriority(event) || contextPageEvidenceCount + contextRecentNodeFiles < MAX_CONTEXT_PAGE_EVIDENCE))
 
     /** Same diagnostic writer; store structural JSON only, with the actual page and reason.
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
@@ -276,12 +289,19 @@ internal class RunIncidentEvidenceStore(
                            snapshot: AccessibilityTreeSnapshot, triggerSequence: Long? = null,
                            source: com.freedom.core.logging.OcrObservationContext? = null): Boolean {
         drainScreenshot()
-        if (!hasPageEvidenceCapacity || snapshot.textCapture != NodeTextCapture.NONE ||
+        if (snapshot.textCapture != NodeTextCapture.NONE ||
             snapshot.nodes.isEmpty() || snapshot.windowId < 0 || snapshot.window.windowId != snapshot.windowId ||
             !Regex("[A-Za-z0-9_.:-]{1,320}").matches(reason) ||
             !Regex("[A-Za-z0-9_.:-]{1,100}").matches(taskId)) return false
         if (source != null && (source.taskId != taskId || source.runGeneration != runGeneration ||
                 source.window != snapshot.window || source.window.windowId != snapshot.windowId)) return false
+        if (source == null && triggerSequence != null) {
+            val recentCapture = transactions.singleOrNull {
+                it.trigger.sequence != triggerSequence && it.latestTrigger.sequence == triggerSequence
+            }
+            if (recentCapture != null) return recordRecentNode(recentCapture, taskId, runGeneration, snapshot)
+        }
+        if (!hasNewPageEvidenceCapacity) return false
         return runCatching {
             val full = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
                 format = NodeDumpFormat.JSON, maxNodes = 480, includeText = false, indent = ""))
@@ -310,7 +330,8 @@ internal class RunIncidentEvidenceStore(
             }
             if (source != null && matched == null) return false
             val priorityEvent = matched?.trigger?.takeIf { source == null }
-            if (!hasPageEvidenceCapacityFor(priorityEvent)) return false
+            if (!hasNewPageEvidenceCapacity ||
+                (!highPriority(priorityEvent) && contextPageEvidenceCount + contextRecentNodeFiles >= MAX_CONTEXT_PAGE_EVIDENCE)) return false
             val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
@@ -438,7 +459,7 @@ internal class RunIncidentEvidenceStore(
             }
             stats = stats.copy(
                 pageEvidenceBytes = stats.pageEvidenceBytes + bytes(payload),
-                pageEvidenceCount = pageEvidenceCount.toLong()
+                pageEvidenceCount = (pageEvidenceCount + recentNodeFiles).toLong()
             )
             true
         }.getOrElse {
@@ -646,6 +667,26 @@ internal class RunIncidentEvidenceStore(
         return prior.copy(variants = variants, variantOmittedOccurrences = omitted)
     }
 
+    // Ignore only envelope-generated identities and clocks. Explicit observation,
+    // capture, parent, action, payload and all producer semantics must agree.
+    private fun sameRepeatedDetail(capture: OpenCapture, event: RunDiagnosticEvent): Boolean {
+        val previous = capture.latestTrigger
+        val observation = if (event.observationId == event.eventId && previous.observationId == previous.eventId)
+            previous.observationId else event.observationId
+        val frame = if (event.captureId == event.eventId && previous.captureId == previous.eventId)
+            previous.captureId else event.captureId
+        if (event.copy(sequence = previous.sequence, eventId = previous.eventId,
+                observationId = observation, captureId = frame,
+                timestampEpochMs = previous.timestampEpochMs, elapsedRealtimeMs = previous.elapsedRealtimeMs) != previous)
+            return false
+        // The codec keeps stack details out of event envelopes. Suppress them only
+        // when an exact independently frozen original already exists.
+        val detail = event.errorDetail ?: return true
+        return runCatching {
+            File(capture.directory, "error_detail.txt").readText(Charsets.UTF_8) == detail
+        }.getOrDefault(false)
+    }
+
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
     fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>,
                 cycleBefore: (() -> RunEventRollingStore.CycleBeforeEvidence)? = null) {
@@ -722,7 +763,13 @@ internal class RunIncidentEvidenceStore(
             val outcome = RunIncidentEvidencePolicy.outcome(event, requireNotNull(key))
             if (level != null || outcome != null) {
                 val prior = matching.transaction
+                val aggregateDetail = level != null && level != RunLogLevel.FATAL &&
+                    !Lifecycle.isTerminal(outcome) && sameRepeatedDetail(matching, event) &&
+                    classification.kind == prior.currentClassification.kind &&
+                    classification.captureTier == prior.currentClassification.captureTier &&
+                    consecutiveFailures != 3L
                 val updated = (if (level != null) withFailureVariant(prior, event, classification) else prior).copy(
+                    aggregatedDetailOccurrences = prior.aggregatedDetailOccurrences + if (aggregateDetail) 1L else 0L,
                     state = Lifecycle.advance(prior.state, outcome),
                     occurrences = prior.occurrences + if (level != null) 1L else 0L,
                     lastTriggerSequence = if (level != null) event.sequence else prior.lastTriggerSequence,
@@ -761,7 +808,17 @@ internal class RunIncidentEvidenceStore(
                             """{"schemaVersion":1,"eventSequence":${event.sequence},"kind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures},"trigger":"LEVEL_OR_STREAK_CHANGE"}""") }
                             .onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
                     }
-                    if (level != null) stats = stats.copy(merged = stats.merged + 1)
+                    if (level != null) {
+                        stats = stats.copy(merged = stats.merged + 1,
+                            aggregatedDetail = stats.aggregatedDetail + if (aggregateDetail) 1L else 0L)
+                        recentNodeTriggers = transactions.asSequence()
+                            .filter { it.latestTrigger.sequence != it.trigger.sequence }
+                            .map { it.latestTrigger.sequence }.toSet()
+                        if (RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event)) {
+                            writeRecentStatus(matching.directory, "node", event, "MISSING", "NO_VERIFIED_LATEST_NODE_TREE")
+                            writeIncidentScreenshot(matching.directory, event, recent = true)
+                        }
+                    }
                     if (Lifecycle.isTerminal(updated.state)) {
                         byKey[key]?.remove(matching)
                         if (byKey[key].isNullOrEmpty()) byKey.remove(key)
@@ -1002,15 +1059,20 @@ internal class RunIncidentEvidenceStore(
         """{"phase":"$phase","relation":"$relation","event":${encode(event)}}""" + "\n"
 
     /** Every admitted incident gets one bounded admission attempt, never a writer wait. */
-    private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent) {
+    private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent, recent: Boolean = false) {
         drainScreenshot()
+        val ticket = ScreenshotTicket(directory, event, recent)
         if (captureScreenshot == null) {
-            writeScreenshotStatus(directory, "CAPTURE_NOT_REGISTERED", "NO_ANDROID_CAPTURE_PROVIDER")
+            writeTicketStatus(ticket, "CAPTURE_NOT_REGISTERED", "NO_ANDROID_CAPTURE_PROVIDER")
             return
         }
-        val ticket = ScreenshotTicket(directory, event)
         val current = pendingScreenshot
         if (current != null) {
+            // Never queue repeated scenes behind a busy first-scene worker.
+            if (recent) {
+                writeTicketStatus(ticket, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
+                return
+            }
             val waiting = priorityScreenshot
             val priority = RunIncidentEvidencePolicy.capturePriority(event)
             if (priority > RunIncidentEvidencePolicy.capturePriority(current.event) &&
@@ -1018,11 +1080,11 @@ internal class RunIncidentEvidenceStore(
             ) {
                 waiting?.let {
                     it.take(sealing = true)
-                    writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PRIORITY_SUPERSEDED")
+                    writeTicketStatus(it, "CAPTURE_FAILED", "CAPTURE_PRIORITY_SUPERSEDED")
                 }
                 priorityScreenshot = ticket
-                writeScreenshotStatus(directory, "CAPTURE_PENDING", "PRIORITY_CAPTURE_WAITING")
-            } else writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
+                writeTicketStatus(ticket, "CAPTURE_PENDING", "PRIORITY_CAPTURE_WAITING")
+            } else writeTicketStatus(ticket, "CAPTURE_FAILED", "CAPTURE_WORKER_BUSY")
             return
         }
         startScreenshot(ticket)
@@ -1035,12 +1097,12 @@ internal class RunIncidentEvidenceStore(
     private fun startScreenshot(ticket: ScreenshotTicket) {
         val directory = ticket.directory
         val event = ticket.event
-        if (screenshotBytes >= screenshotByteLimit(event)) {
-            writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_RUN_BYTE_BUDGET")
+        if (!ticket.recent && screenshotBytes >= screenshotByteLimit(event)) {
+            writeTicketStatus(ticket, "CAPTURE_FAILED", "SCREENSHOT_RUN_BYTE_BUDGET")
             return
         }
         pendingScreenshot = ticket
-        writeScreenshotStatus(directory, "CAPTURE_PENDING", "CAPTURE_REQUEST_ADMITTED")
+        writeTicketStatus(ticket, "CAPTURE_PENDING", "CAPTURE_REQUEST_ADMITTED")
         val submitted = runCatching {
             submitScreenshot(Runnable {
                 val providerStartedAt = System.currentTimeMillis()
@@ -1051,7 +1113,7 @@ internal class RunIncidentEvidenceStore(
         if (!submitted) {
             ticket.take(sealing = true)
             pendingScreenshot = null
-            writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_WORKER_REJECTED")
+            writeTicketStatus(ticket, "CAPTURE_FAILED", "CAPTURE_WORKER_REJECTED")
         }
     }
 
@@ -1060,7 +1122,7 @@ internal class RunIncidentEvidenceStore(
         if (sealing) {
             priorityScreenshot?.let {
                 it.take(sealing = true)
-                writeScreenshotStatus(it.directory, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
+                writeTicketStatus(it, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
             }
             priorityScreenshot = null
         }
@@ -1085,20 +1147,42 @@ internal class RunIncidentEvidenceStore(
         val directory = ticket.directory
         val event = ticket.event
         if (completion == null) {
-            writeScreenshotStatus(directory, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
+            writeTicketStatus(ticket, "CAPTURE_FAILED", "CAPTURE_PENDING_AT_SEAL")
             return
         }
         val result = completion.result
         val png = result.getOrNull()
         val screenshot = File(directory, SCREENSHOT)
+        if (ticket.recent && png != null && png.isNotEmpty()) {
+            if (!RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(event) ||
+                completion.providerStartedAt - event.timestampEpochMs !in 0L..WINDOW_MS ||
+                completion.completedAt < completion.providerStartedAt) {
+                writeTicketStatus(ticket, "CAPTURE_FAILED", "LATEST_TRIGGER_CONTEXT_OR_TIME_UNVERIFIED")
+                return
+            }
+            if (png.size > MAX_SCREENSHOT_BYTES) {
+                writeTicketStatus(ticket, "CAPTURE_FAILED", "SCREENSHOT_BYTE_BUDGET")
+                return
+            }
+            val first = screenshot.takeIf {
+                it.isFile && runCatching {
+                    val status = JSONObject(File(directory, SCREENSHOT_STATUS).readText())
+                    status.optString("status") == "CAPTURED" &&
+                        status.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED"
+                }.getOrDefault(false)
+            }?.takeIf { runCatching { digestFile(it) == digestBytes(png) }.getOrDefault(false) }
+            retainRecentScene(directory, "screenshot", event, png, first?.let { SCREENSHOT },
+                completion.completedAt, completion.providerStartedAt)
+            return
+        }
         if (png != null && png.isNotEmpty()) {
             if (png.size > MAX_SCREENSHOT_BYTES || png.size.toLong() > screenshotByteLimit(event) - screenshotBytes) {
-                writeScreenshotStatus(directory, "CAPTURE_FAILED", "SCREENSHOT_BYTE_BUDGET")
+                writeTicketStatus(ticket, "CAPTURE_FAILED", "SCREENSHOT_BYTE_BUDGET")
                 return
             }
             val written = runCatching { writeAtomicBytes(screenshot, png) }
             if (written.isFailure) {
-                writeScreenshotStatus(directory, "WRITE_FAILED",
+                writeTicketStatus(ticket, "WRITE_FAILED",
                     safeCode(written.exceptionOrNull()?.javaClass?.simpleName ?: "UNKNOWN"))
                 return
             }
@@ -1108,7 +1192,7 @@ internal class RunIncidentEvidenceStore(
                     (event.pageGeneration != null || event.windowGeneration != null) &&
                     !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
                     !event.activityClass.isNullOrBlank() && event.activityClass != "UNKNOWN"
-                writeScreenshotStatus(directory, "CAPTURED", "INCIDENT_TRIGGER",
+                writeTicketStatus(ticket, "CAPTURED", "INCIDENT_TRIGGER",
                     phase = "POST_TRIGGER",
                     contextStatus = when {
                         completeContext -> "TRIGGER_WINDOW_MATCHED"
@@ -1121,7 +1205,7 @@ internal class RunIncidentEvidenceStore(
                     persistedAtEpochMs = System.currentTimeMillis())
                 return
             }
-            writeScreenshotStatus(directory, "WRITE_FAILED", "SCREENSHOT_FILE_MISSING")
+            writeTicketStatus(ticket, "WRITE_FAILED", "SCREENSHOT_FILE_MISSING")
             return
         }
         val failure = result.exceptionOrNull()
@@ -1130,9 +1214,192 @@ internal class RunIncidentEvidenceStore(
             failure != null -> safeCode("CAPTURE_EXCEPTION:" + failure.javaClass.simpleName)
             else -> "CAPTURE_CALLBACK_EMPTY"
         }
-        writeScreenshotStatus(directory,
+        writeTicketStatus(ticket,
             if (reason == "NO_ANDROID_CAPTURE_PROVIDER") "CAPTURE_NOT_REGISTERED" else "CAPTURE_FAILED",
             reason)
+    }
+
+    private fun writeTicketStatus(ticket: ScreenshotTicket, status: String, reason: String,
+                                  phase: String? = null, contextStatus: String? = null,
+                                  recordedAtEpochMs: Long? = null,
+                                  providerStartedAtEpochMs: Long? = null,
+                                  persistedAtEpochMs: Long? = null) {
+        if (ticket.recent) writeRecentStatus(ticket.directory, "screenshot", ticket.event, status, reason)
+        else writeScreenshotStatus(ticket.directory, status, reason, phase, contextStatus,
+            recordedAtEpochMs, providerStartedAtEpochMs, persistedAtEpochMs)
+    }
+
+    // Recent scenes reuse the existing writer, incident directory, node count
+    // and screenshot byte budget. The original trigger/source/recovery files
+    // are immutable. Metadata and content are separate so identical bytes
+    // can prove a new observation without being copied.
+    private fun readRecent(directory: File, kind: String): JSONObject {
+        val file = File(directory, recentMetadataName(kind))
+        if (!file.exists()) return JSONObject().put("schemaVersion", 1)
+        check(file.isFile && file.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+        return JSONObject(file.readText(Charsets.UTF_8))
+    }
+
+    private fun writeRecentStatus(directory: File, kind: String, event: RunDiagnosticEvent,
+                                  status: String, reason: String) {
+        runCatching {
+            val doc = readRecent(directory, kind)
+            if (event.sequence < doc.optLong("attemptSequence", -1L)) return
+            doc.put("attemptSequence", event.sequence).put("attemptAtEpochMs", event.timestampEpochMs)
+                .put("attemptStatus", status).put("attemptReason", safeCode(reason))
+            persistRecentMetadata(directory, kind, doc)
+        }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
+    }
+
+    private fun persistRecentMetadata(directory: File, kind: String, doc: JSONObject) {
+        if (bytes(doc.toString()) > RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) {
+            doc.remove("representative")
+            doc.put("representativeStatus", "METADATA_BYTE_BUDGET")
+        }
+        check(bytes(doc.toString()) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
+        writeAtomic(File(directory, recentMetadataName(kind)), doc.toString())
+    }
+
+    private fun updateRecentUsage(kind: String, file: File, length: Long, added: Boolean) {
+        val sign = if (added) 1 else -1
+        if (kind == "screenshot") screenshotBytes += sign * length
+        else {
+            recentNodeFiles += sign
+            if (file.name.startsWith("recent-node-context-")) contextRecentNodeFiles += sign
+            stats = stats.copy(pageEvidenceBytes = stats.pageEvidenceBytes + sign * length,
+                pageEvidenceCount = (pageEvidenceCount + recentNodeFiles).toLong())
+        }
+    }
+
+    private fun cleanupRecentBlobs(directory: File, kind: String, doc: JSONObject): Boolean {
+        val keep = listOfNotNull(doc.optJSONObject("latest"), doc.optJSONObject("representative"))
+            .map { it.optString("path") }.toSet()
+        var complete = true
+        for (file in recentBlobs(directory, kind)) {
+            if (file.name in keep) continue
+            val length = file.length()
+            if (file.delete()) updateRecentUsage(kind, file, length, false)
+            else {
+                complete = false
+                stats = stats.copy(writeFailures = stats.writeFailures + 1)
+            }
+        }
+        return complete
+    }
+
+    private fun retainRecentScene(directory: File, kind: String, event: RunDiagnosticEvent,
+                                  payload: ByteArray, firstPath: String?,
+                                  capturedAt: Long, providerStartedAt: Long? = null,
+                                  runGeneration: Long? = null): Boolean {
+        var created: File? = null
+        return try {
+            val doc = readRecent(directory, kind)
+            val prior = doc.optJSONObject("latest")
+            if ((prior?.optJSONObject("trigger")?.optLong("sequence", -1L) ?: -1L) > event.sequence) return false
+            val contentHash = digestBytes(payload)
+            // An orphan caused by failed cleanup is not permission to grow another slot.
+            if (!cleanupRecentBlobs(directory, kind, doc)) {
+                writeRecentStatus(directory, kind, event, "MISSING", "RECENT_BLOB_CLEANUP_FAILED")
+                return false
+            }
+            val matchingBlob = recentBlobs(directory, kind).firstOrNull {
+                it.name.contains(contentHash) && digestFile(it) == contentHash
+            }
+            val file = if (firstPath != null) File(directory, firstPath)
+                else matchingBlob ?: File(directory, if (kind == "screenshot")
+                    "recent-screenshot-" + contentHash + ".png"
+                else "recent-node-" + (if (highPriority(event)) "priority-" else "context-") + contentHash + ".json")
+            if (firstPath == null && matchingBlob == null) {
+                val admitted = if (kind == "screenshot") payload.size.toLong() <= screenshotByteLimit(event) - screenshotBytes
+                else hasNewPageEvidenceCapacity && (highPriority(event) ||
+                    contextPageEvidenceCount + contextRecentNodeFiles < MAX_CONTEXT_PAGE_EVIDENCE)
+                if (!admitted || recentBlobs(directory, kind).size > 2) {
+                    writeRecentStatus(directory, kind, event, "MISSING", "RECENT_SCENE_CAPACITY_REJECTED")
+                    return false
+                }
+                check(!file.exists())
+                writeAtomicBytes(file, payload)
+                created = file
+                updateRecentUsage(kind, file, file.length(), true)
+            }
+            check(file.isFile && file.length() > 0L)
+            val entry = JSONObject().put("trigger", JSONObject(encode(event)))
+                .put("path", firstPath ?: file.name).put("sha256", digestFile(file))
+                .put("contentSha256", contentHash).put("capturedAtEpochMs", capturedAt)
+                .put("phase", if (capturedAt == event.timestampEpochMs) "AT_TRIGGER" else "POST_TRIGGER")
+                .put("providerStartedAtEpochMs", providerStartedAt ?: JSONObject.NULL)
+                .put("runGeneration", runGeneration ?: JSONObject.NULL)
+                .put("contextStatus", if (RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event))
+                    "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE" else "TRIGGER_WINDOW_MATCHED")
+            val representative = if (prior?.optString("contentSha256") != contentHash)
+                prior else doc.optJSONObject("representative")
+            if (representative != null && representative.optString("contentSha256") != contentHash)
+                doc.put("representative", representative).put("representativeStatus", "RETAINED")
+            else doc.remove("representative")
+            doc.put("latest", entry)
+            if (event.sequence >= doc.optLong("attemptSequence", -1L)) {
+                doc.put("attemptSequence", event.sequence).put("attemptAtEpochMs", event.timestampEpochMs)
+                    .put("attemptStatus", "CAPTURED").put("attemptReason", "EXACT_RECENT_TRIGGER")
+            }
+            persistRecentMetadata(directory, kind, doc)
+            // Metadata is authoritative before releasing superseded content.
+            created = null
+            cleanupRecentBlobs(directory, kind, doc)
+            true
+        } catch (_: Exception) {
+            created?.let { file ->
+                val length = file.length()
+                if (file.delete()) updateRecentUsage(kind, file, length, false)
+            }
+            stats = stats.copy(writeFailures = stats.writeFailures + 1)
+            writeRecentStatus(directory, kind, event, "WRITE_FAILED", "RECENT_SCENE_WRITE_FAILED")
+            false
+        }
+    }
+
+    private fun recordRecentNode(capture: OpenCapture, taskId: String, runGeneration: Long,
+                                 snapshot: AccessibilityTreeSnapshot): Boolean {
+        val trigger = capture.latestTrigger
+        val window = snapshot.window
+        if (!RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(trigger) ||
+            trigger.taskId != taskId || trigger.windowId != snapshot.windowId ||
+            trigger.pageGeneration != window.generation || trigger.packageName != window.packageName ||
+            (trigger.activityClass != window.activityClass &&
+                !RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(trigger)) ||
+            (capture.key?.family in setOf("OCR", "RECOVERY") && trigger.requestGeneration != runGeneration) ||
+            snapshot.capturedAtEpochMs - trigger.timestampEpochMs !in 0L..WINDOW_MS ||
+            capture.transaction.recoveryConfirmedAt?.let { snapshot.capturedAtEpochMs > it } == true) {
+            writeRecentStatus(capture.directory, "node", trigger, "MISSING", "LATEST_NODE_CONTEXT_MISMATCH")
+            return false
+        }
+        return runCatching {
+            var limit = 480
+            var payload: ByteArray
+            while (true) {
+                val dump = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
+                    format = NodeDumpFormat.JSON, maxNodes = limit, includeText = false, indent = ""))
+                payload = normalizedNodePayload(JSONObject(dump.content), JSONObject(dump.manifestJson))
+                if (payload.size.toLong() <= MAX_PAGE_EVIDENCE_BYTES) break
+                check(limit > 1)
+                limit = (limit / 2).coerceAtLeast(1)
+            }
+            val first = pageEvidenceFiles(runDirectory).firstOrNull { file ->
+                runCatching {
+                    val doc = JSONObject(file.readText(Charsets.UTF_8))
+                    val evidence = doc.getJSONObject("evidence")
+                    evidence.optString("incidentId") == capture.directory.name &&
+                        evidence.optLong("triggerSequence") == capture.trigger.sequence &&
+                        evidence.optString("phase") in setOf("AT_TRIGGER", "POST_TRIGGER") &&
+                        normalizedNodePayload(doc.getJSONObject("tree"), doc.getJSONObject("manifest")).contentEquals(payload)
+                }.getOrDefault(false)
+            }
+            retainRecentScene(capture.directory, "node", trigger, payload,
+                first?.let { "../page_nodes/" + it.name }, snapshot.capturedAtEpochMs, runGeneration = runGeneration)
+        }.getOrElse {
+            stats = stats.copy(writeFailures = stats.writeFailures + 1)
+            writeRecentStatus(capture.directory, "node", trigger, "WRITE_FAILED", "RECENT_NODE_WRITE_FAILED")
+            false
+        }
     }
 
     private fun writeScreenshotStatus(
@@ -1224,6 +1491,7 @@ internal class RunIncidentEvidenceStore(
             val transaction = org.json.JSONObject("""{"schemaVersion":1,"state":"${updated.state.name}","occurrences":${updated.occurrences},"firstTriggerSequence":${capture.trigger.sequence},"firstTriggerAt":${capture.trigger.timestampEpochMs},"lastTriggerSequence":${updated.lastTriggerSequence},"lastTriggerAt":${updated.lastTriggerAt},"highestLevel":"${updated.highestLevel.name}","lastEvidenceSequence":${updated.lastEvidenceSequence},"progressEvents":${updated.progressEvents},"lastProgressSequence":${updated.lastProgressSequence ?: "null"},"lastProgressCode":"${updated.lastProgressCode}","endReason":"${updated.endReason}","incidentSignature":"${updated.currentClassification.signature}","consecutiveFailures":${updated.currentClassification.consecutiveFailures},"currentKind":"${updated.currentClassification.kind}","currentCaptureTier":"${updated.currentClassification.captureTier}","highestKind":"${updated.highestClassification.kind}","highestCaptureTier":"${updated.highestClassification.captureTier}","highestClassificationSequence":${updated.highestClassificationSequence}}""")
                 .put("failureVariants", variants)
                 .put("variantOmittedOccurrences", updated.variantOmittedOccurrences)
+                .put("aggregatedDetailOccurrences", updated.aggregatedDetailOccurrences)
                 .put("latestTriggerEvidenceStatus", when {
                     updated.lastTriggerSequence == capture.trigger.sequence -> "FIRST_TRIGGER_TIMELINE"
                     evidence?.sequence == updated.lastTriggerSequence -> "LATEST_ENVELOPE_EVENT"
@@ -1291,6 +1559,7 @@ internal class RunIncidentEvidenceStore(
         refreshOutcomes()
         byKey.clear()
         failureStreaks.clear()
+        recentNodeTriggers = emptySet()
         ocrSourceFrame = null
         ocrSourceFrameMissing = null
         ocrSourceTree = null
@@ -1301,6 +1570,14 @@ internal class RunIncidentEvidenceStore(
     fun writeNodeEvidenceStatuses(missingReasons: Map<Long, String>) {
         for (capture in transactions) {
             val trigger = capture.trigger
+            if (capture.latestTrigger.sequence != trigger.sequence) {
+                val latest = capture.latestTrigger
+                val missing = missingReasons[latest.sequence]
+                if (missing != null && runCatching {
+                        readRecent(capture.directory, "node").optString("attemptStatus") != "CAPTURED"
+                    }.getOrDefault(true))
+                    writeRecentStatus(capture.directory, "node", latest, "MISSING", missing)
+            }
             val linked = capture.directory.name in linkedNodeIncidents
             val postRecoveryLinked = capture.directory.name in postRecoveryNodeIncidents
             val reason = when {
@@ -1363,6 +1640,44 @@ internal class RunIncidentEvidenceStore(
         private const val SOURCE_SCREENSHOT = "last_known_screenshot.png"
         private const val SOURCE_SCREENSHOT_STATUS = "last_known_screenshot_status.json"
 
+        internal fun recentMetadataName(kind: String): String {
+            require(kind == "screenshot" || kind == "node")
+            return "recent_" + kind + "_evidence.json"
+        }
+
+        internal fun recentBlobs(directory: File, kind: String): List<File> {
+            val pattern = if (kind == "screenshot") Regex("recent-screenshot-[0-9a-f]{64}[.]png")
+                else Regex("recent-node-(priority|context)-[0-9a-f]{64}[.]json")
+            return directory.listFiles().orEmpty().filter { it.isFile && pattern.matches(it.name) }.sortedBy { it.name }
+        }
+
+        internal fun digestBytes(payload: ByteArray): String = MessageDigest.getInstance("SHA-256")
+            .digest(payload).joinToString("") { "%02x".format(it) }
+
+        internal fun digestFile(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        // Time is a property of each capture reference, not its structural
+        // content. Preserve real capture time in the reference, never in a
+        // reused tree blob. All other dump metadata remains part of identity.
+        internal fun normalizedNodePayload(tree: JSONObject, manifest: JSONObject): ByteArray {
+            val normalizedTree = JSONObject(tree.toString())
+            normalizedTree.getJSONObject("capture").put("capturedAtEpochMs", 0L)
+            val normalizedManifest = JSONObject(manifest.toString()).put("capturedAtEpochMs", 0L)
+            return JSONObject().put("tree", normalizedTree).put("manifest", normalizedManifest)
+                .toString().toByteArray(Charsets.UTF_8)
+        }
+
         private fun bytes(value: String): Long = value.toByteArray(Charsets.UTF_8).size.toLong()
 
         fun directories(runDirectory: File): List<File> =
@@ -1380,8 +1695,10 @@ internal class RunIncidentEvidenceStore(
                 listOf(CAPTURE, TIMELINE, END, TRANSACTION, LATEST, SCREENSHOT, SCREENSHOT_STATUS,
                     SOURCE_SCREENSHOT, SOURCE_SCREENSHOT_STATUS, NODE_STATUS, "error_detail.txt",
                     "incident.json", "decision_trace.jsonl", "evidence.json", "recovery_result.json",
-                    "change_evidence.json", "decision_trace_meta.json")
-                    .map { File(dir, it) }.filter(File::isFile)
+                    "change_evidence.json", "decision_trace_meta.json", recentMetadataName("screenshot"),
+                    recentMetadataName("node"))
+                    .map { File(dir, it) }.filter(File::isFile) +
+                    recentBlobs(dir, "screenshot") + recentBlobs(dir, "node")
             } + pageEvidenceFiles(runDirectory)
 
         fun transactionState(directory: File): Outcome? = runCatching {
@@ -1414,6 +1731,17 @@ internal class RunIncidentEvidenceStore(
                     }
                     if (previousStatus == "CAPTURE_PENDING") {
                         writeAtomic(screenshotStatus, """{"schemaVersion":1,"status":"CAPTURE_FAILED","reason":"PROCESS_INTERRUPTED_BEFORE_CAPTURE_COMMIT"}""")
+                    }
+                    for (kind in listOf("screenshot", "node")) {
+                        val meta = File(directory, recentMetadataName(kind))
+                        if (meta.isFile && meta.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES) {
+                            val doc = JSONObject(meta.readText(Charsets.UTF_8))
+                            if (doc.optString("attemptStatus") == "CAPTURE_PENDING") {
+                                doc.put("attemptStatus", "CAPTURE_FAILED")
+                                    .put("attemptReason", "PROCESS_INTERRUPTED_BEFORE_CAPTURE_COMMIT")
+                                writeAtomic(meta, doc.toString())
+                            }
+                        }
                     }
                     // No new page read is possible after process death. Export still
                     // independently validates any node attachment already on disk.

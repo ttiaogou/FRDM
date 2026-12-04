@@ -41,7 +41,19 @@ internal class RunEventRollingStore(
         val publishedOrdinaryRecords: Long = 0,
         val publishedOrdinaryBytes: Long = 0,
         val replacedOrdinaryRecords: Long = 0,
-        val replacedOrdinaryBytes: Long = 0
+        val replacedOrdinaryBytes: Long = 0,
+        val publishedStatistics: PublishedStatistics? = null
+    )
+    // Observed and durably admitted facts, never a business quota or receipt ledger.
+    data class PublishedStatistics(
+        val privateConfirmedSendObservations: Long = 0L,
+        val greetingsConfirmedSendObservations: Long = 0L,
+        val privateCompletedSendObservations: Long = 0L,
+        val greetingsCompletedSendObservations: Long = 0L,
+        val publishedHandoffCycles: Long = 0L,
+        val publishedImageVerifiedCycles: Long = 0L,
+        val publishedAiCycleElapsedMs: Long = 0L,
+        val publishedBrowseCycleElapsedMs: Long = 0L
     )
     /** A bounded read of existing on-disk source rows, never a second evidence store. */
     data class CycleBeforeEvidence(
@@ -113,7 +125,12 @@ internal class RunEventRollingStore(
                                  var writtenStartEventId: String? = null,
                                  var writtenStartSequence: Long = -1L,
                                  val ordinaryParents: LinkedHashMap<String, WrittenParent> = linkedMapOf(),
-                                 val openTransactions: MutableSet<RunIncidentEvidencePolicy.TransactionKey> = mutableSetOf())
+                                 val openTransactions: MutableSet<RunIncidentEvidencePolicy.TransactionKey> = mutableSetOf(),
+                                 var startedElapsedMs: Long? = null,
+                                 var privateConfirmedSendObservations: Long = 0L,
+                                 var greetingsConfirmedSendObservations: Long = 0L,
+                                 var privateCompletedSendObservations: Long = 0L,
+                                 var greetingsCompletedSendObservations: Long = 0L)
     private var readyStage: StageKey? = null
     private var candidate: Candidate? = null
     private val latest = mutableMapOf<String, Segment>()
@@ -200,6 +217,9 @@ internal class RunEventRollingStore(
     }
 
     fun currentCycleStartId(): String? = candidate?.writtenStartEventId
+
+    /** Called only after the existing writer durably aggregated an exact fault. */
+    fun discardCandidateForAggregatedFault() = releaseCandidate()
 
     private fun releaseCandidate() {
         candidate?.segment?.let { segment ->
@@ -334,12 +354,14 @@ internal class RunEventRollingStore(
         var replacedOrdinaryRecords = 0L
         var replacedOrdinaryBytes = 0L
         var admission = OrdinaryAdmission.NOT_ORDINARY
+        var publishedStatistics: PublishedStatistics? = null
         fun result(status: Status): AppendResult {
             if (status != Status.WRITTEN) releaseCandidate()
             return AppendResult(status, evictedRecords, evictedBytes, published,
                 replacedRecords, replacedBytes, publishFailed,
                 if (status == Status.WRITTEN) admission else OrdinaryAdmission.UNPROVEN,
-                publishedOrdinaryRecords, publishedOrdinaryBytes, replacedOrdinaryRecords, replacedOrdinaryBytes)
+                publishedOrdinaryRecords, publishedOrdinaryBytes, replacedOrdinaryRecords, replacedOrdinaryBytes,
+                publishedStatistics)
         }
         fun makeRoom(): Boolean {
             while (normalBytes + bytes.size > normalLimit) {
@@ -388,6 +410,23 @@ internal class RunEventRollingStore(
                     normalBytes += bytes.size
                     rememberOrdinaryParent(event, pending.segment)
                     noteOrdinaryTransaction(pending, event)
+                    if (event.component == "AiSend" && event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+                        event.result == "CONFIRMED" && event.inputOrigin != "HISTORICAL_REPLY_LEDGER" &&
+                        RunIncidentEvidencePolicy.transactionKey(event)?.family == "SEND") {
+                        when (event.taskId) {
+                            "AI_REPLY_PRIVATE_MESSAGES" -> when (event.eventType) {
+                                "MESSAGE_SEND_CONFIRMED" -> pending.privateConfirmedSendObservations++
+                                "MESSAGE_SEND_COMPLETED" -> pending.privateCompletedSendObservations++
+                                else -> Unit
+                            }
+                            "AI_REPLY_RECEIVED_GREETINGS" -> when (event.eventType) {
+                                "MESSAGE_SEND_CONFIRMED" -> pending.greetingsConfirmedSendObservations++
+                                "MESSAGE_SEND_COMPLETED" -> pending.greetingsCompletedSendObservations++
+                                else -> Unit
+                            }
+                            else -> Unit
+                        }
+                    }
                     return result(Status.WRITTEN)
                 }
                 // Capacity/metadata pressure cannot publish a truncated normal
@@ -431,6 +470,7 @@ internal class RunEventRollingStore(
                     if (start && pending.writtenStartEventId == null) {
                         pending.writtenStartEventId = event.eventId.takeIf { it.isNotBlank() }
                         pending.writtenStartSequence = event.sequence
+                        pending.startedElapsedMs = event.elapsedRealtimeMs
                     }
                     normalBytes += bytes.size
                     if (event.currentState == "BOUNDARY_CONFIRMED") {
@@ -454,6 +494,16 @@ internal class RunEventRollingStore(
                             publishedOrdinaryBytes = pending.segment.ordinaryBytes
                             candidate = null
                             published = stage.main
+                            val elapsed = pending.startedElapsedMs?.let {
+                                (event.elapsedRealtimeMs - it).coerceAtLeast(0L)
+                            } ?: 0L
+                            publishedStatistics = PublishedStatistics(
+                                pending.privateConfirmedSendObservations, pending.greetingsConfirmedSendObservations,
+                                pending.privateCompletedSendObservations, pending.greetingsCompletedSendObservations,
+                                if (BusinessCycleBoundary.PRIVATE_HANDOFF in pending.writtenFacts) 1L else 0L,
+                                if (BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in pending.writtenFacts) 1L else 0L,
+                                if (stage.main == "AI_REPLY") elapsed else 0L,
+                                if (stage.main == "ACCOUNT_BROWSE") elapsed else 0L)
                             if (old != null) {
                                 normalBytes -= old.bytes
                                 evictedBytes += old.bytes

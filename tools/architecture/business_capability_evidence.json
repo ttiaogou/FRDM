@@ -559,6 +559,8 @@
       "exactIncidentContinuationSurvivesWindowAndDoesNotVetoNewCycle",
       "firstConfirmedPostRecoveryCycleIsFrozenOnceAndIndependentlyExported",
       "boundedFailureVariantsKeepLatestTriggerAcrossTerminalAndIsolateConflictingRoots",
+      "repeatedScenesReuseContentAndPreserveFirstAndLatestProof",
+      "contextReferencesSurviveIncidentHistoryWithoutUnrelatedRows",
       "incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow",
       "ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence",
       "postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene",

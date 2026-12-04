@@ -1,6 +1,7 @@
 package com.freedom.data
 
 import com.freedom.core.logging.RunIncidentClassificationPolicy
+import com.freedom.core.logging.RunDiagnosticEvent
 import com.freedom.core.logging.RunIncidentKind
 import com.freedom.core.logging.RunIncidentCaptureTier
 import com.freedom.core.logging.RunIncidentEvidencePolicy
@@ -321,7 +322,22 @@ internal object RunIncidentAiExport {
             val observedId = firstNodeId ?:
                 event?.takeIf { it.inputOrigin == "OCR_BATCH_HASH" }?.traceId
             val nodeStatus = jsonFile(File(incident, "node_tree_status.json"))
+            val recentScreenshot = recentSceneEvidence(incident, "screenshot", event, transaction,
+                screenshotVerified, emptySet())
+            val recentNode = recentSceneEvidence(incident, "node", event, transaction, false,
+                liveNodePages.map { it.optString("path") }.toSet())
+            val contextReferences = aiContextReferences(directory, event, transactionKey)
             val evidence = JSONObject()
+                .put("recentScreenshot", recentScreenshot)
+                .put("recentNodeTree", recentNode)
+                .put("aiContextReferences", contextReferences)
+                .put("sampleArchiveAssociation", JSONObject()
+                    .put("status", if ((0 until screenshotRefs.length()).any {
+                        screenshotRefs.optJSONObject(it)?.optString("artifactStorage") ==
+                            "SESSION_SAMPLE_ARCHIVE_REFERENCE_UNVERIFIED"
+                    }) "EXACT_SOURCE_CALLBACK_ARCHIVE_ENTRY_UNVERIFIED" else "RUN_PAIRING_ONLY")
+                    .put("diagnosticRunId", runId)
+                    .put("reason", "SAMPLE_ARCHIVE_MANIFEST_PAIRING_IS_NOT_INCIDENT_ATTACHMENT_PROOF"))
                 .put("nodeTrees", org.json.JSONArray(linkedPages))
                 .put("nodeTree", JSONObject()
                     .put("status", if (liveNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
@@ -439,6 +455,10 @@ internal object RunIncidentAiExport {
                 .put("failureVariantStatus", if (variantCountsVerified) "BOUNDED_WRITER_SUMMARY" else "NOT_VERIFIED")
                 .put("failureVariantCount", if (variantCountsVerified) variants?.length() else JSONObject.NULL)
                 .put("variantOmittedOccurrences", if (variantCountsVerified) omittedVariants else JSONObject.NULL)
+                .put("detailAggregationEligibleOccurrences", transaction?.opt("aggregatedDetailOccurrences") ?: JSONObject.NULL)
+                .put("recentScreenshotStatus", recentScreenshot.optString("status"))
+                .put("recentNodeTreeStatus", recentNode.optString("status"))
+                .put("aiContextReferenceStatus", contextReferences.optString("status"))
                 .put("latestTriggerStatus", latestTriggerStatus)
                 .put("latestTriggerSequence", latestTrigger?.sequence ?: JSONObject.NULL)
                 .put("latestTriggerPath", when (latestTriggerStatus) {
@@ -508,6 +528,10 @@ internal object RunIncidentAiExport {
                 .put("failureVariantStatus", summary.opt("failureVariantStatus"))
                 .put("failureVariantCount", summary.opt("failureVariantCount"))
                 .put("variantOmittedOccurrences", summary.opt("variantOmittedOccurrences"))
+                .put("detailAggregationEligibleOccurrences", summary.opt("detailAggregationEligibleOccurrences"))
+                .put("recentScreenshotStatus", recentScreenshot.optString("status"))
+                .put("recentNodeTreeStatus", recentNode.optString("status"))
+                .put("aiContextReferenceStatus", contextReferences.optString("status"))
                 .put("latestTriggerStatus", latestTriggerStatus)
                 .put("latestTriggerSequence", latestTrigger?.sequence ?: JSONObject.NULL)
                 .put("incidentSignature", incidentSignature ?: JSONObject.NULL)
@@ -584,6 +608,16 @@ internal object RunIncidentAiExport {
             .put("cycleProcessPublishedBytes", measured("cycleProcessPublishedBytes"))
             .put("cycleProcessReplacedEvents", measured("cycleProcessReplacedEvents"))
             .put("cycleProcessReplacedBytes", measured("cycleProcessReplacedBytes"))
+            .put("privateConfirmedSendObservations", measured("privateConfirmedSendObservations"))
+            .put("greetingsConfirmedSendObservations", measured("greetingsConfirmedSendObservations"))
+            .put("privateCompletedSendObservations", measured("privateCompletedSendObservations"))
+            .put("greetingsCompletedSendObservations", measured("greetingsCompletedSendObservations"))
+            .put("publishedHandoffCycles", measured("publishedHandoffCycles"))
+            .put("publishedImageVerifiedCycles", measured("publishedImageVerifiedCycles"))
+            .put("publishedAiCycleElapsedMs", measured("publishedAiCycleElapsedMs"))
+            .put("publishedBrowseCycleElapsedMs", measured("publishedBrowseCycleElapsedMs"))
+            .put("incidentAggregatedDetailEvents", measured("incidentAggregatedDetailEvents"))
+            .put("businessObservationStatisticsScope", "PUBLISHED_CAUSALLY_ADMITTED_FACTS_NOT_BUSINESS_QUOTA")
             .put("cycleRetentionScope", when {
                 counters?.opt("cycleProcessPublishedEvents") is Number -> "EXACT_BOUNDARY_AND_ADMITTED_PROCESS_ROWS"
                 counters?.opt("aiReplyBoundaryCyclesPublished") is Number -> "EXACT_BOUNDARY_ROWS_ONLY"
@@ -693,6 +727,161 @@ not capture completeness. A reference-only callback is not an attached image.
     }
 
     /** Only attach actual OCR/screenshot producer callbacks, never proximity guesses. */
+    /** Recent scenes carry a separate capture proof, never replace first-fault,
+     * source OCR or post-recovery evidence. Validate both the source identity
+     * and the physical content before describing a reference as captured. */
+    private fun recentSceneEvidence(incident: File, kind: String, first: RunDiagnosticEvent?,
+                                    transaction: JSONObject?, firstScreenshotVerified: Boolean,
+                                    firstNodePaths: Set<String>): JSONObject {
+        val file = File(incident, RunIncidentEvidenceStore.recentMetadataName(kind))
+        val expected = transaction?.optLong("lastTriggerSequence", -1L) ?: -1L
+        val result = JSONObject().put("expectedTriggerSequence", expected.takeIf { it >= 0L } ?: JSONObject.NULL)
+        val metadata = file.takeIf { it.isFile && it.length() <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES }
+            ?.let(::jsonFile)
+        if (first == null || expected <= first.sequence)
+            return result.put("status", "NO_REPEATED_TRIGGER").put("reason", "FIRST_TRIGGER_ONLY")
+        if (metadata == null)
+            return result.put("status", "MISSING").put("reason", "NO_VERIFIED_RECENT_SCENE_METADATA")
+        val key = RunIncidentEvidencePolicy.transactionKey(first)
+        fun verify(entry: JSONObject?): JSONObject? = runCatching {
+            if (entry == null || key == null ||
+                transaction?.optLong("firstTriggerSequence", -1L) != first.sequence ||
+                (transaction?.optLong("occurrences", 0L) ?: 0L) < 2L) return@runCatching null
+            val proof = RunDiagnosticEventJsonCodec.decode(entry.getJSONObject("trigger"))
+            val at = entry.optLong("capturedAtEpochMs", -1L)
+            val context = entry.optString("contextStatus")
+            val path = entry.optString("path")
+            if (proof.sequence <= first.sequence || proof.sequence > expected ||
+                proof.runId != first.runId || proof.taskId != first.taskId ||
+                proof.parentEventId != first.parentEventId ||
+                RunIncidentEvidencePolicy.transactionKey(proof) != key ||
+                RunIncidentEvidencePolicy.triggerLevel(proof) == null ||
+                !RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(proof) ||
+                at - proof.timestampEpochMs !in 0L..30_000L ||
+                entry.optString("phase") != (if (at == proof.timestampEpochMs) "AT_TRIGGER" else "POST_TRIGGER") ||
+                context != (if (RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(proof))
+                    "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE" else "TRIGGER_WINDOW_MATCHED")) return@runCatching null
+            val firstPath = if (kind == "screenshot") path == "screenshot.png" && firstScreenshotVerified
+                else path in firstNodePaths
+            val target = if (firstPath) File(incident, path) else
+                RunIncidentEvidenceStore.recentBlobs(incident, kind).singleOrNull { it.name == path }
+                    ?: return@runCatching null
+            val maxBytes = if (kind == "screenshot") RunIncidentEvidenceStore.MAX_SCREENSHOT_BYTES.toLong()
+                else RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES
+            if (!target.isFile || target.length() !in 1L..maxBytes ||
+                RunIncidentEvidenceStore.digestFile(target) != entry.optString("sha256")) return@runCatching null
+            val content = entry.optString("contentSha256")
+            if (!content.matches(Regex("[0-9a-f]{64}"))) return@runCatching null
+            if (kind == "screenshot") {
+                val started = entry.optLong("providerStartedAtEpochMs", -1L)
+                if (started < proof.timestampEpochMs || started > at ||
+                    entry.optString("sha256") != content) return@runCatching null
+            } else {
+                if (key.family in setOf("OCR", "RECOVERY") &&
+                    entry.optLong("runGeneration", Long.MIN_VALUE) != proof.requestGeneration) return@runCatching null
+                val doc = JSONObject(target.readText(Charsets.UTF_8))
+                val tree = doc.getJSONObject("tree")
+                val manifest = doc.getJSONObject("manifest")
+                val window = tree.getJSONObject("window")
+                if (manifest.optBoolean("includeText", true) || tree.getJSONObject("capture").optBoolean("includeText", true) ||
+                    manifest.optString("packageName") != proof.packageName ||
+                    window.optString("packageName") != proof.packageName ||
+                    manifest.optInt("windowId", -1) != proof.windowId ||
+                    window.optInt("windowId", -1) != proof.windowId ||
+                    manifest.optLong("windowGeneration", Long.MIN_VALUE) != proof.pageGeneration ||
+                    window.optLong("generation", Long.MIN_VALUE) != proof.pageGeneration ||
+                    (!RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(proof) &&
+                        (manifest.optString("activityClass") != proof.activityClass ||
+                            window.optString("activityClass") != proof.activityClass)) ||
+                    RunIncidentEvidenceStore.digestBytes(RunIncidentEvidenceStore.normalizedNodePayload(tree, manifest)) != content ||
+                    (!firstPath && (manifest.optLong("capturedAtEpochMs", -1L) != 0L ||
+                        tree.getJSONObject("capture").optLong("capturedAtEpochMs", -1L) != 0L)))
+                    return@runCatching null
+            }
+            JSONObject().put("path", path).put("triggerSequence", proof.sequence)
+                .put("triggerAtEpochMs", proof.timestampEpochMs).put("capturedAtEpochMs", at)
+                .put("captureDelayMs", at - proof.timestampEpochMs)
+                .put("phase", entry.optString("phase")).put("contextStatus", context)
+                .put("providerStartedAtEpochMs", entry.opt("providerStartedAtEpochMs") ?: JSONObject.NULL)
+                .put("timestampSource", if (kind == "screenshot") "PROVIDER_COMPLETION_NOT_PLATFORM_CAPTURE" else "NODE_SNAPSHOT")
+                .put("observationId", proof.observationId).put("runGeneration", entry.opt("runGeneration") ?: JSONObject.NULL)
+                .put("sha256", entry.optString("sha256"))
+                .put("contentSha256", content).put("contentStorage", if (firstPath) "REUSED_FIRST_CONTENT" else "RECENT_CONTENT")
+        }.getOrNull()
+        val latest = verify(metadata.optJSONObject("latest"))
+        val representative = verify(metadata.optJSONObject("representative"))?.takeUnless {
+            it.optString("contentSha256") == latest?.optString("contentSha256")
+        }
+        val verified = latest?.optLong("triggerSequence", -1L) == expected &&
+            metadata.optLong("attemptSequence", -1L) == expected && metadata.optString("attemptStatus") == "CAPTURED"
+        return result
+            .put("status", if (verified) "CAPTURED" else "MISSING")
+            .put("reason", when {
+                verified -> "EXACT_RECENT_TRIGGER"
+                metadata.optLong("attemptSequence", -1L) != expected -> "LATEST_TRIGGER_NOT_CAPTURED"
+                metadata.optString("attemptStatus") == "CAPTURED" -> "RECENT_ATTACHMENT_MISSING_OR_UNVERIFIED"
+                else -> metadata.optString("attemptReason", "NO_VERIFIED_RECENT_ATTACHMENT")
+            })
+            .put("lastVerifiedCapture", latest ?: JSONObject.NULL)
+            .put("representative", representative ?: JSONObject.NULL)
+            .put("representativeStatus", when {
+                representative != null -> "VERIFIED_DISTINCT_CONTENT"
+                metadata.has("representative") -> "UNVERIFIED"
+                else -> metadata.optString("representativeStatus", "NONE")
+            })
+    }
+
+    /** The wire producer already supplies a request ID. The bound sink adds
+     * immutable run/task/cycle source. Keep only pointers and hashes here;
+     * never place the redacted conversation into incident JSON a second time. */
+    private fun aiContextReferences(directory: File, event: RunDiagnosticEvent?,
+                                    key: RunIncidentEvidencePolicy.TransactionKey?): JSONObject {
+        val refs = org.json.JSONArray()
+        val result = JSONObject().put("references", refs)
+        if (event == null || key == null || key.family !in setOf("MODEL", "SEND"))
+            return result.put("status", "NO_MODEL_REQUEST_IDENTITY")
+        val file = File(directory, "ai_context_diagnostics.jsonl")
+        if (!file.isFile) return result.put("status", "SOURCE_MISSING")
+        if (file.length() > RunDiagnosticsManager.AI_CONTEXT_RUN_LIMIT)
+            return result.put("status", "SOURCE_OVER_BUDGET")
+        var legacy = 0L
+        var omitted = 0L
+        val scanned = runCatching {
+            file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEachIndexed { index, line ->
+                    if (line.toByteArray(Charsets.UTF_8).size > RunDiagnosticsManager.AI_CONTEXT_RECORD_LIMIT)
+                        return@forEachIndexed
+                    val row = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachIndexed
+                    if (row.optString("requestId") != key.traceId) return@forEachIndexed
+                    if (row.optString("diagnosticRunId") != event.runId || row.optString("taskId") != event.taskId ||
+                        (event.parentEventId != null && row.optString("cycleStartEventId") != event.parentEventId)) {
+                        legacy++
+                        return@forEachIndexed
+                    }
+                    val stage = row.optString("stage")
+                    val attempt = row.optInt("attemptIndex", -1)
+                    if (!stage.matches(Regex("[A-Z_]{1,80}")) || attempt < 0 ||
+                        row.optLong("capturedAtEpochMs", 0L) <= 0L) return@forEachIndexed
+                    if (refs.length() >= MAX_DECISION_ROWS) { omitted++; return@forEachIndexed }
+                    refs.put(JSONObject().put("path", "../../ai_context_diagnostics.jsonl")
+                        .put("lineHint", index + 1).put("recordSha256", RunIncidentEvidenceStore.digestBytes(line.toByteArray(Charsets.UTF_8)))
+                        .put("requestId", key.traceId).put("attemptIndex", attempt).put("stage", stage)
+                        .put("capturedAtEpochMs", row.optLong("capturedAtEpochMs"))
+                        .put("runGeneration", row.opt("runGeneration") ?: JSONObject.NULL)
+                        .put("cycleStartEventId", row.opt("cycleStartEventId") ?: JSONObject.NULL)
+                        .put("association", "EXACT_RUN_TASK_REQUEST_SOURCE_NOT_REQUEST_GENERATION"))
+                }
+            }
+        }.isSuccess
+        return result.put("status", when {
+            !scanned -> "SOURCE_READ_FAILED"
+            refs.length() > 0 && omitted > 0 -> "VERIFIED_BOUNDED_REFERENCES"
+            refs.length() > 0 -> "VERIFIED_REFERENCES"
+            legacy > 0 -> "REQUEST_ONLY_OR_CONFLICT_UNVERIFIED"
+            else -> "NO_MATCHING_SOURCE"
+        }).put("unverifiedRequestRows", legacy).put("omittedReferences", omitted)
+    }
+
     private fun collectMultimodalReferences(
         timeline: File, triggerAtEpochMs: Long, triggerTraceId: String?,
         triggerRunId: String?, triggerTaskId: String?

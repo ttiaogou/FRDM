@@ -378,7 +378,17 @@ data class RunDiagnosticCounters(
     val cycleProcessPublishedEvents: Long? = null,
     val cycleProcessPublishedBytes: Long? = null,
     val cycleProcessReplacedEvents: Long? = null,
-    val cycleProcessReplacedBytes: Long? = null
+    val cycleProcessReplacedBytes: Long? = null,
+    // These are bounded observational totals of published cycles, not business counts.
+    val privateConfirmedSendObservations: Long? = null,
+    val greetingsConfirmedSendObservations: Long? = null,
+    val privateCompletedSendObservations: Long? = null,
+    val greetingsCompletedSendObservations: Long? = null,
+    val publishedHandoffCycles: Long? = null,
+    val publishedImageVerifiedCycles: Long? = null,
+    val publishedAiCycleElapsedMs: Long? = null,
+    val publishedBrowseCycleElapsedMs: Long? = null,
+    val incidentAggregatedDetailEvents: Long? = null
 )
 
 data class RunDiagnosticIssue(

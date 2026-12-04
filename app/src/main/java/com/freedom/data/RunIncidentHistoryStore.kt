@@ -2,6 +2,7 @@ package com.freedom.data
 
 import com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome
 import java.io.File
+import org.json.JSONObject
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
@@ -40,13 +41,16 @@ internal class RunIncidentHistoryStore(
             check(root.isDirectory || root.mkdirs())
             val sourceFiles = RunIncidentEvidenceStore.files(run) +
                 listOf(File(run, "incidents/index.json")).filter(File::isFile)
+            val contextHashes = referencedContextHashes(incidents)
+            val contextRows = matchingContextRows(File(run, "ai_context_diagnostics.jsonl"), contextHashes)
             fun matchesCopy(destination: File): Boolean =
                 File(destination, RETENTION_MARKER).isFile && File(destination, "diagnostic_manifest.json").isFile &&
                     incidents.all { File(destination, it.relativeTo(run).invariantSeparatorsPath).isDirectory } &&
                     sourceFiles.all { source ->
                         val copy = File(destination, source.relativeTo(run).invariantSeparatorsPath)
                         copy.isFile && source.length() == copy.length() && sameContent(source, copy)
-                    }
+                    } && (contextHashes.isEmpty() ||
+                        matchingContextRows(File(destination, "ai_context_diagnostics.jsonl"), contextHashes) == contextRows)
             if (target.exists()) return@runCatching matchesCopy(target)
             check(!pending.exists() || pending.deleteRecursively())
             check(pending.mkdirs())
@@ -60,6 +64,9 @@ internal class RunIncidentHistoryStore(
                     val destination = File(pending, file.relativeTo(run).invariantSeparatorsPath)
                     destination.parentFile?.mkdirs()
                     file.copyTo(destination, overwrite = false)
+                }
+                if (contextRows.isNotEmpty()) {
+                    File(pending, "ai_context_diagnostics.jsonl").writeText(contextRows.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
                 }
                 File(pending, RETENTION_MARKER).writeText(
                     """{"schemaVersion":1,"scope":"INCIDENTS_ONLY","normalRunRetained":false,"sourceRunId":"${run.name}","sourceFinishedAt":${File(run, "diagnostic_report.json").lastModified()},"retainedAt":${System.currentTimeMillis()}}"""
@@ -75,6 +82,37 @@ internal class RunIncidentHistoryStore(
                 if (pending.exists()) pending.deleteRecursively()
             }
         }.getOrDefault(false)
+    }
+
+    // Preserve only rows explicitly referenced by sealed incident evidence.
+    // Hash, not the advisory original line number, identifies a row after compaction.
+    private fun referencedContextHashes(incidents: List<File>): Set<String> = buildSet {
+        for (incident in incidents) {
+            val evidence = File(incident, "evidence.json")
+            if (!evidence.isFile) continue
+            val refs = JSONObject(evidence.readText(Charsets.UTF_8)).optJSONObject("aiContextReferences")
+                ?.optJSONArray("references") ?: continue
+            for (i in 0 until refs.length()) {
+                val ref = refs.getJSONObject(i)
+                val hash = ref.getString("recordSha256")
+                check(hash.matches(Regex("[0-9a-f]{64}")))
+                add(hash)
+            }
+        }
+    }
+
+    private fun matchingContextRows(file: File, hashes: Set<String>): List<String> {
+        if (hashes.isEmpty()) return emptyList()
+        check(file.isFile && file.length() <= RunDiagnosticsManager.AI_CONTEXT_RUN_LIMIT)
+        val rows = linkedMapOf<String, String>()
+        file.useLines(Charsets.UTF_8) { lines ->
+            lines.forEach { line ->
+                val hash = RunIncidentEvidenceStore.digestBytes(line.toByteArray(Charsets.UTF_8))
+                if (hash in hashes) rows.putIfAbsent(hash, line)
+            }
+        }
+        check(rows.keys == hashes)
+        return rows.values.toList()
     }
 
     private fun sameContent(a: File, b: File): Boolean {

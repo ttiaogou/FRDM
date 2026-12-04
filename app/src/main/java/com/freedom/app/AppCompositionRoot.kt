@@ -789,7 +789,15 @@ internal class AccessibilityServiceDependencies internal constructor(
             // bound once, so a response from an old run cannot be written into a new one.
             val contextRunId = origin?.runId
             val contextSink: ((String) -> Unit)? = contextRunId?.let { runId ->
-                { line: String -> diagnostics.recordAiContextDiagnostic(runId, line) }
+                { rawLine: String ->
+                    val line = org.json.JSONObject(rawLine)
+                        .put("diagnosticRunId", runId)
+                        .put("taskId", origin?.taskId ?: org.json.JSONObject.NULL)
+                        .put("runGeneration", origin?.runGeneration ?: org.json.JSONObject.NULL)
+                        .put("cycleStartEventId", origin?.startEventId ?: org.json.JSONObject.NULL)
+                        .toString()
+                    diagnostics.recordAiContextDiagnostic(runId, line)
+                }
             }
             val contextLog: (String) -> Unit = { line ->
                 val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())

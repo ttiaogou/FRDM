@@ -54,8 +54,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private const val WRITER_QUEUE_CAPACITY = 1024
     private const val DEDUP_WINDOW_MS = RunLogBudgetPolicy.DEDUPLICATION_WINDOW_MS
     private const val MARKER_FILE = "active_run.json"
-    private const val AI_CONTEXT_RECORD_LIMIT = 512 * 1024
-    private const val AI_CONTEXT_RUN_LIMIT = 2L * 1024L * 1024L
+    internal const val AI_CONTEXT_RECORD_LIMIT = 512 * 1024
+    internal const val AI_CONTEXT_RUN_LIMIT = 2L * 1024L * 1024L
     private const val MAX_OCR_TEST_ARCHIVES = 3
     private const val MAX_OCR_TEST_TOTAL_BYTES = 200L * 1024L * 1024L
     private const val MAX_OCR_TEST_TRANSACTION_BYTES = 66L * 1024L * 1024L
@@ -145,6 +145,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var cycleProcessPublishedBytes: Long = 0L,
         var cycleProcessReplacedEvents: Long = 0L,
         var cycleProcessReplacedBytes: Long = 0L,
+        var privateConfirmedSendObservations: Long = 0L,
+        var greetingsConfirmedSendObservations: Long = 0L,
+        var privateCompletedSendObservations: Long = 0L,
+        var greetingsCompletedSendObservations: Long = 0L,
+        var publishedHandoffCycles: Long = 0L,
+        var publishedImageVerifiedCycles: Long = 0L,
+        var publishedAiCycleElapsedMs: Long = 0L,
+        var publishedBrowseCycleElapsedMs: Long = 0L,
         var queueDroppedEvents: Long = 0L,
         var budgetDroppedEvents: Long = 0L,
         var acceptedEvents: Long = 0L,
@@ -152,6 +160,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var errorEvents: Long = 0L,
         var warningEvents: Long = 0L,
         var deduplicatedEvents: Long = 0L,
+        var incidentAggregatedDetailEvents: Long = 0L,
         var droppedEvents: Long = 0L,
         var droppedBytes: Long = 0L,
         var truncatedRecords: Long = 0L,
@@ -1698,6 +1707,24 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val line = RunDiagnosticEventJsonCodec.encode(bounded)
         val bytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
         val incidentStatsAfter = state.incidentStore.stats
+        // Only a successful exact incident write is authority to omit a repeated
+        // detailed main-lane record. Keep the candidate invalidation, the recent
+        // buffer, counters and original queue priority unchanged.
+        if (incidentObservation.isSuccess &&
+            incidentStatsAfter.aggregatedDetail > incidentStatsBefore.aggregatedDetail &&
+            incidentStatsAfter.writeFailures == incidentStatsBefore.writeFailures) {
+            state.rollingStore.discardCandidateForAggregatedFault()
+            synchronized(this) {
+                state.deduplicatedEvents++
+                state.incidentAggregatedDetailEvents++
+                event.errorDetail?.let { detail ->
+                    val reserved = errorDetailLine(event, detail).toByteArray(Charsets.UTF_8).size + 1L
+                    state.reservedErrorDetailBytes = (state.reservedErrorDetailBytes - reserved).coerceAtLeast(0L)
+                }
+                if (activeRun === state) persistCountersSnapshot(state)
+            }
+            return false
+        }
         val faultContext = incidentObservation.isFailure || RunIncidentEvidencePolicy.triggerLevel(event) != null ||
             state.incidentStore.hasIncidentForCycle(cycleRootBefore) ||
             incidentStatsAfter.writeFailures > incidentStatsBefore.writeFailures ||
@@ -1722,6 +1749,16 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             state.cycleProcessPublishedBytes += outcome.publishedOrdinaryBytes
             state.cycleProcessReplacedEvents += outcome.replacedOrdinaryRecords
             state.cycleProcessReplacedBytes += outcome.replacedOrdinaryBytes
+            outcome.publishedStatistics?.let { statistics ->
+                state.privateConfirmedSendObservations += statistics.privateConfirmedSendObservations
+                state.greetingsConfirmedSendObservations += statistics.greetingsConfirmedSendObservations
+                state.privateCompletedSendObservations += statistics.privateCompletedSendObservations
+                state.greetingsCompletedSendObservations += statistics.greetingsCompletedSendObservations
+                state.publishedHandoffCycles += statistics.publishedHandoffCycles
+                state.publishedImageVerifiedCycles += statistics.publishedImageVerifiedCycles
+                state.publishedAiCycleElapsedMs += statistics.publishedAiCycleElapsedMs
+                state.publishedBrowseCycleElapsedMs += statistics.publishedBrowseCycleElapsedMs
+            }
             if (outcome.cyclePublishFailed) {
                 state.cycleBoundaryPublishFailures++
                 state.writeFailures++
@@ -1974,6 +2011,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         cycleProcessPublishedBytes = state.cycleProcessPublishedBytes,
         cycleProcessReplacedEvents = state.cycleProcessReplacedEvents,
         cycleProcessReplacedBytes = state.cycleProcessReplacedBytes,
+        privateConfirmedSendObservations = state.privateConfirmedSendObservations,
+        greetingsConfirmedSendObservations = state.greetingsConfirmedSendObservations,
+        privateCompletedSendObservations = state.privateCompletedSendObservations,
+        greetingsCompletedSendObservations = state.greetingsCompletedSendObservations,
+        publishedHandoffCycles = state.publishedHandoffCycles,
+        publishedImageVerifiedCycles = state.publishedImageVerifiedCycles,
+        publishedAiCycleElapsedMs = state.publishedAiCycleElapsedMs,
+        publishedBrowseCycleElapsedMs = state.publishedBrowseCycleElapsedMs,
         retainedEvents = (state.writtenEvents - state.normalEvictedEvents).coerceAtLeast(0L),
         queueDroppedEvents = state.queueDroppedEvents,
         budgetDroppedEvents = state.budgetDroppedEvents,
@@ -1982,6 +2027,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         incidentWriteFailures = state.incidentStore.stats.writeFailures + state.incidentUnexpectedFailures,
         incidentPostLimited = state.incidentStore.stats.postLimited,
         incidentMerged = state.incidentStore.stats.merged,
+        incidentAggregatedDetailEvents = state.incidentAggregatedDetailEvents,
         incidentResolved = state.incidentStore.stats.resolved,
         incidentUnresolved = state.incidentStore.stats.unresolved,
         incidentInterrupted = state.incidentStore.stats.interrupted
@@ -2020,6 +2066,15 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             cycleProcessPublishedBytes = (markerCounts?.opt("cycleProcessPublishedBytes") as? Number)?.toLong(),
             cycleProcessReplacedEvents = (markerCounts?.opt("cycleProcessReplacedEvents") as? Number)?.toLong(),
             cycleProcessReplacedBytes = (markerCounts?.opt("cycleProcessReplacedBytes") as? Number)?.toLong(),
+            privateConfirmedSendObservations = (markerCounts?.opt("privateConfirmedSendObservations") as? Number)?.toLong(),
+            greetingsConfirmedSendObservations = (markerCounts?.opt("greetingsConfirmedSendObservations") as? Number)?.toLong(),
+            privateCompletedSendObservations = (markerCounts?.opt("privateCompletedSendObservations") as? Number)?.toLong(),
+            greetingsCompletedSendObservations = (markerCounts?.opt("greetingsCompletedSendObservations") as? Number)?.toLong(),
+            publishedHandoffCycles = (markerCounts?.opt("publishedHandoffCycles") as? Number)?.toLong(),
+            publishedImageVerifiedCycles = (markerCounts?.opt("publishedImageVerifiedCycles") as? Number)?.toLong(),
+            publishedAiCycleElapsedMs = (markerCounts?.opt("publishedAiCycleElapsedMs") as? Number)?.toLong(),
+            publishedBrowseCycleElapsedMs = (markerCounts?.opt("publishedBrowseCycleElapsedMs") as? Number)?.toLong(),
+            incidentAggregatedDetailEvents = (markerCounts?.opt("incidentAggregatedDetailEvents") as? Number)?.toLong(),
             retainedEvents = events.size.toLong(),
             queueDroppedEvents = markerCounts?.optLong("queueDroppedEvents") ?: 0L,
             budgetDroppedEvents = markerCounts?.optLong("budgetDroppedEvents") ?: 0L,
