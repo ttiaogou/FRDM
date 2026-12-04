@@ -2796,12 +2796,14 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        // Record the actual confirmed BACK source, not an Activity remembered before a page change.
+        accountBrowseSession.detailActivityClass = preBackPage.activityClass
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         accountBrowseSession.returnedStableSamples = 0
         accountBrowseSession.lastReturnedSnapshot = ""
         accountBrowseSession.returnMismatchLogged = false
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
-        addLog("动态详情身份已确认；阅读停留结束，正在返回并验证原动态列表位置")
+        addLog("动态详情身份已确认；正在返回并验证原动态列表位置")
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
@@ -3089,22 +3091,27 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(page, "BACK 后页面尚未确认；保留原列表位置，不重复 BACK")
             return
         }
-        // BACK from picture content can expose the ordinary detail rather than the feed.
+        // BACK from either media viewer may expose the ordinary parent detail.
         // Reuse the original detail admission instead of issuing a second blind BACK.
         val lateContentArrival = accountBrowseSession.detailFingerprint.isBlank() &&
             accountBrowseSession.sourceFingerprint.isNotBlank() && page.pageKind.isDynamicContent
-        val pictureReturnedToDetail = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) &&
-            page.pageKind == BrowsePageKind.DETAIL
-        if ((lateContentArrival || pictureReturnedToDetail) &&
+        val returnedFromMedia = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) ||
+            socialBrowsePort.isVideoViewerActivity(accountBrowseSession.detailActivityClass)
+        val mediaReturnedToDetail = accountBrowseRuntime.canResumeMediaParentDetail(page, returnedFromMedia)
+        if ((lateContentArrival || mediaReturnedToDetail) &&
             page.confidence >= 80 && page.fingerprint.isNotBlank()
         ) {
-            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD
             accountBrowseSession.detailFingerprint = ""
             accountBrowseSession.detailActivityClass = ""
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
+            accountBrowseSession.returnedStableSamples = 0
+            accountBrowseSession.lastReturnedSnapshot = ""
+            accountBrowseSession.returnMismatchLogged = false
+            accountBrowseSession.imagePagingProgress = null
             accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_LOAD_TIMEOUT_MS
-            addLog("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；进入原有详情载入验证，不重复 BACK")
+            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD
+            addLog("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；mediaParent=${mediaReturnedToDetail}；进入原有详情载入验证，不重复 BACK")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }

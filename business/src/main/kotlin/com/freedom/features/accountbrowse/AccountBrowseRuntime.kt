@@ -606,6 +606,18 @@ class AccountBrowseRuntime(
             page.pageKind == BrowsePageKind.DYNAMIC_FEED && page.packageName == targetPackage() &&
             page.windowAvailable && page.confidence >= 80 && page.fingerprint.isNotBlank()
 
+    /** A media BACK may expose its ordinary parent detail, not the source list.
+     * This is phase reconciliation only; the original load/return gates still own UI writes.
+     */
+    fun canResumeMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
+        returnedFromMedia && restoredBusinessCheckpoint == null && canExecuteAutomaticStep() &&
+            phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
+            session.sourceFingerprint.isNotBlank() && session.sourceSnapshot.isNotBlank() &&
+            session.detailFingerprint.isNotBlank() && page.pageKind == BrowsePageKind.DETAIL &&
+            page.packageName == targetPackage() && page.windowAvailable && page.confidence >= 80 &&
+            page.fingerprint.isNotBlank() && page.fingerprint != session.sourceFingerprint &&
+            page.fingerprint != session.detailFingerprint
+
     /** The AccountBrowse workflow owns all phase transitions. */
     fun transitionTo(nextPhase: AccountBrowsePhase) {
         stateMachine.transitionTo(nextPhase)

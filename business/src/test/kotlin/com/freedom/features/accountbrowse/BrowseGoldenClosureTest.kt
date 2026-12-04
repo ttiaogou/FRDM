@@ -356,16 +356,18 @@ class BrowseGoldenClosureTest {
             val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
             val manager = UnifiedRecoveryTransactionManager({ 1L })
             var returnRequests = 0
+            var loadRequests = 0
+            var touch = false
             val noAction: () -> Unit = { error("Unexpected content action") }
             val runtime = AccountBrowseRuntime(
                 scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
-                isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+                isTouchActive = { touch }, targetPackage = { "pkg" }, onResetSession = {},
                 actions = AccountBrowseRuntime.Actions(
                     waitForDynamicTab = noAction, verifyNavigationAction = noAction,
                     refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
                     waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
                     performFeedScroll = noAction, verifyInitialSwipe = noAction,
-                    openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                    openVisibleFeedCard = noAction, checkDetailPageLoaded = { loadRequests++ },
                     returnFromDetailPage = { returnRequests++ }, waitForImageBrowserReturn = noAction,
                     waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
                 ), currentRunGeneration = { 1L }, recoveryTransactionManager = manager
@@ -394,7 +396,47 @@ class BrowseGoldenClosureTest {
             runtime.performStep()
             assertEquals(1, returnRequests)
             assertEquals(lease, tasks.currentLease())
+            val parent = page.copy(pageKind = BrowsePageKind.DETAIL, fingerprint = "parent-detail", windowId = 72)
+            assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+            runtime.session.sourceSnapshot = "original-position"
             runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+            assertFalse(runtime.canResumeMediaParentDetail(parent, false))
+            if (kind == BrowsePageKind.VIDEO_VIEWER) {
+                assertTrue(runtime.canResumeMediaParentDetail(parent, true))
+                for (invalid in listOf(
+                    page, parent.copy(pageKind = BrowsePageKind.DYNAMIC_FEED),
+                    parent.copy(pageKind = BrowsePageKind.LOCATION_FEED), unknown,
+                    parent.copy(packageName = "other"), parent.copy(confidence = 35),
+                    parent.copy(windowAvailable = false), parent.copy(fingerprint = ""),
+                    parent.copy(fingerprint = page.fingerprint), parent.copy(fingerprint = "source-feed")
+                )) assertFalse(runtime.canResumeMediaParentDetail(invalid, true))
+                touch = true
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                touch = false
+                runtime.session.sourceSnapshot = ""
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                runtime.session.sourceSnapshot = "original-position"
+
+                // Simulate the adapter's phase reconciliation; this is not an Android BACK.
+                runtime.session.detailFingerprint = ""
+                runtime.session.lastStableFingerprint = ""
+                runtime.session.stableSamples = 0
+                runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                runtime.performStep()
+                assertEquals(1, loadRequests)
+                assertEquals(1, returnRequests) // no second BACK from reconciliation
+                assertEquals("source-feed", runtime.session.sourceFingerprint)
+                assertEquals("original-position", runtime.session.sourceSnapshot)
+
+                // Only the ordinary detail's normal load/return flow can advance again.
+                runtime.session.detailFingerprint = parent.fingerprint
+                runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+                runtime.performStep()
+                assertEquals(2, returnRequests)
+                runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+                assertEquals(lease, tasks.currentLease())
+            }
             runtime.session.deadlineAt = Long.MAX_VALUE
             assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
                 runtime.observeFeedReturn("wrong-position", true, false, 2))

@@ -161,6 +161,7 @@ interface SocialBrowsePort {
     fun isMainActivity(activityClass: String): Boolean
     fun isDetailActivity(activityClass: String): Boolean
     fun isImageBrowserActivity(activityClass: String): Boolean
+    fun isVideoViewerActivity(activityClass: String): Boolean = false
     fun inspectPage(): BrowsePageEvidence
     fun inspectDynamicTab(): DynamicTabEvidence
     fun inspectPopup(): PopupEvidence?

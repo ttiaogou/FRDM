@@ -441,6 +441,9 @@ internal class MomoSocialAdapter(
     override fun isImageBrowserActivity(activityClass: String): Boolean =
         activityClass == MomoAppDescriptor.FEED_IMAGE_BROWSER_ACTIVITY_CLASS
 
+    override fun isVideoViewerActivity(activityClass: String): Boolean =
+        activityClass == MomoAppDescriptor.FEED_VIDEO_VIEWER_ACTIVITY_CLASS
+
     override fun supportsTargetPackage(packageName: String): Boolean = packageName == targetPackage
 
     override fun canSafelyNavigateBackToSessionList(snapshot: ChatPageSnapshot): Boolean {

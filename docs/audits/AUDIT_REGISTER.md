@@ -522,3 +522,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - 01:33:22、01:33:43 的两份 108 节点布局为既有全屏视频结构；节点文件未携带 Activity，现有视频 Activity 门禁不变。视频连续稳定确认后不采样随机阅读延时，按零延时调度现有详情返回步骤，保留实际 BACK 前复核、授权、派发回执及原列表位置验证；重稳定后同样零延时。普通详情与图片停留、图片翻阅不变。未引入选卡前置内容识别或新导航通道。
 - 实际生产文件 Git blob 核验后提取地点/视频结构识别方法及页面类型停留策略进行本地 Kotlin 编译回放（Android 节点事实和屏幕环境替身）：新地点布局旧=false、新=true；缺失标题/左返回、异包、截断均拒绝；2/2 视频布局在注入匹配 Activity 时通过，错误 Activity 与截断均拒绝；地点/视频 0ms、随机回调 0 次，普通详情/图片正常调用原策略。既有 PageRecoveryHandoffTest、BrowseGoldenClosureTest 增加对应断言，未删除既有断言。
 - 本地回放不等同 Android 真机或完整 APK；本版 CI PENDING，实际页面稳定、BACK 和列表位置闭环 NOT_RUN；视频 BACK 落入普通详情而非列表的既有续接覆盖缺口未扩展。本次无新增/删除文件。
+
+## 2026-12-05 DC-R5：媒体 BACK 落入普通动态详情后的原事务续接
+- PP 基线 `9ae165772a6619340a2fa284dcd71743faeecb47`，Freedom CI 47392281606 和完整源码导出 47392281701 均 success。承接 DC-R4 已披露的剩余生产覆盖缺口；仅修正媒体返回普通详情的续接，不改选卡、安全区、页面指纹、手势、地点事务和既定阅读时间策略。
+- 原 checkFeedListReturned 只允许图片 Activity 返回 DETAIL 时重新进入 WAIT_FOR_DETAIL_LOAD，遗漏已确认的全屏视频 Activity。复用现有 SocialBrowsePort Activity 适配职责及 AccountBrowseRuntime 原事务门禁：BACK 派发需要目的地验证时保存实际已复核的来源 Activity；图片/视频返回新的已确认普通详情时，要求当前 WAIT_FOR_LIST_RETURN、有效运行、无用户触摸、无待验证检查点、保留原列表指纹/位置快照、非空且不同于来源列表和媒体的当前指纹、正确包名及有效窗口。该判断仅允许阶段续接，不授予 BACK 权限。
+- 复用原 WAIT_FOR_DETAIL_LOAD、连续稳定确认和详情 BACK 前复核，清除上一媒体的临时翻阅/稳定采样、保留原列表位置与事务，正常详情的既定阅读行为不变；媒体直接返回列表仍沿原列表位置验证；媒体仍未离开、其他页面、证据不足、遮挡、用户触摸不得据此补发 BACK。日志区分 mediaParent 续接与旧 lateContentArrival；不新增恢复状态、持久字段或导航入口。
+- 本地下载前版完整源码导出 artifact 15871590865，校验基线 SHA、440 个生产文件字节长度/SHA-256，核验实际修改的四个生产 blob；与已编译的 core/business/gesture-api 依赖源逐字节比较，仅 Runtime 和 SocialBrowsePort 不同，重新编译这两份真实生产文件并运行 JVM 组件回放 PASS。覆盖有效父详情、非媒体来源、错误页面/包名、窗口不可用、低置信度、空/同源指纹、用户触摸、运行停止、原列表快照缺失、原媒体指纹缺失、错误阶段，以及原有阶段派发与两次列表位置匹配。模拟适配器切换阶段，不冒充 Android 实际 BACK 或完整生产 UI 闭环；现有 BrowseGoldenClosureTest 增加同类正负断言及保留原位置、无盲目第二次 BACK 的 Runtime 调度验证，保留全部旧断言。归属 G-BROWSE。
+- 本版全量 CI PENDING；Android 适配器完整编译及真机视频实际返回目标/普通详情续接/原列表位置 NOT_RUN，未确认媒体与父详情的内容标识关联（沿用既有事务及页面指纹契约）。无新增或删除文件。
