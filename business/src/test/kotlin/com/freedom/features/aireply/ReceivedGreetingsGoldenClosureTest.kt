@@ -132,6 +132,7 @@ class ReceivedGreetingsGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyUnverifiedGreetingDetailIsolationDoesNotReadOrReplaceVisit()
         GoldenRuntimeFailureInjections.verifyGreetingAdmissionAndStaleSourceRejectReadWithoutBusinessCredit()
         GoldenRuntimeFailureInjections.verifyGreetingPositiveOcrBeforeTailDecision()
+        GoldenRuntimeFailureInjections.verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn()
         // Both shared cases inject the same external window as the private/browse entrances.
         // The retained greeting visit and the segment journal must advance via their own owners.
         GoldenRuntimeFailureInjections.verifyGreetingEntryRouteRetryWakesAfterReady()

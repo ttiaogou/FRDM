@@ -313,3 +313,8 @@
 - 归属 G-PRIVATE / G-GREETINGS 的消息读取及可信文字投影阶段：原始 20261204-163827-454 运行中，正式文字的彩色表面/抗锯齿被视觉保护误判，造成正文丢失或无模型请求延期返回；原始图片不入库。修复仅位于既有 MomoOcrVisualSymbolGuard，保留实际视觉前景保护、原文字投影与全部下游业务准入。
 - 在既有 OcrProtectionTest 加入 measuredSurfaceAndInkDoNotErasePositivelyRecognizedText、unexplainedChromaticForegroundStillBlocksHallucinatedOcrText、independentTextLineSurvivesWhileVisualLineRemainsUnverified、absentSurfaceOrInkEvidenceNeverGrantsTheNormalization，覆盖合成裁剪像素→真实检测→真实 token/投影→消息类型与解析；未新增测试文件、未删原断言。8 张原裁剪图隔离检测层前后回放符合预期，不代替完整组件/两条主闭环或设备证明。
 - CI PENDING，真机 NOT_RUN；UNKNOWN 与延期边界、历史归档日志及完整主闭环退化注入分别由 OCR-P2、OBS-P1、OCR-V1 处理。不得提前将能力标记 PROTECTED。
+
+## 2026-12-04 OCR-P2 未决消息与视觉延期保护
+
+- G-PRIVATE / G-GREETINGS 读取→草稿准入→合法延期/恢复阶段：UNKNOWN 是未决载荷，不是独立的非文本分类；已分类的视觉尾部必须与同一确认行类型一致，缺失/冲突证据不产生延期证明。保留明确视觉类型、相邻可信前文、两份独立新鲜观察及原返回授权。
+- 现有 G-PRIVATE 调用 verifyUnknownPayloadCannotProveVisualDeferral，并以 verifyPrivateOcrFailureDoesNotReturnOrCount(unknownContent = true) 覆盖真实 Runtime 的未决载荷复读及低频只读恢复；G-GREETINGS 调用 verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn，验证无提前延期或账本成功，恢复文字才进入原草稿回调。组件还验证同观察 ID、同采集时间、换 visit、UNKNOWN 中断、分类冲突、OCR 可重试失败不能形成有效的稳定证明；正例保留四种明确视觉类型和可信前文。无新增测试文件、无原断言删除。CI PENDING，设备 NOT_RUN，不将组件/组合夹具冒充完整真机闭环。
