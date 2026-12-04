@@ -3,6 +3,7 @@
   "capabilities": {
     "entry": [
       "BrowseGoldenClosureTest",
+      "PageRecoveryHandoffTest",
       "MomoReceivedGreetingsProtectionTest",
       "UnifiedAccessibilityEntryContractTest",
       "AccessibilityEventPolicyTest",
@@ -240,6 +241,7 @@
     ],
     "ocr": [
       "PrivateMessagesGoldenClosureTest",
+      "ReceivedGreetingsGoldenClosureTest",
       "OcrProtectionTest",
       "OcrPluginRuntimeProtectionTest",
       "OcrEngineRecoveryGuardTest",
@@ -586,7 +588,9 @@
       "successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit",
       "unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof",
       "verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences",
-      "warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention"
+      "warningAndCriticalBudgetsCannotConsumeEachOtherOrNormalRetention",
+      "blockedTextSendRetainsPhysicalWindowEvidenceWithoutInventingActivity",
+      "blockedMessageReadRetainsFirstFaultEvidenceAndRequiresExactReadRecovery"
     ],
     "ReplyLedgerPersistenceTest": [
       "confirmedSegmentReceiptCannotBeRewrittenAndExactRetryIsNoOp",
@@ -670,7 +674,13 @@
       "defaultSelectionUsesUpstreamVariantBeforeRecommendedFlag",
       "recommendedFlagBreaksEqualVariantTieBeforePackageName",
       "profileNormalizationMatchesAutoJs6Conventions",
-      "screenCropBoundsMatchPaddedBubbleClampedOcrCrop"
+      "screenCropBoundsMatchPaddedBubbleClampedOcrCrop",
+      "positiveMessageOwnershipDoesNotDependOnPresentationSubtype",
+      "confirmedBodyTextIsNotAUiLabelEvenWhenTheWordsMatch",
+      "measuredSurfaceAndInkDoNotErasePositivelyRecognizedText",
+      "unexplainedChromaticForegroundStillBlocksHallucinatedOcrText",
+      "independentTextLineSurvivesWhileVisualLineRemainsUnverified",
+      "absentSurfaceOrInkEvidenceNeverGrantsTheNormalization"
     ],
     "OcrPluginRuntimeProtectionTest": [
       "actualExitAndCleanupRetireOldWatchdog",
@@ -3372,6 +3382,9 @@
       "thresholdPausesContactAndCleanupWaitsForConfirmedInterception",
       "zeroImageThresholdDoesNotCreateAnImageConfirmation",
       "zeroThresholdsDisableActionsAndImageThresholdIsReportedOnce"
+    ],
+    "PageRecoveryHandoffTest": [
+      "readableNonScrollableInboxSupportsColdEntryAndBothIndependentPageSwitches"
     ]
   }
 }

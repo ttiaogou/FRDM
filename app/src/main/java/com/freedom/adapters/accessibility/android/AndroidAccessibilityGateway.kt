@@ -86,7 +86,8 @@ internal class AndroidAccessibilityGateway(
     private val onReadinessDiagnostic: (String) -> Unit = {},
     private val onActivityBindingMissing: () -> Unit = {},
     private val inspectBoundPageReadiness: ((AccessibilityNodeInfo, String, RunMode, String) -> TargetAppPageReadiness)? = null,
-    private val inspectObservedChildPageReadiness: ((AccessibilityNodeInfo, String, RunMode) -> TargetAppPageReadiness?)? = null
+    private val inspectObservedChildPageReadiness: ((AccessibilityNodeInfo, String, RunMode) -> TargetAppPageReadiness?)? = null,
+    private val onBoundDispatchReadinessRejected: (String, TargetAppReadinessSnapshot) -> Unit = { _, _ -> }
 ) : AccessibilityGateway, GestureExecutionPort, AndroidActiveWindowRootAccess, AndroidScreenshotCapture {
 
     @Volatile
@@ -674,6 +675,7 @@ internal class AndroidAccessibilityGateway(
     private fun inspectAutonomousDispatchReadiness(commandId: String?): String? {
         val snapshot = if (commandId == null) evaluateCurrentReadiness() else evaluateCurrentReadiness(commandId)
         if (snapshot.status == TargetAppReadinessStatus.READY) return null
+        if (commandId != null) runCatching { onBoundDispatchReadinessRejected(commandId, snapshot) }
         emitReadinessRejection(snapshot.status, snapshot.reason, snapshot.runMode, snapshot.windowId)
         return snapshot.reason
     }

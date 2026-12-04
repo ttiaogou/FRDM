@@ -51,9 +51,7 @@ internal object AiSafeConversationText {
         ) return null
 
         val row = message.observationRowIndex
-        val hasOcrEvidence = batch.ocrTokensByRowIndex.isNotEmpty() ||
-            batch.ocrTextProjectionsByRowIndex.isNotEmpty()
-        if (hasOcrEvidence) {
+        if (requiresOcrProjection(batch, message)) {
             // A row index not tied to this batch's OCR evidence must never silently fall back
             // to the raw VERIFIED string. This also rejects missing/stale projections.
             if (row == null) return null
@@ -64,6 +62,25 @@ internal object AiSafeConversationText {
         return if (message.contentQuality == MessageContentQuality.VERIFIED) legacy(message.content) else null
     }
 
+    /** OCR proof is row-local. A direct, positively classified formal TEXT row may coexist
+     * with OCR for another row; a sampled/targeted row cannot use that exception to escape
+     * missing projection evidence. Legacy unclassified batches retain their old behavior.
+     */
+    private fun requiresOcrProjection(batch: ChatMessageBatch, message: ChatMessage): Boolean {
+        val row = message.observationRowIndex
+        val batchHasProjection = batch.ocrTokensByRowIndex.isNotEmpty() ||
+            batch.ocrTextProjectionsByRowIndex.isNotEmpty()
+        if (row == null || batch.rowClassifications.isEmpty()) return batchHasProjection
+        if (row in batch.ocrTokensByRowIndex || row in batch.ocrTextProjectionsByRowIndex ||
+            row in batch.ocrSampleTextByRowIndex || batch.ocrTargets.any { it.rowIndex == row }
+        ) return true
+        val direct = batch.rowClassifications.singleOrNull { it.rowIndex == row } ?: return batchHasProjection
+        if (direct.reason == ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY) return true
+        return batchHasProjection && !(direct.reason == ChatMessageRowReason.FORMAL_MESSAGE_BODY &&
+            direct.kind == ChatMessageRowKind.CHAT_MESSAGE && direct.contentType == ChatMessageType.TEXT &&
+            direct.rowBounds == message.bounds)
+    }
+
     /** Diagnostic explanation only, called after visible() has rejected the row. */
     fun diagnosticRejectionReason(batch: ChatMessageBatch, message: ChatMessage): String {
         if (!batch.hasConfirmedChatRow(message)) return "MESSAGE_ROW_OWNERSHIP_UNCONFIRMED"
@@ -72,7 +89,7 @@ internal object AiSafeConversationText {
             message.directionEvidence == DirectionEvidence.AMBIGUOUS) return "DIRECTION_UNVERIFIED"
         if (message.contentQuality !in setOf(MessageContentQuality.VERIFIED, MessageContentQuality.AMBIGUOUS))
             return "CONTENT_QUALITY_UNVERIFIED"
-        if (batch.ocrTokensByRowIndex.isNotEmpty() || batch.ocrTextProjectionsByRowIndex.isNotEmpty()) {
+        if (requiresOcrProjection(batch, message)) {
             val row = message.observationRowIndex ?: return "OCR_ROW_MISSING"
             if (row !in batch.ocrTokensByRowIndex) return "OCR_TOKENS_MISSING"
             if (row !in batch.ocrTextProjectionsByRowIndex) return "OCR_PROJECTION_MISSING"

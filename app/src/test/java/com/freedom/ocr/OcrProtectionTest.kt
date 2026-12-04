@@ -1,5 +1,18 @@
 package com.freedom.ocr
 
+import com.freedom.adapters.social.momo.MomoChatMessageLayoutNodeEvidence
+import com.freedom.adapters.social.momo.MomoChatRowCandidatePolicy
+import com.freedom.adapters.social.momo.MomoChatTextContainerPolicy
+import com.freedom.adapters.social.momo.MomoChatMessageTextEvidencePolicy
+import com.freedom.adapters.social.momo.MomoChatOcrCandidateMapper
+import com.freedom.adapters.social.momo.MomoOcrVisualSymbolGuard
+import com.freedom.adapters.social.momo.MomoOcrTextProjector
+import com.freedom.adapters.social.momo.OcrVisualRect
+import com.freedom.adapters.social.momo.OcrVisualLine
+import com.freedom.features.aireply.domain.message.ChatMessageType
+import com.freedom.features.aireply.domain.message.ChatMessageRowKind
+import com.freedom.features.aireply.domain.message.ChatMessageRowClassification
+import com.freedom.features.aireply.domain.message.ChatMessageRowReason
 import com.freedom.data.OcrReviewStore
 import org.junit.Assert.*
 import org.junit.Rule
@@ -46,6 +59,281 @@ import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
 
 class OcrProtectionTest {
+
+    @Test fun positiveMessageOwnershipDoesNotDependOnPresentationSubtype() {
+        fun node(id: String, type: String, path: List<Int>, vararg ancestors: String) =
+            MomoChatMessageLayoutNodeEvidence(id, type, path, ancestors.toList() + id)
+        val root = node("message_root", "RelativeLayout", emptyList())
+        val avatar = node("message_iv_avatar_container", "RelativeLayout", listOf(0), "message_root")
+        val content = node("message_content_layout", "RelativeLayout", listOf(1), "message_root")
+        val direction = node("message_layout_rightcontainer", "RelativeLayout", listOf(1, 0),
+            "message_root", "message_content_layout")
+        val container = node("message_layout_messagecontainer", "LinearLayout", listOf(1, 0, 0),
+            "message_root", "message_content_layout", "message_layout_rightcontainer")
+        val shell = listOf(root, avatar, content, direction, container)
+        val ancestors = container.viewIdTrail.toTypedArray()
+        val body = node("message_tv_layouttextview", "View", listOf(1, 0, 0, 0), *ancestors)
+        val messageBounds = ScreenRect(0, 100, 720, 200)
+        val extraBounds = ScreenRect(0, 200, 720, 400)
+        val message = MomoChatRowCandidatePolicy.classifyCollectedRow(
+            0, messageBounds, shell + body, listOf(body), true, rowFullyVisible = true)
+        assertEquals(ChatMessageRowKind.CHAT_MESSAGE, message.kind)
+        assertEquals(ChatMessageRowReason.FORMAL_MESSAGE_BODY, message.reason)
+        assertEquals(ChatMessageDirection.INCOMING, message.direction)
+
+        // Same message chrome, two unrelated payload shapes. Neither needs a renderer allowlist.
+        val extra = node("content_layout", "LinearLayout", listOf(1, 0, 0, 0), *ancestors)
+        val title = node("content_tv_title", "TextView", listOf(1, 0, 0, 0, 0),
+            *extra.viewIdTrail.toTypedArray())
+        val actions = node("content_action_list", "LinearLayout", listOf(1, 0, 0, 0, 1),
+            *extra.viewIdTrail.toTypedArray())
+        val button = node("actionlist_tv_action_0", "TextView", listOf(1, 0, 0, 0, 1, 0),
+            *actions.viewIdTrail.toTypedArray())
+        val card = shell + listOf(extra, title, actions, button)
+        val novel = shell + node("new_platform_surface", "WebView", listOf(1, 0, 0, 0), *ancestors)
+        fun classify(nodes: List<MomoChatMessageLayoutNodeEvidence>, complete: Boolean = true,
+                     fullyVisible: Boolean = true) =
+            MomoChatRowCandidatePolicy.classifyCollectedRow(1, extraBounds, nodes, emptyList(),
+                complete, rowFullyVisible = fullyVisible)
+        for (nodes in listOf(card, novel)) {
+            val auxiliary = classify(nodes)
+            assertEquals(ChatMessageRowKind.NON_MESSAGE, auxiliary.kind)
+            assertEquals(ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP, auxiliary.reason)
+            assertNull(auxiliary.direction)
+            assertEquals(messageBounds, ChatMessageBatch.resolveCompleteEffectiveTail(
+                listOf(message, auxiliary), 1, mapOf(0 to messageBounds),
+                ScreenRect(0, 0, 720, 600), true))
+        }
+
+        // A known body with missing visibility/ownership is not an auxiliary row.
+        val media = node("message_image", "ImageView", listOf(1, 0, 0, 0), *ancestors)
+        for (nodes in listOf(shell + body, shell + media)) {
+            val unresolved = classify(nodes)
+            assertEquals(ChatMessageRowKind.UNKNOWN, unresolved.kind)
+            assertNull(ChatMessageBatch.resolveCompleteEffectiveTail(
+                listOf(message, unresolved), 1, mapOf(0 to messageBounds),
+                ScreenRect(0, 0, 720, 600), true))
+        }
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card, complete = false).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card, fullyVisible = false).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card - actions).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(card + title).kind)
+
+        // Missing body resource ID: a single non-interactive leaf in the exact
+        // established payload branch and a same-root avatar are positive evidence.
+        val fallback = node("", "TextView", listOf(1, 0, 0, 0), *ancestors)
+        val fallbackShell = shell.dropLast(1) + container.copy(childCount = 1)
+        val fallbackNodes = fallbackShell + fallback
+        assertTrue(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes))
+        val supplemental = MomoChatRowCandidatePolicy.classifyCollectedRow(
+            1, extraBounds, fallbackNodes, emptyList(), true, rowFullyVisible = true,
+            ocrFallbackBodies = listOf(fallback))
+        assertEquals(ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY, supplemental.reason)
+        assertEquals(ChatMessageDirection.INCOMING, supplemental.direction)
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(title, card))
+        val control = fallback.copy(clickable = true)
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(control, fallbackShell + control))
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes - avatar))
+        assertFalse(MomoChatTextContainerPolicy.isSupplementalBody(fallback, fallbackNodes +
+            node("another_surface", "View", listOf(1, 0, 0, 1), *ancestors)))
+    }
+
+    @Test fun confirmedBodyTextIsNotAUiLabelEvenWhenTheWordsMatch() {
+        val list = ScreenRect(0, 0, 720, 600)
+        val row = ScreenRect(0, 100, 720, 200)
+        val body = ScreenRect(140, 120, 340, 170)
+        val avatar = ScreenRect(20, 110, 95, 185)
+        val target = ChatMessageOcrTarget(0, row, body, body, avatar,
+            explicitDirectionHint = ChatMessageDirection.INCOMING,
+            explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+            bodyOwnershipConfirmed = true)
+        val parser = ChatMessageParser()
+        for (text in listOf("图片", "发送", "你可以发语音吗", "我已经关注你了", "12:30", "你们已经成为好友")) {
+            assertFalse(MomoChatMessageTextEvidencePolicy.isIgnoredStructuralText(
+                text, "message_tv_layouttextview", formalBody = true))
+            val direct = ChatMessageCandidate(0, row, body, list, text, typeHint = ChatMessageType.TEXT,
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                bodyOwnershipConfirmed = true)
+            assertEquals(text, parser.parse(listOf(direct)).single().content)
+            val recognized = MomoChatOcrCandidateMapper.parse(
+                listOf(target), mapOf(0 to text), list, parser, 10).single()
+            assertEquals(text, recognized.content)
+            assertEquals(ChatMessageType.TEXT, recognized.type)
+            assertEquals(ChatMessageDirection.INCOMING, recognized.direction)
+        }
+        assertTrue(MomoChatOcrCandidateMapper.parse(
+            listOf(target.copy(classificationOnly = true)), mapOf(0 to "图片"), list, parser, 10).isEmpty())
+        assertTrue(MomoChatOcrCandidateMapper.parse(
+            listOf(target.copy(bodyOwnershipConfirmed = false)), mapOf(0 to "发送"), list, parser, 10).isEmpty())
+        val explicitSystem = ChatMessageCandidate(0, row, body, list, "你们已经成为好友",
+            typeHint = ChatMessageType.SYSTEM, isSystemMessage = true, bodyOwnershipConfirmed = true)
+        assertEquals(ChatMessageType.SYSTEM, parser.parse(listOf(explicitSystem)).single().type)
+    }
+
+    // Synthetic neutral strokes and their RGB antialiasing on an independently measured
+    // surface. No real chat text, screenshots, identifiers or device-specific coordinates.
+    private fun syntheticInkCrop(width: Int, height: Int, surface: Int): IntArray {
+        val ink = 0xff3b3b3b.toInt()
+        val pixels = IntArray(width * height) { surface }
+        fun blend(surfacePart: Int): Int {
+            fun channel(shift: Int): Int {
+                val a = (surface ushr shift) and 0xff
+                val b = (ink ushr shift) and 0xff
+                return (a * surfacePart + b * (10 - surfacePart) + 5) / 10
+            }
+            return (0xff shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
+        // An enclosed surface-colored island and AA edge formerly look like a compact glyph.
+        for (y in 14..33) for (x in 10..29) {
+            val edge = minOf(x - 10, 29 - x, y - 14, 33 - y)
+            pixels[y * width + x] = when (edge) {
+                0 -> blend(5)
+                1, 2 -> ink
+                3 -> blend(9)
+                else -> surface
+            }
+        }
+        return pixels
+    }
+
+    @Test fun measuredSurfaceAndInkDoNotErasePositivelyRecognizedText() {
+        val samples = listOf(Triple(96, 59, 0xffffe9be.toInt()),
+            Triple(192, 59, 0xff9fe7ff.toInt()), Triple(425, 99, 0xffffcb78.toInt()))
+        for ((width, height, surface) in samples) {
+            val pixels = syntheticInkCrop(width, height, surface)
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue("measured surface and ink are not visual glyph evidence", regions.isEmpty())
+            val text = "测试文字"
+            val line = OcrVisualLine(text, OcrVisualRect(6, 10, width - 6, height - 10), emptyList())
+            val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+            assertEquals(text, reconciled.text)
+            val projection = requireNotNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+            assertEquals(text, projection.text)
+            assertEquals(OcrTextProjectionStatus.COMPLETE, projection.status)
+            assertEquals(ChatMessageType.TEXT,
+                MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+
+            val list = ScreenRect(0, 0, 720, 600)
+            val row = ScreenRect(0, 100, 720, 120 + height)
+            val body = ScreenRect(140, 110, 140 + width, 110 + height)
+            val avatar = ScreenRect(20, 110, 95, 185)
+            val target = ChatMessageOcrTarget(0, row, body, body, avatar,
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                bodyOwnershipConfirmed = true)
+            val message = MomoChatOcrCandidateMapper.parse(listOf(target),
+                mapOf(0 to reconciled.text), list, ChatMessageParser(), 10,
+                mapOf(0 to reconciled.tokens)).single()
+            assertEquals(ChatMessageType.TEXT, message.type)
+            assertEquals(text, message.content)
+            assertEquals(MessageContentQuality.VERIFIED, message.contentQuality)
+            assertEquals(ChatMessageDirection.INCOMING, message.direction)
+            // Consume the same result through the production row merge, not just its
+            // isolated text classifier. The original formal row must retain its ownership.
+            val structural = ChatMessageRowClassification(0, row, ChatMessageRowKind.CHAT_MESSAGE,
+                ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.UNKNOWN,
+                ChatMessageDirection.INCOMING, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.UNVERIFIED)
+            val merged = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(structural),
+                listOf(message), listOf(target), mapOf(0 to message.contentQuality))
+            assertEquals(structural.copy(contentType = ChatMessageType.TEXT,
+                contentQuality = MessageContentQuality.VERIFIED), merged.single())
+            val batch = ChatMessageBatch(MessageReadStatus.SUCCESS, "synthetic-window",
+                listOf(message), 1, 1, false, 1L, coordinateListBounds = list,
+                ocrTargets = listOf(target), ocrAttempted = true, ocrAttemptedTargetCount = 1,
+                ocrRecognizedTargetCount = 1, ocrTokensByRowIndex = mapOf(0 to reconciled.tokens),
+                ocrTextProjectionsByRowIndex = mapOf(0 to projection), rowClassifications = merged,
+                completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
+                    merged, 0, mapOf(0 to row), list, true))
+            assertTrue(batch.hasCompleteEffectiveTail(message))
+            assertTrue(batch.hasCompleteEffectiveMessageSequence())
+            assertEquals(listOf(message), batch.aiInputMessages)
+        }
+    }
+
+    @Test fun unexplainedChromaticForegroundStillBlocksHallucinatedOcrText() {
+        val width = 96
+        val height = 59
+        for (surface in listOf(0xffffffff.toInt(), 0xffffe9be.toInt(), 0xff9fe7ff.toInt())) {
+            val pixels = syntheticInkCrop(width, height, surface)
+            for (y in 15..38) for (x in 44..67) pixels[y * width + x] = 0xffe02864.toInt()
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue(regions.contains(OcrVisualRect(44, 15, 68, 39)))
+            for (falseText in listOf("86", "ββ")) {
+                val line = OcrVisualLine(falseText, OcrVisualRect(42, 13, 70, 41), emptyList())
+                val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+                assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+                assertEquals(ChatMessageType.UNKNOWN,
+                    MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+                val list = ScreenRect(0, 0, 720, 600)
+                val row = ScreenRect(0, 100, 720, 200)
+                val body = ScreenRect(140, 110, 140 + width, 110 + height)
+                val target = ChatMessageOcrTarget(0, row, body, body, ScreenRect(20, 110, 95, 185),
+                    explicitDirectionHint = ChatMessageDirection.INCOMING,
+                    explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    bodyOwnershipConfirmed = true)
+                val message = MomoChatOcrCandidateMapper.parse(listOf(target),
+                    mapOf(0 to reconciled.text), list, ChatMessageParser(), 10,
+                    mapOf(0 to reconciled.tokens)).single()
+                val structural = ChatMessageRowClassification(0, row, ChatMessageRowKind.CHAT_MESSAGE,
+                    ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.UNKNOWN,
+                    ChatMessageDirection.INCOMING, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                    MessageContentQuality.UNVERIFIED)
+                val merged = MomoChatRowCandidatePolicy.mergeOcrClassifications(listOf(structural),
+                    listOf(message), listOf(target), mapOf(0 to message.contentQuality))
+                assertEquals(ChatMessageType.UNKNOWN, merged.single().contentType)
+                assertEquals(ChatMessageRowKind.CHAT_MESSAGE, merged.single().kind)
+                assertEquals(MessageContentQuality.AMBIGUOUS, merged.single().contentQuality)
+                assertNull(message.content)
+                assertFalse(message.isAiInputEligible)
+            }
+            assertEquals(MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
+                MomoOcrVisualSymbolGuard.reconcileWithTokens(emptyList(), regions).text)
+        }
+    }
+
+    @Test fun independentTextLineSurvivesWhileVisualLineRemainsUnverified() {
+        val width = 96
+        val height = 99
+        val pixels = syntheticInkCrop(width, height, 0xffffe9be.toInt())
+        for (y in 60..80) for (x in 44..67) pixels[y * width + x] = 0xffe02864.toInt()
+        val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+            pixels[y * width + x]
+        }
+        val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(
+            OcrVisualLine("测试文字", OcrVisualRect(6, 10, 90, 40), emptyList()),
+            OcrVisualLine("86", OcrVisualRect(42, 55, 70, 85), emptyList())), regions)
+        val projection = requireNotNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+        assertEquals("测试文字", projection.text)
+        assertEquals(OcrTextProjectionStatus.PARTIAL, projection.status)
+        assertEquals(listOf(0), projection.includedLineIndices)
+        assertEquals(listOf(1), projection.excludedLineIndices)
+        assertEquals(ChatMessageType.TEXT,
+            MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
+    }
+
+    @Test fun absentSurfaceOrInkEvidenceNeverGrantsTheNormalization() {
+        val width = 96
+        val height = 59
+        val surface = 0xffffe9be.toInt()
+        val solid = IntArray(width * height) { surface }
+        val brokenEdge = syntheticInkCrop(width, height, surface).also { it[0] = 0xffffffff.toInt() }
+        for (pixels in listOf(solid, brokenEdge)) {
+            val regions = MomoOcrVisualSymbolGuard.detectColorRegions(width, height) { x, y ->
+                pixels[y * width + x]
+            }
+            assertTrue(regions.isNotEmpty())
+            val line = OcrVisualLine("86", OcrVisualRect(6, 10, 90, 49), emptyList())
+            val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), regions)
+            assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+        }
+    }
+
     // PP accepted component regressions, retained in the existing protection file.
     private val baselineCapabilities = mapOf<String, Any?>(
         PluginCapabilityKeys.REQUIRES_HOST_VERSION to 1L,

@@ -33,15 +33,22 @@ internal object VisibleDraftContext {
     private fun retry(reason: String, detail: String = reason) = Admission(false, true, reason, detail = detail)
     private fun visualRetry(detail: String) = retry("CLASSIFIED_VISUAL_PENDING_CONTEXT", detail)
 
-    /** Only isolated, ordered non-text rows with known incoming direction may be crossed.
-     * An unclassified text failure, unknown sender, or any own outgoing row is a barrier. */
-    private fun isolatedIncomingVisual(message: ChatMessage): Boolean =
+    /** Only positively typed, isolated non-text rows with known incoming direction may be
+     * crossed. UNKNOWN means unresolved payload, not evidence of a visual-only message.
+     * In classified batches the same observed row must independently agree with the payload
+     * type; a structural ownership proof alone does not classify its contents. */
+    private fun isolatedIncomingVisual(batch: ChatMessageBatch, message: ChatMessage): Boolean =
         message.direction == ChatMessageDirection.INCOMING &&
             message.directionEvidence != DirectionEvidence.AMBIGUOUS &&
             message.content == null &&
             message.contentQuality in setOf(MessageContentQuality.UNVERIFIED, MessageContentQuality.AMBIGUOUS) &&
             message.type in setOf(ChatMessageType.EMOJI, ChatMessageType.IMAGE,
-                ChatMessageType.VOICE, ChatMessageType.VIDEO, ChatMessageType.UNKNOWN)
+                ChatMessageType.VOICE, ChatMessageType.VIDEO) &&
+            batch.hasConfirmedChatRow(message) &&
+            (batch.rowClassifications.isEmpty() ||
+                batch.effectiveRows.singleOrNull {
+                    it.rowIndex == message.observationRowIndex && it.rowBounds == message.bounds
+                }?.contentType == message.type)
 
     fun replyTarget(batch: ChatMessageBatch): ChatMessage? = assess(batch).replyTarget
 
@@ -60,12 +67,12 @@ internal object VisibleDraftContext {
     private fun visualDeferralAdmission(batch: ChatMessageBatch, rows: List<ChatMessage>): Admission {
         if (batch.windowSessionKey.isNullOrBlank() || !batch.coordinateSpaceReliable ||
             batch.truncated || batch.status != MessageReadStatus.SUCCESS ||
-            batch.ocrAdmissionDeferred || batch.ocrFailedTargetCount != 0 ||
+            batch.ocrAdmissionDeferred || batch.ocrRetryableFailure || batch.ocrFailedTargetCount != 0 ||
             (batch.ocrTargets.isNotEmpty() && !batch.ocrAttempted)
         ) return visualRetry("VISUAL_DEFERRAL_READ_INCOMPLETE")
         val latest = rows.firstOrNull() ?: return visualRetry("VISUAL_TAIL_UNAVAILABLE")
-        if (!isolatedIncomingVisual(latest) || latest.bounds != batch.effectiveTailRowBounds ||
-            !batch.isLatestEffectiveMessage(latest)) return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
+        if (!isolatedIncomingVisual(batch, latest) || !batch.hasCompleteEffectiveTail(latest))
+            return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
         if (!batch.hasCompleteEffectiveMessageSequence() ||
             rows.any { it.observationRowIndex == null || it.bounds.isEmpty } ||
             rows.zipWithNext().any { (newer, older) ->
@@ -78,8 +85,13 @@ internal object VisibleDraftContext {
         if (rows.any { it.direction == ChatMessageDirection.UNKNOWN ||
                 it.directionEvidence == DirectionEvidence.AMBIGUOUS })
             return visualRetry("VISUAL_SEQUENCE_DIRECTION_UNVERIFIED")
-        if (rows.any { it.contentQuality == MessageContentQuality.FAILED ||
-                (it.type == ChatMessageType.TEXT && !eligible(batch, it)) })
+        if (rows.any { it.type == ChatMessageType.UNKNOWN ||
+                it.contentQuality == MessageContentQuality.FAILED ||
+                (it.type == ChatMessageType.TEXT && !eligible(batch, it)) ||
+                (it.direction == ChatMessageDirection.INCOMING &&
+                    it.type in setOf(ChatMessageType.EMOJI, ChatMessageType.IMAGE,
+                        ChatMessageType.VOICE, ChatMessageType.VIDEO) &&
+                    !isolatedIncomingVisual(batch, it)) })
             return visualRetry("VISUAL_SEQUENCE_CONTENT_UNVERIFIED")
         val key = listOf(batch.windowSessionKey.orEmpty()) + rows.map { row ->
             listOf(row.observationRowIndex, row.bounds, row.type, row.direction,
@@ -116,7 +128,7 @@ internal object VisibleDraftContext {
             )
         if (batch.truncated) return retry("MESSAGE_LIST_TRUNCATED")
         if (!batch.isLatestEffectiveMessage(latest)) return retry("LATEST_EFFECTIVE_ROW_UNCONFIRMED")
-        if (latest.type == ChatMessageType.UNKNOWN && !isolatedIncomingVisual(latest))
+        if (latest.type == ChatMessageType.UNKNOWN)
             return visualRetry("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED")
         if (latest.direction == ChatMessageDirection.OUTGOING) {
             if (batch.rowClassifications.isNotEmpty() && latest.directionEvidence == DirectionEvidence.AMBIGUOUS)
@@ -124,9 +136,8 @@ internal object VisibleDraftContext {
             return Admission(false, false, "LATEST_MESSAGE_OUTGOING")
         }
         var target = latest
-        if (isolatedIncomingVisual(latest)) {
-            if (batch.effectiveTailRowBounds != latest.bounds || latest.bounds.isEmpty ||
-                latest.observationRowIndex == null
+        if (isolatedIncomingVisual(batch, latest)) {
+            if (!batch.hasCompleteEffectiveTail(latest) || latest.observationRowIndex == null
             ) return visualRetry("VISUAL_TAIL_GEOMETRY_UNCONFIRMED")
             var newer = latest
             var selected: ChatMessage? = null
@@ -138,7 +149,7 @@ internal object VisibleDraftContext {
                     return visualRetry("VISUAL_PREDECESSOR_DIRECTION_UNVERIFIED")
                 if (row.direction == ChatMessageDirection.OUTGOING)
                     return visualDeferralAdmission(batch, rows)
-                if (isolatedIncomingVisual(row)) {
+                if (isolatedIncomingVisual(batch, row)) {
                     newer = row
                     continue
                 }

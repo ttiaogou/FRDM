@@ -26,7 +26,7 @@ internal object MomoChatOcrCandidateMapper {
             ?.trim()
             ?.takeIf(String::isNotBlank)
             ?: return@mapNotNull null
-        if (MomoChatUiTextFilter.isNonMessageUiText(text)) return@mapNotNull null
+        if (!target.bodyOwnershipConfirmed && MomoChatUiTextFilter.isNonMessageUiText(text)) return@mapNotNull null
         val type = MomoChatMessageTextEvidencePolicy.classifyOcrBody(text, tokensByRowIndex[target.rowIndex].orEmpty())
         ChatMessageCandidate(
             rowIndex = target.rowIndex,
@@ -46,7 +46,8 @@ internal object MomoChatOcrCandidateMapper {
                 else MessageContentQuality.AMBIGUOUS,
             neighborSignature = target.neighborSignature,
             structureSignature = target.structureSignature,
-            identityDirectionHint = target.identityDirectionHint
+            identityDirectionHint = target.identityDirectionHint,
+            bodyOwnershipConfirmed = target.bodyOwnershipConfirmed
         )
     }
 

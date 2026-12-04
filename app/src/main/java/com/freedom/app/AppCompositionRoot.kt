@@ -563,6 +563,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             onReadinessDiagnostic = addLog,
             onActivityBindingMissing = {
                 activityRecoveryCoordinator.ensureStarted()
+            },
+            onBoundDispatchReadinessRejected = { commandId, readiness ->
+                momoSocialAdapter.onBoundTextSendReadinessRejected(commandId, readiness)
             }
         )
     }
@@ -608,7 +611,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             val expectedPackage = currentWindow.packageName
             val expectedActivity = currentWindow.activityClass
             val windowOnlyRecovery =
-                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(event)
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(event)
             if (expectedPackage.isBlank() || (expectedActivity.isBlank() && !windowOnlyRecovery))
                 unavailable("ACTIVITY_NOT_CONFIRMED")
             val runGeneration = root.runGenerationClock.current()
@@ -620,8 +623,18 @@ internal class AccessibilityServiceDependencies internal constructor(
             ) unavailable("TRIGGER_WINDOW_CHANGED")
             val recoveryOpening = com.freedom.core.logging.RunIncidentEvidencePolicy.isRecoveryOpening(event)
             val ocrSource = com.freedom.core.logging.RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR"
-            if ((recoveryOpening || ocrSource) && event.requestGeneration != runGeneration)
+            val messageReadFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isMessageReadBlocked(event)
+            val textSendFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event)
+            if (textSendFault &&
+                !com.freedom.core.logging.RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event))
+                unavailable("TRIGGER_WINDOW_NOT_CURRENT")
+            val ownedPageFault = messageReadFault || textSendFault
+            val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
+            if ((recoveryOpening || ocrSource || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
+            if (ownedPageFault && (readFaultLease == null || readFaultLease.taskId != event.taskId ||
+                    readFaultLease.runGeneration != runGeneration))
+                unavailable("TRIGGER_TASK_LEASE_CHANGED")
 
             // Try the existing text-free anomaly capture while the fault window still
             // matches, rather than waiting for an unrelated later page event. The same
@@ -672,6 +685,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 fun contextStillCurrent(): Boolean =
                     !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
                         root.runGenerationClock.current() == runGeneration &&
+                        (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
                         accessibilityGateway.currentGestureWindow() == currentWindow
                 if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
                 if (frame.bitmap.allocationByteCount > 128 * 1024 * 1024)
@@ -917,8 +931,13 @@ internal class AccessibilityServiceDependencies internal constructor(
                             diagnostics.recordPageAnomalyUnavailable(runId, taskId, null, sequence,
                                 "NODE_TRIGGER_WINDOW_UNCONFIRMED")
                         } else {
-                            momoSocialAdapter.captureAnomalyPage(taskId, generation,
-                                "PRIVATE_STARTUP_BLOCKED:${input.reason}", expectedTriggerSequence = sequence)
+                            val readFault = input.eventType == "AI_MESSAGE_READ_BLOCKED"
+                            val lease = root.taskCoordinator.currentLease()
+                            if (readFault && (lease == null || lease.taskId != taskId || lease.runGeneration != generation)) {
+                                diagnostics.recordPageAnomalyUnavailable(runId, taskId, null, sequence,
+                                    "NODE_TRIGGER_TASK_LEASE_CHANGED")
+                            } else momoSocialAdapter.captureAnomalyPage(taskId, generation,
+                                "${input.eventType}:${input.reason}", expectedTriggerSequence = sequence)
                         }
                     }
                 }

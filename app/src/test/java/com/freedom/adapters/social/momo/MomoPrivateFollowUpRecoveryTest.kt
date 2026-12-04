@@ -434,6 +434,62 @@ class MomoPrivateFollowUpRecoveryTest {
         fun observe() = controller.observe({ true }, image::observe, { error("unexpected interception") })
     }
 
+    @Test fun textSendWithoutActivityRequiresExactCommandWindowLeaseAndFreshTarget() {
+        for (taskId in listOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")) {
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val lease = requireNotNull(tasks.tryAcquire(taskId, 1L))
+            val original = WindowRef("com.immomo.momo", "", 43L, 3725)
+            var live: WindowRef? = original
+            var targetCurrent = true
+            var authorized = true
+            val permit = MomoAlbumGesturePermit("momo-send-1", original, { live },
+                { authorized && tasks.isCurrent(lease) }, commandId = "momo-send-1",
+                targetStillCurrent = { targetCurrent }, transactionChildAction = true,
+                textSendLease = lease)
+            val readiness = com.freedom.core.runtime.TargetAppReadinessController(foregroundQuietPeriodMs = 0L)
+            fun evaluate(commandId: String?, detail: Boolean = true, mode: RunMode = RunMode.AI_REPLY,
+                         overlay: String? = null): com.freedom.core.runtime.TargetAppReadinessStatus {
+                val window = live ?: original.copy(windowId = -1)
+                val bound = permit.matchesCommand(commandId) && permit.permitsTextSend(
+                    mode, window.packageName, window.windowId, window.activityClass, detail)
+                return readiness.evaluate(com.freedom.core.runtime.TargetAppReadinessEvidence(
+                    targetPackage = original.packageName, foregroundPackage = window.packageName,
+                    activityClass = window.activityClass, runMode = mode, windowId = window.windowId,
+                    pageGeneration = window.generation, activeWindowAvailable = live != null,
+                    blockingReason = overlay, businessPageReady = detail,
+                    transactionChildWindowConfirmed = bound), 100L).status
+            }
+            val ready = com.freedom.core.runtime.TargetAppReadinessStatus.READY
+            val starting = com.freedom.core.runtime.TargetAppReadinessStatus.STARTING
+            assertEquals(starting, evaluate(null))
+            assertEquals(starting, evaluate("momo-send-2"))
+            assertEquals(starting, evaluate("momo-send-1", detail = false))
+            assertEquals(ready, evaluate("momo-send-1"))
+            assertEquals(starting, evaluate(null)) // READY is not a transferable permission.
+            assertEquals(starting, evaluate("momo-send-1", mode = RunMode.ACCOUNT_BROWSE))
+            assertEquals(com.freedom.core.runtime.TargetAppReadinessStatus.BLOCKED,
+                evaluate("momo-send-1", overlay = "blocking overlay"))
+            targetCurrent = false // edited composer, moved/ambiguous button, or different title
+            assertEquals(starting, evaluate("momo-send-1"))
+            targetCurrent = true
+            live = original.copy(generation = 44L)
+            assertEquals(starting, evaluate("momo-send-1"))
+            live = original.copy(windowId = 3726)
+            assertEquals(starting, evaluate("momo-send-1"))
+            live = original
+            authorized = false
+            assertEquals(starting, evaluate("momo-send-1"))
+            authorized = true
+            assertEquals(ready, evaluate("momo-send-1"))
+            assertTrue(permit.claimTextSendFault())
+            assertFalse(permit.claimTextSendFault())
+            val media = MomoAlbumGesturePermit("media", original, { live }, { true },
+                targetStillCurrent = { true }, transactionChildAction = true)
+            assertFalse(media.permitsTextSend(RunMode.AI_REPLY, original.packageName,
+                original.windowId, original.activityClass, true))
+        }
+    }
+
     @Test fun checkpointFailureAndTimeoutRetainChildAndRetryOnlyAfterSourceProof() {
         val f = Fixture()
         f.observe()

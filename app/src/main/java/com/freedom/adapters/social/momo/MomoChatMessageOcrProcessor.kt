@@ -86,7 +86,8 @@ internal class MomoChatMessageOcrProcessor(
         val timeHint: String?,
         val digest: String,
         // Outgoing baseline reuse requires exact geometry, directions and neighbor evidence.
-        val outgoingTarget: ChatMessageOcrTarget? = null
+        val outgoingTarget: ChatMessageOcrTarget? = null,
+        val bodyOwnershipConfirmed: Boolean = false
     )
 
     private data class PreviousRecognitionBatch(
@@ -1007,7 +1008,7 @@ internal class MomoChatMessageOcrProcessor(
             projection: OcrTextProjection?
         ): Boolean {
             if (finalText.isBlank() || lineCount <= 0 ||
-                MomoChatUiTextFilter.isNonMessageUiText(finalText)
+                (!key.bodyOwnershipConfirmed && MomoChatUiTextFilter.isNonMessageUiText(finalText))
             ) return false
             val quality = MomoOcrQualityPolicy.classify(finalText)
             if (quality == MessageContentQuality.VERIFIED) return true
@@ -1061,7 +1062,7 @@ internal class MomoChatMessageOcrProcessor(
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             val outgoingTarget = target.takeIf { direction == ChatMessageDirection.OUTGOING }
             return CropReuseKey(session, outgoingTarget?.rowIndex, signature, target.timeHint, digest,
-                outgoingTarget = outgoingTarget)
+                outgoingTarget = outgoingTarget, bodyOwnershipConfirmed = target.bodyOwnershipConfirmed)
         }
 
         private val PROCESS_BATCH_ADMISSION = OcrBatchAdmissionGate()

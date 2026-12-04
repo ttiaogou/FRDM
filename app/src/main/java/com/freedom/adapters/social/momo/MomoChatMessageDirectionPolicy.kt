@@ -9,7 +9,10 @@ internal data class MomoChatMessageLayoutNodeEvidence(
     val viewId: String,
     val className: String,
     val path: List<Int>,
-    val viewIdTrail: List<String>
+    val viewIdTrail: List<String>,
+    val clickable: Boolean = false,
+    val editable: Boolean = false,
+    val childCount: Int = 0
 )
 
 /** Direction and provenance resolved for one specific body node. */

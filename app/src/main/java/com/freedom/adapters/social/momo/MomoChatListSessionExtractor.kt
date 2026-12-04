@@ -958,10 +958,22 @@ internal class MomoChatListSessionExtractor(
                 "session_list_inner_container" in pending.ancestorViewIds &&
                 "session_list_page_layout" in pending.ancestorViewIds &&
                 "pagertabcontent" in pending.ancestorViewIds &&
-                safeBoolean { node.isVisibleToUser } && safeBoolean { node.isScrollable }
+                safeBoolean { node.isVisibleToUser }
             ) {
-                while (queue.isNotEmpty()) recycle(queue.removeFirst().node)
-                return FoundList(node, pending.path, visited, truncated)
+                val bounds = Rect()
+                val boundsValid = runCatching { node.getBoundsInScreen(bounds) }.isSuccess &&
+                    bounds.right > bounds.left && bounds.bottom > bounds.top
+                // Reuse the page inspector's readable-list criterion. Actual scroll
+                // capabilities are still read separately from the live action list.
+                if (MomoChatListSessionPolicy.isReadableInboxRecyclerView(
+                        boundsValid = boundsValid,
+                        enabled = safeBoolean { node.isEnabled },
+                        childCount = safeInt { node.childCount }
+                    )
+                ) {
+                    while (queue.isNotEmpty()) recycle(queue.removeFirst().node)
+                    return FoundList(node, pending.path, visited, truncated)
+                }
             }
             val childCount = safeInt { node.childCount }
             try {

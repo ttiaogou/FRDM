@@ -153,7 +153,9 @@ data class ChatMessageOcrTarget(
     /** Identity-only direction evidence shared by structural and OCR observations. */
     val identityDirectionHint: ChatMessageDirection? = null,
     /** Classification probes are UI evidence only and must never become message text. */
-    val classificationOnly: Boolean = false
+    val classificationOnly: Boolean = false,
+    /** The adapter proved body ownership and same-root sender layout; not a send permit. */
+    val bodyOwnershipConfirmed: Boolean = false
 ) {
     /** 正文映射统一使用此契约；旧分类目标继续禁止成为正文，普通目标默认可读。 */
     val isMessageTextTarget: Boolean get() = !classificationOnly
@@ -280,7 +282,7 @@ data class ChatMessageBatch(
     fun hasConfirmedChatRow(message: ChatMessage): Boolean {
         if (rowClassifications.isEmpty()) return true
         val row = confirmedRow(message) ?: return false
-        if (message.type == ChatMessageType.SYSTEM ||
+        if (message !in messages || message.type == ChatMessageType.SYSTEM ||
             messages.count { it.observationRowIndex == message.observationRowIndex } != 1) return false
         // Structural-only media may still use the existing independent geometry fallback.
         // OCR-enriched classification, however, must agree with the parsed payload. A
@@ -311,8 +313,9 @@ data class ChatMessageBatch(
         return hasResolvedEffectiveTailOwnership()
     }
 
-    /** Payload-independent proof for the structural stage. It is the same raw suffix
-     * required by draft admission, not a substitute for payload/direction validation.
+    /** Observation coverage for decisions that require the latest message. It is not a
+     * prerequisite to reading a positively identified body's pixels. Complete non-target
+     * rows need no subtype; a genuinely missing or unresolved observation remains a barrier.
      * Legacy unclassified batches retain their existing behavior.
      */
     fun hasResolvedEffectiveTailOwnership(): Boolean {
@@ -321,6 +324,13 @@ data class ChatMessageBatch(
         val lastRaw = rowClassifications.maxOf { it.rowIndex }
         return hasResolvedObservationRange(rowClassifications, tail.rowIndex, lastRaw)
     }
+
+    /** Full geometry and latest ownership in the same effective sequence, for visual
+     * context and strict send proof. Non-target row geometry is never a message bound.
+     */
+    fun hasCompleteEffectiveTail(message: ChatMessage): Boolean =
+        effectiveTailRowBounds == message.bounds && !message.bounds.isEmpty &&
+            effectiveMessagesBottomToTop.firstOrNull() == message && isLatestEffectiveMessage(message)
 
     /** Adjacency is defined by the ordered real-message sequence.
      * Observation gaps and unresolved ownership are read failures, not message positions.
@@ -482,11 +492,18 @@ data class ChatMessageBatch(
             val count = last.toLong() - first + 1
             if (count > rows.size) return false
             val interval = rows.filter { it.rowIndex in first..last }.sortedBy { it.rowIndex }
-            return interval.size.toLong() == count &&
-                interval.withIndex().all { (offset, row) ->
-                    row.rowIndex.toLong() == first.toLong() + offset &&
-                        (row.kind == ChatMessageRowKind.CHAT_MESSAGE || row.isConfirmedNonMessage)
+            // Check coverage independently from message membership. Non-target slots are
+            // not business positions, but cannot hide a missing/duplicated observation.
+            if (interval.size.toLong() != count || interval.withIndex().any { (offset, row) ->
+                    row.rowIndex.toLong() != first.toLong() + offset
+                }) return false
+            return interval.all { row ->
+                when (row.kind) {
+                    ChatMessageRowKind.CHAT_MESSAGE -> true
+                    ChatMessageRowKind.NON_MESSAGE -> row.isConfirmedNonMessage
+                    ChatMessageRowKind.UNKNOWN -> false
                 }
+            }
         }
 
         private fun orderedNonOverlapping(rows: List<ChatMessageRowClassification>): Boolean =

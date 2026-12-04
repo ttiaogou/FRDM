@@ -1,5 +1,12 @@
 package com.freedom.features.aireply
 
+import com.freedom.features.aireply.domain.message.OcrContentKind
+import com.freedom.features.aireply.domain.message.OcrContentRect
+import com.freedom.features.aireply.domain.message.OcrContentToken
+import com.freedom.features.aireply.domain.message.OcrTokenStatus
+import com.freedom.features.aireply.domain.message.OcrTokenSource
+import com.freedom.features.aireply.domain.message.OcrTextProjection
+import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.ai.SharedDecisionTestProvider
 
 import com.freedom.core.logging.RunDiagnosticInput
@@ -363,9 +370,12 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(PrivateMessagesTaskController.TASK_ID)
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
+        GoldenRuntimeFailureInjections.verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(unknownContent = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
         GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
+        GoldenRuntimeFailureInjections.verifyPositiveMessageSequenceAndMixedEvidence()
+        GoldenRuntimeFailureInjections.verifyUnknownPayloadCannotProveVisualDeferral()
         GoldenRuntimeFailureInjections.verifyDraftSegmentationBoundaries()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(failTapMemorySave = true)
@@ -3106,7 +3116,7 @@ internal object GoldenRuntimeFailureInjections {
         fun verifyDraftChunkAndDurableSegmentRecovery(taskId: String) {
             val answer = "你好呀今天好吗"
             val secondAnswer = "明天再聊呀"
-            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN",
+            for (scenario in listOf("VERIFY_HIDDEN", "WRITE_APPLIED_UNKNOWN", "USER_EDIT", "RESET", "SEND_UNKNOWN", "SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED",
                     "MODEL_READY_LOST", "RUNTIME_READY_LOST", "FINAL_VERIFY_READY_LOST", "SEND_CONTROL_READY_LOST", "SEND_BASELINE_REPLAY",
                     "NEXT_SEGMENT_OCR_RECOVERY", "NEXT_SEGMENT_READY_LOST", "NEXT_SEGMENT_USER_STOPPED",
                     "SEGMENT_QUEUE_WRITE_FAILURE", "NEXT_SEGMENT_HISTORY_REBUILD", "GROUP_SETTLEMENT_RESTART")) {
@@ -3135,6 +3145,8 @@ internal object GoldenRuntimeFailureInjections {
                 var composer = ""
                 var modelCalls = 0
                 var sendCalls = 0
+                var firstGestureResult: ((GestureExecutionResult) -> Unit)? = null
+                var secondGestureResult: ((GestureExecutionResult) -> Unit)? = null
                 var splitDraws = 0
                 var fullDraftReads = 0
                 var finalReadyLossInjected = false
@@ -3249,6 +3261,22 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     sendPort = object : ChatDraftSendPort {
+                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
+                            onGestureResult: (GestureExecutionResult) -> Unit): ChatDraftInputResult {
+                            if (scenario !in setOf("SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED"))
+                                return sendDraft(target, expectedText)
+                            assertEquals(lease, target.taskLease)
+                            assertTrue(ready)
+                            assertEquals(answer, expectedText)
+                            assertEquals(answer, composer)
+                            sendCalls++
+                            if (sendCalls == 1) firstGestureResult = onGestureResult
+                            else if (sendCalls == 2) secondGestureResult = onGestureResult
+                            else error("unexpected extra send")
+                            return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED,
+                                awaitsTerminalGestureResult = true)
+                        }
+
                         override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
                             assertEquals(lease, target.taskLease)
                             assertTrue(ready)
@@ -3263,7 +3291,8 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     replyTaskRepository = if (scenario in setOf("NEXT_SEGMENT_HISTORY_REBUILD",
-                        "GROUP_SETTLEMENT_RESTART")) requestJournal else null,
+                        "GROUP_SETTLEMENT_RESTART", "SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN",
+                        "SEND_ASYNC_STOPPED")) requestJournal else null,
                     replySegmentTaskRepository = journal, captureTaskLease = { lease },
                     onPreSendModelFailure = { interruptedModel = it },
                     onDiagnosticLog = { sendDiagnostics.add(it) },
@@ -3348,6 +3377,70 @@ internal object GoldenRuntimeFailureInjections {
                         continue
                     }
                 }
+                if (scenario in setOf("SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED")) {
+                    runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                    assertEquals(1, sendCalls)
+                    assertEquals(ReplySegmentTaskStatus.SENDING, segments.values.single().status)
+                    val originalWrites = writes.toList()
+                    if (scenario == "SEND_ASYNC_STOPPED") {
+                        coordinator.resetForRuntimeReset()
+                        requireNotNull(firstGestureResult)(GestureExecutionResult(
+                            "first-send", GestureExecutionStatus.DEFERRED))
+                        repeat(scheduler.pendingCount()) { scheduler.runNext() }
+                        assertFalse(coordinator.isSendControlRecoveryPending)
+                        assertFalse(coordinator.isSendConfirmationPending)
+                        assertEquals(ReplySegmentTaskStatus.UNKNOWN, segments.values.single().status)
+                    } else {
+                        requireNotNull(firstGestureResult)(GestureExecutionResult(
+                            "first-send", GestureExecutionStatus.CANCELLED))
+                        runUntil(scheduler, 30) { segments.values.single().status == ReplySegmentTaskStatus.UNKNOWN }
+                        assertEquals(ReplyTaskStatus.UNKNOWN, requests.values.single().status)
+                        repeat(8) {
+                            val held = confirmHistory(batch.copy(capturedAtMillis = 2L + it), snapshot)
+                            assertNull(held.finalSendConfirmationId)
+                        }
+                        assertFalse(coordinator.isSendControlRecoveryPending)
+                        assertTrue(coordinator.isSendConfirmationPending)
+                    }
+                    assertEquals(originalWrites, writes)
+                    assertEquals(1, sendCalls)
+                    assertEquals(1, modelCalls)
+                    continue
+                }
+                if (scenario == "SEND_ASYNC_DEFERRED") {
+                    runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                    assertEquals(1, sendCalls)
+                    assertEquals(ReplySegmentTaskStatus.SENDING, segments.values.single().status)
+                    assertEquals(ReplyTaskStatus.SENDING, requests.values.single().status)
+                    // Even repeated observations cannot turn queue acceptance into UNKNOWN or a receipt.
+                    repeat(8) {
+                        assertEquals(SendConfirmationResult.WAITING, confirmHistory(
+                            batch.copy(capturedAtMillis = 2L + it), snapshot).status)
+                    }
+                    assertTrue(sendDiagnostics.none { it.eventType == "MESSAGE_SEND_UNCERTAIN" })
+                    runtimeReady = false
+                    requireNotNull(firstGestureResult)(GestureExecutionResult(
+                        "first-send", GestureExecutionStatus.DEFERRED, "deferred_not_ready"))
+                    runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
+                    assertFalse(coordinator.isSendConfirmationPending)
+                    assertEquals(ReplyTaskStatus.PENDING_SEND, requests.values.single().status)
+                    assertTrue(sendDiagnostics.any { it.eventType == "MESSAGE_SEND_DEFERRED" &&
+                        it.reason == "GESTURE_NOT_DISPATCHED" })
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    runtimeReady = true
+                    ready = false
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    ready = true
+                    composer = "人工编辑"
+                    val originalWrites = writes.toList()
+                    repeat(3) { scheduler.runNext() }
+                    assertEquals(1, sendCalls)
+                    assertEquals(originalWrites, writes)
+                    assertEquals("人工编辑", composer)
+                    composer = answer
+                }
                 if (scenario != "SEND_UNKNOWN") {
                     runUntil(scheduler, 30) { coordinator.isSendControlRecoveryPending }
                     assertEquals(1, sendCalls)
@@ -3362,6 +3455,14 @@ internal object GoldenRuntimeFailureInjections {
                     runtimeReady = true
                 }
                 runUntil(scheduler, 30) { coordinator.isSendConfirmationPending }
+                if (scenario == "SEND_ASYNC_DEFERRED") {
+                    assertEquals(2, sendCalls)
+                    // Duplicate old callback cannot settle the new attempt.
+                    requireNotNull(firstGestureResult)(GestureExecutionResult("first-send", GestureExecutionStatus.DEFERRED))
+                    requireNotNull(secondGestureResult)(GestureExecutionResult("second-send", GestureExecutionStatus.COMPLETED))
+                    runUntil(scheduler, 30) { segments.values.single().status == ReplySegmentTaskStatus.SENT_UNCONFIRMED }
+                    assertEquals(ReplyTaskStatus.SENT_UNCONFIRMED, requests.values.single().status)
+                }
                 assertEquals(1, modelCalls)
                 assertEquals(expectedChunks.size, writes.size)
                 assertEquals(expectedChunks.indices.map { expectedChunks.take(it + 1).joinToString("") }, writes)
@@ -3813,6 +3914,7 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(manager.snapshot(PrivateMessagesTaskController.TASK_ID) != null)
             assertEquals(readsBeforeRecovery, port.messageReads)
             assertFalse(diagnostics.any { it.result == "STRUCTURE_READ_STARTED" })
+            val samplesBeforeRecoveryRead = port.persistedChatSamples
             observeRecovery(runtime)
             assertNull(manager.snapshot(PrivateMessagesTaskController.TASK_ID))
             assertTrue(port.messageReads > readsBeforeRecovery)
@@ -3851,6 +3953,27 @@ internal object GoldenRuntimeFailureInjections {
                 assertEquals(1, ContactMessageLedger(contactRepository).successfulSendCount(verifiedKey))
                 assertTrue(logs.any { it.contains("PRIVATE_COMPLETION RETURN_PENDING") })
                 assertTrue(logs.any { it.contains("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT]") })
+                // A confirmed historical receipt can reach RETURN_PENDING without another
+                // sample write. Neither its normal settlement nor absent capture is an error.
+                assertEquals(samplesBeforeRecoveryRead, port.persistedChatSamples)
+                val sampleSettlement = logs.single {
+                    it.startsWith("PRIVATE_COMPLETION HISTORICAL_SAMPLE_SETTLEMENT;")
+                }
+                assertTrue(sampleSettlement.contains("receiptReused=true;repeatArchiveRequired=false"))
+                assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
+                    com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(sampleSettlement))
+                val settlementEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    sampleSettlement, "synthetic-run", 1L, 1L, 1L)
+                assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(settlementEvent))
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_NOT_PERSISTED") })
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
+                for (captureState in logs.filter { it.startsWith("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;") }) {
+                    assertEquals(com.freedom.core.logging.RunLogLevel.INFO,
+                        com.freedom.core.logging.RunLogBudgetPolicy.inferLevel(captureState))
+                    val captureEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                        captureState, "synthetic-run", 2L, 2L, 2L)
+                    assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(captureEvent))
+                }
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[RECEIPT_RETAINED]") })
                 assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT]") })
                 return
@@ -4219,10 +4342,12 @@ internal object GoldenRuntimeFailureInjections {
         }
 
         fun verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(
-            externalInterference: Boolean = false, stopDuringRecovery: Boolean = false
+            externalInterference: Boolean = false, stopDuringRecovery: Boolean = false,
+            unknownContent: Boolean = false
         ) {
             val scheduler = SharedRuntimeTestScheduler()
             var observing = true
+            val recoveredDraftTargets = mutableListOf<String?>()
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -4243,10 +4368,16 @@ internal object GoldenRuntimeFailureInjections {
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 resolvedTapBounds = candidate.rowBounds
-                messageReadStatuses = List(12) { MessageReadStatus.OCR_FAILED }
+                if (unknownContent) {
+                    detailSearchBatchOverride = { current ->
+                        visualPayloadObservation(requireNotNull(windowSessionKey(current)),
+                            ChatMessageType.UNKNOWN, messageReads.toLong())
+                    }
+                } else messageReadStatuses = List(12) { MessageReadStatus.OCR_FAILED }
                 page = inbox
             }
             val logs = ArrayList<String>()
+            val readDiagnostics = mutableListOf<RunDiagnosticInput>()
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler,
                 sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -4255,14 +4386,22 @@ internal object GoldenRuntimeFailureInjections {
                 chatSessionManagementPort = port,
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
-                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()
+                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot().let {
+                            it.copy(windowGeneration = requireNotNull(it.messageListTarget).window.generation)
+                        }
                         listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
                         return GestureSubmission.ACCEPTED
                     }
                 },
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { observing },
+                isConversationDraftPending = { recoveredDraftTargets.isNotEmpty() },
+                onDraftConversationObserved = { observed, _, _, _ ->
+                    if (unknownContent) recoveredDraftTargets.add(VisibleDraftContext.replyTarget(observed)?.content)
+                    unknownContent
+                },
                 onLog = logs::add,
+                onDiagnosticLog = { input -> logs.add(input.message); readDiagnostics.add(input) },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
@@ -4272,6 +4411,10 @@ internal object GoldenRuntimeFailureInjections {
                 runUntil(scheduler, 180) { scheduler.hasPendingDelay(700L) &&
                     logs.any { it.contains("AI 消息复读：") } }
                 val original = port.page
+                val trigger = readDiagnostics.first { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                assertEquals(PrivateMessagesTaskController.TASK_ID, trigger.taskId)
+                assertEquals(original.messageListTarget?.window?.windowId, trigger.windowId)
+                assertEquals("FAULT_AT_TRIGGER", trigger.inputOriginEvidence)
                 val readsBeforePopup = port.messageReads
                 val retiredRetry = scheduler.pendingCallback(700L)
                 port.page = GoldenExternalWindowInterference.obscured(original)
@@ -4295,6 +4438,7 @@ internal object GoldenRuntimeFailureInjections {
                     assertEquals(0, port.navigateBackCalls)
                     assertEquals(0, port.persistedChatSamples)
                     assertFalse(runtime.requestPageRouteObservation())
+                    assertTrue(readDiagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
                     return
                 }
                 val resumedLogStart = logs.size
@@ -4340,6 +4484,18 @@ internal object GoldenRuntimeFailureInjections {
                 return
             }
             runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
+            val trigger = readDiagnostics.first { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+            assertEquals(PrivateMessagesTaskController.TASK_ID, trigger.taskId)
+            assertEquals(port.page.messageListTarget?.window?.windowId, trigger.windowId)
+            assertEquals("READ_BLOCKED", trigger.result)
+            if (unknownContent) {
+                assertEquals("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED",
+                    logs.firstOrNull { it.contains("AI_MESSAGE_ADMISSION_EVIDENCE") &&
+                        it.contains("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED") }
+                        ?.let { "LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED" })
+                assertTrue(logs.none { it.contains("PRIVATE_READ_DEFERRED：") })
+            }
+            assertTrue(readDiagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
             assertEquals(0, port.navigateBackCalls)
             assertEquals(0, port.persistedChatSamples)
             assertTrue(logs.any { it.contains("OCR_READ_NOT_CONFIRMED") })
@@ -4349,6 +4505,48 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(port.messageReads > earlierReads)
             assertEquals(0, port.navigateBackCalls)
             assertTrue(logs.none { it.contains("AI 发送成功记录") })
+            if (unknownContent) {
+                assertTrue(recoveredDraftTargets.isEmpty())
+                val originalWindow = requireNotNull(windowSessionKey(port.page))
+                port.persistChatSampleResult = 0
+                // Recovery is a real new scheduler-owned read. No sample or draft is
+                // admitted merely because the failed read was repeated.
+                port.detailSearchBatchOverride = { current ->
+                    positiveTextBatch(requireNotNull(windowSessionKey(current)), ChatMessageRowKind.NON_MESSAGE)
+                        .copy(capturedAtMillis = 1_000L + port.messageReads,
+                            observationBatchId = "restored-private-${port.messageReads}")
+                }
+                runUntil(scheduler, 180) { recoveredDraftTargets.isNotEmpty() && port.persistedChatSamples > 0 }
+                assertEquals("你好", recoveredDraftTargets.first())
+                assertEquals(originalWindow, windowSessionKey(port.page))
+                assertEquals(0, port.navigateBackCalls)
+                assertTrue(logs.any { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") })
+                assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
+                val noIndex = logs.last { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") }
+                val noIndexEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    noIndex, "synthetic-run", 3L, 3L, 3L)
+                assertEquals(com.freedom.core.logging.RunLogLevel.INFO, noIndexEvent.level)
+                assertNull(com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(noIndexEvent))
+
+                // A distinct actual archive-call exception must still be observable.
+                // Deliver fresh evidence through the existing runtime handler; the
+                // retained draft prevents return while archive evidence is incomplete.
+                port.throwOnPersistChatSample = true
+                val attempts = port.persistedChatSamples
+                handleGreetingTestBatch(runtime,
+                    positiveTextBatch(originalWindow, ChatMessageRowKind.NON_MESSAGE)
+                        .copy(capturedAtMillis = 10_000L, observationBatchId = "archive-exception-read"),
+                    port.page)
+                assertEquals(attempts + 1, port.persistedChatSamples)
+                val actualFailure = logs.last { it.contains("CHAT_SAMPLE_CALL_FAILED") }
+                val failureEvent = com.freedom.core.logging.RunLogBudgetPolicy.toEvent(
+                    actualFailure, "synthetic-run", 4L, 4L, 4L)
+                assertEquals(com.freedom.core.logging.RunLogLevel.ERROR, failureEvent.level)
+                assertEquals(com.freedom.core.logging.RunLogLevel.ERROR,
+                    com.freedom.core.logging.RunIncidentEvidencePolicy.triggerLevel(failureEvent))
+                assertEquals(0, port.navigateBackCalls)
+                assertTrue(logs.none { it.contains("AI 发送成功记录") })
+            }
         }
 
         private data class PreScrollPageRecoveryFixture(
@@ -4842,7 +5040,8 @@ internal object GoldenRuntimeFailureInjections {
             preSendModelFailureVerifier: (
                 com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
             ) -> Boolean = { _, _ -> false },
-            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {}
+            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {},
+            readDiagnostics: MutableList<RunDiagnosticInput>? = null
         ): AiReplyObservationRuntime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -4868,7 +5067,8 @@ internal object GoldenRuntimeFailureInjections {
             },
             isSendConfirmationPending = sendConfirmationPending,
             verifyGreetingPreSendModelFailure = preSendModelFailureVerifier,
-            onGreetingModelFailureDeferred = modelFailureDeferred
+            onGreetingModelFailureDeferred = modelFailureDeferred,
+            onDiagnosticLog = { input -> logs.add(input.message); readDiagnostics?.add(input) }
         )
 
         private fun activateGreetingTestFlow(runtime: AiReplyObservationRuntime): ReceivedGreetingsTaskFlowController {
@@ -4895,6 +5095,312 @@ internal object GoldenRuntimeFailureInjections {
             AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handleMessageReadBatch", ChatMessageBatch::class.java, ChatPageSnapshot::class.java
             ).apply { isAccessible = true }.invoke(runtime, batch, snapshot)
+        }
+
+        private fun positiveTextBatch(window: String, tailKind: ChatMessageRowKind): ChatMessageBatch {
+            val direct = ChatMessage("node-direct", ChatMessageDirection.INCOMING, ChatMessageType.TEXT,
+                "图片", ScreenRect(0, 100, 720, 200), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                observationRowIndex = 0)
+            val recognized = direct.copy(id = "ocr-read", content = "你好",
+                bounds = ScreenRect(0, 300, 720, 400), observationRowIndex = 2)
+            fun textRow(message: ChatMessage) = ChatMessageRowClassification(
+                requireNotNull(message.observationRowIndex), message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                ChatMessageRowReason.FORMAL_MESSAGE_BODY, ChatMessageType.TEXT, message.direction,
+                message.directionEvidence, message.contentQuality)
+            val rows = listOf(textRow(direct),
+                ChatMessageRowClassification(1, ScreenRect(0, 200, 720, 300), ChatMessageRowKind.NON_MESSAGE,
+                    ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
+                textRow(recognized),
+                ChatMessageRowClassification(3, ScreenRect(0, 400, 720, 500), tailKind,
+                    if (tailKind == ChatMessageRowKind.NON_MESSAGE) ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP
+                    else ChatMessageRowReason.INCOMPLETE_STRUCTURE))
+            val list = ScreenRect(0, 0, 720, 1400)
+            val target = ChatMessageOcrTarget(2, recognized.bounds, ScreenRect(140, 320, 340, 370),
+                ScreenRect(140, 320, 340, 370), ScreenRect(20, 310, 90, 380),
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                identityDirectionHint = ChatMessageDirection.INCOMING, bodyOwnershipConfirmed = true)
+            val tokens = listOf(OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.RECOGNIZED, "你好",
+                OcrTokenSource.OCR_LINE, 0, OcrContentRect(0, 0, 80, 30)))
+            return ChatMessageBatch(MessageReadStatus.SUCCESS, window, listOf(direct, recognized),
+                4, 2, false, 1L, coordinateListBounds = list, ocrTargets = listOf(target),
+                ocrAttempted = true, ocrAttemptedTargetCount = 1, ocrRecognizedTargetCount = 1,
+                ocrSampleTextByRowIndex = mapOf(2 to "你好"), ocrTokensByRowIndex = mapOf(2 to tokens),
+                ocrTextProjectionsByRowIndex = mapOf(2 to OcrTextProjection("你好",
+                    OcrTextProjectionStatus.COMPLETE, listOf(0), emptyList())),
+                rowClassifications = rows, completeEffectiveTailRowBounds =
+                    ChatMessageBatch.resolveCompleteEffectiveTail(rows, 3, mapOf(2 to recognized.bounds), list, true))
+        }
+
+        fun verifyPositiveMessageSequenceAndMixedEvidence() {
+            val batch = positiveTextBatch("shared-window", ChatMessageRowKind.NON_MESSAGE)
+            val direct = batch.messages.first()
+            val recognized = batch.messages.last()
+            assertEquals(listOf(0, 2), batch.effectiveRows.map { it.rowIndex })
+            assertTrue(batch.areConsecutiveEffectiveMessages(recognized, direct))
+            assertTrue(batch.hasCompleteEffectiveMessageSequence())
+            assertTrue(batch.hasCompleteEffectiveTail(recognized))
+            assertEquals(listOf("图片", "你好"),
+                requireNotNull(VisibleDraftContext.build(batch)).messages.map { it.content })
+            assertEquals("图片", AiSafeConversationText.visible(batch, direct))
+            assertNull(AiSafeConversationText.visible(batch.copy(ocrTextProjectionsByRowIndex = emptyMap()), recognized))
+            assertNull(AiSafeConversationText.visible(batch.copy(ocrTokensByRowIndex = emptyMap()), recognized))
+            val missing = batch.copy(rowClassifications = batch.rowClassifications.filterNot { it.rowIndex == 1 })
+            assertFalse(missing.areConsecutiveEffectiveMessages(recognized, direct))
+            assertFalse(missing.hasCompleteEffectiveMessageSequence())
+            val unresolved = positiveTextBatch("shared-window", ChatMessageRowKind.UNKNOWN)
+            assertEquals("你好", AiSafeConversationText.visible(unresolved, unresolved.messages.last()))
+            assertFalse(unresolved.hasCompleteEffectiveTail(unresolved.messages.last()))
+            assertNull(VisibleDraftContext.build(unresolved))
+        }
+
+
+
+        /** A complete owned row is not necessarily a classified payload. Synthetic data only. */
+        private fun visualPayloadObservation(
+            window: String, type: ChatMessageType, sequence: Long, olderText: Boolean = false
+        ): ChatMessageBatch {
+            val tailIndex = if (olderText) 1 else 0
+            val tail = ChatMessage("visual-tail", ChatMessageDirection.INCOMING, type, null,
+                ScreenRect(0, 300, 720, 400), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                MessageContentQuality.AMBIGUOUS, observationRowIndex = tailIndex)
+            val older = ChatMessage("older-text", ChatMessageDirection.INCOMING, ChatMessageType.TEXT,
+                "测试文字", ScreenRect(0, 100, 720, 200), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                observationRowIndex = 0)
+            val messages = if (olderText) listOf(older, tail) else listOf(tail)
+            val rows = messages.map { message -> ChatMessageRowClassification(
+                requireNotNull(message.observationRowIndex), message.bounds, ChatMessageRowKind.CHAT_MESSAGE,
+                if (message.type in setOf(ChatMessageType.IMAGE, ChatMessageType.VOICE, ChatMessageType.VIDEO))
+                    ChatMessageRowReason.CLASSIFIED_MEDIA_BODY else ChatMessageRowReason.FORMAL_MESSAGE_BODY,
+                message.type, message.direction, message.directionEvidence, message.contentQuality)
+            }
+            val list = ScreenRect(0, 0, 720, 1400)
+            val target = ChatMessageOcrTarget(tailIndex, tail.bounds, ScreenRect(140, 320, 340, 370),
+                ScreenRect(140, 320, 340, 370), ScreenRect(20, 310, 90, 380),
+                explicitDirectionHint = ChatMessageDirection.INCOMING,
+                explicitDirectionEvidence = DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
+                identityDirectionHint = ChatMessageDirection.INCOMING, bodyOwnershipConfirmed = true)
+            val unresolved = type == ChatMessageType.UNKNOWN
+            return ChatMessageBatch(MessageReadStatus.SUCCESS, window, messages, rows.size, rows.size,
+                false, sequence, coordinateListBounds = list,
+                ocrTargets = if (unresolved) listOf(target) else emptyList(),
+                ocrAttempted = unresolved, ocrAttemptedTargetCount = if (unresolved) 1 else 0,
+                ocrRecognizedTargetCount = if (unresolved) 1 else 0,
+                observationBatchId = "visual-observation-$sequence", rowClassifications = rows,
+                completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
+                    rows, tailIndex, mapOf(tailIndex to tail.bounds), list, true))
+        }
+
+        fun verifyUnknownPayloadCannotProveVisualDeferral() {
+            val coordinator = ChatMessageReadCoordinator(
+                scheduler = SharedRuntimeTestScheduler(), messagePort = FakeChatPort(),
+                isReadRequestAllowed = { true }, inspectActivePage = { null },
+                isResultCurrent = { _, _, _ -> true }, shouldDrainPendingSnapshot = { false },
+                onValidatedResult = { _, _, _ -> }, onTimeout = {}, onAdapterFailure = {})
+            val window = "visual-proof-window"
+            fun observe(batch: ChatMessageBatch): Boolean =
+                coordinator.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch))
+
+            for (sequence in 1L..3L) {
+                val unknown = visualPayloadObservation(window, ChatMessageType.UNKNOWN, sequence)
+                assertTrue(unknown.hasCompleteEffectiveTail(unknown.messages.single()))
+                val admission = VisibleDraftContext.assess(unknown)
+                assertFalse(admission.accepted)
+                assertTrue(admission.retryable)
+                assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK, admission.recoveryAction)
+                assertNull(VisibleDraftContext.stableVisualDeferralKey(unknown, admission))
+                assertFalse(observe(unknown))
+                assertNull(VisibleDraftContext.build(unknown))
+            }
+            // A newer UNKNOWN must not let an older incoming text become the reply target.
+            val unknownWithText = visualPayloadObservation(window, ChatMessageType.UNKNOWN, 4L, olderText = true)
+            assertTrue(unknownWithText.hasCompleteEffectiveMessageSequence())
+            assertNull(VisibleDraftContext.replyTarget(unknownWithText))
+            assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK,
+                VisibleDraftContext.assess(unknownWithText).recoveryAction)
+
+            for (type in listOf(ChatMessageType.EMOJI, ChatMessageType.IMAGE,
+                    ChatMessageType.VOICE, ChatMessageType.VIDEO)) {
+                coordinator.renewVisit()
+                val first = visualPayloadObservation(window, type, 10L)
+                val admission = VisibleDraftContext.assess(first)
+                assertEquals(VisibleDraftContext.RecoveryAction.VERIFY_STABLE_VISUAL, admission.recoveryAction)
+                assertTrue(VisibleDraftContext.stableVisualDeferralKey(first, admission) != null)
+                assertNull(VisibleDraftContext.stableVisualDeferralKey(first.copy(), admission))
+                assertFalse(observe(first))
+                assertFalse(observe(first.copy(capturedAtMillis = 11L))) // same observation ID
+                assertFalse(observe(first.copy(observationBatchId = "new-id-old-time"))) // same time
+                val unknown = visualPayloadObservation(window, ChatMessageType.UNKNOWN, 12L)
+                assertFalse(observe(unknown)) // independently unresolved evidence breaks stability
+                assertFalse(observe(visualPayloadObservation(window, type, 13L)))
+                assertTrue(observe(visualPayloadObservation(window, type, 14L)))
+                coordinator.renewVisit()
+                assertFalse(observe(visualPayloadObservation(window, type, 15L)))
+
+                val withText = visualPayloadObservation(window, type, 20L, olderText = true)
+                assertEquals("测试文字", VisibleDraftContext.replyTarget(withText)?.content)
+                val olderUnknown = withText.messages.first().copy(type = ChatMessageType.UNKNOWN,
+                    content = null, contentQuality = MessageContentQuality.AMBIGUOUS)
+                val blocked = withText.copy(messages = listOf(olderUnknown, withText.messages.last()),
+                    rowClassifications = withText.rowClassifications.map { row ->
+                        if (row.rowIndex == 0) row.copy(contentType = ChatMessageType.UNKNOWN,
+                            contentQuality = MessageContentQuality.AMBIGUOUS) else row
+                    })
+                assertNull(VisibleDraftContext.replyTarget(blocked))
+                assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK,
+                    VisibleDraftContext.assess(blocked).recoveryAction)
+
+                val mismatch = first.copy(rowClassifications = first.rowClassifications.map {
+                    it.copy(contentType = ChatMessageType.UNKNOWN)
+                })
+                assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK,
+                    VisibleDraftContext.assess(mismatch).recoveryAction)
+                assertNull(VisibleDraftContext.stableVisualDeferralKey(mismatch, VisibleDraftContext.assess(mismatch)))
+                val retryable = first.copy(ocrRetryableFailure = true)
+                assertNull(VisibleDraftContext.stableVisualDeferralKey(retryable, VisibleDraftContext.assess(retryable)))
+            }
+        }
+
+        /** Use the actual greeting Runtime and its original binding/return owner, not a
+         * synthetic return decision. UNKNOWN never invokes the visual deferral port. */
+        fun verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(confirmedVisual: Boolean = false) {
+            val scheduler = SharedRuntimeTestScheduler()
+            val logs = ArrayList<String>()
+            val diagnostics = mutableListOf<RunDiagnosticInput>()
+            var drafts = 0
+            val port = greetingDraftTestPort().apply {
+                page = page.copy(windowGeneration = requireNotNull(page.messageListTarget).window.generation)
+                simulateStructureThenOcr = false
+                ocrDebugTextByRowIndex = null
+                detailSearchBatchOverride = { current ->
+                    visualPayloadObservation(requireNotNull(windowSessionKey(current)),
+                        ChatMessageType.UNKNOWN, messageReads.toLong())
+                }
+            }
+            val runtime = greetingRuntimeFixture(scheduler, port, logs, { observed ->
+                assertEquals("你好", VisibleDraftContext.replyTarget(observed)?.content)
+                drafts++
+                true
+            }, readDiagnostics = diagnostics)
+            val flow = activateGreetingTestFlow(runtime)
+            readGreetingTestMessages(runtime, port.page)
+            scheduler.drainImmediateTasks()
+            assertTrue(flow.greetingChatBinding != null)
+            val window = requireNotNull(windowSessionKey(port.page))
+            for (sequence in 100L..102L) {
+                handleGreetingTestBatch(runtime,
+                    visualPayloadObservation(window, ChatMessageType.UNKNOWN, sequence), port.page)
+            }
+            assertEquals(0, drafts)
+            assertEquals(0, port.greetingVisualDeferralCalls)
+            assertEquals(0, port.greetingDetailSuccessfulCompletions)
+            assertEquals(0, port.greetingSendJournalWrites)
+            assertEquals(0, port.navigateBackCalls)
+            assertTrue(logs.any { it.contains("nextAction=READ_ONLY_RECHECK") &&
+                it.contains("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED") })
+            assertTrue(diagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" })
+            assertTrue(flow.greetingChatBinding != null)
+            if (confirmedVisual) {
+                // The prior UNKNOWN observations cannot count towards a legal visual
+                // deferral. Exercise the actual Runtime -> task flow -> adapter port.
+                val firstVisual = visualPayloadObservation(window, ChatMessageType.IMAGE, 103L)
+                handleGreetingTestBatch(runtime, firstVisual, port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime, firstVisual.copy(capturedAtMillis = 104L), port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime,
+                    visualPayloadObservation(window, ChatMessageType.IMAGE, 105L), port.page)
+                assertEquals(1, port.greetingVisualDeferralCalls)
+                assertTrue(logs.any { it.contains("GREETING_READ_DEFERRED") })
+                assertEquals(0, drafts)
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertEquals(0, port.greetingSendJournalWrites)
+                return
+            }
+            handleGreetingTestBatch(runtime, positiveTextBatch(window, ChatMessageRowKind.NON_MESSAGE).copy(
+                capturedAtMillis = 103L, observationBatchId = "fresh-confirmed-text"), port.page)
+            assertEquals(1, drafts)
+            assertEquals(0, port.greetingVisualDeferralCalls)
+            assertEquals(0, port.greetingSendJournalWrites)
+        }
+
+        /** Actual shared Runtime/Coordinator read admission: an unresolved suffix may
+         * forbid a reply but cannot prevent OCR for the already positive body. */
+        fun verifyGreetingPositiveOcrBeforeTailDecision() {
+            for (kind in listOf(ChatMessageRowKind.NON_MESSAGE, ChatMessageRowKind.UNKNOWN)) {
+                val scheduler = SharedRuntimeTestScheduler()
+                var ocrReady = false
+                val port = greetingDraftTestPort().apply {
+                    page = page.copy(windowGeneration = requireNotNull(page.messageListTarget).window.generation)
+                    deferNextOcrRead = true
+                    detailSearchBatchOverride = { page ->
+                        val full = positiveTextBatch(requireNotNull(windowSessionKey(page)), kind)
+                        if (ocrReady) full else full.copy(
+                            status = MessageReadStatus.MESSAGE_TEXT_NOT_EXPOSED,
+                            messages = listOf(full.messages.first()), ocrAttempted = false,
+                            ocrAttemptedTargetCount = 0, ocrRecognizedTargetCount = 0,
+                            ocrSampleTextByRowIndex = emptyMap(), ocrTokensByRowIndex = emptyMap(),
+                            ocrTextProjectionsByRowIndex = emptyMap(),
+                            rowClassifications = full.rowClassifications.map { row ->
+                                if (row.rowIndex == 2) row.copy(contentType = ChatMessageType.UNKNOWN,
+                                    contentQuality = MessageContentQuality.UNVERIFIED) else row
+                            })
+                    }
+                }
+                val logs = ArrayList<String>()
+                val diagnostics = mutableListOf<RunDiagnosticInput>()
+                var drafts = 0
+                val runtime = greetingRuntimeFixture(scheduler, port, logs, { observed ->
+                    assertEquals("你好", VisibleDraftContext.replyTarget(observed)?.content)
+                    drafts++
+                    true
+                }, readDiagnostics = diagnostics)
+                val flow = activateGreetingTestFlow(runtime)
+                readGreetingTestMessages(runtime, port.page)
+                scheduler.drainImmediateTasks()
+                assertTrue(flow.greetingChatBinding != null)
+                assertEquals("OCR must run for a positive body even if the later row is unresolved",
+                    1, port.ocrAsyncReadRequests)
+                assertEquals(0, drafts)
+                ocrReady = true
+                port.completeDeferredOcrRead()
+                scheduler.drainImmediateTasks()
+                assertEquals(if (kind == ChatMessageRowKind.NON_MESSAGE) 1 else 0, drafts)
+                val faults = diagnostics.filter { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                if (kind == ChatMessageRowKind.NON_MESSAGE) {
+                    assertTrue(faults.isEmpty())
+                } else {
+                    val trigger = faults.single()
+                    assertEquals("FAULT_AT_TRIGGER", trigger.inputOriginEvidence)
+                    assertEquals("LATEST_EFFECTIVE_ROW_UNCONFIRMED", trigger.reason)
+                    assertEquals(port.page.messageListTarget?.window?.windowId, trigger.windowId)
+                    assertEquals(port.page.windowGeneration, trigger.pageGeneration)
+                    assertEquals(ReceivedGreetingsTaskController.TASK_ID, trigger.taskId)
+                    assertTrue(trigger.traceId?.isNotBlank() == true)
+                    assertTrue(diagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
+                    val sameWindow = requireNotNull(windowSessionKey(port.page))
+                    val repeated = positiveTextBatch(sameWindow, ChatMessageRowKind.UNKNOWN).copy(
+                        capturedAtMillis = 2L, observationBatchId = "fresh-blocked-observation")
+                    handleGreetingTestBatch(runtime, repeated, port.page)
+                    handleGreetingTestBatch(runtime, repeated, port.page)
+                    val readFaults = diagnostics.filter { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                    assertEquals(2, readFaults.size)
+                    assertEquals(trigger.traceId, readFaults.last().traceId)
+                    assertEquals("RECHECK_OBSERVATION", readFaults.last().inputOriginEvidence)
+                    assertEquals(0, drafts)
+                    val restored = positiveTextBatch(sameWindow, ChatMessageRowKind.NON_MESSAGE).copy(
+                        capturedAtMillis = 3L, observationBatchId = "fresh-recovered-observation")
+                    handleGreetingTestBatch(runtime, restored, port.page)
+                    assertEquals(1, drafts)
+                    val recovered = diagnostics.single { it.eventType == "AI_MESSAGE_READ_ADMITTED" }
+                    assertEquals(trigger.traceId, recovered.traceId)
+                    assertEquals(trigger.windowId, recovered.windowId)
+                    assertEquals(trigger.requestGeneration, recovered.requestGeneration)
+                    assertEquals("READ_ADMITTED", recovered.result)
+                }
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertEquals(0, port.greetingSendJournalWrites)
+            }
         }
 
         /** Shared observation boundary: an obscured detail is never a verified departure or a write permit. */
@@ -5785,6 +6291,7 @@ internal object GoldenRuntimeFailureInjections {
             var messageDirection = ChatMessageDirection.INCOMING
             var persistedChatSamples = 0
             var persistChatSampleResult = 1
+            var throwOnPersistChatSample = false
             var lastPersistedChatSessionName: String? = "UNSET"
             var lastPersistedBatch: ChatMessageBatch? = null
             var throwOnMessageRead = false
@@ -5926,6 +6433,7 @@ internal object GoldenRuntimeFailureInjections {
                 persistedChatSamples++
                 lastPersistedChatSessionName = sessionName
                 lastPersistedBatch = batch
+                check(!throwOnPersistChatSample) { "synthetic archive call failure" }
                 return persistChatSampleResult
             }
             override fun persistChatHeaderValidationDiagnostic(

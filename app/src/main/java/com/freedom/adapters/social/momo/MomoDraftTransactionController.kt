@@ -7,7 +7,6 @@ import com.freedom.adapters.social.momo.MomoSayHiIdentityFingerprintPolicy.norma
 import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.ScreenRect
-import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
@@ -28,7 +27,9 @@ internal class MomoDraftTransactionController(
     private val gesturePolicy: GestureApi,
     private val isAiReplyUiOperationOwned: () -> Boolean,
     private val isBoundAiReplyUiOperationOwned: (TaskLease?) -> Boolean,
-    private val sendTapDurationMs: Long
+    private val sendTapDurationMs: Long,
+    private val submitBoundSend: (GestureIntentRequest, ChatDraftInputTarget, () -> Boolean,
+        (GestureExecutionResult) -> Unit) -> GestureSubmission
 ) : ChatDraftInputPort, ChatDraftSendPort {
     private fun draftInputController(target: ChatDraftInputTarget) = MomoDraftInputController { operation ->
         withCurrentDraftInput { node ->
@@ -106,98 +107,21 @@ internal class MomoDraftTransactionController(
         return try {
             // Use the target application's root so an auxiliary dialog/card window does not
             // replace the chat controls used by this already-validated send operation.
-            rootAccess.withActiveTargetRoot { root, _ ->
-                val inputs = root.findAccessibilityNodeInfosByViewId(MomoChatPageContract.CHAT_COMPOSER_VIEW_ID).orEmpty()
-                val writableInputs = inputs.filter { node ->
-                    node.viewIdResourceName == MomoChatPageContract.CHAT_COMPOSER_VIEW_ID &&
-                        node.isEditable && node.isEnabled && node.isVisibleToUser && !node.isPassword
-                }
-                if (writableInputs.size != 1) {
-                    inputs.forEach { node -> runCatching { node.recycle() } }
+            rootAccess.withActiveTargetRoot { root, window ->
+                if (window != target.nodeTarget.window) {
                     return@withActiveTargetRoot ChatDraftInputResult(
-                        ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "INPUT_IDENTITY_CHANGED"
-                    )
+                        ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "CHAT_WINDOW_NOT_CURRENT")
                 }
-                val input = writableInputs.single()
-                val inputText = draftInputText(input)
-                if (inputText != expectedText) {
-                    val state = MomoSendControlEligibility.observeComposer(
-                        inputText, expectedText, input.isShowingHintText, eligibleButtonCount = 0
-                    )
-                    onLog("AI 输入状态观察：state=${state.name}；inputMatched=false；不覆盖当前输入")
-                    inputs.forEach { node -> runCatching { node.recycle() } }
-                    return@withActiveTargetRoot ChatDraftInputResult(
-                        ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "DRAFT_CHANGED_BEFORE_SEND"
-                    )
-                }
-                // Momo displays message_btn_sendtext only when the composer contains text.
-                // Absence is not proof of an empty composer: the verified input above is authoritative.
-                val sendCandidates = SEND_CONTROL_VIEW_ID_SUFFIXES.flatMap { suffix ->
-                    root.findAccessibilityNodeInfosByViewId("$targetPackage:id/$suffix").orEmpty()
-                }
-                val composerParent = input.parent
-                val bounds = try {
-                    val sendNodes = try {
-                        sendCandidates.distinctBy { node ->
-                            "${node.viewIdResourceName}|${node.hashCode()}"
-                        }.filter { node ->
-                            val parent = if (node.viewIdResourceName == MomoSendControlEligibility.TEXT_SEND_VIEW_ID) {
-                                node.parent
-                            } else null
-                            try {
-                                val sharesEditorParent = parent != null && composerParent != null &&
-                                    parent == composerParent &&
-                                    parent.viewIdResourceName == MomoSendControlEligibility.EDITOR_LAYOUT_VIEW_ID
-                                val label = node.text?.toString().orEmpty() + " " +
-                                    node.contentDescription?.toString().orEmpty()
-                                MomoSendControlEligibility.accepts(
-                                    viewId = node.viewIdResourceName,
-                                    className = node.className?.toString(),
-                                    label = label,
-                                    visible = node.isVisibleToUser,
-                                    enabled = node.isEnabled,
-                                    clickable = node.isClickable,
-                                    sharesEditorParent = sharesEditorParent
-                                )
-                            } finally {
-                                runCatching { parent?.recycle() }
-                            }
-                        }
-                    } finally {
-                        runCatching { composerParent?.recycle() }
-                    }
-                    val observedState = MomoSendControlEligibility.observeComposer(
-                        inputText, expectedText, input.isShowingHintText, sendNodes.size
-                    )
-                    onLog("AI 输入状态观察：state=${observedState.name}；inputMatched=true；" +
-                        "validSendControls=${sendNodes.size}；不记录输入正文")
-                    if (sendNodes.isEmpty()) {
-                        return@withActiveTargetRoot ChatDraftInputResult(
-                            ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY"
-                        )
-                    }
-                    if (sendNodes.size != 1) {
-                        return@withActiveTargetRoot ChatDraftInputResult(
-                            ChatDraftInputStatus.SEND_CONTROL_AMBIGUOUS, "SEND_CONTROL_AMBIGUOUS"
-                        )
-                    }
-                    val rect = Rect()
-                    sendNodes.single().getBoundsInScreen(rect)
-                    ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
-                } finally {
-                    inputs.forEach { node -> runCatching { node.recycle() } }
-                    sendCandidates.forEach { node -> runCatching { node.recycle() } }
-                }
-                if (bounds.isEmpty) {
-                    return@withActiveTargetRoot ChatDraftInputResult(
-                        ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_BOUNDS_INVALID"
-                    )
-                }
+                val resolved = resolveSendControl(root, expectedText)
+                resolved.failure?.let { return@withActiveTargetRoot it }
+                val bounds = resolved.bounds ?: return@withActiveTargetRoot ChatDraftInputResult(
+                    ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_BOUNDS_INVALID")
                 val executionContext = gesturePolicy.captureContext(target.nodeTarget.window)
                     ?: return@withActiveTargetRoot ChatDraftInputResult(
                         ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "CHAT_WINDOW_NOT_CURRENT"
                     )
-                if (executionContext.targetWindow != target.nodeTarget.window) {
+                if (executionContext.targetWindow != target.nodeTarget.window ||
+                    target.taskLease == null || executionContext.taskLease != target.taskLease) {
                     return@withActiveTargetRoot ChatDraftInputResult(
                         ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "CHAT_WINDOW_GENERATION_CHANGED"
                     )
@@ -213,17 +137,25 @@ internal class MomoDraftTransactionController(
                     description = "Tap verified Momo send control after draft revalidation",
                     executionContext = executionContext
                 )
-                if (!isBoundAiReplyUiOperationOwned(target.taskLease)) {
-                    return@withActiveTargetRoot ChatDraftInputResult(
-                        ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "TASK_OWNERSHIP_LOST"
-                    )
-                }
-                val submission = gesturePolicy.execute(request, GestureExecutionListener { result ->
+                // The queued command may execute after the composer changes. Reacquire
+                // the same conversation and unique button, never keep Android nodes.
+                fun targetStillCurrent(): Boolean =
+                    isAiReplyUiOperationOwned() && isBoundAiReplyUiOperationOwned(target.taskLease) &&
+                        isCurrentDraftTarget(target) &&
+                        rootAccess.withActiveTargetRoot { freshRoot, freshWindow ->
+                            freshWindow == window &&
+                                resolveSendControl(freshRoot, expectedText, log = false).bounds == bounds
+                        } == true &&
+                        isCurrentDraftTarget(target) && isBoundAiReplyUiOperationOwned(target.taskLease)
+
+                val submission = submitBoundSend(request, target, ::targetStillCurrent) { result ->
                     onLog("AI 发送手势回调：status=${result.status}; fact=${result.dispatchFact}; reason=${result.reason}")
                     onGestureResult(result)
-                })
+                }
                 if (submission == GestureSubmission.ACCEPTED) {
-                    ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
+                    ChatDraftInputResult(
+                        ChatDraftInputStatus.SEND_SUBMITTED, awaitsTerminalGestureResult = true
+                    )
                 } else {
                     ChatDraftInputResult(ChatDraftInputStatus.SEND_GESTURE_REJECTED, submission.name)
                 }
@@ -232,6 +164,98 @@ internal class MomoDraftTransactionController(
             onLog("AI 发送前校验异常：${failure.javaClass.simpleName}")
             ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "SEND_PRECONDITION_EXCEPTION")
         }
+    }
+
+    private data class SendControlResolution(
+        val bounds: ScreenRect? = null,
+        val failure: ChatDraftInputResult? = null
+    )
+
+    /** One resolver for initial submission and fresh pre-platform target proof. */
+    private fun resolveSendControl(root: AccessibilityNodeInfo, expectedText: String,
+                                   log: Boolean = true): SendControlResolution {
+        val inputs = root.findAccessibilityNodeInfosByViewId(MomoChatPageContract.CHAT_COMPOSER_VIEW_ID).orEmpty()
+        val writableInputs = inputs.filter { node ->
+            node.viewIdResourceName == MomoChatPageContract.CHAT_COMPOSER_VIEW_ID &&
+                node.isEditable && node.isEnabled && node.isVisibleToUser && !node.isPassword
+        }
+        if (writableInputs.size != 1) {
+            inputs.forEach { node -> runCatching { node.recycle() } }
+            return SendControlResolution(failure = ChatDraftInputResult(
+                ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "INPUT_IDENTITY_CHANGED"))
+        }
+        val input = writableInputs.single()
+        val inputText = draftInputText(input)
+        if (inputText != expectedText) {
+            val state = MomoSendControlEligibility.observeComposer(
+                inputText, expectedText, input.isShowingHintText, eligibleButtonCount = 0
+            )
+            if (log) onLog("AI 输入状态观察：state=${state.name}；inputMatched=false；不覆盖当前输入")
+            inputs.forEach { node -> runCatching { node.recycle() } }
+            return SendControlResolution(failure = ChatDraftInputResult(
+                ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "DRAFT_CHANGED_BEFORE_SEND"))
+        }
+        // Momo displays message_btn_sendtext only when the composer contains text.
+        // Absence is not proof of an empty composer: the verified input above is authoritative.
+        val sendCandidates = SEND_CONTROL_VIEW_ID_SUFFIXES.flatMap { suffix ->
+            root.findAccessibilityNodeInfosByViewId("$targetPackage:id/$suffix").orEmpty()
+        }
+        val composerParent = input.parent
+        val bounds = try {
+            val sendNodes = try {
+                sendCandidates.distinctBy { node ->
+                    "${node.viewIdResourceName}|${node.hashCode()}"
+                }.filter { node ->
+                    val parent = if (node.viewIdResourceName == MomoSendControlEligibility.TEXT_SEND_VIEW_ID) {
+                        node.parent
+                    } else null
+                    try {
+                        val sharesEditorParent = parent != null && composerParent != null &&
+                            parent == composerParent &&
+                            parent.viewIdResourceName == MomoSendControlEligibility.EDITOR_LAYOUT_VIEW_ID
+                        val label = node.text?.toString().orEmpty() + " " +
+                            node.contentDescription?.toString().orEmpty()
+                        MomoSendControlEligibility.accepts(
+                            viewId = node.viewIdResourceName,
+                            className = node.className?.toString(),
+                            label = label,
+                            visible = node.isVisibleToUser,
+                            enabled = node.isEnabled,
+                            clickable = node.isClickable,
+                            sharesEditorParent = sharesEditorParent
+                        )
+                    } finally {
+                        runCatching { parent?.recycle() }
+                    }
+                }
+            } finally {
+                runCatching { composerParent?.recycle() }
+            }
+            val observedState = MomoSendControlEligibility.observeComposer(
+                inputText, expectedText, input.isShowingHintText, sendNodes.size
+            )
+            if (log) onLog("AI 输入状态观察：state=${observedState.name}；inputMatched=true；" +
+                "validSendControls=${sendNodes.size}；不记录输入正文")
+            if (sendNodes.isEmpty()) {
+                return SendControlResolution(failure = ChatDraftInputResult(
+                    ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY"))
+            }
+            if (sendNodes.size != 1) {
+                return SendControlResolution(failure = ChatDraftInputResult(
+                    ChatDraftInputStatus.SEND_CONTROL_AMBIGUOUS, "SEND_CONTROL_AMBIGUOUS"))
+            }
+            val rect = Rect()
+            sendNodes.single().getBoundsInScreen(rect)
+            ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
+        } finally {
+            inputs.forEach { node -> runCatching { node.recycle() } }
+            sendCandidates.forEach { node -> runCatching { node.recycle() } }
+        }
+        if (bounds.isEmpty) {
+            return SendControlResolution(failure = ChatDraftInputResult(
+                ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_BOUNDS_INVALID"))
+        }
+        return SendControlResolution(bounds = bounds)
     }
 
     private fun draftInputText(input: AccessibilityNodeInfo): String =

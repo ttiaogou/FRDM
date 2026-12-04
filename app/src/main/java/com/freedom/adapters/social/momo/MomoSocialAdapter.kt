@@ -432,7 +432,7 @@ internal class MomoSocialAdapter(
         activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) }
     )
 
-    // A single short-lived dispatch capability, not a second media workflow or task owner.
+    // One short-lived exact-command capability for media or text, not a task owner.
     private val activeAlbumSelectorPermit = AtomicReference<MomoAlbumGesturePermit?>(null)
 
     override fun isDetailActivity(activityClass: String): Boolean =
@@ -5694,8 +5694,97 @@ internal class MomoSocialAdapter(
         gesturePolicy = gesturePolicy,
         isAiReplyUiOperationOwned = isAiReplyUiOperationOwned,
         isBoundAiReplyUiOperationOwned = isBoundAiReplyUiOperationOwned,
-        sendTapDurationMs = SEND_TAP_DURATION_MS
+        sendTapDurationMs = SEND_TAP_DURATION_MS,
+        submitBoundSend = ::submitBoundTextSend
     )
+
+    /** Same single command capability used by media actions; no second send owner. */
+    private fun submitBoundTextSend(
+        request: GestureIntentRequest, target: ChatDraftInputTarget, targetStillCurrent: () -> Boolean,
+        onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit
+    ): GestureSubmission {
+        val lease = target.taskLease ?: return GestureSubmission.DEFERRED_NOT_READY
+        val window = target.nodeTarget.window
+        fun ownsWrite(): Boolean = isAiReplyUiOperationOwned() &&
+            isBoundAiReplyUiOperationOwned(lease) && captureOcrTaskLease() == lease
+        if (window.windowId < 0 || window.packageName != targetPackage ||
+            request.executionContext.targetWindow != window || request.executionContext.taskLease != lease ||
+            !ownsWrite() || accessibilityGateway.currentGestureWindow() != window
+        ) return GestureSubmission.DEFERRED_NOT_READY
+        val permit = MomoAlbumGesturePermit(
+            transactionId = request.id, expectedWindow = window,
+            currentWindow = accessibilityGateway::currentGestureWindow,
+            ownsTransaction = ::ownsWrite, commandId = request.id,
+            targetStillCurrent = targetStillCurrent, transactionChildAction = true,
+            textSendLease = lease
+        )
+        if (!activeAlbumSelectorPermit.compareAndSet(null, permit))
+            return GestureSubmission.DEFERRED_NOT_READY
+        val submission = runCatching {
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    activeAlbumSelectorPermit.get() === permit && permit.matchesCommand(commandId) &&
+                        ownsWrite() && permit.matchesWindow(accessibilityGateway.currentGestureWindow()) &&
+                        permit.confirmsCurrentTarget()
+
+                override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
+                    if (!permit.matchesCommand(result.commandId) ||
+                        !activeAlbumSelectorPermit.compareAndSet(permit, null)) return
+                    // Diagnostic capture does not own the business terminal callback.
+                    if (result.status == GestureExecutionStatus.DEFERRED) runCatching {
+                        recordTextSendDispatchBlocked(permit, result.commandId, "GESTURE_NOT_DISPATCHED")
+                    }
+                    onGestureResult(result)
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (submission != GestureSubmission.ACCEPTED) {
+            activeAlbumSelectorPermit.compareAndSet(permit, null)
+            if (submission == GestureSubmission.DEFERRED_NOT_READY) runCatching {
+                recordTextSendDispatchBlocked(permit, request.id, "GESTURE_NOT_DISPATCHED")
+            }
+        }
+        return submission
+    }
+
+    /** Actual readiness rejection, before the dispatcher returns DEFERRED. */
+    internal fun onBoundTextSendReadinessRejected(commandId: String, readiness: com.freedom.core.runtime.TargetAppReadinessSnapshot) {
+        val permit = activeAlbumSelectorPermit.get()?.takeIf {
+            it.textSendLease != null && it.matchesCommand(commandId)
+        } ?: return
+        recordTextSendDispatchBlocked(permit, commandId,
+            if (readiness.activityClass.isBlank()) "SEND_ACTIVITY_OR_TARGET_NOT_CONFIRMED"
+            else "SEND_PAGE_NOT_READY")
+    }
+
+    /** Unified exact-trigger ingress: a missing Activity is physical evidence only,
+     * never invented from the node tree or used to authorize another command. */
+    private fun recordTextSendDispatchBlocked(permit: MomoAlbumGesturePermit, commandId: String, reason: String) {
+        val lease = permit.textSendLease ?: return
+        val runId = diagnostics.activeRunId() ?: return
+        if (!permit.matchesCommand(commandId) || captureOcrTaskLease() != lease ||
+            !permit.claimTextSendFault()) return
+        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
+            permit.matchesWindow(it) && it.windowId >= 0 && it.packageName == targetPackage &&
+                captureOcrTaskLease() == lease && diagnostics.activeRunId() == runId
+        }
+        if (captureOcrTaskLease() != lease || diagnostics.activeRunId() != runId) return
+        val sequence = diagnostics.recordPageAnomalyTrigger(runId, RunDiagnosticInput(
+            eventType = "TEXT_SEND_DISPATCH_BLOCKED",
+            level = RunLogLevel.WARN, category = RunLogCategory.GESTURE,
+            component = "AiTextSendAdmission", message = "Text send command was not dispatched",
+            taskId = lease.taskId, traceId = commandId, actionId = commandId,
+            requestGeneration = lease.runGeneration, result = "NOT_DISPATCHED", reason = reason,
+            windowId = window?.windowId, packageName = window?.packageName,
+            activityClass = window?.activityClass, pageGeneration = window?.generation,
+            windowGeneration = window?.generation, inputOrigin = "TEXT_SEND_ADMISSION",
+            inputOriginEvidence = if (window != null) "LIVE_WINDOW_AT_TRIGGER_INGRESS" else null,
+            evidenceMissingReason = if (window == null) "TRIGGER_WINDOW_NOT_CURRENT" else null
+        ))
+        if (sequence != null && window != null && captureOcrTaskLease() == lease)
+            captureAnomalyPage(lease.taskId, lease.runGeneration,
+                "TEXT_SEND_DISPATCH_BLOCKED:$reason", expectedTriggerSequence = sequence)
+    }
 
     override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult =
         draftTransaction.writeDraft(target, expectedText, text)

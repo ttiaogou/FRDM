@@ -59,7 +59,9 @@ internal object MomoOcrVisualSymbolGuard {
     const val UNCERTAIN_SYMBOL_ONLY = OcrUncertaintyMarkers.UNCERTAIN_SYMBOL_ONLY
 
     /**
-     * Detects compact, saturated color components from the already-cropped message body.
+     * Detects compact chromatic foreground components in the already-cropped message body.
+     * A measured uniform surface and its neutral-ink compositing are not glyph evidence.
+     * Unexplained pixels retain the existing conservative component and token checks.
      * pixelAt must return ARGB. The caller owns the source bitmap and its lifetime.
      */
     fun detectColorRegions(
@@ -68,6 +70,11 @@ internal object MomoOcrVisualSymbolGuard {
         pixelAt: (x: Int, y: Int) -> Int
     ): List<OcrVisualRect> {
         if (width < MIN_IMAGE_EDGE || height < MIN_IMAGE_EDGE) return emptyList()
+        val surface = observedUniformSurface(width, height, pixelAt)
+        fun isVisualColor(x: Int, y: Int): Boolean {
+            val pixel = pixelAt(x, y)
+            return isSaturatedPixel(pixel) && surface?.explains(pixel) != true
+        }
         val visited = BooleanArray(width * height)
         val queue = IntArray(width * height)
         val regions = ArrayList<OcrVisualRect>()
@@ -77,7 +84,7 @@ internal object MomoOcrVisualSymbolGuard {
                 val start = y * width + x
                 if (visited[start]) continue
                 visited[start] = true
-                if (!isSaturatedPixel(pixelAt(x, y))) continue
+                if (!isVisualColor(x, y)) continue
 
                 var head = 0
                 var tail = 0
@@ -107,7 +114,7 @@ internal object MomoOcrVisualSymbolGuard {
                             val next = ny * width + nx
                             if (visited[next]) continue
                             visited[next] = true
-                            if (isSaturatedPixel(pixelAt(nx, ny))) queue[tail++] = next
+                            if (isVisualColor(nx, ny)) queue[tail++] = next
                         }
                     }
                 }
@@ -425,6 +432,71 @@ internal object MomoOcrVisualSymbolGuard {
             codePoint == 0xFE0E ||
             codePoint == 0xFE0F ||
             codePoint == 0x200D
+
+    /** A measured flat surface and its observed neutral ink, not a message-type decision. */
+    private data class UniformSurfaceInk(val red: Int, val green: Int, val blue: Int, val ink: Int) {
+        fun explains(argb: Int): Boolean {
+            if ((argb ushr 24) != 255) return false
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            val span = maxOf(red, green, blue) - ink
+            val contribution = when (maxOf(red, green, blue)) {
+                red -> r - ink
+                green -> g - ink
+                else -> b - ink
+            }
+            if (contribution !in 0..span) return false
+            // RGB compositing of the two observed endpoints, allowing one 8-bit rounding step.
+            return kotlin.math.abs((r - ink) * span - contribution * (red - ink)) <= span &&
+                kotlin.math.abs((g - ink) * span - contribution * (green - ink)) <= span &&
+                kotlin.math.abs((b - ink) * span - contribution * (blue - ink)) <= span
+        }
+    }
+
+    private fun observedUniformSurface(
+        width: Int, height: Int, pixelAt: (x: Int, y: Int) -> Int
+    ): UniformSurfaceInk? {
+        val base = pixelAt(0, 0)
+        if ((base ushr 24) != 255 || !isSaturatedPixel(base) ||
+            pixelAt(width - 1, 0) != base || pixelAt(0, height - 1) != base ||
+            pixelAt(width - 1, height - 1) != base
+        ) return null
+        // A surface must be measured on every edge, not inferred from OCR confidence or hue.
+        fun supported(matches: Int, length: Int) = matches * 100L >= length * 95L
+        if (!supported((0 until width).count { pixelAt(it, 0) == base }, width) ||
+            !supported((0 until width).count { pixelAt(it, height - 1) == base }, width) ||
+            !supported((0 until height).count { pixelAt(0, it) == base }, height) ||
+            !supported((0 until height).count { pixelAt(width - 1, it) == base }, height)
+        ) return null
+        val red = (base ushr 16) and 0xFF
+        val green = (base ushr 8) and 0xFF
+        val blue = base and 0xFF
+        val minChannel = minOf(red, green, blue)
+        val neutralHistogram = IntArray(256)
+        var surfacePixels = 0
+        var neutralPixels = 0
+        for (y in 0 until height) for (x in 0 until width) {
+            val pixel = pixelAt(x, y)
+            if (pixel == base) {
+                surfacePixels++
+            } else if ((pixel ushr 24) == 255) {
+                val r = (pixel ushr 16) and 0xFF
+                val g = (pixel ushr 8) and 0xFF
+                val b = pixel and 0xFF
+                if (r == g && g == b && r < minChannel) {
+                    neutralHistogram[r]++
+                    neutralPixels++
+                }
+            }
+        }
+        if (surfacePixels * 2L <= width.toLong() * height) return null
+        val ink = neutralHistogram.indices.maxByOrNull { neutralHistogram[it] } ?: return null
+        if (neutralHistogram[ink] < MIN_COLOR_PIXELS ||
+            neutralHistogram[ink] * 10L < neutralPixels * 9L
+        ) return null
+        return UniformSurfaceInk(red, green, blue, ink)
+    }
 
     private fun isSaturatedPixel(argb: Int): Boolean {
         val alpha = (argb ushr 24) and 0xFF

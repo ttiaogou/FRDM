@@ -319,8 +319,13 @@ internal class MomoChatPageInspector(
                         val inboxBounds = Rect()
                         val inboxBoundsValid = runCatching { node.getBoundsInScreen(inboxBounds) }.isSuccess &&
                             inboxBounds.right > inboxBounds.left && inboxBounds.bottom > inboxBounds.top
-                        if (inboxBoundsValid && safeBoolean { node.isScrollable } &&
-                            safeBoolean { node.isEnabled } && safeInt { node.childCount } > 0
+                        // A short, fully visible inbox can expose no scroll actions. Its
+                        // structural identity and readable rows do not depend on scrollability.
+                        if (MomoChatListSessionPolicy.isReadableInboxRecyclerView(
+                                boundsValid = inboxBoundsValid,
+                                enabled = safeBoolean { node.isEnabled },
+                                childCount = safeInt { node.childCount }
+                            )
                         ) inboxRecyclerViewUsableCount++
                     }
                     if (viewId.endsWith("tab_title") && className == "android.widget.TextView" &&

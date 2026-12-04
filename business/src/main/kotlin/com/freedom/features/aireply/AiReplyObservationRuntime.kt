@@ -198,13 +198,18 @@ class AiReplyObservationRuntime(
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) },
     /** Requests an independent read of a held greeting route; never grants write authority. */
     private val onVerifiedGreetingEntryRouteRecheck: () -> Boolean = { false },
-    /** Diagnostic-only exact trigger ingress; no UI or recovery authority. */
+    /** Existing exact page-fault ingress for startup and message-read faults; no UI authority. */
     private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog,
     /** Source evidence is supplied only after the existing greeting binding is revalidated. */
     private val onRecoveredGreetingSendTransaction: (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) ->
         ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) },
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null }
 ) {
+    // Diagnostic-only correlation, not a read/recovery state owner. At most one
+    // blocked admission per current visit/window; the unified Incident store owns lifecycle.
+    private var lastMessageReadFault: RunDiagnosticInput? = null
+    private var lastMessageReadFaultCapturedAtMillis = Long.MIN_VALUE
+
     /** Observes only already-admitted task boundaries; never changes business decisions. */
     private fun recordBusinessBoundary(fact: BusinessCycleBoundary, taskId: String, reason: String) {
         runCatching {
@@ -6162,7 +6167,9 @@ class AiReplyObservationRuntime(
         taskOwnership.markPrivateQuotaReturnReady(sendConfirmationId)
         onLog("AI 发送成功记录：已确认发送并更新实际发送账本")
         if (!currentSessionReadCaptured) {
-            onLog("AI 会话返回门禁[CHAT_SAMPLE_NOT_PERSISTED]：发送已确认；样本归档失败不阻止安全返回")
+            // A visit-local capture flag is not an archive attempt or a write result.
+            // Actual archive errors are reported where the archive operation is performed.
+            onLog("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;sampleCaptured=false;returnContinues=true")
         }
         scheduleReturnToSessionList(snapshot)
         return true
@@ -6228,6 +6235,12 @@ class AiReplyObservationRuntime(
                         (linkedVisit == null && countUpdate.status != ContactSendRecordStatus.DUPLICATE)
                     if (!newQuotaCredit) {
                         onLog("PAIRED_QUOTA[HISTORICAL_RECEIPT_NO_NEW_CREDIT] status=${countUpdate.status.name};returnStillRequired=true")
+                    }
+                    if (countUpdate.status == ContactSendRecordStatus.DUPLICATE) {
+                        // A duplicate durable receipt does not require a second sample archive
+                        // to finish its return. Do not infer whether an earlier archive ran.
+                        onLog("PRIVATE_COMPLETION HISTORICAL_SAMPLE_SETTLEMENT;receiptReused=true;" +
+                            "repeatArchiveRequired=false;sampleCaptured=$currentSessionReadCaptured")
                     }
                     if (newQuotaCredit && (verifiedObservedReply ||
                             (!observedVisit && currentSessionCandidate?.unreadStatus == ChatUnreadStatus.UNREAD))) {
@@ -6945,12 +6958,9 @@ class AiReplyObservationRuntime(
             return
         }
         if ((privateDetail || greetingDetail) && !batch.ocrAttempted && batch.ocrTargets.isNotEmpty()) {
-            if (!isSendConfirmationPending() && !isSendControlRecoveryPending() &&
-                !isConversationDraftPending() && !batch.hasResolvedEffectiveTailOwnership()
-            ) {
-                scheduleUnresolvedMessageTailRecheck(batch, greetingDetail)
-                return
-            }
+            // Collect the already positive body targets before judging the latest-message
+            // decision. An unresolved observation cannot forbid read-only OCR; draft/send
+            // admission below still requires fresh page, target and ownership evidence.
             if (privateDetail && !observedDetail) {
                 val preOcrIdentity = if (currentWindowOnlyFallback) null else runCatching {
                     resolveConversationIdentity(currentSessionCandidate?.contactIdentity, snapshot.chatTitleText)
@@ -7063,10 +7073,13 @@ class AiReplyObservationRuntime(
             ) {
                 // The adapter reacquires structure before OCR. If that later observation
                 // has an unresolved suffix, re-enter the structural stage, not a blind OCR retry.
-                scheduleUnresolvedMessageTailRecheck(batch, greetingDetail)
+                scheduleUnresolvedMessageTailRecheck(batch, snapshot, greetingDetail)
                 return
             }
             logDraftReadDecision(batch, draftAdmission.reason, draftAdmission.detail)
+            if (draftAdmission.recoveryAction == VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK) {
+                recordMessageReadFault(batch, snapshot, draftAdmission.reason, draftAdmission.detail)
+            }
             // Count only independent, matching visual-tail observations in this visit.
             // Actual OCR failures and missing structural evidence keep the old recovery path.
             val stableVisual = messageReadCoordinator.observeStableVisualReadFailure(batch, draftAdmission)
@@ -7117,6 +7130,11 @@ class AiReplyObservationRuntime(
                 }
                 return
             }
+            if (draftAdmission.recoveryAction == VisibleDraftContext.RecoveryAction.VERIFY_STABLE_VISUAL) {
+                // A normal visual observation is not a fault; only an exhausted, still
+                // blocked deferral needs live fault evidence.
+                recordMessageReadFault(batch, snapshot, draftAdmission.reason, draftAdmission.detail)
+            }
             onLog("AI 消息复读停止：${draftAdmission.reason}；detail=${draftAdmission.detail}；" +
                 "nextAction=${draftAdmission.recoveryAction}；已达两次快速重试上限，不猜测内容")
             onLog("AI 会话返回门禁[OCR_READ_NOT_CONFIRMED]：消息证据仍不完整；保留当前聊天页")
@@ -7131,6 +7149,9 @@ class AiReplyObservationRuntime(
         }
 
         messageReadCoordinator.clearStableVisualReadFailure()
+        if (draftTargetConfirmed && draftAdmission.accepted) {
+            settleMessageReadFault(batch, snapshot)
+        }
         if (privateDetail && draftAdmission.accepted) {
             messageReadCoordinator.draftReadRetries = 0
         }
@@ -7340,11 +7361,12 @@ class AiReplyObservationRuntime(
             sessionManagerState == SessionManagerState.READING_SESSION && !currentSessionReadCaptured
         ) {
             val contactIdentity = identity
-            val sampleIndex = runCatching {
+            val sampleResult = runCatching {
                 chatSessionManagementPort.persistChatSample(
                     snapshot, batch, currentSessionName, contactIdentity
                 )
-            }.getOrDefault(0)
+            }
+            val sampleIndex = sampleResult.getOrDefault(0)
             // 当前行的绑定缺失时，已先通过昵称找回先前采集的平台联系人ID。
             // 用同一已解析身份保存消息并加载历史，不因本次行快照缺少ID而丢失上下文。
             val verifiedContactIdentity = contactIdentity?.takeIf {
@@ -7362,8 +7384,12 @@ class AiReplyObservationRuntime(
             privateMessagesTraversalTaskExecutor.setSessionReadCaptured(sampleIndex > 0)
             if (sampleIndex > 0) {
                 onLog("AI 会话管理：聊天样本已保存；样本序号=$sampleIndex；消息=${batch.messages.size}；OCR区域=${batch.ocrTargets.size}；方向不明=${batch.messages.count { it.direction == com.freedom.features.aireply.domain.message.ChatMessageDirection.UNKNOWN }}")
+            } else if (sampleResult.isFailure) {
+                onLog("AI 会话管理[CHAT_SAMPLE_CALL_FAILED]：样本归档调用异常；仍保持只读模式")
             } else {
-                onLog("AI 会话管理：聊天样本保存失败或当前存储会话不可用；仍保持只读模式")
+                // The Int port also returns zero when no archive session is available.
+                // An absent index cannot identify a concrete write failure.
+                onLog("AI 会话管理[CHAT_SAMPLE_CALL_NO_INDEX]：归档调用已结束；未返回有效样本序号；仍保持只读模式")
             }
             scheduleReturnToSessionList(snapshot)
         }
@@ -10716,10 +10742,91 @@ class AiReplyObservationRuntime(
             "resolvedTail=${batch.hasResolvedEffectiveTailOwnership()};rows=$rows")
     }
 
+    /** Exact admission evidence. Only the first observation requests a live tree;
+     * subsequent independent failures merge in the same unified incident. */
+    private fun recordMessageReadFault(
+        batch: ChatMessageBatch, snapshot: ChatPageSnapshot, reason: String, detail: String
+    ) {
+        runCatching {
+            val taskId = if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID
+            if (!sessionRunStarted || !isAiReplyActive() || !ownsTask(taskId)) return
+            val window = snapshot.messageListTarget?.window?.takeIf {
+                it.packageName == targetPackage() && it.packageName == snapshot.packageName &&
+                    it.activityClass == snapshot.activityClass && it.generation == snapshot.windowGeneration &&
+                    it.windowId >= 0 && it.generation > 0L && !it.activityClass.isNullOrBlank() &&
+                    batch.windowSessionKey == windowSessionKey(snapshot)
+            }
+            val prior = lastMessageReadFault
+            val visit = messageReadCoordinator.draftVisitToken
+            val run = currentRunGeneration()
+            val sameScope = prior != null && prior.traceId == visit && prior.taskId == taskId &&
+                prior.requestGeneration == run && prior.windowId == (window?.windowId ?: -1) &&
+                prior.pageGeneration == (window?.generation ?: -1L) &&
+                prior.activityClass == window?.activityClass && prior.packageName == snapshot.packageName
+            // The fallback observation identity may contain a window/session string.
+            // Hash it; never emit raw session/title or message payload as diagnostic metadata.
+            val observation = java.util.UUID.nameUUIDFromBytes(
+                "$visit|${batch.effectiveObservationBatchId}".toByteArray(Charsets.UTF_8)).toString()
+            if (sameScope && (prior?.observationId == observation ||
+                    batch.capturedAtMillis <= lastMessageReadFaultCapturedAtMillis)) return
+            if (!sameScope && prior != null) retireMessageReadFault()
+            val input = RunDiagnosticInput(
+                eventType = "AI_MESSAGE_READ_BLOCKED", level = RunLogLevel.WARN,
+                category = RunLogCategory.TASK, component = "AiReplyMessageRead",
+                message = "Message read admission blocked;detail=$detail;status=${batch.status.name};" +
+                    "ocrAttempted=${batch.ocrAttempted};rawRows=${batch.rowClassifications.size};" +
+                    "effectiveRows=${batch.effectiveRows.size};ocrTargets=${batch.ocrTargets.size}",
+                taskId = taskId, traceId = visit, requestGeneration = run, observationId = observation,
+                reason = reason, result = "READ_BLOCKED", currentState = batch.status.name,
+                packageName = snapshot.packageName, activityClass = window?.activityClass,
+                windowId = window?.windowId ?: -1, pageGeneration = window?.generation ?: -1L,
+                windowGeneration = window?.generation ?: -1L, inputOrigin = "MESSAGE_READ_ADMISSION",
+                inputOriginEvidence = if (sameScope) "RECHECK_OBSERVATION" else "FAULT_AT_TRIGGER",
+                evidenceMissingReason = if (window == null) "TRIGGER_WINDOW_UNCONFIRMED" else null
+            )
+            lastMessageReadFault = input
+            lastMessageReadFaultCapturedAtMillis = batch.capturedAtMillis
+            if (sameScope) onDiagnosticLog(input) else onStartupPageFault(input)
+        }
+    }
+
+    /** A read becoming admissible is not a model success, send receipt or task completion. */
+    private fun settleMessageReadFault(batch: ChatMessageBatch, snapshot: ChatPageSnapshot) {
+        val prior = lastMessageReadFault ?: return
+        val taskId = if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID
+        val window = snapshot.messageListTarget?.window ?: return
+        if (prior.traceId != messageReadCoordinator.draftVisitToken || prior.taskId != taskId ||
+            prior.requestGeneration != currentRunGeneration() || prior.windowId != window.windowId ||
+            prior.pageGeneration != window.generation || prior.packageName != window.packageName ||
+            prior.activityClass != window.activityClass || batch.windowSessionKey != windowSessionKey(snapshot)
+        ) return
+        val observation = java.util.UUID.nameUUIDFromBytes(
+            "${prior.traceId}|${batch.effectiveObservationBatchId}".toByteArray(Charsets.UTF_8)).toString()
+        if (observation == prior.observationId ||
+            batch.capturedAtMillis <= lastMessageReadFaultCapturedAtMillis) return
+        lastMessageReadFault = null
+        lastMessageReadFaultCapturedAtMillis = Long.MIN_VALUE
+        runCatching { onDiagnosticLog(prior.copy(eventType = "AI_MESSAGE_READ_ADMITTED",
+            level = RunLogLevel.INFO, reason = "READ_ADMISSION_VERIFIED", result = "READ_ADMITTED",
+            message = "Fresh message read admitted;not a send receipt", observationId = observation,
+            inputOriginEvidence = "FRESH_ADMISSION_VERIFIED", currentState = batch.status.name)) }
+    }
+
+    private fun retireMessageReadFault() {
+        val prior = lastMessageReadFault ?: return
+        lastMessageReadFault = null
+        lastMessageReadFaultCapturedAtMillis = Long.MIN_VALUE
+        runCatching { onDiagnosticLog(prior.copy(eventType = "AI_MESSAGE_READ_INTERRUPTED",
+            level = RunLogLevel.INFO, reason = "READ_VISIT_RETIRED", result = "VISIT_RETIRED",
+            message = "Read visit retired without proof of successful admission",
+            inputOriginEvidence = "VISIT_RETIRED")) }
+    }
+
     /** Fresh structural observations already precede OCR in both owned task flows. */
-    private fun scheduleUnresolvedMessageTailRecheck(batch: ChatMessageBatch, greeting: Boolean) {
+    private fun scheduleUnresolvedMessageTailRecheck(batch: ChatMessageBatch, snapshot: ChatPageSnapshot, greeting: Boolean) {
         messageReadCoordinator.clearStableVisualReadFailure()
         logDraftReadDecision(batch, "LATEST_EFFECTIVE_ROW_UNCONFIRMED", "STRUCTURE_RECHECK")
+        recordMessageReadFault(batch, snapshot, "LATEST_EFFECTIVE_ROW_UNCONFIRMED", "STRUCTURE_RECHECK")
         if (greeting) scheduleReceivedGreetingsRecoveryRetry("MESSAGE_TAIL_STRUCTURE_RECHECK")
         else schedulePrivatePreSendReadRetry("MESSAGE_TAIL_STRUCTURE_RECHECK")
     }
@@ -10788,6 +10895,7 @@ class AiReplyObservationRuntime(
     private fun invalidateMessageReadTransaction(): Unit = messageReadCoordinator.invalidateMessageReadTransaction()
 
     private fun invalidatePendingMessageRead(retainGreetingVisit: Boolean = false) {
+        retireMessageReadFault()
         messageReadCoordinator.clearGreetingModelFailureRetry()
         messageReadCoordinator.renewVisit()
         if (!retainGreetingVisit) receivedGreetingsTaskFlow.clearGreetingVisit()

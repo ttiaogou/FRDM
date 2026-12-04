@@ -1039,7 +1039,7 @@ class AiSafeConversationTextTest {
     @Test fun l08bGraphicTailDoesNotPoisonIndependentRowProjections() {
         val first = msg("今晚有空吗", MessageContentQuality.VERIFIED, 3)
         val graphic = msg("", MessageContentQuality.AMBIGUOUS, 4).copy(id = "graphic",
-            logicalMessageId = "graphic", type = ChatMessageType.UNKNOWN, content = null,
+            logicalMessageId = "graphic", type = ChatMessageType.IMAGE, content = null,
             bounds = ScreenRect(0, 40, 100, 70))
         val textTokens = listOf(OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.RECOGNIZED,
             "今晚有空吗", OcrTokenSource.OCR_LINE, 0, line))
@@ -1054,6 +1054,7 @@ class AiSafeConversationTextTest {
             ocrTextProjectionsByRowIndex = mapOf(3 to OcrTextProjection("今晚有空吗",
                 OcrTextProjectionStatus.COMPLETE, listOf(0), emptyList())))
         assertEquals(first, VisibleDraftContext.replyTarget(batch))
+        assertNull(VisibleDraftContext.replyTarget(batch.copy(messages = listOf(first, graphic.copy(type = ChatMessageType.UNKNOWN)))))
         assertEquals(listOf("今晚有空吗"), VisibleDraftContext.build(batch)!!.messages.map { it.content })
         assertNull(VisibleDraftContext.build(batch.copy(ocrTextProjectionsByRowIndex = emptyMap())))
         assertNull(VisibleDraftContext.build(batch.copy(ocrTokensByRowIndex = mapOf(4 to graphicTokens))))
@@ -2009,7 +2010,7 @@ class VisibleDraftContextTest {
     @Test fun l08bConsecutiveIncomingVisualTailAllowsOnlyCurrentVerifiedText() {
         val earlier = message(10).copy(observationRowIndex = 0, content = "今晚有空吗")
         val later = message(30).copy(observationRowIndex = 1, content = "一起吃饭")
-        val visual = message(50).copy(observationRowIndex = 2, type = ChatMessageType.UNKNOWN,
+        val visual = message(50).copy(observationRowIndex = 2, type = ChatMessageType.IMAGE,
             content = null, contentQuality = MessageContentQuality.AMBIGUOUS)
         val sticker = message(70).copy(observationRowIndex = 3, type = ChatMessageType.EMOJI,
             content = null, contentQuality = MessageContentQuality.UNVERIFIED)
@@ -2035,13 +2036,14 @@ class VisibleDraftContextTest {
     }
 
     @Test fun l08cStableVisualDeferralRequiresCompleteClassifiedTailNotAnOcrFailure() {
-        val visual = message(30).copy(observationRowIndex = 1, type = ChatMessageType.UNKNOWN,
+        val visual = message(30).copy(observationRowIndex = 1, type = ChatMessageType.IMAGE,
             content = null, contentQuality = MessageContentQuality.AMBIGUOUS)
         val earlier = message(10).copy(observationRowIndex = 0, direction = ChatMessageDirection.OUTGOING)
         val complete = batch(earlier, visual).copy(completeTailRowBounds = visual.bounds)
         fun key(value: ChatMessageBatch) = VisibleDraftContext.stableVisualDeferralKey(value,
             VisibleDraftContext.assess(value))
         val original = requireNotNull(key(complete))
+        assertNull(key(complete.copy(messages = listOf(earlier, visual.copy(type = ChatMessageType.UNKNOWN)))))
         assertEquals(original, key(complete.copy(ocrSampleTextByRowIndex = mapOf(1 to "安"))))
         assertEquals(original, key(complete.copy(ocrSampleTextByRowIndex = mapOf(1 to "方"))))
         assertNull(key(complete.copy(status = MessageReadStatus.OCR_FAILED)))
@@ -2333,7 +2335,7 @@ class VisibleDraftFlowTest {
         for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
             val f = Fixture()
             val incoming = f.batch.messages.single().copy(observationRowIndex = 0)
-            val graphic = incoming.copy(id = "graphic", type = ChatMessageType.UNKNOWN,
+            val graphic = incoming.copy(id = "graphic", type = ChatMessageType.IMAGE,
                 content = null, contentQuality = MessageContentQuality.AMBIGUOUS,
                 observationRowIndex = 1, bounds = ScreenRect(0, 40, 100, 70))
             val original = f.batch.copy(messages = listOf(incoming), completeTailRowBounds = incoming.bounds)
@@ -2348,7 +2350,7 @@ class VisibleDraftFlowTest {
             assertEquals(1, f.calls)
             assertFalse(f.coordinator.generateVisibleDraft(batch, f.snapshot, taskId = taskId))
             assertTrue(f.logs.any { it.startsWith("AI_CONTEXT_ADMISSION ") &&
-                it.contains("type=UNKNOWN;") && it.contains("accepted=false;reason=UNSUPPORTED_MESSAGE_TYPE") })
+                it.contains("type=IMAGE;") && it.contains("accepted=false;reason=UNSUPPORTED_MESSAGE_TYPE") })
         }
     }
 

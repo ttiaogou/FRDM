@@ -31,7 +31,9 @@ data class ChatMessageCandidate(
     val identityBubbleBounds: ScreenRect? = null,
     val identityAvatarBounds: ScreenRect? = null,
     /** A positively observed message row with unresolved non-text content; not an unrecognized UI row. */
-    val retainUnknownRow: Boolean = false
+    val retainUnknownRow: Boolean = false,
+    /** Positive platform body + sender-layout evidence; legacy candidates stay conservative. */
+    val bodyOwnershipConfirmed: Boolean = false
 ) {
     override fun toString(): String =
         "ChatMessageCandidate(rowIndex=$rowIndex,typeHint=$typeHint," +
@@ -70,8 +72,10 @@ class ChatMessageParser(
 
         ordered.forEachIndexed { orderedIndex, candidate ->
             val normalizedText = normalizeText(candidate.text)
-            val system = candidate.isSystemMessage || isKnownSystemText(normalizedText)
-            val filteredText = normalizedText.takeUnless(::isMetadataOnlyText)
+            val system = candidate.isSystemMessage || candidate.typeHint == ChatMessageType.SYSTEM ||
+                (!candidate.bodyOwnershipConfirmed && isKnownSystemText(normalizedText))
+            val filteredText = if (candidate.bodyOwnershipConfirmed) normalizedText
+                else normalizedText.takeUnless(::isMetadataOnlyText)
             val type = when {
                 system -> ChatMessageType.SYSTEM
                 candidate.typeHint != ChatMessageType.UNKNOWN -> candidate.typeHint

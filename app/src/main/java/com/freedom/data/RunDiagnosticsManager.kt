@@ -1539,7 +1539,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
                 RunLogCategory.TASK, RunLogCategory.INPUT) ||
             RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR"
-        if (!eligible) return
+        if (!eligible || (RunIncidentEvidencePolicy.isMessageReadBlocked(event) &&
+                event.inputOriginEvidence != "FAULT_AT_TRIGGER")) return
         val now = SystemClock.elapsedRealtime()
         val expired = state.pendingPageAnomalies.values.filterNot {
             matchesRecentPageTrigger(it, null, now)

@@ -39,7 +39,9 @@ enum class ChatDraftInputStatus {
 data class ChatDraftInputResult(
     val status: ChatDraftInputStatus,
     /** Stable non-sensitive diagnostic code; never contains message text or node contents. */
-    val reasonCode: String = status.name
+    val reasonCode: String = status.name,
+    /** Queue admission is not dispatch. A terminal result must settle this accepted attempt. */
+    val awaitsTerminalGestureResult: Boolean = false
 ) {
     val succeeded: Boolean
         get() = status == ChatDraftInputStatus.WRITTEN ||
@@ -62,7 +64,8 @@ interface ChatDraftInputPort {
 interface ChatDraftSendPort {
     fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult
 
-    /** Terminal action evidence is only an observation signal, never proof of a sent message. */
+    /** Terminal action evidence distinguishes definite non-dispatch from possible dispatch.
+     * It never proves a sent message. A queued result must set awaitsTerminalGestureResult. */
     fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
