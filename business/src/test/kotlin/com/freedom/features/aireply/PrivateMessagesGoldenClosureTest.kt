@@ -1407,24 +1407,28 @@ class PrivateMessagesGoldenClosureTest {
         }
 
         fun recoveredDuplicateReceiptGroupCannotConfirmOriginalVisit() {
-            for (duplicate in listOf(true, false)) {
+            for (fault in listOf("duplicate", "missing-time", "wrong-owner", "missing-lease", "none")) {
                 val segments = SegmentLedger()
                 val tasks = TaskLedger()
                 val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+                if (fault != "missing-lease") f.activatePrivateHistory()
+                val ownerKey = "a".repeat(64)
                 val conversation = requireNotNull(f.snapshot.conversationIdentityKey())
                 val records = ReplySegmentTaskFactory.create("original-request", conversation,
                     listOf("first", "second"), 100L)
                 records.forEach { record ->
                     segments.save(record.copy(status = ReplySegmentTaskStatus.SENT,
-                        confirmationId = if (duplicate) "same-receipt" else "receipt-" + record.segmentIndex,
-                        sendRequestKey = "owner-key"))
+                        sentAt = if (fault == "missing-time") null else 110L + record.segmentIndex,
+                        confirmationId = if (fault == "duplicate") "same-receipt" else "receipt-" + record.segmentIndex,
+                        sendRequestKey = ownerKey))
                 }
-                tasks.save(ReplyTaskRecord("owner-key", conversation, "original-logical-message", "revision",
+                tasks.save(ReplyTaskRecord(ownerKey, conversation, "original-logical-message", "revision",
                     ReplyTaskStatus.SENT, "original-request", 110L))
-                val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L)
-                assertEquals(if (duplicate) SendConfirmationResult.UNKNOWN else SendConfirmationResult.CONFIRMED,
+                val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L,
+                    if (fault == "wrong-owner") "b".repeat(64) else ownerKey)
+                assertEquals(if (fault != "none") SendConfirmationResult.UNKNOWN else SendConfirmationResult.CONFIRMED,
                     result.status)
-                assertEquals(if (duplicate) null else "receipt-1", result.finalSendConfirmationId)
+                assertEquals(if (fault != "none") null else "receipt-1", result.finalSendConfirmationId)
                 assertEquals(0, f.calls)
                 assertTrue(f.inputWriteTargets.isEmpty())
             }
@@ -1594,6 +1598,11 @@ class PrivateMessagesGoldenClosureTest {
             var emptyFailuresRemaining = 0
             var emptyFinishReason: String? = "stop"
             var now = 0L
+            private val historyTaskOwner = TaskCoordinator(UiOperationOwnershipCoordinator())
+            private var historyLease: TaskLease? = null
+            fun activatePrivateHistory() {
+                historyLease = requireNotNull(historyTaskOwner.tryAcquire(AiDecisionTaskIds.PRIVATE_MESSAGES, 1L))
+            }
             val window = WindowRef("pkg", "activity", 7, 21)
             val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
                 10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
@@ -1660,6 +1669,7 @@ class PrivateMessagesGoldenClosureTest {
                 sendPort = sendPort,
                 replySegmentTaskRepository = segmentRepository,
                 replyTaskRepository = taskRepository,
+                captureTaskLease = { historyLease },
                 onPreSendModelFailure = { preSendFailures.add(it) },
                 onModelNoSendTerminal = { noSendTerminals.add(it) },
                 policyRegistry = policyRegistry,

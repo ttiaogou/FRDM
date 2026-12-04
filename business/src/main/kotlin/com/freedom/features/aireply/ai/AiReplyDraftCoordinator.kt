@@ -123,6 +123,7 @@ class AiReplyDraftCoordinator(
     private val captureGreetingPreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
     /** Private-message flow uses the same pre-send diff baseline contract. */
     private val capturePrivatePreSendOutgoingKeys: (ChatDraftInputTarget) -> Set<String>? = { null },
+    private val requestIdFactory: () -> UUID = UUID::randomUUID,
     private val onDiagnosticLog: (RunDiagnosticInput) -> Unit = { onLog(it.message) }
 ) {
     private val pending = AtomicBoolean(false)
@@ -682,7 +683,7 @@ class AiReplyDraftCoordinator(
                 runCatching { inputPort.verifyDraft(target, "") }.getOrNull()?.status != ChatDraftInputStatus.VERIFIED
             ) return reject("DRAFT_INPUT_RETRY_REQUIRES_FRESH_EMPTY_UNCHANGED_CHAT")
         }
-        val requestId = UUID.randomUUID().toString()
+        val requestId = requestIdFactory().toString()
         val taskRecord = ReplyTaskRecord(
             requestKey = dedupeKey,
             conversationKey = dedupeConversationKey,
@@ -907,7 +908,7 @@ class AiReplyDraftCoordinator(
                     "reason=${evaluation.status.reasonCode}；draftPresent=false"
             )
             evaluation.callDiagnostics?.let { diagnostics ->
-                onLog("AI 模型调用失败：requestId=${safeLog(requestId)}；" +
+                onLog("AI 模型调用失败：requestId=$requestId；" +
                     "provider=${safeLog(configuration.provider.name)}；modelHash=${diagnosticHash(configuration.modelName)}；" +
                     "elapsedMs=${(nowMillis() - callStartedAt).coerceAtLeast(0L)}；${diagnostics.logFields()}")
             }
@@ -1070,7 +1071,6 @@ class AiReplyDraftCoordinator(
             "reasonHash=${diagnosticHash(decision.reason)}；" +
             "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
             "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
-            "rawReason=${decision.reason}；rawReasonDetail=${decision.reasonDetail.orEmpty()}；" +
             "provider=${safeLog(decision.provider)}；modelHash=${diagnosticHash(decision.model)}；" +
             "finishReason=${AiModelCallDiagnostics.safeFinishReason(decision.finishReason)}；" +
             "contextMessages=${context.messages.size}；" +
@@ -1082,7 +1082,9 @@ class AiReplyDraftCoordinator(
             val noSendReason = "MODEL_BUSINESS_${decision.action.name}"
             onLog(
                 "AI 模型有效无发送决策：requestId=$requestId；action=${decision.action.name}；" +
-                    "reason=${decision.reason}；reasonDetail=${decision.reasonDetail.orEmpty()}；" +
+                    "reasonHash=${diagnosticHash(decision.reason)}；" +
+                    "reasonDetailPresent=${!decision.reasonDetail.isNullOrBlank()}；" +
+                    "reasonDetailLength=${decision.reasonDetail?.length ?: 0}；" +
                     "draftPresent=${!decision.draft.isNullOrBlank()}；attempt=$emptyRetryAttempt"
             )
             if (!validNoSendRetryAttempt && emptyRetryAttempt == 0 &&
@@ -1098,7 +1100,7 @@ class AiReplyDraftCoordinator(
                 requestId, requestGeneration, "SUCCEEDED", "MODEL_DECISION_${decision.action.name}"
             )
             if (validNoSendRetryAttempt && noUsableDraft) {
-                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reason=${decision.reason}；触发既有三问号兜底")
+                onLog("AI 第二次提交未返回可用草稿：requestId=$requestId；reasonHash=${diagnosticHash(decision.reason)}；触发既有三问号兜底")
                 startLocalConservativeReply(
                     target = target,
                     requestGeneration = requestGeneration,
@@ -1245,6 +1247,16 @@ class AiReplyDraftCoordinator(
         val parsedMessages = ReplyMessageSegments.parse(conservativeDraft).messages
         if (parsedMessages.isEmpty()) {
             finish("LOCAL_CONSERVATIVE_REPLY_EMPTY", requestGeneration)
+            return
+        }
+        // A local fallback is a usable draft, not a successful remote model result.
+        // Its original request must reach the same durable draft-ready state before any input.
+        val ledgerReady = runCatching {
+            updateTaskStatus(ReplyTaskStatus.MODEL_COMPLETED, requestGeneration)
+        }.getOrDefault(false)
+        if (!ledgerReady) {
+            onLog("AI 本地保守策略[LEDGER_NOT_READY]：回复任务状态未持久化；禁止写入和发送")
+            finish("LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY", requestGeneration)
             return
         }
         if (!persistMessageSegmentTasks(
@@ -2891,7 +2903,8 @@ class AiReplyDraftCoordinator(
                     reasonCode.startsWith("DRAFT_VERIFY_") ||
                     reasonCode.startsWith("DRAFT_SEND_") ||
                     reasonCode == "LOCAL_CONSERVATIVE_REPLY_EMPTY" ||
-                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED")
+                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_CONTEXT_CHANGED" ||
+                    reasonCode == "LOCAL_CONSERVATIVE_REPLY_LEDGER_NOT_READY")
         }
         val technicalPreSendFailure = reasonCode in setOf(
             "DRAFT_GENERATION_FAILED", "BACKGROUND_EXECUTOR_REJECTED",

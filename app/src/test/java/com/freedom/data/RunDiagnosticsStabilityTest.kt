@@ -1494,7 +1494,8 @@ class AiModelFailureDiagnosticsTest {
         assertEquals(listOf(2_500L), fixture.delays.filter { it in listOf(2_500L, 6_000L) })
         assertEquals("", fixture.text)
         assertEquals(listOf("？？？"), fixture.sentTexts)
-        assertEquals(1, fixture.writeCount)
+        assertEquals(3, fixture.writeCount)
+        assertEquals(listOf("？", "？？", "？？？"), fixture.writtenPrefixes)
         assertEquals(1, fixture.sendCount)
         assertTrue(fixture.coordinator.isSendConfirmationPending)
         assertFalse(fixture.coordinator.isPending)
@@ -1517,7 +1518,7 @@ class AiModelFailureDiagnosticsTest {
                 ScreenRect(0, 10, 100, 30), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)),
             1, 1, false, 1L, completeTailRowBounds = ScreenRect(0, 10, 100, 30))
         var now = 100L
-        // Capture the actual generated request at the gateway; the stable coordinator has no UUID factory seam.
+        val fixedId = java.util.UUID.fromString("01234567-89ab-4cde-8f01-a13900000000")
         val observedRequestIds = mutableListOf<String>()
         val coordinator = AiReplyDraftCoordinator(
             configurationRepository = object : AiModelConfigurationRepository {
@@ -1547,7 +1548,7 @@ class AiModelFailureDiagnosticsTest {
                         return gateway.decide(request)
                     }
                 }
-            } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now })
+            } }, backgroundExecutor = Executor { it.run() }, nowMillis = { now }, requestIdFactory = { fixedId })
         val accepted = coordinator.generateVisibleDraft(batch, snapshot)
         assertTrue(logs.joinToString("\n"), accepted)
         val log = logs.single { it.startsWith("AI 模型调用失败：") }
@@ -1559,6 +1560,7 @@ class AiModelFailureDiagnosticsTest {
         assertTrue(log.contains("safeCode=HTTP_401_UNAUTHORIZED"))
         val requestId = log.substringAfter("requestId=").substringBefore("；")
         val expectedRequestId = observedRequestIds.single()
+        assertEquals(fixedId.toString(), expectedRequestId)
         assertEquals(expectedRequestId, java.util.UUID.fromString(expectedRequestId).toString())
         assertEquals("Generated trace UUID must not be redacted", expectedRequestId, requestId)
         val executionLog = logs.single { it.startsWith("AI 程序执行状态：") }
@@ -1581,6 +1583,7 @@ class AiModelFailureDiagnosticsTest {
         private val tasks = mutableListOf<() -> Unit>()
         var text = ""
         var writeCount = 0
+        val writtenPrefixes = mutableListOf<String>()
         val sendCount: Int get() = sentTexts.size
         private val window = WindowRef("pkg", "activity", 7, 21)
         val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
@@ -1607,6 +1610,7 @@ class AiModelFailureDiagnosticsTest {
                     if (this@EmptyHttpRecoveryFixture.text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.INPUT_NOT_EMPTY)
                     this@EmptyHttpRecoveryFixture.text = text
                     writeCount++
+                    writtenPrefixes += text
                     return ChatDraftInputResult(ChatDraftInputStatus.WRITTEN)
                 }
                 override fun verifyDraft(target: ChatDraftInputTarget, expectedText: String) =

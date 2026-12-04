@@ -1481,11 +1481,27 @@ class DraftInputFlowTest {
     @Test fun editsAndFailuresStopWithoutOverwriting() {
         for (status in listOf(null, ChatDraftInputStatus.STALE_CHAT, ChatDraftInputStatus.INPUT_NOT_FOUND, ChatDraftInputStatus.TEXT_MISMATCH)) {
             val input = Input(); val scheduler = Scheduler(); val coordinator = startAdmittedDraftInput(input, scheduler)
-                if (status == null) input.text = "user edit" else input.failure = status
+            if (status == null) input.text = "user edit" else input.failure = status
             scheduler.next()
             assertEquals(1, input.writes.size)
-            assertTrue(scheduler.tasks.isEmpty())
-            if (status == null) assertEquals("user edit", input.text)
+            if (status == ChatDraftInputStatus.STALE_CHAT || status == ChatDraftInputStatus.INPUT_NOT_FOUND) {
+                assertEquals(1, scheduler.tasks.size)
+                scheduler.next()
+                assertEquals(1, input.writes.size)
+                assertEquals("abc", input.text)
+                assertEquals(1, scheduler.tasks.size)
+                input.failure = null
+                scheduler.next()
+                assertEquals(1, input.writes.size)
+                scheduler.next()
+                assertEquals(listOf("" to "abc", "abc" to "abcdef"), input.writes)
+                scheduler.next()
+                assertTrue(scheduler.tasks.isEmpty())
+            } else {
+                assertTrue(scheduler.tasks.isEmpty())
+                if (status == null) assertEquals("user edit", input.text)
+                else assertEquals("abc", input.text)
+            }
         }
     }
 
@@ -2122,6 +2138,11 @@ class VisibleDraftFlowTest {
         var emptyFailuresRemaining = 0
         var emptyFinishReason: String? = "stop"
         var now = 0L
+        private val historyTaskOwner = TaskCoordinator(UiOperationOwnershipCoordinator())
+        private var historyLease: TaskLease? = null
+        fun activatePrivateHistory() {
+            historyLease = requireNotNull(historyTaskOwner.tryAcquire(AiDecisionTaskIds.PRIVATE_MESSAGES, 1L))
+        }
         val window = WindowRef("pkg", "activity", 7, 21)
         val snapshot = ChatPageSnapshot("pkg", "activity", ChatPageKind.CHAT_DETAIL_CANDIDATE,
             10, 1, 1, 1, 1, false, NodeTarget(window, NodePath(listOf(1))),
@@ -2188,6 +2209,7 @@ class VisibleDraftFlowTest {
             sendPort = sendPort,
             replySegmentTaskRepository = segmentRepository,
             replyTaskRepository = taskRepository,
+            captureTaskLease = { historyLease },
             onPreSendModelFailure = { preSendFailures.add(it) },
             onModelNoSendTerminal = { noSendTerminals.add(it) },
             policyRegistry = policyRegistry,
@@ -3131,9 +3153,11 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertTrue(f.coordinator.deferPrivateUnconfirmedSendForManualReturn())
+        f.activatePrivateHistory()
+        val originalKey = tasks.records.values.single().requestKey
         val record = segments.records.values.single()
         segments.save(record.copy(sendAttemptStartedAt = null))
-        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L)
+        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L, originalKey)
         assertEquals(SendConfirmationResult.UNKNOWN, result.status)
         assertNull(result.finalSendConfirmationId)
         assertEquals(record.status, segments.records.values.single().status)
@@ -3144,15 +3168,17 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+        f.activatePrivateHistory()
+        val ownerKey = "a".repeat(64)
         val conversation = f.snapshot.conversationIdentityKey()!!
         val record = ReplySegmentTaskFactory.create("legacy-archive", conversation, listOf("sent"), 100L).single()
         val archiveId = java.security.MessageDigest.getInstance("SHA-256")
             .digest("legacy-archive|$conversation|UNCERTAIN_ARCHIVED".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        segments.save(record.copy(status = ReplySegmentTaskStatus.SENT, confirmationId = archiveId, sendRequestKey = "owner-key"))
-        tasks.save(ReplyTaskRecord("owner-key", conversation, "original-logical-message", "revision",
+        segments.save(record.copy(status = ReplySegmentTaskStatus.SENT, sentAt = 110L, confirmationId = archiveId, sendRequestKey = ownerKey))
+        tasks.save(ReplyTaskRecord(ownerKey, conversation, "original-logical-message", "revision",
             ReplyTaskStatus.SENT, "legacy-archive", 110L))
-        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L)
+        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L, ownerKey)
         assertEquals(SendConfirmationResult.UNKNOWN, result.status)
         assertNull(result.finalSendConfirmationId)
         assertEquals(archiveId, segments.records.values.single().confirmationId)
@@ -3169,16 +3195,18 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertTrue(f.coordinator.deferPrivateUnconfirmedSendForManualReturn())
+        f.activatePrivateHistory()
+        val originalKey = tasks.records.values.single().requestKey
         val outgoing = ChatMessage("historical-new-outgoing", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val after = f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 101L)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(after, f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(after, f.snapshot, 50L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 102L), f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 102L), f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
-        val confirmed = f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 103L), f.snapshot, 50L)
+        val confirmed = f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 103L), f.snapshot, 50L, originalKey)
         assertEquals(SendConfirmationResult.CONFIRMED, confirmed.status)
         assertTrue(confirmed.finalSendConfirmationId?.isNotBlank() == true)
         assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
@@ -3250,21 +3278,23 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertTrue(f.coordinator.deferPrivateUnconfirmedSendForManualReturn())
+        f.activatePrivateHistory()
+        val originalKey = tasks.records.values.single().requestKey
         val outgoing = ChatMessage("historical-new-outgoing", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好\n呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val after = f.batch.copy(messages = listOf(outgoing), capturedAtMillis = 101L)
         // Rehydrate the journal, then reject the non-exact OCR text.
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(after, f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(after, f.snapshot, 50L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 102L), f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(after.copy(capturedAtMillis = 102L), f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
         val exact = after.copy(messages = listOf(outgoing.copy(content = "你好呀")), capturedAtMillis = 103L)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(exact, f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(exact, f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
-        val confirmed = f.coordinator.confirmSendTransaction(exact.copy(capturedAtMillis = 104L), f.snapshot, 50L)
+        val confirmed = f.coordinator.confirmSendTransaction(exact.copy(capturedAtMillis = 104L), f.snapshot, 50L, originalKey)
         assertEquals(SendConfirmationResult.CONFIRMED, confirmed.status)
         assertTrue(confirmed.finalSendConfirmationId?.isNotBlank() == true)
         assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
@@ -3350,18 +3380,20 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch.copy(messages = listOf(old) + f.batch.messages), f.snapshot))
         f.drain()
         assertTrue(f.coordinator.deferPrivateUnconfirmedSendForManualReturn())
+        f.activatePrivateHistory()
+        val originalKey = tasks.records.values.single().requestKey
         val oldWrapped = old.copy(content = "你好\n呀", bounds = ScreenRect(0, 40, 100, 100), observationRowIndex = 3)
         val oldObservation = wrappedSendBatch(f, oldWrapped, 101L)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(oldObservation, f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(oldObservation, f.snapshot, 50L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(oldObservation.copy(capturedAtMillis = 102L), f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(oldObservation.copy(capturedAtMillis = 102L), f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
         val fresh = wrappedSendBatch(f, oldWrapped.copy(id = "new-row"), 103L)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(fresh, f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(fresh, f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
-        val confirmed = f.coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 104L), f.snapshot, 50L)
+        val confirmed = f.coordinator.confirmSendTransaction(fresh.copy(capturedAtMillis = 104L), f.snapshot, 50L, originalKey)
         assertEquals(SendConfirmationResult.CONFIRMED, confirmed.status)
         assertTrue(confirmed.finalSendConfirmationId?.isNotBlank() == true)
         assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
@@ -3378,20 +3410,22 @@ class VisibleDraftFlowTest {
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
         f.drain()
         assertTrue(f.coordinator.deferPrivateUnconfirmedSendForManualReturn())
+        f.activatePrivateHistory()
+        val originalKey = tasks.records.values.single().requestKey
         val record = segments.records.values.single()
         segments.save(record.copy(preSendOutgoingKeyHashes = emptySet()))
         val outgoing = ChatMessage("new-row", ChatMessageDirection.OUTGOING, ChatMessageType.TEXT,
             "你好\n呀", ScreenRect(0, 40, 100, 100), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY,
             MessageContentQuality.VERIFIED, observationRowIndex = 3)
         val wrapped = wrappedSendBatch(f, outgoing, 101L)
-        assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendTransaction(wrapped, f.snapshot, 50L).status)
+        assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendTransaction(wrapped, f.snapshot, 50L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING,
-            f.coordinator.confirmSendTransaction(wrapped.copy(capturedAtMillis = 102L), f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(wrapped.copy(capturedAtMillis = 102L), f.snapshot, 50L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.SENT_UNCONFIRMED, segments.records.values.single().status)
         val exact = wrapped.copy(messages = listOf(outgoing.copy(content = "你好呀")), capturedAtMillis = 103L)
-        assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendTransaction(exact, f.snapshot, 50L).status)
+        assertEquals(SendConfirmationResult.WAITING, f.coordinator.confirmSendTransaction(exact, f.snapshot, 50L, originalKey).status)
         assertEquals(SendConfirmationResult.CONFIRMED,
-            f.coordinator.confirmSendTransaction(exact.copy(capturedAtMillis = 104L), f.snapshot, 50L).status)
+            f.coordinator.confirmSendTransaction(exact.copy(capturedAtMillis = 104L), f.snapshot, 50L, originalKey).status)
         assertEquals(1, submitted)
     }
 
@@ -3480,12 +3514,14 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val f = Fixture(segmentRepository = segments, taskRepository = tasks)
+        f.activatePrivateHistory()
+        val ownerKey = "a".repeat(64)
         val conversation = f.snapshot.conversationIdentityKey()!!
         val record = ReplySegmentTaskFactory.create("original-request", conversation, listOf("sent"), 100L).single()
-        segments.save(record.copy(status = ReplySegmentTaskStatus.SENT, confirmationId = "actual-final-receipt", sendRequestKey = "owner-key"))
-        tasks.save(ReplyTaskRecord("owner-key", conversation, "original-logical-message", "revision",
+        segments.save(record.copy(status = ReplySegmentTaskStatus.SENT, sentAt = 110L, confirmationId = "actual-final-receipt", sendRequestKey = ownerKey))
+        tasks.save(ReplyTaskRecord(ownerKey, conversation, "original-logical-message", "revision",
             ReplyTaskStatus.SENT, "original-request", 110L))
-        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L)
+        val result = f.coordinator.confirmSendTransaction(f.batch, f.snapshot, 50L, ownerKey)
         assertEquals(SendConfirmationResult.CONFIRMED, result.status)
         assertEquals("actual-final-receipt", result.finalSendConfirmationId)
         assertEquals(0, f.calls)
@@ -4186,6 +4222,7 @@ class VisibleDraftFlowTest {
         val tasks = TaskLedger()
         var submitted = 0
         val first = Fixture(submittedSendPort { submitted++ }, segments, tasks)
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         assertEquals(1, submitted)
@@ -4201,15 +4238,18 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val outgoing = ChatMessage("new-outgoing", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val afterSend = restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)
-        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(afterSend, restored.snapshot).status)
+        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(afterSend, restored.snapshot, 1L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(
-            afterSend.copy(capturedAtMillis = 3L), restored.snapshot).status)
+            afterSend.copy(capturedAtMillis = 3L), restored.snapshot, 1L, originalKey).status)
         val terminal = restored.coordinator.confirmSendTransaction(
-            afterSend.copy(capturedAtMillis = 4L), restored.snapshot)
+            afterSend.copy(capturedAtMillis = 4L), restored.snapshot, 1L, originalKey)
         assertEquals(SendConfirmationResult.CONFIRMED, terminal.status)
         assertTrue(terminal.finalSendConfirmationId?.isNotBlank() == true)
         assertEquals(ReplySegmentTaskStatus.SENT, segments.records.values.single().status)
@@ -4219,7 +4259,7 @@ class VisibleDraftFlowTest {
         assertEquals(0, restored.calls)
         val recoveryEvents = restored.logs.filter { it.startsWith("AI 消息发送链路：") }
         val recovered = recoveryEvents.single { traceField(it, "eventType") == "MESSAGE_SEND_REHYDRATED" }
-        assertEquals("UNKNOWN", traceField(recovered, "taskId"))
+        assertEquals(AiDecisionTaskIds.PRIVATE_MESSAGES, traceField(recovered, "taskId"))
         assertEquals("RECOVERED_SYNTHETIC", traceField(recovered, "sendAttemptOrigin"))
         assertEquals("READ_ONLY_RECOVERY", traceField(recovered, "reasonCode"))
         assertEquals(1, recoveryEvents.count { traceField(it, "eventType") == "MESSAGE_SEND_COMPLETED" })
@@ -4237,6 +4277,7 @@ class VisibleDraftFlowTest {
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
             }, segments, tasks)
+            first.now = 1L
             assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
             first.drain()
             assertEquals(1, submitted)
@@ -4260,9 +4301,12 @@ class VisibleDraftFlowTest {
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
             }, segments, tasks)
+            restored.activatePrivateHistory()
+            restored.now = 1L
+            val originalKey = tasks.records.values.single().requestKey
             for (time in 3L..5L) {
                 val waiting = restored.coordinator.confirmSendTransaction(
-                    restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = time), restored.snapshot)
+                    restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = time), restored.snapshot, 1L, originalKey)
                 assertEquals(SendConfirmationResult.WAITING, waiting.status)
                 assertNull(waiting.finalSendConfirmationId)
                 assertTrue(restored.coordinator.isConversationReturnBlocked)
@@ -4274,7 +4318,7 @@ class VisibleDraftFlowTest {
             assertTrue(segments.attemptedSentReceipts.all { it == originalReceipt })
             segments.rejectSentUpdate = false
             val terminal = restored.coordinator.confirmSendTransaction(
-                restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 6L), restored.snapshot)
+                restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 6L), restored.snapshot, 1L, originalKey)
             assertEquals(SendConfirmationResult.CONFIRMED, terminal.status)
             assertEquals(originalReceipt, terminal.finalSendConfirmationId)
             assertEquals(originalReceipt, segments.records.values.single().confirmationId)
@@ -4302,6 +4346,7 @@ class VisibleDraftFlowTest {
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
         }, segments, tasks)
         val initial = first.batch.copy(messages = first.batch.messages + listOf(old))
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(initial, first.snapshot))
         first.drain()
         assertTrue(segments.records.values.single().preSendOutgoingKeyHashes.isNotEmpty())
@@ -4314,12 +4359,15 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val current = restored.batch.copy(messages = listOf(old), capturedAtMillis = 2L)
-        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(current, restored.snapshot).status)
+        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(current, restored.snapshot, 1L, originalKey).status)
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendTransaction(
-            current.copy(capturedAtMillis = 3L), restored.snapshot).status)
+            current.copy(capturedAtMillis = 3L), restored.snapshot, 1L, originalKey).status)
         assertEquals(SendConfirmationResult.UNKNOWN, restored.coordinator.confirmSendTransaction(
-            current.copy(capturedAtMillis = 4L), restored.snapshot).status)
+            current.copy(capturedAtMillis = 4L), restored.snapshot, 1L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.UNKNOWN, segments.records.values.single().status)
         assertEquals(0, repeated)
         assertFalse(restored.coordinator.generateVisibleDraft(restored.batch, restored.snapshot))
@@ -4329,6 +4377,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val first = Fixture(submittedSendPort(), segments, tasks)
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         first.coordinator.resetForRuntimeReset()
@@ -4338,12 +4387,15 @@ class VisibleDraftFlowTest {
             sendChatTitleHash = null, sendRequestKey = null
         )
         val restored = Fixture(segmentRepository = segments, taskRepository = tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val outgoing = ChatMessage("new-outgoing", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         assertEquals(SendConfirmationResult.UNKNOWN, restored.coordinator.confirmSendTransaction(
             restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L),
-            restored.snapshot).status)
+            restored.snapshot, 1L, originalKey).status)
         assertEquals(ReplySegmentTaskStatus.UNKNOWN, segments.records.values.single().status)
         assertTrue(restored.logs.any { it.contains("UNRESOLVED_EVIDENCE") })
     }
@@ -4359,6 +4411,7 @@ class VisibleDraftFlowTest {
             }
         }, segments, tasks)
         first.modelOutput = """{"action":"REPLY","reason":"OK","draft":"第一\n第二"}"""
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         assertEquals(listOf("第一"), sends)
@@ -4370,20 +4423,23 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val firstOutgoing = ChatMessage("first-out", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "第一", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val firstBatch = restored.batch.copy(messages = listOf(firstOutgoing), capturedAtMillis = 2L)
-        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(firstBatch, restored.snapshot))
+        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(firstBatch, restored.snapshot, 1L, originalKey))
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
-            firstBatch.copy(capturedAtMillis = 3L), restored.snapshot))
+            firstBatch.copy(capturedAtMillis = 3L), restored.snapshot, 1L, originalKey))
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
-            firstBatch.copy(capturedAtMillis = 4L), restored.snapshot))
+            firstBatch.copy(capturedAtMillis = 4L), restored.snapshot, 1L, originalKey))
         assertEquals(listOf("第一"), sends)
         assertEquals(listOf(ReplySegmentTaskStatus.SENT, ReplySegmentTaskStatus.CREATED),
             segments.records.values.map { it.status })
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
-            firstBatch.copy(capturedAtMillis = 5L), restored.snapshot))
+            firstBatch.copy(capturedAtMillis = 5L), restored.snapshot, 1L, originalKey))
         restored.drain()
         assertEquals(listOf("第一", "第二"), sends)
         val secondOutgoing = ChatMessage("second-out", ChatMessageDirection.OUTGOING,
@@ -4391,7 +4447,7 @@ class VisibleDraftFlowTest {
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val last = restored.coordinator.confirmSendTransaction(
             firstBatch.copy(messages = listOf(firstOutgoing, secondOutgoing), capturedAtMillis = 6L),
-            restored.snapshot)
+            restored.snapshot, 1L, originalKey)
         assertEquals(SendConfirmationResult.CONFIRMED, last.status)
         assertTrue(last.finalSendConfirmationId?.isNotBlank() == true)
         assertEquals(listOf(ReplySegmentTaskStatus.SENT, ReplySegmentTaskStatus.SENT),
@@ -4497,6 +4553,7 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         assertEquals(1, originalSends)
@@ -4510,12 +4567,15 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val outgoing = ChatMessage("new-outgoing", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val after = restored.batch.copy(messages = listOf(outgoing), capturedAtMillis = 2L)
         fun confirm(batch: ChatMessageBatch): SendConfirmationResult =
-            restored.coordinator.confirmSendTransaction(batch, restored.snapshot).status
+            restored.coordinator.confirmSendTransaction(batch, restored.snapshot, 1L, originalKey).status
 
         assertEquals(SendConfirmationResult.WAITING, confirm(after)) // Rehydrate only.
         assertEquals(SendConfirmationResult.WAITING, confirm(after.copy(capturedAtMillis = 3L)))
@@ -4541,6 +4601,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val first = Fixture(submittedSendPort(), segments, tasks)
+        first.now = 1L
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
         first.drain()
         first.coordinator.resetForRuntimeReset()
@@ -4551,21 +4612,24 @@ class VisibleDraftFlowTest {
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
         }, segments, tasks)
+        restored.activatePrivateHistory()
+        restored.now = 1L
+        val originalKey = tasks.records.values.single().requestKey
         val bubble = ChatMessage("bubble", ChatMessageDirection.OUTGOING,
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 10, 100, 30),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val valid = restored.batch.copy(messages = listOf(bubble), capturedAtMillis = 2L)
-        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(valid, restored.snapshot))
+        assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(valid, restored.snapshot, 1L, originalKey))
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
-            valid.copy(capturedAtMillis = 3L), restored.snapshot))
+            valid.copy(capturedAtMillis = 3L), restored.snapshot, 1L, originalKey))
         // Unrelated page generation must invalidate the pending proof, not complete the send.
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
             valid.copy(windowSessionKey = "pkg|99|99|conversation=unrelated", capturedAtMillis = 4L),
-            restored.snapshot))
+            restored.snapshot, 1L, originalKey))
         assertEquals(SendConfirmationResult.WAITING, restored.coordinator.confirmSendResult(
-            valid.copy(capturedAtMillis = 5L), restored.snapshot))
+            valid.copy(capturedAtMillis = 5L), restored.snapshot, 1L, originalKey))
         assertEquals(SendConfirmationResult.CONFIRMED, restored.coordinator.confirmSendResult(
-            valid.copy(capturedAtMillis = 6L), restored.snapshot))
+            valid.copy(capturedAtMillis = 6L), restored.snapshot, 1L, originalKey))
         assertEquals(0, resent)
     }
 
