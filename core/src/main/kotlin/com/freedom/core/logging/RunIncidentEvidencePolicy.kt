@@ -111,9 +111,49 @@ object RunIncidentEvidencePolicy {
             (event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
             event.pageGeneration == event.windowGeneration
 
+    private val pageFaultCategories = setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
+        RunLogCategory.TASK, RunLogCategory.INPUT)
+
+    /** Only an explicitly scoped typed failure may acquire a diagnostic window at ingress.
+     * Existing OCR/model/send evidence and producer-supplied identity are never overwritten.
+     * The Android registration must independently check the live run and lease.
+     */
+    fun isPageFaultIngressCandidate(input: RunDiagnosticInput): Boolean =
+        !isBrowseAdmissionTrigger(input) && input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+            input.category in pageFaultCategories &&
+            input.component !in setOf("AiModel", "AiSend", "OcrManager", "OcrPlugin", "ChatOcrEvidence",
+                "AiReplyMessageRead", "AiTextSendAdmission", "UnifiedRecovery") &&
+            input.requestGeneration != null && !input.taskId.isNullOrBlank() &&
+            input.taskId !in setOf("UNKNOWN", "NONE") &&
+            input.windowId == null && input.pageGeneration == null && input.windowGeneration == null &&
+            input.packageName == null && input.activityClass == null &&
+            input.inputOrigin == null && input.inputOriginEvidence == null &&
+            input.evidencePhase == null && input.capturedAtEpochMs == null
+
+    fun attachPageFaultIngressWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
+        if (isPageFaultIngressCandidate(input) && window.packageName.isNotBlank() &&
+            window.packageName != "UNKNOWN" && window.windowId >= 0 && window.generation >= 0L
+        ) input.copy(packageName = window.packageName, activityClass = window.activityClass,
+            windowId = window.windowId, pageGeneration = window.generation,
+            windowGeneration = window.generation, inputOrigin = "PAGE_FAULT_TRIGGER_WINDOW",
+            inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
+        else input
+
+    fun hasOwnedPageFaultIngressEvidence(event: RunDiagnosticEvent): Boolean =
+        hasOwnedBrowseAdmissionEvidence(event) || (!isBrowseAdmissionTrigger(event) &&
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+            event.category in pageFaultCategories &&
+            event.inputOrigin == "PAGE_FAULT_TRIGGER_WINDOW" &&
+            event.inputOriginEvidence == "LIVE_WINDOW_AT_TRIGGER_INGRESS" &&
+            event.requestGeneration != null && event.taskId !in setOf("", "UNKNOWN", "NONE", event.runId) &&
+            !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
+            (event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
+            event.pageGeneration == event.windowGeneration)
+
     fun hasWindowOnlyTriggerEvidence(event: RunDiagnosticEvent): Boolean =
         hasWindowOnlyRecoveryEvidence(event) ||
-            ((hasTextSendTriggerWindowEvidence(event) || hasOwnedBrowseAdmissionEvidence(event)) && event.activityClass.isNullOrBlank())
+            ((hasTextSendTriggerWindowEvidence(event) || hasOwnedPageFaultIngressEvidence(event)) && event.activityClass.isNullOrBlank())
 
     /** Full producer window identity is enough to nominate a page-evidence read,
      * irrespective of the diagnostic category. Never infer a missing field. */
@@ -166,11 +206,24 @@ object RunIncidentEvidencePolicy {
         }
     }
 
+    /** Export delivery is a non-page transaction, not a fault of the foreground business.
+     * Only the explicit typed producer may select this evidence disposition.
+     */
+    fun isNonPageExport(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "CollectionExport" && event.taskId == "COLLECTION_EXPORT" &&
+            event.category == RunLogCategory.ARCHIVE && event.eventType.startsWith("EXPORT_") &&
+            event.windowId == null && event.pageGeneration == null && event.windowGeneration == null &&
+            event.packageName == null && event.activityClass == null
+
     fun transactionKey(event: RunDiagnosticEvent): TransactionKey? {
         if (event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED) return null
         val task = known(event.taskId, event.runId) ?: return null
         val trace = known(event.traceId, event.runId) ?: known(event.actionId, event.runId) ?: return null
         val family = when {
+            isNonPageExport(event) &&
+                trace.matches(Regex("export-[0-9]{8}-[0-9]{6}-[0-9]{3}")) &&
+                event.requestId == trace && event.actionId == trace -> "EXPORT"
             isBrowseAdmissionIdentity(event.component, event.eventType, event.taskId,
                 event.requestGeneration, trace) -> "BROWSE_CARD_ADMISSION"
             event.component == "UnifiedRecovery" && event.eventType.startsWith("RECOVERY_TRANSACTION_") -> "RECOVERY"
@@ -204,6 +257,13 @@ object RunIncidentEvidencePolicy {
     fun outcome(event: RunDiagnosticEvent, key: TransactionKey): Outcome? {
         if (transactionKey(event) != key) return null
         return when (key.family) {
+            "EXPORT" -> when {
+                event.eventType == "EXPORT_COMPLETED" && event.result == "SUCCEEDED" -> Outcome.RESOLVED
+                event.eventType == "EXPORT_COMPLETED" && event.result == "PARTIAL" -> Outcome.UNRESOLVED
+                event.eventType == "EXPORT_CANCELLED" && event.result == "CANCELLED" -> Outcome.INTERRUPTED
+                event.eventType == "EXPORT_RETRY_REQUESTED" && event.result == "SUCCEEDED" -> Outcome.RECOVERING
+                else -> null
+            }
             "BROWSE_CARD_ADMISSION" -> when {
                 event.result == "DETAIL_CONFIRMED" && event.level == RunLogLevel.INFO -> Outcome.RESOLVED
                 event.result == "INTERRUPTED" && event.level == RunLogLevel.INFO -> Outcome.INTERRUPTED

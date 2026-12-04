@@ -554,6 +554,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
                 RunIncidentEvidencePolicy.verifyBrowseAdmissionWindow(input, window)
             } ?: input
+        } else if (RunIncidentEvidencePolicy.isPageFaultIngressCandidate(input)) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                RunIncidentEvidencePolicy.attachPageFaultIngressWindow(input, window)
+            } ?: input
         } else input
         val associatedInput = current.businessCycleEvidence.observe(scopedInput) ?: return
         // The accepted recovery opening is emitted by the existing authority

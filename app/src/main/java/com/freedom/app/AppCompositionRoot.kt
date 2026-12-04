@@ -631,7 +631,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             val browseAdmissionFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event)
             if (browseAdmissionFault && !com.freedom.core.logging.RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event))
                 unavailable("TRIGGER_WINDOW_NOT_CURRENT")
-            val ownedPageFault = messageReadFault || textSendFault || browseAdmissionFault
+            val ownedIngressFault =
+                com.freedom.core.logging.RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event)
+            val ownedPageFault = messageReadFault || textSendFault || browseAdmissionFault || ownedIngressFault
             val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
             if ((recoveryOpening || ocrSource || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
@@ -663,17 +665,32 @@ internal class AccessibilityServiceDependencies internal constructor(
             var acceptedFrame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame? = null
             var abandoned = false
             var delivered = false
+            var callbackFailure: String? = null
+            fun contextStillCurrent(): Boolean =
+                !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
+                    root.runGenerationClock.current() == runGeneration &&
+                    (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
+                    accessibilityGateway.currentGestureWindow() == currentWindow
             fun releaseFrame(frame: com.freedom.adapters.accessibility.android.AndroidScreenshotFrame?) {
                 runCatching { frame?.bitmap?.recycle() }
                 runCatching { frame?.close() }
             }
             try {
                 accessibilityGateway.captureActiveDisplay(expectedPackage, expectedActivity) { frame ->
+                    // Freeze association at platform callback, not after PNG compression.
+                    val failure = if (frame == null) "PLATFORM_CAPTURE_UNAVAILABLE"
+                        else if (!frame.monitorOverlayHidden) "OVERLAY_NOT_HIDDEN"
+                        else if (!runCatching { contextStillCurrent() }.getOrDefault(false))
+                            "CAPTURE_CONTEXT_CHANGED"
+                        else if (SystemClock.elapsedRealtime() - event.elapsedRealtimeMs !in 0L..5_000L)
+                            "TRIGGER_CAPTURE_CALLBACK_EXPIRED"
+                        else null
                     val accepted = synchronized(frameLock) {
                         if (abandoned || delivered) false else {
                             delivered = true
-                            acceptedFrame = frame
-                            true
+                            callbackFailure = failure
+                            if (failure == null) acceptedFrame = frame
+                            failure == null
                         }
                     }
                     if (!accepted) releaseFrame(frame)
@@ -682,15 +699,10 @@ internal class AccessibilityServiceDependencies internal constructor(
                 // This bounded wait is on the dedicated screenshot worker, never
                 // the diagnostic writer or main thread. The callback transfers ownership.
                 if (!latch.await(25_000L, TimeUnit.MILLISECONDS)) unavailable("CAPTURE_TIMEOUT")
-                val frame = synchronized(frameLock) { acceptedFrame }
-                    ?: unavailable("PLATFORM_CAPTURE_UNAVAILABLE")
-                if (!frame.monitorOverlayHidden) unavailable("OVERLAY_NOT_HIDDEN")
-                fun contextStillCurrent(): Boolean =
-                    !incidentCaptureReleased && diagnostics.activeRunId() == event.runId &&
-                        root.runGenerationClock.current() == runGeneration &&
-                        (!ownedPageFault || root.taskCoordinator.currentLease() == readFaultLease) &&
-                        accessibilityGateway.currentGestureWindow() == currentWindow
-                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                val frame = synchronized(frameLock) {
+                    callbackFailure?.let { unavailable(it) }
+                    acceptedFrame
+                } ?: unavailable("PLATFORM_CAPTURE_UNAVAILABLE")
                 if (frame.bitmap.allocationByteCount > 128 * 1024 * 1024)
                     unavailable("SCREENSHOT_BITMAP_BUDGET")
                 val encoded = ByteArrayOutputStream()
@@ -708,7 +720,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 }
                 if (!frame.bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bounded))
                     unavailable("PNG_ENCODING_FAILED")
-                if (!contextStillCurrent()) unavailable("CAPTURE_CONTEXT_CHANGED")
+                // The writer rejects results after seal; later page changes do not invalidate an accepted frame.
                 encoded.toByteArray().takeIf { it.isNotEmpty() } ?: unavailable("CAPTURE_CALLBACK_EMPTY")
             } catch (failure: InterruptedException) {
                 Thread.currentThread().interrupt()

@@ -1,9 +1,14 @@
 package com.freedom.ui.logs
 
 import java.io.BufferedOutputStream
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.StandardCopyOption
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.CRC32
@@ -135,17 +140,198 @@ internal object SessionSampleArchiveManager {
     data class ExportSource(val file: File, val runId: String, val kind: SourceKind, val fingerprint: String)
     data class ExportReceipt(val zipSha256: String, val sources: List<ExportSource>)
     data class CleanupResult(val deleted: Int, val retained: Int, val failed: Int)
+    data class PendingExport(val archive: File, val receipt: ExportReceipt, val sizeBytes: Long)
+    class ExportReadbackMismatch : IllegalStateException("已保存 ZIP 回读校验失败，原始数据未清理")
 
-    private fun sha256(input: InputStream): String {
+    // One app-private retry slot; no additional export writer or evidence stream.
+    private const val PENDING_NAME = "pending.json"
+    private val exportNamePattern = Regex("""Freedom-运行诊断与会话采集-\d{8}-\d{6}-\d{3}\.zip""")
+
+    // Observation only: this vocabulary cannot authorize writing, cleanup or retry.
+    enum class ExportStage {
+        STARTED, ARCHIVE_VERIFIED, PICKER_OPENED, PICKER_STATE_RESTORED, PICKER_RETURNED,
+        TRANSACTION_RESTORED, RETRY_REQUESTED, WRITE_STARTED, WRITE_COMPLETED,
+        READBACK_MEASURED, READBACK_VERIFIED, CLEANUP_COMPLETED, COMPLETED, CANCELLED, FAILED
+    }
+    enum class ExportPhase {
+        PREPARE, PACKAGING, SNAPSHOT_PUBLISH, PICKER_LAUNCH, PICKER_CALLBACK,
+        TRANSACTION_RESTORE, RETRY_LOAD, WRITE, READBACK, CLEANUP
+    }
+    enum class ExportOutcome { OBSERVED, SUCCEEDED, FAILED, PARTIAL, CANCELLED, REJECTED }
+    enum class DestinationDisposition { NOT_ATTEMPTED, REMOVED, NOT_REMOVED, UNCONFIRMED, VERIFIED_RETAINED }
+    data class ExportFacts(
+        val expectedBytes: Long? = null,
+        val expectedSha256: String? = null,
+        val copiedBytes: Long? = null,
+        val readbackBytes: Long? = null,
+        val readbackSha256: String? = null,
+        val verified: Boolean? = null,
+        val destination: DestinationDisposition? = null,
+        val cleanup: CleanupResult? = null,
+        val displayCleared: Boolean? = null,
+        val pickerResultCode: Int? = null,
+        val errorType: String? = null
+    )
+
+    /** Only generated transaction identities and measured facts enter the existing observation sink.
+     * No destination URI, source paths, exception message, chat content or fabricated page context.
+     */
+    fun exportObservation(
+        archiveName: String?,
+        stage: ExportStage,
+        phase: ExportPhase,
+        outcome: ExportOutcome = ExportOutcome.OBSERVED,
+        facts: ExportFacts = ExportFacts()
+    ): RunDiagnosticInput {
+        val id = archiveName?.takeIf(exportNamePattern::matches)
+            ?.removePrefix("Freedom-运行诊断与会话采集-")?.removeSuffix(".zip")?.let { "export-$it" }
+        val errorType = facts.errorType?.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) }
+        val expectedHash = facts.expectedSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val readbackHash = facts.readbackSha256?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        val type = "EXPORT_" + stage.name
+        val level = when (outcome) {
+            ExportOutcome.FAILED -> RunLogLevel.ERROR
+            ExportOutcome.PARTIAL, ExportOutcome.REJECTED -> RunLogLevel.WARN
+            else -> RunLogLevel.INFO
+        }
+        val message = buildString {
+            append(type).append(";scope=GLOBAL_EXPORT;transaction=").append(id ?: "UNOBSERVED")
+            append(";phase=").append(phase.name).append(";outcome=").append(outcome.name)
+            append(";expectedBytes=").append(facts.expectedBytes ?: "UNOBSERVED")
+            append(";copiedBytes=").append(facts.copiedBytes ?: "UNOBSERVED")
+            append(";readbackBytes=").append(facts.readbackBytes ?: "UNOBSERVED")
+            expectedHash?.let { append(";expectedSha256=").append(it) }
+            readbackHash?.let { append(";readbackSha256=").append(it) }
+            facts.verified?.let { append(";verified=").append(it) }
+            facts.destination?.let { append(";destinationDisposition=").append(it.name) }
+            facts.pickerResultCode?.let { append(";pickerResultCode=").append(it) }
+            facts.cleanup?.let {
+                append(";deleted=").append(it.deleted).append(";retained=").append(it.retained)
+                append(";cleanupFailed=").append(it.failed)
+            }
+            facts.displayCleared?.let { append(";displayCleared=").append(it) }
+            errorType?.let { append(";errorType=").append(it) }
+        }
+        return RunDiagnosticInput(eventType = type, level = level, category = RunLogCategory.ARCHIVE,
+            component = "CollectionExport", message = message, taskId = "COLLECTION_EXPORT",
+            traceId = id, requestId = id, actionId = id, result = outcome.name, reason = phase.name,
+            errorType = errorType, evidenceMissingReason = if (level == RunLogLevel.ERROR || level == RunLogLevel.WARN)
+                "NON_PAGE_EXPORT_TRANSACTION" else null)
+    }
+
+    private fun pendingName(directory: File): String? {
+        val marker = File(directory, PENDING_NAME)
+        if (!marker.isFile) return null
+        check(!Files.isSymbolicLink(marker.toPath()))
+        return JSONObject(marker.readText(Charsets.UTF_8)).getString("archive").also {
+            check(exportNamePattern.matches(it)) { "无效的待导出文件名" }
+        }
+    }
+
+    /** Only an explicit fresh export supersedes the previous retry snapshot. */
+    fun prepareFreshExport(directory: File) {
+        check(directory.isDirectory || directory.mkdirs()) { "无法创建导出事务目录" }
+        check(!Files.isSymbolicLink(directory.toPath()))
+        val marker = File(directory, PENDING_NAME)
+        if (marker.exists()) check(marker.delete()) { "无法释放上次导出凭证" }
+        val children = checkNotNull(directory.listFiles()) { "无法读取导出事务目录" }
+        children.filter { exportNamePattern.matches(it.name) || it.name == PENDING_NAME + ".tmp" }
+            .forEach { check(it.delete()) { "无法释放上次导出快照" } }
+    }
+
+    /** Publish only a complete immutable archive and its receipt, before opening SAF. */
+    fun savePendingExport(archive: File, receipt: ExportReceipt): PendingExport {
+        val directory = checkNotNull(archive.parentFile)
+        check(exportNamePattern.matches(archive.name) && directChild(directory, archive))
+        val pending = PendingExport(archive, receipt, archive.length())
+        verifyPendingArchive(pending)
+        val sources = JSONArray()
+        receipt.sources.forEach { source ->
+            sources.put(JSONObject().put("path", source.file.absolutePath)
+                .put("runId", source.runId).put("kind", source.kind.name)
+                .put("fingerprint", source.fingerprint))
+        }
+        val marker = JSONObject().put("version", 1).put("archive", archive.name)
+            .put("sizeBytes", pending.sizeBytes).put("sha256", receipt.zipSha256).put("sources", sources)
+        val temp = File(directory, PENDING_NAME + ".tmp")
+        try {
+            FileOutputStream(temp).use { stream ->
+                stream.write(marker.toString().toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            Files.move(temp.toPath(), File(directory, PENDING_NAME).toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+        return pending
+    }
+
+    /** An Activity recreation must match its own picker token, never borrow a newer export. */
+    fun loadPendingExport(directory: File, expectedName: String? = null): PendingExport? {
+        val name = pendingName(directory) ?: return null
+        if (expectedName != null && name != expectedName) return null
+        val marker = JSONObject(File(directory, PENDING_NAME).readText(Charsets.UTF_8))
+        check(marker.getInt("version") == 1)
+        val sha = marker.getString("sha256")
+        check(sha.matches(Regex("[a-f0-9]{64}")))
+        val array = marker.getJSONArray("sources")
+        val sources = (0 until array.length()).map { index ->
+            val source = array.getJSONObject(index)
+            val id = source.getString("runId")
+            val fingerprint = source.getString("fingerprint")
+            check(safeDiagnosticId(id) && fingerprint.matches(Regex("[a-f0-9]{64}")))
+            ExportSource(File(source.getString("path")), id,
+                SourceKind.valueOf(source.getString("kind")), fingerprint)
+        }
+        return PendingExport(File(directory, name), ExportReceipt(sha, sources),
+            marker.getLong("sizeBytes")).also(::verifyPendingArchive)
+    }
+
+    private fun verifyPendingArchive(pending: PendingExport) {
+        val archive = pending.archive
+        check(directChild(checkNotNull(archive.parentFile), archive) && archive.isFile &&
+            pending.sizeBytes > 0L && archive.length() == pending.sizeBytes &&
+            archive.inputStream().use(::sha256) == pending.receipt.zipSha256) { "待导出 ZIP 已失效或损坏" }
+    }
+
+    /** Verify before opening the destination; the stream owner always closes it on failure. */
+    fun writePendingExport(pending: PendingExport, onCopied: (Long) -> Unit = {},
+                           openOutput: () -> OutputStream): Long {
+        verifyPendingArchive(pending)
+        return openOutput().use { output ->
+            val copied = pending.archive.inputStream().use { it.copyTo(output) }
+            // Submitted bytes are known even if flush/close later fails; never equate them to readback.
+            onCopied(copied)
+            check(copied == pending.sizeBytes && copied > 0L) { "ZIP 实际复制字节数不一致" }
+            output.flush()
+            copied
+        }
+    }
+
+    fun discardPendingExport(directory: File, expectedName: String) {
+        if (pendingName(directory) != expectedName) return
+        val archive = File(directory, expectedName)
+        if (archive.exists()) check(archive.delete()) { "无法释放已结束的导出快照" }
+        check(File(directory, PENDING_NAME).delete()) { "无法释放已结束的导出凭证" }
+    }
+
+    private fun digestAndSize(input: InputStream): Pair<String, Long> {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
+        var size = 0L
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            if (count > 0) digest.update(buffer, 0, count)
+            if (count > 0) {
+                digest.update(buffer, 0, count)
+                size += count
+            }
         }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) } to size
     }
+
+    private fun sha256(input: InputStream): String = digestAndSize(input).first
 
     private fun fingerprint(file: File): String {
         check(!Files.isSymbolicLink(file.toPath())) { "导出源不能是符号链接" }
@@ -281,9 +467,16 @@ internal object SessionSampleArchiveManager {
         savedZip: InputStream,
         sampleRoot: File,
         diagnosticsRunsDirectory: File,
+        expectedBytes: Long? = null,
+        onReadback: (Long, String) -> Unit = { _, _ -> },
+        onVerified: () -> Unit = {},
         withSealedHistory: ((Set<String>) -> Unit) -> Unit
     ): CleanupResult {
-        check(savedZip.use(::sha256) == receipt.zipSha256) { "已保存 ZIP 回读校验失败，原始数据未清理" }
+        val (hash, size) = savedZip.use(::digestAndSize)
+        onReadback(size, hash)
+        if (size <= 0L || (expectedBytes != null && size != expectedBytes) || hash != receipt.zipSha256)
+            throw ExportReadbackMismatch()
+        onVerified()
         var deleted = 0
         var retained = 0
         var failed = 0

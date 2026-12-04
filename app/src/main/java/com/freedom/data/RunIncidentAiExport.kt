@@ -201,7 +201,7 @@ internal object RunIncidentAiExport {
                 val originalEvent = event ?: return@mapNotNull null
                 if (transactionKey?.family != "OCR") {
                     val manifest = doc.optJSONObject("manifest") ?: return@mapNotNull null
-                    val windowOnly = RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(originalEvent)
+                    val windowOnly = RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(originalEvent)
                     val at = node.optLong("capturedAtEpochMs", -1L)
                     if (originalEvent.runId != runId ||
                         doc.optString("taskId") != originalEvent.taskId ||
@@ -279,9 +279,13 @@ internal object RunIncidentAiExport {
             val incidentScreenshot = File(incident, "screenshot.png")
             val incidentScreenshotStatus = jsonFile(File(incident, "screenshot_status.json"))
             val screenshotFilePresent = incidentScreenshot.isFile && incidentScreenshot.length() > 0L
+            val windowOnlyScreenshot = incidentScreenshotStatus?.optString("contextStatus") ==
+                "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE" &&
+                event?.let(RunIncidentEvidencePolicy::hasWindowOnlyTriggerEvidence) == true
             val screenshotVerified = screenshotFilePresent &&
                 incidentScreenshotStatus?.optString("status") == "CAPTURED" &&
-                incidentScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED"
+                (incidentScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED" ||
+                    windowOnlyScreenshot)
             if (screenshotFilePresent) {
                 screenshotRefs.put(JSONObject()
                     .put("kind", "INCIDENT_TRIGGER")
@@ -363,6 +367,7 @@ internal object RunIncidentAiExport {
                 .put("screenshot", JSONObject().put("status",
                     screenshotStatus)
                     .put("reason", when {
+                        screenshotVerified && windowOnlyScreenshot -> "INCIDENT_TRIGGER_CAPTURE_ACTIVITY_UNAVAILABLE"
                         screenshotVerified -> "INCIDENT_TRIGGER_CAPTURE"
                         screenshotFilePresent && incidentScreenshotStatus?.optString("status") == "CAPTURED" ->
                             incidentScreenshotStatus.optString("contextStatus", "TRIGGER_CONTEXT_UNVERIFIED")
@@ -777,7 +782,7 @@ not capture completeness. A reference-only callback is not an attached image.
                 !RunIncidentEvidencePolicy.hasPhysicalTriggerWindow(proof) ||
                 at - proof.timestampEpochMs !in 0L..30_000L ||
                 entry.optString("phase") != (if (at == proof.timestampEpochMs) "AT_TRIGGER" else "POST_TRIGGER") ||
-                context != (if (RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(proof))
+                context != (if (RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(proof))
                     "TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE" else "TRIGGER_WINDOW_MATCHED")) return@runCatching null
             val firstPath = if (kind == "screenshot") path == "screenshot.png" && firstScreenshotVerified
                 else path in firstNodePaths
@@ -808,7 +813,7 @@ not capture completeness. A reference-only callback is not an attached image.
                     window.optInt("windowId", -1) != proof.windowId ||
                     manifest.optLong("windowGeneration", Long.MIN_VALUE) != proof.pageGeneration ||
                     window.optLong("generation", Long.MIN_VALUE) != proof.pageGeneration ||
-                    (!RunIncidentEvidencePolicy.hasWindowOnlyRecoveryEvidence(proof) &&
+                    (!RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(proof) &&
                         (manifest.optString("activityClass") != proof.activityClass ||
                             window.optString("activityClass") != proof.activityClass)) ||
                     RunIncidentEvidenceStore.digestBytes(RunIncidentEvidenceStore.normalizedNodePayload(tree, manifest)) != content ||

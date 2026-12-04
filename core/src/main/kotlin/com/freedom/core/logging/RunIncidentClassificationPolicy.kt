@@ -62,7 +62,8 @@ object RunIncidentClassificationPolicy {
             // A read that actually blocked an owned business visit needs live evidence
             // from its first occurrence, not only after its retry budget is exhausted.
             RunIncidentKind.RETRYABLE -> if (RunIncidentEvidencePolicy.isMessageReadBlocked(event) ||
-                RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event))
+                RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) ||
+                RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event))
                 RunIncidentCaptureTier.SUMMARY else RunIncidentCaptureTier.CONTEXT
             RunIncidentKind.CONTINUOUS_FAILURE, RunIncidentKind.UNKNOWN ->
                 RunIncidentCaptureTier.SUMMARY
