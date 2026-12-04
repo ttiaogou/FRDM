@@ -325,10 +325,12 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
-                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION") ||
+                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION", "BROWSE_CARD_ADMISSION") ||
                         previous.trigger.requestGeneration == runGeneration) &&
                     (!RunIncidentEvidencePolicy.isTextSendDispatchBlocked(previous.trigger) ||
                         RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(previous.trigger)) &&
+                    (!RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(previous.trigger) ||
+                        RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(previous.trigger)) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     ((!previous.trigger.activityClass.isNullOrBlank() &&
                         previous.trigger.activityClass == snapshot.window.activityClass) ||
@@ -1080,8 +1082,10 @@ internal class RunIncidentEvidenceStore(
     private fun writeIncidentScreenshot(directory: File, event: RunDiagnosticEvent, recent: Boolean = false) {
         drainScreenshot()
         val ticket = ScreenshotTicket(directory, event, recent)
-        if (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
-            !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) {
+        if ((RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
+                !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) ||
+            (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) &&
+                !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event))) {
             writeTicketStatus(ticket, "CAPTURE_FAILED", "TRIGGER_WINDOW_NOT_CURRENT")
             return
         }
@@ -1389,7 +1393,7 @@ internal class RunIncidentEvidenceStore(
             trigger.pageGeneration != window.generation || trigger.packageName != window.packageName ||
             (trigger.activityClass != window.activityClass &&
                 !RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(trigger)) ||
-            (capture.key?.family in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION") &&
+            (capture.key?.family in setOf("OCR", "RECOVERY", "MESSAGE_READ", "TEXT_SEND_ADMISSION", "BROWSE_CARD_ADMISSION") &&
                 trigger.requestGeneration != runGeneration) ||
             (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
                 !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
@@ -1610,8 +1614,10 @@ internal class RunIncidentEvidenceStore(
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 postRecoveryLinked -> "ONLY_POST_RECOVERY_NODE_AVAILABLE"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
-                RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
-                    !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger) ->
+                (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
+                    !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
+                    (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(trigger) &&
+                        !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(trigger)) ->
                     "TRIGGER_WINDOW_NOT_CURRENT"
                 capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
                     safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))

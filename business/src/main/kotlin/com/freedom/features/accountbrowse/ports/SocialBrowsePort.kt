@@ -14,7 +14,9 @@ data class BrowsePageEvidence(
     val nodeCount: Int = 0,
     val windowAvailable: Boolean = true,
     val windowId: Int? = null,
-    val windowSessionKey: String? = null
+    val windowSessionKey: String? = null,
+    /** Fresh window for a verified non-content location page. */
+    val locationWindow: WindowRef? = null
 )
 
 enum class BrowsePageKind {
@@ -23,11 +25,17 @@ enum class BrowsePageKind {
     DYNAMIC_FEED,
     DETAIL,
     IMAGE_VIEWER,
+    VIDEO_VIEWER,
+    LOCATION_FEED,
     OTHER;
 
-    /** Both are normal dynamic content; the same detail lifecycle consumes either. */
+    /** All confirmed dynamic content uses the same detail lifecycle; image paging stays image-only. */
     val isDynamicContent: Boolean
-        get() = this == DETAIL || this == IMAGE_VIEWER
+        get() = this == DETAIL || this == IMAGE_VIEWER || this == VIDEO_VIEWER
+
+    /** Confirmed location and full-screen video pages return without a reading dwell. */
+    fun readingDwellMs(chooseDwell: () -> Long): Long =
+        if (this == LOCATION_FEED || this == VIDEO_VIEWER) 0L else chooseDwell()
 }
 
 data class DynamicTabEvidence(
@@ -75,29 +83,42 @@ data class FeedEvidence(
 data class FeedCardCandidate(
     /** Visible card geometry used to calculate a safe coordinate tap. */
     val bounds: ScreenRect,
-    val cardType: FeedCardType,
     val fingerprint: String,
     /** Exact target window from which [bounds] were captured. */
-    val targetWindow: WindowRef? = null
+    val targetWindow: WindowRef? = null,
+    /** A usable rectangle in the visible ordinary card after independent interaction regions are removed. */
+    val safeTapBounds: ScreenRect? = null
 )
 
-enum class FeedCardType {
-    NORMAL_SOCIAL,
-    ADVERTISEMENT,
-    LIVE_STREAM,
-    UNKNOWN
+/** Diagnostic stages only; never an alternative card admission or retry policy. */
+enum class FeedCardAdmissionStage {
+    STRUCTURE_UNCONFIRMED, SAFE_REGION_INSUFFICIENT, SCAN_INCOMPLETE,
+    PRE_DISPATCH_INVALIDATED, NO_ELIGIBLE_CONTAINER, FEED_NOT_READY
 }
 
 data class FeedSelectionResult(
     val candidate: FeedCardCandidate?,
     val inspectedCount: Int,
-    val skippedAdvertisements: Int,
-    val skippedLiveStreams: Int,
-    val skippedUnknown: Int,
+    val unconfirmedCount: Int,
+    val incompleteCount: Int,
+    val noSafeRegionCount: Int,
     val reason: String,
     val sourceFingerprint: String = "",
-    val sourceSnapshot: String = ""
-)
+    val sourceSnapshot: String = "",
+    val scanIncomplete: Boolean = false,
+    val candidateInvalidated: Boolean = false,
+    val observationWindow: WindowRef? = null
+) {
+    fun blockedStages(): Set<FeedCardAdmissionStage> = buildSet {
+        if (candidate != null && candidate.safeTapBounds != null && !candidateInvalidated) return@buildSet
+        if (unconfirmedCount > 0) add(FeedCardAdmissionStage.STRUCTURE_UNCONFIRMED)
+        if (noSafeRegionCount > 0 || (candidate != null && candidate.safeTapBounds == null))
+            add(FeedCardAdmissionStage.SAFE_REGION_INSUFFICIENT)
+        if (scanIncomplete || incompleteCount > 0) add(FeedCardAdmissionStage.SCAN_INCOMPLETE)
+        if (candidateInvalidated) add(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED)
+        if (isEmpty()) add(FeedCardAdmissionStage.NO_ELIGIBLE_CONTAINER)
+    }
+}
 
 /** Operational timing estimate for AccountBrowse scheduling; geometry policy remains in Runtime. */
 data class FeedGestureProfile(
@@ -140,6 +161,7 @@ interface SocialBrowsePort {
     fun isMainActivity(activityClass: String): Boolean
     fun isDetailActivity(activityClass: String): Boolean
     fun isImageBrowserActivity(activityClass: String): Boolean
+    fun isVideoViewerActivity(activityClass: String): Boolean = false
     fun inspectPage(): BrowsePageEvidence
     fun inspectDynamicTab(): DynamicTabEvidence
     fun inspectPopup(): PopupEvidence?

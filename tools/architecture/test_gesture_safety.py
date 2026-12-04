@@ -105,10 +105,36 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
 
         def check(source, receipt_source):
             callbacks = list(re.finditer(r"gesturePolicy\.execute\((tap\.request|gestureRequest|request)\)\s*\{\s*result ->", source))
-            if len(callbacks) != 7:
+            # The card entry now supplies an explicit listener for fresh pre-dispatch
+            # validation. Five other common callbacks and the image callback remain lambdas.
+            if len(callbacks) != 6:
                 return False
             common = [match for match in callbacks if match.group(1) != "request"]
-            if len(common) != 6:
+            if len(common) != 5:
+                return False
+            card_callbacks = list(re.finditer(r"gesturePolicy\.execute\(tap\.request,\s*object\s*:\s*GestureExecutionListener\s*\{", source))
+            if len(card_callbacks) != 1:
+                return False
+            card = card_callbacks[0]
+            if not re.search(r"val receipt = beginBrowseGesture\(tap\.request\.id\)\s+val admissionInvalidationReported = java\.util\.concurrent\.atomic\.AtomicBoolean\(false\)\s+val submission = runCatching \{\s*$", source[:card.start()]):
+                return False
+            card_body = source[card.end():].split("private fun ", 1)[0]
+            if not guarded(card_body, ("override fun isDispatchTargetCurrent(", "commandId != tap.request.id",
+                                       "activeBrowseGestureRequestId != commandId",
+                                       "!accountBrowseRuntime.canExecuteAutomaticStep()",
+                                       "socialBrowsePort.selectVisibleFeedCard(minWidth, minHeight)",
+                                       "fresh.candidate == candidate",
+                                       "fresh.sourceFingerprint == result.sourceFingerprint",
+                                       "fresh.sourceSnapshot == result.sourceSnapshot",
+                                       "candidate.targetWindow?.let(accessibilityGateway::isWindowCurrent) == true",
+                                       "return verified", "override fun onDispatched(",
+                                       "commandId == tap.request.id && activeBrowseGestureRequestId == commandId",
+                                       "accountBrowseRuntime.recordCardEntryDispatch(",
+                                       "override fun onResult(result: GestureExecutionResult)")):
+                return False
+            if not re.search(r"override fun onResult\(result: GestureExecutionResult\)\s*\{\s*if \(!receipt\.claimResult\(result\)\) return\s+activeBrowseGestureRequestId = null", card_body):
+                return False
+            if not re.search(r"if \(!receipt\.claimSubmission\(submission\)\) return", card_body):
                 return False
             for match in common:
                 before = source[:match.start()]
@@ -143,6 +169,12 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
         self.assertTrue(check(workflow, receipt))
         for old, new in (
             ("if (!receipt.claimResult(result)) return@execute", "Unit"),
+            ("if (!receipt.claimResult(result)) return\n", "Unit\n"),
+            ("fresh.candidate == candidate", "true"),
+            ("fresh.sourceFingerprint == result.sourceFingerprint", "true"),
+            ("fresh.sourceSnapshot == result.sourceSnapshot", "true"),
+            ("candidate.targetWindow?.let(accessibilityGateway::isWindowCurrent) == true", "true"),
+            ("commandId == tap.request.id && activeBrowseGestureRequestId == commandId", "true"),
             ("if (!receipt.claimSubmission(submission)) return", "Unit"),
             ("activeBrowseGestureRequestId == commandId", "true"),
             ("epoch == browseCallbackEpoch", "true"),

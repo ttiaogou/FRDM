@@ -65,7 +65,8 @@ internal data class DetailPageIdentityInspection(
     val isFeedPage: Boolean,
     val identityConfirmed: Boolean,
     val fingerprint: PageFingerprint,
-    val reason: String
+    val reason: String,
+    val videoViewer: Boolean = false
 )
 
 internal data class FeedGestureTarget(
@@ -77,12 +78,3 @@ internal data class ScrollGestureProfile(
     val durationMs: Long
 )
 
-/** Result of selecting a candidate feed card; the returned node is owned by the caller. */
-internal data class FeedCardSelectionInspection(
-    val node: AccessibilityNodeInfo?,
-    val inspectedCardCount: Int,
-    val skippedLiveStreamCount: Int,
-    val skippedAdvertisementCount: Int,
-    val skippedUnknownCount: Int,
-    val reason: String
-)

@@ -31,7 +31,8 @@ internal class MomoGesturePageReadinessInspector(
         currentActivity: String,
         mode: RunMode,
         albumPermit: MomoAlbumGesturePermit? = null,
-        observedOwnedChildPage: Boolean = false
+        observedOwnedChildPage: Boolean = false,
+        allowLocationReturn: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -182,7 +183,7 @@ internal class MomoGesturePageReadinessInspector(
 
         return when (mode) {
             RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity)
-            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity)
+            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity, allowLocationReturn)
         }
     }
 
@@ -215,7 +216,8 @@ internal class MomoGesturePageReadinessInspector(
 
     private fun inspectAccountBrowsePage(
         root: AccessibilityNodeInfo,
-        currentActivity: String
+        currentActivity: String,
+        allowLocationReturn: Boolean
     ): TargetAppPageReadiness {
         val feed = pageInspector.inspectMomoFeedReadiness(root)
         if (feed.fingerprint != null) return TargetAppPageReadiness(true, feed.reason)
@@ -225,6 +227,9 @@ internal class MomoGesturePageReadinessInspector(
             currentActivity = currentActivity
         )
         if (detail.identityConfirmed) return TargetAppPageReadiness(true, detail.reason)
+        if (allowLocationReturn && pageInspector.hasLocationFeedFingerprint(root)) {
+            return TargetAppPageReadiness(true, "地点动态：当前卡片访问的已关联恢复窗口；仅沿原返回流程")
+        }
 
         if (pageInspector.hasMomoHomePageNavigationFingerprint(root)) {
             val home = pageInspector.inspectHomeBottomNav(root)

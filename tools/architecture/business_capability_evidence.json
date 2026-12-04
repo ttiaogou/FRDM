@@ -199,6 +199,7 @@
     ],
     "browse": [
       "BrowseGoldenClosureTest",
+      "PageRecoveryHandoffTest",
       "AccountBrowseInteractionEventClassifierTest",
       "AccountBrowseInteractionEvidenceClassifierTest",
       "AccountBrowseInteractionPolicyTest",

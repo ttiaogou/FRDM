@@ -1,6 +1,18 @@
 package com.freedom.features.accountbrowse
 
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.events.SelfNavigationTransition
+
 enum class BrowseAttempt { POPUP, DYNAMIC_TAB, HOME_TAB, REFRESH }
+
+/** Volatile evidence for one real platform card entry, not a persisted navigation permit. */
+data class BrowseCardEntryEvidence(
+    val source: WindowRef,
+    val runGeneration: Long,
+    val dispatchedAtUptimeMs: Long,
+    val completed: Boolean = false,
+    val destination: SelfNavigationTransition? = null
+)
 
 /**
  * Mutable command port for AccountBrowse session updates.
@@ -15,6 +27,7 @@ interface AccountBrowseSessionStatePort {
     var dynamicTabWaitStartedAt: Long
     var deadlineAt: Long
     var sourceFingerprint: String
+    var cardEntryEvidence: BrowseCardEntryEvidence?
     var detailFingerprint: String
     var detailActivityClass: String
     var lastStableFingerprint: String
@@ -90,6 +103,7 @@ data class AccountBrowseSessionSnapshot(
     val dynamicTabWaitStartedAt: Long = 0L,
     val deadlineAt: Long = 0L,
     val sourceFingerprint: String = "",
+    val cardEntryEvidence: BrowseCardEntryEvidence? = null,
     val detailFingerprint: String = "",
     val detailActivityClass: String = "",
     val lastStableFingerprint: String = "",
@@ -182,6 +196,9 @@ internal class AccountBrowseSessionStateOwner {
         override var sourceFingerprint: String
             get() = snapshot().sourceFingerprint
             set(value) = update { it.copy(sourceFingerprint = value) }
+        override var cardEntryEvidence: BrowseCardEntryEvidence?
+            get() = snapshot().cardEntryEvidence
+            set(value) = update { it.copy(cardEntryEvidence = value) }
         override var detailFingerprint: String
             get() = snapshot().detailFingerprint
             set(value) = update { it.copy(detailFingerprint = value) }
@@ -410,6 +427,7 @@ internal class AccountBrowseSessionStateOwner {
             dynamicTabWaitStartedAt = 0L,
             deadlineAt = 0L,
             sourceFingerprint = "",
+            cardEntryEvidence = null,
             sourceSnapshot = "",
             returnedStableSamples = 0,
             lastReturnedSnapshot = "",

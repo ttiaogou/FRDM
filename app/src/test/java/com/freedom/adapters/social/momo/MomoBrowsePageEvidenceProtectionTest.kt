@@ -165,6 +165,8 @@ class AndroidBrowseWorkflowReturnTest {
         val gateway = strictPort(AccessibilityGateway::class.java) { name, args ->
             when (name) {
                 "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
+                "currentGestureWindow" -> if (page == feed) feedWindow else imageWindow
+                "isWindowCurrent" -> args.single() == if (page == feed) feedWindow else imageWindow
                 "performGlobalAction" -> {
                     val action = args.single() as GlobalAccessibilityAction
                     actions += action
@@ -180,13 +182,14 @@ class AndroidBrowseWorkflowReturnTest {
                 "getDetailActivityClass" -> detail.activityClass
                 "supportsTargetPackage" -> args.single() == pkg
                 "isImageBrowserActivity" -> openImageCard && args.single() == detail.activityClass
+                "isVideoViewerActivity" -> false
                 "inspectPage" -> page
                 "inspectPopup" -> null
                 "inspectDetail" -> DetailEvidence(page == feed, page == detail, detail.fingerprint, "FRESH_READ")
                 "selectVisibleFeedCard" -> {
                     cardSelections++
-                    FeedSelectionResult(FeedCardCandidate(cardBounds, FeedCardType.NORMAL_SOCIAL,
-                        "image-card", feedWindow), 1, 0, 0, 0, "FRESH_READ", feed.fingerprint, original)
+                    FeedSelectionResult(FeedCardCandidate(cardBounds, "image-card", feedWindow, cardBounds),
+                        1, 0, 0, 0, "FRESH_READ", feed.fingerprint, original, observationWindow = feedWindow)
                 }
                 "readImageIndex" -> ImageIndexReadResult.Confirmed(
                     ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport)
@@ -216,6 +219,9 @@ class AndroidBrowseWorkflowReturnTest {
                             assertTrue(openImageCard)
                             assertEquals(feedWindow, request.executionContext.targetWindow)
                             assertEquals(cardBounds, intent.targetBounds)
+                            val listener = args[1] as GestureExecutionListener
+                            assertTrue(listener.isDispatchTargetCurrent(request.id))
+                            listener.onDispatched(request.id, 100L)
                             page = detail
                         }
                         is GestureIntent.ImagePagingSwipe -> {
@@ -272,7 +278,7 @@ class AndroidBrowseWorkflowReturnTest {
         }
         if (openImageCard) {
             step() // Production card selection, window-bound tap and completed callback.
-            assertEquals(1, cardSelections)
+            assertEquals(2, cardSelections) // selection plus fresh dispatch admission
             assertEquals(1, requests.size)
             assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
         }

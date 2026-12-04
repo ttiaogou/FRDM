@@ -550,6 +550,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     windowGeneration = window.generation, inputOrigin = "RECOVERY_TRIGGER_WINDOW",
                     inputOriginEvidence = "LIVE_WINDOW_AT_TRIGGER_INGRESS")
             } ?: input
+        } else if (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(input)) {
+            runCatching { incidentTriggerWindow?.invoke(input) }.getOrNull()?.let { window ->
+                RunIncidentEvidencePolicy.verifyBrowseAdmissionWindow(input, window)
+            } ?: input
         } else input
         val associatedInput = current.businessCycleEvidence.observe(scopedInput) ?: return
         // The accepted recovery opening is emitted by the existing authority
@@ -1539,7 +1543,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
                 RunLogCategory.TASK, RunLogCategory.INPUT) ||
             RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR"
-        if (!eligible || (RunIncidentEvidencePolicy.isMessageReadBlocked(event) &&
+        if (!eligible || (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) &&
+                !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event)) ||
+            (RunIncidentEvidencePolicy.isMessageReadBlocked(event) &&
                 event.inputOriginEvidence != "FAULT_AT_TRIGGER")) return
         val now = SystemClock.elapsedRealtime()
         val expired = state.pendingPageAnomalies.values.filterNot {

@@ -1,6 +1,9 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
+import com.freedom.features.accountbrowse.ports.FeedSelectionResult
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
@@ -95,6 +98,328 @@ class BrowseGoldenClosureTest {
         verifyInterruptedImageAndFinalWriteRecovery()
         verifySilentExternalWindowRecovery()
         verifyDeferredAttemptRefundExactlyOnce()
+        verifyDynamicContentReturnAfterObstruction()
+        verifyUnattributedInteractionKeepsRecoveryEvidence()
+        verifyLocationRecoveryRequiresLiveCardNavigation()
+        verifyContinuousCardAdmissionDiagnostics()
+    }
+
+    private fun verifyContinuousCardAdmissionDiagnostics() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val events = mutableListOf<RunDiagnosticInput>()
+        var generation = 7L
+        val noAction: () -> Unit = { error("Diagnostic observation must not dispatch") }
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { generation }, onDiagnosticLog = { events.add(it) }
+        )
+        val window = com.freedom.core.accessibility.api.WindowRef("pkg", "feed", 15L, 275)
+        val selection = FeedSelectionResult(null, 3, 1, 1, 1, "fixture", observationWindow = window)
+        val mixed = selection.blockedStages()
+        assertEquals(setOf(FeedCardAdmissionStage.STRUCTURE_UNCONFIRMED,
+            FeedCardAdmissionStage.SCAN_INCOMPLETE, FeedCardAdmissionStage.SAFE_REGION_INSUFFICIENT), mixed)
+        val empty = FeedSelectionResult(null, 0, 0, 0, 0, "fixture")
+        assertEquals(setOf(FeedCardAdmissionStage.NO_ELIGIBLE_CONTAINER), empty.blockedStages())
+        assertEquals(setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE),
+            empty.copy(scanIncomplete = true).blockedStages())
+        assertEquals(setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+            empty.copy(candidateInvalidated = true).blockedStages())
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_SAFE_CARD)
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_SCROLL)
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        runtime.recordCardAdmissionBlocked(setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+            window, actionId = "card-action")
+        assertFalse(events.any { it.result == "CONTINUOUS_NO_PROGRESS" })
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        val warning = events.single { it.result == "CONTINUOUS_NO_PROGRESS" }
+        assertEquals(RunLogLevel.WARN, warning.level)
+        assertEquals("WAIT_FOR_CARD_OPEN", warning.previousState)
+        assertEquals(window.windowId, warning.windowId)
+        assertTrue(warning.message.contains("consecutiveNoProgress=3"))
+        runtime.recordCardAdmissionBlocked(mixed, window, selection)
+        assertEquals(1, events.count { it.result == "CONTINUOUS_NO_PROGRESS" })
+        assertEquals(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, runtime.phase)
+        runtime.recordCardAdmissionDetailConfirmed()
+        val terminal = events.single { it.result == "DETAIL_CONFIRMED" }
+        assertEquals(warning.traceId, terminal.traceId)
+        runtime.recordCardAdmissionBlocked(mixed, window)
+        assertFalse(events.last().traceId == warning.traceId)
+        generation++
+        runtime.recordCardAdmissionBlocked(mixed, window)
+        assertTrue(events.last().message.contains("consecutiveNoProgress=1"))
+        runtime.suspendSession()
+        assertEquals("INTERRUPTED", events.last().result)
+    }
+
+    private fun verifyLocationRecoveryRequiresLiveCardNavigation() {
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val noAction: () -> Unit = { error("Read-only recovery must not dispatch") }
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { 7L },
+            recoveryTransactionManager = UnifiedRecoveryTransactionManager({ 7L })
+        )
+        val source = com.freedom.core.accessibility.api.WindowRef("pkg", "feed", 15L, 275)
+        val destination = com.freedom.core.accessibility.api.WindowRef("pkg", "location", 16L, 367)
+        val transition = com.freedom.core.accessibility.events.SelfNavigationTransition(
+            "registered-action", 15L, "location", 16L, 367, 1002L)
+        runtime.session.sourceFingerprint = "source"
+        runtime.session.sourceSnapshot = "original-position"
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_CARD_OPEN)
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        runtime.recordCardEntryDispatch(source, 1000L)
+        runtime.attachCardNavigation(transition.copy(sourcePageGeneration = 14L))
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        runtime.attachCardNavigation(transition)
+        runtime.completeCardEntryDispatch()
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        assertTrue(runtime.isLocationRecoveryWindow(destination))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(generation = 17L)))
+        assertFalse(runtime.isLocationRecoveryWindow(destination.copy(windowId = 368)))
+        val page = BrowsePageEvidence("pkg", "location", BrowsePageKind.LOCATION_FEED,
+            "location-window", 100, "fresh", locationWindow = destination)
+        assertFalse(page.pageKind.isDynamicContent)
+        runtime.observeRecoveryPage(page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page.copy(
+            locationWindow = destination.copy(generation = 17L)), true, 100L, 1001L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+        assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+        assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, runtime.phase)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        runtime.clearCardEntryEvidence()
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        assertFalse(runtime.isLocationRecoveryWindow(destination))
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+    }
+
+    private fun verifyUnattributedInteractionKeepsRecoveryEvidence() {
+        val classifier = AccountBrowseInteractionEventClassifier()
+        val diagnostic = AccountBrowseInteractionEvidenceClassifier(classifier)
+        val now = 10_000L
+        val context = AccountBrowseInteractionContext(
+            phase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, isMainActivity = false,
+            isDetailActivity = false, touchActive = false, lastGlobalTouchEventAt = 0L,
+            lastGlobalTouchEventName = "", lastGlobalTouchEventOrigin = "",
+            gestureInFlight = false, ignoreManualEventsUntil = 0L,
+            programmaticActionLabel = "", dynamicTabWaitStartedAt = 0L,
+            feedRefreshRecoveryActive = false, detailDwellStartedAt = 0L, feedRefreshActionAt = 0L
+        )
+        fun event(type: com.freedom.core.accessibility.events.AccessibilityEventType) =
+            com.freedom.core.accessibility.events.AccessibilityEventEnvelope(
+                type, "pkg", if (type == com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_SCROLLED)
+                    "RecyclerView" else "FrameLayout", emptySet(), now, emptyList(), null, null
+            )
+        val click = event(com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_CLICKED)
+        val scroll = event(com.freedom.core.accessibility.events.AccessibilityEventType.VIEW_SCROLLED)
+        val clickEvidence = diagnostic.classifyTargetEvent(click, now, false, context, 0L, "")
+        val scrollEvidence = diagnostic.classifyTargetEvent(scroll, now, true, context, 0L, "")
+        assertEquals("UNATTRIBUTED_TARGET_INTERACTION", clickEvidence.category)
+        assertEquals("UNATTRIBUTED_TARGET_SCROLL", scrollEvidence.category)
+        assertFalse(clickEvidence.hasIndependentTouchEvidence)
+        assertTrue(classifier.isUnattributedObservationHint(click, clickEvidence, false))
+        assertTrue(classifier.isUnattributedObservationHint(scroll, scrollEvidence, false))
+        assertTrue(classifier.classifyOrigin(click.type, now, false, context).contains("来源未知"))
+        assertFalse(classifier.isUnattributedObservationHint(click, clickEvidence, true))
+        val physical = click.copy(inputOriginDecision = com.freedom.core.accessibility.events.InputOriginDecision(
+            com.freedom.core.accessibility.events.InputOrigin.PHYSICAL_USER,
+            com.freedom.core.accessibility.events.InputOriginEvidence.PRIVILEGED_PHYSICAL_INPUT_PROVENANCE))
+        assertFalse(classifier.isUnattributedObservationHint(physical, clickEvidence, false))
+        val correlated = diagnostic.classifyTargetEvent(click, now, false,
+            context.copy(touchActive = true), 0L, "")
+        assertTrue(correlated.hasIndependentTouchEvidence)
+        assertFalse(classifier.isUnattributedObservationHint(click, correlated, false))
+
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+        }
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
+        val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
+        val noAction: () -> Unit = { error("Unexpected phase dispatch") }
+        var prepared = 0
+        var resumed = 0
+        val runtime = AccountBrowseRuntime(
+            scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+            isTouchActive = { false }, targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = { resumed++ },
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { 1L },
+            recoveryTransactionManager = UnifiedRecoveryTransactionManager({ 1L })
+        )
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+        runtime.session.sourceFingerprint = "source-feed"
+        runtime.session.sourceSnapshot = "original-position"
+        val page = BrowsePageEvidence("pkg", "content", BrowsePageKind.VIDEO_VIEWER,
+            "video-window", 100, "fresh", windowId = 71)
+        val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
+            route.takeUnless { runtime.isRecoveryWriteBlocked() }
+        }
+        fun observeHint(event: com.freedom.core.accessibility.events.AccessibilityEventEnvelope,
+                        evidence: AccountBrowseInteractionEvidence) =
+            runtime.requestRecovery("UNKNOWN_TARGET_EVENT", { prepared++ }, {}, {},
+                observationHint = classifier.isUnattributedObservationHint(event, evidence, false))
+        observeHint(click, clickEvidence)
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        assertEquals(1, prepared)
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+        observeHint(click, clickEvidence)
+        observeHint(scroll, scrollEvidence)
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        assertEquals(1, prepared)
+        assertEquals("source-feed", runtime.session.sourceFingerprint)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        // A real failed current-page sample still invalidates the first positive sample.
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, false, 100L, 1001L))
+        assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+        observeHint(click, clickEvidence)
+        assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+        assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        runtime.performStep()
+        assertEquals(1, resumed)
+        assertEquals(lease, tasks.currentLease())
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+    }
+
+    /** Video returns without reading dwell; ordinary detail preserves dwell and neither pages images. */
+    private fun verifyDynamicContentReturnAfterObstruction() {
+        var dwellChoices = 0
+        for (kind in listOf(BrowsePageKind.LOCATION_FEED, BrowsePageKind.VIDEO_VIEWER)) {
+            assertEquals(0L, kind.readingDwellMs { dwellChoices++; 1200L })
+        }
+        assertEquals(0, dwellChoices)
+        for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.IMAGE_VIEWER)) {
+            assertEquals(1200L, kind.readingDwellMs { dwellChoices++; 1200L })
+        }
+        assertEquals(2, dwellChoices)
+        for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.VIDEO_VIEWER)) {
+            val scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+            }
+            val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+            val lease = requireNotNull(tasks.tryAcquire("ACCOUNT_BROWSE", 1L))
+            val route = PageRuntimeSessionState(1L, lease.taskId, RunMode.ACCOUNT_BROWSE, PageRuntimeLifecycle.READY)
+            val manager = UnifiedRecoveryTransactionManager({ 1L })
+            var returnRequests = 0
+            var loadRequests = 0
+            var touch = false
+            val noAction: () -> Unit = { error("Unexpected content action") }
+            val runtime = AccountBrowseRuntime(
+                scheduler = scheduler, canScheduleStep = { true }, isSessionEnabled = { true },
+                isTouchActive = { touch }, targetPackage = { "pkg" }, onResetSession = {},
+                actions = AccountBrowseRuntime.Actions(
+                    waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                    refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                    waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                    performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                    openVisibleFeedCard = noAction, checkDetailPageLoaded = { loadRequests++ },
+                    returnFromDetailPage = { returnRequests++ }, waitForImageBrowserReturn = noAction,
+                    waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+                ), currentRunGeneration = { 1L }, recoveryTransactionManager = manager
+            )
+            val page = BrowsePageEvidence("pkg", "content", kind, "content-window-${kind.name}",
+                100, "fresh", windowId = 71)
+            val unknown = page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0, fingerprint = "")
+            runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+            runtime.session.sourceFingerprint = "source-feed"
+            runtime.session.detailFingerprint = page.fingerprint
+            runtime.initializeImagePaging(page, { error("Non-image page must not read image index") }, 100L, {})
+            assertNull(runtime.session.imagePagingProgress)
+            val gate = UiWriteAuthorization(tasks, { 1L }, { RunMode.ACCOUNT_BROWSE }) {
+                route.takeUnless { runtime.isRecoveryWriteBlocked() }
+            }
+            runtime.observeRecoveryPage(unknown)
+            runtime.performStep()
+            assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            assertEquals(0, returnRequests)
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1000L))
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, false, 100L, 1001L))
+            assertFalse(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1002L))
+            assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            assertTrue(runtime.observeDetailFingerprintReadOnly(page, true, 100L, 1003L))
+            assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+            runtime.performStep()
+            assertEquals(1, returnRequests)
+            assertEquals(lease, tasks.currentLease())
+            val parent = page.copy(pageKind = BrowsePageKind.DETAIL, fingerprint = "parent-detail", windowId = 72)
+            assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+            runtime.session.sourceSnapshot = "original-position"
+            runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+            assertFalse(runtime.canResumeMediaParentDetail(parent, false))
+            if (kind == BrowsePageKind.VIDEO_VIEWER) {
+                assertTrue(runtime.canResumeMediaParentDetail(parent, true))
+                for (invalid in listOf(
+                    page, parent.copy(pageKind = BrowsePageKind.DYNAMIC_FEED),
+                    parent.copy(pageKind = BrowsePageKind.LOCATION_FEED), unknown,
+                    parent.copy(packageName = "other"), parent.copy(confidence = 35),
+                    parent.copy(windowAvailable = false), parent.copy(fingerprint = ""),
+                    parent.copy(fingerprint = page.fingerprint), parent.copy(fingerprint = "source-feed")
+                )) assertFalse(runtime.canResumeMediaParentDetail(invalid, true))
+                touch = true
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                touch = false
+                runtime.session.sourceSnapshot = ""
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                runtime.session.sourceSnapshot = "original-position"
+
+                // Simulate the adapter's phase reconciliation; this is not an Android BACK.
+                runtime.session.detailFingerprint = ""
+                runtime.session.lastStableFingerprint = ""
+                runtime.session.stableSamples = 0
+                runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD)
+                assertFalse(runtime.canResumeMediaParentDetail(parent, true))
+                runtime.performStep()
+                assertEquals(1, loadRequests)
+                assertEquals(1, returnRequests) // no second BACK from reconciliation
+                assertEquals("source-feed", runtime.session.sourceFingerprint)
+                assertEquals("original-position", runtime.session.sourceSnapshot)
+
+                // Only the ordinary detail's normal load/return flow can advance again.
+                runtime.session.detailFingerprint = parent.fingerprint
+                runtime.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+                runtime.performStep()
+                assertEquals(2, returnRequests)
+                runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+                assertEquals(lease, tasks.currentLease())
+            }
+            runtime.session.deadlineAt = Long.MAX_VALUE
+            assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+                runtime.observeFeedReturn("wrong-position", true, false, 2))
+            assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
+                runtime.observeFeedReturn("original-position", true, true, 2))
+            assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
+                runtime.observeFeedReturn("original-position", true, true, 2))
+            assertNull(runtime.session.imagePagingProgress)
+        }
     }
 
     /**
@@ -1243,7 +1568,8 @@ class AccountBrowseInteractionEvidenceClassifierTest {
         )
 
         assertEquals("POSSIBLE_DELAYED_PROGRAMMATIC_SCROLL", result.category)
-        assertTrue(result.description.contains("本诊断不改变原有人工接管判断"))
+        assertTrue(result.description.contains("来源仍未知"))
+        assertTrue(result.description.contains("不据此认定为人工操作或自主动作"))
     }
 
     @Test
@@ -1259,7 +1585,7 @@ class AccountBrowseInteractionEvidenceClassifierTest {
 
         assertEquals("UNATTRIBUTED_TARGET_SCROLL", result.category)
         assertTrue(result.description.contains("来源未知"))
-        assertTrue(result.description.contains("人工操作候选"))
+        assertTrue(result.description.contains("仅用于安全复核"))
     }
 
 

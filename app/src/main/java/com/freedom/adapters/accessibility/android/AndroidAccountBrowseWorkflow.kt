@@ -2,7 +2,6 @@ package com.freedom.adapters.accessibility.android
 
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
-
 import com.freedom.gesture.api.GestureApi
 import android.view.accessibility.AccessibilityEvent
 import com.freedom.core.accessibility.api.AccessibilityGateway
@@ -13,6 +12,9 @@ import com.freedom.features.accountbrowse.BrowseAttempt
 import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
+import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.accessibility.api.GlobalAccessibilityAction
 import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.api.NodeAction
@@ -170,6 +172,14 @@ internal class AndroidAccountBrowseWorkflow(
 
     /** Final dispatch veto is derived from the existing business recovery state. */
     internal fun isRecoveryWriteBlocked(): Boolean = accountBrowseRuntime.isRecoveryWriteBlocked()
+
+    internal fun onSelfNavigationAttached(transition: SelfNavigationTransition) =
+        accountBrowseRuntime.attachCardNavigation(transition)
+
+    internal fun isLocationRecoveryWindow(windowId: Int): Boolean {
+        val window = accessibilityGateway.currentGestureWindow() ?: return false
+        return window.windowId == windowId && accountBrowseRuntime.isLocationRecoveryWindow(window)
+    }
 
     internal fun currentActivityForInteractionLog(): String =
         accountBrowseSession.currentActivityClass.ifBlank { "未知" }
@@ -340,15 +350,16 @@ internal class AndroidAccountBrowseWorkflow(
                     return
                 }
                 addLog(
-                    "用户在操作屏幕：收到 TYPE_TOUCH_INTERACTION_START；" +
+                    "收到全局触摸开始：TYPE_TOUCH_INTERACTION_START；触摸主体来源未知；" +
                         "来源应用=${eventPackage.ifBlank { "系统未提供来源应用" }}；" +
                         "Activity=${accountBrowseSession.currentActivityClass.ifBlank { "未知" }}；" +
                         "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；系统未提供手指坐标"
                 )
                 if (!accountBrowseSession.touchActive) {
+                    accountBrowseRuntime.clearCardEntryEvidence()
                     accountBrowseSession.touchActive = true
                     accountBrowseRuntime.cancelScheduledStep()
-                    pauseAccountBrowse("检测到用户触摸；停止危险操作并持续只读观察")
+                    pauseAccountBrowse("检测到全局触摸开始，来源未知；停止危险操作并持续只读观察")
                     // The first touch may create the recovery plan. Notify it only
                     // after that plan exists, never infer touch end from a scroll.
                     accountBrowseRuntime.onUserInteractionStarted()
@@ -373,7 +384,7 @@ internal class AndroidAccountBrowseWorkflow(
                     return
                 }
                 addLog(
-                    "用户停止操作屏幕：收到 TYPE_TOUCH_INTERACTION_END；" +
+                    "收到全局触摸结束：TYPE_TOUCH_INTERACTION_END；触摸主体来源未知；" +
                         "来源应用=${eventPackage.ifBlank { "系统未提供来源应用" }}；" +
                         "Activity=${accountBrowseSession.currentActivityClass.ifBlank { "未知" }}；" +
                         "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；系统未提供手指坐标"
@@ -389,7 +400,7 @@ internal class AndroidAccountBrowseWorkflow(
                         startIfIdle()
                         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                     }
-                    addLog("用户已停止操作屏幕；统一恢复调度器已回到快速只读观察，无需人工恢复")
+                    addLog("已确认匹配的全局触摸结束；统一恢复调度器已回到快速只读观察，无需人工恢复")
                 } else {
                     addLog("收到 TYPE_TOUCH_INTERACTION_END，但当前没有匹配的触摸开始状态；未推断用户是否完成了实际操作")
                 }
@@ -462,7 +473,12 @@ internal class AndroidAccountBrowseWorkflow(
             AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE,
             AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN, AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         ) && !accountBrowseRuntime.hasPendingCheckpointVerification()
-        val recovered = if (detailPhase && page.pageKind.isDynamicContent) {
+        val recovered = if (detailPhase && page.pageKind == BrowsePageKind.LOCATION_FEED) {
+            accountBrowseRuntime.observeDetailFingerprintReadOnly(page,
+                socialBrowsePort.inspectPopup() == null &&
+                    page.locationWindow?.let(accountBrowseRuntime::isLocationRecoveryWindow) == true,
+                NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
+        } else if (detailPhase && page.pageKind.isDynamicContent) {
             val identity = if (!isRetainedObstructionEvidence(page.reason) &&
                 socialBrowsePort.inspectPopup() == null
             ) socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint) else null
@@ -494,6 +510,11 @@ internal class AndroidAccountBrowseWorkflow(
         if (recovered && accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
             accountBrowseSession.deadlineAt == 0L
         ) accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        // Recovery clears the interrupted phase deadline. Re-arm the existing bounded
+        // preparation window, not the refresh attempt counter or source-list evidence.
+        if (recovered && accountBrowsePhase == AccountBrowsePhase.REFRESH_DYNAMIC_FEED &&
+            accountBrowseSession.feedRefreshRecoveryActive && accountBrowseSession.deadlineAt == 0L
+        ) accountBrowseSession.deadlineAt = System.currentTimeMillis() + INITIAL_DYNAMIC_TAB_WAIT_TIMEOUT_MS
         if (recovered && accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE) {
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
@@ -1678,6 +1699,22 @@ internal class AndroidAccountBrowseWorkflow(
     private fun scheduleDynamicFeedRefreshNavigationWait(reason: String) {
         if (reason != accountBrowseSession.feedRefreshWaitReason) {
             accountBrowseSession.feedRefreshWaitReason = reason
+            if (reason == "已识别底部‘首页’，但没有找到可点击的首页控件范围" ||
+                reason == "底部‘首页’未选中，但没有找到可安全点击的首页控件范围" ||
+                reason == "首页文字位置不在可点击控件范围内；拒绝盲目点击"
+            ) {
+                onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
+                    eventType = "BROWSE_HOME_REFRESH_TARGET_UNAVAILABLE",
+                    level = com.freedom.core.logging.RunLogLevel.WARN,
+                    category = com.freedom.core.logging.RunLogCategory.NAVIGATION,
+                    component = "AccountBrowse",
+                    message = "首页刷新目标未取得安全点击范围；未派发动作",
+                    taskId = "ACCOUNT_BROWSE",
+                    requestGeneration = currentRunGeneration(),
+                    previousState = accountBrowsePhase.name,
+                    result = "NOT_DISPATCHED", reason = "HOME_REFRESH_TARGET_UNAVAILABLE"
+                ))
+            }
             addLog("首页双击刷新准备等待：$reason")
         }
         if (System.currentTimeMillis() >= accountBrowseSession.deadlineAt) {
@@ -1887,8 +1924,7 @@ internal class AndroidAccountBrowseWorkflow(
         }.getOrNull()
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         accountBrowseSession.sourceSnapshot = socialBrowsePort.captureVisibleFeedSnapshot(listOnly = false)
-        runCatching { onCycleLog(cycleOrigin,
-            "第 ${accountBrowseSession.swipeCount + 1} 轮滑动前可见节点快照：${accountBrowseSession.sourceSnapshot.ifBlank { "未提取到可见文字节点" }}") }
+        log("第 ${accountBrowseSession.swipeCount + 1} 轮滑动前可见节点快照：${accountBrowseSession.sourceSnapshot.ifBlank { "未提取到可见文字节点" }}")
         val profile = socialBrowsePort.loadFeedGestureProfile()
         val gesturePlan = socialBrowsePort.planFeedGesture(profile) ?: run {
             pauseAccountBrowse("动态列表有效区域不足以生成安全滑动路径；本轮未发送滑动")
@@ -2233,12 +2269,16 @@ internal class AndroidAccountBrowseWorkflow(
         if (obtainTargetPageOrPause() == null) return
         val feed = socialBrowsePort.inspectFeed()
         if (!feed.ready) {
-            log("滑动后动态列表指纹暂时不可见；不认定已离开动态页，等待备用路径或遮挡恢复后重扫")
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.FEED_NOT_READY), accessibilityGateway.currentGestureWindow())
+            log("滑动后等待动态列表重新确认；保留当前阶段，等待备用路径或遮挡恢复后重扫")
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
         if (feed.scrollBounds == null) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE), accessibilityGateway.currentGestureWindow())
             pauseAccountBrowse("滑动后未找到动态列表；已暂停")
             return
         }
@@ -2246,17 +2286,18 @@ internal class AndroidAccountBrowseWorkflow(
         val minHeight = (displayMetrics.heightPixels * MIN_FEED_CARD_HEIGHT_RATIO).toInt()
         val result = socialBrowsePort.selectVisibleFeedCard(minWidth, minHeight)
         if (result.sourceFingerprint.isBlank()) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.SCAN_INCOMPLETE), result.observationWindow, result)
             pauseAccountBrowse("滑动后未找到动态列表；已暂停")
             return
         }
         accountBrowseSession.sourceFingerprint = result.sourceFingerprint
         accountBrowseSession.sourceSnapshot = result.sourceSnapshot
-        if (result.skippedLiveStreams > 0) log("卡片筛选：已跳过 ${result.skippedLiveStreams} 条疑似直播间动态")
-        if (result.skippedAdvertisements > 0) log("卡片筛选：已跳过 ${result.skippedAdvertisements} 条广告或推广卡片")
-        if (result.skippedUnknown > 0) log("卡片筛选：已跳过 ${result.skippedUnknown} 条无法确认类型的卡片")
         val candidate = result.candidate
-        if (candidate == null) {
-            log("卡片筛选未通过：${result.reason}；检查候选=${result.inspectedCount}，直播=${result.skippedLiveStreams}，广告=${result.skippedAdvertisements}，未知=${result.skippedUnknown}")
+        accountBrowseRuntime.clearCardEntryEvidence()
+        if (candidate == null || candidate.safeTapBounds == null) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                result.blockedStages(), result.observationWindow, result)
             if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
                 accountBrowseSession.safeCardRecheckCount++
                 if (accountBrowseSession.safeCardRecheckCount >= MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE) {
@@ -2267,34 +2308,37 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                     val nextSwipeDelay = scrollExecutor.randomScrollIntervalMs()
-                    log("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；广告、直播和未知卡片继续全部跳过，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
+                    log("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；继续遍历列表，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
                     scheduleAccountBrowseStep(nextSwipeDelay)
                 } else {
-                    log("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击广告、直播或未知卡片")
+                    log("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击未确认容器")
                     scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
                 }
             } else {
                 accountBrowseSession.safeCardRecheckCount = 0
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-                log("本轮没有找到可安全打开的普通动态；已跳过广告、直播和未知卡片，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
+                log("本轮选卡进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
                 scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             }
             return
         }
-        log("卡片筛选通过：已确认候选具有可识别的普通社交卡片结构")
+        log("普通动态结构已确认；使用扣除独立交互组件后的有效点击区域")
         accountBrowseSession.safeCardRecheckCount = 0
         val tap = navigationExecutor.createCoordinateTap(
-            preferredBounds = candidate.bounds,
-            clickableBounds = candidate.bounds,
+            preferredBounds = candidate.safeTapBounds,
+            clickableBounds = candidate.safeTapBounds,
             description = "陌陌普通动态卡片",
             expectedWindow = candidate.targetWindow,
             feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY
         )
         if (tap == null) {
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                accessibilityGateway.currentGestureWindow(), result)
             accountBrowseSession.sourceFingerprint = ""
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-            log("普通动态卡片的安全坐标或窗口上下文暂时失效；丢弃该候选及旧坐标，重新扫描，不执行节点级或猜测性点击")
+            log("普通动态卡片进入重新扫描；不执行节点级或猜测性点击")
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
@@ -2304,29 +2348,65 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.ignoreManualEventsUntil = 0L
         accountBrowseSession.gestureInFlight = true
         val receipt = beginBrowseGesture(tap.request.id)
+        val admissionInvalidationReported = java.util.concurrent.atomic.AtomicBoolean(false)
         val submission = runCatching {
-            gesturePolicy.execute(tap.request) { result ->
-                if (!receipt.claimResult(result)) return@execute
+            gesturePolicy.execute(tap.request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean {
+                    if (commandId != tap.request.id || activeBrowseGestureRequestId != commandId ||
+                        accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN ||
+                        !accountBrowseRuntime.canExecuteAutomaticStep() || !isMonitoringRunning() ||
+                        accountBrowseSession.touchActive || !isBrowseModeActive()
+                    ) return false
+                    val fresh = socialBrowsePort.selectVisibleFeedCard(minWidth, minHeight)
+                    val verified = fresh.candidate == candidate &&
+                        fresh.sourceFingerprint == result.sourceFingerprint &&
+                        fresh.sourceSnapshot == result.sourceSnapshot &&
+                        candidate.targetWindow?.let(accessibilityGateway::isWindowCurrent) == true
+                    if (!verified && admissionInvalidationReported.compareAndSet(false, true)) {
+                        accountBrowseRuntime.recordCardAdmissionBlocked(
+                            setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED) + fresh.blockedStages(),
+                            fresh.observationWindow, fresh, commandId)
+                    }
+                    return verified
+                }
+
+                override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
+                    if (commandId == tap.request.id && activeBrowseGestureRequestId == commandId) {
+                        candidate.targetWindow?.let {
+                            accountBrowseRuntime.recordCardEntryDispatch(it, dispatchedAtUptimeMs)
+                        }
+                    }
+                }
+
+                override fun onResult(result: GestureExecutionResult) {
+                if (!receipt.claimResult(result)) return
                 activeBrowseGestureRequestId = null
                 accountBrowseSession.gestureInFlight = false
                 if (accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || !isMonitoringRunning()) {
-                    return@execute
+                    return
                 }
+                if (result.status != GestureExecutionStatus.COMPLETED) accountBrowseRuntime.clearCardEntryEvidence()
                 if (result.status == GestureExecutionStatus.DEFERRED) {
+                    if (admissionInvalidationReported.compareAndSet(false, true)) {
+                        accountBrowseRuntime.recordCardAdmissionBlocked(
+                            setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                            accessibilityGateway.currentGestureWindow(), actionId = tap.request.id)
+                    }
                     accountBrowseSession.programmaticActionLabel = ""
                     accountBrowseSession.sourceFingerprint = ""
                     accountBrowseSession.sourceSnapshot = ""
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
                     log("动态卡片点击在平台派发前延期；丢弃旧坐标，等待重新扫描，不标记卡片失败")
                     scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
-                    return@execute
+                    return
                 }
                 if (result.status != GestureExecutionStatus.COMPLETED) {
                     pauseAccountBrowse(
                         "普通动态卡片坐标点击被系统或用户操作中断；停止本轮自动浏览"
                     )
-                    return@execute
+                    return
                 }
+                accountBrowseRuntime.completeCardEntryDispatch()
                 accountBrowseSession.touchStartedDuringGesture = false
                 accountBrowseSession.touchEndedDuringGesture = false
                 accountBrowseSession.returnedStableSamples = 0
@@ -2338,13 +2418,20 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.stableSamples = 0
                 log("普通动态卡片坐标点击已完成；最终坐标由统一策略编译；正在确认详情页面是否成功载入")
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            }
+                }
+            })
         }.getOrDefault(GestureSubmission.REJECTED)
         if (submission != GestureSubmission.ACCEPTED) {
             if (!receipt.claimSubmission(submission)) return
             activeBrowseGestureRequestId = null
         }
         if (submission == GestureSubmission.DEFERRED_NOT_READY) {
+            if (admissionInvalidationReported.compareAndSet(false, true)) {
+                accountBrowseRuntime.recordCardAdmissionBlocked(
+                    setOf(FeedCardAdmissionStage.PRE_DISPATCH_INVALIDATED),
+                    accessibilityGateway.currentGestureWindow(), actionId = tap.request.id)
+            }
+            accountBrowseRuntime.clearCardEntryEvidence()
             accountBrowseSession.gestureInFlight = false
             accountBrowseSession.programmaticActionLabel = ""
             accountBrowseSession.sourceFingerprint = ""
@@ -2377,6 +2464,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.imageBrowserActive = false
         accountBrowseSession.imageBrowserReturnActivityClass = ""
         accountBrowseSession.imagePagingProgress = null
+        accountBrowseRuntime.clearCardEntryEvidence()
         // No BACK was issued by this reconciliation. A late detail arrival must
         // be admitted as a fresh visit rather than treated as a failed BACK.
         accountBrowseSession.detailFingerprint = ""
@@ -2413,6 +2501,10 @@ internal class AndroidAccountBrowseWorkflow(
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause() ?: return
         if (resumeFeedReturnIfConfirmed(page)) return
+        if (page.pageKind == BrowsePageKind.LOCATION_FEED) {
+            recoverUnexpectedLocation(page)
+            return
+        }
         val fingerprint = page.fingerprint
         if (page.pageKind.isDynamicContent &&
             page.confidence >= 80 && !isRetainedObstructionEvidence(page.reason) &&
@@ -2425,16 +2517,23 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.stableSamples = 1
             }
             if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
+                accountBrowseRuntime.recordCardAdmissionDetailConfirmed()
+                accountBrowseRuntime.clearCardEntryEvidence()
                 accountBrowseSession.detailFingerprint = fingerprint
-                accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+                accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER ||
+                    page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     page.activityClass
                 } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
-                val dwell = scrollExecutor.randomBrowseDelayMs()
+                val dwell = page.pageKind.readingDwellMs { scrollExecutor.randomBrowseDelayMs() }
                 accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
                 accountBrowseSession.detailDwellRemainingMs = dwell
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
                 accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
-                log("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                if (page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
+                    log("全屏视频动态稳定确认；不安排阅读停留；进入原有 BACK 复核流程")
+                } else {
+                    log("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                }
                 accountBrowseRuntime.recordBusinessBoundary(
                     if (page.pageKind == BrowsePageKind.IMAGE_VIEWER)
                         BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED
@@ -2455,6 +2554,60 @@ internal class AndroidAccountBrowseWorkflow(
         } else {
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
         }
+    }
+
+    /** Only a live, ledger-correlated card entry may return from this known wrong destination. */
+    private fun recoverUnexpectedLocation(page: BrowsePageEvidence) {
+        val window = page.locationWindow
+        if (window == null || !accountBrowseRuntime.isLocationRecoveryWindow(window) ||
+            !accountBrowseRuntime.canExecuteAutomaticStep() || page.confidence < 80 ||
+            page.fingerprint.isBlank() || socialBrowsePort.inspectPopup() != null
+        ) {
+            accountBrowseSession.lastStableFingerprint = ""
+            accountBrowseSession.stableSamples = 0
+            awaitContentPageEvidence(page, "地点动态无当前访问归属或安全证据；仅只读重检，不执行 BACK")
+            return
+        }
+        if (accountBrowseSession.lastStableFingerprint == page.fingerprint) {
+            accountBrowseSession.stableSamples++
+        } else {
+            accountBrowseSession.lastStableFingerprint = page.fingerprint
+            accountBrowseSession.stableSamples = 1
+        }
+        if (accountBrowseSession.stableSamples < REQUIRED_STABLE_PAGE_SAMPLES) {
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return
+        }
+        val fresh = socialBrowsePort.inspectPage()
+        if (fresh.pageKind != BrowsePageKind.LOCATION_FEED || fresh.locationWindow != window ||
+            fresh.fingerprint != page.fingerprint || fresh.confidence < 80 ||
+            !accountBrowseRuntime.isLocationRecoveryWindow(window) ||
+            !accessibilityGateway.isWindowCurrent(window) || socialBrowsePort.inspectPopup() != null
+        ) {
+            accountBrowseSession.lastStableFingerprint = ""
+            accountBrowseSession.stableSamples = 0
+            awaitContentPageEvidence(fresh, "地点动态返回前页面复核失败；不执行 BACK")
+            return
+        }
+        val receipt = NavigationTransactionPolicy.submitBack {
+            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        }
+        addLog("误入地点动态恢复[BACK]：fact=${receipt.fact}；reason=${receipt.reason}；稳定确认后直接返回，不停留；不计为普通详情访问")
+        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return
+        }
+        accountBrowseRuntime.clearCardEntryEvidence()
+        accountBrowseSession.detailFingerprint = ""
+        accountBrowseSession.detailActivityClass = ""
+        accountBrowseSession.lastStableFingerprint = ""
+        accountBrowseSession.stableSamples = 0
+        accountBrowseSession.returnedStableSamples = 0
+        accountBrowseSession.lastReturnedSnapshot = ""
+        accountBrowseSession.returnMismatchLogged = false
+        accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
+        accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
     private fun readImagePosition(page: BrowsePageEvidence): ImageIndexReadResult =
@@ -2676,6 +2829,8 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
+        // Record the actual confirmed BACK source, not an Activity remembered before a page change.
+        accountBrowseSession.detailActivityClass = preBackPage.activityClass
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         accountBrowseSession.returnedStableSamples = 0
         accountBrowseSession.lastReturnedSnapshot = ""
@@ -2683,7 +2838,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
         if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(
             BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "PLATFORM_ACCEPTED_BACK")
-        log("动态详情身份已确认；阅读停留结束，正在返回并验证原动态列表位置")
+        log("动态详情身份已确认；正在返回并验证原动态列表位置")
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
@@ -2832,17 +2987,18 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.imageBrowserActive = false
             accountBrowseSession.imageBrowserReturnActivityClass = ""
             accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
-            accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + accountBrowseSession.detailDwellRemainingMs
+            val remaining = currentDetailPage.pageKind.readingDwellMs { accountBrowseSession.detailDwellRemainingMs }
+            accountBrowseSession.detailDwellRemainingMs = remaining
+            accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + remaining
             accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
             if (currentDetailPage.pageKind == BrowsePageKind.IMAGE_VIEWER)
                 accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED,
                     "CONTENT_RESTABILIZED")
-            val remaining = accountBrowseSession.detailDwellRemainingMs
             log(
                 "动态内容已重新确认；页面身份连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次确认，" +
                     "内容节点变化不影响页面身份；继续剩余阅读时间 ${remaining / 1000.0} 秒"
             )
-            scheduleAccountBrowseStep(remaining.coerceAtLeast(300L))
+            scheduleAccountBrowseStep(if (currentDetailPage.pageKind == BrowsePageKind.VIDEO_VIEWER) 0L else remaining.coerceAtLeast(300L))
             // Preserve an admitted visit across restabilization; never generate a second random plan.
             return
         }
@@ -2890,8 +3046,8 @@ internal class AndroidAccountBrowseWorkflow(
 
     /**
      * Some devices do not deliver global touch-interaction events to this service.
-     * Infer manual interaction from the normalized, short-lived event evidence only when
-     * it does not match an accessibility action that Freedom itself just submitted.
+     * Preserve the safety response to unattributed events without inferring a human actor.
+     * The existing input ledger and fresh page observations remain authoritative.
      */
     internal fun handleManualInteractionFallback(event: AccessibilityEventEnvelope) {
         val eventType = event.type
@@ -2934,7 +3090,7 @@ internal class AndroidAccountBrowseWorkflow(
         val reason = if (evidence.hasIndependentTouchEvidence) {
             "检测到与全局触摸证据相关的目标应用交互事件（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）"
         } else {
-            "检测到目标应用交互事件，来源未完全确认（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）；按现有安全策略作为人工操作候选"
+            "检测到未知来源目标应用交互事件（$eventName；控件：${className.substringAfterLast('.')}；内容：$target）；仅触发安全复核，不认定为人工操作"
         }
 
         addLog(
@@ -2942,11 +3098,11 @@ internal class AndroidAccountBrowseWorkflow(
                 "自动浏览阶段=${accountBrowsePhase.name}；${currentMonitorPageContext()}；" +
                 "事件证据分类=${evidence.category}；${evidence.description}；$sourceDetails"
         )
-        // The event is still a safety candidate: the first one enters recovery.
-        // Repeated uncorrelated scroll notifications do not prove a new page
-        // transition or a touch-end edge. Fresh observations remain authoritative.
-        val observationHint = eventType == AccessibilityEventType.VIEW_SCROLLED &&
-            !evidence.hasIndependentTouchEvidence && !accountBrowseSession.touchActive
+        // First unknown event still closes the write gate. Repeated unattributed
+        // notifications are hints, not fresh page evidence or touch boundaries.
+        val observationHint = interactionEventClassifier.isUnattributedObservationHint(
+            event, evidence, accountBrowseSession.touchActive
+        )
         pauseAccountBrowse("$reason；停止危险操作并交由统一恢复观察", observationHint)
 
         if (accountBrowseSession.touchActive) {
@@ -2977,29 +3133,35 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         if (!page.windowAvailable || page.confidence < 80 || page.fingerprint.isBlank() ||
-            page.pageKind == BrowsePageKind.UNKNOWN || page.pageKind == BrowsePageKind.OTHER
+            page.pageKind == BrowsePageKind.UNKNOWN || page.pageKind == BrowsePageKind.OTHER ||
+            page.pageKind == BrowsePageKind.LOCATION_FEED
         ) {
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
             awaitContentPageEvidence(page, "BACK 后页面尚未确认；保留原列表位置，不重复 BACK")
             return
         }
-        // BACK from picture content can expose the ordinary detail rather than the feed.
+        // BACK from either media viewer may expose the ordinary parent detail.
         // Reuse the original detail admission instead of issuing a second blind BACK.
         val lateContentArrival = accountBrowseSession.detailFingerprint.isBlank() &&
             accountBrowseSession.sourceFingerprint.isNotBlank() && page.pageKind.isDynamicContent
-        val pictureReturnedToDetail = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) &&
-            page.pageKind == BrowsePageKind.DETAIL
-        if ((lateContentArrival || pictureReturnedToDetail) &&
+        val returnedFromMedia = socialBrowsePort.isImageBrowserActivity(accountBrowseSession.detailActivityClass) ||
+            socialBrowsePort.isVideoViewerActivity(accountBrowseSession.detailActivityClass)
+        val mediaReturnedToDetail = accountBrowseRuntime.canResumeMediaParentDetail(page, returnedFromMedia)
+        if ((lateContentArrival || mediaReturnedToDetail) &&
             page.confidence >= 80 && page.fingerprint.isNotBlank()
         ) {
-            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD
             accountBrowseSession.detailFingerprint = ""
             accountBrowseSession.detailActivityClass = ""
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
+            accountBrowseSession.returnedStableSamples = 0
+            accountBrowseSession.lastReturnedSnapshot = ""
+            accountBrowseSession.returnMismatchLogged = false
+            accountBrowseSession.imagePagingProgress = null
             accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_LOAD_TIMEOUT_MS
-            log("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；进入原有详情载入验证，不重复 BACK")
+            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD
+            log("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；mediaParent=${mediaReturnedToDetail}；进入原有详情载入验证，不重复 BACK")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
@@ -3025,8 +3187,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED,
                     "ORIGINAL_FEED_POSITION_RESTORED")
                 val delay = scrollExecutor.randomScrollIntervalMs()
-                runCatching { onCycleLog(cycleOrigin,
-                    "已返回原动态列表，位置快照连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次匹配；下一轮滑动将在随机等待 ${delay / 1000.0} 秒后进行") }
+                log("已返回原动态列表，位置快照连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次匹配；下一轮滑动将在随机等待 ${delay / 1000.0} 秒后进行")
                 scheduleAccountBrowseStep(delay)
                 return
             }

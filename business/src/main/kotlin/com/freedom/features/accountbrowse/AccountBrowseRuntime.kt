@@ -1,6 +1,12 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.core.runtime.TaskScheduler
+import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
+import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
+import com.freedom.features.accountbrowse.ports.FeedSelectionResult
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
@@ -91,6 +97,66 @@ class AccountBrowseRuntime(
                     cycleOrigin = cycleOrigin
                 ))
             }
+        }
+    }
+
+    // Diagnostic-only episode. A scroll, candidate, or gesture receipt is not detail progress.
+    // Retain across normal rechecks/swipes; retire on actual detail verification or task exit.
+    private data class CardAdmissionEpisode(val run: Long, val trace: String, val count: Int)
+    private var cardAdmissionEpisode: CardAdmissionEpisode? = null
+
+    fun recordCardAdmissionBlocked(
+        stages: Set<FeedCardAdmissionStage>,
+        window: WindowRef?,
+        selection: FeedSelectionResult? = null,
+        actionId: String? = null
+    ) {
+        if (stages.isEmpty() || !isSessionEnabled() || isTouchActive()) return
+        val run = currentRunGeneration()
+        val cycleOrigin = runCatching { captureCycleOrigin("ACCOUNT_BROWSE", run) }.getOrNull()
+        val input = synchronized(this) {
+            val prior = cardAdmissionEpisode?.takeIf { it.run == run }
+            val count = ((prior?.count ?: 0) + 1).coerceAtMost(999)
+            val trace = prior?.trace ?: "browse-card:$run:${java.util.UUID.randomUUID()}"
+            cardAdmissionEpisode = CardAdmissionEpisode(run, trace, count)
+            val reason = stages.map { it.name }.sorted().joinToString("+")
+            // Only the threshold crossing opens the incident; further observations are
+            // context for the same episode, not new capture requests.
+            val trigger = count == 3
+            RunDiagnosticInput(
+                eventType = "BROWSE_CARD_ADMISSION", component = "AccountBrowseRuntime",
+                level = if (trigger) RunLogLevel.WARN else RunLogLevel.INFO,
+                category = RunLogCategory.NAVIGATION, taskId = "ACCOUNT_BROWSE",
+                requestGeneration = run, traceId = trace, requestId = trace, actionId = actionId,
+                previousState = phase.name, currentState = phase.name,
+                result = if (trigger) "CONTINUOUS_NO_PROGRESS" else "RETRY_PENDING", reason = reason,
+                message = "Browse card admission: stages=$reason; consecutiveNoProgress=$count;" +
+                    " inspected=${selection?.inspectedCount}; unconfirmed=${selection?.unconfirmedCount};" +
+                    " incomplete=${selection?.incompleteCount}; noSafeRegion=${selection?.noSafeRegionCount}",
+                windowId = window?.windowId, packageName = window?.packageName,
+                activityClass = window?.activityClass, pageGeneration = window?.generation,
+                windowGeneration = window?.generation, cycleOrigin = cycleOrigin
+            )
+        }
+        runCatching { onDiagnosticLog(input) }
+    }
+
+    fun recordCardAdmissionDetailConfirmed() = finishCardAdmissionEpisode("DETAIL_CONFIRMED")
+
+    private fun finishCardAdmissionEpisode(result: String) {
+        val prior = synchronized(this) {
+            cardAdmissionEpisode.also { cardAdmissionEpisode = null }
+        } ?: return
+        if (prior.run != currentRunGeneration()) return
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "BROWSE_CARD_ADMISSION", component = "AccountBrowseRuntime",
+                level = RunLogLevel.INFO, category = RunLogCategory.NAVIGATION,
+                taskId = "ACCOUNT_BROWSE", requestGeneration = prior.run,
+                traceId = prior.trace, requestId = prior.trace, previousState = phase.name,
+                result = result, reason = result,
+                message = "Browse card admission: $result; consecutiveNoProgress=${prior.count}"
+            ))
         }
     }
 
@@ -271,6 +337,7 @@ class AccountBrowseRuntime(
 
     /** Reset transient execution state; persisted progress and recovery schedule survive. */
     fun suspendSession() {
+        finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         dynamicPageRecovery.suspendAndResetVolatileState()
         recoveryOutcomeEvidence = null
@@ -459,6 +526,44 @@ class AccountBrowseRuntime(
      * away to the feed. Persisted checkpoint restoration still requires its own feed
      * verifier. This method neither changes the phase nor grants a UI lease.
      */
+    fun clearCardEntryEvidence() { session.cardEntryEvidence = null }
+
+    fun recordCardEntryDispatch(source: com.freedom.core.accessibility.api.WindowRef, dispatchedAtUptimeMs: Long) {
+        if (phase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || source.windowId < 0 ||
+            source.packageName != targetPackage() || dispatchedAtUptimeMs < 0L ||
+            session.sourceFingerprint.isBlank() || session.sourceSnapshot.isBlank()) return
+        session.cardEntryEvidence = BrowseCardEntryEvidence(source, currentRunGeneration(), dispatchedAtUptimeMs)
+    }
+
+    fun completeCardEntryDispatch() {
+        session.cardEntryEvidence?.let { session.cardEntryEvidence = it.copy(completed = true) }
+    }
+
+    fun attachCardNavigation(transition: com.freedom.core.accessibility.events.SelfNavigationTransition) {
+        val entry = session.cardEntryEvidence ?: return
+        if (phase !in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) ||
+            entry.runGeneration != currentRunGeneration() || entry.destination != null ||
+            transition.sourcePageGeneration != entry.source.generation ||
+            transition.targetPageGeneration <= entry.source.generation ||
+            transition.targetWindowId < 0 || transition.targetWindowId == entry.source.windowId ||
+            transition.transitionAtUptimeMs < entry.dispatchedAtUptimeMs ||
+            transition.actionId.isBlank() || isTouchActive()) return
+        session.cardEntryEvidence = entry.copy(destination = transition)
+    }
+
+    /** Does not grant a lease; the normal runtime, recovery and global write gates still apply. */
+    fun isLocationRecoveryWindow(window: com.freedom.core.accessibility.api.WindowRef): Boolean {
+        val entry = session.cardEntryEvidence ?: return false
+        val destination = entry.destination ?: return false
+        return isSessionEnabled() && !isTouchActive() && restoredBusinessCheckpoint == null &&
+            phase in setOf(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD) &&
+            (phase == AccountBrowsePhase.WAIT_FOR_CARD_OPEN || entry.completed) &&
+            entry.runGeneration == currentRunGeneration() && session.sourceFingerprint.isNotBlank() &&
+            session.sourceSnapshot.isNotBlank() && window.packageName == targetPackage() &&
+            window.windowId == destination.targetWindowId && window.generation == destination.targetPageGeneration &&
+            window.activityClass == destination.targetActivityClass
+    }
+
     fun observeDetailFingerprintReadOnly(
         page: BrowsePageEvidence,
         identityConfirmed: Boolean,
@@ -472,12 +577,14 @@ class AccountBrowseRuntime(
                 AccountBrowsePhase.DETAIL_DWELL, AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE,
                 AccountBrowsePhase.WAIT_FOR_IMAGE_BROWSER_RETURN, AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
         ) return false
-        val confirmed = !isTouchActive() && identityConfirmed && page.pageKind.isDynamicContent &&
+        val location = page.pageKind == BrowsePageKind.LOCATION_FEED &&
+            page.locationWindow?.let(::isLocationRecoveryWindow) == true
+        val confirmed = !isTouchActive() && identityConfirmed && (page.pageKind.isDynamicContent || location) &&
             page.packageName == targetPackage() && page.confidence >= 80 &&
             page.windowAvailable && page.fingerprint.isNotBlank() &&
             session.sourceFingerprint.isNotBlank() && page.fingerprint != session.sourceFingerprint
         // Detail and feed observations must never count as two samples of one page.
-        val fingerprint = if (confirmed) "detail:${page.fingerprint}" else ""
+        val fingerprint = if (confirmed) "${if (location) "location" else "detail"}:${page.fingerprint}" else ""
         val transaction = recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE")
         return dynamicPageRecovery.observeFingerprint(fingerprint).also { recovered ->
             if (recovered) {
@@ -517,6 +624,18 @@ class AccountBrowseRuntime(
             session.sourceFingerprint.isNotBlank() && routeVerified &&
             page.pageKind == BrowsePageKind.DYNAMIC_FEED && page.packageName == targetPackage() &&
             page.windowAvailable && page.confidence >= 80 && page.fingerprint.isNotBlank()
+
+    /** A media BACK may expose its ordinary parent detail, not the source list.
+     * This is phase reconciliation only; the original load/return gates still own UI writes.
+     */
+    fun canResumeMediaParentDetail(page: BrowsePageEvidence, returnedFromMedia: Boolean): Boolean =
+        returnedFromMedia && restoredBusinessCheckpoint == null && canExecuteAutomaticStep() &&
+            phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN &&
+            session.sourceFingerprint.isNotBlank() && session.sourceSnapshot.isNotBlank() &&
+            session.detailFingerprint.isNotBlank() && page.pageKind == BrowsePageKind.DETAIL &&
+            page.packageName == targetPackage() && page.windowAvailable && page.confidence >= 80 &&
+            page.fingerprint.isNotBlank() && page.fingerprint != session.sourceFingerprint &&
+            page.fingerprint != session.detailFingerprint
 
     /** The AccountBrowse workflow owns all phase transitions. */
     fun transitionTo(nextPhase: AccountBrowsePhase) {
@@ -603,6 +722,7 @@ class AccountBrowseRuntime(
         afterReset: () -> Unit
     ) {
         beforeReset()
+        finishCardAdmissionEpisode("INTERRUPTED")
         cancelScheduledStep()
         checkpointRepository?.clear()
         stateMachine.reset()
@@ -632,7 +752,7 @@ class AccountBrowseRuntime(
         val interruptedPhase = phase.name
         val alreadyPrepared = preparedRecoveryGeneration == generation &&
             state in setOf(RecoveryTransactionState.RECOVERING, RecoveryTransactionState.VERIFYING)
-        // Only uncorrelated scroll notifications may preserve an in-progress sample.
+        // Unattributed target-event notifications may preserve an in-progress sample.
         // Confirmed touch, fresh UNKNOWN and other safety failures remain invalidating.
         if (alreadyPrepared && observationHint && !isTouchActive() &&
             dynamicPageRecovery.continuePendingObservation()

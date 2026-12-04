@@ -628,7 +628,10 @@ internal class AccessibilityServiceDependencies internal constructor(
             if (textSendFault &&
                 !com.freedom.core.logging.RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event))
                 unavailable("TRIGGER_WINDOW_NOT_CURRENT")
-            val ownedPageFault = messageReadFault || textSendFault
+            val browseAdmissionFault = com.freedom.core.logging.RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event)
+            if (browseAdmissionFault && !com.freedom.core.logging.RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event))
+                unavailable("TRIGGER_WINDOW_NOT_CURRENT")
+            val ownedPageFault = messageReadFault || textSendFault || browseAdmissionFault
             val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
             if ((recoveryOpening || ocrSource || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
@@ -792,6 +795,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                     uiWriteAuthorization.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease)
             },
             captureOcrTaskLease = { root.taskCoordinator.currentLease() },
+            isBrowseLocationRecoveryWindow = { windowId -> accountBrowseWorkflow.isLocationRecoveryWindow(windowId) },
             onCycleLog = ::recordCycleLog
         )
     }
@@ -1208,6 +1212,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                         val attached = notification.attachedSelfNavigation
                         if (attached != null) aiReplyObservationRuntime.onSelfNavigationAttached(attached)
                         else aiReplyObservationRuntime.onUnmatchedNavigationObserved(notification.activityClass)
+                    } else if (runSessionCoordinator.isRuntimeObserving(RunMode.ACCOUNT_BROWSE)) {
+                        notification.attachedSelfNavigation?.let(accountBrowseWorkflow::onSelfNavigationAttached)
                     }
                 }
             }
