@@ -2664,9 +2664,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun buildLogExportContent(records: List<String>): String =
-        LogTextFormatter.buildLogExportContent(records)
-
     @Deprecated("Use the document picker result to write the selected URI")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)

@@ -1172,7 +1172,6 @@ internal class AndroidAccessibilityGateway(
     }
 
     private inline fun safeString(block: () -> String): String = runCatching(block).getOrDefault("")
-    private fun safeBoolean(block: () -> Boolean): Boolean = runCatching(block).getOrDefault(false)
     private fun safeInt(block: () -> Int): Int = runCatching(block).getOrDefault(0)
     private fun safeNode(block: () -> AccessibilityNodeInfo?): AccessibilityNodeInfo? = runCatching(block).getOrNull()
 }

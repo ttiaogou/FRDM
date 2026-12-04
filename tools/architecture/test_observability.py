@@ -700,7 +700,11 @@ class FloatingWindowExportBoundaryTest(unittest.TestCase):
         self.assertFalse(("导出运行日志 TXT" in activity))
         self.assertFalse(("REQUEST_EXPORT_LOGS" in activity))
         self.assertFalse(("pendingLogExportContent" in activity))
-        saveResult = activity.split("private fun exportSessionSampleArchive(", 1)[-1].split("private fun buildLogExportContent(", 1)[0]
+        _, export_start, export_tail = activity.partition("private fun exportSessionSampleArchive(")
+        self.assertTrue(export_start, "The live archive export callback must exist")
+        result_callback = '\n    @Deprecated("Use the document picker result to write the selected URI")\n    override fun onActivityResult('
+        saveResult, export_end, _ = export_tail.partition(result_callback)
+        self.assertTrue(export_end, "The activity result callback must follow archive export")
         save_code = mask_kotlin_non_code(saveResult)
         self.assertTrue(0 <= save_code.find("SessionSampleArchiveManager.loadPendingExport(")
                         < save_code.find("SessionSampleArchiveManager.writePendingExport(")
