@@ -11906,6 +11906,11 @@ internal class SharedRuntimeTestScheduler : TaskScheduler {
     }
 
     fun pendingCount(): Int = entries.count { !it.cancelled }
+    fun shortestPendingDelay(): Long? = entries.filterNot { it.cancelled }.minOfOrNull { it.delay }
+    fun pendingCallback(delayMillis: Long): () -> Unit =
+        entries.first { !it.cancelled && it.delay == delayMillis }.block
+    fun pendingCallbacks(): List<() -> Unit> = entries.filterNot { it.cancelled }.map { it.block }
+
     fun nextDelay(): Long = entries.firstOrNull { !it.cancelled }?.delay ?: -1L
     fun hasPendingDelay(delayMillis: Long): Boolean =
         entries.any { !it.cancelled && it.delay == delayMillis }

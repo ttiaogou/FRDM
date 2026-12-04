@@ -85,6 +85,13 @@ class ReceivedGreetingsGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)
+        GoldenRuntimeFailureInjections.verifyUnverifiedGreetingDetailIsolationDoesNotReadOrReplaceVisit()
+        GoldenRuntimeFailureInjections.verifyGreetingAdmissionAndStaleSourceRejectReadWithoutBusinessCredit()
+        GoldenRuntimeFailureInjections.verifyGreetingEntryRouteRetryWakesAfterReady()
+        GoldenRuntimeFailureInjections.verifySilentGreetingIdentityNavigationRetainsOriginalVisit()
+        GoldenRuntimeFailureInjections.verifyGreetingDetailSilentRecoveryRetainsVisit()
+        GoldenRuntimeFailureInjections.verifyGreetingDetailSilentRecoveryRetainsVisit(realSegmentContinuation = true)
+        GoldenRuntimeFailureInjections.verifyDraftChunkAndDurableSegmentRecovery(ReceivedGreetingsTaskController.TASK_ID)
         verifyGreetingContextJournalAndOwnershipContracts()
     }
 
