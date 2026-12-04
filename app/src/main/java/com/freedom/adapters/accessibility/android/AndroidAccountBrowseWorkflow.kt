@@ -2269,13 +2269,13 @@ internal class AndroidAccountBrowseWorkflow(
         }
         accountBrowseSession.sourceFingerprint = result.sourceFingerprint
         accountBrowseSession.sourceSnapshot = result.sourceSnapshot
-        if (result.skippedLiveStreams > 0) addLog("卡片筛选：已跳过 ${result.skippedLiveStreams} 条疑似直播间动态")
-        if (result.skippedAdvertisements > 0) addLog("卡片筛选：已跳过 ${result.skippedAdvertisements} 条广告或推广卡片")
-        if (result.skippedUnknown > 0) addLog("卡片筛选：已跳过 ${result.skippedUnknown} 条无法确认类型的卡片")
+        if (result.unconfirmedCount > 0 || result.incompleteCount > 0 || result.noSafeRegionCount > 0) {
+            addLog("普通动态正向识别：结构未确认=${result.unconfirmedCount}；节点不完整=${result.incompleteCount}；无安全区域=${result.noSafeRegionCount}")
+        }
         val candidate = result.candidate
         accountBrowseRuntime.clearCardEntryEvidence()
         if (candidate == null || candidate.safeTapBounds == null) {
-            addLog("卡片筛选未通过：${result.reason}；检查候选=${result.inspectedCount}，直播=${result.skippedLiveStreams}，广告=${result.skippedAdvertisements}，未知=${result.skippedUnknown}")
+            addLog("普通动态候选未就绪：${result.reason}；检查候选=${result.inspectedCount}，结构未确认=${result.unconfirmedCount}，扫描不完整=${result.incompleteCount}，无安全区域=${result.noSafeRegionCount}")
             if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
                 accountBrowseSession.safeCardRecheckCount++
                 if (accountBrowseSession.safeCardRecheckCount >= MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE) {
@@ -2286,21 +2286,21 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                     val nextSwipeDelay = scrollExecutor.randomScrollIntervalMs()
-                    addLog("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；广告、直播和未知卡片继续全部跳过，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
+                    addLog("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；继续遍历未确认容器，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
                     scheduleAccountBrowseStep(nextSwipeDelay)
                 } else {
-                    addLog("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击广告、直播或未知卡片")
+                    addLog("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击未确认容器")
                     scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
                 }
             } else {
                 accountBrowseSession.safeCardRecheckCount = 0
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-                addLog("本轮没有找到可安全打开的普通动态；已跳过广告、直播和未知卡片，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
+                addLog("本轮没有找到可安全打开的普通动态；未确认容器不参与操作，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
                 scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             }
             return
         }
-        addLog("卡片筛选通过：普通候选具有独立正文安全区域；不使用整卡边界")
+        addLog("普通动态结构已确认；使用扣除独立交互组件后的有效点击区域")
         accountBrowseSession.safeCardRecheckCount = 0
         val tap = navigationExecutor.createCoordinateTap(
             preferredBounds = candidate.safeTapBounds,
@@ -2336,7 +2336,7 @@ internal class AndroidAccountBrowseWorkflow(
                         fresh.sourceFingerprint == result.sourceFingerprint &&
                         fresh.sourceSnapshot == result.sourceSnapshot &&
                         candidate.targetWindow?.let(accessibilityGateway::isWindowCurrent) == true
-                    if (!verified) addLog("动态卡片派发前复核失败：正文/排除区域/列表内容或窗口已变化；拒绝旧坐标")
+                    if (!verified) addLog("动态卡片派发前复核失败：普通结构/安全区域/列表内容或窗口已变化；拒绝旧坐标")
                     return verified
                 }
 

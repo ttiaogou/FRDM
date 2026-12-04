@@ -1011,9 +1011,9 @@ internal class MomoSocialAdapter(
                 node.getBoundsInScreen(bounds)
                 val safe = selection.safeBounds
                 if (bounds.isEmpty || safe == null || selection.targetFingerprint.isBlank() ||
+                    !bounds.contains(safe.left, safe.top, safe.right, safe.bottom) ||
                     !accessibilityGateway.isWindowCurrent(window)) null else FeedCardCandidate(
                     bounds = bounds.toScreenRect(),
-                    cardType = FeedCardType.NORMAL_SOCIAL,
                     fingerprint = selection.targetFingerprint,
                     targetWindow = window,
                     safeTapBounds = safe
@@ -1025,9 +1025,9 @@ internal class MomoSocialAdapter(
         FeedSelectionResult(
             candidate = candidate,
             inspectedCount = selection.inspectedCardCount,
-            skippedAdvertisements = selection.skippedAdvertisementCount,
-            skippedLiveStreams = selection.skippedLiveStreamCount,
-            skippedUnknown = selection.skippedUnknownCount,
+            unconfirmedCount = selection.unconfirmedCount,
+            incompleteCount = selection.incompleteCount,
+            noSafeRegionCount = selection.noSafeRegionCount,
             reason = selection.reason,
             sourceFingerprint = sourceFingerprint,
             sourceSnapshot = sourceSnapshot

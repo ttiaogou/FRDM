@@ -111,44 +111,102 @@ class PageRecoveryHandoffTest {
         }
     }
 
-    @Test fun dynamicCardBodyDoesNotIncludeLocationAuthorOrInteractionTargets() {
-        // Geometry is normalized from the complete location-page row (page-2);
-        // text-bearing body is an explicit candidate, not an assertion about redacted text.
-        fun fact(path: List<Int>, kind: String, bounds: ScreenRect, click: Boolean = false,
-                 count: Int = 0, body: Boolean = false, other: Boolean = false) =
-            MomoDynamicCardSelector.CardNodeFact(path, kind, bounds, clickable = click,
-                childCount = count, bodyText = body, otherInteraction = other)
-        val root = ScreenRect(0, 517, 1080, 1534)
-        val body = ScreenRect(38, 704, 1042, 756)
-        val facts = listOf(
-            fact(emptyList(), "FrameLayout", root, true, 1),
-            fact(listOf(0), "ViewGroup", root, count = 4),
-            fact(listOf(0,0), "ViewGroup", ScreenRect(0,555,1080,683), count = 2),
-            fact(listOf(0,0,0), "FrameLayout", ScreenRect(25,555,153,683), true, 1),
-            fact(listOf(0,0,0,0), "ImageView", ScreenRect(37,567,140,670)),
-            fact(listOf(0,0,1), "TextView", ScreenRect(161,568,313,624), true),
-            fact(listOf(0,1), "ViewGroup", ScreenRect(0,704,1080,1328), count = 2),
-            fact(listOf(0,1,0), "View", body, true, body = true),
-            fact(listOf(0,1,1), "ImageView", ScreenRect(38,777,348,1328), true),
-            fact(listOf(0,2), "View", ScreenRect(38,1349,1080,1390), true),
-            fact(listOf(0,3), "ViewGroup", ScreenRect(0,1408,1080,1511), count = 3),
-            fact(listOf(0,3,0), "FrameLayout", ScreenRect(13,1408,220,1511), true),
-            fact(listOf(0,3,1), "ViewGroup", ScreenRect(233,1408,440,1511), true),
-            fact(listOf(0,3,2), "ViewGroup", ScreenRect(484,1408,691,1511), true)
-        )
-        assertEquals(body, MomoDynamicCardSelector.safeBodyBounds(facts, true))
-        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts, false))
-        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts.map {
-            if (it.path == listOf(0,1,0)) it.copy(bodyText = false) else it
-        }, true))
-        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts.map {
-            if (it.path == listOf(0,1,0)) it.copy(otherInteraction = true) else it
-        }, true))
-        val overlap = fact(listOf(0,4), "ViewGroup", ScreenRect(38,704,338,756), true)
-        assertEquals(ScreenRect(338,704,1042,756),
-            MomoDynamicCardSelector.safeBodyBounds(facts + overlap, true))
-        assertNull(MomoDynamicCardSelector.safeBodyBounds(facts + overlap.copy(bounds = body), true))
+@Test fun ordinaryDynamicStructureAndResidualTapRegionsReplayRealFeedCards() {
+        // 2026-12-04 AutoJs6 files 23_12_25, 23_13_24, 23_13_42, 23_13_51, 23_15_05.
+        // All 16 direct children of the visible dynamic RecyclerView, including clipped rows.
+        // GZIP of anonymous preorder facts: !time/card expected; kind flags childCount l t r b.
+        // Flags: visible=1, enabled=2, click=4, other interaction=8. No text, IDs, names or payload.
+        // The 11-27 file is greetings, not part of this feed corpus.
+        val encoded = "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"
+        val raw = java.util.zip.GZIPInputStream(java.util.Base64.getDecoder().decode(encoded).inputStream())
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        assertEquals("2f73cc6642582386a4530a20d26b2b080339e8fbc3cd2620610e0bffc75029de", sha)
+        val kinds = mapOf("F" to "FrameLayout", "G" to "ViewGroup", "I" to "ImageView",
+            "T" to "TextView", "V" to "View", "L" to "LinearLayout", "X" to "Other")
+        val policy = MomoDynamicCardSelector
+        fun overlaps(a: ScreenRect, b: ScreenRect): Boolean =
+            !a.isEmpty && !b.isEmpty && a.left < b.right && b.left < a.right &&
+                a.top < b.bottom && b.top < a.bottom
+        var total = 0
+        var ordinary = 0
+        var eligible = 0
+        for (section in raw.trim().split("!").filter { it.isNotBlank() }) {
+            val lines = section.trim().lines()
+            val header = lines.first().split(' ')
+            val expected = header[1] == "1"
+            var cursor = 1
+            val facts = mutableListOf<MomoDynamicCardSelector.CardNodeFact>()
+            fun visit(path: List<Int>) {
+                val values = lines[cursor++].split(' ')
+                val flags = values[1].toInt()
+                val count = values[2].toInt()
+                val b = values.drop(3).map(String::toInt)
+                facts += MomoDynamicCardSelector.CardNodeFact(path, kinds.getValue(values[0]),
+                    ScreenRect(b[0], b[1], b[2], b[3]), flags and 1 != 0, flags and 2 != 0,
+                    flags and 4 != 0, flags and 8 != 0, count)
+                repeat(count) { visit(path + it) }
+            }
+            visit(emptyList())
+            assertEquals(lines.size, cursor)
+            assertEquals(header[0], expected, policy.isOrdinaryDynamic(facts, true))
+            assertFalse(policy.isOrdinaryDynamic(facts, false))
+            assertNull(policy.safeCardBounds(facts, false))
+            val regions = policy.safeCardRegions(facts, true)
+            val safe = policy.safeCardBounds(facts, true)
+            if (!expected) {
+                assertTrue(regions.isEmpty())
+                assertNull(safe)
+            } else {
+                ordinary++
+                // The bare View at this path is the real empty-text ordinary entry, when present.
+                // Independently check every other visible actionable node, including media.
+                val body = facts.singleOrNull { it.path == listOf(0, 0, 1, 0) &&
+                    it.kind == "View" && it.clickable && !it.otherInteraction }
+                val root = facts.first().bounds
+                val blockers = facts.filter { it.path.isNotEmpty() && it.visible &&
+                    (it.clickable || it.otherInteraction) && it != body }
+                regions.forEach { region ->
+                    assertTrue(region.left >= root.left && region.top >= root.top &&
+                        region.right <= root.right && region.bottom <= root.bottom)
+                    assertTrue(header[0], blockers.none { overlaps(region, it.bounds) })
+                }
+                // The existing 75%/18% admission dimensions are unchanged (720x1600).
+                if (root.width >= 540 && root.height >= 288) {
+                    eligible++
+                    assertNotNull(header[0], safe)
+                    assertTrue(regions.contains(safe))
+                }
+                if (header[0] == "23_15_05/1") {
+                    // Real full nine-image/VIP card. Moving or adding an independent control
+                    // must carve a hole, not reject an otherwise valid ordinary card.
+                    val selected = requireNotNull(safe)
+                    val added = MomoDynamicCardSelector.CardNodeFact(listOf(99), "ViewGroup",
+                        selected, clickable = true)
+                    val moved = facts + added
+                    assertTrue(policy.isOrdinaryDynamic(moved, true))
+                    val recomputed = policy.safeCardRegions(moved, true)
+                    assertTrue(recomputed.isNotEmpty())
+                    assertTrue(recomputed.none { overlaps(it, selected) })
+                    assertTrue(policy.safeCardRegions(facts + added.copy(bounds = root), true).isEmpty())
+                    val withoutFooter = facts.filterNot { it.path.take(3) == listOf(0, 0, 3) }
+                    assertFalse(policy.isOrdinaryDynamic(withoutFooter, true))
+                    // A link/independent action on the ordinary View removes only its region.
+                    val link = requireNotNull(body)
+                    val linkFacts = facts.map { if (it == link) it.copy(otherInteraction = true) else it }
+                    val linkRegions = policy.safeCardRegions(linkFacts, true)
+                    assertTrue(linkRegions.isNotEmpty())
+                    assertTrue(linkRegions.none { overlaps(it, link.bounds) })
+                }
+            }
+            total++
+        }
+        assertEquals(16, total)
+        assertEquals(11, ordinary)
+        assertEquals(6, eligible)
     }
+
 
     @Test fun homeRefreshTargetRequiresLiveExactBottomBarAndLabelGeometry() {
         // Redacted 182934-510 page-5: exact Home FrameLayout and its visible

@@ -79,27 +79,19 @@ data class FeedEvidence(
 data class FeedCardCandidate(
     /** Visible card geometry used to calculate a safe coordinate tap. */
     val bounds: ScreenRect,
-    val cardType: FeedCardType,
     val fingerprint: String,
     /** Exact target window from which [bounds] were captured. */
     val targetWindow: WindowRef? = null,
-    /** Positive content region, never the full card or arbitrary residual whitespace. */
+    /** A usable rectangle in the visible ordinary card after independent interaction regions are removed. */
     val safeTapBounds: ScreenRect? = null
 )
-
-enum class FeedCardType {
-    NORMAL_SOCIAL,
-    ADVERTISEMENT,
-    LIVE_STREAM,
-    UNKNOWN
-}
 
 data class FeedSelectionResult(
     val candidate: FeedCardCandidate?,
     val inspectedCount: Int,
-    val skippedAdvertisements: Int,
-    val skippedLiveStreams: Int,
-    val skippedUnknown: Int,
+    val unconfirmedCount: Int,
+    val incompleteCount: Int,
+    val noSafeRegionCount: Int,
     val reason: String,
     val sourceFingerprint: String = "",
     val sourceSnapshot: String = ""
