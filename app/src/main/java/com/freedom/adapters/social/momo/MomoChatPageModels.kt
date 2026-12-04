@@ -323,7 +323,7 @@ data class MomoChatPageInspection(
         "聊天页指纹（聊天对象/输入框/表情按钮）=" +
         "$hasChatTitleAnchor/$hasMessageComposerAnchor/$hasMessageEmotesAnchor；" +
         "标题栏返回按钮=$hasToolbarBackButton；标准消息列表=$hasCanonicalMessageList；" +
-        "消息列表严格结构（顶部消息Tab/选中、底部聊天Tab/选中、列表容器、唯一可滚动非空RecyclerView）=" +
+        "消息列表严格结构（顶部消息Tab/选中、底部聊天Tab/选中、列表容器、唯一可读非空RecyclerView）=" +
         "$hasMessageTopTab/$messageTopTabSelected/$hasChatTab/$messageTabSelected/" +
         "$hasSessionListHierarchy/$hasInboxRecyclerView；" +
         "扫描节点=$scannedNodeCount；" +

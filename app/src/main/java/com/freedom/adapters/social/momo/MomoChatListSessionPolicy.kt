@@ -129,6 +129,10 @@ internal object MomoChatListSessionPolicy {
     ): Boolean = !platformIdVerified && distance != null &&
         similarityThreshold >= 0 && distance > similarityThreshold
 
+    /** Readable inbox content is independent of whether more rows can currently be scrolled. */
+    fun isReadableInboxRecyclerView(boundsValid: Boolean, enabled: Boolean, childCount: Int): Boolean =
+        boundsValid && enabled && childCount > 0
+
     /** A valid rectangle must have strictly positive width and height. */
     fun hasValidBounds(rect: ScreenRect): Boolean =
         rect.right > rect.left && rect.bottom > rect.top

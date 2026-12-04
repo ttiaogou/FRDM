@@ -427,3 +427,10 @@ OBS-CLOSURE-001/002 CI 接续：PP `9b70cd711f53eebf02a40f4f0cfe8a8e15c58110`，
 - G-PRIVATE 原 UNKNOWN 复读测试增加原窗口新鲜文字恢复及实际草稿入口证据，并注入归档无序号与抛出异常；经过原 Runtime 和真实日志分类/Incident 触发策略区分正常无序号与真实异常。原已结算历史收据回归追加真实 Incident 策略无触发断言；保留原收据、计数及返回断言。
 - G-GREETINGS 复用既有 UNKNOWN 恢复夹具，新增独立明确 IMAGE 证据正例：UNKNOWN 不累计、同一观察 ID 不累计，第二次独立明确类型才能经过原 Runtime/flow/port 申请延期，不生成草稿/收据或成功计数。此为授权调用边界组合测试，非 Android 实际 BACK 验收。business_capability_evidence.json 将现有招呼主入口纳入 OCR 能力映射，不新增入口、测试文件、CI job 或断言排除。
 - 回归结果与交付：前三批 CI 已通过；本批 CI PENDING，完整源代码退化变体重跑尚未执行（不得临时回退 PP 或操作未授权分支），Android 真机 NOT_RUN。P1 的隔离检测回放不能替代完整 OCR 引擎、私聊/招呼发送确认及返回设备验收。原故障仍待设备复测；复杂背景、始终 UNKNOWN 的真实表情可能持续只读重检、原归档 Int 不能独立证明落盘等已知限制保留。不得将未验证能力提前标记 PROTECTED。
+
+## 2026-12-04 SW-P1/P2/P3：消息列表可读性与独立页面切换故障
+
+- PP 基线 `07c993ea2c1b3995bac87a5d8179eef2bd34da8d`。真实设备 20261204-173633-338 导出 SHA-256 `46e7ac49564203b089bb7e8319c0160e6bc71800554ed6b2e5d52ce72555eecc`，第一轮 17:35:26 至 17:35:55 浏览切换消息页，incident-345 与 page-4/5/6（消息底部 Tab 及 bubble 选中、唯一可见的会话 RecyclerView 启用、有效边界、9 子节点、scrollable=false、无前后滚动 action）。原消息列表识别及提取均错误地把可滚动作为可读前提，直接导致结构条件不能满足；原安装构建 SHA 不可核实，截图缺失，未确认其他独立根因。反向切换未报告真实故障，纳入对称保护，不按假设修改记忆、恢复或任务路由。
+- 在既有 MomoChatListSessionPolicy 共享可读条件，Inspector 与同窗口 Extractor 不再依赖 scrollable；保留精确 ID/class/祖先、可见、有效边界、启用、非空、原唯一性及完整检查、两条原选中导航路径、冲突拒绝和当前窗口校验。诊断名称对应可读语义；真实前后滚动能力继续独立来自原 actionList，手势/边界算法及任务操作权不改。无新识别路径、文件、状态或调度器。
+- 现有 PageRecoveryHandoffTest 使用匿名结构事实、生产可读策略、分类器、入口路由和真实 RunSessionCoordinator/TaskCoordinator，覆盖两个启动入口、四次双向切换、过渡只读、旧代次拒绝、旧租约失效、新 owner 启动与唯一写入路由；保留原断言，映射 entry/ownership/recovery，关联 G-PRIVATE / G-BROWSE。此为生产组件组合回归，不是 Android 节点树直接执行、真实业务发送或图片浏览验收；原故障回放与修复后设备测试仍待执行。
+- 基线 Freedom CI 47311728248 已失败，business:compileTestKotlin 中 PrivateMessagesGoldenClosureTest.kt:3457/3458 messageReads 未定义，非本故障，未越权修复。基线架构及两个 APK 构建 job success，源码导出 47311728227 success。本批 CI PENDING，真机 NOT_RUN，正式交付 BLOCKED，未宣称修复通过。

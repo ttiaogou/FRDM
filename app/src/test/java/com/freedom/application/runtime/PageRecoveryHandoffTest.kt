@@ -1,6 +1,15 @@
 package com.freedom.application.runtime
 
+import com.freedom.adapters.social.momo.MomoChatListSessionPolicy
+import com.freedom.adapters.social.momo.MomoChatPageClassifier
+import com.freedom.adapters.social.momo.MomoChatPageSignals
+import com.freedom.adapters.social.momo.MomoChatPageType
+import com.freedom.app.registerEntryPageRoutes
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.runtime.PageFingerprint
+import com.freedom.core.runtime.PageObservationCoordinator
+import com.freedom.core.runtime.ScheduledTask
+import com.freedom.core.runtime.TaskScheduler
 import com.freedom.core.runtime.ModeRuntimePort
 import com.freedom.core.runtime.PageRuntimeLifecycle
 import com.freedom.core.runtime.RunMode
@@ -92,6 +101,92 @@ class PageRecoveryHandoffTest {
 
         fun drain() {
             while (notices.isNotEmpty()) notices.removeFirst().invoke()
+        }
+    }
+
+    @Test fun readableNonScrollableInboxSupportsColdEntryAndBothIndependentPageSwitches() {
+        // Redacted page-4/5/6 facts: one visible, enabled inbox RecyclerView with
+        // positive bounds and nine children; bottom chat tab and bubble selected.
+        // The device reports scrollable=false and neither directional scroll action.
+        val scrollable = false
+        val readable = MomoChatListSessionPolicy.isReadableInboxRecyclerView(
+            boundsValid = true, enabled = true, childCount = 9
+        )
+        assertFalse(scrollable)
+        assertTrue(readable)
+        assertFalse(MomoChatListSessionPolicy.isReadableInboxRecyclerView(false, true, 9))
+        assertFalse(MomoChatListSessionPolicy.isReadableInboxRecyclerView(true, false, 9))
+        assertFalse(MomoChatListSessionPolicy.isReadableInboxRecyclerView(true, true, 0))
+        val signals = MomoChatPageSignals(
+            packageMatches = true,
+            hasChatTab = true,
+            messageTabSelected = true,
+            hasSessionListHierarchy = true,
+            hasInboxRecyclerView = readable
+        )
+        assertEquals(MomoChatPageType.CHAT_LIST, MomoChatPageClassifier.classify(signals))
+        assertNotEquals(MomoChatPageType.CHAT_LIST,
+            MomoChatPageClassifier.classify(signals.copy(hasInboxRecyclerView = false)))
+        assertNotEquals(MomoChatPageType.CHAT_LIST,
+            MomoChatPageClassifier.classify(signals.copy(messageTabSelected = false)))
+        assertNotEquals(MomoChatPageType.CHAT_LIST,
+            MomoChatPageClassifier.classify(signals.copy(hasSessionListHierarchy = false)))
+        assertEquals(MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(signals.copy(inspectionIncomplete = true)))
+        assertEquals(MomoChatPageType.UNKNOWN,
+            MomoChatPageClassifier.classify(signals.copy(packageMatches = false)))
+
+        val router = PageObservationCoordinator(object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                error("This regression uses independent observations, not a timer")
+        })
+        val pkg = "com.immomo.momo"
+        router.registerEntryPageRoutes { pkg }
+        val inbox = PageFingerprint(pkg, "", MomoChatPageClassifier.classify(signals).name)
+        val browse = PageFingerprint(pkg, "", "DYNAMIC_FEED", "momo-dynamic-feed-v2")
+        val pages = listOf(
+            Triple(inbox, RunMode.AI_REPLY, "AI_REPLY_PRIVATE_MESSAGES"),
+            Triple(browse, RunMode.ACCOUNT_BROWSE, "ACCOUNT_BROWSE")
+        )
+        assertNull(router.matchFingerprint(inbox.copy(semanticPage = "UNKNOWN")))
+        for (startIndex in pages.indices) {
+            val f = Fixture()
+            val (firstFingerprint, firstMode, firstTask) = pages[startIndex]
+            assertEquals("ENTRY:$firstTask", router.matchFingerprint(firstFingerprint))
+            assertEquals(PageRuntimeLifecycle.READY,
+                f.coordinator.routeIndependentPageTask(firstMode, firstTask)?.lifecycle)
+            repeat(4) { index ->
+                val (destinationFingerprint, destinationMode, destinationTask) =
+                    pages[(startIndex + index + 1) % pages.size]
+                val sourceLease = requireNotNull(f.tasks.currentLease())
+                val sourceOwner = if (sourceLease.taskId == "ACCOUNT_BROWSE") f.browse else f.ai
+                val destinationOwner = if (destinationMode == RunMode.ACCOUNT_BROWSE) f.browse else f.ai
+                val sourceStops = sourceOwner.stops
+                val destinationStarts = destinationOwner.starts
+                f.unknown() // e.g. a transient permission prompt during navigation
+                val oldGeneration = f.clock.current()
+                assertEquals("ENTRY:$destinationTask", router.matchFingerprint(destinationFingerprint))
+                f.coordinator.routeIndependentPageTask(destinationMode, destinationTask, oldGeneration)
+                assertFalse(f.tasks.isCurrent(sourceLease))
+                assertNull(f.coordinator.currentWriteRoute())
+                assertTrue(f.clock.current() > oldGeneration)
+                assertEquals(sourceStops + 1, sourceOwner.stops)
+                assertEquals(destinationStarts, destinationOwner.starts)
+                // Source-generation evidence may not start the destination.
+                f.coordinator.routeIndependentPageTask(destinationMode, destinationTask, oldGeneration)
+                assertNull(f.coordinator.currentWriteRoute())
+                assertEquals(PageRuntimeLifecycle.READY,
+                    f.coordinator.routeIndependentPageTask(destinationMode, destinationTask,
+                        f.clock.current())?.lifecycle)
+                assertEquals(destinationTask, f.coordinator.currentWriteRoute()?.taskId)
+                assertEquals(destinationTask, f.tasks.currentLease()?.taskId)
+                assertEquals(destinationStarts + 1, destinationOwner.starts)
+                assertTrue(f.ai.recovered.isEmpty())
+                assertTrue(f.browse.recovered.isEmpty())
+            }
+            f.coordinator.stop("user stop")
+            assertNull(f.coordinator.currentWriteRoute())
+            assertNull(f.tasks.currentLease())
         }
     }
 
