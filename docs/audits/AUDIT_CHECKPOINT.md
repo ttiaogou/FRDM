@@ -2,11 +2,11 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `a8e59f05ed4bb90782768af2ac513574d699b29b` [CI 47313261231](https://github.com/ttiaogou/FRDM/actions/runs/47313261231) SUCCESS（阶段四边界滚动）；真机 NOT_RUN。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `f509aef2b86dc4ce408d303415dbfad15781b901` [CI 47359120219](https://github.com/ttiaogou/FRDM/actions/runs/47359120219) SUCCESS（ER4-A/B A02 修复）；真机 NOT_RUN。
 
 ## 当前治理任务
 
-- 证据留存阶段四 ER4-A/B：基线 `a8e59f05ed4bb90782768af2ac513574d699b29b`，CI 47355169306 FAILURE（架构 290 项中 A02 1 项失败，动作安全及业务闭环通过，APK 跳过）；本次仅将 A02 活调用保护迁移至带来源的 Gateway 调用及默认注入工厂，在原负向用例独立验证断开两处边界，生产代码不变；修复 CI PENDING。现有 RunBusinessCycleEvidence 记录权威起始 eventId，RunDiagnosticsManager/Port 捕获不可变来源并复用 v2 parentEventId，保留旧父链及原事务 trace/request/action、局部代次；生产者在原观察、OCR 读取、模型发起/重试/发送、浏览动作、手势命令处传递来源，不靠日志时间推断；跨 run 拒绝、缺失身份不借用当前闭环。B05 原文件新增迟到/跨代/跨任务/跨 run、codec 与原身份回归；A07 原网关断言迁移为带来源调用并保护旧注入工厂。原 rolling store、容量、故障分类、业务决策、恢复、手势及统一导出策略不改。限制：起点入队不等于落盘，ER4-D 必须核验原始起点实际存在；尚未穷尽所有普通/异步生产者（包括 OCR 逐行/全局 relay、历史恢复及部分 legacy），不得据此主动淘汰未关联记录。ER4-C/D 与第五至八阶段仍待施工，真机 NOT_RUN。
+- 证据留存阶段四 ER4-A/B：基线 `a8e59f05ed4bb90782768af2ac513574d699b29b`，CI 47355169306 FAILURE（架构 290 项中 A02 1 项失败，动作安全及业务闭环通过，APK 跳过）；本次仅将 A02 活调用保护迁移至带来源的 Gateway 调用及默认注入工厂，在原负向用例独立验证断开两处边界，生产代码不变；修复 CI 47359120219 SUCCESS。现有 RunBusinessCycleEvidence 记录权威起始 eventId，RunDiagnosticsManager/Port 捕获不可变来源并复用 v2 parentEventId，保留旧父链及原事务 trace/request/action、局部代次；生产者在原观察、OCR 读取、模型发起/重试/发送、浏览动作、手势命令处传递来源，不靠日志时间推断；跨 run 拒绝、缺失身份不借用当前闭环。B05 原文件新增迟到/跨代/跨任务/跨 run、codec 与原身份回归；A07 原网关断言迁移为带来源调用并保护旧注入工厂。原 rolling store、容量、故障分类、业务决策、恢复、手势及统一导出策略不改。限制：起点入队不等于落盘，ER4-D 必须核验原始起点实际存在；尚未穷尽所有普通/异步生产者（包括 OCR 逐行/全局 relay、历史恢复及部分 legacy），不得据此主动淘汰未关联记录。ER4-C 本批：OCR 逐行、递归裁剪、隔离识别沿用原批次日志 sink；原 writer 按实际写入起点、直接父链、run/主任务、序列及 loss epoch 区分候选、未证实和保护记录，B05 增加入队未写、旧闭环、跨任务/run、故障和原槽不变的回归。准入只分类，不改变实际淘汰；全局 relay、间接父链、历史恢复、样本及其余 legacy 仍未穷尽，ER4-C 尚未全完成，ER4-D 与第五至八阶段待施工。新 CI PENDING，真机 NOT_RUN。
 - 统一观测专项第三批 UO-F/G：施工基线 `136dcce2d056c929c5c5912c5e91ba2df1822403`，新 CI PENDING。唯一综合导出入口/SAF 保存回读/清理及活动历史排除保持；封存清单原子发布，copy/receipt 前复核当前诊断及内层 AI 清单列出文件身份/大小/SHA-256，历史无哈希标记不冒充验证；独立异常副本同样检查，流式比较避免整文件读入。AI 投影不以 incidentId 单独证明非 OCR 节点、callback 不只凭 hash 跨 run/task，缺失计数为 null、无 events 或决策省略为 INDEX_PARTIAL。B05 现有测试增加同长篡改、内层哈希错配、恢复正例、节点错窗、缺失计数及 A09 顺序断言；先前截图迟到、终态错代、来源隔离、原回读/清理和三个业务黄金入口继承原门禁。本轮未单独执行生产变异注入或真机，不冒充拦截成绩；新 CI 待验证。
 - 专项处置边界：已完成三批核心施工，未核销事项 AIOBS-001/002/003/004/005/006/007/008/009/010/011/012、OBS-CLOSURE-001/002/003、R10-003 等按原编号保留。明确剩余：关键 legacy/Logcat 生产者完整覆盖、设备截图/节点/权限/跨代、长期总盘/内存/时延、历史兼容和 SAF 真实回读验证；无设备及独立压力/退化证据不宣称 100% 取证或全部关闭。新 CI 后仅按实际失败或明确缺口处置，不重复扩大台账或另建入口。
 

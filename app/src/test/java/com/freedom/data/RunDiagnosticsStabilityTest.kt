@@ -880,6 +880,67 @@ class RunDiagnosticsStabilityTest {
             assertTrue(sequences.contains(JSONObject(line).getLong("sequence")))
     }
 
+    @Test fun ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence() {
+        val directory = temporary.newFolder("ordinary-cycle-admission")
+        val store = RunEventRollingStore(directory, normalLimit = 65536L,
+            warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L,
+            segmentLimit = 4096L)
+        val projection = RunBusinessCycleEvidence()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        var sequence = 0L
+        fun boundary(fact: BusinessCycleBoundary, owner: String = task): RunDiagnosticEvent {
+            val component = if (fact == BusinessCycleBoundary.MAIN_READY)
+                "RunSessionCoordinator" else "AiReplyObservationRuntime"
+            val event = requireNotNull(projection.observe(fact.input("AI_REPLY", owner, 7L, component, "TEST")))
+                .toEvent("run", ++sequence, sequence, sequence)
+            projection.noteBoundaryEvent(event)
+            return event
+        }
+        fun append(event: RunDiagnosticEvent, epoch: Long = 0L, fault: Boolean = false,
+                   lane: RunEventRollingStore.Lane = RunEventRollingStore.Lane.NORMAL): RunEventRollingStore.AppendResult {
+            val result = store.append(lane, RunDiagnosticEventJsonCodec.encode(event), event, epoch, fault)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, result.status)
+            return result
+        }
+        fun ordinary(origin: BusinessCycleOrigin, owner: String = task) = RunDiagnosticInput(
+            "MODEL_ATTEMPT_STARTED", RunLogLevel.INFO, RunLogCategory.TASK, "AiModel", "metadata",
+            taskId = owner, requestGeneration = 2L, traceId = "model", cycleOrigin = origin
+        ).toEvent("run", ++sequence, sequence, sequence)
+        val unproven = RunEventRollingStore.OrdinaryAdmission.UNPROVEN
+        val eligible = RunEventRollingStore.OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE
+        val protectedAdmission = RunEventRollingStore.OrdinaryAdmission.PROTECTED
+        append(boundary(BusinessCycleBoundary.MAIN_READY))
+        val first = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        val source = projection.capture("run", task, 7L)
+        assertEquals(first.eventId, source.startEventId)
+        // Ingress allocated the start, but the writer has not persisted it.
+        assertEquals(unproven, append(ordinary(source)).ordinaryAdmission)
+        append(first)
+        val evidence = ordinary(source)
+        assertEquals(2L, evidence.requestGeneration)
+        assertEquals(eligible, append(evidence).ordinaryAdmission)
+        val greeting = projection.capture("run", greetings, 7L)
+        assertEquals(eligible, append(ordinary(greeting, greetings)).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(parentEventId = null)).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(parentEventId = "indirect-parent")).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(runId = "other-run")).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(source).copy(taskId = "ACCOUNT_BROWSE")).ordinaryAdmission)
+        assertEquals(protectedAdmission, append(ordinary(source).copy(evidencePhase = EvidencePhase.POST_RECOVERY)).ordinaryAdmission)
+        // Ordinary detail still uses the old fallback lane in ER4-C.
+        append(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+        assertEquals("AI_REPLY", append(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED)).publishedMainTask)
+        val slot = RunEventRollingStore.sources(directory).single { it.name == "normal-latest-AI_REPLY.jsonl" }
+        assertEquals(3, slot.readLines().size)
+        assertEquals(unproven, append(ordinary(source)).ordinaryAdmission)
+        append(boundary(BusinessCycleBoundary.PRIVATE_STARTED))
+        val next = projection.capture("run", task, 7L)
+        assertEquals(unproven, append(ordinary(source)).ordinaryAdmission)
+        assertEquals(eligible, append(ordinary(next)).ordinaryAdmission)
+        assertEquals(protectedAdmission, append(ordinary(next), fault = true).ordinaryAdmission)
+        assertEquals(unproven, append(ordinary(next)).ordinaryAdmission)
+    }
+
     @Test fun cycleSlotPublicationFailureAndOversizedCandidateNeverClaimReplacement() {
         val directory = temporary.newFolder("cycle-boundary-failed-publish")
         val store = RunEventRollingStore(directory, normalLimit = 32L * 1024,

@@ -27,6 +27,7 @@ internal class RunEventRollingStore(
 ) {
     enum class Lane { NORMAL, WARNING, CRITICAL, LIFECYCLE }
     enum class Status { WRITTEN, BUDGET_REJECTED, WRITE_FAILED }
+    enum class OrdinaryAdmission { NOT_ORDINARY, PROTECTED, UNPROVEN, CURRENT_CYCLE_CANDIDATE }
     data class AppendResult(
         val status: Status,
         val evictedRecords: Long = 0,
@@ -34,7 +35,8 @@ internal class RunEventRollingStore(
         val publishedMainTask: String? = null,
         val replacedCycleRecords: Long = 0,
         val replacedCycleBytes: Long = 0,
-        val cyclePublishFailed: Boolean = false
+        val cyclePublishFailed: Boolean = false,
+        val ordinaryAdmission: OrdinaryAdmission = OrdinaryAdmission.NOT_ORDINARY
     )
     private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0)
     private val spool = File(directory, SPOOL)
@@ -48,7 +50,9 @@ internal class RunEventRollingStore(
     private data class StageKey(val runId: String, val generation: Long, val main: String, val id: String)
     private data class Candidate(val stage: StageKey, val trace: String, val lossEpoch: Long,
                                  val segment: Segment,
-                                 val writtenFacts: MutableSet<BusinessCycleBoundary> = mutableSetOf())
+                                 val writtenFacts: MutableSet<BusinessCycleBoundary> = mutableSetOf(),
+                                 var writtenStartEventId: String? = null,
+                                 var writtenStartSequence: Long = -1L)
     private var readyStage: StageKey? = null
     private var candidate: Candidate? = null
     private val latest = mutableMapOf<String, Segment>()
@@ -62,6 +66,35 @@ internal class RunEventRollingStore(
             else if (segment.file.exists()) segment.file.delete()
         }
         candidate = null
+    }
+
+    // Admission to a candidate is not proof of a completed normal cycle.
+    // Only a direct causal parent actually persisted by this writer can qualify.
+    // Indirect/legacy parents stay in fallback until their chain is proven.
+    private fun ordinaryAdmission(lane: Lane, event: RunDiagnosticEvent?,
+                                  queueLossEpoch: Long, faultContext: Boolean): OrdinaryAdmission {
+        if (event == null || event.eventType == BusinessCycleBoundary.EVENT_TYPE)
+            return OrdinaryAdmission.NOT_ORDINARY
+        if (lane != Lane.NORMAL || faultContext || event.level == RunLogLevel.WARN ||
+            event.level == RunLogLevel.ERROR || event.level == RunLogLevel.FATAL ||
+            event.category in setOf(RunLogCategory.LIFECYCLE, RunLogCategory.ARCHIVE,
+                RunLogCategory.ERROR, RunLogCategory.DATA_QUALITY) ||
+            event.incidentId != null || event.evidencePhase != null ||
+            event.evidenceMissingReason != null || event.evidenceTruncated == true ||
+            event.errorType != null || event.errorDetail != null || event.component == "UnifiedRecovery")
+            return OrdinaryAdmission.PROTECTED
+        val pending = candidate ?: return OrdinaryAdmission.UNPROVEN
+        val main = when (event.taskId) {
+            "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+            "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+            else -> null
+        }
+        return if (pending.lossEpoch == queueLossEpoch && pending.stage.runId == event.runId &&
+            pending.stage.main == main && pending.writtenStartEventId != null &&
+            pending.writtenStartEventId == event.parentEventId &&
+            event.sequence > pending.writtenStartSequence &&
+            pending.segment.records > 0 && pending.segment.file.length() == pending.segment.bytes)
+            OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE else OrdinaryAdmission.UNPROVEN
     }
 
     private fun stageOf(event: RunDiagnosticEvent?): StageKey? {
@@ -115,10 +148,12 @@ internal class RunEventRollingStore(
         var replacedRecords = 0L
         var replacedBytes = 0L
         var publishFailed = false
+        var admission = OrdinaryAdmission.NOT_ORDINARY
         fun result(status: Status): AppendResult {
             if (status != Status.WRITTEN) releaseCandidate()
             return AppendResult(status, evictedRecords, evictedBytes, published,
-                replacedRecords, replacedBytes, publishFailed)
+                replacedRecords, replacedBytes, publishFailed,
+                if (status == Status.WRITTEN) admission else OrdinaryAdmission.UNPROVEN)
         }
         fun makeRoom(): Boolean {
             while (normalBytes + bytes.size > normalLimit) {
@@ -132,6 +167,7 @@ internal class RunEventRollingStore(
             return true
         }
         return try {
+            admission = ordinaryAdmission(lane, event, queueLossEpoch, faultContext)
             check(!File(directory, SEALED).exists()) { "sealed event store is immutable" }
             check(spool.isDirectory || spool.mkdirs()) { "cannot create diagnostic spool" }
             if (faultContext || lane == Lane.WARNING || lane == Lane.CRITICAL ||
@@ -183,6 +219,10 @@ internal class RunEventRollingStore(
                     pending.segment.bytes += bytes.size
                     pending.segment.records++
                     pending.writtenFacts.add(fact)
+                    if (start && pending.writtenStartEventId == null) {
+                        pending.writtenStartEventId = event.eventId.takeIf { it.isNotBlank() }
+                        pending.writtenStartSequence = event.sequence
+                    }
                     normalBytes += bytes.size
                     if (event.currentState == "BOUNDARY_CONFIRMED") {
                         if (hasWrittenBoundaryProof(pending, fact)) {

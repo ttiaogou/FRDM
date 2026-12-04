@@ -458,6 +458,7 @@ internal class MomoChatMessageOcrProcessor(
                                 reuseCandidates = reuseCandidates,
                                 currentRecognition = currentRecognition,
                                 observation = observation,
+                                log = ::log,
                                 isCompleted = { completionDelivered.get() },
                                 isRequestCurrent = isCurrent,
                                 onComplete = deliver
@@ -517,6 +518,7 @@ internal class MomoChatMessageOcrProcessor(
         reuseCandidates: Map<CropReuseKey, CropRecognition>,
         currentRecognition: LinkedHashMap<CropReuseKey, CropRecognition>,
         observation: com.freedom.core.logging.OcrObservationContext?,
+        log: (String) -> Unit,
         isCompleted: () -> Boolean,
         isRequestCurrent: () -> Boolean,
         onComplete: (MomoChatOcrResult) -> Unit
@@ -525,7 +527,7 @@ internal class MomoChatMessageOcrProcessor(
             return
         }
         if (!isRequestCurrent()) {
-            onLog("OCR_BATCH_INVALIDATED stage=BEFORE_ROW;index=$index;nextRequest=false")
+            log("OCR_BATCH_INVALIDATED stage=BEFORE_ROW;index=$index;nextRequest=false")
             onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
                     failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
             return
@@ -573,14 +575,14 @@ internal class MomoChatMessageOcrProcessor(
                         confidence = null,
                         lineCount = 0,
                         failureReason = "消息正文区域裁剪失败"
-                    )) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=crop_unavailable")
+                    )) log("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=crop_unavailable")
             }
             recognizeNext(
                 bitmap, rootBounds, targets, index + 1, recognized, chineseRecognized,
                 latinRecognized, qualityByRowIndex, tokensByRowIndex, textProjectionsByRowIndex,
                 confidenceByRowIndex, lineCountByRowIndex,
                 captureDescription, sampleScreenshotPath, reviewBatchId, cropPaths, failed + 1,
-                batch, requestDeadlineElapsedMs, reuseCandidates, currentRecognition, observation, isCompleted, isRequestCurrent, onComplete
+                batch, requestDeadlineElapsedMs, reuseCandidates, currentRecognition, observation, log, isCompleted, isRequestCurrent, onComplete
             )
             return
         }
@@ -594,18 +596,18 @@ internal class MomoChatMessageOcrProcessor(
             val reused = reuseKey?.let(reuseCandidates::get)
             if (reused != null) {
                 if (reuseKey?.outgoingTarget != null) {
-                    onLog("OCR_OUTGOING_BASELINE_CROP_REUSED row=${target.rowIndex};purpose=NEXT_SEGMENT_BASELINE;newBinderRequest=false")
+                    log("OCR_OUTGOING_BASELINE_CROP_REUSED row=${target.rowIndex};purpose=NEXT_SEGMENT_BASELINE;newBinderRequest=false")
                 } else {
-                    onLog("OCR_INCOMING_CROP_REUSED：当前截图正文像素、会话窗口和行结构一致；row=${target.rowIndex}；己方发送核验仍须独立识别")
+                    log("OCR_INCOMING_CROP_REUSED：当前截图正文像素、会话窗口和行结构一致；row=${target.rowIndex}；己方发送核验仍须独立识别")
                     if (MomoOcrQualityPolicy.classify(reused.finalText) == MessageContentQuality.AMBIGUOUS) {
-                        onLog("OCR_INCOMING_ISOLATED_EVIDENCE_REUSED row=${target.rowIndex};originalQualityUnchanged=true;newBinderRequest=false")
+                        log("OCR_INCOMING_ISOLATED_EVIDENCE_REUSED row=${target.rowIndex};originalQualityUnchanged=true;newBinderRequest=false")
                     }
                 }
             }
             if (isCompleted() || !isRequestCurrent()) {
                 if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
-                    onLog("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
+                    log("OCR_BATCH_INVALIDATED stage=BEFORE_CROP_REQUEST;index=$index;nextRequest=false")
                     onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
                         failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
                 }
@@ -617,7 +619,7 @@ internal class MomoChatMessageOcrProcessor(
                     target.identityDirectionHint != ChatMessageDirection.OUTGOING ||
                     target.identityDirectionHint == ChatMessageDirection.INCOMING &&
                     target.explicitDirectionHint != ChatMessageDirection.OUTGOING
-                recognizeCrop(crop, incoming, observation, requestDeadlineElapsedMs) { !isCompleted() && isRequestCurrent() }
+                recognizeCrop(crop, incoming, observation, requestDeadlineElapsedMs, log) { !isCompleted() && isRequestCurrent() }
             }
                 .getOrElse { failure ->
                     val kind = (failure as? OcrPluginException)?.failureKind
@@ -625,7 +627,7 @@ internal class MomoChatMessageOcrProcessor(
                         OcrRecoveryAction.REACQUIRE_FRESH_OBSERVATION,
                         OcrRecoveryAction.RETRY_CURRENT_REQUEST -> {
                             if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
-                            onLog("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=$kind;nextAction=FRESH_MESSAGE_OBSERVATION;replay=false")
+                            log("OCR_BATCH_ENGINE_RECOVERY_REQUIRED row=${target.rowIndex};reason=$kind;nextAction=FRESH_MESSAGE_OBSERVATION;replay=false")
                             onComplete(MomoChatOcrResult(emptyMap(), index + 1, failed + 1,
                                 failureReason = "OCR 故障需要新鲜截图：$kind",
                                 retryableFailure = true, failureKind = kind))
@@ -682,7 +684,7 @@ internal class MomoChatMessageOcrProcessor(
             if (isCompleted() || !isRequestCurrent()) {
                 if (crop !== bitmap && !crop.isRecycled) runCatching { crop.recycle() }
                 if (!isCompleted()) {
-                    onLog("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
+                    log("OCR_BATCH_INVALIDATED stage=AFTER_CROP_REQUEST;index=$index;nextRequest=false")
                     onComplete(MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
                         failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED))
                 }
@@ -701,7 +703,7 @@ internal class MomoChatMessageOcrProcessor(
                         lineCount = recognition.lineCount,
                         failureReason = if (recognition.finalText.isBlank()) lastEngineFailureReason ?: "OCR_EMPTY_RESULT" else null
                     )
-                    if (!saved) onLog("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
+                    if (!saved) log("OCR_REVIEW_ENTRY_SAVE_FAILED：row=${target.rowIndex};reason=write_failed")
                 }
             } finally {
                 annotatedCrop?.takeIf { it !== crop && it !== bitmap && !it.isRecycled }
@@ -756,6 +758,7 @@ internal class MomoChatMessageOcrProcessor(
             reuseCandidates = reuseCandidates,
             currentRecognition = currentRecognition,
             observation = observation,
+            log = log,
             isCompleted = isCompleted,
             isRequestCurrent = isRequestCurrent,
             onComplete = onComplete
@@ -771,6 +774,7 @@ internal class MomoChatMessageOcrProcessor(
         allowIsolatedText: Boolean,
         observation: com.freedom.core.logging.OcrObservationContext?,
         requestDeadlineElapsedMs: Long,
+        log: (String) -> Unit,
         isRequestCurrent: () -> Boolean
     ): CropRecognition {
         if (!isRequestCurrent()) return CropRecognition("", "", "", null, 0)
@@ -806,7 +810,7 @@ internal class MomoChatMessageOcrProcessor(
         val finalText = normalizeRecognizedText(reconciled.text)
         val evidenceTokens = if (allowIsolatedText && lines.size == 1 && colorRegions.isNotEmpty() &&
             reconciled.text.length <= MAX_RECOGNIZED_TEXT_LENGTH && isRequestCurrent()
-        ) isolateEdgeText(crop, reconciled, colorRegions, observation, requestDeadlineElapsedMs, isRequestCurrent) else reconciled.tokens
+        ) isolateEdgeText(crop, reconciled, colorRegions, observation, requestDeadlineElapsedMs, log, isRequestCurrent) else reconciled.tokens
         // Projection is separate from the existing P0 text/quality. A truncated OCR render
         // cannot prove that its tokens align with the complete captured message.
         val textProjection = reconciled.text.takeIf { it.length <= MAX_RECOGNIZED_TEXT_LENGTH }
@@ -850,6 +854,7 @@ internal class MomoChatMessageOcrProcessor(
         colorRegions: List<OcrVisualRect>,
         observation: com.freedom.core.logging.OcrObservationContext?,
         requestDeadlineElapsedMs: Long,
+        log: (String) -> Unit,
         isRequestCurrent: () -> Boolean
     ): List<OcrContentToken> {
         val tokens = reconciled.tokens
@@ -876,7 +881,7 @@ internal class MomoChatMessageOcrProcessor(
             val result = runCatching { ocrManager.recognize(isolated, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent) }
                 .getOrElse { failure ->
                     if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) throw failure
-                    onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=FAILED;reason=LOCAL_OCR_FAILED")
+                    log("OCR_ISOLATED_TEXT_EVIDENCE outcome=FAILED;reason=LOCAL_OCR_FAILED")
                     return tokens
                 }
             if (!isRequestCurrent()) return tokens
@@ -886,7 +891,7 @@ internal class MomoChatMessageOcrProcessor(
                 read.points.isEmpty() || !read.confidence.isFinite() ||
                 read.confidence !in OcrTextProjection.MIN_ISOLATED_TEXT_CONFIDENCE..1f
             ) {
-                onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=TEXT_OR_CONFIDENCE_MISMATCH")
+                log("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=TEXT_OR_CONFIDENCE_MISMATCH")
                 return tokens
             }
             if (read.points.any { !it.first.toDouble().isFinite() || !it.second.toDouble().isFinite() }) return tokens
@@ -901,10 +906,10 @@ internal class MomoChatMessageOcrProcessor(
                     OcrIsolatedTextEvidence(bounds, observed, recognized, read.confidence)) else token
             }
             if (MomoOcrTextProjector.extract(reconciled.text, updated) == null) {
-                onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=GEOMETRY_OR_PROJECTION")
+                log("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=GEOMETRY_OR_PROJECTION")
                 return tokens
             }
-            onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=VERIFIED;originalQualityUnchanged=true;visualRegions=${represented.size}")
+            log("OCR_ISOLATED_TEXT_EVIDENCE outcome=VERIFIED;originalQualityUnchanged=true;visualRegions=${represented.size}")
             return updated
         } finally {
             if (isolated !== crop) isolated.recycle()

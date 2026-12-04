@@ -555,6 +555,7 @@
       "malformedOrConflictingAiTraceFieldsCannotOverwriteRunMetadata",
       "neverTouchesRunOwnedByCurrentProcess",
       "opensCaptureThenExpiresWithoutNextBusinessEvent",
+      "ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence",
       "ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit",
       "pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal",
       "producerInfoWithErrorWordsIsNeverReinterpreted",
