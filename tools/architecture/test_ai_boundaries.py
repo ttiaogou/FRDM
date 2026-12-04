@@ -58,7 +58,9 @@ class AiDecisionGatewayWiringTest(unittest.TestCase):
     def test_draft_coordinator_depends_on_gateway_not_engine_or_transport(self):
         source = code("business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt")
         self.assertIn("private val createGateway:", source)
-        self.assertIn("createGateway(configuration).decide(", source)
+        self.assertIn("createGatewayForOrigin(configuration, cycleOrigin).decide(", source)
+        self.assertIn("{ configuration, _ -> createGateway(configuration) }", source)
+        self.assertIn("requestTrace.beginLocked(requestId, policy.taskId, requestGeneration, cycleOrigin)", source)
         self.assertIn("ModelDecisionRequest(", source)
         self.assertNotIn("AiReplyDecisionEngine(", source)
         self.assertNotIn("createProvider(", source)

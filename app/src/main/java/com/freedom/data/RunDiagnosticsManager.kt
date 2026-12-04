@@ -5,6 +5,7 @@ import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogSeveritySource
 import android.content.Context
 import android.app.ActivityManager
@@ -355,7 +356,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     /** Records a redacted free-text log as a structured diagnostic event. */
     @Synchronized
-    fun recordLog(message: String) {
+    fun recordLog(message: String) = recordLogWithOrigin(message, null)
+
+    private fun recordLogWithOrigin(message: String, origin: BusinessCycleOrigin?) {
         val current = activeRun ?: return
         val now = System.currentTimeMillis()
         val safeBeforeLimit = RunLogBudgetPolicy.redactSensitivePayload(message)
@@ -366,7 +369,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             timestampEpochMs = now,
             elapsedRealtimeMs = SystemClock.elapsedRealtime(),
             processSessionId = current.processSessionId
-        )
+        ).let { origin?.attach(it) ?: it }
         val sourceBytes = RunLogBudgetPolicy.utf8Size(safeBeforeLimit)
         val storedBytes = RunLogBudgetPolicy.utf8Size(event.message)
         if (storedBytes < sourceBytes) {
@@ -388,6 +391,21 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         return true
     }
 
+    @Synchronized
+    override fun captureBusinessCycleOrigin(taskId: String?, runGeneration: Long?): BusinessCycleOrigin? {
+        val current = activeRun?.takeUnless { it.finishRequested }
+            ?: return BusinessCycleOrigin(null, taskId, runGeneration, null)
+        return current.businessCycleEvidence.capture(current.runId, taskId, runGeneration)
+    }
+
+    @Synchronized
+    override fun recordLogForCycle(origin: BusinessCycleOrigin, message: String): Boolean {
+        if (origin.runId == null || activeRun?.takeUnless { it.finishRequested }?.runId != origin.runId)
+            return false
+        recordLogWithOrigin(message, origin)
+        return true
+    }
+
     /** Typed producers share the same sequence, storage and lifecycle as legacy logs. */
     @Synchronized
     override fun recordInput(input: RunDiagnosticInput) {
@@ -399,6 +417,12 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     override fun recordInputForRun(runId: String, input: RunDiagnosticInput) {
         if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
         recordInput(input)
+    }
+
+    @Synchronized
+    override fun recordInputForRun(runId: String, input: RunDiagnosticInput, allowDedup: Boolean) {
+        if (activeRun?.takeIf { !it.finishRequested }?.runId != runId) return
+        recordTypedInput(input, allowDedup)
     }
 
     @Synchronized
@@ -485,6 +509,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Synchronized
     private fun recordTypedInput(input: RunDiagnosticInput, allowDedup: Boolean) {
         val current = activeRun ?: return
+        if (input.cycleOrigin?.let { it.runId != current.runId } == true) return
         // A recovery opening used to carry only a checkpoint hash, leaving both
         // screenshot and node evidence without a window. Ask the existing Android
         // registration for a current, same-run/task window at ingress, never invent one
@@ -510,6 +535,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 processSessionId = current.processSessionId
             )
         }
+        current.businessCycleEvidence.noteBoundaryEvent(event)
         recordInternal(current, event, allowDedup = allowDedup)
     }
 
@@ -1400,7 +1426,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     "RECOVERY_TRANSACTION_OPENED", "RECOVERY_TRANSACTION_PROGRESS",
                     "RECOVERY_TRANSACTION_RESOLVED", "RECOVERY_TRANSACTION_INTERRUPTED")
             if (allowDedup && !mergeableTrigger && !recoveryLifecycleProof) {
-                val signature = "${event.level}|${event.category}|${event.eventType}|${event.taskId}|${event.traceId}|${event.actionId}|${event.windowId}|${event.pageGeneration}|${event.requestGeneration}|${event.result}|${event.reason}|${event.message}"
+                val signature = "${event.level}|${event.category}|${event.eventType}|${event.taskId}|${event.traceId}|${event.parentEventId}|${event.actionId}|${event.windowId}|${event.pageGeneration}|${event.requestGeneration}|${event.result}|${event.reason}|${event.message}"
                 val now = event.timestampEpochMs
                 if (signature == state.lastSignature && now - state.lastEventAt in 0..DEDUP_WINDOW_MS) {
                     state.deduplicatedEvents++
@@ -2166,6 +2192,7 @@ internal class RunBusinessCycleEvidence {
     private data class Cycle(
         val id: String,
         val started: Boolean,
+        var startEventId: String? = null,
         var privateHandoff: Boolean = false,
         var deferred: Boolean = false,
         var detailConfirmed: Boolean = false,
@@ -2192,6 +2219,25 @@ internal class RunBusinessCycleEvidence {
         "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
         "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
         else -> null
+    }
+
+    /** Only the emitted, exact opening event is a valid causal parent. */
+    fun noteBoundaryEvent(event: RunDiagnosticEvent) {
+        val current = stage ?: return
+        val cycle = current.cycle ?: return
+        if (event.eventType == BusinessCycleBoundary.EVENT_TYPE &&
+            event.currentState == "IN_PROGRESS" && event.traceId == cycle.id &&
+            event.requestGeneration == current.generation && cycle.started &&
+            event.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED") &&
+            cycle.startEventId == null) cycle.startEventId = event.eventId
+    }
+
+    fun capture(runId: String, taskId: String?, generation: Long?): BusinessCycleOrigin {
+        val current = stage
+        val start = current?.takeIf {
+            generation == it.generation && mainOf(taskId) == it.mainTask
+        }?.cycle?.takeIf { it.started }?.startEventId
+        return BusinessCycleOrigin(runId, taskId, generation, start)
     }
 
     fun observe(input: RunDiagnosticInput): RunDiagnosticInput? {

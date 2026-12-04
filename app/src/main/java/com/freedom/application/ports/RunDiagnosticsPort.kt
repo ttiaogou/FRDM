@@ -3,6 +3,7 @@ package com.freedom.application.ports
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 
@@ -20,6 +21,13 @@ interface RunDiagnosticsPort {
     fun recordInput(input: RunDiagnosticInput) {}
     /** Late producer callbacks must remain scoped to their original run. */
     fun recordInputForRun(runId: String, input: RunDiagnosticInput) {}
+    /** Preserve a producer's original structured-event dedup admission. */
+    fun recordInputForRun(runId: String, input: RunDiagnosticInput, allowDedup: Boolean) =
+        recordInputForRun(runId, input)
+    /** Capture the diagnostic origin at the producer's verified admission, not callback arrival. */
+    fun captureBusinessCycleOrigin(taskId: String?, runGeneration: Long?): BusinessCycleOrigin? = null
+    /** Same legacy ingress and classification, but anchored to the original source. */
+    fun recordLogForCycle(origin: BusinessCycleOrigin, message: String): Boolean = false
     /** Legacy transport metadata is admitted atomically against its original diagnostic run. */
     fun recordLogForRun(runId: String, message: String): Boolean = false
     /** Existing verified OCR source frame; never a new platform screenshot request. */

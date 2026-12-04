@@ -1,6 +1,7 @@
 package com.freedom.features.aireply
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
@@ -201,7 +202,8 @@ class AiReplyObservationRuntime(
     private val onStartupPageFault: (RunDiagnosticInput) -> Unit = onDiagnosticLog,
     /** Source evidence is supplied only after the existing greeting binding is revalidated. */
     private val onRecoveredGreetingSendTransaction: (ChatMessageBatch, ChatPageSnapshot, GreetingReplySource) ->
-        ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) }
+        ReplySendTransactionOutcome = { batch, snapshot, _ -> onSendTransaction(batch, snapshot) },
+    private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null }
 ) {
     /** Observes only already-admitted task boundaries; never changes business decisions. */
     private fun recordBusinessBoundary(fact: BusinessCycleBoundary, taskId: String, reason: String) {
@@ -5035,6 +5037,7 @@ class AiReplyObservationRuntime(
         val run = currentRunGeneration()
         val phase = sessionManagerState.name
         val request = "$kind:$run:$token"
+        val cycleOrigin = runCatching { captureCycleOrigin(task, run) }.getOrNull()
         return { result, reason ->
             // The active diagnostic sink is run-scoped. A retired run must not write
             // into a new run merely to report that a late callback was ignored.
@@ -5048,7 +5051,8 @@ class AiReplyObservationRuntime(
                     previousState = phase, currentState = sessionManagerState.name,
                     result = result, reason = reason,
                     inputOrigin = "EXISTING_OBSERVATION_OWNER",
-                    inputOriginEvidence = "kind=$kind;token=$token;sessionActionGeneration=$sessionActionGeneration;businessCompletion=false"
+                    inputOriginEvidence = "kind=$kind;token=$token;sessionActionGeneration=$sessionActionGeneration;businessCompletion=false",
+                    cycleOrigin = cycleOrigin
                 ))
             }
         }

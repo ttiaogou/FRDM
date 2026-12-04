@@ -2,11 +2,11 @@
 
 ## 最近工程验证基线
 
-- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `46cad42e66f8925b5c019feafaffa1636fad4495` [CI 47309863880](https://github.com/ttiaogou/FRDM/actions/runs/47309863880) SUCCESS（阶段三原架构引用上限保持）；阶段二规范同步 CI 47304965391 SUCCESS。真机 NOT_RUN。
+- 仓库 `ttiaogou/FRDM`；唯一授权分支 `PP-DEV`。最近已通过工程验证 SHA `a8e59f05ed4bb90782768af2ac513574d699b29b` [CI 47313261231](https://github.com/ttiaogou/FRDM/actions/runs/47313261231) SUCCESS（阶段四边界滚动）；真机 NOT_RUN。
 
 ## 当前治理任务
 
-- 证据留存阶段四（部分施工）：基线 `46cad42e66f8925b5c019feafaffa1636fad4495`，新 CI PENDING。RunEventRollingStore 在原单 FIFO/normal spool 内对已有精确边界行建立按主任务的最新槽和当前候选，完整边界落盘并同步后原子替换，异常、恢复、错代、部分、队列丢失及失败候选保持原兜底；normalLimit 内部划分、不扩大总预算，原 warning/critical/lifecycle、取证和统一封存保留。诊断计数及 AI resource_metrics 区分累计边界发布、替换行/字节与失败，旧计数缺失为 null。B05 现有文件增加两类各100轮、丢失/图片/异常、正常压力、发布失败及封存测试。范围裁决：阶段三未建立所有普通生产者精确闭环身份，当前只滚动确认边界行，不以到达时间/日志文本将普通事件归属或删除，不宣称完整正常闭环过程覆盖或故障跨通道冻结。继续补齐明确来源关联及证据准入后才可完成第四阶段；第五至八阶段未施工，真机 NOT_RUN。
+- 证据留存阶段四 ER4-A/B：基线 `a8e59f05ed4bb90782768af2ac513574d699b29b`，新 CI PENDING。现有 RunBusinessCycleEvidence 记录权威起始 eventId，RunDiagnosticsManager/Port 捕获不可变来源并复用 v2 parentEventId，保留旧父链及原事务 trace/request/action、局部代次；生产者在原观察、OCR 读取、模型发起/重试/发送、浏览动作、手势命令处传递来源，不靠日志时间推断；跨 run 拒绝、缺失身份不借用当前闭环。B05 原文件新增迟到/跨代/跨任务/跨 run、codec 与原身份回归；A07 原网关断言迁移为带来源调用并保护旧注入工厂。原 rolling store、容量、故障分类、业务决策、恢复、手势及统一导出策略不改。限制：起点入队不等于落盘，ER4-D 必须核验原始起点实际存在；尚未穷尽所有普通/异步生产者（包括 OCR 逐行/全局 relay、历史恢复及部分 legacy），不得据此主动淘汰未关联记录。ER4-C/D 与第五至八阶段仍待施工，真机 NOT_RUN。
 - 统一观测专项第三批 UO-F/G：施工基线 `136dcce2d056c929c5c5912c5e91ba2df1822403`，新 CI PENDING。唯一综合导出入口/SAF 保存回读/清理及活动历史排除保持；封存清单原子发布，copy/receipt 前复核当前诊断及内层 AI 清单列出文件身份/大小/SHA-256，历史无哈希标记不冒充验证；独立异常副本同样检查，流式比较避免整文件读入。AI 投影不以 incidentId 单独证明非 OCR 节点、callback 不只凭 hash 跨 run/task，缺失计数为 null、无 events 或决策省略为 INDEX_PARTIAL。B05 现有测试增加同长篡改、内层哈希错配、恢复正例、节点错窗、缺失计数及 A09 顺序断言；先前截图迟到、终态错代、来源隔离、原回读/清理和三个业务黄金入口继承原门禁。本轮未单独执行生产变异注入或真机，不冒充拦截成绩；新 CI 待验证。
 - 专项处置边界：已完成三批核心施工，未核销事项 AIOBS-001/002/003/004/005/006/007/008/009/010/011/012、OBS-CLOSURE-001/002/003、R10-003 等按原编号保留。明确剩余：关键 legacy/Logcat 生产者完整覆盖、设备截图/节点/权限/跨代、长期总盘/内存/时延、历史兼容和 SAF 真实回读验证；无设备及独立压力/退化证据不宣称 100% 取证或全部关闭。新 CI 后仅按实际失败或明确缺口处置，不重复扩大台账或另建入口。
 

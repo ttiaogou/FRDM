@@ -2,6 +2,7 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
@@ -35,7 +36,8 @@ class AccountBrowseRuntime(
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     /** Production selects this business before activating any persisted recovery. */
     pageSelectedStartup: Boolean = false,
-    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {}
+    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
+    private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null }
 ) {
     data class Actions(
         val waitForDynamicTab: () -> Unit,
@@ -72,6 +74,7 @@ class AccountBrowseRuntime(
     private fun newStepTrace(token: Long): (String, String) -> Unit {
         val run = currentRunGeneration()
         val originalPhase = phase.name
+        val cycleOrigin = runCatching { captureCycleOrigin("ACCOUNT_BROWSE", run) }.getOrNull()
         return { result, reason ->
             runCatching {
                 if (currentRunGeneration() == run) onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
@@ -84,7 +87,8 @@ class AccountBrowseRuntime(
                     requestId = "browse-step:$run:$token", actionId = "browse-step:$run:$token",
                     previousState = originalPhase, currentState = phase.name,
                     result = result, reason = reason, inputOrigin = "EXISTING_BROWSE_OWNER",
-                    inputOriginEvidence = "token=$token;businessCompletion=false"
+                    inputOriginEvidence = "token=$token;businessCompletion=false",
+                    cycleOrigin = cycleOrigin
                 ))
             }
         }

@@ -1,6 +1,7 @@
 package com.freedom.adapters.accessibility.android
 
 import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.BusinessCycleOrigin
 
 import com.freedom.gesture.api.GestureApi
 import android.view.accessibility.AccessibilityEvent
@@ -71,7 +72,9 @@ internal class AndroidAccountBrowseWorkflow(
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     private val currentRunGeneration: () -> Long = { 0L },
     private val isGlobalTouchActive: () -> Boolean = { false },
-    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {}
+    private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
+    private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
+    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -200,6 +203,7 @@ internal class AndroidAccountBrowseWorkflow(
             onResetSession = ::resetAccountBrowseSession,
             onReadOnlyRecoveryObservation = ::observeAccountBrowseRecoveryReadOnly,
             onDiagnosticLog = onDiagnosticLog,
+            captureCycleOrigin = captureCycleOrigin,
             actions = AccountBrowseRuntime.Actions(
                 waitForDynamicTab = ::waitForMomoDynamicTab,
                 verifyNavigationAction = ::verifyNavigationAction,
@@ -1878,8 +1882,13 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_STARTED, "FEED_SCROLL_SOURCE_READY")
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         accountBrowseSession.sourceSnapshot = socialBrowsePort.captureVisibleFeedSnapshot(listOnly = false)
-        addLog("第 ${accountBrowseSession.swipeCount + 1} 轮滑动前可见节点快照：${accountBrowseSession.sourceSnapshot.ifBlank { "未提取到可见文字节点" }}")
+        runCatching { onCycleLog(cycleOrigin,
+            "第 ${accountBrowseSession.swipeCount + 1} 轮滑动前可见节点快照：${accountBrowseSession.sourceSnapshot.ifBlank { "未提取到可见文字节点" }}") }
         val profile = socialBrowsePort.loadFeedGestureProfile()
         val gesturePlan = socialBrowsePort.planFeedGesture(profile) ?: run {
             pauseAccountBrowse("动态列表有效区域不足以生成安全滑动路径；本轮未发送滑动")
@@ -1902,7 +1911,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.gestureInFlight = false
         accountBrowseSession.touchStartedDuringGesture = false
         accountBrowseSession.touchEndedDuringGesture = false
-        addLog(
+        log(
             "第 ${accountBrowseSession.swipeCount + 1} 轮列表滑动意图已准备：容器=${gesturePlan.className}，" +
                 "边界=${gesturePlan.bounds.toShortString()}，最终轨迹由统一策略编译，持续 ${profile.durationMillis} 毫秒"
         )
@@ -1934,7 +1943,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.scrollEventCount = 0
                 restoreMonitorOverlayTouchPassthrough("列表滑动窗口或显示上下文暂时失效")
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                addLog("列表滑动的窗口/显示上下文在派发前发生变化；拒绝旧轨迹，保留滑动阶段并等待新快照重新规划")
+                log("列表滑动的窗口/显示上下文在派发前发生变化；拒绝旧轨迹，保留滑动阶段并等待新快照重新规划")
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                 return@schedule
             }
@@ -1958,14 +1967,14 @@ internal class AndroidAccountBrowseWorkflow(
                         accountBrowseSession.scrollEventCount = 0
                         restoreMonitorOverlayTouchPassthrough("动态列表滑动在平台派发前延期")
                         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                        addLog("动态列表滑动在平台派发前延期；不计入失败次数，重新确认视口后再规划")
+                        log("动态列表滑动在平台派发前延期；不计入失败次数，重新确认视口后再规划")
                         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                     } else if (result.status == GestureExecutionStatus.COMPLETED) {
                         accountBrowseSession.gestureInFlight = false
                         accountBrowseSession.touchStartedDuringGesture = false
                         accountBrowseSession.touchEndedDuringGesture = false
                         if (accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE || !isMonitoringRunning()) return@execute
-                        addLog("Android 已完成第 ${accountBrowseSession.swipeCount + 1} 轮屏幕滑动手势；正在检查真实列表滚动")
+                        log("Android 已完成第 ${accountBrowseSession.swipeCount + 1} 轮屏幕滑动手势；正在检查真实列表滚动")
                         scheduleAccountBrowseStep(SCROLL_SETTLE_MS)
                     } else {
                         val touchStarted = accountBrowseSession.touchStartedDuringGesture
@@ -1981,11 +1990,11 @@ internal class AndroidAccountBrowseWorkflow(
                             if (interruptedByTouch) {
                                 if (touchEnded) {
                                     accountBrowseSession.touchActive = false
-                                    addLog("检测到手动触摸中断了自动滑动，且触摸已经结束；统一恢复调度器继续只读观察")
+                                    log("检测到手动触摸中断了自动滑动，且触摸已经结束；统一恢复调度器继续只读观察")
                                     accountBrowseRuntime.onUserInteractionEnded()
                                 } else {
                                     accountBrowseSession.touchActive = true
-                                    addLog("检测到手动触摸中断了自动滑动；等待用户松开屏幕后由统一恢复调度器继续只读观察")
+                                    log("检测到手动触摸中断了自动滑动；等待用户松开屏幕后由统一恢复调度器继续只读观察")
                                 }
                             }
                         }
@@ -1996,7 +2005,7 @@ internal class AndroidAccountBrowseWorkflow(
                 if (!receipt.claimSubmission(submission)) return@schedule
                 activeBrowseGestureRequestId = null
             }
-            addLog("dispatchGesture 返回：accepted=${submission == GestureSubmission.ACCEPTED}")
+            log("dispatchGesture 返回：accepted=${submission == GestureSubmission.ACCEPTED}")
             if (submission == GestureSubmission.DEFERRED_NOT_READY) {
                 accountBrowseSession.gestureInFlight = false
                 accountBrowseSession.lastProgrammaticScrollAt = 0L
@@ -2006,7 +2015,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.scrollEventCount = 0
                 restoreMonitorOverlayTouchPassthrough("动态列表滑动因遮挡而延期")
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                addLog("动态列表滑动因当前窗口/操作区暂时不可用而延期；未发送手势、未计入滑动次数，稍后重新确认并尝试")
+                log("动态列表滑动因当前窗口/操作区暂时不可用而延期；未发送手势、未计入滑动次数，稍后重新确认并尝试")
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                 return@schedule
             }
@@ -2017,11 +2026,15 @@ internal class AndroidAccountBrowseWorkflow(
                 pauseAccountBrowse("Android 拒绝第 ${accountBrowseSession.swipeCount + 1} 轮屏幕滑动手势；已停止本轮浏览")
                 return@schedule
             }
-            addLog("第 ${accountBrowseSession.swipeCount + 1} 轮列表区域滑动手势已提交；统一执行器已在触摸前显示实际坐标轨迹，等待系统完成回调")
+            log("第 ${accountBrowseSession.swipeCount + 1} 轮列表区域滑动手势已提交；统一执行器已在触摸前显示实际坐标轨迹，等待系统完成回调")
         }
     }
 
     private fun verifyInitialSwipe() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         if (accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE) return
         if (accountBrowseSession.gestureInFlight) {
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
@@ -2045,12 +2058,12 @@ internal class AndroidAccountBrowseWorkflow(
         } else ""
         val afterPage = socialBrowsePort.inspectPage()
         val obstructionRetained = isRetainedObstructionEvidence(afterPage.reason)
-        addLog("第 ${accountBrowseSession.swipeCount + 1} 轮滑动后可见节点快照：${afterSnapshot.ifBlank { "动态列表快照不可用" }}")
+        log("第 ${accountBrowseSession.swipeCount + 1} 轮滑动后可见节点快照：${afterSnapshot.ifBlank { "动态列表快照不可用" }}")
         // Check for an observed obstruction before treating a missing scroll event as gesture
         // failure. A foreground banner/modal may intercept the swipe while the underlying feed
         // remains the same page; preserve the pending verification and retry after a fresh tree.
         if (obstructionRetained && (afterSnapshot.isBlank() || !accountBrowseSession.scrollEventSeen)) {
-            addLog("滑动后动态列表被临时遮挡；保留本轮滚动上下文，不将缺失滚动事件判为任务失败，等待遮挡消失后重新读取快照")
+            log("滑动后动态列表被临时遮挡；保留本轮滚动上下文，不将缺失滚动事件判为任务失败，等待遮挡消失后重新读取快照")
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
@@ -2059,7 +2072,7 @@ internal class AndroidAccountBrowseWorkflow(
             // The primary gesture was submitted but no list event arrived. Keep the workflow
             // alive and let openVisibleFeedCard() perform its one safe fallback scroll after
             // revalidating the current page, rather than terminating on a missing event alone.
-            addLog("常规滑动未收到目标列表滚动事件；未计入成功轮数，转入重新识别并尝试受控备用滑动")
+            log("常规滑动未收到目标列表滚动事件；未计入成功轮数，转入重新识别并尝试受控备用滑动")
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN
             scheduleAccountBrowseStep(CARD_OPEN_SETTLE_MS)
             return
@@ -2070,29 +2083,33 @@ internal class AndroidAccountBrowseWorkflow(
         }
         val snapshotsDiffer = accountBrowseSession.sourceSnapshot.isNotBlank() && accountBrowseSession.sourceSnapshot != afterSnapshot
         accountBrowseSession.swipeCount++
-        addLog(
+        log(
             "第 ${accountBrowseSession.swipeCount} 轮真实滑动已确认；" +
                 "TYPE_VIEW_SCROLLED 事件数=${accountBrowseSession.scrollEventCount}；" +
                 "前后节点快照${if (snapshotsDiffer) "发生变化" else "未显示明显差异"}"
         )
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN
-        addLog("动态列表已停止滚动；累计已确认滑动=${accountBrowseSession.swipeCount} 轮，等待列表稳定后识别并打开一条普通动态")
+        log("动态列表已停止滚动；累计已确认滑动=${accountBrowseSession.swipeCount} 轮，等待列表稳定后识别并打开一条普通动态")
         scheduleAccountBrowseStep(CARD_OPEN_SETTLE_MS)
     }
 
     private fun openVisibleFeedCard() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         if (!accountBrowseSession.scrollEventSeen && !accountBrowseSession.fallbackScrollAttempted) {
             if (obtainTargetPageOrPause() == null) return
             val feed = socialBrowsePort.inspectFeed()
             if (!feed.ready) {
-                addLog("备用滑动前动态列表暂时不可识别或被遮挡；不消耗备用滑动次数，等待新快照后重新确认")
+                log("备用滑动前动态列表暂时不可识别或被遮挡；不消耗备用滑动次数，等待新快照后重新确认")
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                 return
             }
             val scrollBounds = feed.scrollBounds
             if (scrollBounds == null || scrollBounds.isEmpty) {
-                addLog("备用滑动区域暂时不可用；保留当前动态浏览阶段并重新获取页面指纹，不执行坐标猜测")
+                log("备用滑动区域暂时不可用；保留当前动态浏览阶段并重新获取页面指纹，不执行坐标猜测")
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DYNAMIC_TAB
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                 return
@@ -2115,7 +2132,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.ignoreManualEventsUntil =
                 System.currentTimeMillis() + profile.durationMillis + 2_000L
             accountBrowseSession.gestureInFlight = false
-            addLog(
+            log(
                 "常规滑动未触发列表滚动；准备执行一次备用手势意图：" +
                     "边界=${gesturePlan.bounds.toShortString()}，最终轨迹由统一策略编译，" +
                     "时长=${profile.durationMillis} 毫秒"
@@ -2144,7 +2161,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     restoreMonitorOverlayTouchPassthrough("备用滑动窗口或显示上下文暂时失效")
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                    addLog("备用滑动窗口/显示上下文已变化；丢弃旧轨迹和旧坐标，不计入备用次数，等待新快照重新规划")
+                    log("备用滑动窗口/显示上下文已变化；丢弃旧轨迹和旧坐标，不计入备用次数，等待新快照重新规划")
                     scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                     return@schedule
                 }
@@ -2173,10 +2190,10 @@ internal class AndroidAccountBrowseWorkflow(
                             accountBrowseSession.fallbackScrollAttempted = false
                             restoreMonitorOverlayTouchPassthrough("备用坐标滑动在平台派发前延期")
                             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                            addLog("备用滑动在平台派发前延期；不消耗备用滑动次数，等待新鲜视口")
+                            log("备用滑动在平台派发前延期；不消耗备用滑动次数，等待新鲜视口")
                             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                         } else if (result.status == GestureExecutionStatus.COMPLETED) {
-                            addLog("备用坐标滑动手势已完成；等待确认动态列表是否产生真实滚动")
+                            log("备用坐标滑动手势已完成；等待确认动态列表是否产生真实滚动")
                             scheduleAccountBrowseStep(SCROLL_SETTLE_MS)
                         } else {
                             pauseAccountBrowse(
@@ -2198,7 +2215,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     restoreMonitorOverlayTouchPassthrough("备用坐标滑动因遮挡而延期")
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
-                    addLog("备用滑动因当前页面暂时不可操作而延期；没有消耗备用滑动次数，等待重新识别")
+                    log("备用滑动因当前页面暂时不可操作而延期；没有消耗备用滑动次数，等待重新识别")
                     scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
                 } else if (submission != GestureSubmission.ACCEPTED) {
                     accountBrowseSession.gestureInFlight = false
@@ -2207,7 +2224,7 @@ internal class AndroidAccountBrowseWorkflow(
                     restoreMonitorOverlayTouchPassthrough("备用坐标滑动未被接受")
                     pauseAccountBrowse("Android 拒绝备用可视化坐标滑动；不使用节点级滚动替代")
                 } else {
-                    addLog("备用坐标滑动已提交统一 Gesture Policy Pipeline；屏幕已显示实际滑动轨迹，等待系统完成回调")
+                    log("备用坐标滑动已提交统一 Gesture Policy Pipeline；屏幕已显示实际滑动轨迹，等待系统完成回调")
                 }
             }
             return
@@ -2216,7 +2233,7 @@ internal class AndroidAccountBrowseWorkflow(
         if (obtainTargetPageOrPause() == null) return
         val feed = socialBrowsePort.inspectFeed()
         if (!feed.ready) {
-            addLog("滑动后动态列表指纹暂时不可见；不认定已离开动态页，等待备用路径或遮挡恢复后重扫")
+            log("滑动后动态列表指纹暂时不可见；不认定已离开动态页，等待备用路径或遮挡恢复后重扫")
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
@@ -2234,12 +2251,12 @@ internal class AndroidAccountBrowseWorkflow(
         }
         accountBrowseSession.sourceFingerprint = result.sourceFingerprint
         accountBrowseSession.sourceSnapshot = result.sourceSnapshot
-        if (result.skippedLiveStreams > 0) addLog("卡片筛选：已跳过 ${result.skippedLiveStreams} 条疑似直播间动态")
-        if (result.skippedAdvertisements > 0) addLog("卡片筛选：已跳过 ${result.skippedAdvertisements} 条广告或推广卡片")
-        if (result.skippedUnknown > 0) addLog("卡片筛选：已跳过 ${result.skippedUnknown} 条无法确认类型的卡片")
+        if (result.skippedLiveStreams > 0) log("卡片筛选：已跳过 ${result.skippedLiveStreams} 条疑似直播间动态")
+        if (result.skippedAdvertisements > 0) log("卡片筛选：已跳过 ${result.skippedAdvertisements} 条广告或推广卡片")
+        if (result.skippedUnknown > 0) log("卡片筛选：已跳过 ${result.skippedUnknown} 条无法确认类型的卡片")
         val candidate = result.candidate
         if (candidate == null) {
-            addLog("卡片筛选未通过：${result.reason}；检查候选=${result.inspectedCount}，直播=${result.skippedLiveStreams}，广告=${result.skippedAdvertisements}，未知=${result.skippedUnknown}")
+            log("卡片筛选未通过：${result.reason}；检查候选=${result.inspectedCount}，直播=${result.skippedLiveStreams}，广告=${result.skippedAdvertisements}，未知=${result.skippedUnknown}")
             if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
                 accountBrowseSession.safeCardRecheckCount++
                 if (accountBrowseSession.safeCardRecheckCount >= MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE) {
@@ -2250,21 +2267,21 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.fallbackScrollAttempted = false
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_SCROLL
                     val nextSwipeDelay = scrollExecutor.randomScrollIntervalMs()
-                    addLog("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；广告、直播和未知卡片继续全部跳过，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
+                    log("连续 ${MAX_SAFE_CARD_RECHECKS_BEFORE_NEXT_SWIPE} 次复查仍未发现可安全打开的普通动态；广告、直播和未知卡片继续全部跳过，${nextSwipeDelay / 1_000.0} 秒后继续滑动列表搜索")
                     scheduleAccountBrowseStep(nextSwipeDelay)
                 } else {
-                    addLog("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击广告、直播或未知卡片")
+                    log("第 ${accountBrowseSession.safeCardRecheckCount} 次定时复查：当前仍没有符合条件的普通动态；保持等待 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒，不点击广告、直播或未知卡片")
                     scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
                 }
             } else {
                 accountBrowseSession.safeCardRecheckCount = 0
                 accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-                addLog("本轮没有找到可安全打开的普通动态；已跳过广告、直播和未知卡片，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
+                log("本轮没有找到可安全打开的普通动态；已跳过广告、直播和未知卡片，进入周期性等待，每 ${SAFE_CARD_RECHECK_INTERVAL_MS / 1_000.0} 秒重新检查；连续复查仍无合适卡片时会继续滑动列表搜索，不会永久停在 PAUSED")
                 scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             }
             return
         }
-        addLog("卡片筛选通过：已确认候选具有可识别的普通社交卡片结构")
+        log("卡片筛选通过：已确认候选具有可识别的普通社交卡片结构")
         accountBrowseSession.safeCardRecheckCount = 0
         val tap = navigationExecutor.createCoordinateTap(
             preferredBounds = candidate.bounds,
@@ -2277,7 +2294,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.sourceFingerprint = ""
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-            addLog("普通动态卡片的安全坐标或窗口上下文暂时失效；丢弃该候选及旧坐标，重新扫描，不执行节点级或猜测性点击")
+            log("普通动态卡片的安全坐标或窗口上下文暂时失效；丢弃该候选及旧坐标，重新扫描，不执行节点级或猜测性点击")
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
@@ -2300,7 +2317,7 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.sourceFingerprint = ""
                     accountBrowseSession.sourceSnapshot = ""
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-                    addLog("动态卡片点击在平台派发前延期；丢弃旧坐标，等待重新扫描，不标记卡片失败")
+                    log("动态卡片点击在平台派发前延期；丢弃旧坐标，等待重新扫描，不标记卡片失败")
                     scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
                     return@execute
                 }
@@ -2319,7 +2336,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_LOAD_TIMEOUT_MS
                 accountBrowseSession.lastStableFingerprint = ""
                 accountBrowseSession.stableSamples = 0
-                addLog("普通动态卡片坐标点击已完成；最终坐标由统一策略编译；正在确认详情页面是否成功载入")
+                log("普通动态卡片坐标点击已完成；最终坐标由统一策略编译；正在确认详情页面是否成功载入")
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             }
         }.getOrDefault(GestureSubmission.REJECTED)
@@ -2333,7 +2350,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.sourceFingerprint = ""
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
-            addLog("动态卡片点击因页面暂时被遮挡而延期；丢弃旧坐标，稍后重新扫描可安全打开的卡片")
+            log("动态卡片点击因页面暂时被遮挡而延期；丢弃旧坐标，稍后重新扫描可安全打开的卡片")
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
@@ -2342,7 +2359,7 @@ internal class AndroidAccountBrowseWorkflow(
             pauseAccountBrowse("Android 拒绝普通动态卡片的可视化坐标点击；已停止本轮操作")
             return
         }
-        addLog(
+        log(
             "已提交一条符合条件的普通动态卡片坐标点击；" +
                 "最终坐标由统一策略编译；" +
                 "统一可视化已显示手指落点，等待系统完成回调"
@@ -2390,6 +2407,10 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun checkDetailPageLoaded() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause() ?: return
         if (resumeFeedReturnIfConfirmed(page)) return
         val fingerprint = page.fingerprint
@@ -2413,7 +2434,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.detailDwellRemainingMs = dwell
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
                 accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
-                addLog("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                log("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
                 accountBrowseRuntime.recordBusinessBoundary(
                     if (page.pageKind == BrowsePageKind.IMAGE_VIEWER)
                         BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED
@@ -2588,6 +2609,10 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun returnFromDetailPage() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         // An accepted or queued image command must settle before another gesture or BACK.
         if (activeBrowseGestureRequestId?.startsWith("accountbrowse-image-") == true) return
         val identity = socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)
@@ -2599,7 +2624,7 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         if (!identity.identityConfirmed) {
-            addLog("详情停留结束时无法确认当前页面仍是原动态详情：${identity.reason}；交由统一只读恢复重新确认页面，不执行猜测性返回")
+            log("详情停留结束时无法确认当前页面仍是原动态详情：${identity.reason}；交由统一只读恢复重新确认页面，不执行猜测性返回")
             val page = socialBrowsePort.inspectPage()
             if (!resumeFeedReturnIfConfirmed(page)) {
                 awaitContentPageEvidence(page, "详情页面身份验证未通过：${identity.reason}")
@@ -2607,7 +2632,7 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         if (identity.fingerprint != accountBrowseSession.detailFingerprint) {
-            addLog("动态详情内容发生变化（可见锚点=${identity.nodeCount}）；页面指纹仍确认在同一窗口代次的动态详情页，按正常内容更新处理")
+            log("动态详情内容发生变化（可见锚点=${identity.nodeCount}）；页面指纹仍确认在同一窗口代次的动态详情页，按正常内容更新处理")
             accountBrowseSession.detailFingerprint = identity.fingerprint
         }
         if (accountBrowseSession.imagePagingProgress?.finished == false) {
@@ -2643,11 +2668,11 @@ internal class AndroidAccountBrowseWorkflow(
         val receipt = NavigationTransactionPolicy.submitBack {
             accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
         }
-        addLog("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
+        log("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
         if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
             accountBrowseSession.programmaticActionLabel = previousActionLabel
             accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
-            addLog("浏览详情 BACK 未派发；保留详情与原列表位置，等待新鲜页面")
+            log("浏览详情 BACK 未派发；保留详情与原列表位置，等待新鲜页面")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
@@ -2658,7 +2683,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
         if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(
             BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "PLATFORM_ACCEPTED_BACK")
-        addLog("动态详情身份已确认；阅读停留结束，正在返回并验证原动态列表位置")
+        log("动态详情身份已确认；阅读停留结束，正在返回并验证原动态列表位置")
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
@@ -2752,6 +2777,10 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun waitForImageBrowserReturn() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = socialBrowsePort.inspectPage()
         if (resumeFeedReturnIfConfirmed(page)) return
         if (page.pageKind.isDynamicContent && page.windowAvailable && page.confidence >= 80 &&
@@ -2764,7 +2793,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_RESTABILIZE_TIMEOUT_MS
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
-            addLog("动态浏览阶段续接[DETAIL_RETURN]：已重新识别动态内容；类型=${page.pageKind.name}；复核后继续原有剩余阅读时间")
+            log("动态浏览阶段续接[DETAIL_RETURN]：已重新识别动态内容；类型=${page.pageKind.name}；复核后继续原有剩余阅读时间")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
@@ -2772,6 +2801,10 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun waitForDetailRestabilize() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause() ?: return
         if (resumeFeedReturnIfConfirmed(page)) return
         val identity = socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)
@@ -2805,7 +2838,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED,
                     "CONTENT_RESTABILIZED")
             val remaining = accountBrowseSession.detailDwellRemainingMs
-            addLog(
+            log(
                 "动态内容已重新确认；页面身份连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次确认，" +
                     "内容节点变化不影响页面身份；继续剩余阅读时间 ${remaining / 1000.0} 秒"
             )
@@ -2924,16 +2957,20 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun checkFeedListReturned() {
+        val cycleOrigin = runCatching {
+            captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
+        }.getOrNull()
+        fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause(pauseWhenUnavailable = false)
         if (page == null) {
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
-            addLog("返回后的活动窗口暂时不可读取；保留原动态详情/列表导航上下文，等待新鲜节点树，不发送额外 BACK 或点击")
+            log("返回后的活动窗口暂时不可读取；保留原动态详情/列表导航上下文，等待新鲜节点树，不发送额外 BACK 或点击")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
         if (isRetainedObstructionEvidence(page.reason)) {
-            addLog("动态详情返回后检测到临时遮挡；仅保留上一页面上下文，不认定已经返回列表，等待遮挡消失后重新确认")
+            log("动态详情返回后检测到临时遮挡；仅保留上一页面上下文，不认定已经返回列表，等待遮挡消失后重新确认")
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
@@ -2962,7 +2999,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.lastStableFingerprint = ""
             accountBrowseSession.stableSamples = 0
             accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_LOAD_TIMEOUT_MS
-            addLog("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；进入原有详情载入验证，不重复 BACK")
+            log("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；进入原有详情载入验证，不重复 BACK")
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
@@ -2988,7 +3025,8 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseRuntime.recordBusinessBoundary(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED,
                     "ORIGINAL_FEED_POSITION_RESTORED")
                 val delay = scrollExecutor.randomScrollIntervalMs()
-                addLog("已返回原动态列表，位置快照连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次匹配；下一轮滑动将在随机等待 ${delay / 1000.0} 秒后进行")
+                runCatching { onCycleLog(cycleOrigin,
+                    "已返回原动态列表，位置快照连续 ${REQUIRED_STABLE_PAGE_SAMPLES} 次匹配；下一轮滑动将在随机等待 ${delay / 1000.0} 秒后进行") }
                 scheduleAccountBrowseStep(delay)
                 return
             }
@@ -3006,7 +3044,7 @@ internal class AndroidAccountBrowseWorkflow(
             }
             FeedReturnVerificationPolicy.Decision.WAIT -> {
                 if (isFeedList && !positionMatches && !accountBrowseSession.returnMismatchLogged) {
-                    addLog("已识别动态列表，但当前可见内容与打开动态前的位置快照不匹配；暂不继续滑动，等待列表位置恢复并稳定")
+                    log("已识别动态列表，但当前可见内容与打开动态前的位置快照不匹配；暂不继续滑动，等待列表位置恢复并稳定")
                     accountBrowseSession.returnMismatchLogged = true
                 }
                 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)

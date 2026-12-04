@@ -112,6 +112,78 @@ class RunDiagnosticsStabilityTest {
         assertEquals("UNBOUND", observe(BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, browseTask, 8L)?.currentState)
     }
 
+    @Test fun sourceCycleOriginSurvivesLateCallbacksAndNeverBorrowsAnotherCycle() {
+        val evidence = RunBusinessCycleEvidence()
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        val browse = "ACCOUNT_BROWSE"
+        var sequence = 0L
+        fun boundary(fact: BusinessCycleBoundary, task: String, generation: Long): RunDiagnosticEvent {
+            val main = if (task == browse) browse else "AI_REPLY"
+            val component = when {
+                fact.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == browse -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            val event = requireNotNull(evidence.observe(fact.input(main, task, generation, component, "TEST")))
+                .toEvent("run-a", ++sequence, sequence, sequence)
+            evidence.noteBoundaryEvent(event)
+            return event
+        }
+        boundary(BusinessCycleBoundary.MAIN_READY, privateTask, 7)
+        val beforeStart = evidence.capture("run-a", privateTask, 7)
+        assertNull(beforeStart.startEventId)
+        val first = boundary(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, 7)
+        val old = evidence.capture("run-a", privateTask, 7)
+        assertEquals(first.eventId, old.startEventId)
+        assertNull(evidence.capture("run-a", privateTask, 6).startEventId)
+        assertNull(evidence.capture("run-a", browse, 7).startEventId)
+        boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings, 7)
+        assertEquals(first.eventId, evidence.capture("run-a", greetings, 7).startEventId)
+        boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, 7)
+        assertNull(evidence.capture("run-a", privateTask, 7).startEventId)
+        val second = boundary(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, 7)
+        assertNotEquals(first.eventId, second.eventId)
+        val next = evidence.capture("run-a", privateTask, 7)
+        assertEquals(second.eventId, next.startEventId)
+
+        // Model generation is local to the request; it must not be replaced by 7.
+        val input = RunDiagnosticInput("MODEL_REQUEST_FINISHED", RunLogLevel.INFO,
+            RunLogCategory.TASK, "AiModel", "original fact", taskId = privateTask,
+            traceId = "model-1", requestId = "request-1", requestGeneration = 2,
+            cycleOrigin = old)
+        val callback = input.toEvent("run-a", ++sequence, sequence, sequence)
+        val decoded = RunDiagnosticEventJsonCodec.decode(JSONObject(RunDiagnosticEventJsonCodec.encode(callback)))
+        assertEquals(first.eventId, decoded.parentEventId)
+        assertEquals("model-1", decoded.traceId)
+        assertEquals("request-1", decoded.requestId)
+        assertEquals(2L, decoded.requestGeneration)
+        assertNull(input.copy(cycleOrigin = beforeStart).toEvent("run-a", ++sequence, sequence, sequence).parentEventId)
+        assertNull(input.toEvent("run-b", ++sequence, sequence, sequence).parentEventId)
+        assertNull(input.copy(taskId = browse).toEvent("run-a", ++sequence, sequence, sequence).parentEventId)
+        assertEquals("original-parent", input.copy(parentEventId = "original-parent")
+            .toEvent("run-a", ++sequence, sequence, sequence).parentEventId)
+
+        val legacy = RunLogBudgetPolicy.toEvent("normal gesture metadata", "run-a", ++sequence, sequence, sequence)
+        val gesture = old.copy(actionId = "gesture-1").attach(legacy)
+        assertEquals(first.eventId, gesture.parentEventId)
+        assertEquals(privateTask, gesture.taskId)
+        assertEquals("gesture-1", gesture.actionId)
+        assertEquals(7L, gesture.requestGeneration)
+        assertEquals(legacy.level, gesture.level)
+        assertEquals(legacy.severitySource, gesture.severitySource)
+        assertNull(old.copy(actionId = "gesture-2").attach(legacy.copy(actionId = "gesture-1")).parentEventId)
+
+        boundary(BusinessCycleBoundary.MAIN_SWITCHED, privateTask, 7)
+        boundary(BusinessCycleBoundary.MAIN_READY, browse, 8)
+        val browseStart = boundary(BusinessCycleBoundary.BROWSE_STARTED, browse, 8)
+        val browseOrigin = evidence.capture("run-a", browse, 8)
+        assertEquals(browseStart.eventId, browseOrigin.startEventId)
+        assertEquals(first.eventId, input.toEvent("run-a", ++sequence, sequence, sequence).parentEventId)
+        assertNull(evidence.capture("run-a", privateTask, 7).startEventId)
+        assertNull(BusinessCycleOrigin(null, privateTask, 7, null).attach(legacy).parentEventId)
+    }
+
     @Test fun incompleteDeferredRecoveredAndImageReturnFactsNeverBecomePristineCompletion() {
         val evidence = RunBusinessCycleEvidence()
         val privateTask = "AI_REPLY_PRIVATE_MESSAGES"

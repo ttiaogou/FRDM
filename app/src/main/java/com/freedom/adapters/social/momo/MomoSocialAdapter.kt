@@ -53,6 +53,7 @@ import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.PageFingerprint
@@ -136,7 +137,8 @@ internal class MomoSocialAdapter(
     private val isAiReplyUiOperationOwned: () -> Boolean = { true },
     /** Exact lease captured at model admission; task handoff revokes old async callbacks. */
     private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
-    private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null }
+    private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
+    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
     ChatDraftSendPort, PrivateChatFollowUpPort {
 
@@ -8033,8 +8035,22 @@ internal class MomoSocialAdapter(
         // Capture the original authority's identity for evidence only, not for granting writes.
         val diagnosticRunId = diagnostics.activeRunId()
         val diagnosticLease = captureOcrTaskLease()
-        diagnostics.recordStructured(
+        val cycleOrigin = runCatching {
+            diagnostics.captureBusinessCycleOrigin(diagnosticLease?.taskId, diagnosticLease?.runGeneration)
+        }.getOrNull()?.takeIf { it.runId == diagnosticRunId }
+        fun recordReadEvidence(input: RunDiagnosticInput) {
+            val runId = diagnosticRunId ?: return
+            runCatching {
+                diagnostics.recordInputForRun(runId, input.copy(
+                    taskId = diagnosticLease?.taskId, requestGeneration = diagnosticLease?.runGeneration,
+                    cycleOrigin = cycleOrigin
+                ), allowDedup = false)
+            }
+        }
+        fun logRead(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
+        recordReadEvidence(RunDiagnosticInput(
             eventType = "CHAT_MESSAGE_READ_REQUEST",
+            level = RunLogLevel.INFO,
             category = RunLogCategory.DATA_QUALITY,
             component = "MomoSocialAdapter",
             message = "聊天消息读取请求进入适配器",
@@ -8045,7 +8061,7 @@ internal class MomoSocialAdapter(
             currentState = "READ_REQUESTED",
             result = "REQUEST_RECEIVED",
             inputOrigin = "CHAT_PAGE_OBSERVATION"
-        )
+        ))
         // Read-only live root identity, not a new page recognizer or a full tree traversal.
         // Once an observation is lost, the old screenshot may never become current again.
         val isCurrent = retainOcrReadValidity {
@@ -8076,7 +8092,7 @@ internal class MomoSocialAdapter(
                     try {
                         onResult(if (isCurrent()) batch else staleBatch())
                     } catch (_: Exception) {
-                        onLog("AI 模式消息读取结果回调异常；监控悬浮窗已安排恢复")
+                        logRead("AI 模式消息读取结果回调异常；监控悬浮窗已安排恢复")
                     } finally {
                         observationLease.close()
                     }
@@ -8084,7 +8100,7 @@ internal class MomoSocialAdapter(
             }
 
             if (!isCurrent()) {
-                onLog("OCR_BATCH_INVALIDATED stage=BEFORE_STRUCTURE;nextRequest=false")
+                logRead("OCR_BATCH_INVALIDATED stage=BEFORE_STRUCTURE;nextRequest=false")
                 deliver(staleBatch())
                 return@acquireObservationVisibility
             }
@@ -8115,8 +8131,9 @@ internal class MomoSocialAdapter(
                 structuralBatch.ocrTargets.isEmpty() -> "NO_FORMAL_OCR_TARGET"
                 else -> "STRUCTURAL_READ_READY"
             }
-            diagnostics.recordStructured(
+            recordReadEvidence(RunDiagnosticInput(
                 eventType = "CHAT_MESSAGE_STRUCTURE_READ",
+                level = RunLogLevel.INFO,
                 category = RunLogCategory.DATA_QUALITY,
                 component = "MomoChatMessageReader",
                 message = "聊天消息结构读取完成；不含消息正文",
@@ -8128,8 +8145,8 @@ internal class MomoSocialAdapter(
                 result = structuralReason,
                 reason = structuralBatch.messageListUnavailableReason,
                 inputOriginEvidence = "r=${structuralBatch.scannedRowCount};c=${structuralBatch.candidateRowCount};b=$formalBodyRows;o=${structuralBatch.ocrTargets.size};t=${structuralBatch.textEvidenceNodeCount};u=${structuralBatch.unexposedMessageTextViewCount}"
-            )
-            onLog("AI 正文容器读取：扫描行=${structuralBatch.scannedRowCount}；正式正文行=$formalBodyRows；正文OCR=${structuralBatch.ocrTargets.size}；仅采集正式文本容器，不分类卡片")
+            ))
+            logRead("AI 正文容器读取：扫描行=${structuralBatch.scannedRowCount}；正式正文行=$formalBodyRows；正文OCR=${structuralBatch.ocrTargets.size}；仅采集正式文本容器，不分类卡片")
             if (structuralBatch.ocrTargets.isEmpty()) {
                 invalidateOcrRecognitionReuse()
                 deliver(structuralBatch)
@@ -8137,8 +8154,9 @@ internal class MomoSocialAdapter(
             }
 
             val ocrStartedAt = SystemClock.elapsedRealtime()
-            diagnostics.recordStructured(
+            recordReadEvidence(RunDiagnosticInput(
                 eventType = "CHAT_MESSAGE_OCR_REQUEST",
+                level = RunLogLevel.INFO,
                 category = RunLogCategory.DATA_QUALITY,
                 component = "MomoChatMessageOcrProcessor",
                 message = "OCR 请求已提交；不含消息正文",
@@ -8149,7 +8167,7 @@ internal class MomoSocialAdapter(
                 currentState = "OCR_REQUESTED",
                 result = "TARGETS_AVAILABLE",
                 inputOriginEvidence = "targets=${structuralBatch.ocrTargets.size}"
-            )
+            ))
             val observation = if (diagnosticRunId != null && diagnosticLease != null &&
                 expectedWindow != null && diagnostics.activeRunId() == diagnosticRunId &&
                 captureOcrTaskLease() == diagnosticLease
@@ -8157,7 +8175,8 @@ internal class MomoSocialAdapter(
                 diagnosticRunId, diagnosticLease.taskId, diagnosticLease.runGeneration, expectedWindow,
                 java.security.MessageDigest.getInstance("SHA-256")
                     .digest(structuralBatch.effectiveObservationBatchId.toByteArray(Charsets.UTF_8))
-                    .joinToString("") { "%02x".format(it) }.take(32)
+                    .joinToString("") { "%02x".format(it) }.take(32),
+                cycleOrigin = cycleOrigin
             ) else null
             runCatching {
                 if (observation != null) {
@@ -8194,6 +8213,7 @@ internal class MomoSocialAdapter(
                         category = RunLogCategory.COLLECTION, component = "MomoSocialAdapter",
                         message = "OCR source association unavailable: incomplete context",
                         taskId = diagnosticLease?.taskId, requestGeneration = diagnosticLease?.runGeneration,
+                        cycleOrigin = cycleOrigin,
                         result = "MISSING", reason = "SOURCE_OCR_CONTEXT_UNAVAILABLE",
                         evidenceMissingReason = "SOURCE_OCR_CONTEXT_UNAVAILABLE"
                     ))
@@ -8204,6 +8224,7 @@ internal class MomoSocialAdapter(
                     batch = structuralBatch,
                     observation = observation,
                     diagnosticRunId = diagnosticRunId,
+                    cycleLog = ::logRead,
                     expectedPackage = page.packageName,
                     expectedActivity = page.activityClass,
                     reuseVerifiedIncoming = reuseVerifiedIncoming,
@@ -8211,8 +8232,9 @@ internal class MomoSocialAdapter(
                     isRequestCurrent = isCurrent
                 ) { ocrResult ->
                     if (ocrResult.invalidated || !isCurrent()) {
-                        diagnostics.recordStructured(
+                        recordReadEvidence(RunDiagnosticInput(
                             eventType = "CHAT_MESSAGE_OCR_RESULT",
+                            level = RunLogLevel.INFO,
                             category = RunLogCategory.DATA_QUALITY,
                             component = "MomoChatMessageOcrProcessor",
                             message = "OCR 回调因页面证据失效被拒绝",
@@ -8224,7 +8246,7 @@ internal class MomoSocialAdapter(
                             result = "STALE_RESULT_REJECTED",
                             reason = "WINDOW_OR_TASK_LEASE_CHANGED",
                             inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};r=${ocrResult.textByRowIndex.size};invalid=${ocrResult.invalidated}"
-                        )
+                        ))
                         deliver(staleBatch())
                         return@recognize
                     }
@@ -8273,8 +8295,9 @@ internal class MomoSocialAdapter(
                             ocrDebugLatinTextByRowIndex = if (BuildConfig.DEBUG && BuildConfig.OCR_RESULT_DEBUG_LOGGING) emptyMap() else null
                         )
                     }
-                    diagnostics.recordStructured(
+                    recordReadEvidence(RunDiagnosticInput(
                         eventType = "CHAT_MESSAGE_OCR_RESULT",
+                        level = RunLogLevel.INFO,
                         category = RunLogCategory.DATA_QUALITY,
                         component = "MomoChatMessageOcrProcessor",
                         message = "OCR 回调处理完成；不含识别文本",
@@ -8295,7 +8318,7 @@ internal class MomoSocialAdapter(
                         },
                         reason = ocrResult.failureReason,
                         inputOriginEvidence = "t=${structuralBatch.ocrTargets.size};a=${ocrResult.attemptedTargetCount};r=${ocrResult.textByRowIndex.values.count(String::isNotBlank)};f=${ocrResult.failedTargetCount};ms=${SystemClock.elapsedRealtime() - ocrStartedAt}"
-                    )
+                    ))
                     deliver(resultBatch)
                 }
             } catch (_: Exception) {

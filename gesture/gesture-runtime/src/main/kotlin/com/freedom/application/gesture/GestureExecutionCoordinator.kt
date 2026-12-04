@@ -42,12 +42,16 @@ internal class GestureExecutionCoordinator(
     },
     private val taskCoordinator: TaskCoordinator? = null,
     private val maxPendingCommands: Int = DEFAULT_MAX_PENDING_COMMANDS,
-    private val uptimeClockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+    private val uptimeClockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val captureCycleOrigin: (String?, Long?) -> com.freedom.core.logging.BusinessCycleOrigin? = { _, _ -> null },
+    private val onCycleDiagnostic: (com.freedom.core.logging.BusinessCycleOrigin?, String) -> Unit =
+        { _, message -> onDiagnostic(message) }
 ) : InterruptibleGestureExecutor {
     private class ActiveExecution(
         val command: GestureCommand,
         val listener: GestureExecutionListener,
         val pageGeneration: Long,
+        val cycleOrigin: com.freedom.core.logging.BusinessCycleOrigin?,
         var wasQueued: Boolean = false,
         /** True once execute() has returned ACCEPTED before the platform reaches a terminal state. */
         var asyncResultRequired: Boolean = false
@@ -92,7 +96,11 @@ internal class GestureExecutionCoordinator(
         val execution = ActiveExecution(
             command = command,
             listener = listener,
-            pageGeneration = command.executionContext.targetWindow.generation
+            pageGeneration = command.executionContext.targetWindow.generation,
+            cycleOrigin = runCatching {
+                val lease = command.executionContext.taskLease
+                captureCycleOrigin(lease?.taskId, lease?.runGeneration)?.copy(actionId = command.id)
+            }.getOrNull()
         )
         val admission = synchronized(lock) {
             val duplicate = activeExecution?.command?.id == command.id ||
@@ -113,18 +121,18 @@ internal class GestureExecutionCoordinator(
 
         return when (admission) {
             QueueAdmission.DUPLICATE -> {
-                diagnostic("手势提交被拒绝：重复 commandId；id=${command.id}")
+                diagnostic(execution, "手势提交被拒绝：重复 commandId；id=${command.id}")
                 GestureSubmission.REJECTED
             }
             QueueAdmission.FULL -> {
-                diagnostic(
+                diagnostic(execution,
                     "手势提交被拒绝：FIFO 队列已满；id=${command.id}；" +
                         "pending=${pendingCount()}；capacity=$maxPendingCommands；fact=NOT_DISPATCHED"
                 )
                 GestureSubmission.DEFERRED_NOT_READY
             }
             QueueAdmission.QUEUED -> {
-                diagnostic(
+                diagnostic(execution,
                     "手势已进入 FIFO 队列：id=${command.id}；position=${queuePosition(command.id)}；" +
                         "pending=${pendingCount()}；active=${activeCommandSnapshot()}"
                 )
@@ -133,7 +141,7 @@ internal class GestureExecutionCoordinator(
                 GestureSubmission.ACCEPTED
             }
             QueueAdmission.START_NOW -> {
-                diagnostic("手势已预留：id=${command.id}；类型=${command.kind}；queue=immediate")
+                diagnostic(execution, "手势已预留：id=${command.id}；类型=${command.kind}；queue=immediate")
                 startExecution(execution)
             }
         }
@@ -157,7 +165,7 @@ internal class GestureExecutionCoordinator(
             val reason = "queued_or_delayed_execution_context_invalid:$validationFailure"
             val ownsTerminal = execution.resultDelivered.compareAndSet(false, true)
             if (ownsTerminal) {
-                diagnostic("排队手势在实际执行前被拒绝：id=${command.id}；原因=$reason")
+                diagnostic(execution, "排队手势在实际执行前被拒绝：id=${command.id}；原因=$reason")
                 notify(execution.listener, GestureExecutionResult(
                     command.id, GestureExecutionStatus.DEFERRED, reason
                 ))
@@ -165,7 +173,7 @@ internal class GestureExecutionCoordinator(
             } else {
                 // A concurrent cancellation/page transition already owns terminal delivery and
                 // will release the slot after its visual/business feedback is complete.
-                diagnostic("排队手势上下文失效与取消同时发生；由先取得终态权的路径负责释放；id=${command.id}")
+                diagnostic(execution, "排队手势上下文失效与取消同时发生；由先取得终态权的路径负责释放；id=${command.id}")
             }
             return if (ownsTerminal) GestureSubmission.DEFERRED_NOT_READY else GestureSubmission.REJECTED
         }
@@ -198,7 +206,7 @@ internal class GestureExecutionCoordinator(
         if (!visualReady) {
             val ownsTerminal = execution.resultDelivered.compareAndSet(false, true)
             if (ownsTerminal) {
-                diagnostic("手势未派发：可视化准备失败；id=${command.id}")
+                diagnostic(execution, "手势未派发：可视化准备失败；id=${command.id}")
                 runCatching { visualizer.onRejected(command, "gesture_visualization_unavailable") }
                 if (execution.wasQueued) {
                     notify(execution.listener, GestureExecutionResult(
@@ -208,7 +216,7 @@ internal class GestureExecutionCoordinator(
                 release(execution)
             } else {
                 // A concurrent preemption owns the terminal callback and slot release.
-                diagnostic("手势可视化失败与取消同时发生；不覆盖取消终态或提前推进 FIFO；id=${command.id}")
+                diagnostic(execution, "手势可视化失败与取消同时发生；不覆盖取消终态或提前推进 FIFO；id=${command.id}")
             }
             return if (ownsTerminal) GestureSubmission.DEFERRED_NOT_READY else GestureSubmission.REJECTED
         }
@@ -246,7 +254,7 @@ internal class GestureExecutionCoordinator(
                     if (failure != null) {
                         rejectBeforePlatformDispatch(execution, "pre_dispatch_revalidation_failed:$failure")
                     } else {
-                        diagnostic("手势操作前延迟结束：id=${execution.command.id}；delayMs=$delayMs")
+                        diagnostic(execution, "手势操作前延迟结束：id=${execution.command.id}；delayMs=$delayMs")
                         dispatchPreparedExecution(execution)
                     }
                 }
@@ -262,7 +270,7 @@ internal class GestureExecutionCoordinator(
             } else true
         }
         if (cancelImmediately) scheduled.cancel()
-        diagnostic("手势已进入操作前延迟：id=${execution.command.id}；delayMs=$delayMs")
+        diagnostic(execution, "手势已进入操作前延迟：id=${execution.command.id}；delayMs=$delayMs")
         return GestureSubmission.ACCEPTED
     }
 
@@ -345,7 +353,7 @@ internal class GestureExecutionCoordinator(
         }
         if (contextFailureBeforeDispatch != null) {
             val reason = contextFailureBeforeDispatch!!
-            diagnostic(
+            diagnostic(execution,
                 "手势未派发：可视化期间执行上下文已失效；id=${command.id}；" +
                     "reason=$reason；submittedRunGeneration=${command.executionContext.runGeneration}；" +
                     "currentRunGeneration=${runCatching(currentRunGeneration).getOrDefault(-1L)}；" +
@@ -358,7 +366,7 @@ internal class GestureExecutionCoordinator(
             return GestureSubmission.REJECTED
         }
         if (dispatchAttempt == null) {
-            diagnostic("手势未派发：命令已由并发取消/页面切换路径接管；等待该路径完成反馈后推进 FIFO；id=${command.id}")
+            diagnostic(execution, "手势未派发：命令已由并发取消/页面切换路径接管；等待该路径完成反馈后推进 FIFO；id=${command.id}")
             return GestureSubmission.REJECTED
         }
 
@@ -368,14 +376,14 @@ internal class GestureExecutionCoordinator(
                 execution, GestureExecutionStatus.FAILED, failure,
                 notifyListener = execution.wasQueued || execution.asyncResultRequired
             )
-            diagnostic("手势派发异常：id=${command.id}；异常=$failure")
+            diagnostic(execution, "手势派发异常：id=${command.id}；异常=$failure")
             return GestureSubmission.REJECTED
         }
 
         val attempted = synchronized(lock) { execution.platformAttemptObserved }
         val submission = rawSubmission.reconcilePlatformAttempt(attempted)
         if (submission != rawSubmission) {
-            diagnostic("手势执行证据冲突：id=${command.id}；platformAttemptObserved=true；fact=UNKNOWN；等待平台终态")
+            diagnostic(execution, "手势执行证据冲突：id=${command.id}；platformAttemptObserved=true；fact=UNKNOWN；等待平台终态")
             scheduleDrainWatchdog(execution)
             // A contradictory negative receipt is not proof that the old physical stroke drained.
             return GestureSubmission.ACCEPTED
@@ -413,7 +421,7 @@ internal class GestureExecutionCoordinator(
                     }
                 }
                 release(execution)
-                diagnostic(
+                diagnostic(execution,
                     "手势暂缓提交：目标应用仍处于启动保护或页面确认阶段；" +
                         "id=${command.id}；queued=${execution.wasQueued}；" +
                         "asyncResultRequired=${execution.asyncResultRequired}；" +
@@ -440,7 +448,7 @@ internal class GestureExecutionCoordinator(
             execution.resultDelivered.compareAndSet(false, true)
         }
         if (ownsTerminal) {
-            diagnostic("延迟派发前再次验证失败：id=${execution.command.id}；reason=$reason")
+            diagnostic(execution, "延迟派发前再次验证失败：id=${execution.command.id}；reason=$reason")
             if (execution.visualizationShown) deliverTerminalVisual(execution, GestureExecutionStatus.DEFERRED, reason)
             if (execution.wasQueued || execution.asyncResultRequired) {
                 notify(execution.listener, GestureExecutionResult(
@@ -514,7 +522,7 @@ internal class GestureExecutionCoordinator(
 
         queuedCancellation?.let { queued ->
             val terminalReason = "cancelled_while_queued:${reason.ifBlank { "preempted_by_user" }}"
-            diagnostic("排队手势已取消：id=${queued.command.id}；reason=$terminalReason")
+            diagnostic(queued, "排队手势已取消：id=${queued.command.id}；reason=$terminalReason")
             notify(queued.listener, GestureExecutionResult(
                 queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason
             ))
@@ -530,14 +538,14 @@ internal class GestureExecutionCoordinator(
         }
         val execution = decision.execution
         if (decision.deferUntilPlatformDrain) {
-            diagnostic(
+            diagnostic(execution,
                 "活动手势已登记取消请求：id=${execution.command.id}；原因=$reason；" +
                     "平台手势仍在执行；暂不向业务交付终态；保留串行槽直至平台终态回调"
             )
             scheduleDrainWatchdog(execution)
         } else if (decision.deferUntilVisualizationReturns) {
             cancelScheduledPreDispatch(execution)
-            diagnostic(
+            diagnostic(execution,
                 "活动手势在可视化进行期间收到取消：id=${execution.command.id}；" +
                     "等待当前可视化调用返回后再释放 FIFO 槽，避免两个轨迹同时更新"
             )
@@ -547,7 +555,7 @@ internal class GestureExecutionCoordinator(
             if (execution.visualizationShown) {
                 deliverTerminalVisual(execution, GestureExecutionStatus.CANCELLED, terminalReason)
             }
-            diagnostic(
+            diagnostic(execution,
                 "活动手势已在Android提交前逻辑取消：id=${execution.command.id}；原因=$reason；" +
                     "未派发手势；可安全释放串行锁"
             )
@@ -581,7 +589,7 @@ internal class GestureExecutionCoordinator(
         staleQueued.forEach { queued ->
             val terminalReason = "$reason;queued_command_invalidated;" +
                 "submittedPageGeneration=${queued.pageGeneration};currentPageGeneration=$newPageGeneration"
-            diagnostic("页面代次变化：已清理过期排队手势；id=${queued.command.id}；$terminalReason")
+            diagnostic(queued, "页面代次变化：已清理过期排队手势；id=${queued.command.id}；$terminalReason")
             notify(queued.listener, GestureExecutionResult(
                 queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason
             ))
@@ -622,7 +630,7 @@ internal class GestureExecutionCoordinator(
 
         if (invalidation == null) return
         val (execution, disposition) = invalidation
-        diagnostic(
+        diagnostic(execution,
             "页面代次变化处理：id=${execution.command.id}；" +
                 "submittedPageGeneration=${execution.pageGeneration}；currentPageGeneration=$newPageGeneration；" +
                 "disposition=$disposition；feedbackIntent=${execution.command.gesture.feedbackIntent}"
@@ -631,7 +639,7 @@ internal class GestureExecutionCoordinator(
             PageTransitionDisposition.EXPECTED_NAVIGATION -> scheduleDrainWatchdog(execution)
             PageTransitionDisposition.CANCEL_AFTER_PLATFORM_DRAIN -> scheduleDrainWatchdog(execution)
             PageTransitionDisposition.DEFER_CANCEL_UNTIL_VISUALIZATION_RETURNS -> {
-                diagnostic("页面切换发生在可视化过程中：等待当前 show() 返回后再推进 FIFO；id=${execution.command.id}")
+                diagnostic(execution, "页面切换发生在可视化过程中：等待当前 show() 返回后再推进 FIFO；id=${execution.command.id}")
             }
             PageTransitionDisposition.CANCEL_BEFORE_PLATFORM_DISPATCH -> {
                 cancelScheduledPreDispatch(execution)
@@ -681,7 +689,7 @@ internal class GestureExecutionCoordinator(
             }
         }
         if (settlement == null) {
-            diagnostic(
+            diagnostic(execution,
                 "已忽略重复或已结算后的手势平台回调：id=${execution.command.id}；" +
                     "平台状态=$status；平台串行槽状态已结算"
             )
@@ -689,7 +697,7 @@ internal class GestureExecutionCoordinator(
         }
         settlement.watchdog?.cancel()
         if (settlement.shouldDeliver) {
-            diagnostic(
+            diagnostic(execution,
                 "手势平台终态已确认：id=${execution.command.id}；platformResult=$status；" +
                     "businessResult=${settlement.terminalStatus}；" +
                     "businessReason=${settlement.terminalReason.ifBlank { "none" }}；" +
@@ -697,7 +705,7 @@ internal class GestureExecutionCoordinator(
             )
             deliverTerminalVisual(execution, settlement.terminalStatus, settlement.terminalReason)
         } else if (settlement.callbackAfterDrainTimeout) {
-            diagnostic(
+            diagnostic(execution,
                 "手势平台迟到终态已确认：id=${execution.command.id}；platformResult=$status；" +
                     "业务终态此前已按超时交付，不重复通知"
             )
@@ -708,7 +716,7 @@ internal class GestureExecutionCoordinator(
         if (settlement.releaseSerialSlot) {
             release(execution)
         } else {
-            diagnostic(
+            diagnostic(execution,
                 "平台回调在看门狗业务终态交付期间到达：id=${execution.command.id}；" +
                     "等待业务终态交付完成后释放串行槽"
             )
@@ -756,7 +764,7 @@ internal class GestureExecutionCoordinator(
         reason: String = ""
     ) {
         val command = execution.command
-        diagnostic(
+        diagnostic(execution,
             "手势结束：id=${command.id}；类型=${command.kind}；状态=$status；" +
                 "原因=${reason.ifBlank { "none" }}"
         )
@@ -794,7 +802,7 @@ internal class GestureExecutionCoordinator(
                 }
                 if (timeoutSettlement != null) {
                     val (cancellationReason, shouldDeliver) = timeoutSettlement
-                    diagnostic(
+                    diagnostic(execution,
                         "活动手势平台回调超时：id=${execution.command.id}；platformResult=UNKNOWN；" +
                             "cancellationRequested=${cancellationReason != null}；串行槽保持隔离，" +
                             "等待迟到的平台终态回调；禁止提交新手势"
@@ -817,7 +825,7 @@ internal class GestureExecutionCoordinator(
                 }
             }
         }.getOrNull() ?: run {
-            diagnostic(
+            diagnostic(execution,
                 "活动手势看门狗无法建立：id=${execution.command.id}；串行槽保持隔离直至平台回调"
             )
             return
@@ -849,6 +857,10 @@ internal class GestureExecutionCoordinator(
         runCatching { onDiagnostic(message) }
     }
 
+    private fun diagnostic(execution: ActiveExecution, message: String) {
+        runCatching { onCycleDiagnostic(execution.cycleOrigin, message) }
+    }
+
     private fun release(execution: ActiveExecution) {
         val next = synchronized(lock) {
             if (activeExecution !== execution) return
@@ -863,7 +875,7 @@ internal class GestureExecutionCoordinator(
             }
         }
         if (next != null) {
-            diagnostic(
+            diagnostic(execution,
                 "FIFO 队列推进：previous=${execution.command.id}；next=${next.command.id}；" +
                     "remaining=${pendingCount()}"
             )

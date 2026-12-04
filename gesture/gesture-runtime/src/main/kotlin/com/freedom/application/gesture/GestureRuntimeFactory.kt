@@ -47,7 +47,10 @@ object GestureRuntimeFactory {
         },
         currentCoordinateContext: (() -> GestureCoordinateContext?)? = null,
         policySettingsProvider: GesturePolicySettingsProvider = DefaultGesturePolicySettingsProvider,
-        uptimeClockMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+        uptimeClockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+        captureCycleOrigin: (String?, Long?) -> com.freedom.core.logging.BusinessCycleOrigin? = { _, _ -> null },
+        onCycleDiagnostic: (com.freedom.core.logging.BusinessCycleOrigin?, String) -> Unit =
+            { _, message -> onDiagnostic(message) }
     ): GestureRuntimeHandle {
         val liveCoordinates = currentCoordinateContext ?: {
             runCatching(displayMetrics).getOrNull()?.toGestureCoordinateContext()
@@ -63,7 +66,9 @@ object GestureRuntimeFactory {
             isTargetWindowCurrent = isTargetWindowCurrent,
             currentCoordinateContext = liveCoordinates,
             taskCoordinator = taskCoordinator,
-            uptimeClockMillis = uptimeClockMillis
+            uptimeClockMillis = uptimeClockMillis,
+            captureCycleOrigin = captureCycleOrigin,
+            onCycleDiagnostic = onCycleDiagnostic
         )
         val pipeline = GesturePolicyPipeline(
             executor = coordinator,

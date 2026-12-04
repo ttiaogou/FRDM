@@ -1,6 +1,7 @@
 package com.freedom.app
 
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunDiagnosticEvent
 import android.app.Activity
 import android.content.Context
@@ -305,6 +306,17 @@ internal class AccessibilityServiceDependencies internal constructor(
     val gestureSettingsRepository: GestureSettingsRepository = root.gestureSettingsRepository
     val windowContextTracker = AndroidWindowContextTracker()
     val diagnostics: RunDiagnosticsPort = root.diagnostics
+
+    /** Same legacy diagnostic entry, with immutable source provenance; display only after submission. */
+    private fun recordCycleLog(origin: BusinessCycleOrigin?, message: String) {
+        val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
+            .format(java.util.Date())
+        val display = "$timestamp  $message"
+        if (origin?.runId != null && !diagnostics.recordLogForCycle(origin, display)) return
+        // Unassociated display never re-enters the current run.
+        monitorRepository.addDisplayLog(display)
+        refreshViews()
+    }
     val appLabelResolver by lazy(LazyThreadSafetyMode.NONE) { AndroidAppLabelResolver(service) }
     val inputOriginClassifier by lazy(LazyThreadSafetyMode.NONE) {
         InputOriginClassifier(onDiagnostic = addLog)
@@ -717,7 +729,9 @@ internal class AccessibilityServiceDependencies internal constructor(
                 context = service,
                 repository = root.gestureSettingsRepository
             ),
-            uptimeClockMillis = { SystemClock.uptimeMillis() }
+            uptimeClockMillis = { SystemClock.uptimeMillis() },
+            captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
+            onCycleDiagnostic = ::recordCycleLog
         )
     }
     val gestureRuntime: GestureRuntimeHandle get() = gestureRuntimeDelegate.value
@@ -763,11 +777,59 @@ internal class AccessibilityServiceDependencies internal constructor(
                 uiWriteAuthorization.permitsBound(UiWriteScope.AI_COMPOSER, lease) ||
                     uiWriteAuthorization.permitsBound(UiWriteScope.VERIFIED_GREETING_COMPOSER, lease)
             },
-            captureOcrTaskLease = { root.taskCoordinator.currentLease() }
+            captureOcrTaskLease = { root.taskCoordinator.currentLease() },
+            onCycleLog = ::recordCycleLog
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
     private val aiReplyDraftCoordinatorDelegate: Lazy<AiReplyDraftCoordinator> = lazy(LazyThreadSafetyMode.NONE) {
+        val createModelGateway: (com.freedom.features.aireply.ai.AiModelConfiguration, BusinessCycleOrigin?) ->
+            EngineBackedAiDecisionGateway = { configuration, origin ->
+            // Development evidence is automatic for an active diagnostic run. The sink is
+            // bound once, so a response from an old run cannot be written into a new one.
+            val contextRunId = origin?.runId
+            val contextSink: ((String) -> Unit)? = contextRunId?.let { runId ->
+                { line: String -> diagnostics.recordAiContextDiagnostic(runId, line) }
+            }
+            val contextLog: (String) -> Unit = { line ->
+                val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
+                    .format(java.util.Date())
+                val display = "$timestamp  $line"
+                val recorded = if (origin?.taskId != null) diagnostics.recordLogForCycle(origin, display)
+                    else contextRunId != null && diagnostics.recordLogForRun(contextRunId, display)
+                if (recorded) {
+                    // Already submitted exactly once; display must not re-enter diagnostics.
+                    monitorRepository.addDisplayLog(display)
+                    refreshViews()
+                }
+            }
+            val transport = when (configuration.provider) {
+                AiModelServiceProvider.DEEPSEEK -> DeepSeekAiModelTransport(configuration).also {
+                    it.diagnosticLog = contextLog
+                    it.wireDiagnostic = contextSink
+                    it.wireDiagnosticLog = contextLog
+                }
+                AiModelServiceProvider.OPENAI,
+                AiModelServiceProvider.CUSTOM_OPENAI_COMPAT -> OpenAiCompatibleAiModelTransport(configuration).also {
+                    it.wireDiagnostic = contextSink
+                    it.wireDiagnosticLog = contextLog
+                }
+            }
+            val providerName = when (configuration.provider) {
+                AiModelServiceProvider.DEEPSEEK -> DeepSeekAiModelTransport.PROVIDER_NAME
+                AiModelServiceProvider.OPENAI -> "openai"
+                AiModelServiceProvider.CUSTOM_OPENAI_COMPAT -> OpenAiCompatibleAiModelTransport.PROVIDER_NAME
+            }
+            EngineBackedAiDecisionGateway(
+                modelProvider = TransportBackedAiModelProvider(
+                    providerName = providerName,
+                    modelName = configuration.modelName,
+                    transport = transport,
+                    cloudConsent = root.aiModelCloudConsent
+                ),
+                cloudConsent = root.aiModelCloudConsent
+            )
+        }
         AiReplyDraftCoordinator(
             configurationRepository = root.aiModelConfigurationRepository,
             cloudConsent = root.aiModelCloudConsent,
@@ -778,54 +840,14 @@ internal class AccessibilityServiceDependencies internal constructor(
             isAiReplyActive = { runSessionCoordinator.isRuntimeReady(RunMode.AI_REPLY) },
             onLog = addLog,
             onDiagnosticLog = addDiagnosticLog,
-            createGateway = { configuration ->
-                // Development evidence is automatic for an active diagnostic run. The sink is
-                // bound once, so a response from an old run cannot be written into a new one.
-                val contextRunId = diagnostics.activeRunId()
-                val contextSink: ((String) -> Unit)? = contextRunId?.let { runId ->
-                    { line: String -> diagnostics.recordAiContextDiagnostic(runId, line) }
-                }
-                val contextLog: (String) -> Unit = { line ->
-                    val timestamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault())
-                        .format(java.util.Date())
-                    val display = "$timestamp  $line"
-                    if (contextRunId != null && diagnostics.recordLogForRun(contextRunId, display)) {
-                        // Already submitted exactly once; display must not re-enter diagnostics.
-                        monitorRepository.addDisplayLog(display)
-                        refreshViews()
-                    }
-                }
-                val transport = when (configuration.provider) {
-                    AiModelServiceProvider.DEEPSEEK -> DeepSeekAiModelTransport(configuration).also {
-                        it.diagnosticLog = contextLog
-                        it.wireDiagnostic = contextSink
-                        it.wireDiagnosticLog = contextLog
-                    }
-                    AiModelServiceProvider.OPENAI,
-                    AiModelServiceProvider.CUSTOM_OPENAI_COMPAT -> OpenAiCompatibleAiModelTransport(configuration).also {
-                        it.wireDiagnostic = contextSink
-                        it.wireDiagnosticLog = contextLog
-                    }
-                }
-                val providerName = when (configuration.provider) {
-                    AiModelServiceProvider.DEEPSEEK -> DeepSeekAiModelTransport.PROVIDER_NAME
-                    AiModelServiceProvider.OPENAI -> "openai"
-                    AiModelServiceProvider.CUSTOM_OPENAI_COMPAT -> OpenAiCompatibleAiModelTransport.PROVIDER_NAME
-                }
-                EngineBackedAiDecisionGateway(
-                    modelProvider = TransportBackedAiModelProvider(
-                        providerName = providerName,
-                        modelName = configuration.modelName,
-                        transport = transport,
-                        cloudConsent = root.aiModelCloudConsent
-                    ),
-                    cloudConsent = root.aiModelCloudConsent
-                )
-            },
+            createGateway = { configuration -> createModelGateway(configuration, null) },
+            createGatewayForOrigin = createModelGateway,
             replyTaskRepository = root.replyTaskRepository,
             replySegmentTaskRepository = root.replySegmentTaskRepository,
             policyRegistry = root.aiReplyPolicyRegistry,
             captureTaskLease = { root.taskCoordinator.currentLease() },
+            captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
+            onCycleLog = ::recordCycleLog,
             onPreSendModelFailure = { failure ->
                 // This callback is dispatched asynchronously onto the runtime scheduler.
                 // It cannot grant a new task lease or authorize a stale greeting BACK.
@@ -871,6 +893,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             onLog = addLog,
             onDiagnosticLog = addDiagnosticLog,
+            captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
             onStartupPageFault = { input ->
                 // Use the same run-scoped typed ingress and exact trigger capture as
                 // the private follow-up fault path. Never substitute the latest window.
@@ -1084,7 +1107,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             recoveryTransactionManager = root.recoveryTransactionManager,
             currentRunGeneration = { runSessionCoordinator.currentRunGeneration() },
             isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
-            onDiagnosticLog = addDiagnosticLog
+            onDiagnosticLog = addDiagnosticLog,
+            captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
+            onCycleLog = ::recordCycleLog
         )
     }
     val accountBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {

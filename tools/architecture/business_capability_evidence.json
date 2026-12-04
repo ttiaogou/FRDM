@@ -569,6 +569,7 @@
       "sendSegmentConfirmationDoesNotSettleWholeSendAndInterruptedClosedWindowIsMarked",
       "separatesNormalRetryStormUnknownSevereAndCrashWithoutBusinessChanges",
       "signatureIsStableForSameCauseAndChangesForDifferentCause",
+      "sourceCycleOriginSurvivesLateCallbacksAndNeverBorrowsAnotherCycle",
       "successfulCaptureIsCommittedOnlyByWriterAndRejectionIsExplicit",
       "unattributedWarningFloodPreservesKeyedRecoverySlotsAndExactLateProof",
       "verifiedExportCleansOnlySelectedUnchangedSourcesAndProtectsReferences",

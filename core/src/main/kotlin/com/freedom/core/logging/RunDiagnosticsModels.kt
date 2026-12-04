@@ -104,6 +104,33 @@ enum class RunLogLevel { TRACE, DEBUG, INFO, WARN, ERROR, FATAL }
 /** Persisted provenance: a producer's declared level must not be inferred again. */
 enum class RunLogSeveritySource { LEGACY_INFERRED, PRODUCER_DECLARED }
 
+/**
+ * Immutable diagnostic provenance captured at source admission. The start ID is
+ * the actual eventId of the authoritative cycle opening, never a synthetic
+ * transaction ID. A missing start explicitly means unassociated evidence.
+ * No business/UI authority and no global/thread-local current-cycle lookup.
+ */
+data class BusinessCycleOrigin(
+    val runId: String?,
+    val taskId: String?,
+    val runGeneration: Long?,
+    val startEventId: String?,
+    val actionId: String? = null
+) {
+    fun attach(event: RunDiagnosticEvent): RunDiagnosticEvent {
+        if (event.runId != runId || taskId == null ||
+            (event.taskId != taskId && event.taskId != runId && event.taskId != "UNKNOWN") ||
+            (actionId != null && event.actionId != null && event.actionId != actionId))
+            return event
+        // Keep the original transaction trace/request/action/parent and its own
+        // request generation (e.g. the draft coordinator's local generation).
+        return event.copy(taskId = taskId,
+            parentEventId = event.parentEventId ?: startEventId,
+            requestGeneration = event.requestGeneration ?: runGeneration,
+            actionId = event.actionId ?: actionId)
+    }
+}
+
 /** Immutable provenance of an actual OCR batch; not an operation or recovery permit. */
 data class OcrObservationContext(
     val runId: String,
@@ -111,6 +138,7 @@ data class OcrObservationContext(
     val runGeneration: Long,
     val window: com.freedom.core.accessibility.api.WindowRef,
     val observationId: String,
+    val cycleOrigin: BusinessCycleOrigin? = null,
 ) {
     fun input(type: String, level: RunLogLevel, component: String, message: String,
               requestId: String? = null): RunDiagnosticInput = RunDiagnosticInput(
@@ -122,6 +150,7 @@ data class OcrObservationContext(
         packageName = window.packageName, activityClass = window.activityClass,
         pageGeneration = window.generation, windowGeneration = window.generation,
         inputOrigin = "OCR_BATCH_HASH", inputOriginEvidence = "SOURCE_CALLBACK_VERIFIED",
+        cycleOrigin = cycleOrigin,
     )
 
     fun matches(event: RunDiagnosticEvent): Boolean =
@@ -195,7 +224,9 @@ data class RunDiagnosticInput(
     val previousState: String? = null,
     val currentState: String? = null,
     val errorType: String? = null,
-    val errorDetail: String? = null
+    val errorDetail: String? = null,
+    /** In-memory source context; persisted via the existing causal parent field. */
+    val cycleOrigin: BusinessCycleOrigin? = null
 ) {
     fun toEvent(
         runId: String, sequence: Long, timestampEpochMs: Long, elapsedRealtimeMs: Long,
@@ -204,7 +235,7 @@ data class RunDiagnosticInput(
         val eventId = java.util.UUID.randomUUID().toString()
         val request = requestId ?: traceId ?: actionId
         val observation = observationId ?: request ?: eventId
-        return RunDiagnosticEvent(
+        val event = RunDiagnosticEvent(
         sequence = sequence,
         eventId = eventId,
         runId = runId,
@@ -246,6 +277,7 @@ data class RunDiagnosticInput(
         errorType = errorType,
         errorDetail = errorDetail
         )
+        return cycleOrigin?.attach(event) ?: event
     }
 }
 

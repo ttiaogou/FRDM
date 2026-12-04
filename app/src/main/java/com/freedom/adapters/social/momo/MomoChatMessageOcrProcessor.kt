@@ -158,9 +158,11 @@ internal class MomoChatMessageOcrProcessor(
         confirmedBaselineObservationId: String? = null,
         observation: com.freedom.core.logging.OcrObservationContext? = null,
         diagnosticRunId: String? = null,
+        cycleLog: ((String) -> Unit)? = null,
         isRequestCurrent: () -> Boolean = { true },
         onComplete: (MomoChatOcrResult) -> Unit
     ) {
+        fun log(message: String) { runCatching { (cycleLog ?: onLog)(message) } }
         // The screenshot and OCR result share the actual producer observation,
         // reduced to an opaque hash to avoid logging conversation/session identifiers.
         val evidenceId = java.security.MessageDigest.getInstance("SHA-256")
@@ -205,7 +207,7 @@ internal class MomoChatMessageOcrProcessor(
         val batchDeadlineElapsedAt = batchStartedAt + OcrPluginContract.MAX_HOST_REQUEST_BUDGET_MS
         val isCurrent = retainOcrReadValidity { !closed && isRequestCurrent() }
         fun invalidatedResult(stage: String): MomoChatOcrResult {
-            onLog("OCR_BATCH_INVALIDATED stage=$stage;nextRequest=false")
+            log("OCR_BATCH_INVALIDATED stage=$stage;nextRequest=false")
             return MomoChatOcrResult(emptyMap(), 0, 0, invalidated = true,
                 failureKind = OcrPluginFailureKind.REQUEST_INVALIDATED)
         }
@@ -241,7 +243,7 @@ internal class MomoChatMessageOcrProcessor(
         )
         val reuseCandidates = prior?.entries.orEmpty().filterKeys { it.outgoingTarget == null || allowOutgoingReuse }
         if (confirmedBaselineObservationId != null) {
-            onLog("OCR_NEXT_SEGMENT_BASELINE_REUSE eligible=$allowOutgoingReuse;cachedRows=${reuseCandidates.size}")
+            log("OCR_NEXT_SEGMENT_BASELINE_REUSE eligible=$allowOutgoingReuse;cachedRows=${reuseCandidates.size}")
         }
         val targets = batch.ocrTargets.take(MAX_TARGETS_PER_BATCH)
         fun retryableResult(
@@ -292,7 +294,7 @@ internal class MomoChatMessageOcrProcessor(
                 val bitmap = frame.bitmap
                 val sourceCapturedAt = System.currentTimeMillis()
                 val sampleScreenshotPath = runCatching { sampleStore?.saveBitmap("chat_screen", bitmap) }
-                    .onFailure { failure -> onLog("OCR_CAPTURE_SAMPLE_SAVE_FAILED：${failure.javaClass.simpleName}") }
+                    .onFailure { failure -> log("OCR_CAPTURE_SAMPLE_SAVE_FAILED：${failure.javaClass.simpleName}") }
                     .getOrNull()
                 evidence("SCREENSHOT",
                     if (sampleScreenshotPath == null) "PRESENT_NOT_STORED" else "SAVED",
@@ -314,7 +316,7 @@ internal class MomoChatMessageOcrProcessor(
                         // evidence. A timed-out worker must never seed a later batch.
                         val currentAtDelivery = isCurrent()
                         val validResult = if (currentAtDelivery) result else invalidatedResult("BEFORE_DELIVERY")
-                        onLog("OCR_BATCH_RESULT_READY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
+                        log("OCR_BATCH_RESULT_READY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
                             "current=$currentAtDelivery;invalidated=${validResult.invalidated};" +
                             "failedTargets=${validResult.failedTargetCount};disposition=${validResult.disposition};kind=${validResult.failureKind ?: "NONE"};reason=${validResult.failureReason ?: "NONE"}")
                         val session = batch.windowSessionKey
@@ -346,7 +348,7 @@ internal class MomoChatMessageOcrProcessor(
                         }, delivery = if (validResult.invalidated) "INVALIDATED" else "CURRENT",
                             retryable = result.retryableFailure)
                         try {
-                            onLog("OCR_BATCH_CALLBACK_DELIVERY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
+                            log("OCR_BATCH_CALLBACK_DELIVERY observation=$evidenceId;durationMs=${SystemClock.elapsedRealtime() - batchStartedAt};" +
                                 "current=${!validResult.invalidated};acceptedByFreshnessGate=${!validResult.invalidated}")
                             // Keep the monitor hidden while the consumer synchronously merges and
                             // persists any capture-derived sample data.
@@ -424,14 +426,14 @@ internal class MomoChatMessageOcrProcessor(
                             // retryable result; the runtime will request a fresh snapshot.
                             runCatching { ocrManager.preflight() }.onFailure { failure ->
                                 if (failure is OcrPluginException && failure.failureKind.isRetryable()) {
-                                    onLog("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
+                                    log("OCR_BATCH_PLUGIN_PRECHECK_RETRYABLE reason=${failure.failureKind};nextAction=FRESH_MESSAGE_OBSERVATION")
                                     deliver(retryableResult("OCR 插件连接暂态失败：${failure.failureKind}", failure.failureKind))
                                     return@execute
                                 }
                                 throw failure
                             }
                             val reviewBatchId = ocrReviewStore.beginBatch(sourcePng ?: bitmap.toPngBytes(), captureDescription).also { id ->
-                                if (id == null) onLog("OCR_REVIEW_CAPTURE_SAVE_FAILED：原始截图无法写入人工核验存储")
+                                if (id == null) log("OCR_REVIEW_CAPTURE_SAVE_FAILED：原始截图无法写入人工核验存储")
                             }
                             recognizeNext(
                                 bitmap = bitmap,

@@ -2,6 +2,7 @@ package com.freedom.features.aireply.ai
 
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import java.util.LinkedHashSet
@@ -229,6 +230,7 @@ internal class AiReplyRequestTrace(
         val requestId: String,
         val taskId: String,
         val requestGeneration: Long,
+        val cycleOrigin: BusinessCycleOrigin?,
         var attemptIndex: Int = -1,
         var scheduledRetries: Int = 0,
         var retryPending: Boolean = false,
@@ -262,17 +264,19 @@ internal class AiReplyRequestTrace(
         attemptIndex = trace.attemptIndex, retryState = retryState, reasonCode = reasonCode,
         delayMs = delayMs, responseMode = responseMode,
         outcomeCategory = trace.lastOutcomeCategory, finalState = finalState
-    )
+    ).copy(cycleOrigin = trace.cycleOrigin)
 
     fun recordModelEvidence(
         type: String, level: RunLogLevel, taskId: String, requestId: String,
-        requestGeneration: Long, result: String, message: String
+        requestGeneration: Long, result: String, message: String,
+        cycleOrigin: BusinessCycleOrigin? = originFor(requestId, requestGeneration, taskId)
     ) {
         runCatching {
             onDiagnosticLog(RunDiagnosticInput(
                 eventType = type, level = level, category = RunLogCategory.TASK,
                 component = "AiModel", message = message, taskId = taskId,
-                traceId = requestId, requestGeneration = requestGeneration, result = result
+                traceId = requestId, requestGeneration = requestGeneration, result = result,
+                cycleOrigin = cycleOrigin
             ))
         }
     }
@@ -342,8 +346,15 @@ internal class AiReplyRequestTrace(
         log?.let { runCatching { onDiagnosticLog(it) } }
     }
 
-    fun beginLocked(requestId: String, taskId: String, requestGeneration: Long) {
-        modelLifecycleTrace = ModelLifecycleTrace(requestId, taskId, requestGeneration)
+    fun originFor(requestId: String, generation: Long, taskId: String? = null): BusinessCycleOrigin? =
+        synchronized(lock) {
+            modelLifecycleTrace?.takeIf { it.requestId == requestId &&
+                it.requestGeneration == generation && (taskId == null || taskId == it.taskId) }?.cycleOrigin
+        }
+
+    fun beginLocked(requestId: String, taskId: String, requestGeneration: Long,
+                    cycleOrigin: BusinessCycleOrigin? = null) {
+        modelLifecycleTrace = ModelLifecycleTrace(requestId, taskId, requestGeneration, cycleOrigin)
         recoveredSendOrigin = null
     }
 
@@ -421,7 +432,8 @@ internal class AiReplyRequestTrace(
                 sendAttemptId = sendAttemptId, sendConfirmationId = sendConfirmationId,
                 sendStatus = sendStatus, reasonCode = reasonCode,
                 sendAttemptOrigin = if (recoveredFromLedger) "RECOVERED_SYNTHETIC" else "ORIGINAL"
-            ).let { event ->
+            ).copy(cycleOrigin = if (recoveredFromLedger) null
+                else originFor(requestId, requestGeneration, taskId)).let { event ->
                 if (readRouteTaskId == null && observedWindow == null) event else event.copy(
                     packageName = observedWindow?.packageName,
                     activityClass = observedWindow?.activityClass,
