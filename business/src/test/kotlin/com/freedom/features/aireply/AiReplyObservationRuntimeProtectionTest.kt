@@ -3093,11 +3093,16 @@ class AiReplyObservationRuntimeTest {
             assertEquals(0, privateDrafts)
             return
         }
+        var ocrRequestsBeforeTailResolution = 0
         if (unresolvedTailBeforeOcr) {
             runUntil(scheduler, 40) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
             val reads = port.messageReads
             runUntil(scheduler, 40) { port.messageReads > reads }
-            assertNoGreetingOcrOrDraft()
+            // A confirmed body may be read while the later row is unresolved; no draft or credit.
+            assertTrue(port.ocrAsyncReadRequests > 0)
+            ocrRequestsBeforeTailResolution = port.ocrAsyncReadRequests
+            assertEquals(0, greetingDrafts)
+            assertEquals(0, port.persistedChatSamples)
             assertEquals(0, port.greetingDetailCompletionCalls)
             assertEquals(leaseBeforeBinding, owner.currentLease())
             assertTrue(logs.any { it.contains("AI_MESSAGE_ADMISSION_EVIDENCE") &&
@@ -3109,7 +3114,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(leaseBeforeBinding, owner.currentLease())
             assertEquals(1, logs.count { it.contains("GREETING_CHAT_BINDING_CREATED") })
         }
-        assertEquals(1, port.ocrAsyncReadRequests)
+        assertEquals(ocrRequestsBeforeTailResolution + 1, port.ocrAsyncReadRequests)
 
         assertEquals(1, greetingDrafts)
         assertEquals(0, privateDrafts)
@@ -10827,7 +10832,8 @@ class AiReplyObservationRuntimeTest {
         runUntil(scheduler, 180) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
         val reads = port.messageReads
         runUntil(scheduler, 160) { port.messageReads > reads }
-        assertEquals(0, port.ocrAsyncReadRequests)
+        assertTrue(port.ocrAsyncReadRequests > 0)
+        val ocrRequestsBeforeTailResolution = port.ocrAsyncReadRequests
         assertEquals(0, draftCalls)
         assertEquals(0, port.navigateBackCalls)
         assertEquals(0, port.persistedChatSamples)
@@ -10838,7 +10844,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(0, port.navigateBackCalls)
         assertEquals(0, port.persistedChatSamples)
         runUntil(scheduler, 160) { draftCalls == 2 }
-        assertEquals(2, port.ocrAsyncReadRequests)
+        assertEquals(ocrRequestsBeforeTailResolution + 2, port.ocrAsyncReadRequests)
         assertTrue(draftPending)
         assertEquals(0, port.navigateBackCalls)
         assertTrue(logs.none { it.contains("PAIRED_QUOTA[COUNT]") })
@@ -11034,9 +11040,10 @@ class AiReplyObservationRuntimeTest {
             )
             runtime.scheduleInitialObservation()
             runUntil(scheduler, 180) {
-                logs.any { it.contains("聊天样本保存失败或当前存储会话不可用") }
+                logs.any { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") }
             }
             assertEquals(1, port.persistedChatSamples)
+            assertFalse(logs.any { it.contains("CHAT_SAMPLE_CALL_FAILED") })
             assertEquals(0, port.navigateBackCalls)
 
             // Simulate the final outgoing-bubble receipt after the sample store failed.
@@ -11057,7 +11064,7 @@ class AiReplyObservationRuntimeTest {
                 assertEquals("Missing receipt must never authorize BACK", 0, port.navigateBackCalls)
                 continue
             }
-            assertTrue(logs.any { it.contains("CHAT_SAMPLE_NOT_PERSISTED") })
+            assertTrue(logs.any { it.contains("PRIVATE_COMPLETION SAMPLE_CAPTURE_STATUS;sampleCaptured=false;returnContinues=true") })
             runUntil(scheduler, 80) { port.navigateBackCalls == 1 }
             assertTrue(logs.any { it.contains("已提交系统返回动作") })
         }
@@ -11787,7 +11794,7 @@ class AiReplyObservationRuntimeTest {
             val message = ChatMessage(
                 id = "fake-message-id",
                 direction = messageDirection,
-                type = if (visualOnlyMessages) ChatMessageType.UNKNOWN else ChatMessageType.TEXT,
+                type = if (visualOnlyMessages) ChatMessageType.IMAGE else ChatMessageType.TEXT,
                 content = if (visualOnlyMessages) null else "PRIVATE_CHAT_BODY_SENTINEL",
                 bounds = ScreenRect(10, 20, 300, 80),
                 directionEvidence = DirectionEvidence.BUBBLE_GEOMETRY,

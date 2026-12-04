@@ -1692,8 +1692,10 @@ class M01D2APositiveMessageOwnershipTest {
         "message_root", "message_iv_avatar_container")
 
     private fun classify(nodes: List<MomoChatMessageLayoutNodeEvidence>, complete: Boolean = true,
-        formal: List<MomoChatMessageLayoutNodeEvidence> = emptyList(), index: Int = 0) =
-        MomoChatRowCandidatePolicy.classifyCollectedRow(index, bounds, nodes, formal, complete)
+        formal: List<MomoChatMessageLayoutNodeEvidence> = emptyList(), index: Int = 0,
+        fullyVisible: Boolean = true) =
+        MomoChatRowCandidatePolicy.classifyCollectedRow(index, bounds, nodes, formal, complete,
+            rowFullyVisible = fullyVisible)
 
     @Test fun arbitraryCompleteAuxiliaryTreesRequireNoSubtypeRecognition() {
         for (id in listOf("future_card_v1", "new_social_panel", "other_promotional_item", "custom_banner")) {
@@ -1726,14 +1728,20 @@ class M01D2APositiveMessageOwnershipTest {
         val standaloneContent = node(listOf(0), "message_content_layout",
             "LinearLayout", "", "message_content_layout")
         val cases = listOf(
-            classify(listOf(root, content, avatar)),
-            classify(listOf(wrapper, standaloneAvatar)),
-            classify(listOf(wrapper, standaloneContent)),
+            // Shared chrome alone cannot establish ownership; incomplete visibility
+            // cannot establish its absence either.
+            classify(listOf(root, content, avatar), fullyVisible = false),
+            classify(listOf(wrapper, standaloneAvatar), fullyVisible = false),
+            classify(listOf(wrapper, standaloneContent), fullyVisible = false),
             classify(listOf(wrapper, orphan)),
             classify(listOf(wrapper, wrapper)),
             classify(listOf(wrapper), complete = false),
             classify(emptyList())
         )
+        for (completeChrome in listOf(listOf(root, content, avatar),
+            listOf(wrapper, standaloneAvatar), listOf(wrapper, standaloneContent))) {
+            assertTrue(classify(completeChrome).isConfirmedNonMessage)
+        }
         for (row in cases) {
             assertEquals(ChatMessageRowKind.UNKNOWN, row.kind)
             assertFalse(row.isConfirmedNonMessage)
@@ -1742,6 +1750,7 @@ class M01D2APositiveMessageOwnershipTest {
 
     @Test fun ocrCannotPromoteAnUnrelatedAuxiliaryRowToMessage() {
         val row = classify(listOf(wrapper, node(listOf(0), "future_card", "TextView", "", "future_card")))
+        assertTrue(row.isConfirmedNonMessage)
         val message = ChatMessage("synthetic", ChatMessageDirection.INCOMING, ChatMessageType.TEXT,
             "synthetic text", bounds, DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, observationRowIndex = 0)
         val target = ChatMessageOcrTarget(0, bounds, bounds, null, null)
@@ -1810,10 +1819,11 @@ class M01DDynamicAuxiliaryCardTest {
         index: Int = 3,
         bounds: ScreenRect = raw[3],
         candidate: ChatMessageCandidate? = null,
-        target: ChatMessageOcrTarget? = null
+        target: ChatMessageOcrTarget? = null,
+        fullyVisible: Boolean = true
     ) = MomoChatRowCandidatePolicy.classifyCollectedRow(index, bounds, evidence,
         evidence.filter { MomoChatRowCandidatePolicy.isFormalTextContainer(it.viewId) },
-        complete, candidate, target)
+        complete, candidate, target, rowFullyVisible = fullyVisible)
 
     @Test fun capturedFeedIsAuxiliaryBeforeAndAfterManualScroll() {
         for (row in listOf(classify(), classify(index = 1, bounds = beforeManualScroll))) {
@@ -1870,7 +1880,9 @@ class M01DDynamicAuxiliaryCardTest {
         val wrapped = dynamicNodes.map {
             it.copy(path = listOf(0) + it.path, viewIdTrail = listOf("message_root") + it.viewIdTrail)
         } + MomoChatMessageLayoutNodeEvidence("message_root", "RelativeLayout", emptyList(), listOf("message_root"))
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(wrapped).kind)
+        assertTrue(classify(wrapped).isConfirmedNonMessage)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(wrapped, fullyVisible = false).kind)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(wrapped, complete = false).kind)
         val candidate = ChatMessageCandidate(3, raw[3], null, raw[3], null,
             typeHint = ChatMessageType.DYNAMIC_CARD, contentQuality = MessageContentQuality.UNVERIFIED)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(candidate = candidate).kind)
@@ -2100,7 +2112,8 @@ class MomoChatRowClassificationTest {
         val webView = node(listOf(1, 0, 0), "", "WebView", "", "message_layout_messagecontainer", "mgs_show_web", "")
         val game = node(listOf(1, 1), "game_content", "FrameLayout", "", "message_layout_messagecontainer", "game_content")
         fun classify(nodes: List<MomoChatMessageLayoutNodeEvidence>, complete: Boolean = true) =
-            MomoChatRowCandidatePolicy.classifyCollectedRow(6, bounds, nodes, emptyList(), complete)
+            MomoChatRowCandidatePolicy.classifyCollectedRow(6, bounds, nodes, emptyList(), complete,
+                rowFullyVisible = true)
         assertEquals(ChatMessageRowKind.NON_MESSAGE, classify(listOf(wrapper, notice)).kind)
         assertEquals(ChatMessageRowKind.NON_MESSAGE, classify(listOf(wrapper, time)).kind)
         val card = classify(listOf(wrapper, time, container, web, webView, game))
@@ -2148,13 +2161,19 @@ class MomoChatRowClassificationTest {
         assertNull(presentation.direction)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(visible = false).kind)
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(complete = false).kind)
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes - web).kind)
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes - cover).kind)
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes - fallback).kind)
+        // An actually incomplete scan must fail closed. A complete observation of
+        // a different presentation shape does not require the old renderer children.
+        for (variant in listOf(nodes - web, nodes - cover, nodes - fallback)) {
+            assertEquals(ChatMessageRowKind.UNKNOWN, classify(variant, complete = false).kind)
+            assertTrue(classify(variant).isConfirmedNonMessage)
+        }
+        // Missing an ancestor is intrinsically inconsistent even when the caller
+        // reported completion.
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes - branch[4]).kind)
         val extra = node(path.take(3) + 1, "unrecognized_payload", "View",
             *(ids.take(4) + "unrecognized_payload").toTypedArray())
-        assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes + extra).kind)
+        assertTrue(classify(nodes + extra).isConfirmedNonMessage)
+        assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes + extra, complete = false).kind)
         val formal = node(path.take(3) + 1, "message_tv_layouttextview", "View",
             *(ids.take(4) + "message_tv_layouttextview").toTypedArray())
         assertEquals(ChatMessageRowKind.UNKNOWN, classify(nodes + formal).kind)
@@ -2188,7 +2207,8 @@ class MomoChatRowClassificationTest {
         val notice = node(listOf(1), "message_tv_noticemessage", "TextView", "", "message_tv_noticemessage")
         val cardBody = node(listOf(2), "message_layout_messagecontainer", "LinearLayout", "", "message_layout_messagecontainer")
         val auxiliary = MomoChatRowCandidatePolicy.classifyCollectedRow(4,
-            ScreenRect(0, 954, 720, 1359), listOf(wrapper, time, notice, cardBody), emptyList(), true)
+            ScreenRect(0, 954, 720, 1359), listOf(wrapper, time, notice, cardBody), emptyList(), true,
+            rowFullyVisible = true)
         assertTrue(auxiliary.isConfirmedNonMessage)
         val rows = MomoChatRowCandidatePolicy.mergeOcrClassifications(
             listOf(olderRow, latestRow, presentation, auxiliary), listOf(older, latest), targets, emptyMap())
@@ -2200,6 +2220,12 @@ class MomoChatRowClassificationTest {
         assertTrue(batch.areConsecutiveEffectiveMessages(latest, older))
         assertEquals(listOf(latest, older), batch.aiInputMessagesBottomToTop)
         assertFalse(batch.copy(rowClassifications = rows.map {
+            if (it.rowIndex == 3) classify(nodes - web, complete = false) else it
+        }).isLatestEffectiveMessage(latest))
+        assertFalse(batch.copy(rowClassifications = rows.map {
+            if (it.rowIndex == 3) classify(nodes + formal) else it
+        }).isLatestEffectiveMessage(latest))
+        assertTrue(batch.copy(rowClassifications = rows.map {
             if (it.rowIndex == 3) classify(nodes - web) else it
         }).isLatestEffectiveMessage(latest))
     }

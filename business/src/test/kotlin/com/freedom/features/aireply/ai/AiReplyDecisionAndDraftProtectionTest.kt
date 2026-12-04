@@ -1526,7 +1526,10 @@ class EffectiveChatMessageSequenceTest {
         "你好", bounds(index), DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, observationRowIndex = index)
     private fun visual(index: Int) = text(index).copy(type = ChatMessageType.EMOJI, content = null,
         contentQuality = MessageContentQuality.AMBIGUOUS)
-    private val observedRows = listOf(auxiliary(0), chat(1), auxiliary(2), chat(3), chat(4), auxiliary(5), auxiliary(6))
+    // The synthetic visual payload is positively typed by the independent row observation.
+    private val observedRows = listOf(auxiliary(0), chat(1), auxiliary(2), chat(3),
+        chat(4).copy(contentType = ChatMessageType.EMOJI), auxiliary(5), auxiliary(6))
+    private val textTailRows = observedRows.map { if (it.rowIndex == 4) chat(4).copy(contentType = ChatMessageType.TEXT) else it }
     private fun resolve(rows: List<ChatMessageRowClassification>, complete: Map<Int, ScreenRect> = mapOf(4 to bounds(4)),
         reliable: Boolean = true, last: Int = 6) =
         ChatMessageBatch.resolveCompleteEffectiveTail(rows, last, complete, viewport, reliable)
@@ -1612,14 +1615,14 @@ class EffectiveChatMessageSequenceTest {
             .hasResolvedEffectiveTailOwnership())
         assertFalse(structure.copy(rowClassifications = observedRows + auxiliary(6))
             .hasResolvedEffectiveTailOwnership())
-        val complete = batch(messages = listOf(text(1).copy(direction = ChatMessageDirection.OUTGOING),
+        val complete = batch(rows = textTailRows, messages = listOf(text(1).copy(direction = ChatMessageDirection.OUTGOING),
             text(3), text(4)))
         assertTrue(VisibleDraftContext.assess(complete).accepted)
         assertEquals(text(4), VisibleDraftContext.replyTarget(complete))
     }
 
     @Test fun latestUnknownOrUnreadRowCannotPromoteOlderVerifiedText() {
-        val unknownTail = batch(observedRows.map { if (it.rowIndex == 6) unknown(6) else it },
+        val unknownTail = batch(textTailRows.map { if (it.rowIndex == 6) unknown(6) else it },
             listOf(text(1), text(3), text(4)))
         assertNull(VisibleDraftContext.replyTarget(unknownTail))
         val missingPayload = batch(messages = listOf(text(1), text(3)))
@@ -1632,6 +1635,9 @@ class EffectiveChatMessageSequenceTest {
         val value = batch(messages = listOf(text(1), text(3).copy(direction = ChatMessageDirection.OUTGOING), visual(4)))
         fun key(b: ChatMessageBatch) = VisibleDraftContext.stableVisualDeferralKey(b, VisibleDraftContext.assess(b))
         assertNotNull(key(value))
+        assertNull(key(value.copy(rowClassifications = observedRows.map {
+            if (it.rowIndex == 4) it.copy(contentType = ChatMessageType.UNKNOWN) else it
+        })))
         assertNull(key(value.copy(ocrFailedTargetCount = 1)))
         assertNull(key(value.copy(truncated = true)))
         assertNull(key(value.copy(ocrAdmissionDeferred = true)))
@@ -1651,7 +1657,7 @@ class EffectiveChatMessageSequenceTest {
         assertFalse(conflict.hasConfirmedChatRow(latest))
         assertNull(VisibleDraftContext.replyTarget(conflict))
         assertNull(AiSafeConversationText.visible(conflict, latest))
-        val duplicate = batch(messages = listOf(text(1), text(3), latest, latest.copy(id = "duplicate")))
+        val duplicate = batch(rows = textTailRows, messages = listOf(text(1), text(3), latest, latest.copy(id = "duplicate")))
         assertFalse(duplicate.hasConfirmedChatRow(latest))
         assertNull(VisibleDraftContext.replyTarget(duplicate))
     }
@@ -1684,7 +1690,7 @@ class EffectiveChatMessageSequenceTest {
 
     @Test fun observationFailureIsNotAnAuxiliaryRowAndUnreadRealMessageIsNotSkipped() {
         val generic = row(6, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP)
-        val rows = observedRows.dropLast(1) + generic
+        val rows = textTailRows.dropLast(1) + generic
         val value = batch(rows, listOf(text(1), text(3), text(4)))
         assertEquals(text(4), VisibleDraftContext.replyTarget(value))
         for (reason in listOf(ChatMessageRowReason.ROW_UNAVAILABLE, ChatMessageRowReason.ROW_NOT_VISIBLE,
@@ -1799,7 +1805,8 @@ class M01CDraftRecoveryTest {
         row(1, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
         row(2, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
         row(3, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
-        row(4, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY),
+        row(4, ChatMessageRowKind.CHAT_MESSAGE, ChatMessageRowReason.FORMAL_MESSAGE_BODY)
+            .copy(contentType = ChatMessageType.EMOJI),
         row(5, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP),
         row(6, ChatMessageRowKind.NON_MESSAGE, ChatMessageRowReason.NO_CHAT_MESSAGE_OWNERSHIP))
     private fun text(i: Int, direction: ChatMessageDirection = ChatMessageDirection.INCOMING) =
@@ -1807,9 +1814,10 @@ class M01CDraftRecoveryTest {
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, observationRowIndex = i)
     private fun visual() = text(4).copy(type = ChatMessageType.EMOJI, content = null,
         contentQuality = MessageContentQuality.AMBIGUOUS)
-    private fun batch(messages: List<ChatMessage> = listOf(text(1), text(3), visual())) =
+    private fun batch(messages: List<ChatMessage> = listOf(text(1), text(3), visual()),
+        observedRows: List<ChatMessageRowClassification> = rows) =
         ChatMessageBatch(MessageReadStatus.SUCCESS, "window", messages, rows.size, messages.size,
-            false, 1L, rowClassifications = rows, completeEffectiveTailRowBounds = raw[4],
+            false, 1L, rowClassifications = observedRows, completeEffectiveTailRowBounds = raw[4],
             observationBatchId = "batch-1")
     private fun deferredBatch() = batch(listOf(text(1), text(3, ChatMessageDirection.OUTGOING), visual()))
 
@@ -1872,6 +1880,11 @@ class M01CDraftRecoveryTest {
         assertEquals("VISUAL_TAIL_NO_REPLYABLE_TEXT", result.detail)
         assertEquals(VisibleDraftContext.RecoveryAction.VERIFY_STABLE_VISUAL, result.recoveryAction)
         assertNotNull(VisibleDraftContext.stableVisualDeferralKey(value, result))
+        val unresolved = value.copy(rowClassifications = rows.map {
+            if (it.rowIndex == 4) it.copy(contentType = ChatMessageType.UNKNOWN) else it
+        })
+        assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK, VisibleDraftContext.assess(unresolved).recoveryAction)
+        assertNull(VisibleDraftContext.stableVisualDeferralKey(unresolved, VisibleDraftContext.assess(unresolved)))
         assertNull(VisibleDraftContext.stableVisualDeferralKey(value.copy(), result))
         assertNull(VisibleDraftContext.build(value))
         assertFalse(result.toString().contains("window"))
@@ -1906,7 +1919,9 @@ class M01CDraftRecoveryTest {
 
     @Test fun textRejectionUsesSharedSafeTextEvidenceWithoutRawPayloadInDiagnostics() {
         val bad = text(4).copy(content = "[表情/图形未识别]")
-        val value = batch(listOf(text(1), text(3), bad))
+        val value = batch(listOf(text(1), text(3), bad), rows.map {
+            if (it.rowIndex == 4) it.copy(contentType = ChatMessageType.TEXT) else it
+        })
         val result = VisibleDraftContext.assess(value)
         assertEquals("LATEST_TEXT_OR_DIRECTION_UNVERIFIED", result.reason)
         assertEquals("LEGACY_TEXT_REJECTED", result.detail)
