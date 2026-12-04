@@ -426,7 +426,8 @@ internal class RunIncidentEvidenceStore(
         private set
 
     /** Called in FIFO writer order, before adding this event to the existing recent buffer. */
-    fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>) {
+    fun observe(event: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>,
+                cycleBefore: (() -> RunEventRollingStore.CycleBeforeEvidence)? = null) {
         drainScreenshot()
         if (event.eventType == "OCR_SOURCE_SCREENSHOT_EVIDENCE" && event.result == "MISSING" &&
             event.inputOrigin == "OCR_BATCH_HASH" && event.evidenceMissingReason?.let {
@@ -610,7 +611,19 @@ internal class RunIncidentEvidenceStore(
             check(directory.mkdirs()) { "cannot create unique incident directory" }
             val triggerLine = envelope("TRIGGER", "TRIGGER", event)
             check(bytes(triggerLine) <= RunLogBudgetPolicy.MAX_INCIDENT_TRIGGER_BYTES)
-            val before = selectBefore(event, recent)
+            // Fetch only after existing incident capacity admission. Keep the same
+            // BEFORE budget and timeline; failure to read cannot suppress the trigger.
+            val cycle = runCatching { cycleBefore?.invoke() }
+                .getOrElse { RunEventRollingStore.CycleBeforeEvidence("SOURCE_READ_FAILED") }
+            val before = selectBefore(event, recent, cycle)
+            val frozenCycleSequences = cycle?.rows?.map { it.sequence }?.toSet().orEmpty()
+            val frozenCycleRecords = before.count { it.first in frozenCycleSequences }
+            val cycleStatus = when {
+                cycle == null -> "NOT_REQUESTED"
+                cycle.status != "VERIFIED_SOURCE" -> cycle.status
+                frozenCycleRecords.toLong() == cycle.availableRecords -> "ALL_AVAILABLE_ROWS_FROZEN"
+                else -> "PARTIAL_EXISTING_BEFORE_BUDGET"
+            }
             val triggerBytes = bytes(triggerLine)
             val beforeBytes = before.sumOf { bytes(it.second) }
             val initial = (before.map { it.second } + triggerLine).joinToString("")
@@ -623,7 +636,12 @@ internal class RunIncidentEvidenceStore(
                 writeAtomic(File(directory, "error_detail.txt"), safe)
             }
             writeAtomic(File(directory, CAPTURE),
-                """{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN","diagnosticKind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures}}""")
+                org.json.JSONObject("""{"schemaVersion":1,"triggerSequence":${event.sequence},"level":"${level.name}","severitySource":"${event.severitySource.name}","beforeRecords":${before.size},"beforeRelated":${before.count { it.third != Relation.NEARBY_UNCORRELATED.name }},"windowMs":$WINDOW_MS,"maxAfterRecords":$MAX_CONTEXT_RECORDS,"captureStatus":"OPEN","diagnosticKind":"${classification.kind}","captureTier":"${classification.captureTier}","incidentSignature":"${classification.signature}","consecutiveFailures":${classification.consecutiveFailures}}""")
+                    .put("cycleBeforeStatus", cycleStatus)
+                    .put("cycleBeforeRootEventId", cycle?.rootEventId ?: org.json.JSONObject.NULL)
+                    .put("cycleBeforeAvailableRecords", cycle?.availableRecords ?: org.json.JSONObject.NULL)
+                    .put("cycleBeforeFrozenRecords", frozenCycleRecords)
+                    .toString())
             val capture = OpenCapture(directory, event, level, key,
                 Transaction(state = key?.let { RunIncidentEvidencePolicy.outcome(event, it) } ?: Outcome.OPEN,
                     lastTriggerSequence = event.sequence, lastTriggerAt = event.timestampEpochMs,
@@ -657,30 +675,48 @@ internal class RunIncidentEvidenceStore(
     }
 
     private fun selectBefore(
-        trigger: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>
-    ): List<Triple<Long, String, Relation>> {
+        trigger: RunDiagnosticEvent, recent: Collection<RunDiagnosticEvent>,
+        cycle: RunEventRollingStore.CycleBeforeEvidence? = null
+    ): List<Triple<Long, String, String>> {
         val candidates = recent.asSequence()
             .filter { it.sequence < trigger.sequence &&
                 trigger.elapsedRealtimeMs - it.elapsedRealtimeMs in 0..WINDOW_MS }
             .mapNotNull { event ->
                 RunIncidentEvidencePolicy.relation(trigger, event)?.let { event to it }
             }.sortedByDescending { it.first.sequence }.toList()
-        val selected = mutableListOf<Triple<Long, String, Relation>>()
+        val selected = mutableListOf<Triple<Long, String, String>>()
+        val seen = mutableSetOf<Long>()
         var used = 0L
-        fun take(nearby: Boolean, limit: Int) {
-            var count = 0
-            for ((event, relation) in candidates) {
-                if ((relation == Relation.NEARBY_UNCORRELATED) != nearby || count >= limit) continue
-                val line = envelope("BEFORE", relation.name, event)
-                val size = bytes(line)
-                if (used + size > RunLogBudgetPolicy.MAX_INCIDENT_BEFORE_BYTES) continue
-                selected.add(Triple(event.sequence, line, relation))
-                used += size
-                count++
-            }
+        fun take(event: RunDiagnosticEvent, relation: String): Boolean {
+            if (event.sequence in seen) return false
+            val line = envelope("BEFORE", relation, event)
+            val size = bytes(line)
+            if (used + size > RunLogBudgetPolicy.MAX_INCIDENT_BEFORE_BYTES) return false
+            selected.add(Triple(event.sequence, line, relation))
+            seen.add(event.sequence)
+            used += size
+            return true
         }
-        take(false, MAX_CONTEXT_RECORDS - MAX_NEARBY)
-        take(true, MAX_NEARBY)
+        // Preserve the opening before the short-window buffer can erase it.
+        // A cycle association is explicitly weaker than an exact fault transaction.
+        val relatedLimit = MAX_CONTEXT_RECORDS - MAX_NEARBY
+        val root = cycle?.let { evidence -> evidence.rows.firstOrNull()?.takeIf { it.eventId == evidence.rootEventId } }
+        if (root != null) take(root, "SAME_BUSINESS_CYCLE")
+        for ((event, relation) in candidates) {
+            if (selected.size >= relatedLimit) break
+            if (relation != Relation.NEARBY_UNCORRELATED) take(event, relation.name)
+        }
+        for (event in cycle?.rows.orEmpty().asReversed()) {
+            if (selected.size >= relatedLimit) break
+            val relation = RunIncidentEvidencePolicy.relation(trigger, event)
+            take(event, if (relation == Relation.SAME_TRACE || relation == Relation.SAME_ACTION)
+                relation.name else "SAME_BUSINESS_CYCLE")
+        }
+        var nearbyCount = 0
+        for ((event, relation) in candidates) {
+            if (nearbyCount >= MAX_NEARBY || selected.size >= MAX_CONTEXT_RECORDS) break
+            if (relation == Relation.NEARBY_UNCORRELATED && take(event, relation.name)) nearbyCount++
+        }
         return selected.sortedBy { it.first }
     }
 

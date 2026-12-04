@@ -43,6 +43,13 @@ internal class RunEventRollingStore(
         val replacedOrdinaryRecords: Long = 0,
         val replacedOrdinaryBytes: Long = 0
     )
+    /** A bounded read of existing on-disk source rows, never a second evidence store. */
+    data class CycleBeforeEvidence(
+        val status: String,
+        val rootEventId: String? = null,
+        val availableRecords: Long = 0L,
+        val rows: List<RunDiagnosticEvent> = emptyList()
+    )
     private data class Segment(val file: File, var records: Long = 0, var bytes: Long = 0,
                                var ordinaryRecords: Long = 0, var ordinaryBytes: Long = 0)
     private val spool = File(directory, SPOOL)
@@ -68,6 +75,84 @@ internal class RunEventRollingStore(
     // At most two latest slots and one current slot, within the SAME normal
     // byte budget; reserve at least one quarter for the existing fallback lane.
     private val cycleLimit = normalLimit / 4
+
+    /**
+     * Called only for an admitted incident, before append can release the current
+     * candidate or replace a latest slot. No matching by elapsed time, current
+     * task alone, or another run. A late callback may use its own retained slot.
+     */
+    fun cycleBefore(trigger: RunDiagnosticEvent): CycleBeforeEvidence {
+        val parentId = trigger.parentEventId?.takeIf { it.isNotBlank() }
+            ?: return CycleBeforeEvidence("NO_EXPLICIT_PARENT")
+        val main = when (trigger.taskId) {
+            "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+            "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+            else -> return CycleBeforeEvidence("UNSUPPORTED_TASK")
+        }
+        val sources = listOfNotNull(candidate?.takeIf { it.stage.main == main }?.segment, latest[main])
+        var readFailed = false
+        for (segment in sources) {
+            try {
+                check(segment.bytes in 1L..cycleLimit && segment.file.isFile &&
+                    segment.file.length() == segment.bytes)
+                segment.file.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val first = reader.readLine() ?: error("missing opening")
+                    val root = RunDiagnosticEventJsonCodec.decode(org.json.JSONObject(first))
+                    val stage = stageOf(root)
+                    if (stage == null || stage.main != main || stage.runId != trigger.runId ||
+                        root.result !in setOf("PRIVATE_STARTED", "BROWSE_STARTED") ||
+                        root.currentState != "IN_PROGRESS" || root.sequence >= trigger.sequence ||
+                        root.eventId.isBlank() || !isCycleTrace(root, stage)) return@use
+                    val tail = ArrayDeque<Pair<RunDiagnosticEvent, Long>>()
+                    val parents = LinkedHashMap<String, Pair<Long, String?>>()
+                    var retainedBytes = 0L
+                    var total = 1L
+                    var physicalRows = 1L
+                    var previousSequence = root.sequence
+                    while (true) {
+                        val raw = reader.readLine() ?: break
+                        physicalRows++
+                        val row = RunDiagnosticEventJsonCodec.decode(org.json.JSONObject(raw))
+                        check(row.runId == root.runId && row.sequence > previousSequence)
+                        previousSequence = row.sequence
+                        if (row.sequence >= trigger.sequence) continue
+                        total++
+                        if (row.taskId == trigger.taskId && row.eventId.isNotBlank()) {
+                            parents[row.eventId] = row.sequence to row.parentEventId
+                            if (parents.size > 512) parents.remove(parents.keys.first())
+                        }
+                        val size = raw.toByteArray(Charsets.UTF_8).size.toLong() + 1L
+                        if (size > RunLogBudgetPolicy.MAX_INCIDENT_BEFORE_BYTES) continue
+                        while (tail.isNotEmpty() && (tail.size >= 31 ||
+                                retainedBytes + size > RunLogBudgetPolicy.MAX_INCIDENT_BEFORE_BYTES)) {
+                            retainedBytes -= tail.removeFirst().second
+                        }
+                        tail.addLast(row to size)
+                        retainedBytes += size
+                    }
+                    check(physicalRows == segment.records && segment.file.length() == segment.bytes)
+                    var link: String? = parentId
+                    var childSequence = trigger.sequence
+                    var verified = false
+                    for (depth in 0 until 32) {
+                        if (link == root.eventId) {
+                            verified = true
+                            break
+                        }
+                        val proof = link?.let { parents[it] } ?: break
+                        if (proof.first <= root.sequence || proof.first >= childSequence) break
+                        childSequence = proof.first
+                        link = proof.second
+                    }
+                    if (verified) return CycleBeforeEvidence("VERIFIED_SOURCE", root.eventId,
+                        total, listOf(root) + tail.map { it.first })
+                }
+            } catch (_: Exception) {
+                readFailed = true
+            }
+        }
+        return CycleBeforeEvidence(if (readFailed) "SOURCE_READ_FAILED" else "SOURCE_NOT_RETAINED_OR_UNPROVEN")
+    }
 
     private fun releaseCandidate() {
         candidate?.segment?.let { segment ->

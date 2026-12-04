@@ -1675,7 +1675,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val incidentStatsBefore = state.incidentStore.stats
         // Freeze before rolling storage can evict anything. Even a main-lane budget
         // rejection does not prevent independent incident evidence capture.
-        val incidentObservation = runCatching { state.incidentStore.observe(bounded, state.recentEvents) }
+        val incidentObservation = runCatching {
+            state.incidentStore.observe(bounded, state.recentEvents) {
+                state.rollingStore.cycleBefore(bounded)
+            }
+        }
             .onFailure { synchronized(this) { state.incidentUnexpectedFailures++ } }
         // One clock-driven diagnostic expiry per run. The existing scheduler
         // posts back to the existing FIFO evidence writer; no business timer or

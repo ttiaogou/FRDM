@@ -1176,6 +1176,102 @@ class RunDiagnosticsStabilityTest {
     private fun captureStatus(directory: File, sequence: Long): JSONObject =
         JSONObject(File(directory, "incidents/incident-$sequence/screenshot_status.json").readText())
 
+    @Test fun incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow() {
+        val directory = temporary.newFolder("incident-cycle-before")
+        val store = RunEventRollingStore(directory, normalLimit = 64L * 1024,
+            warningLimit = 8192L, criticalLimit = 8192L, lifecycleLimit = 8192L, segmentLimit = 4096L)
+        val incidents = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode)
+        val projection = RunBusinessCycleEvidence()
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetings = "AI_REPLY_RECEIVED_GREETINGS"
+        var sequence = 0L
+        fun boundary(fact: BusinessCycleBoundary, owner: String = task): RunDiagnosticEvent {
+            val component = if (fact == BusinessCycleBoundary.MAIN_READY)
+                "RunSessionCoordinator" else "AiReplyObservationRuntime"
+            val row = requireNotNull(projection.observe(fact.input("AI_REPLY", owner, 1L, component, "PROOF")))
+                .toEvent("run", ++sequence, sequence, sequence)
+            projection.noteBoundaryEvent(row)
+            return row
+        }
+        fun write(row: RunDiagnosticEvent, faultContext: Boolean = false,
+                  lane: RunEventRollingStore.Lane = RunEventRollingStore.Lane.NORMAL) =
+            store.append(lane, RunDiagnosticEventJsonCodec.encode(row), row, faultContext = faultContext).also {
+                assertEquals(RunEventRollingStore.Status.WRITTEN, it.status)
+            }
+        write(boundary(BusinessCycleBoundary.MAIN_READY))
+        val start = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        write(start)
+        val origin = projection.capture("run", task, 1L)
+        val early = RunDiagnosticInput("READ_PROCESS", RunLogLevel.INFO, RunLogCategory.TASK,
+            "Test", "original process", taskId = task, traceId = "read", cycleOrigin = origin)
+            .toEvent("run", ++sequence, sequence, sequence)
+        assertEquals(RunEventRollingStore.OrdinaryAdmission.CURRENT_CYCLE_CANDIDATE, write(early).ordinaryAdmission)
+        write(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+        val greetingOrigin = projection.capture("run", greetings, 1L)
+        val greeting = RunDiagnosticInput("GREETING_PROCESS", RunLogLevel.INFO, RunLogCategory.TASK,
+            "Test", "greeting process", taskId = greetings, traceId = "greeting", cycleOrigin = greetingOrigin)
+            .toEvent("run", ++sequence, sequence, sequence)
+        write(greeting)
+        val trigger = fault(++sequence).copy(taskId = greetings, traceId = "different-fault",
+            parentEventId = greeting.eventId, elapsedRealtimeMs = 100_000L)
+        // Neither recent-buffer proximity nor the transaction's local trace is the source proof.
+        val source = store.cycleBefore(trigger)
+        assertEquals("VERIFIED_SOURCE", source.status)
+        assertEquals(start.eventId, source.rootEventId)
+        assertEquals(setOf(start.eventId, early.eventId, greeting.eventId),
+            source.rows.filter { it.eventType != BusinessCycleBoundary.EVENT_TYPE || it.eventId == start.eventId }
+                .map { it.eventId }.toSet())
+        assertEquals("SOURCE_NOT_RETAINED_OR_UNPROVEN", store.cycleBefore(trigger.copy(runId = "other")).status)
+        assertEquals("SOURCE_NOT_RETAINED_OR_UNPROVEN", store.cycleBefore(trigger.copy(taskId = task)).status)
+        assertEquals("NO_EXPLICIT_PARENT", store.cycleBefore(trigger.copy(parentEventId = null)).status)
+        incidents.observe(trigger, emptyList()) { store.cycleBefore(trigger) }
+        write(trigger, true, RunEventRollingStore.Lane.CRITICAL)
+        val incident = File(directory, "incidents/incident-${trigger.sequence}")
+        val capture = JSONObject(File(incident, "capture.json").readText())
+        assertEquals("ALL_AVAILABLE_ROWS_FROZEN", capture.getString("cycleBeforeStatus"))
+        assertEquals(start.eventId, capture.getString("cycleBeforeRootEventId"))
+        assertEquals(4L, capture.getLong("cycleBeforeFrozenRecords"))
+        val timeline = File(incident, "timeline.jsonl")
+        val frozen = timeline.readText()
+        assertTrue(frozen.contains(early.eventId))
+        assertTrue(frozen.contains(greeting.eventId))
+        assertTrue(frozen.contains("SAME_BUSINESS_CYCLE"))
+        assertTrue(File(incident, "screenshot_status.json").isFile)
+        repeat(100) { index ->
+            val row = RunDiagnosticInput("UNRELATED", RunLogLevel.INFO, RunLogCategory.TASK,
+                "Test", "x".repeat(2048), taskId = task)
+                .toEvent("run", ++sequence, sequence, sequence)
+            write(row)
+        }
+        assertFalse(RunEventRollingStore.sources(directory).any { it.readText().contains(early.eventId) })
+        assertEquals(frozen, timeline.readText())
+        assertTrue(RunIncidentEvidenceStore.files(directory).contains(timeline))
+        incidents.finish()
+        incidents.writeNodeEvidenceStatuses(emptyMap())
+        assertTrue(File(incident, "node_tree_status.json").isFile)
+
+        // Late evidence may refer to a published original slot, but never the
+        // newly started candidate simply because it has the same main task.
+        write(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED))
+        val latestStart = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        write(latestStart)
+        val latestOrigin = projection.capture("run", task, 1L)
+        val latestRow = RunDiagnosticInput("READ_PROCESS", RunLogLevel.INFO, RunLogCategory.TASK,
+            "Test", "latest original", taskId = task, traceId = "read", cycleOrigin = latestOrigin)
+            .toEvent("run", ++sequence, sequence, sequence)
+        write(latestRow)
+        write(boundary(BusinessCycleBoundary.PRIVATE_HANDOFF, greetings))
+        assertEquals("AI_REPLY", write(boundary(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED)).publishedMainTask)
+        val newer = boundary(BusinessCycleBoundary.PRIVATE_STARTED)
+        write(newer)
+        val late = fault(++sequence).copy(taskId = task, parentEventId = latestRow.eventId)
+        val lateSource = store.cycleBefore(late)
+        assertEquals("VERIFIED_SOURCE", lateSource.status)
+        assertEquals(latestStart.eventId, lateSource.rootEventId)
+        assertFalse(lateSource.rows.any { it.eventId == newer.eventId })
+        assertEquals("SOURCE_NOT_RETAINED_OR_UNPROVEN", store.cycleBefore(trigger).status)
+    }
+
     @Test fun pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal() {
         val directory = temporary.newFolder("pending")
         val tasks = mutableListOf<Runnable>()
