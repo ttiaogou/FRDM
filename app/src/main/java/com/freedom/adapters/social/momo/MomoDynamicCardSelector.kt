@@ -213,8 +213,12 @@ object MomoDynamicCardSelector {
                         textValue.getSpans(0, textValue.length, ClickableSpan::class.java).isNotEmpty()
                     val actions = node.actionList.map { it.id }
                     val clickable = node.isClickable || AccessibilityNodeInfo.ACTION_CLICK in actions
-                    val otherInteraction = node.isEditable || node.isLongClickable || node.isContextClickable ||
-                        node.isCheckable || node.isScrollable || hasSpans || AccessibilityNodeInfo.ACTION_LONG_CLICK in actions
+                    val longClick = node.isLongClickable || AccessibilityNodeInfo.ACTION_LONG_CLICK in actions
+                    // A normal content View declares both CLICK and LONG_CLICK in the real feed.
+                    // The existing gesture is a single tap: a co-located long press is not a
+                    // separate tap destination. Long-click-only nodes and other actions remain blocked.
+                    val otherInteraction = node.isEditable || node.isContextClickable ||
+                        node.isCheckable || node.isScrollable || hasSpans || (longClick && !clickable)
                     val fact = CardNodeFact(path, node.className?.toString().orEmpty().substringAfterLast('.'),
                         ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
                         node.isVisibleToUser, node.isEnabled, clickable, otherInteraction, childCount)
