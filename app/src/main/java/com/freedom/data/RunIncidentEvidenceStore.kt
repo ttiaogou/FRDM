@@ -262,7 +262,7 @@ internal class RunIncidentEvidenceStore(
                     (previous.key?.family == "OCR" && previous.transaction.lastTriggerSequence == triggerSequence &&
                         snapshot.capturedAtEpochMs >= previous.transaction.lastTriggerAt)) &&
                     previous.trigger.taskId == taskId &&
-                    (previous.key?.family !in setOf("OCR", "RECOVERY") ||
+                    (previous.key?.family !in setOf("OCR", "RECOVERY", "MESSAGE_READ") ||
                         previous.trigger.requestGeneration == runGeneration) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     ((!previous.trigger.activityClass.isNullOrBlank() &&
@@ -432,8 +432,12 @@ internal class RunIncidentEvidenceStore(
         }
         val key = RunIncidentEvidencePolicy.transactionKey(event)
         val level = RunIncidentEvidencePolicy.triggerLevel(event)
-        failureStreaks.entries.removeAll { (_, streak) ->
-            event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS
+        failureStreaks.entries.removeAll { (streakKey, streak) ->
+            event.elapsedRealtimeMs - streak.elapsedMs > WINDOW_MS &&
+                // A still-open message-read transaction can have an existing 30s
+                // retry plus scheduler delay. Its consecutive count is transaction
+                // scoped, not a screenshot retention-window extension.
+                (byKey[streakKey]?.key?.family != "MESSAGE_READ")
         }
         val terminal = key?.let { RunIncidentEvidencePolicy.outcome(event, it) }
         if (Lifecycle.isTerminal(terminal)) {
@@ -444,7 +448,9 @@ internal class RunIncidentEvidenceStore(
             val signature = RunIncidentClassificationPolicy.signature(event).value
             val previous = failureStreaks.remove(key)
             val count = if (previous != null && previous.signature == signature &&
-                event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS)
+                (event.elapsedRealtimeMs - previous.elapsedMs in 0L..WINDOW_MS ||
+                    (key.family == "MESSAGE_READ" && byKey.containsKey(key) &&
+                        event.elapsedRealtimeMs >= previous.elapsedMs)))
                 (previous.count + 1L).coerceAtMost(999L) else 1L
             if (failureStreaks.size >= MAX_FAILURE_STREAKS) {
                 failureStreaks.remove(failureStreaks.keys.first())

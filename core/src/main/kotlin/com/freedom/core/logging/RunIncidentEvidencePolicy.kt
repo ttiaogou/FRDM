@@ -31,6 +31,13 @@ object RunIncidentEvidencePolicy {
         if (event.level == RunLogLevel.FATAL) RunIncidentCaptureTier.FULL.ordinal + 1
         else RunIncidentClassificationPolicy.classify(event).captureTier.ordinal
 
+    /** Explicit blocked admission, not an inferred warning or an ordinary OCR wait. */
+    fun isMessageReadBlocked(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            event.component == "AiReplyMessageRead" && event.eventType == "AI_MESSAGE_READ_BLOCKED" &&
+            event.inputOrigin == "MESSAGE_READ_ADMISSION" && event.result == "READ_BLOCKED" &&
+            event.level == RunLogLevel.WARN
+
     /** Recovery opening uses the run generation; model/send requests have their own counters. */
     fun isRecoveryOpening(event: RunDiagnosticEvent): Boolean =
         event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
@@ -93,6 +100,11 @@ object RunIncidentEvidencePolicy {
                 event.requestGeneration != null -> "MODEL"
             event.component == "AiSend" && event.eventType.startsWith("MESSAGE_SEND_") &&
                 event.requestGeneration != null -> "SEND"
+            event.component == "AiReplyMessageRead" && event.inputOrigin == "MESSAGE_READ_ADMISSION" &&
+                event.eventType in setOf("AI_MESSAGE_READ_BLOCKED", "AI_MESSAGE_READ_ADMITTED", "AI_MESSAGE_READ_INTERRUPTED") &&
+                event.requestGeneration != null && (event.windowId ?: -1) >= 0 &&
+                event.pageGeneration != null && event.pageGeneration == event.windowGeneration &&
+                !event.packageName.isNullOrBlank() && !event.activityClass.isNullOrBlank() -> "MESSAGE_READ"
             event.inputOrigin == "OCR_BATCH_HASH" && event.requestGeneration != null &&
                 trace.matches(Regex("[0-9a-f]{32}")) && event.observationId == trace &&
                 event.captureId == trace && event.windowGeneration == event.pageGeneration &&
@@ -105,7 +117,7 @@ object RunIncidentEvidencePolicy {
             else -> "EVENT:${event.component}:${event.eventType}"
         }
         return TransactionKey(event.runId, task, trace, event.requestGeneration, family,
-            if (family == "OCR") "${event.packageName}|${event.activityClass}|${event.windowId}|${event.pageGeneration}"
+            if (family in setOf("OCR", "MESSAGE_READ")) "${event.packageName}|${event.activityClass}|${event.windowId}|${event.pageGeneration}"
             else event.reason.takeIf { family.startsWith("EVENT:") })
     }
 
@@ -134,6 +146,12 @@ object RunIncidentEvidencePolicy {
                 "INVALIDATED" -> Outcome.INTERRUPTED
                 else -> null
             } else null
+            "MESSAGE_READ" -> when {
+                event.eventType == "AI_MESSAGE_READ_ADMITTED" && event.result == "READ_ADMITTED" &&
+                    event.inputOriginEvidence == "FRESH_ADMISSION_VERIFIED" -> Outcome.RESOLVED
+                event.eventType == "AI_MESSAGE_READ_INTERRUPTED" && event.result == "VISIT_RETIRED" -> Outcome.INTERRUPTED
+                else -> null
+            }
             "SEND" -> when {
                 event.eventType == "MESSAGE_SEND_COMPLETED" && event.result == "CONFIRMED" -> Outcome.RESOLVED
                 event.eventType in setOf("MESSAGE_SEND_SUBMITTED", "MESSAGE_SEND_REHYDRATED", "MESSAGE_SEND_CONFIRMED") -> Outcome.RECOVERING
@@ -158,7 +176,8 @@ object RunIncidentEvidencePolicy {
         // Explicitly different request traces cannot be silently associated by page proximity.
         if (trace != null && otherTrace != null && trace != otherTrace) return null
         if (trace != null && trace == otherTrace &&
-            (transactionKey(trigger)?.family == "OCR" || transactionKey(candidate)?.family == "OCR") &&
+            (transactionKey(trigger)?.family in setOf("OCR", "MESSAGE_READ") ||
+                transactionKey(candidate)?.family in setOf("OCR", "MESSAGE_READ")) &&
             transactionKey(trigger) != transactionKey(candidate)) return null
         if (trace != null && trace == otherTrace) return Relation.SAME_TRACE
         if (action != null && otherAction != null && action != otherAction) return null

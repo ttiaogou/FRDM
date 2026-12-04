@@ -357,6 +357,74 @@ class RunDiagnosticsStabilityTest {
         assertEquals("CAPTURED", late.getString("status"))
     }
 
+    @Test fun blockedMessageReadRetainsFirstFaultEvidenceAndRequiresExactReadRecovery() {
+        val directory = temporary.newFolder("message-read-blocked")
+        val tasks = mutableListOf<Runnable>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(1, 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        val first = fault(1L).copy(level = RunLogLevel.WARN,
+            component = "AiReplyMessageRead", eventType = "AI_MESSAGE_READ_BLOCKED",
+            traceId = "read-visit", observationId = "read-observation-1", requestGeneration = 7L,
+            windowGeneration = 2L, inputOrigin = "MESSAGE_READ_ADMISSION",
+            inputOriginEvidence = "FAULT_AT_TRIGGER", reason = "LATEST_EFFECTIVE_ROW_UNCONFIRMED",
+            result = "READ_BLOCKED")
+        val key = requireNotNull(policy.transactionKey(first))
+        assertEquals("MESSAGE_READ", key.family)
+        assertTrue(policy.capturePriority(first) >
+            com.freedom.core.logging.RunIncidentCaptureTier.CONTEXT.ordinal)
+        store.observe(first, emptyList())
+        tasks.single().run()
+        tasks.clear()
+        store.drainScreenshot()
+        assertEquals("CAPTURED", captureStatus(directory, 1L).getString("status"))
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false,
+            capturedAtEpochMs = 102L)
+        assertTrue(store.recordPageEvidence("task", 7L, "AI_MESSAGE_READ_BLOCKED", snapshot, 1L))
+        val tree = JSONObject(RunIncidentEvidenceStore.pageEvidenceFiles(directory).single().readText())
+            .getJSONObject("evidence")
+        assertEquals("incident-1", tree.getString("incidentId"))
+        assertEquals(1L, tree.getLong("triggerSequence"))
+        for (sequence in 2L..3L) {
+            store.observe(first.copy(sequence = sequence, eventId = "event-$sequence",
+                observationId = "read-observation-$sequence", timestampEpochMs = 100L + sequence * 31_000L,
+                elapsedRealtimeMs = sequence * 31_000L, inputOriginEvidence = "RECHECK_OBSERVATION"), emptyList())
+        }
+        assertEquals(1L, store.stats.captured)
+        assertEquals(2L, store.stats.merged)
+        assertTrue(tasks.isEmpty())
+        val tx = JSONObject(File(directory, "incidents/incident-1/transaction.json").readText())
+        assertEquals(3L, tx.getLong("consecutiveFailures"))
+        val recovered = first.copy(sequence = 4L, eventId = "event-4", observationId = "read-observation-4",
+            level = RunLogLevel.INFO, eventType = "AI_MESSAGE_READ_ADMITTED",
+            timestampEpochMs = 100_000L, elapsedRealtimeMs = 100_000L,
+            reason = "READ_ADMISSION_VERIFIED", result = "READ_ADMITTED",
+            inputOriginEvidence = "FRESH_ADMISSION_VERIFIED")
+        assertNull(policy.outcome(recovered.copy(requestGeneration = 8L), key))
+        assertNull(policy.outcome(recovered.copy(windowId = 2), key))
+        assertNull(policy.outcome(recovered.copy(traceId = "other-visit"), key))
+        store.observe(recovered.copy(windowId = 2), emptyList())
+        assertEquals(0L, store.stats.resolved)
+        store.observe(recovered.copy(sequence = 5L, eventId = "event-5"), emptyList())
+        assertEquals(1L, store.stats.resolved)
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("CAPTURED", JSONObject(File(directory,
+            "incidents/incident-1/node_tree_status.json").readText()).getString("status"))
+        assertEquals(com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            RunIncidentEvidenceStore.transactionState(RunIncidentEvidenceStore.directories(directory).single()))
+    }
+
     @Test fun sameWindowIncidentsCannotStealEachOthersTreeOrScreenshot() {
         val directory = temporary.newFolder("correlation")
         val tasks = mutableListOf<Runnable>()

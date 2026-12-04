@@ -1362,7 +1362,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 (event.category in setOf(RunLogCategory.NAVIGATION, RunLogCategory.GESTURE,
                     RunLogCategory.TASK, RunLogCategory.INPUT) ||
                     RunIncidentEvidencePolicy.transactionKey(event)?.family == "OCR") &&
-                RunIncidentEvidencePolicy.triggerLevel(event) != null) {
+                RunIncidentEvidencePolicy.triggerLevel(event) != null &&
+                (!RunIncidentEvidencePolicy.isMessageReadBlocked(event) ||
+                    event.inputOriginEvidence == "FAULT_AT_TRIGGER")) {
                 val now = SystemClock.elapsedRealtime()
                 state.pendingPageAnomalies.entries.removeAll { (_, prior) ->
                     !matchesRecentPageTrigger(prior, null, now)

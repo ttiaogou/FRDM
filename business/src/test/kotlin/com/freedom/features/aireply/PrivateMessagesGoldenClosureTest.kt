@@ -795,7 +795,8 @@ internal object GoldenRuntimeFailureInjections {
             preSendModelFailureVerifier: (
                 com.freedom.features.aireply.ai.AiReplyPreSendModelFailure, ChatPageSnapshot
             ) -> Boolean = { _, _ -> false },
-            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {}
+            modelFailureDeferred: (com.freedom.features.aireply.ai.AiReplyPreSendModelFailure) -> Unit = {},
+            readDiagnostics: MutableList<RunDiagnosticInput>? = null
         ): AiReplyObservationRuntime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -821,7 +822,8 @@ internal object GoldenRuntimeFailureInjections {
             },
             isSendConfirmationPending = sendConfirmationPending,
             verifyGreetingPreSendModelFailure = preSendModelFailureVerifier,
-            onGreetingModelFailureDeferred = modelFailureDeferred
+            onGreetingModelFailureDeferred = modelFailureDeferred,
+            onDiagnosticLog = { input -> logs.add(input.message); readDiagnostics?.add(input) }
         )
 
         private fun activateGreetingTestFlow(runtime: AiReplyObservationRuntime): ReceivedGreetingsTaskFlowController {
@@ -914,6 +916,7 @@ internal object GoldenRuntimeFailureInjections {
                 val scheduler = FakeScheduler()
                 var ocrReady = false
                 val port = greetingDraftTestPort().apply {
+                    page = page.copy(windowGeneration = requireNotNull(page.messageListTarget).window.generation)
                     deferNextOcrRead = true
                     detailSearchBatchOverride = { page ->
                         val full = positiveTextBatch(requireNotNull(windowSessionKey(page)), kind)
@@ -930,12 +933,13 @@ internal object GoldenRuntimeFailureInjections {
                     }
                 }
                 val logs = ArrayList<String>()
+                val diagnostics = mutableListOf<RunDiagnosticInput>()
                 var drafts = 0
                 val runtime = greetingRuntimeFixture(scheduler, port, logs, { observed ->
                     assertEquals("你好", VisibleDraftContext.replyTarget(observed)?.content)
                     drafts++
                     true
-                })
+                }, readDiagnostics = diagnostics)
                 val flow = activateGreetingTestFlow(runtime)
                 readGreetingTestMessages(runtime, port.page)
                 scheduler.drainImmediateTasks()
@@ -947,6 +951,38 @@ internal object GoldenRuntimeFailureInjections {
                 port.completeDeferredOcrRead()
                 scheduler.drainImmediateTasks()
                 assertEquals(if (kind == ChatMessageRowKind.NON_MESSAGE) 1 else 0, drafts)
+                val faults = diagnostics.filter { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                if (kind == ChatMessageRowKind.NON_MESSAGE) {
+                    assertTrue(faults.isEmpty())
+                } else {
+                    val trigger = faults.single()
+                    assertEquals("FAULT_AT_TRIGGER", trigger.inputOriginEvidence)
+                    assertEquals("LATEST_EFFECTIVE_ROW_UNCONFIRMED", trigger.reason)
+                    assertEquals(port.page.messageListTarget?.window?.windowId, trigger.windowId)
+                    assertEquals(port.page.windowGeneration, trigger.pageGeneration)
+                    assertEquals(ReceivedGreetingsTaskController.TASK_ID, trigger.taskId)
+                    assertTrue(trigger.traceId?.isNotBlank() == true)
+                    assertTrue(diagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
+                    val sameWindow = requireNotNull(windowSessionKey(port.page))
+                    val repeated = positiveTextBatch(sameWindow, ChatMessageRowKind.UNKNOWN).copy(
+                        capturedAtMillis = 2L, observationBatchId = "fresh-blocked-observation")
+                    handleGreetingTestBatch(runtime, repeated, port.page)
+                    handleGreetingTestBatch(runtime, repeated, port.page)
+                    val readFaults = diagnostics.filter { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                    assertEquals(2, readFaults.size)
+                    assertEquals(trigger.traceId, readFaults.last().traceId)
+                    assertEquals("RECHECK_OBSERVATION", readFaults.last().inputOriginEvidence)
+                    assertEquals(0, drafts)
+                    val restored = positiveTextBatch(sameWindow, ChatMessageRowKind.NON_MESSAGE).copy(
+                        capturedAtMillis = 3L, observationBatchId = "fresh-recovered-observation")
+                    handleGreetingTestBatch(runtime, restored, port.page)
+                    assertEquals(1, drafts)
+                    val recovered = diagnostics.single { it.eventType == "AI_MESSAGE_READ_ADMITTED" }
+                    assertEquals(trigger.traceId, recovered.traceId)
+                    assertEquals(trigger.windowId, recovered.windowId)
+                    assertEquals(trigger.requestGeneration, recovered.requestGeneration)
+                    assertEquals("READ_ADMITTED", recovered.result)
+                }
                 assertEquals(0, port.greetingDetailSuccessfulCompletions)
                 assertEquals(0, port.greetingSendJournalWrites)
             }
@@ -2990,6 +3026,7 @@ internal object GoldenRuntimeFailureInjections {
                 page = inbox
             }
             val logs = ArrayList<String>()
+            val readDiagnostics = mutableListOf<RunDiagnosticInput>()
             val runtime = AiReplyObservationRuntime(
                 scheduler = scheduler,
                 sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -2998,7 +3035,9 @@ internal object GoldenRuntimeFailureInjections {
                 chatSessionManagementPort = port,
                 gesturePolicy = object : TestGestureApi {
                     override fun execute(command: GestureIntentRequest, listener: GestureExecutionListener): GestureSubmission {
-                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot()
+                        if (command.kind == GestureKind.TAP) port.page = chatDetailSnapshot().let {
+                            it.copy(windowGeneration = requireNotNull(it.messageListTarget).window.generation)
+                        }
                         listener.onResult(GestureExecutionResult(command.id, GestureExecutionStatus.COMPLETED))
                         return GestureSubmission.ACCEPTED
                     }
@@ -3006,6 +3045,7 @@ internal object GoldenRuntimeFailureInjections {
                 targetPackage = { "com.immomo.momo" },
                 isAiReplyActive = { observing },
                 onLog = logs::add,
+                onDiagnosticLog = { input -> logs.add(input.message); readDiagnostics.add(input) },
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
@@ -3015,6 +3055,10 @@ internal object GoldenRuntimeFailureInjections {
                 runUntil(scheduler, 180) { scheduler.hasPendingDelay(700L) &&
                     logs.any { it.contains("AI 消息复读：") } }
                 val original = port.page
+                val trigger = readDiagnostics.first { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+                assertEquals(PrivateMessagesTaskController.TASK_ID, trigger.taskId)
+                assertEquals(original.messageListTarget?.window?.windowId, trigger.windowId)
+                assertEquals("FAULT_AT_TRIGGER", trigger.inputOriginEvidence)
                 val readsBeforePopup = port.messageReads
                 val retiredRetry = scheduler.pendingCallback(700L)
                 port.page = GoldenExternalWindowInterference.obscured(original)
@@ -3038,6 +3082,7 @@ internal object GoldenRuntimeFailureInjections {
                     assertEquals(0, port.navigateBackCalls)
                     assertEquals(0, port.persistedChatSamples)
                     assertFalse(runtime.requestPageRouteObservation())
+                    assertTrue(readDiagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
                     return
                 }
                 val resumedLogStart = logs.size
@@ -3083,6 +3128,11 @@ internal object GoldenRuntimeFailureInjections {
                 return
             }
             runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
+            val trigger = readDiagnostics.first { it.eventType == "AI_MESSAGE_READ_BLOCKED" }
+            assertEquals(PrivateMessagesTaskController.TASK_ID, trigger.taskId)
+            assertEquals(port.page.messageListTarget?.window?.windowId, trigger.windowId)
+            assertEquals("READ_BLOCKED", trigger.result)
+            assertTrue(readDiagnostics.none { it.eventType == "AI_MESSAGE_READ_ADMITTED" })
             assertEquals(0, port.navigateBackCalls)
             assertEquals(0, port.persistedChatSamples)
             assertTrue(logs.any { it.contains("OCR_READ_NOT_CONFIRMED") })
