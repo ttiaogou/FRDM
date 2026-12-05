@@ -1209,7 +1209,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             observation = pageObservationCoordinator,
             taskCoordinator = root.taskCoordinator,
             currentRunGeneration = root.runGenerationClock::current,
-            onLog = addLog
+            onLog = addLog,
+            onDiagnostic = { input -> addDiagnosticLog(input.copy(cycleOrigin =
+                diagnostics.captureBusinessCycleOrigin(input.taskId, input.requestGeneration))) }
         )
     }
 

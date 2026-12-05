@@ -1965,6 +1965,7 @@
       "task_activation_is_idempotent_and_stop_returns_to_idle"
     ],
     "RunEventRollingStoreTest": [
+      "nearbyCyclesRequireOrderedProofAndYieldCapacityOnlyToOriginalTasks",
       "normalCapacityEvictsOldestChunksAndContinuesWithoutTouchingProtectedLanes",
       "restartSealsSpoolOnceAndLegacyCanonicalFileWinsOverInterruptedCleanup"
     ],

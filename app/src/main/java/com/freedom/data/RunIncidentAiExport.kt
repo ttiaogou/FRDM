@@ -166,16 +166,18 @@ internal object RunIncidentAiExport {
                 originalCycleRoot.sequence < event.sequence &&
                 originalCycleRoot.eventType == "BUSINESS_CYCLE_BOUNDARY" &&
                 originalCycleRoot.currentState == "IN_PROGRESS" &&
-                originalCycleRoot.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED") &&
+                originalCycleRoot.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED", "NEARBY_STARTED") &&
                 originalCycleRoot.requestId == continuationOpening.requestId &&
                 originalCycleRoot.requestGeneration == event.requestGeneration &&
                 continuationOpening.eventId != event.parentEventId &&
                 continuationOpening.sequence > terminalEvidence.sequence &&
                 continuationOpening.runId == runId &&
                 continuationOpening.requestGeneration == event.requestGeneration &&
-                continuationOpening.inputOriginEvidence == (if (event.taskId == "ACCOUNT_BROWSE")
-                    "ACCOUNT_BROWSE" else if (event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS"))
-                    "AI_REPLY" else null) &&
+                continuationOpening.inputOriginEvidence == when (event.taskId) {
+                    "ACCOUNT_BROWSE", "NEARBY_BROWSE" -> event.taskId
+                    "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
+                    else -> null
+                } &&
                 continuation.optLong("frozenRecords") == continuationRows.size.toLong() &&
                 (if (continuationStatus == "FIRST_CONFIRMED_CYCLE_FROZEN")
                     continuation.optLong("availableRecords") == continuationRows.size.toLong()
@@ -660,6 +662,7 @@ internal object RunIncidentAiExport {
             .put("normalEvictedEvents", measured("normalEvictedEvents"))
             .put("aiReplyBoundaryCyclesPublished", measured("aiReplyBoundaryCyclesPublished"))
             .put("browseBoundaryCyclesPublished", measured("browseBoundaryCyclesPublished"))
+            .put("nearbyBoundaryCyclesPublished", measured("nearbyBoundaryCyclesPublished"))
             .put("cycleBoundaryReplacedEvents", measured("cycleBoundaryReplacedEvents"))
             .put("cycleBoundaryReplacedBytes", measured("cycleBoundaryReplacedBytes"))
             .put("cycleBoundaryPublishFailures", measured("cycleBoundaryPublishFailures"))

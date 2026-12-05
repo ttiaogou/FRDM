@@ -185,6 +185,7 @@ internal object RunDiagnosticEventJsonCodec {
         .put("normalEvictedBytes", counters.normalEvictedBytes)
         .put("aiReplyBoundaryCyclesPublished", counters.aiReplyBoundaryCyclesPublished ?: JSONObject.NULL)
         .put("browseBoundaryCyclesPublished", counters.browseBoundaryCyclesPublished ?: JSONObject.NULL)
+        .put("nearbyBoundaryCyclesPublished", counters.nearbyBoundaryCyclesPublished ?: JSONObject.NULL)
         .put("cycleBoundaryReplacedEvents", counters.cycleBoundaryReplacedEvents ?: JSONObject.NULL)
         .put("cycleBoundaryReplacedBytes", counters.cycleBoundaryReplacedBytes ?: JSONObject.NULL)
         .put("cycleBoundaryPublishFailures", counters.cycleBoundaryPublishFailures ?: JSONObject.NULL)

@@ -3628,6 +3628,113 @@ class RunDiagnosticsStabilityTest {
 class RunEventRollingStoreTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun nearbyCyclesRequireOrderedProofAndYieldCapacityOnlyToOriginalTasks() {
+        val directory = temp.newFolder()
+        val store = RunEventRollingStore(directory, normalLimit = 32_000L, segmentLimit = 4_000L)
+        val projection = RunBusinessCycleEvidence()
+        val nearby = "NEARBY_BROWSE"
+        val browse = "ACCOUNT_BROWSE"
+        val privateTask = "AI_REPLY_PRIVATE_MESSAGES"
+        val greetingTask = "AI_REPLY_RECEIVED_GREETINGS"
+        var sequence = 0L
+        val lane = RunEventRollingStore.Lane.NORMAL
+        fun fact(step: BusinessCycleBoundary, task: String, generation: Long,
+                 componentOverride: String? = null): RunDiagnosticEvent {
+            val main = if (task == nearby || task == browse) task else "AI_REPLY"
+            val owner = componentOverride ?: when {
+                step.name.startsWith("MAIN_") -> "RunSessionCoordinator"
+                task == nearby -> "NearbyBrowseRuntime"
+                task == browse -> "AccountBrowseRuntime"
+                else -> "AiReplyObservationRuntime"
+            }
+            val event = requireNotNull(projection.observe(step.input(main, task, generation, owner, "proof")))
+                .toEvent("run", ++sequence, sequence, sequence)
+            projection.noteBoundaryEvent(event)
+            return event
+        }
+        fun write(row: RunDiagnosticEvent, width: Int = 1440): RunEventRollingStore.AppendResult {
+            val raw = RunDiagnosticEventJsonCodec.encode(row)
+            val padded = RunDiagnosticEventJsonCodec.encode(row.copy(message = row.message + "x".repeat((width - raw.length).coerceAtLeast(0))))
+            val result = store.append(lane, padded, row)
+            assertTrue(RunEventRollingStore.sources(directory).filter { it.name.startsWith("normal-") }
+                .sumOf { it.length() } <= 32_000L)
+            return result
+        }
+        fun emit(step: BusinessCycleBoundary, task: String, generation: Long) = write(fact(step, task, generation))
+        fun slot(main: String) = RunEventRollingStore.sources(directory)
+            .singleOrNull { it.name == "normal-latest-$main.jsonl" }
+        emit(BusinessCycleBoundary.MAIN_READY, nearby, 1L)
+        val steps = listOf(BusinessCycleBoundary.NEARBY_STARTED, BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM, BusinessCycleBoundary.NEARBY_BACK_ADMITTED,
+            BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED)
+        val opening = fact(steps.first(), nearby, 1L)
+        write(opening)
+        assertEquals(opening.eventId, projection.capture("run", nearby, 1L).startEventId)
+        val nearFault = RunDiagnosticInput("NEARBY_ACTION_OUTCOME_UNKNOWN", RunLogLevel.WARN, RunLogCategory.NAVIGATION,
+            "NearbyBrowseRuntime", "unknown", taskId = nearby, requestGeneration = 1L,
+            cycleOrigin = projection.capture("run", nearby, 1L)).toEvent("run", ++sequence, sequence, sequence)
+        val before = store.cycleBefore(nearFault)
+        assertEquals(opening.eventId, before.rootEventId)
+        assertNull(store.cycleBefore(nearFault.copy(taskId = browse)).rootEventId)
+        val valid = listOf(opening) + steps.drop(1).map { fact(it, nearby, 1L).also { row -> write(row) } }
+        assertTrue(RunEventRollingStore.confirmedCycleRows(valid))
+        assertFalse(RunEventRollingStore.confirmedCycleRows(valid.filterNot { it.result == "NEARBY_DYNAMIC_BOTTOM" }))
+        assertFalse(RunEventRollingStore.confirmedCycleRows(valid.filterNot { it.result == "NEARBY_BACK_ADMITTED" }))
+        assertFalse(RunEventRollingStore.confirmedCycleRows(valid.dropLast(1)))
+        assertFalse(RunEventRollingStore.confirmedCycleRows(valid.dropLast(1) + valid.last().copy(traceId = "business-cycle:1:999")))
+        assertFalse(RunEventRollingStore.confirmedCycleRows(valid.dropLast(1) + valid.last().copy(component = "AccountBrowseRuntime")))
+        val previous = requireNotNull(slot(nearby)).readText()
+        assertEquals("UNBOUND", fact(steps.first(), nearby, 1L, "AccountBrowseRuntime").currentState)
+        assertEquals("UNBOUND", fact(steps.first(), nearby, 9L).currentState)
+        for (missing in listOf(BusinessCycleBoundary.NEARBY_BACK_ADMITTED,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM, BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED)) {
+            steps.filterNot { it == missing }.forEach { emit(it, nearby, 1L) }
+            assertEquals(previous, slot(nearby)?.readText())
+        }
+        steps.dropLast(1).forEach { emit(it, nearby, 1L) }
+        val openCandidate = RunEventRollingStore.sources(directory)
+            .filter { it.name.matches(Regex("normal-[0-9]+\\.jsonl")) }
+            .maxBy { it.name.removePrefix("normal-").removeSuffix(".jsonl").toLong() }
+        openCandidate.appendText("incomplete payload")
+        val failed = emit(steps.last(), nearby, 1L)
+        assertTrue(failed.cyclePublishFailed)
+        assertEquals(previous, slot(nearby)?.readText())
+        openCandidate.writeText(openCandidate.readText().replaceFirst("incomplete payload", ""))
+
+        emit(BusinessCycleBoundary.MAIN_READY, browse, 2L)
+        listOf(BusinessCycleBoundary.BROWSE_STARTED, BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED,
+            BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, BusinessCycleBoundary.BROWSE_BACK_ADMITTED,
+            BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED).forEach { emit(it, browse, 2L) }
+        val retainedBrowse = requireNotNull(slot(browse)).readText()
+        emit(BusinessCycleBoundary.MAIN_READY, privateTask, 3L)
+        fun writeAi(generation: Long, width: Int = 1440) = listOf(
+            write(fact(BusinessCycleBoundary.PRIVATE_STARTED, privateTask, generation), width),
+            write(fact(BusinessCycleBoundary.PRIVATE_HANDOFF, greetingTask, generation), width),
+            write(fact(BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, privateTask, generation), width)
+        )
+        val ai = writeAi(3L)
+        assertEquals("AI_REPLY", ai.last().publishedMainTask)
+        assertEquals(previous, slot(nearby)?.readText())
+        emit(BusinessCycleBoundary.MAIN_READY, nearby, 4L)
+        val refusedNearby = steps.map { write(fact(it, nearby, 4L), 1500) }
+        assertTrue(refusedNearby.any { it.status == RunEventRollingStore.Status.BUDGET_REJECTED })
+        assertEquals(0L, refusedNearby.sumOf { it.nearbyPressureEvictedRecords })
+        assertEquals(previous, slot(nearby)?.readText())
+        emit(BusinessCycleBoundary.MAIN_READY, privateTask, 5L)
+        val pressure = writeAi(5L, 2300)
+        assertEquals(5L, pressure.sumOf { it.nearbyPressureEvictedRecords })
+        assertTrue(pressure.sumOf { it.nearbyPressureEvictedBytes } > 0L)
+        assertEquals("AI_REPLY", pressure.last().publishedMainTask)
+        assertNull(slot(nearby))
+        assertEquals(retainedBrowse, slot(browse)?.readText())
+        emit(BusinessCycleBoundary.MAIN_READY, nearby, 6L)
+        steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM)
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED else it }.forEach { emit(it, nearby, 6L) }
+        assertNotNull(slot(nearby))
+        RunEventRollingStore.seal(directory) { JSONObject(it).getLong("sequence") }
+        assertTrue(RunEventRollingStore.sources(directory).single().readText().contains("NEARBY_RETURN_CONFIRMED"))
+    }
+
     @Test fun normalCapacityEvictsOldestChunksAndContinuesWithoutTouchingProtectedLanes() {
         val directory = temp.newFolder()
         val store = RunEventRollingStore(directory, normalLimit = 12, warningLimit = 8,

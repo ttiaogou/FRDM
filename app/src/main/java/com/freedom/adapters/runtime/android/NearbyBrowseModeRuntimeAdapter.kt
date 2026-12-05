@@ -22,6 +22,10 @@ import com.freedom.features.nearbybrowse.NearbyBrowsePort
 import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.gesture.api.GestureApi
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.logging.RunDiagnosticInput
+import com.freedom.core.logging.RunIncidentEvidencePolicy
+import com.freedom.core.logging.RunLogCategory
+import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.ModeRuntimePort
 import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.core.runtime.PageObservationSubscription
@@ -42,14 +46,15 @@ internal class NearbyBrowseModeRuntimeAdapter(
     private val observation: PageObservationCoordinator,
     taskCoordinator: TaskCoordinator,
     private val currentRunGeneration: () -> Long,
-    private val onLog: (String) -> Unit
+    private val onLog: (String) -> Unit,
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit
 ) : ModeRuntimePort {
     private val accessibilityGateway by lazy(LazyThreadSafetyMode.NONE, gateway)
     private val gestures by lazy(LazyThreadSafetyMode.NONE, gestures)
     override val mode = RunMode.NEARBY_BROWSE
     private val execution = TaskExecutionController(taskCoordinator, currentRunGeneration, onLog)
     private var subscription: PageObservationSubscription? = null
-    private val runtime = NearbyBrowseRuntime(port, nowMs)
+    private val runtime = NearbyBrowseRuntime(port, nowMs, onDiagnostic = onDiagnostic)
     private val retryObservation = EntryPageObservationRetry(
         observation::scheduleReadOnlyObservation, currentRunGeneration,
         { execution.owns(NEARBY_BROWSE_TASK) }, { subscription?.requestSnapshot() }
@@ -76,6 +81,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
             runtime.pendingAction() == action
         fun finish(fact: ActionDispatchFact) {
             if (!current() || !runtime.settle(action, fact)) return
+            if (fact == ActionDispatchFact.UNKNOWN && !isTouchActive()) recordDispatchFault(action)
             if (fact == ActionDispatchFact.NOT_DISPATCHED) retryObservation.update(true)
             else subscription?.requestSnapshot()
         }
@@ -123,6 +129,25 @@ internal class NearbyBrowseModeRuntimeAdapter(
             })
         }.getOrDefault(GestureSubmission.REJECTED)
         if (receipt.claimSubmission(submission)) finish(submission.dispatchFact)
+    }
+
+    private fun recordDispatchFault(action: NearbyAction) {
+        runCatching {
+            val trigger = RunDiagnosticInput(
+                "NEARBY_ACTION_OUTCOME_UNKNOWN", RunLogLevel.WARN, RunLogCategory.NAVIGATION,
+                "NearbyBrowseRuntime", "附近动作结果未知，等待当前页面证据",
+                taskId = NEARBY_BROWSE_TASK, requestGeneration = action.run, actionId = action.id,
+                traceId = action.id, currentState = runtime.diagnostics(), result = "UNKNOWN", reason = action.kind.name
+            )
+            val exactWindow = accessibilityGateway.isWindowCurrent(action.window)
+            onDiagnostic(if (exactWindow) RunIncidentEvidencePolicy.attachPageFaultIngressWindow(trigger, action.window)
+                else trigger.copy(
+                    packageName = action.window.packageName, activityClass = action.window.activityClass,
+                    windowId = action.window.windowId, pageGeneration = action.window.generation,
+                    windowGeneration = action.window.generation,
+                    evidenceMissingReason = "TRIGGER_WINDOW_NOT_CURRENT"
+                ))
+        }
     }
 
     override fun onRunStarted(taskId: String, retry: Boolean): Boolean {

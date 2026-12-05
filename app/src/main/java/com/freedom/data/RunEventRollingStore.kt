@@ -42,7 +42,9 @@ internal class RunEventRollingStore(
         val publishedOrdinaryBytes: Long = 0,
         val replacedOrdinaryRecords: Long = 0,
         val replacedOrdinaryBytes: Long = 0,
-        val publishedStatistics: PublishedStatistics? = null
+        val publishedStatistics: PublishedStatistics? = null,
+        val nearbyPressureEvictedRecords: Long = 0L,
+        val nearbyPressureEvictedBytes: Long = 0L
     )
     // Observed and durably admitted facts, never a business quota or receipt ledger.
     data class PublishedStatistics(
@@ -134,8 +136,8 @@ internal class RunEventRollingStore(
     private var readyStage: StageKey? = null
     private var candidate: Candidate? = null
     private val latest = mutableMapOf<String, Segment>()
-    // At most two latest slots and one current slot, within the SAME normal
-    // byte budget; reserve at least one quarter for the existing fallback lane.
+    // Confirmed slots and the current candidate share the original three-quarter cap.
+    // Only the added nearby slot can yield capacity to an original task.
     private val cycleLimit = normalLimit / 4
 
     /**
@@ -149,6 +151,7 @@ internal class RunEventRollingStore(
         val main = when (trigger.taskId) {
             "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
             "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+            "NEARBY_BROWSE" -> "NEARBY_BROWSE"
             else -> return CycleBeforeEvidence("UNSUPPORTED_TASK")
         }
         val sources = listOfNotNull(candidate?.takeIf { it.stage.main == main }?.segment, latest[main])
@@ -162,7 +165,7 @@ internal class RunEventRollingStore(
                     val root = RunDiagnosticEventJsonCodec.decode(org.json.JSONObject(first))
                     val stage = stageOf(root)
                     if (stage == null || stage.main != main || stage.runId != trigger.runId ||
-                        root.result !in setOf("PRIVATE_STARTED", "BROWSE_STARTED") ||
+                        root.result !in setOf("PRIVATE_STARTED", "BROWSE_STARTED", "NEARBY_STARTED") ||
                         root.currentState != "IN_PROGRESS" || root.sequence >= trigger.sequence ||
                         root.eventId.isBlank() || !isCycleTrace(root, stage)) return@use
                     val tail = ArrayDeque<Pair<RunDiagnosticEvent, Long>>()
@@ -283,6 +286,7 @@ internal class RunEventRollingStore(
         val main = when (event.taskId) {
             "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
             "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+            "NEARBY_BROWSE" -> "NEARBY_BROWSE"
             else -> null
         }
         val root = pending.writtenStartEventId ?: return OrdinaryAdmission.UNPROVEN
@@ -355,13 +359,30 @@ internal class RunEventRollingStore(
         var replacedOrdinaryBytes = 0L
         var admission = OrdinaryAdmission.NOT_ORDINARY
         var publishedStatistics: PublishedStatistics? = null
+        var nearbyPressureEvictedRecords = 0L
+        var nearbyPressureEvictedBytes = 0L
+        fun makeCycleRoom(pending: Candidate): Boolean {
+            val threshold = normalLimit - cycleLimit
+            val projected = latest.values.sumOf { it.bytes } + pending.segment.bytes + bytes.size
+            if (projected <= threshold) return true
+            if (pending.stage.main == "NEARBY_BROWSE") return false
+            val nearby = latest["NEARBY_BROWSE"] ?: return false
+            if (projected - nearby.bytes > threshold || !nearby.file.delete()) return false
+            latest.remove("NEARBY_BROWSE")
+            normalBytes -= nearby.bytes
+            evictedBytes += nearby.bytes
+            evictedRecords += nearby.records
+            nearbyPressureEvictedBytes += nearby.bytes
+            nearbyPressureEvictedRecords += nearby.records
+            return true
+        }
         fun result(status: Status): AppendResult {
             if (status != Status.WRITTEN) releaseCandidate()
             return AppendResult(status, evictedRecords, evictedBytes, published,
                 replacedRecords, replacedBytes, publishFailed,
                 if (status == Status.WRITTEN) admission else OrdinaryAdmission.UNPROVEN,
                 publishedOrdinaryRecords, publishedOrdinaryBytes, replacedOrdinaryRecords, replacedOrdinaryBytes,
-                publishedStatistics)
+                publishedStatistics, nearbyPressureEvictedRecords, nearbyPressureEvictedBytes)
         }
         fun makeRoom(): Boolean {
             while (normalBytes + bytes.size > normalLimit) {
@@ -401,7 +422,7 @@ internal class RunEventRollingStore(
                 val pending = candidate
                 if (pending != null && bytes.size <= segmentLimit &&
                     pending.segment.bytes + bytes.size <= cycleLimit &&
-                    pending.openTransactions.size < 512 && makeRoom()) {
+                    pending.openTransactions.size < 512 && makeCycleRoom(pending) && makeRoom()) {
                     appendRecord(pending.segment.file, bytes)
                     pending.segment.bytes += bytes.size
                     pending.segment.records++
@@ -449,7 +470,8 @@ internal class RunEventRollingStore(
             if (bytes.size > normalLimit || bytes.size > segmentLimit) return result(Status.BUDGET_REJECTED)
             if (event != null && stage != null && fact != null && !faultContext &&
                 readyStage == stage && isCycleTrace(event, stage)) {
-                val start = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED
+                val start = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED ||
+                    fact == BusinessCycleBoundary.NEARBY_STARTED
                 if (start) {
                     val duplicateStart = candidate?.trace == event.traceId
                     releaseCandidate()
@@ -462,7 +484,7 @@ internal class RunEventRollingStore(
                     pending.lossEpoch == queueLossEpoch &&
                     event.currentState in setOf("IN_PROGRESS", "BOUNDARY_CONFIRMED") &&
                     pending.segment.bytes + bytes.size <= cycleLimit) {
-                    if (!makeRoom()) return result(Status.BUDGET_REJECTED)
+                    if (!makeCycleRoom(pending) || !makeRoom()) return result(Status.BUDGET_REJECTED)
                     appendRecord(pending.segment.file, bytes)
                     pending.segment.bytes += bytes.size
                     pending.segment.records++
@@ -570,8 +592,15 @@ internal class RunEventRollingStore(
             val main = when (event.taskId) {
                 "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
                 "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+                "NEARBY_BROWSE" -> "NEARBY_BROWSE"
                 else -> return null
             }
+            if (main == "NEARBY_BROWSE") {
+                val fact = event.result.orEmpty()
+                if (fact.startsWith("MAIN_")) {
+                    if (event.component != "RunSessionCoordinator") return null
+                } else if (!fact.startsWith("NEARBY_") || event.component != "NearbyBrowseRuntime") return null
+            } else if (event.result.orEmpty().startsWith("NEARBY_")) return null
             if (event.inputOriginEvidence != main || event.requestId != "business-stage:$generation:$main") return null
             return StageKey(event.runId, generation, main, requireNotNull(event.requestId))
         }
@@ -593,6 +622,13 @@ internal class RunEventRollingStore(
                         BusinessCycleBoundary.BROWSE_BACK_ADMITTED in facts &&
                         (BusinessCycleBoundary.BROWSE_IMAGE_DETAIL_CONFIRMED !in facts ||
                             BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in facts)
+                BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED -> {
+                    val finish = facts.elementAtOrNull(2)
+                    finish in setOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM) &&
+                        facts.toList() == listOf(BusinessCycleBoundary.NEARBY_STARTED,
+                            BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, finish,
+                            BusinessCycleBoundary.NEARBY_BACK_ADMITTED, BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED)
+                }
                 else -> false
             }
         }
@@ -603,16 +639,21 @@ internal class RunEventRollingStore(
             val first = rows.firstOrNull() ?: return false
             val last = rows.last()
             val stage = stageOf(first) ?: return false
-            val opening = if (stage.main == "AI_REPLY") BusinessCycleBoundary.PRIVATE_STARTED
-                else BusinessCycleBoundary.BROWSE_STARTED
-            val terminal = if (stage.main == "AI_REPLY") BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED
-                else BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED
+            val (opening, terminal, owner) = when (stage.main) {
+                "AI_REPLY" -> Triple(BusinessCycleBoundary.PRIVATE_STARTED,
+                    BusinessCycleBoundary.PRIVATE_RETURN_CONFIRMED, "AiReplyObservationRuntime")
+                "ACCOUNT_BROWSE" -> Triple(BusinessCycleBoundary.BROWSE_STARTED,
+                    BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED, "AccountBrowseRuntime")
+                "NEARBY_BROWSE" -> Triple(BusinessCycleBoundary.NEARBY_STARTED,
+                    BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED, "NearbyBrowseRuntime")
+                else -> return false
+            }
             if (first.result != opening.name || first.currentState != "IN_PROGRESS" ||
                 stageOf(last) != stage || last.result != terminal.name || last.currentState != "BOUNDARY_CONFIRMED" ||
                 !isCycleTrace(first, stage) || rows.any {
                     it.runId != first.runId || it.eventId.isBlank() ||
                         (if (stage.main == "AI_REPLY") it.taskId !in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
-                        else it.taskId != "ACCOUNT_BROWSE")
+                        else it.taskId != stage.main)
                 } ||
                 rows.zipWithNext().any { (a, b) -> a.sequence >= b.sequence } ||
                 rows.map { it.eventId }.toSet().size != rows.size) return false
@@ -621,13 +662,14 @@ internal class RunEventRollingStore(
                     stageOf(it) != stage || it.traceId != first.traceId ||
                         it.currentState !in setOf("IN_PROGRESS", "BOUNDARY_CONFIRMED") ||
                         (it.currentState == "BOUNDARY_CONFIRMED" && it.eventId != last.eventId) ||
-                        it.component != (if (stage.main == "AI_REPLY") "AiReplyObservationRuntime" else "AccountBrowseRuntime")
+                        it.component != owner
                 }) return false
             val facts = boundaryRows.map {
                 runCatching { BusinessCycleBoundary.valueOf(it.result.orEmpty()) }.getOrNull()
                     ?: return false
             }.toSet()
-            return hasWrittenBoundaryProof(facts, terminal)
+            return (stage.main != "NEARBY_BROWSE" || boundaryRows.size == facts.size) &&
+                hasWrittenBoundaryProof(facts, terminal)
         }
 
         private const val SPOOL = "event_segments"
@@ -649,7 +691,7 @@ internal class RunEventRollingStore(
             return File(directory, SPOOL).listFiles().orEmpty().filter {
                 it.isFile && (it.name.matches(Regex("normal-[0-9]+\\.jsonl")) ||
                     it.name in setOf("warning.jsonl", "critical.jsonl", "lifecycle.jsonl",
-                        "normal-latest-AI_REPLY.jsonl", "normal-latest-ACCOUNT_BROWSE.jsonl"))
+                        "normal-latest-AI_REPLY.jsonl", "normal-latest-ACCOUNT_BROWSE.jsonl", "normal-latest-NEARBY_BROWSE.jsonl"))
             }
         }
 

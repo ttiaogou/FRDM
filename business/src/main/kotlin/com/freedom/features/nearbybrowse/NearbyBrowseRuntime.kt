@@ -3,6 +3,8 @@ package com.freedom.features.nearbybrowse
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.events.SelfNavigationTransition
+import com.freedom.core.logging.BusinessCycleBoundary
+import com.freedom.core.logging.RunDiagnosticInput
 import kotlin.random.Random
 import com.freedom.core.accessibility.api.WindowRef
 
@@ -24,7 +26,8 @@ fun interface NearbyBrowsePort {
 enum class NearbyActionKind { LIST_SCROLL, USER_TAP, DYNAMIC_TAB, DYNAMIC_SCROLL, BACK }
 
 data class NearbyAction(
-    val id: String, val run: Long, val window: WindowRef, val kind: NearbyActionKind, val bounds: ScreenRect?
+    val id: String, val run: Long, val window: WindowRef, val kind: NearbyActionKind, val bounds: ScreenRect?,
+    val dynamicBottom: Boolean = false
 ) {
     fun matches(snapshot: NearbyObservation): Boolean {
         if (snapshot.window != window) return false
@@ -35,8 +38,8 @@ data class NearbyAction(
             NearbyActionKind.DYNAMIC_TAB -> page is NearbyPage.Profile && !page.selected &&
                 page.count?.let { it > 5 } == true && page.tab == bounds
             NearbyActionKind.DYNAMIC_SCROLL -> page is NearbyPage.Dynamic && !page.atBottom && page.viewport == bounds
-            NearbyActionKind.BACK -> (page is NearbyPage.Profile && !page.selected && (page.count ?: 0) <= 5) ||
-                (page is NearbyPage.Dynamic && page.atBottom)
+            NearbyActionKind.BACK -> if (dynamicBottom) page is NearbyPage.Dynamic && page.atBottom
+                else page is NearbyPage.Profile && !page.selected && (page.count ?: 0) <= 5
         }
     }
 }
@@ -45,7 +48,8 @@ data class NearbyAction(
 class NearbyBrowseRuntime(
     private val port: NearbyBrowsePort,
     private val nowMs: () -> Long,
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit = {}
 ) {
     private enum class Phase { LIST, SELECT, PROFILE, DYNAMIC, WAIT_RETURN, VERIFY_LIST, VERIFY_DYNAMIC }
     private var run: Long? = null
@@ -59,6 +63,7 @@ class NearbyBrowseRuntime(
     private var childWindow: WindowRef? = null
     private var childDeadline = 0L
     private var tabTransitionExpected = false
+    private var returnedFrom: NearbyAction? = null
 
     fun start(generation: Long) {
         if (run == generation) return
@@ -81,6 +86,7 @@ class NearbyBrowseRuntime(
         childWindow = null
         childDeadline = 0L
         tabTransitionExpected = false
+        returnedFrom = null
     }
 
     fun interrupt(): NearbyAction? {
@@ -128,6 +134,9 @@ class NearbyBrowseRuntime(
         val page = snapshot.page
         if (page is NearbyPage.ListPage && phase !in setOf(Phase.LIST, Phase.SELECT)) {
             if (phase == Phase.PROFILE && childWindow == null && nowMs() <= childDeadline) return false
+            if (phase == Phase.WAIT_RETURN) returnedFrom?.let {
+                record(BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED, it, snapshot.window)
+            }
             resetVisit()
             return true
         }
@@ -181,10 +190,12 @@ class NearbyBrowseRuntime(
             }
             Phase.WAIT_RETURN, Phase.VERIFY_LIST -> return false
         }
-        val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds)
+        val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds,
+            dynamicBottom = page is NearbyPage.Dynamic && page.atBottom)
         if (!action.matches(snapshot)) return false
         if (kind == NearbyActionKind.USER_TAP) selection = action
         pending = action
+        if (kind == NearbyActionKind.LIST_SCROLL) record(BusinessCycleBoundary.NEARBY_STARTED, action)
         dispatch(action)
         return true
     }
@@ -202,6 +213,7 @@ class NearbyBrowseRuntime(
                 phase = Phase.PROFILE
                 selectedFrom = action
                 childDeadline = nowMs() + 12_000L
+                record(BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, action)
             } else phase = Phase.VERIFY_LIST
             NearbyActionKind.DYNAMIC_TAB -> {
                 tabTransitionExpected = fact == ActionDispatchFact.COMPLETED
@@ -210,9 +222,26 @@ class NearbyBrowseRuntime(
             NearbyActionKind.DYNAMIC_SCROLL -> {
                 if (fact != ActionDispatchFact.COMPLETED) phase = Phase.VERIFY_DYNAMIC
             }
-            NearbyActionKind.BACK -> phase = Phase.WAIT_RETURN
+            NearbyActionKind.BACK -> {
+                returnedFrom = action
+                phase = Phase.WAIT_RETURN
+                record(if (action.dynamicBottom) BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM
+                    else BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, action)
+                if (fact == ActionDispatchFact.PLATFORM_ACCEPTED)
+                    record(BusinessCycleBoundary.NEARBY_BACK_ADMITTED, action)
+            }
         }
         return true
+    }
+
+    private fun record(boundary: BusinessCycleBoundary, action: NearbyAction, window: WindowRef = action.window) {
+        runCatching {
+            onDiagnostic(boundary.input(NEARBY_BROWSE_TASK, NEARBY_BROWSE_TASK, action.run,
+                "NearbyBrowseRuntime", action.kind.name).copy(
+                actionId = action.id, windowId = window.windowId, windowGeneration = window.generation,
+                pageGeneration = window.generation, packageName = window.packageName, activityClass = window.activityClass
+            ))
+        }
     }
 
     fun diagnostics() = "NEARBY_${phase.name};pending=${pending?.kind?.name ?: "NONE"}"

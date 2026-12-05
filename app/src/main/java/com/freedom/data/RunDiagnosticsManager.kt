@@ -146,6 +146,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         var normalEvictedBytes: Long = 0L,
         var aiReplyBoundaryCyclesPublished: Long = 0L,
         var browseBoundaryCyclesPublished: Long = 0L,
+        var nearbyBoundaryCyclesPublished: Long = 0L,
         var cycleBoundaryReplacedEvents: Long = 0L,
         var cycleBoundaryReplacedBytes: Long = 0L,
         var cycleBoundaryPublishFailures: Long = 0L,
@@ -2013,6 +2014,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             when (outcome.publishedMainTask) {
                 "AI_REPLY" -> state.aiReplyBoundaryCyclesPublished++
                 "ACCOUNT_BROWSE" -> state.browseBoundaryCyclesPublished++
+                "NEARBY_BROWSE" -> state.nearbyBoundaryCyclesPublished++
             }
             state.cycleBoundaryReplacedEvents += outcome.replacedCycleRecords - outcome.replacedOrdinaryRecords
             state.cycleBoundaryReplacedBytes += outcome.replacedCycleBytes - outcome.replacedOrdinaryBytes
@@ -2058,6 +2060,14 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 if (activeRun === state) persistCountersSnapshot(state,
                     force = outcome.publishedMainTask != null || outcome.cyclePublishFailed)
             }
+        }
+        if (outcome.nearbyPressureEvictedBytes > 0L) {
+            recordInputForRun(state.runId, RunDiagnosticInput(
+                "NORMAL_CYCLE_BUDGET_PRESSURE", RunLogLevel.INFO, RunLogCategory.LIFECYCLE,
+                "RunDiagnosticsManager", "附近最近完整闭环因原任务容量保护被淘汰",
+                taskId = "NEARBY_BROWSE", result = "NEARBY_SLOT_EVICTED", reason = "ORIGINAL_TASK_CANDIDATE_CAPACITY",
+                inputOriginEvidence = "bytes=${outcome.nearbyPressureEvictedBytes};records=${outcome.nearbyPressureEvictedRecords}"
+            ))
         }
         return outcome.status == RunEventRollingStore.Status.WRITTEN
     }
@@ -2275,6 +2285,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         normalEvictedBytes = state.normalEvictedBytes,
         aiReplyBoundaryCyclesPublished = state.aiReplyBoundaryCyclesPublished,
         browseBoundaryCyclesPublished = state.browseBoundaryCyclesPublished,
+        nearbyBoundaryCyclesPublished = state.nearbyBoundaryCyclesPublished,
         cycleBoundaryReplacedEvents = state.cycleBoundaryReplacedEvents,
         cycleBoundaryReplacedBytes = state.cycleBoundaryReplacedBytes,
         cycleBoundaryPublishFailures = state.cycleBoundaryPublishFailures,
@@ -2330,6 +2341,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             normalEvictedBytes = markerCounts?.optLong("normalEvictedBytes") ?: 0L,
             aiReplyBoundaryCyclesPublished = (markerCounts?.opt("aiReplyBoundaryCyclesPublished") as? Number)?.toLong(),
             browseBoundaryCyclesPublished = (markerCounts?.opt("browseBoundaryCyclesPublished") as? Number)?.toLong(),
+            nearbyBoundaryCyclesPublished = (markerCounts?.opt("nearbyBoundaryCyclesPublished") as? Number)?.toLong(),
             cycleBoundaryReplacedEvents = (markerCounts?.opt("cycleBoundaryReplacedEvents") as? Number)?.toLong(),
             cycleBoundaryReplacedBytes = (markerCounts?.opt("cycleBoundaryReplacedBytes") as? Number)?.toLong(),
             cycleBoundaryPublishFailures = (markerCounts?.opt("cycleBoundaryPublishFailures") as? Number)?.toLong(),
@@ -2693,7 +2705,8 @@ internal class RunBusinessCycleEvidence {
         var imageVerified: Boolean = false,
         var backAdmitted: Boolean = false,
         var partial: Boolean = false,
-        var recoverySeen: Boolean = false
+        var recoverySeen: Boolean = false,
+        var nearbyStep: Int = 0
     )
 
     private data class Stage(
@@ -2711,6 +2724,7 @@ internal class RunBusinessCycleEvidence {
     private fun mainOf(taskId: String?): String? = when (taskId) {
         "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY"
         "ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+        "NEARBY_BROWSE" -> "NEARBY_BROWSE"
         else -> null
     }
 
@@ -2721,7 +2735,10 @@ internal class RunBusinessCycleEvidence {
         if (event.eventType == BusinessCycleBoundary.EVENT_TYPE &&
             event.currentState == "IN_PROGRESS" && event.traceId == cycle.id &&
             event.requestGeneration == current.generation && cycle.started &&
-            event.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED") &&
+            event.result in setOf("PRIVATE_STARTED", "BROWSE_STARTED", "NEARBY_STARTED") &&
+            (event.result != "NEARBY_STARTED" ||
+                (current.mainTask == "NEARBY_BROWSE" && event.taskId == current.mainTask &&
+                    event.component == "NearbyBrowseRuntime")) &&
             cycle.startEventId == null) cycle.startEventId = event.eventId
     }
 
@@ -2766,6 +2783,10 @@ internal class RunBusinessCycleEvidence {
             BusinessCycleBoundary.PRIVATE_HANDOFF, BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED,
             BusinessCycleBoundary.PRIVATE_RECOVERY_REARMED ->
                 input.component == "AiReplyObservationRuntime" && input.taskId == "AI_REPLY_RECEIVED_GREETINGS"
+            BusinessCycleBoundary.NEARBY_STARTED, BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM,
+            BusinessCycleBoundary.NEARBY_BACK_ADMITTED, BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED ->
+                input.component == "NearbyBrowseRuntime" && main == "NEARBY_BROWSE"
             else -> input.component == "AccountBrowseRuntime" && main == "ACCOUNT_BROWSE"
         }
         if (!validOwner) return input.copy(currentState = "UNBOUND")
@@ -2800,14 +2821,15 @@ internal class RunBusinessCycleEvidence {
             return result
         }
 
-        val starts = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED
+        val starts = fact == BusinessCycleBoundary.PRIVATE_STARTED || fact == BusinessCycleBoundary.BROWSE_STARTED ||
+            fact == BusinessCycleBoundary.NEARBY_STARTED
         if (starts && current.cycle != null) {
             val previous = requireNotNull(current.cycle)
             // Repeated searches before opening content remain one observation.
             // A new feed-scroll source after an abandoned content visit must not
             // inherit its old image or BACK proof. The old cycle stays incomplete.
-            if (fact != BusinessCycleBoundary.BROWSE_STARTED ||
-                (!previous.detailConfirmed && !previous.backAdmitted && !previous.partial)) return null
+            if (fact != BusinessCycleBoundary.NEARBY_STARTED && (fact != BusinessCycleBoundary.BROWSE_STARTED ||
+                (!previous.detailConfirmed && !previous.backAdmitted && !previous.partial))) return null
             current.recoveryBeforeCycle = previous.recoverySeen
             current.cycle = null
         }
@@ -2828,8 +2850,16 @@ internal class RunBusinessCycleEvidence {
             cycle.recoverySeen -> "RECOVERY_BOUNDARY"
             else -> "BOUNDARY_CONFIRMED"
         }
+        fun advanceNearby(required: Int) {
+            if (cycle.nearbyStep == required) cycle.nearbyStep++ else cycle.partial = true
+        }
         when (fact) {
-            BusinessCycleBoundary.PRIVATE_STARTED, BusinessCycleBoundary.BROWSE_STARTED -> Unit
+            BusinessCycleBoundary.PRIVATE_STARTED, BusinessCycleBoundary.BROWSE_STARTED,
+            BusinessCycleBoundary.NEARBY_STARTED -> Unit
+            BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED -> advanceNearby(0)
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM -> advanceNearby(1)
+            BusinessCycleBoundary.NEARBY_BACK_ADMITTED -> advanceNearby(2)
+            BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED -> return close(completedBoundary(cycle.nearbyStep == 3))
             BusinessCycleBoundary.PRIVATE_HANDOFF -> cycle.privateHandoff = true
             BusinessCycleBoundary.PRIVATE_HANDOFF_DEFERRED -> {
                 cycle.privateHandoff = true

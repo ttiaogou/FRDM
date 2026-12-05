@@ -172,7 +172,9 @@ enum class BusinessCycleBoundary {
     PRIVATE_STARTED, PRIVATE_HANDOFF, PRIVATE_HANDOFF_DEFERRED,
     PRIVATE_RETURN_CONFIRMED, PRIVATE_RETURN_DEFERRED, PRIVATE_RETURN_PARTIAL, PRIVATE_RECOVERY_REARMED,
     BROWSE_STARTED, BROWSE_DETAIL_CONFIRMED, BROWSE_IMAGE_DETAIL_CONFIRMED,
-    BROWSE_IMAGE_VERIFIED, BROWSE_BACK_ADMITTED, BROWSE_RETURN_RECONCILED, BROWSE_RETURN_CONFIRMED;
+    BROWSE_IMAGE_VERIFIED, BROWSE_BACK_ADMITTED, BROWSE_RETURN_RECONCILED, BROWSE_RETURN_CONFIRMED,
+    NEARBY_STARTED, NEARBY_USER_CLICK_COMPLETED, NEARBY_DYNAMIC_SKIPPED, NEARBY_DYNAMIC_BOTTOM,
+    NEARBY_BACK_ADMITTED, NEARBY_RETURN_CONFIRMED;
 
     fun input(mainTask: String, taskId: String, generation: Long, component: String,
               reason: String): RunDiagnosticInput = RunDiagnosticInput(
@@ -371,6 +373,7 @@ data class RunDiagnosticCounters(
     // Null means unavailable in older/recovered counter checkpoints.
     val aiReplyBoundaryCyclesPublished: Long? = null,
     val browseBoundaryCyclesPublished: Long? = null,
+    val nearbyBoundaryCyclesPublished: Long? = null,
     val cycleBoundaryReplacedEvents: Long? = null,
     val cycleBoundaryReplacedBytes: Long? = null,
     val cycleBoundaryPublishFailures: Long? = null,

@@ -534,8 +534,10 @@ internal class RunIncidentEvidenceStore(
     private fun sameFrozenCycle(capture: OpenCapture, event: RunDiagnosticEvent): Boolean {
         val root = capture.cycleRoot ?: return false
         if (event.runId != root.runId || event.sequence <= capture.trigger.sequence) return false
-        val sameMain = if (root.taskId == "ACCOUNT_BROWSE") event.taskId == root.taskId
-            else event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+        val sameMain = when (root.taskId) {
+            "ACCOUNT_BROWSE", "NEARBY_BROWSE" -> event.taskId == root.taskId
+            else -> event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
+        }
         if (!sameMain || (event.component == "UnifiedRecovery" &&
                 (event.requestGeneration != root.requestGeneration || event.result == "STALE_DISCARDED"))) return false
         if (event.eventType == BusinessCycleBoundary.EVENT_TYPE) {
@@ -578,7 +580,7 @@ internal class RunIncidentEvidenceStore(
             val main = root.inputOriginEvidence
             val sameMain = if (main == "AI_REPLY")
                 event.taskId in setOf("AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS")
-            else main == "ACCOUNT_BROWSE" && event.taskId == "ACCOUNT_BROWSE"
+            else main in setOf("ACCOUNT_BROWSE", "NEARBY_BROWSE") && event.taskId == main
             val sameGeneration = event.requestGeneration == root.requestGeneration
             if (capture.continuationBlocked == null) {
                 val boundary = event.eventType == BusinessCycleBoundary.EVENT_TYPE &&
@@ -606,8 +608,14 @@ internal class RunIncidentEvidenceStore(
                 persistContinuation(capture, blocked)
                 continue
             }
+            val owner = when (main) {
+                "AI_REPLY" -> "AiReplyObservationRuntime"
+                "ACCOUNT_BROWSE" -> "AccountBrowseRuntime"
+                "NEARBY_BROWSE" -> "NearbyBrowseRuntime"
+                else -> continue
+            }
             if (event.sequence <= recovery.lastEvidenceSequence || !sameMain || !sameGeneration ||
-                event.component != (if (main == "AI_REPLY") "AiReplyObservationRuntime" else "AccountBrowseRuntime") ||
+                event.component != owner ||
                 event.eventType != BusinessCycleBoundary.EVENT_TYPE ||
                 event.inputOrigin != BusinessCycleBoundary.ORIGIN ||
                 event.severitySource != RunLogSeveritySource.PRODUCER_DECLARED ||
