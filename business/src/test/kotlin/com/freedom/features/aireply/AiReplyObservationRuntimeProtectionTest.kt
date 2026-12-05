@@ -691,9 +691,13 @@ class AiReplyObservationRuntimeTest {
         var archiveAttempts = 0
         var saves = 0
         val archivePort = object : ChatSessionManagementPort by port {
-            override fun finishSessionManagement(): String? {
+            override fun finishSessionManagementAsync(
+                expectedRunDirectory: String?,
+                onComplete: (String?) -> Unit
+            ) {
                 archiveAttempts++
-                error("archive packaging unavailable")
+                assertEquals("test-run", expectedRunDirectory)
+                onComplete(null)
             }
         }
         val checkpointRepo = object : PrivateMessagesTraversalCheckpointRepository {
@@ -714,6 +718,7 @@ class AiReplyObservationRuntimeTest {
                 if (failDiagnostics && (message.contains("CHECKPOINT_SAVED") ||
                         message.contains("运行时重置；原因=") ||
                         message.contains("ZIP 封装失败") ||
+                        message.contains("异步封存失败") ||
                         message.contains("任务协调[RELEASED]"))) {
                     failedDiagnostics++
                     error("diagnostic sink unavailable")
@@ -734,6 +739,8 @@ class AiReplyObservationRuntimeTest {
         runtime.reset("页面任务暂停", preservePendingRecovery = false)
         assertEquals(1, saves)
         assertEquals(1, archiveAttempts)
+        assertEquals(1, scheduler.pendingCount())
+        scheduler.runNext()
         assertTrue(failedDiagnostics >= 4)
         assertNull(ownership.currentLease())
         assertEquals(0, scheduler.pendingCount())

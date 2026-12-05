@@ -44,8 +44,14 @@ private class FakeState : RunStateRepository {
 
     override fun isRunRequested() = requested
     override fun setRunRequested(requested: Boolean): Boolean {
-        this.requested = requested
         writes += "running:$requested"
+        if (persistResult) {
+            this.requested = requested
+        } else {
+            // A failed start is not visible as an in-process authorization; a failed stop
+            // still revokes the process gate even though disk persistence is uncertain.
+            this.requested = if (requested) this.requested else false
+        }
         return persistResult
     }
 }

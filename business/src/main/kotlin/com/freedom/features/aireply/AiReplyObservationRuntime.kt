@@ -3945,10 +3945,12 @@ class AiReplyObservationRuntime(
             runCatching {
                 chatSessionManagementPort.finishSessionManagementAsync(closingDirectory) { archivePath ->
                     val report = {
-                        if (!archivePath.isNullOrBlank()) {
-                            onLog("AI 会话管理：本次样本包已封存；ZIP=$archivePath")
-                        } else {
-                            onLog("AI 会话管理：本次样本包已停止写入；异步封存失败或无可封存样本；原始目录保留供重试")
+                        runCatching {
+                            if (!archivePath.isNullOrBlank()) {
+                                onLog("AI 会话管理：本次样本包已封存；ZIP=$archivePath")
+                            } else {
+                                onLog("AI 会话管理：本次样本包已停止写入；异步封存失败或无可封存样本；原始目录保留供重试")
+                            }
                         }
                     }
                     runCatching { scheduler.schedule(0L) { report() } }
