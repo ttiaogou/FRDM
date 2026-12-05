@@ -14,6 +14,7 @@ import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
+import com.freedom.features.accountbrowse.ports.BrowseContentCount
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 import com.freedom.features.accountbrowse.ports.BrowseContentRequest
 import kotlin.random.Random
@@ -192,7 +193,7 @@ class AccountBrowseRuntime(
 
     fun beginDetailReading(fingerprint: String) {
         val progress = DetailReadingProgress(currentRunGeneration(), nextReadingVisitId(), fingerprint)
-        sessionStateOwner.update { it.copy(detailReading = progress) }
+        sessionStateOwner.update { it.copy(detailReading = progress, imageReading = null, imagePagingProgress = null) }
     }
 
     private fun nextReadingVisitId(): Long = System.nanoTime()
@@ -229,11 +230,16 @@ class AccountBrowseRuntime(
         fun save(next: DetailReadingProgress) {
             sessionStateOwner.update { it.copy(detailReading = next) }
         }
-        fun finish(): DetailReadingStep {
+        fun finish(reason: String): DetailReadingStep {
             save(progress.copy(pending = null, finished = true))
+            recordAdaptiveReading("DETAIL_READING_ENDED", reason, progress.visit, progress.pending?.content?.request,
+                "confirmed=${progress.verifiedSwipes};remainingMs=${progress.wait.budgetMs}",
+                actionId = progress.pending?.requestId)
             return DetailReadingStep.Return
         }
-        if (progress.run != currentRunGeneration() || fingerprint != progress.fingerprint) return finish()
+        if (progress.run != currentRunGeneration() || fingerprint != progress.fingerprint) {
+            return finish("VISIT_CHANGED")
+        }
         save(progress)
         val readingRemaining = progress.wait.dueAt - now
         if (readingRemaining > 0) return DetailReadingStep.Wait(readingRemaining)
@@ -242,7 +248,7 @@ class AccountBrowseRuntime(
         if (pending == null && progress.swipeLimit != null &&
             (!progress.allowScroll || progress.verifiedSwipes >= requireNotNull(progress.swipeLimit) ||
                 progress.wait.budgetMs == 0L)
-        ) return finish()
+        ) return finish(if (progress.wait.budgetMs == 0L) "BUDGET_EXHAUSTED" else "READING_LIMIT_OR_END")
 
         val request = currentWindow?.let {
             BrowseContentRequest(BrowsePageKind.DETAIL, fingerprint, it, progress.run, progress.visit)
@@ -258,6 +264,14 @@ class AccountBrowseRuntime(
                 swipeLimit = progress.swipeLimit ?: tier.swipeLimit,
                 allowScroll = allowScroll
             ))
+            val quality = when {
+                content == null -> "UNAVAILABLE"
+                content.commentCount is BrowseContentCount.Unknown -> "PARTIAL"
+                else -> "CONFIRMED"
+            }
+            recordAdaptiveReading("DETAIL_READING_WAIT", quality, progress.visit, request,
+                "tier=${tier.name};planned=${progress.swipeLimit ?: tier.swipeLimit};" +
+                    "confirmed=${progress.verifiedSwipes};remainingMs=${wait.budgetMs}", actionId = pending?.requestId)
             return DetailReadingStep.Wait((wait.dueAt - now).coerceAtLeast(0))
         }
         if (pending != null) {
@@ -273,7 +287,7 @@ class AccountBrowseRuntime(
             if (now < requireNotNull(pending.verifyBy) && currentWindow == pending.content.request.window) {
                 return DetailReadingStep.Wait(retryMs)
             }
-            return finish()
+            return finish(if (currentWindow != pending.content.request.window) "WINDOW_CHANGED" else "ACTION_UNVERIFIED")
         }
         if (progress.swipeLimit == null) {
             if (content == null && !progress.initialRetry) {
@@ -282,7 +296,7 @@ class AccountBrowseRuntime(
             }
             return readScreen(content?.canContinue == true)
         }
-        return if (content?.canContinue == true) DetailReadingStep.Scroll(content) else finish()
+        return if (content?.canContinue == true) DetailReadingStep.Scroll(content) else finish("NO_FRESH_SCROLL_EVIDENCE")
     }
 
     /** A terminal receipt alone cannot advance the reading cursor. */
@@ -353,16 +367,43 @@ class AccountBrowseRuntime(
         }
     }
 
-    fun imageContentRequest(fingerprint: String, window: WindowRef): BrowseContentRequest? {
+    private fun recordAdaptiveReading(
+        result: String, reason: String, visitId: Long, request: BrowseContentRequest?, summary: String,
+        actionId: String? = null
+    ) {
+        val run = currentRunGeneration()
+        val window = request?.window
+        val trace = "browse-reading:$run:$visitId"
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "BUSINESS_OBSERVATION_LIFECYCLE", level = RunLogLevel.INFO,
+                category = RunLogCategory.TASK, component = "AccountBrowseRuntime",
+                message = "Adaptive reading: $result", taskId = "ACCOUNT_BROWSE", traceId = trace,
+                requestId = trace, requestGeneration = run, actionId = actionId,
+                packageName = window?.packageName, windowId = window?.windowId,
+                windowGeneration = window?.generation, activityClass = window?.activityClass,
+                currentState = phase.name, result = result, reason = reason,
+                inputOrigin = "EXISTING_BROWSE_OWNER", inputOriginEvidence = summary,
+                cycleOrigin = captureCycleOrigin("ACCOUNT_BROWSE", run)
+            ))
+        }
+    }
+
+    fun recordImageReadingObstruction() {
+        val reading = sessionStateOwner.snapshot().imageReading ?: return
+        val progress = session.imagePagingProgress
+        recordAdaptiveReading("IMAGE_READING_SUSPENDED", "OVERLAY_NOT_PROVEN_CLOSED", reading.visitId, reading.request,
+            "planned=${progress?.plan?.swipeCount ?: 0};confirmed=${progress?.confirmedSwipes ?: 0};" +
+                "remainingMs=${reading.remainingAt(readingClockMs())};overlay=UNVERIFIED")
+    }
+
+    fun imageContentRequest(fingerprint: String, window: WindowRef): BrowseContentRequest {
         val reading = sessionStateOwner.snapshot().imageReading
-        if (reading == null) {
-            return BrowseContentRequest(
-                BrowsePageKind.IMAGE_VIEWER, fingerprint, window, currentRunGeneration(), nextReadingVisitId()
-            )
-        }
-        return reading.request?.takeIf {
-            it.fingerprint == fingerprint && it.window == window && it.runGeneration == currentRunGeneration()
-        }
+        val run = currentRunGeneration()
+        // A replaced window may be inspected for obstruction, but never inherits the old paging cursor.
+        return reading?.request?.takeIf {
+            it.fingerprint == fingerprint && it.window == window && it.runGeneration == run
+        } ?: BrowseContentRequest(BrowsePageKind.IMAGE_VIEWER, fingerprint, window, run, nextReadingVisitId())
     }
 
     fun imageReadingDelayMs(fingerprint: String): Long {
@@ -395,6 +436,8 @@ class AccountBrowseRuntime(
             reading.remainingAt(readingClockMs()) > 0
         ) return false
         sessionStateOwner.update { it.copy(imagePagingProgress = progress.copy(finished = true)) }
+        recordAdaptiveReading("IMAGE_READING_ENDED", "BUDGET_EXHAUSTED", reading.visitId, reading.request,
+            "tier=${reading.tier.name};planned=${progress.plan?.swipeCount ?: 0};confirmed=${progress.confirmedSwipes};remainingMs=0")
         return true
     }
 
@@ -409,7 +452,7 @@ class AccountBrowseRuntime(
     ) {
         // A newly initialized visit cannot inherit the preceding recovery trace.
         recoveryOutcomeEvidence = null
-        session.imagePagingProgress = null
+        sessionStateOwner.update { it.copy(imagePagingProgress = null, imageReading = null) }
         if (page.pageKind != BrowsePageKind.IMAGE_VIEWER) return
         val evidence = readImagePosition(page) as? ImageIndexReadResult.Confirmed
         val matchingContent = (content as? BrowseContentEvidence.Image)?.takeIf { it.request == contentRequest }
@@ -422,7 +465,8 @@ class AccountBrowseRuntime(
         )
         val readingNow = readingClockMs()
         val reading = if (content == null) null
-        else ImageReadingProgress(page.fingerprint, contentRequest, tier).readNext(readingNow, readingRandom)
+        else ImageReadingProgress(page.fingerprint, contentRequest, tier,
+            visitId = contentRequest?.visitId ?: nextReadingVisitId()).readNext(readingNow, readingRandom)
         val plan = if (reading == null) {
             evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
         } else evidence?.takeIf { samePosition }?.let {
@@ -442,6 +486,17 @@ class AccountBrowseRuntime(
             (reading == null || matchingContent?.overlay == ImageCommentOverlay.CLOSED ||
                 content == BrowseContentEvidence.Unsupported)
         ) recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
+        if (reading != null) {
+            val quality = when {
+                evidence == null || matchingContent == null || !samePosition -> "UNAVAILABLE"
+                matchingContent.likes is BrowseContentCount.Unknown ||
+                    matchingContent.comments is BrowseContentCount.Unknown -> "PARTIAL"
+                else -> "CONFIRMED"
+            }
+            recordAdaptiveReading("IMAGE_READING_STARTED", quality, reading.visitId, reading.request,
+                "tier=${tier.name};planned=${plan?.swipeCount ?: 0};confirmed=0;" +
+                    "remainingMs=${reading.wait.budgetMs};overlay=${matchingContent?.overlay ?: ImageCommentOverlay.UNKNOWN}")
+        }
         addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；tier=${reading?.tier}")
     }
 
@@ -456,6 +511,10 @@ class AccountBrowseRuntime(
             val next = reading.readNext(now, readingRandom)
             val afterReading = verified.copy(deadlineAt = nextDeadlineAt + (next.wait.dueAt - now))
             sessionStateOwner.update { it.copy(imagePagingProgress = afterReading, imageReading = next) }
+            recordAdaptiveReading("IMAGE_READING_WAIT", "INDEX_CONFIRMED", next.visitId, next.request,
+                "tier=${next.tier.name};planned=${verified.plan?.swipeCount ?: 0};" +
+                    "confirmed=${verified.confirmedSwipes};remainingMs=${next.wait.budgetMs}",
+                actionId = progress.pendingActionId)
         }
         if (verified.finished && !verified.stopAfterVerification &&
             verified.confirmedSwipes == verified.plan?.swipeCount)
@@ -638,7 +697,10 @@ class AccountBrowseRuntime(
         val previous = dynamicPageRecovery.state()
         if (previous == RecoveryTransactionState.ACTIVE) preparedRecoveryGeneration = null
         val state = dynamicPageRecovery.observePage(page)
-        if (state != RecoveryTransactionState.ACTIVE) verifiedFeedAwaitingPhaseResume = null
+        if (state != RecoveryTransactionState.ACTIVE) {
+            suspendDetailReading()
+            verifiedFeedAwaitingPhaseResume = null
+        }
         if (previous == RecoveryTransactionState.ACTIVE && state == RecoveryTransactionState.RECOVERING) {
             recoveryOutcomeEvidence = null
             recordBrowseRecovery(recoveryTransactionManager?.snapshot("ACCOUNT_BROWSE"),

@@ -486,7 +486,9 @@ internal class AndroidAccountBrowseWorkflow(
                 socialBrowsePort.inspectPopup() == null
             ) socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint) else null
             val confirmed = identity != null && identity.identityConfirmed &&
-                !identity.isFeedPage && identity.fingerprint == page.fingerprint
+                !identity.isFeedPage && identity.fingerprint == page.fingerprint &&
+                (page.pageKind != BrowsePageKind.IMAGE_VIEWER || accountBrowseSession.imagePagingProgress == null ||
+                    hasUnobstructedImageReading(page))
             accountBrowseRuntime.observeDetailFingerprintReadOnly(
                 page, confirmed, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
             ).also { completed ->
@@ -2885,7 +2887,7 @@ internal class AndroidAccountBrowseWorkflow(
         )
         val generation = currentRunGeneration()
         val epoch = browseCallbackEpoch
-        val pending = progress.copy(awaitingVerification = true)
+        val pending = progress.copy(awaitingVerification = true).copy(pendingActionId = request.id)
         accountBrowseSession.imagePagingProgress = pending
         activeBrowseGestureRequestId = request.id
         accountBrowseSession.gestureInFlight = true
@@ -2909,7 +2911,7 @@ internal class AndroidAccountBrowseWorkflow(
             if (live != pending || accountBrowsePhase != AccountBrowsePhase.DETAIL_DWELL) return
             accountBrowseSession.imagePagingProgress = if (deferred) {
                 // Known not dispatched: do not count or extend the original readiness window.
-                pending.copy(awaitingVerification = false)
+                pending.copy(awaitingVerification = false).copy(pendingActionId = null)
             } else {
                 pending.copy(
                     deadlineAt = System.currentTimeMillis() + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS,
@@ -2982,9 +2984,13 @@ internal class AndroidAccountBrowseWorkflow(
             val imagePage = socialBrowsePort.inspectPage()
             if (resumeFeedReturnIfConfirmed(imagePage)) return
             if (imagePage.pageKind != BrowsePageKind.IMAGE_VIEWER || imagePage.confidence < 80 ||
-                imagePage.fingerprint != identity.fingerprint || isRetainedObstructionEvidence(imagePage.reason) ||
-                !hasUnobstructedImageReading(imagePage)
+                imagePage.fingerprint != identity.fingerprint || isRetainedObstructionEvidence(imagePage.reason)
             ) {
+                awaitContentPageEvidence(imagePage, "图片阅读窗口未确认；保留访问上下文")
+                return
+            }
+            if (!hasUnobstructedImageReading(imagePage)) {
+                accountBrowseRuntime.recordImageReadingObstruction()
                 awaitContentPageEvidence(imagePage, "评论浮窗未证明关闭；不翻页、不执行详情 BACK")
                 return
             }

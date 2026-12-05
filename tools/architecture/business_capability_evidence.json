@@ -2500,6 +2500,8 @@
       "textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn",
       "expiredImageBudgetReturnsWithoutDispatchingOrClaimingAnySwipe",
       "unverifiedCommentOverlayBlocksUnderlyingPagingAndBack",
+      "commentObstructionRecoveryPreservesTheOriginalImageVisitAndBudget",
+      "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [

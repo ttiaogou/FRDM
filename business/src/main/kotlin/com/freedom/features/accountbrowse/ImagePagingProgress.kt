@@ -12,7 +12,8 @@ data class ImagePagingProgress(
     val awaitingVerification: Boolean = false,
     val deadlineAt: Long,
     val finished: Boolean = false,
-    val stopAfterVerification: Boolean = false
+    val stopAfterVerification: Boolean = false,
+    val pendingActionId: String? = null
 ) {
     enum class Decision { WAIT, READY, VERIFIED, FINISH }
 
@@ -47,7 +48,7 @@ data class ImagePagingProgress(
         check(awaitingVerification && confirmedSwipes < selected.swipeCount)
         val count = confirmedSwipes + 1
         return copy(
-            confirmedSwipes = count, awaitingVerification = false,
+            confirmedSwipes = count, awaitingVerification = false, pendingActionId = null,
             deadlineAt = nextDeadlineAt, finished = stopAfterVerification || count == selected.swipeCount
         )
     }
@@ -59,7 +60,8 @@ data class ImageReadingProgress(
     val fingerprint: String,
     val request: BrowseContentRequest?,
     val tier: ImageReadingTier,
-    val wait: BrowseReadingWait = BrowseReadingWait(45_000)
+    val wait: BrowseReadingWait = BrowseReadingWait(45_000),
+    val visitId: Long = request?.visitId ?: 0L
 ) {
     fun remainingAt(now: Long): Long =
         (wait.budgetMs - if (wait.suspendedMs == null) (now - wait.dueAt).coerceAtLeast(0) else 0)

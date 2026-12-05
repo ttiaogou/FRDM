@@ -286,6 +286,16 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true, expireImageBudget = true, obstruction = ImageCommentOverlay.UNKNOWN)
     }
 
+    @Test
+    fun commentObstructionRecoveryPreservesTheOriginalImageVisitAndBudget() {
+        verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN, recoverObstruction = true)
+    }
+
+    @Test
+    fun overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe() {
+        verifyWorkflowReturn(openImageCard = true, obstructPendingSwipe = true)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
@@ -293,7 +303,9 @@ class AndroidBrowseWorkflowReturnTest {
         scrollText: Boolean = false,
         textChanges: Boolean = true,
         expireImageBudget: Boolean = false,
-        obstruction: ImageCommentOverlay? = null
+        obstruction: ImageCommentOverlay? = null,
+        recoverObstruction: Boolean = false,
+        obstructPendingSwipe: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -313,6 +325,7 @@ class AndroidBrowseWorkflowReturnTest {
         var cardSelections = 0
         var imageIndex = 1
         var overlayState = ImageCommentOverlay.CLOSED
+        val imageVisits = mutableSetOf<Long>()
         var readingClock = 0L
         var secondTextScreen = false
         val scheduledDelays = mutableListOf<Long>()
@@ -368,6 +381,7 @@ class AndroidBrowseWorkflowReturnTest {
                 "readBrowseContent" -> {
                     val request = args.single() as BrowseContentRequest
                     assertEquals(imageWindow, request.window)
+                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) imageVisits += request.visitId
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
                         request, ImageIndexReadResult.Confirmed(
                             ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport
@@ -556,13 +570,32 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe || it.intent is GestureIntent.VerticalSwipe })
             assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
             assertFalse(runtime.canExecuteAutomaticStep())
-            return
+            if (!recoverObstruction) return
+            readingClock += 60_000L
+            repeat(2) {
+                step()
+                assertFalse(runtime.canExecuteAutomaticStep())
+                assertTrue(actions.isEmpty())
+            }
+            overlayState = ImageCommentOverlay.CLOSED
+            step()
+            assertFalse(runtime.canExecuteAutomaticStep())
+            step()
+            assertTrue(runtime.canExecuteAutomaticStep())
+            assertEquals(1, imageVisits.size)
+            val obstructionEvent = diagnostics.single { it.result == "IMAGE_READING_SUSPENDED" }
+            val startedEvent = diagnostics.single { it.result == "IMAGE_READING_STARTED" }
+            assertEquals(startedEvent.traceId, obstructionEvent.traceId)
+            assertEquals(imageWindow.generation, obstructionEvent.windowGeneration)
+            assertEquals("OVERLAY_NOT_PROVEN_CLOSED", obstructionEvent.reason)
         }
         if (openImageCard && expireImageBudget) {
             assertTrue(scheduledDelays.last() in 1_500L..3_000L)
             readingClock += 45_000L
         } else if (openImageCard) {
-            assertTrue("First image is read before any swipe", scheduledDelays.last() in 1_500L..3_000L)
+            if (!recoverObstruction) {
+                assertTrue("First image is read before any swipe", scheduledDelays.last() in 1_500L..3_000L)
+            }
             step() // Production image swipe request and completed callback.
             assertEquals(deferredTaps + 2, requests.size)
             assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
@@ -572,8 +605,22 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
             imageIndex = 2 // New platform observation, not a business state transition.
+            if (obstructPendingSwipe) {
+                overlayState = ImageCommentOverlay.OPEN
+                step()
+                assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+                assertEquals(1, requests.count { it.intent is GestureIntent.ImagePagingSwipe })
+                assertTrue(actions.isEmpty())
+                overlayState = ImageCommentOverlay.CLOSED
+                step()
+                assertFalse(runtime.canExecuteAutomaticStep())
+                step()
+                assertTrue(runtime.canExecuteAutomaticStep())
+            }
             step()
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            val reading = diagnostics.single { it.result == "IMAGE_READING_WAIT" }
+            assertEquals(requests.last().id, reading.actionId)
             assertTrue("Last confirmed image is read before BACK", scheduledDelays.last() in 1_500L..3_000L)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
