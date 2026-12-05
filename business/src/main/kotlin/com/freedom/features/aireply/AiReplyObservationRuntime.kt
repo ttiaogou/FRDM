@@ -7084,13 +7084,16 @@ class AiReplyObservationRuntime(
                 return
             }
             logDraftReadDecision(batch, draftAdmission.reason, draftAdmission.detail)
-            if (draftAdmission.recoveryAction == VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK) {
+            val unreadableOcr = draftAdmission.recoveryAction ==
+                VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR
+            if (draftAdmission.recoveryAction == VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK || unreadableOcr) {
                 recordMessageReadFault(batch, snapshot, draftAdmission.reason, draftAdmission.detail)
             }
-            // Count only independent, matching visual-tail observations in this visit.
-            // Actual OCR failures and missing structural evidence keep the old recovery path.
+            // The same read owner counts fresh exact-crop evidence. UNKNOWN stays UNKNOWN;
+            // this only parks an unfinished visit, without an AI request or send receipt.
             val stableVisual = messageReadCoordinator.observeStableVisualReadFailure(batch, draftAdmission)
-            if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail)) return
+            if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail,
+                    if (unreadableOcr) draftAdmission.detail else null)) return
             // 使用新快照重新 OCR；不把重试成功等同于内容已验证。
             if (messageReadCoordinator.draftRetryTask != null) return
             if (messageReadCoordinator.draftReadRetries < 2) {
@@ -10667,7 +10670,8 @@ class AiReplyObservationRuntime(
     }
 
     private fun tryDeferUnreadableVisualVisit(
-        snapshot: ChatPageSnapshot, batch: ChatMessageBatch, greeting: Boolean
+        snapshot: ChatPageSnapshot, batch: ChatMessageBatch, greeting: Boolean,
+        unreadableOcrReason: String? = null
     ): Boolean {
         if (!unreadableVisualReturnIdle()) return false
         val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY) }
@@ -10680,7 +10684,8 @@ class AiReplyObservationRuntime(
         if (greeting) {
             if (greetingBindingRejectReason(fresh) != null ||
                 !receivedGreetingsTaskFlow.deferAfterUnreadableContent()) return false
-            onLog("GREETING_READ_DEFERRED：稳定非文本内容无可信待回复文字；原行延期；不计成功")
+            val reason = unreadableOcrReason ?: "STABLE_NON_TEXT"
+            onLog("GREETING_READ_DEFERRED：reason=$reason；原行延期；不计成功")
             invalidatePendingMessageRead()
             scheduleFullInspectionAfter(PRIORITY_RETURN_INSPECTION_DELAY_MS)
             return true
@@ -10700,7 +10705,8 @@ class AiReplyObservationRuntime(
         messageReadCoordinator.recordDraftRetryCancellation("VISUAL_READ_DEFERRED")
         messageReadCoordinator.draftRetryTask?.cancel()
         messageReadCoordinator.draftRetryTask = null
-        onLog("PRIVATE_READ_DEFERRED：稳定非文本内容无可信待回复文字；保留原会话；本轮延期；不计成功")
+        val reason = unreadableOcrReason ?: "STABLE_NON_TEXT"
+        onLog("PRIVATE_READ_DEFERRED：reason=$reason；保留原会话；本轮延期；不计成功")
         scheduleReturnToSessionList(fresh)
         return true
     }
@@ -10806,8 +10812,8 @@ class AiReplyObservationRuntime(
 
     /**
      * Fast OCR retries stay bounded. Genuine read failures retain low-frequency
-     * observations of the same verified chat; only positively isolated visual
-     * content may enter the separate durable, pre-send deferral path above.
+     * observations of the same verified chat; positively isolated media or narrowly
+     * proved repeated unreadable OCR content may use the existing pre-send deferral.
      */
     private fun schedulePrivatePreSendReadRetry(reason: String) {
         if (!sessionRunStarted || receivedGreetingsTaskActive ||
@@ -10830,6 +10836,7 @@ class AiReplyObservationRuntime(
             messageReadCoordinator.ocrAdmissionRetryAttempt = 0
             return false
         }
+        messageReadCoordinator.clearStableVisualReadFailure()
         if (!isAiReplyActive() || recoveryContext.pending || messageReadCoordinator.ocrAdmissionRetryTask != null) return true
         val visit = messageReadCoordinator.draftVisitToken
         val generation = currentRunGeneration()
@@ -10849,6 +10856,7 @@ class AiReplyObservationRuntime(
     }
 
     private fun scheduleOcrReadRecheck(reason: String) {
+        messageReadCoordinator.clearStableVisualReadFailure()
         if (!isAiReplyActive() || recoveryContext.pending) return
         if (sessionRunStarted && !ownsTask(
                 if (receivedGreetingsTaskActive) RECEIVED_GREETINGS_TASK_ID else PRIVATE_MESSAGES_TASK_ID

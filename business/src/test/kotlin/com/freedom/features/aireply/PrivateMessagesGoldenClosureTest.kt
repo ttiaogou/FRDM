@@ -269,6 +269,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPositiveMessageSequenceAndMixedEvidence()
         GoldenRuntimeFailureInjections.verifyRecognizedTextBearingGlyphProjectionAtModelBoundary()
         GoldenRuntimeFailureInjections.verifyUnknownPayloadCannotProveVisualDeferral()
+        GoldenRuntimeFailureInjections.verifyUnreadableOcrRequiresThreeFreshExactCrops()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
         verifyHistoricalMemoryCompensation()
@@ -298,6 +299,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyLateOcrCannotCloseFreshRead()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(unknownContent = true)
+        GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(unreadableMixed = true)
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true)
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount(externalInterference = true, stopDuringRecovery = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
@@ -1036,6 +1038,62 @@ internal object GoldenRuntimeFailureInjections {
             assertNull(AiSafeConversationText.legacy("🏠"))
         }
 
+        private fun unreadableOcrObservation(window: String, sequence: Long,
+            digest: String = "a".repeat(64)): ChatMessageBatch {
+            val base = visualPayloadObservation(window, ChatMessageType.UNKNOWN, sequence)
+            val line = OcrContentRect(8, 10, 90, 60)
+            val marker = OcrContentToken(OcrContentKind.PLACEHOLDER, OcrTokenStatus.UNVERIFIED,
+                com.freedom.features.aireply.domain.message.OcrUncertaintyMarkers.UNCERTAIN_SYMBOL_ONLY,
+                OcrTokenSource.VISUAL_GUARD, 0, line, OcrContentRect(10, 15, 46, 55),
+                unreadableVisualEvidence = com.freedom.features.aireply.domain.message.OcrUnreadableVisualEvidence(
+                    digest, com.freedom.features.aireply.domain.message.OcrVisualReadFailure.OCR_TEXT_CONFLICT))
+            val text = OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.AMBIGUOUS,
+                " 月嘛", OcrTokenSource.OCR_LINE, 0, line)
+            return base.copy(ocrTokensByRowIndex = mapOf(0 to listOf(marker, text)),
+                ocrSampleTextByRowIndex = mapOf(0 to marker.text + text.text),
+                ocrLineCountByRowIndex = mapOf(0 to 1))
+        }
+
+        fun verifyUnreadableOcrRequiresThreeFreshExactCrops() {
+            val coordinator = ChatMessageReadCoordinator(
+                scheduler = FakeScheduler(), messagePort = FakeChatPort(),
+                isReadRequestAllowed = { true }, inspectActivePage = { null },
+                isResultCurrent = { _, _, _ -> true }, shouldDrainPendingSnapshot = { false },
+                onValidatedResult = { _, _, _ -> }, onTimeout = {}, onAdapterFailure = {})
+            fun observe(batch: ChatMessageBatch): Boolean {
+                assertNull(VisibleDraftContext.build(batch))
+                return coordinator.observeStableVisualReadFailure(batch, VisibleDraftContext.assess(batch))
+            }
+            val window = "unreadable-window"
+            val first = unreadableOcrObservation(window, 1L)
+            val admission = VisibleDraftContext.assess(first)
+            assertEquals(VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR, admission.recoveryAction)
+            assertNull(VisibleDraftContext.stableVisualDeferralKey(first.copy(), admission))
+            assertFalse(observe(first))
+            assertFalse(observe(first.copy(capturedAtMillis = 2L))) // repeated observation
+            assertFalse(observe(unreadableOcrObservation(window, 2L)))
+            assertFalse(observe(unreadableOcrObservation(window, 3L, "b".repeat(64))))
+            assertFalse(observe(unreadableOcrObservation(window, 4L, "b".repeat(64))))
+            assertFalse(observe(unreadableOcrObservation(window, 5L, "b".repeat(64))
+                .copy(ocrRetryableFailure = true)))
+            assertFalse(observe(unreadableOcrObservation(window, 6L)))
+            assertFalse(observe(unreadableOcrObservation(window, 7L)))
+            assertTrue(observe(unreadableOcrObservation(window, 8L)))
+            coordinator.renewVisit()
+            assertFalse(observe(unreadableOcrObservation(window, 9L)))
+            for (invalid in listOf(first.copy(ocrFailedTargetCount = 1),
+                first.copy(ocrAdmissionDeferred = true),
+                first.copy(truncated = true),
+                first.copy(ocrTargets = first.ocrTargets.map { it.copy(bodyOwnershipConfirmed = false) }),
+                first.copy(messages = first.messages.map { it.copy(direction = ChatMessageDirection.UNKNOWN) },
+                    rowClassifications = first.rowClassifications.map { it.copy(direction = ChatMessageDirection.UNKNOWN) }),
+                first.copy(ocrTokensByRowIndex = emptyMap()))) {
+                assertEquals(VisibleDraftContext.RecoveryAction.READ_ONLY_RECHECK,
+                    VisibleDraftContext.assess(invalid).recoveryAction)
+                assertFalse(observe(invalid))
+            }
+        }
+
         fun verifyUnknownPayloadCannotProveVisualDeferral() {
             val coordinator = ChatMessageReadCoordinator(
                 scheduler = FakeScheduler(), messagePort = FakeChatPort(),
@@ -1108,7 +1166,9 @@ internal object GoldenRuntimeFailureInjections {
 
         /** Use the actual greeting Runtime and its original binding/return owner, not a
          * synthetic return decision. UNKNOWN never invokes the visual deferral port. */
-        fun verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(confirmedVisual: Boolean = false) {
+        fun verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(
+            confirmedVisual: Boolean = false, unreadableMixed: Boolean = false
+        ) {
             val scheduler = FakeScheduler()
             val logs = ArrayList<String>()
             val diagnostics = mutableListOf<RunDiagnosticInput>()
@@ -1145,6 +1205,23 @@ internal object GoldenRuntimeFailureInjections {
                 it.contains("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED") })
             assertTrue(diagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" })
             assertTrue(flow.greetingChatBinding != null)
+            if (unreadableMixed) {
+                val first = unreadableOcrObservation(window, 103L)
+                handleGreetingTestBatch(runtime, first, port.page)
+                handleGreetingTestBatch(runtime, first.copy(capturedAtMillis = 104L), port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime, unreadableOcrObservation(window, 105L), port.page)
+                assertEquals(0, port.greetingVisualDeferralCalls)
+                handleGreetingTestBatch(runtime, unreadableOcrObservation(window, 106L), port.page)
+                assertEquals(1, port.greetingVisualDeferralCalls)
+                assertTrue(logs.any { it.contains("GREETING_READ_DEFERRED") && it.contains("OCR_TEXT_CONFLICT") })
+                assertTrue(diagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" &&
+                    it.reason == "OCR_VISUAL_CONTENT_UNRESOLVED" })
+                assertEquals(0, drafts)
+                assertEquals(0, port.greetingDetailSuccessfulCompletions)
+                assertEquals(0, port.greetingSendJournalWrites)
+                return
+            }
             if (confirmedVisual) {
                 // The prior UNKNOWN observations cannot count towards a legal visual
                 // deferral. Exercise the actual Runtime -> task flow -> adapter port.
@@ -3396,11 +3473,17 @@ internal object GoldenRuntimeFailureInjections {
 
         fun verifyPrivateOcrFailureDoesNotReturnOrCount(
             externalInterference: Boolean = false, stopDuringRecovery: Boolean = false,
-            unknownContent: Boolean = false
+            unknownContent: Boolean = false, unreadableMixed: Boolean = false
         ) {
             val scheduler = FakeScheduler()
             var observing = true
             val recoveredDraftTargets = mutableListOf<String?>()
+            var savedReadCheckpoint: PrivateMessagesTraversalCheckpoint? = null
+            val readRepository = object : PrivateMessagesTraversalCheckpointRepository {
+                override fun load(nowEpochMs: Long) = savedReadCheckpoint
+                override fun save(checkpoint: PrivateMessagesTraversalCheckpoint) { savedReadCheckpoint = checkpoint }
+                override fun clear() { savedReadCheckpoint = null }
+            }
             val candidate = sessionCandidate(completeBoundaryEvidence = true)
             val inbox = ChatPageSnapshot(
                 packageName = "com.immomo.momo",
@@ -3421,7 +3504,12 @@ internal object GoldenRuntimeFailureInjections {
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
                 resolvedTapBounds = candidate.rowBounds
-                if (unknownContent) {
+                if (unreadableMixed) {
+                    detailSearchBatchOverride = { current ->
+                        unreadableOcrObservation(requireNotNull(windowSessionKey(current)), messageReads.toLong())
+                    }
+                    pageAfterBack = inbox
+                } else if (unknownContent) {
                     detailSearchBatchOverride = { current ->
                         visualPayloadObservation(requireNotNull(windowSessionKey(current)),
                             ChatMessageType.UNKNOWN, messageReads.toLong())
@@ -3447,10 +3535,12 @@ internal object GoldenRuntimeFailureInjections {
                     }
                 },
                 targetPackage = { "com.immomo.momo" },
+                privateMessagesCheckpointRepository = if (unreadableMixed) readRepository else null,
                 isAiReplyActive = { observing },
                 isConversationDraftPending = { recoveredDraftTargets.isNotEmpty() },
                 onDraftConversationObserved = { observed, _, _, _ ->
-                    if (unknownContent) recoveredDraftTargets.add(VisibleDraftContext.replyTarget(observed)?.content)
+                    if (unknownContent || unreadableMixed)
+                        recoveredDraftTargets.add(VisibleDraftContext.replyTarget(observed)?.content)
                     unknownContent
                 },
                 onLog = logs::add,
@@ -3460,6 +3550,19 @@ internal object GoldenRuntimeFailureInjections {
                 regionRefreshDebounceMs = 500L
             )
             runtime.scheduleInitialObservation()
+            if (unreadableMixed) {
+                runUntil(scheduler, 220) { port.navigateBackCalls > 0 }
+                assertTrue(logs.any { it.contains("PRIVATE_READ_DEFERRED") && it.contains("OCR_TEXT_CONFLICT") })
+                assertTrue(readDiagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" &&
+                    it.reason == "OCR_VISUAL_CONTENT_UNRESOLVED" })
+                assertTrue(requireNotNull(savedReadCheckpoint).unfinishedSessions.any {
+                    it.disposition == com.freedom.features.aireply.ports.UnfinishedPrivateSessionDisposition.SEND_DEFERRED_THIS_ROUND &&
+                        it.replyRequestKey == null
+                })
+                assertTrue(recoveredDraftTargets.isEmpty())
+                assertTrue(logs.none { it.contains("AI 发送成功记录") })
+                return
+            }
             if (externalInterference) {
                 runUntil(scheduler, 180) { scheduler.hasPendingDelay(700L) &&
                     logs.any { it.contains("AI 消息复读：") } }

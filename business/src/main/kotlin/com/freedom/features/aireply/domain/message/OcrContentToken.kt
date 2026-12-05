@@ -30,6 +30,17 @@ data class OcrRegionalTextEvidence(
     override fun toString(): String = "OcrRegionalTextEvidence([REDACTED])"
 }
 
+/** Content failure after a live OCR read, never an engine/transport failure or send permit. */
+enum class OcrVisualReadFailure {
+    REGION_SEPARATION_UNCONFIRMED, OCR_CONTENT_UNCONFIRMED, OCR_CONFIDENCE_UNVERIFIED,
+    OCR_GEOMETRY_UNVERIFIED, OCR_TEXT_CONFLICT, OCR_PROJECTION_CONFLICT
+}
+
+/** In-memory identity of the actual captured crop; no raw message or bitmap is retained. */
+data class OcrUnreadableVisualEvidence(val cropDigest: String, val failure: OcrVisualReadFailure) {
+    override fun toString(): String = "OcrUnreadableVisualEvidence(failure=$failure,digest=[REDACTED])"
+}
+
 /**
  * Ordered OCR content piece. lineBounds is the whole OCR-line rectangle, NOT the piece bounds.
  * symbolBounds is null when no character/visual-region coordinates exist.
@@ -48,7 +59,9 @@ data class OcrContentToken(
     /** Original components of a grouped edge marker; empty for the legacy single region. */
     val visualRegions: List<OcrContentRect> = emptyList(),
     /** Only the visual marker may carry the OCR regional proof; not a color classification. */
-    val regionalTextEvidence: OcrRegionalTextEvidence? = null
+    val regionalTextEvidence: OcrRegionalTextEvidence? = null,
+    /** Only an unresolved marker from a completed OCR content attempt may carry this. */
+    val unreadableVisualEvidence: OcrUnreadableVisualEvidence? = null
 ) {
     override fun toString(): String =
         "OcrContentToken(kind=$kind,status=$status,source=$source,lineIndex=$lineIndex," +

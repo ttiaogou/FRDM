@@ -361,3 +361,10 @@
 - 修复契约：现有色彩检测仅定位候选区域，不能自行解释图形。原始混合 OCR 保留；有界复用相同 OCR 通道独立读取无色文字及彩色边缘，验证空间、现有 0.80 置信度和混合 OCR 对边缘字符的佐证，按几何顺序构造投影，不要求独立文字完全等于旧混合结果。原有无色文字精确匹配路径、未知图形防误识别、窗口/方向/消息/发送门禁均保留。已明确识别的 Unicode 封闭文字符号依据确定的字符语义还原，普通图形不作为文字猜测。
 - 自动化：`OcrProtectionTest.ocrRegionalRecognitionPreservesTextBearingGlyphWithoutRequiringWholeLineEquality`，`PrivateMessagesGoldenClosureTest` 中共享 `verifyRecognizedTextBearingGlyphProjectionAtModelBoundary`，覆盖分离后文字不一致、低置信度、区域不符、投影篡改、方向未知、普通图形和确切 Unicode 字符；保留原有未知视觉文字误识别回归。两个回复业务共享该生产路径。
 - 范围与缺口：现有 OCR 接口只支持行级文本和框，不提供完整表情分类/字符坐标；本批仅对原单行边缘可安全分离形态增加区域证据，复杂中间/多行混排仍需后续审计；不能证明真实插件识别特定图形的置信度。真机 NOT_RUN；异常延期恢复留下一批，CI 以提交后执行结果为准。
+
+## 2026-12-05：OCR 内容失败防活锁（GREETING-OCR-REGION-03B）
+
+- 基线 `4380d09d835443cbf38bfe60296814d8cc31cb9c`，Freedom CI 47534183932 通过。沿用 03A 识别规则及故障来源；未确认的混合 OCR 内容不可当成纯媒体、可信文字或正常无回复。
+- 现有 OCR producer 对已完成内容读取分类，提供短期裁剪 SHA-256 与具体失败类别；不记录原文、摘要不输出哈希。插件异常、忙碌、失效、取消无该证据。未通过文字投影的结果不进入识别复用。
+- 现有共享消息读取协调器按同 visit、同窗口、完整有效尾部、明确来向与同一裁剪、失败类别独立计数，三次新观测后才允许原有预发送延期；变化、普通 UNKNOWN 或暂态读取清空连续性。私聊保存原未完成检查点后才 Back；招呼沿原行延期及返回门禁；无模型请求、无收据、无计数。下一轮按原有未完成任务/延期规则重访。
+- 回归：共享 `verifyUnreadableOcrRequiresThreeFreshExactCrops`；私聊 `verifyPrivateOcrFailureDoesNotReturnOrCount(unreadableMixed = true)`；招呼 `verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(unreadableMixed = true)`。保留裸 UNKNOWN 与真实 OCR_FAILED 不提前返回断言。现有统一消息读取故障入口记录首次现场证据及后续独立失败；实际截图/节点树、返回及后续轮次真机复核 NOT_RUN。CI PENDING。

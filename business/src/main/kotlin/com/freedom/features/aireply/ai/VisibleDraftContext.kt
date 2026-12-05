@@ -4,7 +4,7 @@ import com.freedom.features.aireply.domain.message.*
 
 /** 草稿仅使用已验证文字；写入安全性由当前会话和输入框的实时校验确认。 */
 internal object VisibleDraftContext {
-    enum class RecoveryAction { NONE, READ_ONLY_RECHECK, VERIFY_STABLE_VISUAL }
+    enum class RecoveryAction { NONE, READ_ONLY_RECHECK, VERIFY_STABLE_VISUAL, VERIFY_STABLE_UNREADABLE_OCR }
 
     /** Short-lived proof tied to the exact admitted observation, never a UI/send permit. */
     class VisualDeferralProof internal constructor(
@@ -22,12 +22,14 @@ internal object VisibleDraftContext {
     ) {
         val recoveryAction: RecoveryAction get() = when {
             accepted || !retryable -> RecoveryAction.NONE
+            visualProof != null && reason == "OCR_VISUAL_CONTENT_UNRESOLVED" -> RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR
             visualProof != null && reason == "CLASSIFIED_VISUAL_PENDING_CONTEXT" -> RecoveryAction.VERIFY_STABLE_VISUAL
             else -> RecoveryAction.READ_ONLY_RECHECK
         }
 
         fun stableVisualKeyFor(batch: ChatMessageBatch): List<String>? =
-            if (recoveryAction == RecoveryAction.VERIFY_STABLE_VISUAL) visualProof?.keyFor(batch) else null
+            if (recoveryAction == RecoveryAction.VERIFY_STABLE_VISUAL ||
+                recoveryAction == RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR) visualProof?.keyFor(batch) else null
     }
 
     private fun retry(reason: String, detail: String = reason) = Admission(false, true, reason, detail = detail)
@@ -102,6 +104,73 @@ internal object VisibleDraftContext {
             detail = "VISUAL_TAIL_NO_REPLYABLE_TEXT", visualProof = VisualDeferralProof(batch, key))
     }
 
+    /**
+     * UNKNOWN never becomes media or replyable text. Only a producer-proved failed content
+     * read of the exact crop with confirmed row ownership and direction can use pre-send
+     * deferral. Ordinary UNKNOWN and transport failures remain read-only.
+     */
+    private fun unreadableOcrAdmission(batch: ChatMessageBatch, rows: List<ChatMessage>): Admission {
+        val blocked = visualRetry("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED")
+        val latest = rows.firstOrNull() ?: return blocked
+        val index = latest.observationRowIndex ?: return blocked
+        if (batch.windowSessionKey.isNullOrBlank() || batch.observationBatchId.isBlank() ||
+            batch.status != MessageReadStatus.SUCCESS || batch.truncated || !batch.coordinateSpaceReliable ||
+            batch.ocrAdmissionDeferred || batch.ocrRetryableFailure || !batch.ocrAttempted ||
+            batch.ocrFailedTargetCount != 0 || batch.ocrAttemptedTargetCount != batch.ocrTargets.size ||
+            batch.ocrRecognizedTargetCount != batch.ocrAttemptedTargetCount ||
+            latest.type != ChatMessageType.UNKNOWN || latest.content != null ||
+            latest.contentQuality != MessageContentQuality.AMBIGUOUS ||
+            latest.direction != ChatMessageDirection.INCOMING ||
+            latest.directionEvidence == DirectionEvidence.AMBIGUOUS ||
+            !batch.hasCompleteEffectiveTail(latest) || !batch.hasCompleteEffectiveMessageSequence() ||
+            rows.any { it.direction == ChatMessageDirection.UNKNOWN ||
+                it.directionEvidence == DirectionEvidence.AMBIGUOUS ||
+                it.contentQuality == MessageContentQuality.FAILED }
+        ) return blocked
+        val row = batch.effectiveRows.singleOrNull { it.rowIndex == index } ?: return blocked
+        if (row.rowBounds != latest.bounds || row.contentType != ChatMessageType.UNKNOWN ||
+            row.direction != latest.direction || row.directionEvidence != latest.directionEvidence ||
+            row.contentQuality != latest.contentQuality ||
+            row.reason !in setOf(ChatMessageRowReason.FORMAL_MESSAGE_BODY,
+                ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY)
+        ) return blocked
+        val target = batch.ocrTargets.singleOrNull { it.rowIndex == index } ?: return blocked
+        if (!target.isMessageTextTarget || !target.bodyOwnershipConfirmed || target.rowBounds != latest.bounds ||
+            target.bodyBounds.isEmpty || target.bodyBounds.left < latest.bounds.left ||
+            target.bodyBounds.top < latest.bounds.top || target.bodyBounds.right > latest.bounds.right ||
+            target.bodyBounds.bottom > latest.bounds.bottom ||
+            target.explicitDirectionHint != ChatMessageDirection.INCOMING ||
+            target.explicitDirectionEvidence == DirectionEvidence.AMBIGUOUS ||
+            target.identityDirectionHint != ChatMessageDirection.INCOMING ||
+            batch.ocrTargets.any { it.isMessageTextTarget &&
+                rows.none { observed -> observed.observationRowIndex == it.rowIndex &&
+                    observed.bounds == it.rowBounds } }
+        ) return blocked
+        if (index in batch.ocrTextProjectionsByRowIndex || batch.ocrLineCountByRowIndex[index] != 1) return blocked
+        val tokens = batch.ocrTokensByRowIndex[index] ?: return blocked
+        val candidate = OcrTextProjection.isolatedTextCandidate(tokens) ?: return blocked
+        val marker = tokens.single { it.kind == OcrContentKind.PLACEHOLDER }
+        val proof = marker.unreadableVisualEvidence ?: return blocked
+        if (!proof.cropDigest.matches(Regex("[0-9a-f]{64}")) ||
+            tokens.any { it.isolatedTextEvidence != null || it.regionalTextEvidence != null ||
+                (it !== marker && it.unreadableVisualEvidence != null) }
+        ) return blocked
+        val raw = batch.ocrSampleTextByRowIndex[index] ?: return blocked
+        if (tokens.joinToString("") { it.text }.trim() != raw.trim()) return blocked
+        // The exact pixel digest stays in memory. Never retain hallucinated OCR words
+        // in the stability key. Changed crop, failure kind, row or visit resets it.
+        val key = listOf("UNREADABLE_OCR", batch.windowSessionKey.orEmpty(), proof.cropDigest,
+            proof.failure.name, latest.stableLogicalMessageId, index.toString(), latest.bounds.toString(),
+            target.bodyBounds.toString(), candidate.lineBounds.toString(), marker.symbolBounds.toString(),
+            marker.visualRegions.toString()) + rows.map { observed ->
+            listOf(observed.observationRowIndex, observed.bounds, observed.stableLogicalMessageId,
+                observed.direction, observed.type, observed.contentQuality,
+                if (observed.type == ChatMessageType.TEXT) observed.effectiveContentRevision else "").joinToString("|")
+        }
+        return Admission(false, true, "OCR_VISUAL_CONTENT_UNRESOLVED", detail = proof.failure.name,
+            visualProof = VisualDeferralProof(batch, key))
+    }
+
     // Legacy callers without a batch cannot upgrade AMBIGUOUS OCR evidence.
     fun eligible(message: ChatMessage): Boolean = message.isAiInputEligible &&
         message.directionEvidence != DirectionEvidence.AMBIGUOUS &&
@@ -129,7 +198,7 @@ internal object VisibleDraftContext {
         if (batch.truncated) return retry("MESSAGE_LIST_TRUNCATED")
         if (!batch.isLatestEffectiveMessage(latest)) return retry("LATEST_EFFECTIVE_ROW_UNCONFIRMED")
         if (latest.type == ChatMessageType.UNKNOWN)
-            return visualRetry("LATEST_VISUAL_CONTENT_OR_DIRECTION_UNCONFIRMED")
+            return unreadableOcrAdmission(batch, rows)
         if (latest.direction == ChatMessageDirection.OUTGOING) {
             if (batch.rowClassifications.isNotEmpty() && latest.directionEvidence == DirectionEvidence.AMBIGUOUS)
                 return retry("LATEST_TEXT_OR_DIRECTION_UNVERIFIED", "LATEST_DIRECTION_UNVERIFIED")

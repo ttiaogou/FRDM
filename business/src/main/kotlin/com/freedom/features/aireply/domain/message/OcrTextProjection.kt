@@ -267,6 +267,12 @@ data class OcrTextProjection(
             val textLines = ArrayList<String>()
             var omittedEmoji = false
             for ((index, parts) in groups) {
+                // A producer-declared content failure is only deferral evidence, never
+                // independent text evidence or an alternative route to AI input.
+                if (parts.any { it.unreadableVisualEvidence != null }) {
+                    excluded += index
+                    continue
+                }
                 val bounds = parts.first().lineBounds
                 val supported = bounds != null && bounds.right > bounds.left && bounds.bottom > bounds.top &&
                     parts.all { token ->
