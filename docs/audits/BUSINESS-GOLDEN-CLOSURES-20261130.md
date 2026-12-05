@@ -263,3 +263,10 @@
 - 现有共享消息读取协调器按同 visit、同窗口、完整有效尾部、明确来向与同一裁剪、失败类别独立计数，三次新观测后才允许原有预发送延期；变化、普通 UNKNOWN 或暂态读取清空连续性。私聊保存原未完成检查点后才 Back；招呼沿原行延期及返回门禁；无模型请求、无收据、无计数。下一轮按原有未完成任务/延期规则重访。
 - 回归：共享 `verifyUnreadableOcrRequiresThreeFreshExactCrops`；私聊 `verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(unreadableMixed = true)`；招呼 `verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(unreadableMixed = true)`。保留裸 UNKNOWN 与真实 OCR_FAILED 不提前返回断言。现有统一消息读取故障入口记录首次现场证据及后续独立失败；实际截图/节点树、返回及后续轮次真机复核 NOT_RUN。CI PENDING。
 - PP-DEV 增量同步第三批：基线 `0bd0775423f4b82474b86f0a99d7b5a0d7e1c260`，CI 47547926379 SUCCESS；来源 PP `4380d09d835443cbf38bfe60296814d8cc31cb9c`、`9f99e156836766e7b1ae922d8a7c6148239fe258`、`b267641018f288e461f3bd294ba8322c4461705f`（末次来源 CI 47536433646 / 47536433618 SUCCESS）。保留 DEV 的请求级日志回调、统一诊断来源及资源释放/缓存准入边界；共享黄金入口使用 DEV 现有调度夹具，私聊 unreadableMixed 场景归现有 verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount。原测试和安全断言保留，组件回归证据映射更新。未改指纹、手势、默认配置、插件接口、独立观测出口及架构检测规则。目标 CI PENDING；真机与独立退化执行 NOT_RUN。
+
+## G-BROWSE 回归事故：图片阅读完成后返回阻塞（incident-435）
+
+- PP-DEV 修复前基线 `74c99c456cb96f95df4221e934027ce9b9c9713c`，Freedom CI 47548645799 SUCCESS；PP 原返回行为参考 `b267641018f288e461f3bd294ba8322c4461705f`。真机证据：单图阅读完成、IMAGE_READING_SUSPENDED、恢复稳定计数持续 0/2，未提交 BACK；故障截图及脱敏节点树未见展开评论。首次阻断具体布尔条件及运行 APK 对应 SHA 未确认，不推断真实浮窗或具体窗口冲突。
+- 用户授权调整评论子业务契约：未触发评论时保留 PP 原详情返回；触发时原丰富度、入口动作收据及安全区域阅读保留，结束后交还同一主详情 BACK，不再要求独立关闭评论或关闭样本。已确认自动打开的同一 visit 仅复用原窗口绑定授权执行主 BACK；用户操作撤销归属；真实未归属遮挡、独立弹窗、旧代次、未确认动作及返回列表位置不符仍由原安全门禁阻断。图片专用正面遮挡判断限于尚待翻阅的图片，不参与已完成阅读的 BACK 或统一恢复样本。视频原返回链不变。
+- 现有 AndroidBrowseWorkflowReturnTest 支撑 G-BROWSE：低热单图且辅助活动窗口不可用时走主返回、已确认评论安全滑动至底部后单次主 BACK、评论正文缺失不伪称读到底、实际遮挡及未确认打开不误执行、原位置确认后才继续。旧两次 BACK 契约经授权替换为单次主 BACK；原真实遮挡、滚动结果、操作权限及位置确认保护保留。同步现有 A04 结构检查及能力证据映射，不新增文件或测试入口。
+- 目标 CI PENDING；设备 NOT_RUN。夹具模拟一次系统 BACK 返回原列表，不证明真实 Android 在评论展开时 GLOBAL_ACTION_BACK 的行为；必须真机核实。未执行独立退化注入。

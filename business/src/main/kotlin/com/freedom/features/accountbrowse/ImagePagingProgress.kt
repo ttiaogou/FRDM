@@ -82,7 +82,7 @@ data class ImageReadingProgress(
 }
 
 /** Owned by the original image visit; not a new task or a global popup permit. */
-enum class ImageCommentReadingStage { OPENING, READING, CLOSING, DONE, ABANDONED }
+enum class ImageCommentReadingStage { OPENING, READING, DONE, ABANDONED }
 
 data class ImageCommentReadingProgress(
     val request: BrowseContentRequest,
@@ -92,9 +92,12 @@ data class ImageCommentReadingProgress(
     val dispatched: Boolean = false,
     val completed: Boolean = false,
     val deadlineAt: Long = 0L,
-    val closedSamples: Int = 0,
-    val closeCommandId: String? = null
+    val closedSamples: Int = 0
 ) {
+    // A visit-bound authorization for the parent's normal BACK, not a separate sheet-close transaction.
+    val returnCommandId: String get() = "accountbrowse-detail-comment-return-$openCommandId"
+    val ownsReturn: Boolean get() = stage == ImageCommentReadingStage.DONE && dispatched && completed
+
     fun matches(content: BrowseContentEvidence.Image): Boolean {
         val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
         return content.request == request && index.position == position &&

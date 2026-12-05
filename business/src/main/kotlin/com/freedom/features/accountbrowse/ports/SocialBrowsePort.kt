@@ -240,9 +240,9 @@ interface SocialBrowsePort {
     /** Optional fresh business evidence, independent of page identity and BACK eligibility. */
     fun readImageIndex(expectedFingerprint: String): ImageIndexReadResult =
         ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NOT_SUPPORTED)
-    /** Positive physical obstruction only; independent of optional content/heat capture.
-     * The caller must still use the existing page, popup and operation-authority gates. */
-    fun hasImageNavigationObstruction(window: WindowRef): Boolean = false
+    /** Positive physical obstruction for pending image paging only, independent of optional content.
+     * Window identity and write authorization remain with the existing page and gateway gates. */
+    fun hasImageNavigationObstruction(page: BrowsePageEvidence): Boolean = false
     /** Structural observation for an already started image-comment transaction.
      * No payload or global write authority is implied by this read. */
     fun readImageCommentStructure(request: BrowseContentRequest): BrowseContentEvidence =

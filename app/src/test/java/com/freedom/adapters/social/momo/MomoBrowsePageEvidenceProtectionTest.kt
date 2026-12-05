@@ -445,17 +445,19 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
-    fun ownedImageCommentsScrollToEndThenCloseAndRestoreOriginalImageBeforeFeedBack() {
+    fun ownedImageCommentsScrollToEndThenUseSingleDetailBack() {
         verifyWorkflowReturn(openImageCard = true, readImageComments = true)
     }
 
     @Test
     fun lowHeatWithKnownCommentsDoesNotOpenCommentSheet() {
         verifyWorkflowReturn(openImageCard = true, knownLowHeatComments = true)
+        verifyWorkflowReturn(openImageCard = true, singleImage = true, knownLowHeatComments = true,
+            missingAuxWindowAfterImagePlan = true)
     }
 
     @Test
-    fun structurallyOwnedLoadingSheetClosesWithoutFakingReadingCompletion() {
+    fun structurallyOwnedLoadingSheetReturnsWithoutFakingReadingCompletion() {
         verifyWorkflowReturn(openImageCard = true, readImageComments = true, commentBodyUnavailable = true)
     }
 
@@ -504,7 +506,8 @@ class AndroidBrowseWorkflowReturnTest {
         imageEvidenceFailure: BrowseContentUnavailable? = null,
         textEvidenceFailure: BrowseContentUnavailable? = null,
         knownLowHeatComments: Boolean = false,
-        commentBodyUnavailable: Boolean = false
+        commentBodyUnavailable: Boolean = false,
+        missingAuxWindowAfterImagePlan: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -541,7 +544,7 @@ class AndroidBrowseWorkflowReturnTest {
         val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
         var rejectNextSchedule = false
         lateinit var workflow: AndroidAccountBrowseWorkflow
-        var retiredCloseCommand: String? = null
+        var observedObstruction = false
         val scheduler = object : TaskScheduler {
             override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
                 if (rejectNextSchedule) {
@@ -557,7 +560,11 @@ class AndroidBrowseWorkflowReturnTest {
         val gateway = strictPort(AccessibilityGateway::class.java) { name, args ->
             when (name) {
                 "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
-                "currentGestureWindow" -> if (page == feed) feedWindow else imageWindow
+                "currentGestureWindow" -> when {
+                    page == feed -> feedWindow
+                    missingAuxWindowAfterImagePlan && imageContentReads > 0 -> null
+                    else -> imageWindow
+                }
                 "isWindowCurrent" -> args.single() == if (page == feed) feedWindow else imageWindow
                 "performGlobalAction" -> {
                     val action = args[0] as GlobalAccessibilityAction
@@ -566,21 +573,18 @@ class AndroidBrowseWorkflowReturnTest {
                     if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
                         assertEquals(3, args.size)
                         assertEquals(imageWindow, args[1])
-                        val closeId = args[2] as String
-                        val scope = requireNotNull(workflow.imageCommentReadinessScope(closeId, false))
-                        assertEquals(closeId, scope.comment.closeCommandId)
+                        val returnId = args[2] as String
+                        val scope = requireNotNull(workflow.imageCommentReadinessScope(returnId, false))
+                        assertTrue(scope.comment.ownsReturn)
+                        assertEquals(returnId, scope.comment.returnCommandId)
                         assertNull(scope.scroll)
-                        assertNull(workflow.imageCommentReadinessScope("wrong-close-command", false))
+                        assertNull(workflow.imageCommentReadinessScope("wrong-return-command", false))
                         assertNull(workflow.imageCommentReadinessScope(null, false))
-                        retiredCloseCommand = closeId
                         assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
                         assertEquals(2, imageIndex)
                         overlayState = ImageCommentOverlay.CLOSED
-                    } else {
-                        assertEquals(1, args.size)
-                        retiredCloseCommand?.let { assertNull(workflow.imageCommentReadinessScope(it, false)) }
-                        page = feed // Only the platform result changes the visible page.
-                    }
+                    } else assertEquals(1, args.size)
+                    page = feed // The single parent BACK changes the platform page.
                     true
                 }
                 else -> error("Unexpected gateway call: $name")
@@ -594,17 +598,28 @@ class AndroidBrowseWorkflowReturnTest {
                 "isDetailActivity" -> args.single() == detail.activityClass
                 "isImageBrowserActivity" -> openImageCard && args.single() == detail.activityClass
                 "isVideoViewerActivity" -> false
-                "inspectPage" -> page
+                "inspectPage" -> {
+                    // Model the common page inspector rejecting an actual unowned obstruction.
+                    // A single image never runs the paging-specific check.
+                    if (lateObstruction && singleImage && page == detail &&
+                        workflow.phase == AccountBrowsePhase.DETAIL_DWELL) {
+                        overlayState = ImageCommentOverlay.OPEN
+                        observedObstruction = true
+                    }
+                    if (page == detail && observedObstruction && overlayState == ImageCommentOverlay.OPEN)
+                        page.copy(pageKind = BrowsePageKind.UNKNOWN, confidence = 0, reason = "页面遮挡")
+                    else page
+                }
                 "inspectPopup" -> null
                 "hasImageNavigationObstruction" -> {
-                    assertEquals(imageWindow, args.single())
+                    assertEquals(detail, args.single())
                     imageObstructionReads++
-                    // The first physical check succeeds; the last fresh pre-action check
-                    // observes a newly visible sheet, independent of content availability.
                     if (lateObstruction && imageObstructionReads == 2) overlayState = ImageCommentOverlay.OPEN
-                    overlayState == ImageCommentOverlay.OPEN
+                    (overlayState == ImageCommentOverlay.OPEN).also { if (it) observedObstruction = true }
                 }
-                "inspectDetail" -> DetailEvidence(page == feed, page == detail, detail.fingerprint, "FRESH_READ")
+                "inspectDetail" -> DetailEvidence(page == feed,
+                    page == detail && !(observedObstruction && overlayState == ImageCommentOverlay.OPEN),
+                    detail.fingerprint, "FRESH_READ")
                 "selectVisibleFeedCard" -> {
                     cardSelections++
                     FeedSelectionResult(FeedCardCandidate(cardBounds, "image-card", feedWindow, cardBounds),
@@ -898,7 +913,7 @@ class AndroidBrowseWorkflowReturnTest {
             if (longImageVisit) readingClock += 45_000L
             step()
             assertEquals(1, imageContentReads)
-            assertEquals(2, imageObstructionReads)
+            assertEquals(if (singleImage) 0 else 2, imageObstructionReads)
             assertEquals(ImageCommentOverlay.OPEN, overlayState)
             assertTrue(actions.isEmpty())
             assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe })
@@ -906,7 +921,7 @@ class AndroidBrowseWorkflowReturnTest {
             assertFalse(runtime.canExecuteAutomaticStep())
             return
         }
-        if (openImageCard) {
+        if (openImageCard && !singleImage) {
             if (longImageVisit) readingClock += 45_000L
             if (!recoverObstruction) {
                 assertTrue("First image is read before any swipe",
@@ -941,7 +956,7 @@ class AndroidBrowseWorkflowReturnTest {
                 scheduledDelays.last() in if (readImageComments) 2_000L..4_000L else 1_500L..3_000L)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
-        } else {
+        } else if (!openImageCard) {
             step() // Read current content and wait according to the initial score.
             if (textEvidenceFailure != null) step() // One bounded retry before safe fallback.
 
@@ -1010,7 +1025,8 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(2, imageIndex)
             assertEquals(1, imageVisits.size)
             assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_OPEN_CONFIRMED" })
-            assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_CLOSED" && it.reason == "ORIGINAL_IMAGE_RESTORED" })
+            assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_READING_ENDED" && it.reason == "HANDOFF_TO_DETAIL_RETURN" })
+            assertFalse(diagnostics.any { it.result == "IMAGE_COMMENT_CLOSED" })
         } else step()
         if (textEvidenceFailure != null) {
             assertTrue(diagnostics.any { it.result == "DETAIL_READING_WAIT" && it.reason == textEvidenceFailure.name })
@@ -1026,7 +1042,8 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(imageObstructionReads > 0)
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }
-        val expectedBacks = List(if (readImageComments) 2 else 1) { GlobalAccessibilityAction.BACK }
+        if (singleImage) assertEquals(0, imageObstructionReads)
+        val expectedBacks = listOf(GlobalAccessibilityAction.BACK)
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(expectedBacks, actions)
         if (bottomNoMotion) {

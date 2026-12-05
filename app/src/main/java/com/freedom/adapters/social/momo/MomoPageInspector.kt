@@ -1030,13 +1030,16 @@ internal class MomoPageInspector(
     /**
      * Targeted lookup for a physically visible comment sheet. Unlike reading evidence,
      * it needs no counts, payload, title, footer or complete tree. A positive match
-     * only vetoes underlying navigation; it never grants write authority.
+     * only vetoes underlying image actions; it never grants write authority.
      */
-    fun hasVisibleImageCommentObstruction(root: AccessibilityNodeInfo, window: WindowRef): Boolean {
+    fun hasVisibleImageCommentObstruction(root: AccessibilityNodeInfo): Boolean {
+        val packageName = root.packageName?.toString().orEmpty()
+        val windowId = root.windowId
+        if (packageName != config.targetPackage || windowId < 0) return false
         val rootBounds = Rect()
         root.getBoundsInScreen(rootBounds)
         for (id in listOf("comment_layout", "list_view_feed_comment")) {
-            val viewId = "${window.packageName}:id/$id"
+            val viewId = "$packageName:id/$id"
             val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(viewId).orEmpty() }
                 .getOrDefault(emptyList())
             try {
@@ -1044,8 +1047,8 @@ internal class MomoPageInspector(
                     runCatching {
                         val bounds = Rect()
                         node.getBoundsInScreen(bounds)
-                        node.viewIdResourceName == viewId && node.windowId == window.windowId &&
-                            node.packageName?.toString() == window.packageName &&
+                        node.viewIdResourceName == viewId && node.windowId == windowId &&
+                            node.packageName?.toString() == packageName &&
                             isVisibleCommentObstruction(node.isVisibleToUser,
                                 ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
                                 ScreenRect(rootBounds.left, rootBounds.top, rootBounds.right, rootBounds.bottom))

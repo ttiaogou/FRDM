@@ -446,7 +446,7 @@ internal class MomoSocialAdapter(
         commandId: String? = null
     ): TargetAppPageReadiness {
         // A visible comment sheet is never a generic image action target. A bound
-        // action must match the business owner's exact pending scroll/close receipt.
+        // action must match the owner's pending scroll or completed visit's detail return.
         inspectBrowseCommentReadiness(root, currentActivity, mode, commandId, observation = false)?.let { return it }
         return pageInspectionComponents.gestureReadinessInspector.inspect(
             root, currentActivity, mode,
@@ -473,28 +473,35 @@ internal class MomoSocialAdapter(
     ): TargetAppPageReadiness? {
         // Reserved exact child-action IDs must never fall through to ordinary
         // page readiness, including after the owner or the sheet has disappeared.
-        val childCommand = commandId?.startsWith("accountbrowse-detail-comment-scroll-") == true ||
-            commandId?.startsWith("accountbrowse-detail-comment-close-") == true
+        val returnCommand = commandId?.startsWith("accountbrowse-detail-comment-return-") == true
+        val childCommand = commandId?.startsWith("accountbrowse-detail-comment-scroll-") == true || returnCommand
         fun blocked(reason: String) = TargetAppPageReadiness(false, reason, retryable = true)
         if (mode != RunMode.ACCOUNT_BROWSE || !isImageBrowserActivity(activity))
             return if (childCommand) blocked("Image comment command outside its page") else null
         val scope = browseCommentScope(commandId, observation)
         if (childCommand && scope == null) return blocked("Image comment command ownership expired")
+        val inspector = browseComponents.pageInspector
+        // For the ordinary image path, use the root already supplied by the common
+        // inspector. A hidden/absent sheet must not trigger a second window lookup.
+        val visible = inspector.hasVisibleImageCommentObstruction(root)
+        if (!visible && !childCommand) return null
         val window = accessibilityGateway.currentGestureWindow()
-            ?: return if (scope != null || childCommand) blocked("Image comment window unavailable") else null
+            ?: return blocked("Image comment window unavailable")
         if (window.activityClass != activity || window.packageName != targetPackage ||
             root.windowId != window.windowId || root.packageName?.toString() != window.packageName ||
             !accessibilityGateway.isWindowCurrent(window)
         ) return blocked("Image comment window changed")
-        val inspector = browseComponents.pageInspector
-        val visible = inspector.hasVisibleImageCommentObstruction(root, window)
-        if (!visible) {
-            // The close or scroll command must not fall through to ordinary image
-            // readiness when the sheet has already disappeared.
-            return if (scope != null && !observation) blocked("Owned image comment sheet disappeared") else null
-        }
         if (scope == null || scope.comment.request.window != window ||
             observedDialogWindowIdFor(window) != null) return blocked("Image comment sheet has no current action scope")
+        // The finished visit returns via the parent's existing BACK. No sheet closure,
+        // comment payload, or extra structure confirmation is a return prerequisite.
+        if (scope.comment.ownsReturn && (observation || returnCommand)) {
+            val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(root, activity, mode)
+            return if (accessibilityGateway.isWindowCurrent(window) &&
+                observedDialogWindowIdFor(window) == null && browseCommentScope(commandId, observation) == scope
+            ) readiness else blocked("Image detail return scope changed")
+        }
+        if (!visible) return blocked("Owned image comment sheet disappeared")
         val evidence = (if (scope.scroll == null)
             inspector.readImageCommentStructure(root, scope.comment.request)
         else inspector.readBrowseContent(root, scope.comment.request)) as? BrowseContentEvidence.Image
@@ -1149,26 +1156,20 @@ internal class MomoSocialAdapter(
             } ?: ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED)
         }.getOrElse { ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED) }
 
-    override fun hasImageNavigationObstruction(window: WindowRef): Boolean {
-        if (!accessibilityGateway.isWindowCurrent(window)) return true
-        // This is a positive obstruction observation, not a complete sheet/content
-        // proof or a replacement for common READY. A missing optional subtree cannot
-        // turn the already confirmed image page into UNKNOWN.
-        val observed = runCatching {
+    override fun hasImageNavigationObstruction(page: BrowsePageEvidence): Boolean {
+        // Only a positive, live same-window sheet can obstruct pending image paging.
+        // Missing/mismatched observations are handled by existing identity and dispatch gates,
+        // not relabelled as a comment obstruction.
+        return runCatching {
             rootAccess.withActiveTargetRoot { root, current ->
-                if (current != window || !accessibilityGateway.isWindowCurrent(current) ||
-                    observedDialogWindowIdFor(current) != null) return@withActiveTargetRoot true
-                if (!isImageBrowserActivity(current.activityClass) ||
-                    root.windowId != current.windowId || root.packageName?.toString() != targetPackage
-                ) return@withActiveTargetRoot true
-                val obstruction = browseComponents.pageInspector.hasVisibleImageCommentObstruction(root, current)
-                obstruction || !accessibilityGateway.isWindowCurrent(current) ||
-                    observedDialogWindowIdFor(current) != null
-            }
-        }.getOrNull()
-        // An unavailable optional lookup is not evidence of a changed activity.
-        // The existing mandatory page and gateway gates still independently authorize all writes.
-        return observed == true || !accessibilityGateway.isWindowCurrent(window)
+                current.packageName == page.packageName && current.windowId == page.windowId &&
+                    isImageBrowserActivity(current.activityClass) &&
+                    accessibilityGateway.isWindowCurrent(current) &&
+                    MomoWindowPageFingerprint.windowIdentity(current, targetPackage, BrowsePageKind.IMAGE_VIEWER.name) == page.fingerprint &&
+                    browseComponents.pageInspector.hasVisibleImageCommentObstruction(root) &&
+                    accessibilityGateway.isWindowCurrent(current)
+            } == true
+        }.getOrDefault(false)
     }
 
     override fun readImageCommentStructure(request: BrowseContentRequest): BrowseContentEvidence {
