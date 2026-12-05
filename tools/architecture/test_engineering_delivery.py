@@ -222,7 +222,7 @@ def source_inventory(production, reference_texts):
 
 WORKFLOW = ROOT / ".github/workflows/android-build.yml"
 SIGNING = ROOT / "tools/ci/development-signing.sh"
-TRUSTED = "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}"
+TRUSTED = "${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}"
 CODEQL_RELEASE_SCOPE = "${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/PP' || startsWith(github.ref, 'refs/tags/'))) || github.event_name == 'release' }}"
 PUBLISH_SCOPE = "${{ github.event_name == 'push' && github.ref == 'refs/heads/PP' }}"
 
@@ -586,6 +586,9 @@ class ApkDeliveryTest(unittest.TestCase):
             (":ocr-plugin:testDebugUnitTest", ":ocr-plugin:assembleDebug"),
             ("    name: Freedom-verified-apks\n", "    name: Freedom-debug-apk-candidate\n"),
             (TRUSTED, "${{ always() }}"),
+            (TRUSTED, "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}"),
+            (TRUSTED, TRUSTED.replace("refs/heads/PP-DEV", "refs/heads/untrusted")),
+            (TRUSTED, TRUSTED.replace("github.event_name != 'pull_request' && ", "")),
             ("FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}", "FREEDOM_DEV_KEYSTORE_BASE64: invalid"),
         ):
             self.assertIn(old, source)

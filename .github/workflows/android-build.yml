@@ -167,7 +167,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Restore optional development signing key
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         env:
           FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
@@ -178,12 +178,12 @@ jobs:
           gradle --no-daemon --build-cache :app:assembleDebug
 
       - name: Verify APK signature (fixed certificate when configured)
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Freedom candidate APK
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: Freedom-debug-apk-candidate
@@ -232,7 +232,7 @@ jobs:
             freedom-ocr-${{ runner.os }}-
 
       - name: Restore optional development signing key
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         env:
           FREEDOM_DEV_KEYSTORE_BASE64: ${{ secrets.FREEDOM_DEV_KEYSTORE_BASE64 }}
@@ -246,12 +246,12 @@ jobs:
             :ocr-plugin:assembleDebug
 
       - name: Verify APK signature (fixed certificate when configured)
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         shell: bash
         run: bash tools/ci/development-signing.sh verify ocr-plugin/build/outputs/apk/debug/ocr-plugin-debug.apk
 
       - name: Upload OCR plugin candidate APK
-        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/PP' }}
+        if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/PP' || (github.ref == 'refs/heads/PP-DEV' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
         uses: actions/upload-artifact@v4
         with:
           name: Freedom-OCR-plugin-debug-apk-candidate
