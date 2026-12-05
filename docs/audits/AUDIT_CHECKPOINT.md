@@ -2,6 +2,8 @@
 
 ## 动态浏览子业务职责与丰富度采集 · DB-D
 
+- 返工提交 `4f1a6275ce898bc73ec42b94063146ab562d781c` 的 CI [47561756402](https://github.com/ttiaogou/FRDM/actions/runs/47561756402) FAILURE：架构及两 APK 构建通过，模块测试仅 `lateHeatOpensCommentsWithoutRestartingImageVisit` 失败（首图停留断言）。夹具初始 2 图、2 赞、评论数未知，评分约 7.30 属 LOW；后续评论数 129 才使热度为 MEDIUM。原测试以是否最终阅读评论推断初始 MEDIUM 停留，造成重叠区间之外的合法 LOW 样本失败。仅修正原测试按初始证据断言精确评级和停留区间，新增同 visit 评级不重建、迟到热度决策关联断言；不改变生产算法、随机节律、安全或原业务闭环。纠正提交 CI PENDING，设备 NOT_RUN。
+
 - DB 专项针对性返工基线 `334345fb05da2052f367ff2a78ec21afbf4300c0`，原最终 CI [47560390740](https://github.com/ttiaogou/FRDM/actions/runs/47560390740) SUCCESS。复核确认四个缺口：详情恢复双样本通过但旧指纹未退役、部分采集失败没有覆盖既有有界重读、部分样本签名可能误验滑动/底部、初始图片请求缺失后不能绑定原 visit。返工仅在 AccountBrowseRuntime 原所有者和 ImageReadingProgress 中修复：已确认的新详情绑定退役旧子业务及未决动作，不改原列表检查点、不重放；每屏复用一次补采，部分节点只参与评分；滑动及底部验证须完整同窗证据（独立计数缺失不等同扫描不完整）；原 visit/run/指纹内补齐缺失图片请求，既有计划/进度/停留不变。B03 原主入口扩充四项独立回归，无新增文件、无规范或公共写权修改。最终返工 CI PENDING、设备 NOT_RUN；不得将旧 CI 或夹具当作新版本真机验收。
 
 - 基线 `c7619f21b106f2b8e726da300569a0e0d365cc79`，生产验收提交 `f4f634dd25aacce2d5faaa0fb381b735e21d1c1f`。本提交仅补 B03 已有入口用例、证据映射和治理。最终 CI 按本提交实际 SHA 回读。

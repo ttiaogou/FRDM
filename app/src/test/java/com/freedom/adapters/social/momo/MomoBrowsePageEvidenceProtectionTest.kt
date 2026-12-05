@@ -1024,10 +1024,20 @@ class AndroidBrowseWorkflowReturnTest {
             return
         }
         if (openImageCard && !singleImage) {
+            // The late-heat fixture starts with 2 images, 2 likes and unknown comments:
+            // LOW. Only initially known 129 comments produce MEDIUM. Late heat may
+            // enable comments but must not replace the original reading plan or tier.
+            val expectedTier = if (readImageComments && !heatArrivesAfterPlanning) "MEDIUM" else "LOW"
+            val expectedImageDwell = if (expectedTier == "MEDIUM") 2_000L..4_000L else 1_500L..3_000L
+            val started = diagnostics.single { it.result == "IMAGE_READING_STARTED" }
+            assertTrue(started.inputOriginEvidence.orEmpty().contains("tier=$expectedTier;"))
+            if (heatArrivesAfterPlanning) {
+                assertTrue(started.inputOriginEvidence.orEmpty().contains("commentsKnown=false;"))
+            }
             if (longImageVisit) readingClock += 45_000L
             if (!recoverObstruction) {
                 assertTrue("First image is read before any swipe",
-                    scheduledDelays.last() in if (readImageComments) 2_000L..4_000L else 1_500L..3_000L)
+                    scheduledDelays.last() in expectedImageDwell)
             }
             step() // Production image swipe request and completed callback.
             assertEquals(deferredTaps + 2, requests.size)
@@ -1054,8 +1064,10 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
             val reading = diagnostics.single { it.result == "IMAGE_READING_WAIT" }
             assertEquals(requests.last().id, reading.actionId)
+            assertTrue(reading.inputOriginEvidence.orEmpty().contains("tier=$expectedTier;"))
+            assertEquals(started.traceId, reading.traceId)
             assertTrue("Last confirmed image is read before BACK",
-                scheduledDelays.last() in if (readImageComments) 2_000L..4_000L else 1_500L..3_000L)
+                scheduledDelays.last() in expectedImageDwell)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
         } else if (!openImageCard) {
@@ -1111,6 +1123,11 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(ImageCommentOverlay.OPEN, overlayState)
             assertEquals(1, requests.count { it.id.startsWith("accountbrowse-detail-comment-open-") })
             assertTrue(actions.isEmpty())
+            if (heatArrivesAfterPlanning) {
+                val decision = diagnostics.single { it.result == "IMAGE_COMMENT_DECISION" }
+                assertTrue(decision.inputOriginEvidence.orEmpty().contains("commentsKnown=true;eligible=true;"))
+                assertEquals(diagnostics.single { it.result == "IMAGE_READING_STARTED" }.traceId, decision.traceId)
+            }
             if (unconfirmedCommentOpen) {
                 step()
                 assertTrue(actions.isEmpty())
