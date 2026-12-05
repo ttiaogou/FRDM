@@ -82,6 +82,29 @@ class EventAssistedDebouncerTest {
         assertEquals(300L, scheduler.nextDelay())
     }
 
+    @Test
+    fun rejectedScheduleClearsBurstStateWithoutRetainingAHandle() {
+        var reject = true
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                if (reject) throw java.util.concurrent.RejectedExecutionException("looper stopped")
+                return ScheduledTask {}
+            }
+        }
+        val debouncer = EventAssistedDebouncer(scheduler, 300L, 1_200L, { 1_000L }) {}
+
+        try {
+            debouncer.signal()
+            error("rejected schedule must propagate")
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            assertFalse(debouncer.isPending())
+        }
+
+        reject = false
+        debouncer.signal()
+        assertTrue(debouncer.isPending())
+    }
+
     private class FakeScheduler : TaskScheduler {
         private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
         private val entries = ArrayList<Entry>()

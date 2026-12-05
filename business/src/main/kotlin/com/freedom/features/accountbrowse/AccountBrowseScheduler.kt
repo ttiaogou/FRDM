@@ -53,6 +53,12 @@ internal class AccountBrowseScheduler(
             }
         } catch (error: Throwable) {
             trace("SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")
+            if (activeToken == token) {
+                activeTrace = null
+                activeToken = null
+                scheduledTask = null
+                pending = false
+            }
             throw error
         }
         trace("SCHEDULE_ACCEPTED", "SCHEDULER_RETURNED")

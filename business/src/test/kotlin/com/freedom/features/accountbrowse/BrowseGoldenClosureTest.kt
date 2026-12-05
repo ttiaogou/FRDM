@@ -1767,6 +1767,32 @@ class AccountBrowseSchedulerTest {
         assertEquals(2, scheduler.tasks.size)
     }
 
+    @Test
+    fun schedulerRejectionClearsThePendingBrowseHandleAndCanBeRetried() {
+        var reject = true
+        val queued = mutableListOf<() -> Unit>()
+        val rejecting = object : com.freedom.core.runtime.TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): com.freedom.core.runtime.ScheduledTask {
+                if (reject) throw java.util.concurrent.RejectedExecutionException("looper stopped")
+                queued += task
+                return com.freedom.core.runtime.ScheduledTask { queued.remove(task) }
+            }
+        }
+        val browseScheduler = AccountBrowseScheduler(rejecting, canSchedule = { true }) {}
+
+        try {
+            browseScheduler.schedule(100L)
+            throw AssertionError("rejected schedule must propagate")
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            assertEquals("pending=false,token=NONE", browseScheduler.diagnosticState())
+        }
+
+        reject = false
+        browseScheduler.schedule(100L)
+        assertEquals("pending=true,token=2", browseScheduler.diagnosticState())
+        assertEquals(1, queued.size)
+    }
+
 
 
 }

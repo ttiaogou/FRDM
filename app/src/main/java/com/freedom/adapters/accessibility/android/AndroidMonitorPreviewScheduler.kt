@@ -15,6 +15,7 @@ internal class AndroidMonitorPreviewScheduler(
     /** Replace any pending request and run one scan after the established debounce. */
     fun scheduleBrowseScan() {
         pendingTask?.cancel()
+        pendingTask = null
         pendingTask = scheduler.schedule(debounceMillis) {
             pendingTask = null
             if (isBrowseRunActive()) scanActiveWindow()

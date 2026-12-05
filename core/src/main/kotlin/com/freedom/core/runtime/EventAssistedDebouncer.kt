@@ -29,20 +29,29 @@ class EventAssistedDebouncer(
         val remaining = (maxWaitMs - elapsed).coerceAtLeast(0L)
         val delay = minOf(quietPeriodMs, remaining)
         scheduled?.cancel()
+        scheduled = null
         generation += 1L
         val expectedGeneration = generation
-        val candidate = scheduler.schedule(delay) {
-            val shouldRun = synchronized(this) {
-                if (expectedGeneration != generation) {
-                    false
-                } else {
-                    scheduled = null
-                    firstSignalAtMillis = null
-                    generation += 1L
-                    true
+        val candidate = try {
+            scheduler.schedule(delay) {
+                val shouldRun = synchronized(this) {
+                    if (expectedGeneration != generation) {
+                        false
+                    } else {
+                        scheduled = null
+                        firstSignalAtMillis = null
+                        generation += 1L
+                        true
+                    }
                 }
+                if (shouldRun) task()
             }
-            if (shouldRun) task()
+        } catch (error: Throwable) {
+            if (expectedGeneration == generation) {
+                firstSignalAtMillis = null
+                generation += 1L
+            }
+            throw error
         }
         // A scheduler is allowed to execute a zero-delay callback synchronously. Do not retain
         // an already-completed handle if that happened before schedule() returned.

@@ -2540,9 +2540,23 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "if (!isReadRequestAllowed() || requestInFlight) return false",
           "ocrInFlight = true", "if (generation == requestGeneration && requestInFlight)",
           "closeRead()", "onResult(batch, revalidate || batch.status == MessageReadStatus.WINDOW_STALE)")
-    order(coordinator, "val scheduledTimeout = scheduler.schedule(timeoutMs)", "timeoutTask = scheduledTimeout",
+    order(coordinator, "val scheduledTimeout = try", "timeoutTask = scheduledTimeout",
           "requestGeneration += 1L", "closeRead()", "pendingSnapshot = null",
           "messagePort.invalidateOcrRecognitionReuse()", "timedOut(timeoutMs)")
+    coordinator_source = code_by_path.get(coordinator, "")
+    timeout_schedule = coordinator_source.split("val scheduledTimeout = try", 1)[-1].split(
+        "timeoutTask = scheduledTimeout", 1)[0]
+    rejected_timeout = timeout_schedule.split("} catch (_: Throwable) {", 1)[-1]
+    if not all(token in rejected_timeout for token in (
+            "activeReadTrace = null", "requestGeneration += 1L", "closeRead()", "pendingSnapshot = null",
+            "messagePort.invalidateOcrRecognitionReuse()", "runCatching { failed() }", "return false")):
+        issues.append(f"L10 rejected timeout must invalidate the read before returning false: {coordinator}")
+    rejected_delivery = coordinator_source.split("scheduler.schedule(0L, deliver)", 1)[-1].split(
+        "runCatching { failed() }", 1)[0]
+    if not all(token in rejected_delivery for token in (
+            "activeReadTrace = null", "requestGeneration += 1L", "closeRead()", "pendingSnapshot = null",
+            "messagePort.invalidateOcrRecognitionReuse()")):
+        issues.append(f"L10 rejected callback delivery must invalidate the read: {coordinator}")
     order(coordinator, "fun completeRequest(", None,
           "expectedGeneration != requestGeneration || !requestInFlight", "closeRead()",
           "isResultCurrent(requestedSnapshot, batch, activeSnapshot)", "onValidatedResult(",

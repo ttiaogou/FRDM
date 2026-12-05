@@ -6356,6 +6356,25 @@ class ChatMessageReadCoordinatorTest {
         assertTrue(scheduler.pendingDelays().isEmpty())
     }
 
+    @Test
+    fun rejectedTimeoutScheduleClosesReadBeforeAdapterDispatch() {
+        val snapshot = snapshot("scheduler-rejected")
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask =
+                throw java.util.concurrent.RejectedExecutionException("looper stopped")
+        }
+        val port = SharedTestMessagePort()
+        var failures = 0
+        val coordinator = coordinator(scheduler = scheduler, port = port, inspect = { snapshot },
+            onFailure = { failures++ })
+
+        assertFalse(coordinator.requestOcr(snapshot, 10, onTimeout = {}, onFailure = { failures++ }) { _, _ -> })
+        assertEquals(1, failures)
+        assertFalse(coordinator.isInFlight)
+        assertNull(port.pendingCallback)
+        assertTrue(port.requestedSnapshots.isEmpty())
+    }
+
 
 
     @Test

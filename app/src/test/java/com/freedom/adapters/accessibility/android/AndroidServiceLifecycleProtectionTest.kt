@@ -512,6 +512,32 @@ class AndroidForegroundActivityRecoveryCoordinatorTest {
     }
 
     @Test
+    fun rejectedActivityProbeClearsRecoveryLatchSoLifecycleCanRearmIt() {
+        var reject = true
+        val acceptedScheduler = FakeScheduler()
+        val scheduler = object : TaskScheduler {
+            override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                if (reject) throw java.util.concurrent.RejectedExecutionException("looper stopped")
+                return acceptedScheduler.schedule(delayMillis, task)
+            }
+        }
+        val recovery = AndroidForegroundActivityRecoveryCoordinator(
+            scheduler, { true }, { "" }, { ActivityIdentityProbeResult.Proven(proof) }, { true }
+        )
+
+        try {
+            recovery.ensureStarted()
+            throw AssertionError("rejected probe must propagate")
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            assertEquals(0, acceptedScheduler.pendingCount)
+        }
+
+        reject = false
+        recovery.ensureStarted()
+        assertEquals(1, acceptedScheduler.pendingCount)
+    }
+
+    @Test
     fun windowIdentityChangeResetsFirstSample() {
         val scheduler = FakeScheduler()
         var next = proof

@@ -51,10 +51,19 @@ internal class AndroidForegroundActivityRecoveryCoordinator(
 
     private fun schedule(delayMs: Long) {
         pending?.cancel()
+        pending = null
         val expectedEpoch = epoch
-        pending = scheduler.schedule(delayMs) {
-            pending = null
-            if (active && expectedEpoch == epoch) inspect(expectedEpoch)
+        pending = try {
+            scheduler.schedule(delayMs) {
+                pending = null
+                if (active && expectedEpoch == epoch) inspect(expectedEpoch)
+            }
+        } catch (error: Throwable) {
+            if (active && expectedEpoch == epoch) {
+                active = false
+                firstSample = null
+            }
+            throw error
         }
     }
 

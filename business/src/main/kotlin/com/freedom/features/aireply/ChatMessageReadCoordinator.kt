@@ -341,7 +341,7 @@ internal class ChatMessageReadCoordinator(
         }
         pendingSnapshot = null
         ocrInFlight = true
-        startRead(
+        return startRead(
             read = { isCurrent, callback ->
                 if (sendConfirmation) messagePort.readRecentMessagesForSendConfirmationAsync(
                     snapshot, limit, isCurrent, confirmedBaselineObservationId, callback
@@ -360,7 +360,6 @@ internal class ChatMessageReadCoordinator(
                 onResult(batch, revalidate || batch.status == MessageReadStatus.WINDOW_STALE)
             }
         }
-        return true
     }
 
     private fun closeRead() {
@@ -376,7 +375,7 @@ internal class ChatMessageReadCoordinator(
         timedOut: (Long) -> Unit,
         failed: () -> Unit,
         deliverResult: (ChatMessageBatch, Boolean, Long) -> Unit
-    ) {
+    ): Boolean {
         requestInFlight = true
         val expectedGeneration = ++requestGeneration
         val trace = createTrace(if (ocrInFlight) "OCR_READ" else "STRUCTURE_READ", expectedGeneration)
@@ -391,7 +390,8 @@ internal class ChatMessageReadCoordinator(
         var callbackReceived = false
         var requestClosedWithoutCallback = false
         val timeoutTaskRef = AtomicReference<ScheduledTask?>()
-        val scheduledTimeout = scheduler.schedule(timeoutMs) {
+        val scheduledTimeout = try {
+            scheduler.schedule(timeoutMs) {
             val shouldHandleTimeout = synchronized(callbackGate) {
                 if (callbackReceived || requestClosedWithoutCallback) {
                     false
@@ -412,6 +412,18 @@ internal class ChatMessageReadCoordinator(
             pendingSnapshot = null
             messagePort.invalidateOcrRecognitionReuse()
             timedOut(timeoutMs)
+            }
+        } catch (_: Throwable) {
+            if (expectedGeneration == requestGeneration) {
+                trace("SCHEDULE_REJECTED", "READ_TIMEOUT_NOT_ARMED")
+                activeReadTrace = null
+                requestGeneration += 1L
+                closeRead()
+                pendingSnapshot = null
+                messagePort.invalidateOcrRecognitionReuse()
+                runCatching { failed() }
+            }
+            return false
         }
         timeoutTask = scheduledTimeout
         timeoutTaskRef.set(scheduledTimeout)
@@ -446,7 +458,19 @@ internal class ChatMessageReadCoordinator(
                         // cross a thread boundary are delivered through the injected scheduler.
                         deliver()
                     } else {
-                        scheduler.schedule(0L, deliver)
+                        try {
+                            scheduler.schedule(0L, deliver)
+                        } catch (_: Throwable) {
+                            if (expectedGeneration == requestGeneration && requestInFlight) {
+                                trace("SCHEDULE_REJECTED", "CALLBACK_DELIVERY_NOT_QUEUED")
+                                activeReadTrace = null
+                                requestGeneration += 1L
+                                closeRead()
+                                pendingSnapshot = null
+                                messagePort.invalidateOcrRecognitionReuse()
+                                runCatching { failed() }
+                            }
+                        }
                     }
                 }
             }
@@ -472,6 +496,7 @@ internal class ChatMessageReadCoordinator(
         } finally {
             callReturned.set(true)
         }
+        return true
     }
 
     /** Invalidates the active callback and drops any queued snapshot at a task/runtime boundary. */

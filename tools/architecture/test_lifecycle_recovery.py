@@ -1255,3 +1255,40 @@ class PageDrivenRunAuthorizationBoundaryTest(unittest.TestCase):
         self.assertFalse(".getBoolean(" in migration or ".putBoolean(" in migration)
         self.assertTrue(".remove(LEGACY_ACTIVE_RUN_MODE)" in store and "getString(LEGACY_ACTIVE_RUN_MODE" not in store and "putString(LEGACY_ACTIVE_RUN_MODE" not in store)
         self.assertTrue('KEY_RUNNING = "monitor_running"' in store and "putBoolean(KEY_RUNNING, running)" in store)
+
+
+class SchedulerRejectionBoundaryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.recovery_code = dict(guard.kotlin_test_baseline())
+
+    def test_android_handler_rejection_is_explicit_and_existing_owners_clear_handles(self):
+        handler = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/HandlerTaskScheduler.kt").read_text(encoding="utf-8")
+        browse = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseScheduler.kt").read_text(encoding="utf-8")
+        preview = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorPreviewScheduler.kt").read_text(encoding="utf-8")
+        debouncer = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/EventAssistedDebouncer.kt").read_text(encoding="utf-8")
+        reader = (ROOT / READ_OWNER).read_text(encoding="utf-8")
+        self.assertIn("if (!handler.postDelayed(", handler)
+        self.assertIn("throw RejectedExecutionException(", handler)
+        rejection = browse.split('trace("SCHEDULE_REJECTED", "SCHEDULER_EXCEPTION")', 1)[1].split("throw error", 1)[0]
+        for token in ("activeTrace = null", "activeToken = null", "scheduledTask = null", "pending = false"):
+            self.assertIn(token, rejection)
+        self.assertLess(preview.index("pendingTask?.cancel()"), preview.index("pendingTask = null"))
+        self.assertIn("catch (error: Throwable)", debouncer)
+        self.assertIn("firstSignalAtMillis = null", debouncer)
+        self.assertIn('trace("SCHEDULE_REJECTED", "READ_TIMEOUT_NOT_ARMED")', reader)
+        self.assertIn('trace("SCHEDULE_REJECTED", "CALLBACK_DELIVERY_NOT_QUEUED")', reader)
+        self.assertIn("messagePort.invalidateOcrRecognitionReuse()", reader)
+
+    def test_rejected_read_schedule_cleanup_is_an_independent_guard(self):
+        coordinator_path = READ_OWNER
+        source = self.recovery_code[coordinator_path]
+        code = dict(self.recovery_code)
+        before, schedule = source.split("val scheduledTimeout = try", 1)
+        schedule, after = schedule.split("timeoutTask = scheduledTimeout", 1)
+        accepted, rejected = schedule.split("} catch (_: Throwable) {", 1)
+        rejected = rejected.replace("requestGeneration += 1L", "requestGeneration = requestGeneration", 1)
+        code[coordinator_path] = before + "val scheduledTimeout = try" + accepted + \
+            "} catch (_: Throwable) {" + rejected + "timeoutTask = scheduledTimeout" + after
+        self.assertTrue(any("rejected timeout" in issue
+                            for issue in guard.ocr_recovery_boundary_violations(code)))

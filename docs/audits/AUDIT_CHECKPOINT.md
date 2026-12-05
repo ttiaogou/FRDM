@@ -5,7 +5,7 @@
 - 仓库：`ttiaogou/FRDM`；分支：`PP-DEV`；PSC-A 完成提交/当前 PSC-B 起点：`45e9ffff136f87682e6aab1c48026e7bb302b012`，远端 CI `47486887263` SUCCESS。A 阶段生产及治理文件仅以该提交事实为准；旧检查点中的 `01861bad...`、未提交 diff 及“尚无 Gradle”描述已过期。
 - A1：实际检查 SharedPreferences `commit()` 结果；启动耐久提交失败不放行，停止失败不派发并继续撤权/清理；停止提交仍同步，完全异步化 DEFERRED。异常退出后旧磁盘授权可能在进程恢复时重新采用的风险仍未解决。
 - A2/A3：复用现有 RunDiagnosticsManager 和 Momo 样本 store writer；维持 run/代次隔离与原授权门禁。对应的生产差异及规范证据见 PSC-A 提交和当时 CI。
-- 当前阶段状态：PSC-A COMPLETE；PSC-B 已完成（修正 CI 47492514010 SUCCESS）；PSC-C 进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
+- 当前阶段状态：PSC-A COMPLETE；PSC-B 已完成（修正 CI 47492514010 SUCCESS）；PSC-C 已完成（CI 47493549710 SUCCESS）；PSC-D 进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
 
 ## PSC-B 回复账本工作包检查点
 
@@ -15,11 +15,11 @@
 
 ## PSC-C marker 恢复与持久化结果
 
-- 阶段起点及当前核验 HEAD：`174b53d08529a7dd6405909e374d9afb67b40861`；授权仓库 `ttiaogou/FRDM`、分支 `PP-DEV`，本地与 origin HEAD 一致，阶段开始工作区干净。
+- 阶段起点 HEAD：`174b53d08529a7dd6405909e374d9afb67b40861`；提交 `82fce686c07c132bacfc88bce242584bd1bceb35`，parent 为阶段起点，CI [47493549710](https://github.com/ttiaogou/FRDM/actions/runs/47493549710) SUCCESS（架构、全模块/业务回归、双 APK 成功；CodeQL/发布按条件 SKIPPED）。
 - 已完成实现：`RunDiagnosticsManager.writeMarker` 返回真实原子替换结果，不再吞异常或在 rename 失败后直接截断旧 marker；启动活动 marker 发布失败拒绝激活运行会话；finalizer 与前进程恢复在非活动 marker 真正发布前保留失败结果。恢复入口区分无文件与读取/JSON/版本/必需字段错误；非法 marker 原样保留；事件封存、报告、计数/清单或 marker 写入失败时不将恢复误报完成。没有改变 PSC-A 授权状态所有者或增加恢复机制。
 - 风险边界：PSC-A stop 的 SharedPreferences 磁盘提交失败后，进程异常退出时旧磁盘 `true` 仍可能在进程重启恢复中再次被采用；本轮无跨格式或启动授权协议授权，未解决此风险。同步事务线程成本未在设备测量；不得宣称完全异步化。
-- 当前 diff 共 5 个既有文件：`RunDiagnosticsManager.kt`、其既有 `RunDiagnosticsStabilityTest.kt`、现有 `test_observability.py`、本检查点及台账；新增/删除文件 0。定向 app 测试 `RunDiagnosticsStabilityTest`、`ReplyLedgerPersistenceTest`、`RunSessionLifecycleProtectionTest` PASS；`business:test`、`core:test`、`app:testDebugUnitTest` PASS；全量架构测试 299 项 PASS，PSC-C 相关架构用例 118 项 PASS，`verify_boundaries.py` PASS，Freedom `:app:assembleDebug` PASS。组合构建时 OCR plugin 模型准备因代理 HTTP 403 阻断；OCR APK 与全量远端 CI 尚待。marker 原子替换的 JVM 正例和损坏 marker 保留测试 PASS；真实文件系统替换失败注入未执行。
-- 下一步：复核变更文件从目标 PP-DEV 工作树内容、确认 diff/分支与远端 HEAD 后一次原子提交并推送，等待完整 PP-DEV CI（含 OCR APK）。CI SUCCESS 前不得准入 PSC-D。
+- PSC-C 实际文件：`RunDiagnosticsManager.kt`、其既有 `RunDiagnosticsStabilityTest.kt`、现有 `test_observability.py`、检查点及台账；新增/删除 0。定向 app 测试及 `business:test`、`core:test`、`app:testDebugUnitTest` PASS；全量架构 299 项 PASS，PSC-C 相关架构用例 118 项 PASS，`verify_boundaries.py` PASS，Freedom `:app:assembleDebug` PASS。真实 marker 替换失败注入未执行；本地 OCR 模型准备受代理 HTTP 403 阻断，但 CI 双 APK job 成功。
+- 风险：marker损坏或读故障现保持 fail-closed，原件保留，可能导致启动诊断门闩无法完成；没有引入额外自动修复。PSC-A stop commit 失败后旧磁盘授权在异常退出后恢复的风险仍未解决；设备线程成本未测。
 
 ## PDC-E 补充纠正：权威状态所有权封闭
 
@@ -44,3 +44,12 @@
 - H6 治理：R09G-G01/G02/G03 保持 RETAINED；G04 的两个死端口声明已精确清理，剩余接口、fallback 和兼容重载 RETAINED；G05 标为 DEFERRED（缺少逐项职责证据，不以文件长度拆分）；OCR 旧 Binder/AIDL 及 GesturePolicyPort 相关资产按原限制保留。未将设备、外部版本兼容、观测容量或其他开放事项核销；核销索引不变。PDC-H 不修改生产代码或测试。
 
 - H 提交及其文档 CI 结果在本检查点提交后的交付报告中列示；本检查点以 PDC-G SHA `513c06812fa2fe1ca8be16211cd09b1a0669725e` 作为专项代码验收基线。
+
+## PSC-D 调度拒绝工作包检查点
+
+- 阶段起点 HEAD：`82fce686c07c132bacfc88bce242584bd1bceb35`（PSC-C 已通过对应 CI）。目前工作区为 D 阶段未提交差异，下一次写入前仍需核验远端未推进及预期文件白名单。
+- D1 已实施：`HandlerTaskScheduler` 检查 `Handler.postDelayed` 返回值并抛 `RejectedExecutionException`；`AccountBrowseScheduler` 拒绝时清 pending/token/trace/句柄；`EventAssistedDebouncer` 清 burst 窗口；monitor preview 在替换前清旧句柄；`ChatMessageReadCoordinator` timeout 或异步交付调度拒绝时递增读取代次、关闭在途门、清待处理快照、废弃 OCR 复用并走现有失败回调。RecoveryScheduler 的 plan 保留原 durable 只读观察语义：拒绝后不伪造 task handle，后续服务恢复沿原入口重新注册。
+- 已有测试文件补拒绝重试状态（AccountBrowseSchedulerTest、EventAssistedDebouncerTest、ChatMessageReadCoordinatorTest）；现有架构 guard 增加拒绝语义/清理顺序检查与负向注入。
+- 已验证：`test_lifecycle_recovery`、`test_observability`、全量 architecture 301 项 PASS；`verify_boundaries.py` PASS；`core:test`、`business:test`、`app:testDebugUnitTest` 与 Freedom `:app:assembleDebug` PASS；D1 相关 `AndroidForegroundActivityRecoveryCoordinatorTest`、`AccountBrowseSchedulerTest`、`ChatMessageReadCoordinatorTest`、`EventAssistedDebouncerTest` 和 marker/recovery 测试 PASS。架构 guard 的旧锚点迁移后，现行正例与清理分支负向注入 PASS。OCR plugin JVM 测试被 `prepareBundledOcrModels` 的代理 HTTP 403 阻断，CI 必须覆盖。
+- 其余 owner 审计裁决：Momo OCR 单 worker 由 process-wide batch gate 限制单在途，timeout winner 和 worker exit 分别管理结果/资源；plugin onDestroy 递增 lifecycle generation 并使用原 lifecycle release scope；screenshot capture 对 Handler 拒绝路径释放 bitmap/throttle/visibility lease。MainActivity 导出继续由既有 picker/事务/worker 生命周期处理，AccountBrowse 保留原 Back 确认后推进；未发现足够证据支持改动这些 owner。Android Binder/native/FD、Activity 实际销毁和 browse 真机回调未验，保留为 NOT_RUN，不宣称平台修复。
+- 尚未提交：15 个既有文件 diff，新增/删除 0。下一步对当前 PP-DEV 远端和完整 diff 做提交前核验；若再发现直接的可复现生命周期缺口继续修复，之后运行适用门禁和双 APK CI。
