@@ -4257,6 +4257,12 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun l07bRejectedFollowUpRetryScheduleIsDiagnosedAndRetainsCheckpoint() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionOnly = true,
+            rejectFollowUpRetrySchedule = true)
+    }
+
+    @Test
     fun l07eConfirmedVisitRetriesChildAdmissionAndCompletionCheckpointBeforeBack() {
         assertM04dPrivateFollowUp(imageConfirmed = true, retryCompletion = true)
     }
@@ -4295,7 +4301,8 @@ class AiReplyObservationRuntimeTest {
         interceptionOnly: Boolean = false,
         imageThreshold: Int = if (interceptionOnly) 0 else 1,
         interceptionThreshold: Int = 1,
-        verifyObservationBackoff: Boolean = false
+        verifyObservationBackoff: Boolean = false,
+        rejectFollowUpRetrySchedule: Boolean = false
     ) {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
@@ -4308,6 +4315,7 @@ class AiReplyObservationRuntimeTest {
         }
         val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
         val logs = mutableListOf<String>()
+        val diagnosticInputs = mutableListOf<RunDiagnosticInput>()
         val requestKey = "a".repeat(64)
         var saved: PrivateMessagesTraversalCheckpoint? = null
         var failCompletionSave = false
@@ -4362,6 +4370,7 @@ class AiReplyObservationRuntimeTest {
                 observations++
                 if (transientObservationFailures > 0) {
                     transientObservationFailures--
+                    if (rejectFollowUpRetrySchedule) scheduler.rejectNextSchedule = true
                     error("temporary observation failure")
                 }
                 result?.let {
@@ -4392,6 +4401,7 @@ class AiReplyObservationRuntimeTest {
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
             onLog = logs::add,
+            onDiagnosticLog = diagnosticInputs::add,
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             privateMessagesCheckpointRepository = repository,
             contactMessageLedgerRepository = ledgerRepo,
@@ -4470,6 +4480,27 @@ class AiReplyObservationRuntimeTest {
             // the existing transaction without another AI draft, text send or quota.
             transientObservationFailures = if (verifyObservationBackoff) 7 else 1
             runUntilLog(scheduler, logs, "PRIVATE_FOLLOW_UP OBSERVATION_RETRY")
+            val retryDiagnostic = diagnosticInputs.last { it.eventType == "PRIVATE_FOLLOW_UP_OBSERVATION_RETRY" }
+            assertEquals("AI_REPLY_PRIVATE_MESSAGES", retryDiagnostic.taskId)
+            assertEquals(transactionIds.single(), retryDiagnostic.actionId)
+            assertEquals(transactionIds.single(), retryDiagnostic.traceId)
+            assertEquals(1L, retryDiagnostic.requestGeneration)
+            assertEquals("OBSERVE_EXCEPTION", retryDiagnostic.reason)
+            if (rejectFollowUpRetrySchedule) {
+                assertEquals("SCHEDULE_REJECTED_EVENT_RECHECK_ACCEPTED", retryDiagnostic.result)
+                assertEquals(1, requireNotNull(saved).unfinishedSessions.size)
+                assertEquals(ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
+                    ledgerRepo.loadAll().single().pendingRecoveryAction)
+                assertTrue(logs.any {
+                    it.contains("PRIVATE_FOLLOW_UP RETRY_SCHEDULE;result=REJECTED;eventRecheck=ACCEPTED")
+                })
+                assertTrue(scheduler.pendingCount() > 0)
+                assertEquals(1, draftCalls)
+                assertEquals(listOf(true), actions)
+                runtime.reset("test stop")
+                assertNull(tasks.currentLease())
+                return
+            } else assertEquals("SCHEDULE_ACCEPTED", retryDiagnostic.result)
             if (verifyObservationBackoff) {
                 assertTrue(
                     logs.last { it.contains("PRIVATE_FOLLOW_UP OBSERVATION_RETRY") }.contains("delayMs=500")
@@ -11965,8 +11996,13 @@ class AiReplyObservationRuntimeTest {
 internal class SharedRuntimeTestScheduler : TaskScheduler {
     private data class Entry(val delay: Long, val block: () -> Unit, var cancelled: Boolean = false)
     private val entries = ArrayList<Entry>()
+    var rejectNextSchedule = false
 
     override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+        if (rejectNextSchedule) {
+            rejectNextSchedule = false
+            throw java.util.concurrent.RejectedExecutionException("controlled test rejection")
+        }
         val entry = Entry(delayMillis, task)
         entries += entry
         return ScheduledTask { entry.cancelled = true }

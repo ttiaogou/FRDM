@@ -6081,9 +6081,29 @@ class AiReplyObservationRuntime(
                 onLog("PRIVATE_FOLLOW_UP OBSERVATION_RETRY;type=${observed.exceptionOrNull()?.javaClass?.simpleName};" +
                     "count=${child.observationCount};retryAttempt=$retryAttempt;" +
                     "delayMs=$retryDelayMs;checkpointRetained=true")
-                if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp === child) {
-                    scheduleFullInspectionAfter(retryDelayMs)
+                val retrySchedule = if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp === child) {
+                    runCatching { scheduleFullInspectionAfter(retryDelayMs) }
+                } else null
+                val eventRecheck = if (retrySchedule?.isFailure == true &&
+                    privateMessagesTraversalTaskExecutor.activePrivateFollowUp === child
+                ) runCatching { pageObservationCoordinator.signalFullInspection() } else null
+                if (retrySchedule?.isFailure == true) {
+                    val recheckState = eventRecheck?.fold({ "ACCEPTED" }, { "REJECTED" }) ?: "NOT_ATTEMPTED"
+                    val failureType = eventRecheck?.exceptionOrNull()?.javaClass?.simpleName
+                        ?: retrySchedule.exceptionOrNull()?.javaClass?.simpleName
+                    onLog("PRIVATE_FOLLOW_UP RETRY_SCHEDULE;result=REJECTED;eventRecheck=$recheckState;" +
+                        "retryAttempt=$retryAttempt;delayMs=$retryDelayMs;checkpointRetained=true;type=$failureType")
                 }
+                recordPrivateFollowUpObservationRetry(
+                    child = child,
+                    retryAttempt = retryAttempt,
+                    retryDelayMs = retryDelayMs,
+                    observationError = observed.exceptionOrNull(),
+                    scheduleError = retrySchedule?.exceptionOrNull(),
+                    scheduleAttempted = retrySchedule != null,
+                    eventRecheckError = eventRecheck?.exceptionOrNull(),
+                    eventRecheckAttempted = eventRecheck != null
+                )
                 return
             }
         }
@@ -6138,6 +6158,49 @@ class AiReplyObservationRuntime(
             // Keep the old send receipt instead of inventing one when re-entered later.
             if (interception) privateMessagesTraversalTaskExecutor.currentSessionSendConfirmed = true
             finishConfirmedPrivateSend(child.sendConfirmationId, fresh)
+        }
+    }
+
+    private fun recordPrivateFollowUpObservationRetry(
+        child: PrivateFollowUp,
+        retryAttempt: Int,
+        retryDelayMs: Long,
+        observationError: Throwable?,
+        scheduleError: Throwable?,
+        scheduleAttempted: Boolean,
+        eventRecheckError: Throwable?,
+        eventRecheckAttempted: Boolean
+    ) {
+        val run = currentRunGeneration()
+        val transactionId = child.checkpoint.transactionId
+        runCatching {
+            onDiagnosticLog(RunDiagnosticInput(
+                eventType = "PRIVATE_FOLLOW_UP_OBSERVATION_RETRY",
+                level = if (scheduleError == null) RunLogLevel.WARN else RunLogLevel.ERROR,
+                category = RunLogCategory.TASK,
+                component = "AiReplyObservationRuntime",
+                message = "Private follow-up read failed; read-only retryAttempt=$retryAttempt, " +
+                    "delayMs=$retryDelayMs, checkpointRetained=true",
+                taskId = PRIVATE_MESSAGES_TASK_ID,
+                traceId = transactionId,
+                requestId = "private-follow-up-observation:$transactionId:$retryAttempt",
+                requestGeneration = run,
+                actionId = transactionId,
+                previousState = sessionManagerState.name,
+                currentState = sessionManagerState.name,
+                result = when {
+                    !scheduleAttempted -> "SCHEDULE_NOT_ATTEMPTED"
+                    scheduleError == null -> "SCHEDULE_ACCEPTED"
+                    !eventRecheckAttempted -> "SCHEDULE_REJECTED_NO_RECHECK"
+                    eventRecheckError == null -> "SCHEDULE_REJECTED_EVENT_RECHECK_ACCEPTED"
+                    else -> "SCHEDULE_REJECTED_EVENT_RECHECK_REJECTED"
+                },
+                reason = "OBSERVE_EXCEPTION",
+                errorType = eventRecheckError?.javaClass?.simpleName
+                    ?: scheduleError?.javaClass?.simpleName
+                    ?: observationError?.javaClass?.simpleName,
+                cycleOrigin = runCatching { captureCycleOrigin(PRIVATE_MESSAGES_TASK_ID, run) }.getOrNull()
+            ))
         }
     }
 
