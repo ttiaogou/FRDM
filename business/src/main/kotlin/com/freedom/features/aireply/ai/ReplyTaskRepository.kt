@@ -49,6 +49,18 @@ interface ReplyTaskRepository {
     fun save(record: ReplyTaskRecord)
     fun tryClaim(record: ReplyTaskRecord, requestTimeoutMillis: Long): Boolean
     fun updateStatus(requestKey: String, requestId: String, status: ReplyTaskStatus, updatedAtMillis: Long): Boolean
+
+    /** Compare the durable owner, transition it, and verify the durable readback. */
+    fun updateStatusAndReadBack(
+        expected: ReplyTaskRecord,
+        status: ReplyTaskStatus,
+        updatedAtMillis: Long
+    ): Boolean {
+        if (find(expected.requestKey) != expected ||
+            !updateStatus(expected.requestKey, expected.requestId, status, updatedAtMillis)
+        ) return false
+        return find(expected.requestKey) == expected.copy(status = status, updatedAtMillis = updatedAtMillis)
+    }
 }
 
 /** 持久化回复任务状态转移的唯一事实来源。 */

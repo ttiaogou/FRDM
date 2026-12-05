@@ -59,6 +59,21 @@ interface ReplySegmentTaskRepository {
     fun findByConversation(conversationKey: String): List<ReplySegmentTaskRecord>
     fun save(record: ReplySegmentTaskRecord)
     fun update(record: ReplySegmentTaskRecord): Boolean
+
+    /** Persist one transaction's segment queue with a single implementation-owned snapshot. */
+    fun saveAllIfAbsentAndReadBack(records: List<ReplySegmentTaskRecord>): List<ReplySegmentTaskRecord>? {
+        records.forEach { record -> if (find(record.taskId) == null) save(record) }
+        val saved = findByRequest(records.firstOrNull()?.requestId.orEmpty())
+        return saved.takeIf { rows ->
+            rows.size == records.size && rows.zip(records).all { (actual, expected) -> actual == expected }
+        }
+    }
+
+    /** Compare the durable precondition, apply a transition, and verify its durable readback. */
+    fun updateAndReadBack(expected: ReplySegmentTaskRecord, updated: ReplySegmentTaskRecord): Boolean {
+        if (find(expected.taskId) != expected || !update(updated)) return false
+        return find(expected.taskId) == updated
+    }
 }
 
 object ReplySegmentTaskTransitions {

@@ -30,6 +30,36 @@ internal class LocalReplySegmentTaskRepository(
         records[record.taskId] = record; write(records)
     }
 
+    override fun saveAllIfAbsentAndReadBack(
+        recordsToSave: List<ReplySegmentTaskRecord>
+    ): List<ReplySegmentTaskRecord>? = synchronized(lock) {
+        if (recordsToSave.isEmpty()) return@synchronized emptyList()
+        val requestId = recordsToSave.first().requestId
+        if (requestId.isBlank() || recordsToSave.any { it.requestId != requestId }) return@synchronized null
+        val original = read()
+        val records = LinkedHashMap(original)
+        if (recordsToSave.map { it.taskId }.toSet().size != recordsToSave.size)
+            return@synchronized null
+        if (recordsToSave.any { expected ->
+                records[expected.taskId]?.let { existing ->
+                    existing.requestId != requestId || existing != expected
+                } == true
+            }
+        ) return@synchronized null
+        recordsToSave.forEach { expected ->
+            val existing = records[expected.taskId]
+            if (existing == null) records[expected.taskId] = expected
+        }
+        val changed = records.size != original.size
+        if (changed) write(records)
+        val readback = read().values.filter { it.requestId == requestId }.sortedBy { it.segmentIndex }
+        readback.takeIf { saved ->
+            saved.size == recordsToSave.size && saved.zip(recordsToSave).all { (actual, expected) ->
+                actual == expected
+            }
+        }
+    }
+
     override fun update(record: ReplySegmentTaskRecord): Boolean = synchronized(lock) {
         val records = read(); val previous = records[record.taskId] ?: return false
         // A state update may add send evidence, but cannot rebind the durable segment identity.
@@ -40,7 +70,29 @@ internal class LocalReplySegmentTaskRepository(
             !ReplySegmentTaskTransitions.isAllowed(previous.status, record.status)) return false
         // A confirmed send is immutable; an exact retry is a successful no-op.
         if (previous.status == com.freedom.features.aireply.ai.ReplySegmentTaskStatus.SENT) return previous == record
+        if (previous == record) return true
         records[record.taskId] = record; write(records); true
+    }
+
+    override fun updateAndReadBack(
+        expected: ReplySegmentTaskRecord,
+        updated: ReplySegmentTaskRecord
+    ): Boolean = synchronized(lock) {
+        val records = read()
+        val previous = records[expected.taskId] ?: return@synchronized false
+        if (previous != expected || updated.taskId != expected.taskId ||
+            previous.requestId != updated.requestId || previous.conversationKey != updated.conversationKey ||
+            previous.segmentIndex != updated.segmentIndex || previous.segmentCount != updated.segmentCount ||
+            previous.segmentContentHash != updated.segmentContentHash || previous.segmentContent != updated.segmentContent ||
+            previous.createdAt != updated.createdAt ||
+            !ReplySegmentTaskTransitions.isAllowed(previous.status, updated.status)
+        ) return@synchronized false
+        if (previous.status == com.freedom.features.aireply.ai.ReplySegmentTaskStatus.SENT)
+            return@synchronized previous == updated
+        if (previous == updated) return@synchronized true
+        records[updated.taskId] = updated
+        write(records)
+        read()[updated.taskId] == updated
     }
 
     private fun read(): LinkedHashMap<String, ReplySegmentTaskRecord> =

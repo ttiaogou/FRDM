@@ -39,7 +39,9 @@ internal class LocalReplyTaskRepository(
 
     override fun save(record: ReplyTaskRecord) = withFileLock {
         val records = readRecords()
-        records[hash(record.requestKey)] = record
+        val key = hash(record.requestKey)
+        if (records[key] == record) return@withFileLock
+        records[key] = record
         writeRecords(records)
     }
 
@@ -79,9 +81,28 @@ internal class LocalReplyTaskRepository(
         val existing = records[key] ?: return@withFileLock false
         if (existing.requestId != requestId) return@withFileLock false
         if (!ReplyTaskStatusTransitions.isAllowed(existing.status, status)) return@withFileLock false
-        records[key] = existing.copy(status = status, updatedAtMillis = updatedAtMillis)
+        val updated = existing.copy(status = status, updatedAtMillis = updatedAtMillis)
+        if (existing == updated) return@withFileLock true
+        records[key] = updated
         writeRecords(records)
         true
+    }
+
+    override fun updateStatusAndReadBack(
+        expected: ReplyTaskRecord,
+        status: ReplyTaskStatus,
+        updatedAtMillis: Long
+    ): Boolean = withFileLock {
+        val records = readRecords()
+        val key = hash(expected.requestKey)
+        val existing = records[key] ?: return@withFileLock false
+        if (existing != expected || !ReplyTaskStatusTransitions.isAllowed(existing.status, status))
+            return@withFileLock false
+        val updated = existing.copy(status = status, updatedAtMillis = updatedAtMillis)
+        if (updated == existing) return@withFileLock true
+        records[key] = updated
+        writeRecords(records)
+        readRecords()[key] == updated
     }
 
     private fun <T> withFileLock(block: () -> T): T = synchronized(processLock) {

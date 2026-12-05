@@ -1475,7 +1475,7 @@ class DraftInputFlowTest {
         assertEquals(listOf("" to "abc"), input.writes)
         scheduler.next(); scheduler.next()
         assertEquals(listOf("" to "abc", "abc" to "abcdef"), input.writes)
-        assertEquals(listOf("abc", "abcdef", "abcdef"), input.reads)
+        assertEquals(listOf("", "abc", "abcdef", "abcdef", "abcdef"), input.reads)
         assertEquals(listOf(500L, 500L), scheduler.delays)
     }
 
@@ -1510,7 +1510,7 @@ class DraftInputFlowTest {
         val input = Input(); val scheduler = Scheduler(); val coordinator = startAdmittedDraftInput(input, scheduler)
         coordinator.resetForRuntimeReset(); scheduler.next()
         assertEquals(1, input.writes.size)
-        assertTrue(input.reads.isEmpty())
+        assertEquals(listOf(""), input.reads)
     }
 }
 
@@ -1947,7 +1947,7 @@ class R02DraftInputTraceTest {
         scheduler.next()
         scheduler.next()
         sample()
-        assertEquals(listOf("writes:>abc|abc>abcdef", "reads:abc|abcdef|abcdef", "delays:500|500"), trace)
+        assertEquals(listOf("writes:>abc|abc>abcdef", "reads:|abc|abcdef|abcdef|abcdef", "delays:500|500"), trace)
         val edited = Input()
         val other = Scheduler()
         startAdmittedDraftInput(edited, other)
@@ -2924,6 +2924,42 @@ class VisibleDraftFlowTest {
         assertEquals(1, f.calls)
         assertTrue(f.inputWriteTargets.isEmpty())
         assertEquals("", f.text)
+        assertFalse(f.coordinator.isPending)
+    }
+
+    @Test fun resetBeforeBackgroundLedgerAdmissionCannotClaimOrStartModel() {
+        val tasks = TaskLedger()
+        val queued = mutableListOf<Runnable>()
+        val f = Fixture(taskRepository = tasks, backgroundExecutor = Executor { queued += it })
+
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        assertEquals(1, queued.size)
+        assertTrue(f.coordinator.isPending)
+        f.coordinator.resetForRuntimeReset()
+        queued.removeAt(0).run()
+        f.drain()
+
+        assertTrue(tasks.records.isEmpty())
+        assertEquals(0, f.calls)
+        assertTrue(f.inputWriteTargets.isEmpty())
+        assertFalse(f.coordinator.isPending)
+    }
+
+    @Test fun changedComposerAfterBackgroundClaimPreventsModelStartAndReleasesClaim() {
+        val tasks = TaskLedger()
+        val queued = mutableListOf<Runnable>()
+        val f = Fixture(taskRepository = tasks, backgroundExecutor = Executor { queued += it })
+
+        assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
+        val admission = queued.removeAt(0)
+        Thread(admission).apply { start(); join() }
+        f.text = "手动编辑"
+        f.drain()
+        while (queued.isNotEmpty()) queued.removeAt(0).run()
+
+        assertEquals(0, f.calls)
+        assertTrue(f.inputWriteTargets.isEmpty())
+        assertEquals(ReplyTaskStatus.FAILED_RETRYABLE, tasks.records.values.single().status)
         assertFalse(f.coordinator.isPending)
     }
 
@@ -4479,6 +4515,11 @@ class VisibleDraftFlowTest {
                     record.sendAttemptStartedAt != null) return false
                 return stored.update(record)
             }
+            override fun updateAndReadBack(expected: ReplySegmentTaskRecord, updated: ReplySegmentTaskRecord): Boolean {
+                if (updated.status == ReplySegmentTaskStatus.SENDING &&
+                    updated.sendAttemptStartedAt != null) return false
+                return stored.updateAndReadBack(expected, updated)
+            }
         }
         var sends = 0
         val f = Fixture(object : ChatDraftSendPort {
@@ -4497,10 +4538,14 @@ class VisibleDraftFlowTest {
     @Test fun technicalPreSendFailureEmitsOnlyUnsentFailureAndDefersAfterTwoAttempts() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
+        var submissions = 0
         val f = Fixture(
             segmentRepository = segments,
             taskRepository = tasks,
-            backgroundExecutor = Executor { throw RejectedExecutionException("test executor rejection") }
+            backgroundExecutor = Executor {
+                if (++submissions % 3 == 2) throw RejectedExecutionException("test model executor rejection")
+                it.run()
+            }
         )
         assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
         assertEquals(1, f.preSendFailures.size)
@@ -4653,10 +4698,14 @@ class VisibleDraftFlowTest {
     @Test fun modelFailureDeferralProofRejectsNewOwnerOrAnyUnconfirmedSegment() {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
+        var submissions = 0
         val f = Fixture(
             segmentRepository = segments,
             taskRepository = tasks,
-            backgroundExecutor = Executor { throw RejectedExecutionException("test executor rejection") }
+            backgroundExecutor = Executor {
+                if (++submissions % 3 == 2) throw RejectedExecutionException("test model executor rejection")
+                it.run()
+            }
         )
         assertFalse(f.coordinator.generateVisibleDraft(f.batch, f.snapshot, visitToken = "greeting-visit"))
 

@@ -274,6 +274,13 @@ class AiReplyDraftCoordinator(
         val observationAtMillis: Long
     )
 
+    private sealed interface VisibleLedgerAdmission {
+        data class Claimed(val recoveredOwner: ReplyTaskRecord?) : VisibleLedgerAdmission
+        data class Pending(val queue: List<ReplySegmentTaskRecord>) : VisibleLedgerAdmission
+        data class Uncertain(val record: ReplySegmentTaskRecord) : VisibleLedgerAdmission
+        data class Rejected(val reason: String) : VisibleLedgerAdmission
+    }
+
     val isPending: Boolean get() = pending.get()
     val isAwaitingUserSend: Boolean get() = awaitingUserSend.get()
     /** 对现有页面返回门禁而言，等待尚未提交的发送按钮不等于任务完成。 */
@@ -333,15 +340,18 @@ class AiReplyDraftCoordinator(
     }
 
     /** Release only a submitted private send backed by the existing durable journal. */
-    fun deferPrivateUnconfirmedSendForManualReturn(): Boolean = synchronized(lock) {
-        val confirmation = pendingSendConfirmation ?: return false
-        if ((activeTaskId != AiDecisionTaskIds.PRIVATE_MESSAGES &&
-                !(activeTaskId == null && confirmation.recoveredFromLedger)) ||
-            pendingSendControl != null || pendingNextMessageSegment != null ||
-            !isCurrentGeneration(confirmation.requestGeneration) ||
-            activeRequestId != confirmation.requestId
-        ) return false
-        val requestKey = activeMessageKey ?: return false
+    fun deferPrivateUnconfirmedSendForManualReturn(): Boolean {
+        val candidate = synchronized(lock) {
+            val confirmation = pendingSendConfirmation ?: return@synchronized null
+            val requestKey = activeMessageKey ?: return@synchronized null
+            if ((activeTaskId != AiDecisionTaskIds.PRIVATE_MESSAGES &&
+                    !(activeTaskId == null && confirmation.recoveredFromLedger)) ||
+                pendingSendControl != null || pendingNextMessageSegment != null ||
+                !isCurrentGeneration(confirmation.requestGeneration) || activeRequestId != confirmation.requestId
+            ) return@synchronized null
+            confirmation to requestKey
+        } ?: return false
+        val (confirmation, requestKey) = candidate
         val durable = runCatching {
             val record = replySegmentTaskRepository?.find(
                 "${confirmation.requestId}:segment:${confirmation.segmentIndex}"
@@ -365,56 +375,47 @@ class AiReplyDraftCoordinator(
             onLog("私聊未确认发送[DEFER_JOURNAL_NOT_VERIFIED]：原发送持久化证据未复核；保留当前只读核验")
             return false
         }
+        val retired = synchronized(lock) {
+            if (pendingSendConfirmation != confirmation || activeMessageKey != requestKey ||
+                activeRequestId != confirmation.requestId || pendingSendControl != null ||
+                pendingNextMessageSegment != null || !isCurrentGeneration(confirmation.requestGeneration)
+            ) false else {
+                pendingSendConfirmation = null
+                true
+            }
+        }
+        if (!retired) return false
         // Retire the live hold first so reset does not rewrite a durable
         // SENT_UNCONFIRMED as UNKNOWN. The existing reset invalidates generations,
         // queued model/input/send callbacks and all old in-memory locators.
-        pendingSendConfirmation = null
         resetForRuntimeReset()
         onLog("私聊未确认发送[MANUAL_RETURN_DEFERRED]：保留原发送记录；释放当前聊天页，不重发")
-        true
+        return true
     }
 
     /** AI 回复运行环境停止或重建时，使迟到的回调失效。 */
     fun resetForRuntimeReset() {
-        var cancelledModelLogs: List<RunDiagnosticInput> = emptyList()
-        var uncertainRecordRetained = false
+        data class ResetLedgerCleanup(
+            val confirmation: PendingSendConfirmation?,
+            val requestKey: String?,
+            val requestId: String?,
+            val mayReclaimUnsubmittedRequest: Boolean
+        )
+        var cancelledModelLogs: List<RunDiagnosticInput>
+        val cleanup: ResetLedgerCleanup
         synchronized(lock) {
-            // Invalidate callbacks even when the optional UNKNOWN journal update fails.
-            // The pre-submit durable SENDING/SENT_UNCONFIRMED record remains non-replayable.
+            val confirmation = pendingSendConfirmation
+            val requestKey = activeMessageKey
+            val requestId = activeRequestId
+            val mayReclaim = activeTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES &&
+                requestKey != null && requestId != null && activeMessageSegments.isEmpty() &&
+                confirmation == null && pendingNextMessageSegment == null && pendingSendControl == null &&
+                !awaitingUserSend.get()
+            // Invalidate callbacks before scheduling best-effort ledger cleanup. A durable
+            // pre-submit SENDING record remains non-replayable if that cleanup is delayed.
             generation.incrementAndGet()
             cancelledModelLogs = requestTrace.resetLocked()
-            pendingSendConfirmation?.let { pendingConfirmation ->
-                val requestId = activeRequestId
-                val repository = replySegmentTaskRepository
-                if (requestId != null && repository != null) {
-                    uncertainRecordRetained = !runCatching {
-                        val record = repository.find("$requestId:segment:${pendingConfirmation.segmentIndex}")
-                        if (record == null) false
-                        else if (record.status == ReplySegmentTaskStatus.SENT ||
-                            record.status == ReplySegmentTaskStatus.UNKNOWN) true
-                        else if (record.status in setOf(ReplySegmentTaskStatus.SENDING,
-                                ReplySegmentTaskStatus.SENT_UNCONFIRMED)) {
-                            repository.update(record.copy(status = ReplySegmentTaskStatus.UNKNOWN))
-                        } else false
-                    }.getOrDefault(false)
-                }
-            }
-            // Only an owned pre-input model request with no durable segment can
-            // be reclaimed. Existing send/control and uncertain segment guards remain.
-            val abandonedKey = activeMessageKey
-            val abandonedId = activeRequestId
-            if (activeTaskId == AiDecisionTaskIds.PRIVATE_MESSAGES &&
-                abandonedKey != null && abandonedId != null && activeMessageSegments.isEmpty() &&
-                pendingSendConfirmation == null && pendingNextMessageSegment == null &&
-                pendingSendControl == null && !awaitingUserSend.get()
-            ) runCatching {
-                val journal = replyTaskRepository
-                val record = journal?.find(abandonedKey)
-                if (record?.requestId == abandonedId &&
-                    record.status in setOf(ReplyTaskStatus.REQUESTED, ReplyTaskStatus.MODEL_COMPLETED) &&
-                    replySegmentTaskRepository?.findByRequest(abandonedId)?.isEmpty() == true
-                ) journal.updateStatus(abandonedKey, abandonedId, ReplyTaskStatus.FAILED_RETRYABLE, nowMillis())
-            }
+            cleanup = ResetLedgerCleanup(confirmation, requestKey, requestId, mayReclaim)
             pending.set(false)
             awaitingUserSend.set(false)
             processedMessageKeys.clear()
@@ -443,8 +444,42 @@ class AiReplyDraftCoordinator(
             sendControlRetryTicket++
         }
         cancelledModelLogs.forEach { runCatching { onDiagnosticLog(it) } }
-        if (uncertainRecordRetained) runCatching {
-            onLog("AI 任务隔离[UNKNOWN_JOURNAL_UPDATE_UNCONFIRMED]：保留原有发送持久化证据；仅允许后续原会话只读核验，不重发")
+        if (cleanup.confirmation == null && !cleanup.mayReclaimUnsubmittedRequest) return
+        val accepted = runCatching {
+            backgroundExecutor.execute {
+                val confirmation = cleanup.confirmation
+                var uncertainRecordRetained = false
+                if (confirmation != null && !cleanup.requestId.isNullOrBlank()) {
+                    uncertainRecordRetained = !runCatching {
+                        val repository = replySegmentTaskRepository ?: return@runCatching false
+                        val record = repository.find(
+                            "${cleanup.requestId}:segment:${confirmation.segmentIndex}"
+                        ) ?: return@runCatching false
+                        if (record.status == ReplySegmentTaskStatus.SENT ||
+                            record.status == ReplySegmentTaskStatus.UNKNOWN) true
+                        else if (record.status in setOf(ReplySegmentTaskStatus.SENDING,
+                                ReplySegmentTaskStatus.SENT_UNCONFIRMED)) {
+                            repository.updateAndReadBack(record, record.copy(status = ReplySegmentTaskStatus.UNKNOWN))
+                        } else false
+                    }.getOrDefault(false)
+                }
+                if (cleanup.mayReclaimUnsubmittedRequest) runCatching {
+                    val key = cleanup.requestKey ?: return@runCatching
+                    val requestId = cleanup.requestId ?: return@runCatching
+                    val journal = replyTaskRepository ?: return@runCatching
+                    val record = journal.find(key)
+                    if (record?.requestId == requestId &&
+                        record.status in setOf(ReplyTaskStatus.REQUESTED, ReplyTaskStatus.MODEL_COMPLETED) &&
+                        replySegmentTaskRepository?.findByRequest(requestId)?.isEmpty() == true
+                    ) journal.updateStatusAndReadBack(record, ReplyTaskStatus.FAILED_RETRYABLE, nowMillis())
+                }
+                if (uncertainRecordRetained) runCatching {
+                    onLog("AI 任务隔离[UNKNOWN_JOURNAL_UPDATE_UNCONFIRMED]：保留原有发送持久化证据；仅允许后续原会话只读核验，不重发")
+                }
+            }
+        }.isSuccess
+        if (!accepted) runCatching {
+            onLog("AI 运行重置[LEDGER_CLEANUP_DEFERRED]：旧代次已失效；保留原账本，后续按只读恢复校验")
         }
     }
 
@@ -584,13 +619,6 @@ class AiReplyDraftCoordinator(
         val currentDedupeKey = replyRequestKey(contactId, dedupeConversationKey, latestIncoming)
         val dedupeKey = if (recoveredPrivateRequestKey == null) currentDedupeKey else {
             if (taskId != AiDecisionTaskIds.PRIVATE_MESSAGES || !localDraft) return reject("PRIVATE_PENDING_RESTORE_SCOPE_MISMATCH")
-            val original = replyTaskRepository?.find(recoveredPrivateRequestKey)
-            if (original == null || original.conversationKey != dedupeConversationKey ||
-                original.logicalMessageId != latestIncoming.stableLogicalMessageId ||
-                original.contentRevision != latestIncoming.effectiveContentRevision ||
-                original.status != ReplyTaskStatus.PENDING_SEND ||
-                !historicalOwnerMatches(original, taskId, recoveredPrivateRequestKey, greetingSource)
-            ) return reject("PRIVATE_PENDING_RESTORE_REQUEST_MISMATCH")
             recoveredPrivateRequestKey
         }
         // 新的已验证聊天观察可以将尚未提交的待发送动作重新绑定到新的
@@ -612,72 +640,6 @@ class AiReplyDraftCoordinator(
                 onLog("AI 待发送节点观察：当前草稿未确认；保留原消息段，不覆盖输入、不执行发送")
             }
             return true
-        }
-        // 服务或进程恢复后，只有 PENDING_SEND 表示上一次手势
-        // 尚未派发；此处绝不重试 SENDING、UNKNOWN 或 SENT_UNCONFIRMED。
-        val savedPending = replySegmentTaskRepository?.findByConversation(dedupeConversationKey)
-            ?.groupBy { it.requestId }
-            ?.values
-            ?.mapNotNull { records ->
-                val sorted = records.sortedBy { it.segmentIndex }
-                val pendingRecords = sorted.filter { it.status == ReplySegmentTaskStatus.PENDING_SEND }
-                val pendingRecord = pendingRecords.singleOrNull() ?: return@mapNotNull null
-                if (classifyHistoricalQueue(sorted, pendingRecord.requestId, dedupeConversationKey) !=
-                    HistoricalQueueKind.PENDING_SEND
-                ) return@mapNotNull null
-                val owner = replyTaskRepository?.find(dedupeKey)
-                if (owner?.requestId != pendingRecord.requestId ||
-                    !historicalOwnerMatches(owner, taskId, dedupeKey, greetingSource)
-                ) return@mapNotNull null
-                if (pendingRecord.segmentIndex == 0 && owner?.status != ReplyTaskStatus.PENDING_SEND) return@mapNotNull null
-                if (batch.messages.any {
-                        it.direction == ChatMessageDirection.OUTGOING &&
-                            it.contentQuality == MessageContentQuality.VERIFIED &&
-                            (fingerprint(it.content.orEmpty()) == pendingRecord.segmentContentHash ||
-                                matchesWrappedSendText(batch, it, pendingRecord.segmentContent,
-                                    pendingRecord.segmentContentHash))
-                    }
-                ) return@mapNotNull null
-                sorted
-            }?.maxByOrNull { it.first().createdAt }
-        if (savedPending != null) {
-            val current = savedPending.single { it.status == ReplySegmentTaskStatus.PENDING_SEND }
-            val composerVerified = runCatching { inputPort.verifyDraft(target, current.segmentContent) }
-                .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
-            if (!composerVerified) return reject("PENDING_SEND_RESTORE_REQUIRES_VERIFIED_COMPOSER")
-            synchronized(lock) {
-                if (pendingSendConfirmation != null || pending.get() || historicalReadScope != null)
-                    return reject("SEND_TRANSACTION_ALREADY_ACTIVE")
-                activeMessageKey = dedupeKey
-                activeRequestId = current.requestId
-                activeTaskId = taskId
-                activeDraftTarget = target
-                activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
-                activeMessageSegments = savedPending.map { it.segmentContent }
-                replyAwaitingConfirmedSend = true
-                pending.set(true)
-                pendingSendControl = PendingSendControl(
-                    dedupeKey, current.requestId, current.segmentIndex, current.segmentContent,
-                    target, generation.get()
-                )
-            }
-            onLog("AI 待发送事务恢复[PENDING_SEND]：requestId=${current.requestId.take(12)}；" +
-                "segmentIndex=${current.segmentIndex}；草稿已复核；不生成新草稿、不重发已确认段")
-            schedulePendingSendControlRetry()
-            return true
-        }
-        // A linked restore is not a request to create a model draft. Missing queue or
-        // composer proof must retain the old obligation rather than regenerate it.
-        if (recoveredPrivateRequestKey != null) return reject("PRIVATE_PENDING_RESTORE_QUEUE_NOT_VERIFIED")
-        // UNKNOWN and SENT_UNCONFIRMED may already have reached the platform. A missing
-        // outgoing bubble is not proof the send gesture was never submitted.
-        // Resume only by read-only send verification; never recreate draft chunks here.
-        val uncertainSend = replySegmentTaskRepository?.findByConversation(dedupeConversationKey)
-            ?.firstOrNull { it.status.requiresReadOnlySendVerification }
-        if (uncertainSend != null) {
-            onLog("AI 段任务恢复[READ_ONLY_REQUIRED]：requestId=${uncertainSend.requestId.take(12)}；" +
-                "segmentIndex=${uncertainSend.segmentIndex}；status=${uncertainSend.status.name}；禁止重新输入或发送")
-            return reject("RECOVERY_UNCERTAIN_SEND_REQUIRES_READ_ONLY_CONFIRMATION")
         }
         // A failed first focus action never submitted a send gesture. Even so, do not retry
         // until a later message observation confirms the same chat, unchanged outgoing
@@ -720,12 +682,6 @@ class AiReplyDraftCoordinator(
             if (failure != null && (failure.first >= 2 || nowMillis() < failure.second)) {
                 return reject("DRAFT_FAILURE_COOLDOWN_OR_RETRY_LIMIT")
             }
-            if (replyTaskRepository != null && !replyTaskRepository.tryClaim(
-                    taskRecord, REPLY_TASK_REQUEST_TIMEOUT_MILLIS
-                )) {
-                val status = replyTaskRepository.find(dedupeKey)?.status?.name ?: "CLAIM_FAILED"
-                return reject("PERSISTED_REPLY_TASK_$status")
-            }
             activeMessageKey = dedupeKey
             replyAwaitingConfirmedSend = true
             activeRequestId = requestId
@@ -738,36 +694,293 @@ class AiReplyDraftCoordinator(
             activeInputObservationAtMillis = batch.capturedAtMillis
             verifiedEmptyInputRetries.remove(dedupeKey)
             activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
-            processedMessageKeys += dedupeKey
-            while (processedMessageKeys.size > MAX_PROCESSED_KEYS) {
-                val oldest = processedMessageKeys.firstOrNull() ?: break
-                processedMessageKeys.remove(oldest)
-            }
             pending.set(true)
-            generation.get().also { requestGeneration ->
-                requestTrace.beginLocked(requestId, policy.taskId, requestGeneration, cycleOrigin)
-            }
+            generation.get()
         }
-        // Diagnostics observe the already selected context; they do not select, repair or
-        // change it. A diagnostic failure cannot change the claimed model transaction.
-        runCatching { logContextDiagnostics(batch, visible, context, requestId, contextScope, cycleOrigin) }
+        var synchronousAdmissionResult: Boolean? = null
         val accepted = runCatching {
+            val admissionCallerThread = Thread.currentThread()
             backgroundExecutor.execute {
-                try {
-                    generateOnBackground(configuration, context, target, requestGeneration, requestId, policy, contextScope, cycleOrigin = cycleOrigin)
-                } catch (error: Throwable) {
-                    runCatching { onCycleLog(cycleOrigin, "AI 回复草稿生成失败：[DRAFT_GENERATION_FAILED]；requestId=$requestId；" +
-                        "taskId=${policy.taskId}；exceptionType=${error.javaClass.simpleName}") }
-                    finish("DRAFT_GENERATION_FAILED", requestGeneration)
+                val admission = inspectAndClaimVisibleDraft(
+                    taskRecord, taskId, dedupeKey, dedupeConversationKey, latestIncoming,
+                    batch, greetingSource, recoveredPrivateRequestKey, requestGeneration
+                )
+                val continueAdmission = {
+                        completeVisibleDraftAdmission(
+                            admission, batch, visible, context, target, configuration,
+                            requestId, requestGeneration, policy, contextScope, cycleOrigin,
+                            taskRecord, greetingSource
+                        )
+                    }
+                if (Thread.currentThread() === admissionCallerThread) {
+                    synchronousAdmissionResult = runCatching { continueAdmission() }.getOrDefault(false)
+                } else {
+                    val scheduled = runCatching {
+                        scheduler.schedule(0L) { continueAdmission(); Unit }
+                    }.isSuccess
+                    if (!scheduled) {
+                    if (admission is VisibleLedgerAdmission.Claimed) cleanupUnsubmittedClaim(taskRecord)
+                    retireVisibleDraftAdmission(dedupeKey, requestId, requestGeneration)
+                    runCatching { onLog("AI 回复账本准入[SCHEDULER_REJECTED]：保留原持久化记录；等待新鲜观察重试") }
+                    }
                 }
             }
         }.isSuccess
         if (!accepted) {
-            finish("BACKGROUND_EXECUTOR_REJECTED", requestGeneration)
+            retireVisibleDraftAdmission(dedupeKey, requestId, requestGeneration)
             return reject("BACKGROUND_EXECUTOR_REJECTED")
         }
-        runCatching { onCycleLog(cycleOrigin, "AI 回复草稿：已提交后台模型请求；不会自动发送") }
-        return true
+        runCatching { onCycleLog(cycleOrigin, "AI 回复账本准入：已提交后台核验；账本认领完成前不会请求模型") }
+        return synchronousAdmissionResult ?: true
+    }
+
+    /** All durable admission reads and the request claim run on the existing executor. */
+    private fun inspectAndClaimVisibleDraft(
+        taskRecord: ReplyTaskRecord,
+        taskId: String,
+        requestKey: String,
+        conversationKey: String,
+        latestIncoming: ChatMessage,
+        batch: ChatMessageBatch,
+        greetingSource: GreetingReplySource?,
+        recoveredPrivateRequestKey: String?,
+        requestGeneration: Long
+    ): VisibleLedgerAdmission {
+        return try {
+        if (!isCurrentGeneration(requestGeneration))
+            return VisibleLedgerAdmission.Rejected("STALE_REQUEST_GENERATION")
+        val recoveredOwner = if (recoveredPrivateRequestKey == null) null else {
+            val owner = replyTaskRepository?.find(recoveredPrivateRequestKey)
+            if (owner == null || owner.conversationKey != conversationKey ||
+                owner.logicalMessageId != latestIncoming.stableLogicalMessageId ||
+                owner.contentRevision != latestIncoming.effectiveContentRevision ||
+                owner.status != ReplyTaskStatus.PENDING_SEND ||
+                !historicalOwnerMatches(owner, taskId, recoveredPrivateRequestKey, greetingSource)
+            ) return VisibleLedgerAdmission.Rejected("PRIVATE_PENDING_RESTORE_REQUEST_MISMATCH")
+            owner
+        }
+        val conversationSegments = replySegmentTaskRepository?.findByConversation(conversationKey)
+        if (conversationSegments != null) {
+            val savedPendingOwner = recoveredOwner ?: if (conversationSegments.any {
+                    it.status == ReplySegmentTaskStatus.PENDING_SEND
+                }) replyTaskRepository?.find(requestKey) else null
+            val savedPending = conversationSegments.groupBy { it.requestId }.values.mapNotNull { records ->
+                val sorted = records.sortedBy { it.segmentIndex }
+                val pendingRecords = sorted.filter { it.status == ReplySegmentTaskStatus.PENDING_SEND }
+                val pendingRecord = pendingRecords.singleOrNull() ?: return@mapNotNull null
+                if (classifyHistoricalQueue(sorted, pendingRecord.requestId, conversationKey) !=
+                    HistoricalQueueKind.PENDING_SEND
+                ) return@mapNotNull null
+                val owner = savedPendingOwner
+                if (owner?.requestId != pendingRecord.requestId ||
+                    !historicalOwnerMatches(owner, taskId, requestKey, greetingSource)
+                ) return@mapNotNull null
+                if (pendingRecord.segmentIndex == 0 && owner.status != ReplyTaskStatus.PENDING_SEND)
+                    return@mapNotNull null
+                if (batch.messages.any {
+                        it.direction == ChatMessageDirection.OUTGOING &&
+                            it.contentQuality == MessageContentQuality.VERIFIED &&
+                            (fingerprint(it.content.orEmpty()) == pendingRecord.segmentContentHash ||
+                                matchesWrappedSendText(batch, it, pendingRecord.segmentContent,
+                                    pendingRecord.segmentContentHash))
+                    }
+                ) return@mapNotNull null
+                sorted
+            }.maxByOrNull { it.first().createdAt }
+            if (savedPending != null) return VisibleLedgerAdmission.Pending(savedPending)
+            if (recoveredPrivateRequestKey != null)
+                return VisibleLedgerAdmission.Rejected("PRIVATE_PENDING_RESTORE_QUEUE_NOT_VERIFIED")
+            conversationSegments.firstOrNull { it.status.requiresReadOnlySendVerification }?.let {
+                return VisibleLedgerAdmission.Uncertain(it)
+            }
+        } else if (recoveredPrivateRequestKey != null) {
+            return VisibleLedgerAdmission.Rejected("PRIVATE_PENDING_RESTORE_QUEUE_NOT_VERIFIED")
+        }
+        val repository = replyTaskRepository
+        if (repository != null && !repository.tryClaim(taskRecord, REPLY_TASK_REQUEST_TIMEOUT_MILLIS)) {
+            val status = repository.find(requestKey)?.status?.name ?: "CLAIM_FAILED"
+            return VisibleLedgerAdmission.Rejected("PERSISTED_REPLY_TASK_$status")
+        }
+        VisibleLedgerAdmission.Claimed(recoveredOwner)
+        } catch (_: Throwable) {
+            VisibleLedgerAdmission.Rejected("REPLY_LEDGER_UNAVAILABLE")
+        }
+    }
+
+    /** Recheck the immutable request owner, current task lease and live composer before model work. */
+    private fun completeVisibleDraftAdmission(
+        admission: VisibleLedgerAdmission,
+        batch: ChatMessageBatch,
+        visible: ConversationContext?,
+        context: ConversationContext,
+        target: ChatDraftInputTarget,
+        configuration: AiModelConfiguration,
+        requestId: String,
+        requestGeneration: Long,
+        policy: TaskPolicy,
+        contextScope: ModelContextScope,
+        cycleOrigin: BusinessCycleOrigin?,
+        taskRecord: ReplyTaskRecord,
+        greetingSource: GreetingReplySource?
+    ): Boolean {
+        val current = synchronized(lock) {
+            isCurrentGeneration(requestGeneration) && activeMessageKey == taskRecord.requestKey &&
+                activeRequestId == requestId && activeDraftTarget == target && pending.get()
+        }
+        if (!current || (target.taskLease != null && captureTaskLease() != target.taskLease) ||
+            !isAiReplyActive()
+        ) {
+            if (admission is VisibleLedgerAdmission.Claimed) cleanupUnsubmittedClaim(taskRecord)
+            retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+            return false
+        }
+        when (admission) {
+            is VisibleLedgerAdmission.Rejected -> {
+                retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                runCatching { onLog("AI 回复账本准入[REJECTED]：reason=${admission.reason}；不请求模型、不输入、不发送") }
+                return false
+            }
+            is VisibleLedgerAdmission.Uncertain -> {
+                retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                runCatching {
+                    onLog("RECOVERY_UNCERTAIN_SEND_REQUIRES_READ_ONLY_CONFIRMATION")
+                    onLog("AI 段任务恢复[READ_ONLY_REQUIRED]：requestId=${admission.record.requestId.take(12)}；" +
+                        "segmentIndex=${admission.record.segmentIndex}；status=${admission.record.status.name}；禁止重新输入或发送")
+                }
+                return false
+            }
+            is VisibleLedgerAdmission.Pending -> {
+                val queue = admission.queue
+                val pendingRecord = queue.singleOrNull { it.status == ReplySegmentTaskStatus.PENDING_SEND }
+                    ?.takeIf { record ->
+                        runCatching { inputPort.verifyDraft(target, record.segmentContent) }
+                            .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
+                    }
+                if (pendingRecord == null) {
+                    retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                    runCatching { onLog("AI 待发送恢复[COMPOSER_NOT_VERIFIED]：保留原分段账本，不请求模型、不输入、不发送") }
+                    return false
+                }
+                val restored = synchronized(lock) {
+                    if (!isCurrentGeneration(requestGeneration) || activeMessageKey != taskRecord.requestKey ||
+                        activeRequestId != requestId || !pending.get() || pendingSendConfirmation != null ||
+                        historicalReadScope != null
+                    ) false else {
+                        activeRequestId = pendingRecord.requestId
+                        activeDraftTarget = target
+                        activeExistingOutgoingKeys = outgoingSendEvidenceKeys(batch)
+                        activeMessageSegments = queue.map { it.segmentContent }
+                        replyAwaitingConfirmedSend = true
+                        pendingSendControl = PendingSendControl(
+                            taskRecord.requestKey, pendingRecord.requestId, pendingRecord.segmentIndex,
+                            pendingRecord.segmentContent, target, requestGeneration
+                        )
+                        true
+                    }
+                }
+                if (!restored) return false
+                runCatching {
+                    onLog("AI 待发送事务恢复[PENDING_SEND]：requestId=${pendingRecord.requestId.take(12)}；" +
+                        "segmentIndex=${pendingRecord.segmentIndex}；草稿已复核；不生成新草稿、不重发已确认段")
+                }
+                schedulePendingSendControlRetry()
+                return true
+            }
+            is VisibleLedgerAdmission.Claimed -> {
+                // A fresh live composer check also proves that the delayed ledger callback
+                // still belongs to the same chat window before the model request is started.
+                val pageStillCurrent = runCatching { inputPort.verifyDraft(target, "") }
+                    .getOrNull()?.status == ChatDraftInputStatus.VERIFIED
+                if (!pageStillCurrent) {
+                    cleanupUnsubmittedClaim(taskRecord)
+                    retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                    runCatching { onLog("AI 回复账本准入[PAGE_REVALIDATION_REQUIRED]：当前聊天或空输入框未复核；不请求模型") }
+                    return false
+                }
+                val admitted = synchronized(lock) {
+                    if (!isCurrentGeneration(requestGeneration) || activeMessageKey != taskRecord.requestKey ||
+                        activeRequestId != requestId || activeDraftTarget != target || !pending.get()
+                    ) false else {
+                        processedMessageKeys += taskRecord.requestKey
+                        while (processedMessageKeys.size > MAX_PROCESSED_KEYS) {
+                            processedMessageKeys.remove(processedMessageKeys.first())
+                        }
+                        requestTrace.beginLocked(requestId, policy.taskId, requestGeneration, cycleOrigin)
+                        true
+                    }
+                }
+                if (!admitted) {
+                    cleanupUnsubmittedClaim(taskRecord)
+                    retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                    return false
+                }
+                runCatching { logContextDiagnostics(batch, visible, context, requestId, contextScope, cycleOrigin) }
+                val accepted = runCatching {
+                    backgroundExecutor.execute {
+                        try {
+                            generateOnBackground(configuration, context, target, requestGeneration,
+                                requestId, policy, contextScope, cycleOrigin = cycleOrigin)
+                        } catch (error: Throwable) {
+                            runCatching { onCycleLog(cycleOrigin,
+                                "AI 回复草稿生成失败：[DRAFT_GENERATION_FAILED]；requestId=$requestId；" +
+                                    "taskId=${policy.taskId}；exceptionType=${error.javaClass.simpleName}") }
+                            finish("DRAFT_GENERATION_FAILED", requestGeneration)
+                        }
+                    }
+                }.isSuccess
+                if (!accepted) {
+                    val failureHandled = runCatching {
+                        backgroundExecutor.execute { finish("BACKGROUND_EXECUTOR_REJECTED", requestGeneration) }
+                    }.isSuccess
+                    if (!failureHandled) {
+                        retireVisibleDraftAdmission(taskRecord.requestKey, requestId, requestGeneration)
+                        runCatching { onLog("AI 回复草稿[BACKGROUND_EXECUTOR_REJECTED]：原 REQUESTED 记录保留并由超时核验分类；不输入、不发送") }
+                    }
+                    return false
+                } else runCatching {
+                    onCycleLog(cycleOrigin, "AI 回复草稿：已提交后台模型请求；不会自动发送")
+                }
+                return accepted
+            }
+        }
+    }
+
+    /** Retire an in-memory reservation without touching a newer transaction. */
+    private fun retireVisibleDraftAdmission(requestKey: String, requestId: String, requestGeneration: Long) {
+        synchronized(lock) {
+            if (!isCurrentGeneration(requestGeneration) || activeMessageKey != requestKey ||
+                activeRequestId != requestId
+            ) return
+            pending.set(false)
+            replyAwaitingConfirmedSend = false
+            processedMessageKeys.remove(requestKey)
+            activeMessageKey = null
+            activeRequestId = null
+            activeDraftTarget = null
+            activeDraftVisitToken = null
+            activeExistingOutgoingKeys = emptySet()
+            activeTaskId = null
+            activeMessageSegments = emptyList()
+        }
+    }
+
+    /** A stale request may be reclaimed only while its exact REQUESTED owner has no segment rows. */
+    private fun cleanupUnsubmittedClaim(taskRecord: ReplyTaskRecord) {
+        val cleanup: () -> Unit = {
+            runCatching {
+                val repository = replyTaskRepository ?: return@runCatching
+                val owner = repository.find(taskRecord.requestKey) ?: return@runCatching
+                if (owner != taskRecord || owner.status != ReplyTaskStatus.REQUESTED) return@runCatching
+                val segments = replySegmentTaskRepository
+                if (segments != null && segments.findByRequest(taskRecord.requestId).isNotEmpty())
+                    return@runCatching
+                repository.updateStatusAndReadBack(owner, ReplyTaskStatus.FAILED_RETRYABLE, nowMillis())
+            }
+            Unit
+        }
+        runCatching { backgroundExecutor.execute(cleanup) }.onFailure {
+            runCatching { onLog("AI 回复账本认领[RELEASE_DEFERRED]：旧请求未开始模型或发送；由原 REQUESTED 超时核验处理") }
+        }
     }
 
     private fun logContextDiagnostics(
@@ -1308,17 +1521,15 @@ class AiReplyDraftCoordinator(
         conversationKey: String,
         messages: List<String>,
         requestGeneration: Long
-    ): Boolean = synchronized(lock) {
-        if (!isCurrentGeneration(requestGeneration) || activeRequestId != requestId) return@synchronized false
-        val repository = replySegmentTaskRepository ?: return@synchronized true
+    ): Boolean {
+        if (!isCurrentGeneration(requestGeneration) || synchronized(lock) { activeRequestId != requestId }) return false
+        val repository = replySegmentTaskRepository ?: return true
         val records = ReplySegmentTaskFactory.create(requestId, conversationKey, messages, nowMillis())
         val durable = runCatching {
             // A previously saved record is never overwritten. Incomplete writes remain evidence,
             // but no composer write or send is permitted until the entire original queue reads back.
-            records.forEach { record ->
-                if (repository.find(record.taskId) == null) repository.save(record)
-            }
-            val saved = repository.findByRequest(requestId).sortedBy { it.segmentIndex }
+            val saved = repository.saveAllIfAbsentAndReadBack(records)?.sortedBy { it.segmentIndex }
+                ?: return@runCatching false
             completeSegmentQueue(saved, requestId, conversationKey) &&
                 saved.size == records.size && saved.zip(records).all { (actual, expected) ->
                     actual.status == ReplySegmentTaskStatus.CREATED &&
@@ -1333,7 +1544,8 @@ class AiReplyDraftCoordinator(
         } else {
             onLog("AI 消息段任务[QUEUE_NOT_DURABLE]：requestId=${requestId.take(12)}；segmentCount=${records.size}；保留账本；禁止输入和发送")
         }
-        durable
+        return durable && isCurrentGeneration(requestGeneration) &&
+            synchronized(lock) { activeRequestId == requestId }
     }
 
     private fun writeMessageSegment(target: ChatDraftInputTarget, segmentIndex: Int, requestGeneration: Long) {
@@ -1444,8 +1656,8 @@ class AiReplyDraftCoordinator(
             } else finish("DRAFT_VERIFY_${finalCheck.reasonCode}", requestGeneration)
             return
         }
-        updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.DRAFT_APPLIED)
-        updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration)
+        // The durable draft-applied and pre-send barriers are committed on the existing
+        // worker before dispatch. This callback can run on the main scheduler thread.
         sendMessageSegment(target, message, segmentIndex, requestGeneration, verifiedChunks = chunks)
     }
 
@@ -1538,42 +1750,171 @@ class AiReplyDraftCoordinator(
             return
         }
         val capturedOutgoingBaseline = refreshPreSendOutgoingBaseline(target, segmentIndex)
-        updateSegmentStatus(requestGeneration, segmentIndex, ReplySegmentTaskStatus.PENDING_SEND)
-        if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
-        // 保留手势提交前持久化的 SENDING 安全标记；只有明确返回
-        // SEND_CONTROL_NOT_READY 且确认未派发手势时，才允许回退此状态。
-        // Persist SENDING and its pre-send evidence in the SAME durable update.
-        // A crash must not leave a bare SENDING record without its recovery proof.
-        // Persist the pre-send snapshot BEFORE invoking the gesture port. The absence of
-        // an outgoing bubble after a restart must not permit replay or text-only proof.
-        val sendEvidenceSaved = replySegmentTaskRepository?.let { repository ->
-            runCatching {
-                val requestId = synchronized(lock) { activeRequestId }.orEmpty()
-                val requestKey = synchronized(lock) { activeMessageKey }.orEmpty()
-                val id = "$requestId:segment:$segmentIndex"
-                val record = repository.find(id)
-                val evidence = record?.copy(
-                    status = ReplySegmentTaskStatus.SENDING,
-                    sendAttemptStartedAt = nowMillis(),
-                    sendWindowSessionKey = target.windowSessionKey,
-                    sendChatTitleHash = fingerprint(normalizeTitle(target.expectedChatTitle)),
-                    preSendOutgoingKeyHashes = synchronized(lock) {
-                        durableOutgoingBaselineHashes(activeExistingOutgoingKeys, capturedOutgoingBaseline)
-                    },
-                    sendRequestKey = requestKey
+        val owner = synchronized(lock) { activeRequestId to activeMessageKey }
+        val requestId = owner.first.orEmpty()
+        val requestKey = owner.second.orEmpty()
+        if (requestId.isBlank() || requestKey.isBlank()) return
+        val callerThread = Thread.currentThread()
+        val accepted = runCatching {
+            backgroundExecutor.execute {
+                val evidence = persistPreSendEvidence(
+                    target, segmentIndex, requestGeneration, requestId, requestKey,
+                    capturedOutgoingBaseline
                 )
-                requestId.isNotBlank() && requestKey.isNotBlank() &&
-                    record?.status == ReplySegmentTaskStatus.PENDING_SEND &&
-                    evidence != null && repository.update(evidence) &&
-                    repository.find(id) == evidence
-            }.getOrDefault(false)
-        } ?: true
-        if (!sendEvidenceSaved) {
-            onLog("AI 发送前检查点[NOT_DURABLE]：无法确认证据已持久化；禁止提交发送")
+                if (!evidence.durable) {
+                    val report = {
+                        if (isCurrentGeneration(requestGeneration) &&
+                            synchronized(lock) { activeRequestId == requestId && activeMessageKey == requestKey }
+                        ) {
+                            onLog("AI 发送前检查点[NOT_DURABLE]：无法确认证据已持久化；禁止提交发送")
+                            finish("SEND_PRECHECKPOINT_NOT_DURABLE", requestGeneration)
+                        }
+                        Unit
+                    }
+                    if (Thread.currentThread() === callerThread) report()
+                    else runCatching { scheduler.schedule(0L, report) }
+                    return@execute
+                }
+                if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.SENDING, requestGeneration)
+                val dispatch = {
+                    if (!isCurrentGeneration(requestGeneration) ||
+                        synchronized(lock) { activeRequestId != requestId || activeMessageKey != requestKey } ||
+                        (target.taskLease != null && captureTaskLease() != target.taskLease) ||
+                        !isAiReplyActive()
+                    ) {
+                        restorePreSendCheckpoint(evidence.record, requestKey, requestGeneration)
+                        if (isCurrentGeneration(requestGeneration) &&
+                            synchronized(lock) { activeRequestId == requestId && activeMessageKey == requestKey }
+                        ) retainPreSendDraftControl(target, message, segmentIndex, requestGeneration)
+                    } else if (runCatching { inputPort.verifyDraft(target, message) }
+                            .getOrNull()?.status != ChatDraftInputStatus.VERIFIED
+                    ) {
+                        restorePreSendCheckpoint(evidence.record, requestKey, requestGeneration)
+                        retainPreSendDraftControl(target, message, segmentIndex, requestGeneration)
+                    } else {
+                        dispatchMessageSegment(target, message, segmentIndex, requestGeneration,
+                            capturedOutgoingBaseline)
+                    }
+                    Unit
+                }
+                if (Thread.currentThread() === callerThread) dispatch()
+                else {
+                    val scheduled = runCatching { scheduler.schedule(0L, dispatch) }.isSuccess
+                    if (!scheduled) {
+                        restorePreSendCheckpoint(evidence.record, requestKey, requestGeneration)
+                        if (isCurrentGeneration(requestGeneration))
+                            retainPreSendDraftControl(target, message, segmentIndex, requestGeneration)
+                    }
+                }
+            }
+        }.isSuccess
+        if (!accepted) {
+            onLog("AI 发送前检查点[BACKGROUND_EXECUTOR_REJECTED]：保留原草稿；禁止提交发送")
             finish("SEND_PRECHECKPOINT_NOT_DURABLE", requestGeneration)
-            return
         }
-        if (segmentIndex == 0) updateTaskStatus(ReplyTaskStatus.SENDING, requestGeneration)
+    }
+
+    private data class DurablePreSendEvidence(
+        val durable: Boolean,
+        val record: ReplySegmentTaskRecord?
+    )
+
+    /** The file lock, decrypt, transition and readback all stay outside the coordinator lock. */
+    private fun persistPreSendEvidence(
+        target: ChatDraftInputTarget,
+        segmentIndex: Int,
+        requestGeneration: Long,
+        requestId: String,
+        requestKey: String,
+        capturedOutgoingBaseline: Boolean
+    ): DurablePreSendEvidence {
+        if (!isCurrentGeneration(requestGeneration)) return DurablePreSendEvidence(false, null)
+        val repository = replySegmentTaskRepository ?: return DurablePreSendEvidence(true, null)
+        return runCatching {
+            val taskId = "$requestId:segment:$segmentIndex"
+            var existing = repository.find(taskId) ?: return@runCatching DurablePreSendEvidence(false, null)
+            if (existing.requestId != requestId || existing.segmentIndex != segmentIndex)
+                return@runCatching DurablePreSendEvidence(false, null)
+            if (existing.status == ReplySegmentTaskStatus.CREATED) {
+                val draftApplied = existing.copy(status = ReplySegmentTaskStatus.DRAFT_APPLIED)
+                if (!repository.updateAndReadBack(existing, draftApplied))
+                    return@runCatching DurablePreSendEvidence(false, null)
+                existing = draftApplied
+            }
+            if (existing.status == ReplySegmentTaskStatus.DRAFT_APPLIED) {
+                if (segmentIndex == 0 && !updateTaskStatus(ReplyTaskStatus.DRAFT_APPLIED, requestGeneration))
+                    return@runCatching DurablePreSendEvidence(false, null)
+                val pending = existing.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
+                if (!repository.updateAndReadBack(existing, pending))
+                    return@runCatching DurablePreSendEvidence(false, null)
+                existing = pending
+            }
+            if (existing.status != ReplySegmentTaskStatus.PENDING_SEND)
+                return@runCatching DurablePreSendEvidence(false, null)
+            if (segmentIndex == 0 &&
+                !updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
+            ) return@runCatching DurablePreSendEvidence(false, null)
+            if (!isCurrentGeneration(requestGeneration))
+                return@runCatching DurablePreSendEvidence(false, null)
+            val activeKeys = synchronized(lock) {
+                if (activeRequestId == requestId && activeMessageKey == requestKey)
+                    activeExistingOutgoingKeys else null
+            } ?: return@runCatching DurablePreSendEvidence(false, null)
+            val evidence = existing.copy(
+                status = ReplySegmentTaskStatus.SENDING,
+                sendAttemptStartedAt = nowMillis(),
+                sendWindowSessionKey = target.windowSessionKey,
+                sendChatTitleHash = fingerprint(normalizeTitle(target.expectedChatTitle)),
+                preSendOutgoingKeyHashes = durableOutgoingBaselineHashes(activeKeys, capturedOutgoingBaseline),
+                sendRequestKey = requestKey
+            )
+            val durable = repository.updateAndReadBack(existing, evidence)
+            DurablePreSendEvidence(durable, evidence.takeIf { durable })
+        }.getOrDefault(DurablePreSendEvidence(false, null))
+    }
+
+    /** No gesture has run before this rollback, so the exact checkpoint can safely return to PENDING_SEND. */
+    private fun restorePreSendCheckpoint(
+        evidence: ReplySegmentTaskRecord?, requestKey: String, requestGeneration: Long
+    ) {
+        if (evidence == null) return
+        runCatching {
+            val repository = replySegmentTaskRepository ?: return@runCatching
+            val pending = evidence.copy(
+                status = ReplySegmentTaskStatus.PENDING_SEND,
+                sendAttemptStartedAt = null,
+                sendWindowSessionKey = null,
+                sendChatTitleHash = null,
+                preSendOutgoingKeyHashes = emptySet(),
+                sendRequestKey = null
+            )
+            repository.updateAndReadBack(evidence, pending)
+        }
+        if (isCurrentGeneration(requestGeneration)) updateTaskStatus(ReplyTaskStatus.PENDING_SEND, requestGeneration)
+    }
+
+    private fun retainPreSendDraftControl(
+        target: ChatDraftInputTarget, message: String, segmentIndex: Int, requestGeneration: Long
+    ) {
+        synchronized(lock) {
+            val key = activeMessageKey ?: return
+            val requestId = activeRequestId ?: return
+            if (!isCurrentGeneration(requestGeneration)) return
+            pendingSendControl = PendingSendControl(key, requestId, segmentIndex, message, target,
+                requestGeneration, (pendingSendControl?.observations ?: 0) + 1)
+            pending.set(false)
+        }
+        runCatching { onLog("AI 待发送事务[PAGE_REVALIDATION_REQUIRED]：草稿保留；等待新鲜页面观察，不提交发送") }
+        runCatching { onSendConfirmationObservationRequested() }
+    }
+
+    private fun dispatchMessageSegment(
+        target: ChatDraftInputTarget,
+        message: String,
+        segmentIndex: Int,
+        requestGeneration: Long,
+        capturedOutgoingBaseline: Boolean
+    ) {
         val sendAttemptId = UUID.randomUUID().toString()
         val attemptStartedAt = nowMillis()
         val completion = sendCompletionObservation(sendAttemptId, requestGeneration)
@@ -1690,23 +2031,23 @@ class AiReplyDraftCoordinator(
     /** No broad rollback from SENT_UNCONFIRMED or UNKNOWN. Only the original SENDING
      * checkpoint with positive non-dispatch proof may become PENDING_SEND. A partial
      * journal failure leaves the retry blocked until both required records read back. */
-    private fun persistKnownUnsubmittedSend(control: PendingSendControl): Boolean = synchronized(lock) {
-        if (!isCurrentGeneration(control.requestGeneration) || pendingSendControl != control ||
-            activeRequestId != control.requestId || activeMessageKey != control.messageKey
-        ) return@synchronized false
-        runCatching {
+    private fun persistKnownUnsubmittedSend(control: PendingSendControl): Boolean {
+        val current = synchronized(lock) {
+            isCurrentGeneration(control.requestGeneration) && pendingSendControl == control &&
+                activeRequestId == control.requestId && activeMessageKey == control.messageKey
+        }
+        if (!current) return false
+        return runCatching {
             if (control.segmentIndex == 0) replyTaskRepository?.let { repo ->
                 val owner = repo.find(control.messageKey) ?: return@runCatching false
                 if (owner.requestId != control.requestId ||
                     owner.conversationKey != control.target.conversationIdentityKey ||
                     owner.status !in setOf(ReplyTaskStatus.SENDING, ReplyTaskStatus.PENDING_SEND)
                 ) return@runCatching false
-                if (owner.status != ReplyTaskStatus.PENDING_SEND &&
-                    !repo.updateStatus(control.messageKey, control.requestId, ReplyTaskStatus.PENDING_SEND, nowMillis())
-                ) return@runCatching false
-                val saved = repo.find(control.messageKey)
-                if (saved?.requestId != control.requestId || saved.status != ReplyTaskStatus.PENDING_SEND)
-                    return@runCatching false
+                if (owner.status != ReplyTaskStatus.PENDING_SEND) {
+                    if (!repo.updateStatusAndReadBack(owner, ReplyTaskStatus.PENDING_SEND, nowMillis()))
+                        return@runCatching false
+                }
             }
             replySegmentTaskRepository?.let { repo ->
                 val id = "${control.requestId}:segment:${control.segmentIndex}"
@@ -1718,8 +2059,7 @@ class AiReplyDraftCoordinator(
                         ReplySegmentTaskStatus.SENDING, ReplySegmentTaskStatus.PENDING_SEND)
                 ) return@runCatching false
                 val saved = record.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
-                if (record != saved && !repo.update(saved)) return@runCatching false
-                if (repo.find(id) != saved) return@runCatching false
+                if (record != saved && !repo.updateAndReadBack(record, saved)) return@runCatching false
             }
             true
         }.getOrDefault(false)
@@ -1763,22 +2103,11 @@ class AiReplyDraftCoordinator(
                                     submittedAt = settledAt,
                                     confirmationDeadline = settledAt + SEND_CONFIRMATION_TIMEOUT_MILLIS
                                 )
-                                // Keep the original non-replayable checkpoint if a ledger
-                                // update fails. Fresh message proof can still settle it.
-                                runCatching {
-                                    updateSegmentStatus(requestGeneration, current.segmentIndex,
-                                        if (uncertain) ReplySegmentTaskStatus.UNKNOWN else ReplySegmentTaskStatus.SENT_UNCONFIRMED)
-                                    if (current.segmentIndex == 0)
-                                        updateTaskStatus(
-                                            if (uncertain) ReplyTaskStatus.UNKNOWN else ReplyTaskStatus.SENT_UNCONFIRMED,
-                                            requestGeneration)
-                                }.onFailure {
-                                    onLog("AI 发送终态检查点[NOT_VERIFIED]：保留不可重放记录；只读核验")
-                                }
                                 pendingSendConfirmation = updated
                                 sendConfirmationChecks = 0
                                 updated
                             } ?: return@schedule
+                            persistGestureOutcomeStatus(settled)
                             if (settled.dispatchUncertain)
                                 recordSendTrace("MESSAGE_SEND_UNCERTAIN", settled, "UNKNOWN", "GESTURE_DISPATCH_UNKNOWN")
                             else recordSendTrace("MESSAGE_SEND_SUBMITTED", settled, "SENT_UNCONFIRMED", result.dispatchFact.name)
@@ -1792,6 +2121,36 @@ class AiReplyDraftCoordinator(
                     onLog("AI 发送确认[COMPLETION_OBSERVATION_UNAVAILABLE]：保留待确认发送；不重发")
                 }
             }
+        }
+    }
+
+    /** Best-effort status refinement stays off the scheduler thread; durable SENDING is
+     * already the conservative non-replayable checkpoint if this queue cannot accept it. */
+    private fun persistGestureOutcomeStatus(pending: PendingSendConfirmation) {
+        val status = if (pending.dispatchUncertain) ReplySegmentTaskStatus.UNKNOWN
+            else ReplySegmentTaskStatus.SENT_UNCONFIRMED
+        val accepted = runCatching {
+            backgroundExecutor.execute {
+                if (!isCurrentGeneration(pending.requestGeneration) || synchronized(lock) {
+                        activeRequestId != pending.requestId ||
+                            pendingSendConfirmation?.sendAttemptId != pending.sendAttemptId
+                    }
+                ) return@execute
+                updateSegmentStatus(pending.requestGeneration, pending.segmentIndex, status)
+                val taskStatusPersisted = pending.segmentIndex != 0 || runCatching {
+                    updateTaskStatus(
+                        if (pending.dispatchUncertain) ReplyTaskStatus.UNKNOWN
+                        else ReplyTaskStatus.SENT_UNCONFIRMED,
+                        pending.requestGeneration
+                    )
+                }.getOrDefault(false)
+                if (!taskStatusPersisted) runCatching {
+                    onLog("AI 发送终态检查点[NOT_VERIFIED]：保留持久 SENDING 记录；只读核验、不重发")
+                }
+            }
+        }.isSuccess
+        if (!accepted) runCatching {
+            onLog("AI 发送终态检查点[DEFERRED]：保留持久 SENDING 记录；继续只读核验，不重发")
         }
     }
 
@@ -1873,18 +2232,17 @@ class AiReplyDraftCoordinator(
     }
 
     private fun updateSegmentStatus(requestGeneration: Long, segmentIndex: Int, status: ReplySegmentTaskStatus, sentAt: Long? = null, confirmationId: String? = null) {
-        synchronized(lock) {
-            if (!isCurrentGeneration(requestGeneration)) return
-            val requestId = activeRequestId ?: return
-            val repo = replySegmentTaskRepository ?: return
-            val record = repo.find("$requestId:segment:$segmentIndex") ?: return
-            if (record.requestId != requestId || record.segmentIndex != segmentIndex) return
-            if (record.status != status) {
-                val updated = record.copy(status = status, sentAt = sentAt ?: record.sentAt,
-                    confirmationId = confirmationId ?: record.confirmationId)
-                if (!repo.update(updated) || repo.find(record.taskId) != updated) {
-                    onLog("AI 消息段状态持久化[NOT_VERIFIED]：requestId=${requestId.take(12)}；segmentIndex=$segmentIndex；status=${status.name}")
-                }
+        if (!isCurrentGeneration(requestGeneration)) return
+        val owner = synchronized(lock) { activeRequestId to replySegmentTaskRepository }
+        val requestId = owner.first ?: return
+        val repo = owner.second ?: return
+        val record = runCatching { repo.find("$requestId:segment:$segmentIndex") }.getOrNull() ?: return
+        if (record.requestId != requestId || record.segmentIndex != segmentIndex || !isCurrentGeneration(requestGeneration)) return
+        if (record.status != status) {
+            val updated = record.copy(status = status, sentAt = sentAt ?: record.sentAt,
+                confirmationId = confirmationId ?: record.confirmationId)
+            if (!runCatching { repo.updateAndReadBack(record, updated) }.getOrDefault(false)) {
+                onLog("AI 消息段状态持久化[NOT_VERIFIED]：requestId=${requestId.take(12)}；segmentIndex=$segmentIndex；status=${status.name}")
             }
         }
     }
@@ -1930,7 +2288,13 @@ class AiReplyDraftCoordinator(
         val groups = runCatching { repository.findByConversation(conversation).groupBy { it.requestId }.values }
             .getOrNull() ?: return false
         val latest = VisibleDraftContext.replyTarget(batch)
-        val linkedOwner = visitRequestKey?.let { replyTaskRepository?.find(it) }
+        val ownerSnapshot = HashMap<String, ReplyTaskRecord?>()
+        fun owner(requestKey: String): ReplyTaskRecord? {
+            if (!ownerSnapshot.containsKey(requestKey))
+                ownerSnapshot[requestKey] = replyTaskRepository?.find(requestKey)
+            return ownerSnapshot[requestKey]
+        }
+        val linkedOwner = visitRequestKey?.let(::owner)
         for (group in groups) {
             val started = group.any { it.status.hasStartedSend }
             val unsent = group.any { it.status in setOf(
@@ -1944,7 +2308,7 @@ class AiReplyDraftCoordinator(
                     records[index].segmentIndex == index && records[index].segmentCount == records.size &&
                         hasConfirmedSendReceipt(records[index])
                 } && last.sendRequestKey?.let { key ->
-                    replyTaskRepository?.find(key)?.let { it.requestId == last.requestId &&
+                    owner(key)?.let { it.requestId == last.requestId &&
                         it.conversationKey == conversation && it.status == ReplyTaskStatus.SENT }
                 } == true
             }
@@ -1952,7 +2316,7 @@ class AiReplyDraftCoordinator(
             if (fullyConfirmed && group.all { it.createdAt < openedAtMillis }) {
                 // A previously confirmed identical incoming revision must not be sent
                 // again just because this visit has a different window generation.
-                val previous = group.last().sendRequestKey?.let { replyTaskRepository?.find(it) }
+                val previous = group.last().sendRequestKey?.let(::owner)
                 if (latest != null && previous != null &&
                     previous.logicalMessageId == latest.stableLogicalMessageId &&
                     previous.contentRevision == latest.effectiveContentRevision) return false
@@ -2098,6 +2462,12 @@ class AiReplyDraftCoordinator(
             return SendConfirmationResult.UNKNOWN
         }
         if (!isCurrentGeneration(observationGeneration)) return SendConfirmationResult.UNKNOWN
+        val ownerSnapshot = HashMap<String, ReplyTaskRecord?>()
+        fun ownerFor(requestKey: String): ReplyTaskRecord? {
+            if (!ownerSnapshot.containsKey(requestKey))
+                ownerSnapshot[requestKey] = replyTaskRepository?.find(requestKey)
+            return ownerSnapshot[requestKey]
+        }
         val uncertain = all.filter { it.status.requiresReadOnlySendVerification }
         if (uncertain.isEmpty()) {
             val greetingRoute = scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS
@@ -2112,7 +2482,7 @@ class AiReplyDraftCoordinator(
                         val sorted = group.sortedBy { it.segmentIndex }
                         val last = sorted.last()
                         val key = sorted.firstNotNullOfOrNull { it.sendRequestKey }
-                        val owner = key?.let { replyTaskRepository?.find(it) }
+                        val owner = key?.let(::ownerFor)
                         historicalOwnerMatches(owner, scope.observationTaskId, key, greetingSource) ||
                             owner == null || owner.status != ReplyTaskStatus.SENT ||
                             last.confirmationId.isNullOrBlank() ||
@@ -2128,7 +2498,7 @@ class AiReplyDraftCoordinator(
                     val receipt = last?.confirmationId
                     val originalRequestKey = if (greetingRoute) group?.firstNotNullOfOrNull { it.sendRequestKey }
                         else recoveredPrivateRequestKey
-                    val owner = last?.sendRequestKey?.let { replyTaskRepository?.find(it) }
+                    val owner = last?.sendRequestKey?.let(::ownerFor)
                     if (group != null && last != null && owner != null && !receipt.isNullOrBlank() &&
                         owner.requestId == last.requestId && owner.conversationKey == conversationKey &&
                         historicalOwnerMatches(owner, scope.observationTaskId, originalRequestKey, greetingSource) &&
@@ -2161,7 +2531,7 @@ class AiReplyDraftCoordinator(
                         onLog("AI 历史整组结算[WAIT]：原请求关联、收据回读或整组落盘未确认；不计数、不重发")
                         return SendConfirmationResult.UNKNOWN
                     }
-                    val linkedOwner = originalRequestKey?.let { replyTaskRepository?.find(it) }
+                    val linkedOwner = originalRequestKey?.let(::ownerFor)
                     val kind = if (group != null && last != null)
                         classifyHistoricalQueue(group, last.requestId, conversationKey)
                     else HistoricalQueueKind.LEDGER_INCONSISTENT
@@ -2219,7 +2589,7 @@ class AiReplyDraftCoordinator(
         }
         val startedAt = candidate?.sendAttemptStartedAt
         val requestKey = candidate?.sendRequestKey
-        val linkedOwner = requestKey?.let { replyTaskRepository?.find(it) }
+        val linkedOwner = requestKey?.let(::ownerFor)
         val originalRequestKey = if (scope.observationTaskId == AiDecisionTaskIds.RECEIVED_GREETINGS)
             requestKey else recoveredPrivateRequestKey
         val targetNode = snapshot.inputFieldTarget
@@ -2445,20 +2815,30 @@ class AiReplyDraftCoordinator(
         ) return false
         val repo = replySegmentTaskRepository ?: return false
         val taskRepo = replyTaskRepository ?: return false
-        return synchronized(lock) {
+        val currentOwner = synchronized(lock) {
             if (!isCurrentGeneration(observationGeneration) || captureTaskLease() != lease ||
                 !isAiReplyActive() || pending.get() || awaitingUserSend.get() ||
                 pendingSendControl != null || pendingSendConfirmation != null || pendingNextMessageSegment != null ||
                 (activeRequestId != null && activeRequestId != owner.requestId)
             ) return@synchronized false
-            val readback = runCatching { repo.findByRequest(owner.requestId).sortedBy { it.segmentIndex } }.getOrNull()
-            if (readback != records || runCatching { taskRepo.find(owner.requestKey) }.getOrNull() != owner)
-                return@synchronized false
-            val receipt = records.last().confirmationId ?: return@synchronized false
-            if (!verifiedGroupReceipts(records, owner.requestId, owner.conversationKey,
-                    records.size, owner.requestKey, receipt)) return@synchronized false
-            persistConfirmedTaskSent(owner.requestKey, owner.requestId, owner.conversationKey)
+            true
         }
+        if (!currentOwner) return false
+        val readback = runCatching { repo.findByRequest(owner.requestId).sortedBy { it.segmentIndex } }.getOrNull()
+        if (readback != records || runCatching { taskRepo.find(owner.requestKey) }.getOrNull() != owner)
+            return false
+        val receipt = records.last().confirmationId ?: return false
+        if (!verifiedGroupReceipts(records, owner.requestId, owner.conversationKey,
+                records.size, owner.requestKey, receipt)) return false
+        val stillCurrent = synchronized(lock) {
+            isCurrentGeneration(observationGeneration) && captureTaskLease() == lease &&
+                isAiReplyActive() && !pending.get() && !awaitingUserSend.get() &&
+                pendingSendControl == null && pendingSendConfirmation == null &&
+                pendingNextMessageSegment == null &&
+                (activeRequestId == null || activeRequestId == owner.requestId)
+        }
+        if (!stillCurrent) return false
+        return persistConfirmedTaskSent(owner.requestKey, owner.requestId, owner.conversationKey)
     }
 
     /** The queue is evidence, not a new state owner or an authorization to send. */
@@ -2866,25 +3246,28 @@ class AiReplyDraftCoordinator(
             onLog("SEND_RECEIPT_SEGMENT_READBACK result=FAILED;reason=RECORD_MISSING_OR_IDENTITY_MISMATCH")
             return false
         }
+        var saved: ReplySegmentTaskRecord? = null
         if (record.status == ReplySegmentTaskStatus.SENT &&
             record.confirmationId == confirmationId
         ) {
             onLog("SEND_RECEIPT_SEGMENT_WRITE result=ALREADY_APPLIED;reason=IDEMPOTENT_RETRY")
+            saved = record
         } else {
             if (!record.status.requiresReadOnlySendVerification) {
                 onLog("SEND_RECEIPT_SEGMENT_WRITE result=REJECTED;reason=STATUS_${record.status.name}")
                 onLog("SEND_RECEIPT_SEGMENT_READBACK result=NOT_RUN;reason=SEGMENT_STATUS_NOT_WRITABLE")
                 return false
             }
+            val updated = record.copy(status = ReplySegmentTaskStatus.SENT,
+                sentAt = nowMillis(), confirmationId = confirmationId)
             val writeResult = runCatching {
-                repo.update(record.copy(status = ReplySegmentTaskStatus.SENT,
-                    sentAt = nowMillis(), confirmationId = confirmationId))
+                repo.updateAndReadBack(record, updated)
             }.getOrDefault(false)
+            if (writeResult) saved = updated
             onLog("SEND_RECEIPT_SEGMENT_WRITE result=${if (writeResult) "ACCEPTED" else "REJECTED"};" +
                 "requestId=${pending.requestId.take(12)};segmentIndex=${pending.segmentIndex};" +
                 "confirmationId=${confirmationId.take(12)}")
         }
-        val saved = runCatching { repo.find(taskId) }.getOrNull()
         val readbackMatches = saved?.requestId == pending.requestId &&
             saved.segmentIndex == pending.segmentIndex &&
             saved.status == ReplySegmentTaskStatus.SENT &&
@@ -2953,23 +3336,25 @@ class AiReplyDraftCoordinator(
         return verified
     }
 
-    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean = synchronized(lock) {
-        if (!isCurrentGeneration(pending.requestGeneration)) return@synchronized false
+    private fun persistConfirmedTaskSent(pending: PendingSendConfirmation): Boolean {
+        if (!isCurrentGeneration(pending.requestGeneration)) return false
         if (replyTaskRepository == null) {
             onLog("SEND_TASK_SENT_WRITE result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
             onLog("SEND_TASK_SENT_READBACK result=SKIPPED;reason=REPOSITORY_NOT_CONFIGURED")
-            return@synchronized true
+            return true
         }
-        val owner = if (activeRequestId == pending.requestId) activeMessageKey else null
+        val owner = synchronized(lock) {
+            if (activeRequestId == pending.requestId) activeMessageKey else null
+        }
         if (owner.isNullOrBlank()) {
             onLog("SEND_TASK_SENT_WRITE result=FAILED;reason=ACTIVE_OWNER_MISSING")
             onLog("SEND_TASK_SENT_READBACK result=NOT_RUN;reason=ACTIVE_OWNER_MISSING")
-            return@synchronized false
+            return false
         }
-        persistConfirmedTaskSent(owner, pending.requestId, pending.conversationKey)
+        return persistConfirmedTaskSent(owner, pending.requestId, pending.conversationKey)
     }
 
-    /** The caller holds the existing coordinator lock and has verified the complete queue. */
+    /** The complete segment receipt queue is verified before the request owner is committed. */
     private fun persistConfirmedTaskSent(owner: String, requestId: String, conversationKey: String): Boolean {
         val repo = replyTaskRepository ?: return false
         val before = runCatching { repo.find(owner) }.getOrNull()
@@ -2978,8 +3363,9 @@ class AiReplyDraftCoordinator(
             onLog("SEND_TASK_SENT_READBACK result=FAILED;reason=TASK_OWNER_MISMATCH")
             return false
         }
+        val updatedAt = nowMillis()
         val writeResult = if (before.status == ReplyTaskStatus.SENT) true else runCatching {
-            repo.updateStatus(owner, requestId, ReplyTaskStatus.SENT, nowMillis())
+            repo.updateStatusAndReadBack(before, ReplyTaskStatus.SENT, updatedAt)
         }.getOrDefault(false)
         val writeState = when {
             before.status == ReplyTaskStatus.SENT -> "ALREADY_APPLIED"
@@ -2987,7 +3373,9 @@ class AiReplyDraftCoordinator(
             else -> "REJECTED"
         }
         onLog("SEND_TASK_SENT_WRITE result=$writeState;requestId=${requestId.take(12)}")
-        val readback = runCatching { repo.find(owner) }.getOrNull()
+        val readback = if (writeResult && before.status == ReplyTaskStatus.SENT) before
+            else if (writeResult) before.copy(status = ReplyTaskStatus.SENT, updatedAtMillis = updatedAt)
+            else runCatching { repo.find(owner) }.getOrNull()
         val verified = readback?.requestKey == owner && readback.requestId == requestId &&
             readback.conversationKey == conversationKey &&
             readback.status == ReplyTaskStatus.SENT
@@ -3206,7 +3594,11 @@ class AiReplyDraftCoordinator(
         val owner = synchronized(lock) { activeMessageKey to activeRequestId }
         val key = owner.first ?: return false
         val requestId = owner.second ?: return false
-        return replyTaskRepository?.updateStatus(key, requestId, status, nowMillis()) ?: true
+        val repository = replyTaskRepository ?: return true
+        val record = repository.find(key) ?: return false
+        if (record.requestId != requestId) return false
+        if (record.status == status) return true
+        return repository.updateStatusAndReadBack(record, status, nowMillis())
     }
 
     private fun reject(reasonCode: String): Boolean {

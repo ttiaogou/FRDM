@@ -1,14 +1,20 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
-## PSC-A 补充施工检查点（A1 授权裁决 / A2 诊断启动 / A3 样本 I/O）
+## PSC-A 完成记录（A1 授权裁决 / A2 诊断启动 / A3 样本 I/O）
 
-- 仓库：`ttiaogou/FRDM`；唯一授权分支：`PP-DEV`；阶段起点/最近核验 HEAD：`01861bad7977af398023e47c56424ecc96717d09`；执行时本地与 origin 一致且工作区干净。当前状态：IN_PROGRESS；未提交 diff 仅属于 PSC-A，本地尚无 Gradle wrapper 或安装 Gradle/kotlinc。
-- A1 已实施但待整体验收：`MonitorStore.setRunning` 传播实际 `commit()` 结果，start 先耐久写入再启动诊断并由 volatile gate 关闭并发派发窗口；失败 start 不放行业务。stop 先关闭本进程派发、尝试同步耐久提交，失败时仍执行诊断/运行时清理并向调用者报告；失败 stop 的旧磁盘 `true` 可能在进程异常退出后恢复，风险明确保留。MainActivity start 使用现有用户命令路径内的后台线程；stop 同步 I/O保留，完全异步化因尚无可证明的异步撤权/持久化顺序而 DEFERRED，成本未作设备测量。
-- A2 已实施待验证：RunDiagnosticsManager 现有 serial writer 完成目录准备、历史 run 恢复和 OCR 中断恢复；通过现有 diagnostics port 初始化回调通知 Service，授权门闩只有恢复成功后开启。`recoverPreviousRunIfNeeded` 磁盘扫描不持有 manager 全局监视器；begin/finish 用生命周期串行锁保持顺序，marker I/O 在 manager 全局锁外，避免观察事件等待该磁盘 I/O。MonitorStoreRepository 不再同步扫描/恢复。marker 写入语义细节仍归 PSC-C。
-- A3 已实施待验证：MomoChatSessionSampleStore 的 bounded single-thread writer 承载 detached 节点树序列化/文件写入、启动及封存；节点录入绑定 run directory/generation；封存前关闭准入并在同一队列排于已接收节点写入之后。拒绝/写失败/旧代次计数进入归档 manifest，页面日志明确“入队不代表文件已提交”。实际 Runtime 使用异步 begin/finish；旧同步端口保持兼容。AI 启动仍以 archive directory 创建成功为业务启动条件。
-- 当前实际 diff 文件：MainActivity、FreedomAccessibilityService、MonitorOverlay、MomoChatSampleNodeTreeStore、MomoChatSessionSampleStore、MomoSocialAdapter、RunDiagnosticsPort、RunSessionCommandUseCase、RunSessionCoordinator、MonitorStore、MonitorStoreRepository、RunDiagnosticsManager、MonitorKeepAliveService、AppEntryAuthorityProtectionTest、RunSessionLifecycleProtectionTest、RunDiagnosticsStabilityTest、AiReplyObservationRuntime、ChatSessionManagementPort、RunStatePorts、tools/architecture/test_lifecycle_recovery.py、test_entry_authorization.py、test_observability.py、RESPONSIBILITY_MAP.md、AUDIT_REGISTER.md、AUDIT_CHECKPOINT.md；新增/删除文件：0。
-- 已执行最终 Python 验证：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` 共 298 项 PASS；`python3 tools/architecture/verify_boundaries.py --root .` PASS；`git diff --check` PASS。checkout 无 Gradle wrapper 且未安装 Gradle/kotlinc，Kotlin/Android 单测和双 APK 未本地执行；真实 PP-DEV CI 尚待提交后运行，必须等待所有必需 jobs 成功后才能进入 PSC-B。设备和线程耗时测量 NOT_RUN。
-- 下一执行位置：审阅 25 个既有文件的完整 diff，并在写入前再次确认本地/远端 PP-DEV HEAD 均为 `01861bad7977af398023e47c56424ecc96717d09`；提交并推送单一 PSC-A 原子变更，查询该 commit 的完整 CI/APK 结果。CI PASS 后转 PSC-B1；若失败，只在 PSC-A 修复并再次验证。
+- 仓库：`ttiaogou/FRDM`；分支：`PP-DEV`；PSC-A 完成提交/当前 PSC-B 起点：`45e9ffff136f87682e6aab1c48026e7bb302b012`，远端 CI `47486887263` SUCCESS。A 阶段生产及治理文件仅以该提交事实为准；旧检查点中的 `01861bad...`、未提交 diff 及“尚无 Gradle”描述已过期。
+- A1：实际检查 SharedPreferences `commit()` 结果；启动耐久提交失败不放行，停止失败不派发并继续撤权/清理；停止提交仍同步，完全异步化 DEFERRED。异常退出后旧磁盘授权可能在进程恢复时重新采用的风险仍未解决。
+- A2/A3：复用现有 RunDiagnosticsManager 和 Momo 样本 store writer；维持 run/代次隔离与原授权门禁。对应的生产差异及规范证据见 PSC-A 提交和当时 CI。
+- 当前阶段状态：PSC-A COMPLETE；PSC-B 为进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
+
+## PSC-B 回复账本工作包检查点
+
+- 仓库：`ttiaogou/FRDM`；授权分支：`PP-DEV`；阶段起点 HEAD：`45e9ffff136f87682e6aab1c48026e7bb302b012`。本轮 `git fetch origin PP-DEV` 后本地 HEAD 与 `origin/PP-DEV` 一致；工作区变更仅为下列七个 PSC-B 相关既有文件。
+- 已实施：既有两个 Repository 增加批量段队列及 compare/write/readback 路径；相同写入跳过；Coordinator 的请求账本认领、分段队列建立、发送前 SENDING 证据和重置清理移到既有后台 executor，回调复核代次、租约和新鲜 composer。发送证据读回失败不会派发手势；旧段队列冲突拒绝且不部分写入。
+- 同步边界保留：`confirmSendTransaction` 必须在返回最终确认 ID 前持久化段 SENT 与整任务 SENT，Runtime 随后才计数/返回；将其改成异步需要改动既有同步观察结果契约及其页面/租约续接链。本轮不在存储确认未获验证时推进计数，余下恢复读、收据和终态确认的同步仓储事务已识别，需在现有契约内继续证明可移出调用线程；不宣称全路径无同步 I/O。精确 SENT 和异步准入的测试证明见代码测试。账本绝对容量/安全淘汰期限没有合同，按 PSC-B DEFERRED 保留。
+- 已验证：最终代码 `gradle :business:test` 全部 1048 项 PASS；`gradle :app:testDebugUnitTest --tests com.freedom.data.database.ReplyLedgerPersistenceTest` 28 项 PASS；三项 PSC-B 适用架构测试 123 项 PASS；全量架构测试 298 项 PASS；`verify_boundaries.py` PASS；Freedom `:app:assembleDebug` PASS；`git diff --check` PASS。OCR plugin APK 构建在 `:ocr-plugin:prepareBundledOcrModels` 因环境代理 HTTP 403 下载失败。CI 尚未触发。
+- 实际 diff：`AiReplyDraftCoordinator.kt`、`ReplyTaskRepository.kt`、`ReplySegmentTask.kt`、`LocalReplyTaskRepository.kt`、`LocalReplySegmentTaskRepository.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`ReplyLedgerPersistenceTest.kt`；新增/删除 0。尚未提交。
+- 下一步：完成双 APK 可执行构建记录，更新 BP-001/002、BP-003、BP-007 及本检查点；最后复核 diff 与 PP-DEV HEAD 后一次原子提交并推送，读取真实 CI。CI SUCCESS 前不得进入 PSC-C。
 
 ## PDC-E 补充纠正：权威状态所有权封闭
 

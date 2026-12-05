@@ -57,6 +57,29 @@ private class JvmCipher(keyByte: Byte, private val aad: String) : ConversationSt
 
 /** Independent durable-journal failures cannot be simulated by the in-memory golden fixtures. */
 class ReplyLedgerPersistenceTest {
+    private class CountingCipher(private val delegate: ConversationStoreCipher) : ConversationStoreCipher {
+        var encryptCount = 0
+        var decryptCount = 0
+        var encryptedInputBytes = 0L
+        var decryptedInputBytes = 0L
+        override fun encrypt(plaintext: ByteArray): ByteArray {
+            encryptCount++
+            encryptedInputBytes += plaintext.size
+            return delegate.encrypt(plaintext)
+        }
+        override fun decrypt(ciphertext: ByteArray): ByteArray {
+            decryptCount++
+            decryptedInputBytes += ciphertext.size
+            return delegate.decrypt(ciphertext)
+        }
+        fun reset() {
+            encryptCount = 0
+            decryptCount = 0
+            encryptedInputBytes = 0L
+            decryptedInputBytes = 0L
+        }
+    }
+
     // PP accepted component regressions, retained in the existing protection file.
     @Test fun originalGreetingSourceSurvivesEncryptedWriteAndStatusTransition() {
         val file = File(temporary.root, "origin-requests.tsv")
@@ -272,6 +295,22 @@ class ReplyLedgerPersistenceTest {
         assertEquals("owner-1", first.find(pending.requestKey)?.requestId)
     }
 
+    @Test fun requestStatusCompareWriteReadbackRejectsStaleOwnerAndSkipsExactRetry() {
+        val file = File(temporary.root, "request-compare-write.tsv")
+        val repository = LocalReplyTaskRepository(file, requestCipher)
+        val claimed = request.copy(status = ReplyTaskStatus.REQUESTED, requestId = "compare-owner",
+            updatedAtMillis = 10L)
+        assertTrue(repository.tryClaim(claimed, 120_000L))
+        val completed = claimed.copy(status = ReplyTaskStatus.MODEL_COMPLETED, updatedAtMillis = 20L)
+        assertTrue(repository.updateStatusAndReadBack(claimed, ReplyTaskStatus.MODEL_COMPLETED, 20L))
+        assertEquals(completed, LocalReplyTaskRepository(file, requestCipher).find(claimed.requestKey))
+        val beforeRetry = file.readBytes()
+        assertTrue(repository.updateStatusAndReadBack(completed, ReplyTaskStatus.MODEL_COMPLETED, 20L))
+        assertArrayEquals(beforeRetry, file.readBytes())
+        assertFalse(repository.updateStatusAndReadBack(claimed, ReplyTaskStatus.FAILED_RETRYABLE, 30L))
+        assertArrayEquals(beforeRetry, file.readBytes())
+    }
+
     @Test fun staleRequestedBecomesUnknownAndCannotBeReclaimedAfterReopen() {
         // Preserve the historical just-expired case as well as the existing long-expired case.
         for (ageMillis in listOf(121_000L, 299_000L)) {
@@ -403,6 +442,71 @@ class ReplyLedgerPersistenceTest {
         assertTrue(reopened.update(confirmed))
         assertArrayEquals(before, file.readBytes())
         assertEquals(confirmed, LocalReplySegmentTaskRepository(file, segmentCipher).find(confirmed.taskId))
+    }
+
+    @Test fun segmentQueueBatchingBoundsLedgerOperationsForSyntheticRecordSets() {
+        for (count in listOf(100, 1_000, 10_000)) {
+            val file = File(temporary.root, "batched-segments-$count.tsv")
+            val cipher = CountingCipher(JvmCipher(4, "batch-$count"))
+            val repository = LocalReplySegmentTaskRepository(file, cipher)
+            val records = ReplySegmentTaskFactory.create(
+                "request-$count", "conversation-$count", List(count) { "segment-$it" }, 7L
+            )
+
+            val firstWrite = repository.saveAllIfAbsentAndReadBack(records)
+            assertEquals("all records must be durably read back ($count)", records, firstWrite)
+            assertEquals("one encrypted publish ($count)", 1, cipher.encryptCount)
+            assertEquals("one durable readback ($count)", 1, cipher.decryptCount)
+            val storedBytes = file.length()
+
+            cipher.reset()
+            assertEquals(records, repository.saveAllIfAbsentAndReadBack(records))
+            assertEquals("an exact queue retry must not rewrite ($count)", 0, cipher.encryptCount)
+            assertEquals("one snapshot plus one readback ($count)", 2, cipher.decryptCount)
+            assertEquals(storedBytes, file.length())
+            assertTrue(cipher.decryptedInputBytes > 0L)
+        }
+    }
+
+    @Test fun conflictingPartialSegmentQueueIsRejectedWithoutPublishingMissingRows() {
+        val file = File(temporary.root, "conflicting-segment-queue.tsv")
+        val repository = LocalReplySegmentTaskRepository(file, segmentCipher)
+        val expected = ReplySegmentTaskFactory.create(
+            "same-request", "same-conversation", listOf("first", "second"), 7L
+        )
+        repository.save(expected.first().copy(segmentContent = "different"))
+        val before = file.readBytes()
+
+        assertNull(repository.saveAllIfAbsentAndReadBack(expected))
+        assertArrayEquals(before, file.readBytes())
+        assertNull(repository.find(expected.last().taskId))
+    }
+
+    @Test fun segmentStateCompareWriteReadbackAndExactSentRetryAvoidExtraFullReads() {
+        val file = File(temporary.root, "segment-compare-write.tsv")
+        val cipher = CountingCipher(JvmCipher(5, "segment-compare-write"))
+        val repository = LocalReplySegmentTaskRepository(file, cipher)
+        val created = ReplySegmentTaskFactory.create("compare-request", "compare-chat", listOf("segment"), 1L).single()
+        repository.save(created)
+        val draft = created.copy(status = ReplySegmentTaskStatus.DRAFT_APPLIED)
+        assertTrue(repository.updateAndReadBack(created, draft))
+        val pending = draft.copy(status = ReplySegmentTaskStatus.PENDING_SEND)
+        assertTrue(repository.updateAndReadBack(draft, pending))
+        val sending = pending.copy(status = ReplySegmentTaskStatus.SENDING, sendAttemptStartedAt = 2L,
+            sendWindowSessionKey = "window", sendChatTitleHash = "title",
+            preSendOutgoingKeyHashes = setOf("before"), sendRequestKey = "owner")
+        cipher.reset()
+        assertTrue(repository.updateAndReadBack(pending, sending))
+        assertEquals(1, cipher.encryptCount)
+        assertEquals(2, cipher.decryptCount)
+        val sent = sending.copy(status = ReplySegmentTaskStatus.SENT, sentAt = 3L, confirmationId = "receipt")
+        assertTrue(repository.updateAndReadBack(sending, sent))
+        val beforeRetry = file.readBytes()
+        cipher.reset()
+        assertTrue(repository.updateAndReadBack(sent, sent))
+        assertEquals(0, cipher.encryptCount)
+        assertEquals(1, cipher.decryptCount)
+        assertArrayEquals(beforeRetry, file.readBytes())
     }
 
     @Test
