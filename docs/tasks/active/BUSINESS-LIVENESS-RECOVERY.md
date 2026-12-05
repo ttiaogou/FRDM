@@ -1,11 +1,11 @@
 # BLR — 全业务执行活性与统一异常恢复闭环专项
 
-> ACTIVE | BLR-G VERIFIED；当前检查点 BLR-H / IN_PROGRESS
+> ACTIVE | BLR-A—H VERIFIED；BLR-I 自动验收通过，设备验收 BLOCKED / NOT_RUN
 > BLR-A 基线：2956d3dd91337b75cee82afca53270cd9d9bc734；B/C 提交：1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS
 > 仓库：ttiaogou/FRDM；唯一施工分支：PP-DEV；不得修改 PP。
 > 前期定向源码审计基线：f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002（PSC-H）。
 > 方案发布前核对 HEAD：a1fde299efbf3dfe8da1d732f7b3622078059278（fix: preserve stop revocation across failed authorization commit and process restart）。
-> 2026-12-05 执行检查点：F 已在 HEAD `8d510f6d23b37db75302884c2ecea34ea6699c07` 完成文件回读与 CI；G 在同一基线完成 XR-03 异常观察证据补齐，代码/定向回归/架构门禁通过，阶段提交及远程 CI 待办，随后进入 H。本文为临时施工输入与进度检查点，非新项目规范；完工核销后按第8节删除本文。
+> 2026-12-05 最终可执行检查点：BLR-G 代码提交 `6a6a5a743425624cb4d6e6078dd29c0eb645ca03`，完整 CI [47509083220](https://github.com/ttiaogou/FRDM/actions/runs/47509083220) SUCCESS；BLR-H 集中黄金闭环/恢复负向回归已通过。BLR-I 架构、可执行本地测试、Freedom APK 与 PP-DEV 完整 CI 均有结果；本环境无可用 ADB 设备通道，物理设备验收 NOT_RUN，故按第8节保留本文，专项未宣称最终结项。本文为临时施工输入与进度检查点，非新项目规范。
 
 ## 1. 执行入口与强制约束
 
@@ -161,9 +161,9 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 | BLR-D | VERIFIED | DB-03 CONFIRMED；当前事务的有效新鲜页面样本可将长退避复位到既有快速只读复核，错代与触摸不唤醒。提交 eb358c0c4a91e78c746131f37c8cbcf29d8bb1b6；本地 305 项架构测试、verify_boundaries、diff check 通过；CI 47505553234 SUCCESS（架构、全模块测试及业务证据、Freedom 与 OCR plugin APK；CodeQL/发布按 PP-DEV 条件 SKIPPED）。 |
 | BLR-E | VERIFIED | DB-04：窗口不可用改由既有 pauseAccountBrowse 保存检查点并进入统一只读恢复。XR-03：同一 child 的连续 observe 异常使用现有 500ms、1s、2s、5s、10s、30s 退避，成功样本清零；健康 ACTIVE 仍为 500ms。提交 3754b50a38d116d0723413b4325d5c2208aaacc3；307 项本地架构测试、verify_boundaries、:business:test、:app:testDebugUnitTest 均通过；CI 47506899471 SUCCESS（全模块测试与业务门禁、架构、两 APK；条件性 CodeQL/发布 SKIPPED）。 |
 | BLR-F | VERIFIED | 未发现新增可证实生命周期缺陷，生产代码 NO_CHANGE。现有 RunSessionLifecycleProtectionTest 对应类、AndroidServiceLifecycleProtectionTest 对应恢复/活动证据类共 94 项通过；BusinessRecoveryAdmission/RecoveryCoordinator/Scheduler/Transaction 定向测试 46 项通过；Browse/Private/Greetings 黄金入口 82 项通过。复核 `onServiceConnected` 先订阅后恢复、fresh Activity probe、READY/精确租约接力、disconnect/destroy 先代次撤权再清理、stop marker failed-commit 反例。F 文档记录提交 `8d510f6d23b37db75302884c2ecea34ea6699c07`，CI [47507804965](https://github.com/ttiaogou/FRDM/actions/runs/47507804965) SUCCESS；物理熄屏/解锁及重启设备场景 NOT_RUN，解锁事故根因仍未证实；“偏好与撤权 marker 同时不可写后重启”保留既有风险边界，不宣称解决。 |
-| BLR-G | VERIFIED | XR-03 在既有 `RunDiagnosticInput`/`newObservationTrace` 与 `RunDiagnosticsManager` 入口记录子事务哈希、task/run generation、action、退避次数/时长及真实调度结果；定时重排拒绝时请求既有 coalesced full-observation 只读回看，并分别记录回看接受/拒绝，不重放子事务动作。`AiReplyObservationRuntimeTest` 两项 XR-03 定向测试 PASS（连续 500ms、1s、2s、5s、10s、30s、30s 退避；调度拒绝→事件回看已接受、检查点保留、无重复草稿/动作）；307 项架构单测与 `verify_boundaries.py` PASS（最后两项需在最终代码复核后重跑）。G 起点 HEAD `8d510f6d23b37db75302884c2ecea34ea6699c07`；G 提交及该提交 CI 待记录。统一 Incident/附件运行时捕获、长时及真机证据需由最终 CI/设备环节分别验证。 |
-| BLR-H | IN_PROGRESS | 三主黄金闭环及集中独立负向注入；沿用既有入口，不新增平行测试框架。阶段本地门禁后记录 CI 并继续 I。 |
-| BLR-I | PENDING | 最终完整架构/Gradle/双 APK/CI 汇总；真机不可用时标 NOT_RUN 并保留本施工文档，不删除。 |
+| BLR-G | VERIFIED | XR-03 在既有 `RunDiagnosticInput`/`newObservationTrace` 与 `RunDiagnosticsManager` 入口记录子事务哈希、task/run generation、action、退避次数/时长及真实调度结果；定时重排拒绝时请求既有 coalesced full-observation 只读回看，并分别记录回看接受/拒绝，不重放子事务动作。`AiReplyObservationRuntimeTest` 两项 XR-03 定向测试 PASS（连续 500ms、1s、2s、5s、10s、30s、30s 退避；调度拒绝→事件回看已接受、检查点保留、无重复草稿/动作）；最终 307 项架构单测与 `verify_boundaries.py` PASS。提交 `6a6a5a743425624cb4d6e6078dd29c0eb645ca03`；CI [47509083220](https://github.com/ttiaogou/FRDM/actions/runs/47509083220) SUCCESS：架构、全部模块/业务证据门禁与两 APK 成功，条件性 CodeQL/发布 SKIPPED。设备故障现场附件仍待真机确认。 |
+| BLR-H | VERIFIED | 三主黄金入口 Browse/Private/Greetings 分别 25/48/9 项 PASS；现有恢复 trace、checkpoint verification、scheduler、transaction state/manager 42 项 PASS。复用生命周期阶段的 94 项 service/run/stop/restart 测试和 46 项恢复入口测试，不重复施工。调度拒绝的隔离负向注入见 G 新增 `l07bRejectedFollowUpRetryScheduleIsDiagnosedAndRetainsCheckpoint`；无重复文本草稿/业务动作且原检查点保留。H 未改生产代码及安全断言。 |
+| BLR-I | BLOCKED_DEVICE | 本地 307 项架构单测、`verify_boundaries.py` PASS；`business/core/gesture-core/gesture-runtime/app` 测试任务 PASS；Freedom debug APK `:app:assembleDebug` PASS。`:ocr-plugin:testDebugUnitTest` 与本地 OCR 插件 APK 被 `prepareBundledOcrModels` 外部下载阻塞（`UnknownHostException: huggingface.co`），因此本地 `verify_business_results.py` 报 OCR 两套必需测试未运行，不记 PASS。PP-DEV CI [47509083220](https://github.com/ttiaogou/FRDM/actions/runs/47509083220) 已验证全部测试/业务门禁、架构门禁及 Freedom/OCR plugin 两 APK SUCCESS。`adb devices -l` 无法启动服务（受限环境的 `/home/agent/.android` 只读），无设备可用；三主业务实机闭环、切页/熄屏解锁/进程重启和真机诊断附件解包核对均 NOT_RUN。保留本文件且不宣称专项最终验收或删除临时方案。 |
 
 ### BLR-A 覆盖台账与裁决（基线 2956d3dd91337b75cee82afca53270cd9d9bc734）
 
