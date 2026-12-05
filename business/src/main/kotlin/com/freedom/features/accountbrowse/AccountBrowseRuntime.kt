@@ -265,7 +265,19 @@ class AccountBrowseRuntime(
 
     /** A page observer cannot decide phases or advance tasks; runtime owns that decision. */
     fun onCoalescedPageObservation(eligiblePhases: Set<AccountBrowsePhase>, delayMs: Long) {
-        if (!isSessionEnabled() || isTouchActive() || phase !in eligiblePhases) return
+        if (!isSessionEnabled() || isTouchActive() || phase == AccountBrowsePhase.IDLE) return
+        // Recovery observations are not ordinary business steps. A coalesced event can
+        // supply the first fresh page sample even in a phase that has no normal event wake.
+        // The existing read-only observer decides validity; invalid events never grant writes
+        // or reset the recovery backoff.
+        if (dynamicPageRecovery.state() in setOf(
+                RecoveryTransactionState.RECOVERING, RecoveryTransactionState.VERIFYING
+            )
+        ) {
+            onReadOnlyRecoveryObservation()
+            return
+        }
+        if (phase !in eligiblePhases) return
         scheduleStep(delayMs)
     }
 

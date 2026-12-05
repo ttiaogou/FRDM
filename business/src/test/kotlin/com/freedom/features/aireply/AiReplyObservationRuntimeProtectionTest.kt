@@ -6721,8 +6721,23 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun unreadCardOnlyDetailSearchesOnceBeforeIdentityOrOcrAndReobservesAfterCallback() {
+        verifyUnreadCardOnlyDetailSearch()
+    }
+
+    @Test
+    fun detailSearchRejectedSettleKeepsRecoveryAndLateStoppedReceiptCannotRestartIt() {
+        verifyUnreadCardOnlyDetailSearch(rejectSettle = true)
+        verifyUnreadCardOnlyDetailSearch(stopBeforeReceipt = true)
+    }
+
+    private fun verifyUnreadCardOnlyDetailSearch(
+        rejectSettle: Boolean = false,
+        stopBeforeReceipt: Boolean = false
+    ) {
         // Exercise a new contact, an M02-reused contact, and a completed but no-progress swipe.
-        for ((reuseIdentity, revealMessages) in listOf(false to true, true to true, false to false)) {
+        val scenarios = if (rejectSettle || stopBeforeReceipt) listOf(false to true)
+            else listOf(false to true, true to true, false to false)
+        for ((reuseIdentity, revealMessages) in scenarios) {
             val scheduler = SharedRuntimeTestScheduler()
             val candidate = sessionCandidate(completeBoundaryEvidence = true).apply {
                 if (reuseIdentity) contactIdentity = ContactRowIdentity(
@@ -6799,6 +6814,31 @@ class AiReplyObservationRuntimeTest {
             readMethod.invoke(runtime, port.page)
             assertEquals(readsBeforeCallback, port.messageReads)
             visible = revealMessages
+            if (stopBeforeReceipt) {
+                runtime.reset("test stop", preservePendingRecovery = false)
+                val pendingBefore = scheduler.pendingCount()
+                val logStart = logs.size
+                scheduler.rejectNextSchedule = true
+                requireNotNull(searchListener).onResult(
+                    GestureExecutionResult(searches.single().id, GestureExecutionStatus.DEFERRED))
+                assertTrue("Stale receipt must not even attempt scheduling", scheduler.rejectNextSchedule)
+                assertEquals(pendingBefore, scheduler.pendingCount())
+                assertFalse(logs.drop(logStart).any { it.contains("GESTURE_RECOVERY_REQUESTED") })
+                scheduler.rejectNextSchedule = false
+                continue
+            }
+            if (rejectSettle) {
+                scheduler.rejectNextSchedule = true
+                requireNotNull(searchListener).onResult(
+                    GestureExecutionResult(searches.single().id, GestureExecutionStatus.DEFERRED))
+                assertTrue(logs.any { it.contains("PRIVATE_DETAIL_SEARCH SETTLE_SCHEDULE_REJECTED") })
+                assertTrue(scheduler.pendingCount() > 0)
+                assertEquals(1, searches.size)
+                assertEquals(0, draftCalls)
+                assertEquals(0, port.ocrAsyncReadRequests)
+                runtime.reset("test stop", preservePendingRecovery = false)
+                continue
+            }
             requireNotNull(searchListener).onResult(
                 GestureExecutionResult(searches.single().id, GestureExecutionStatus.COMPLETED)
             )

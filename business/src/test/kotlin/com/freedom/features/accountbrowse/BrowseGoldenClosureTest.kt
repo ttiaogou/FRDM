@@ -2830,6 +2830,7 @@ class AccountBrowseManualRecoveryTest {
         private fun next() = entries.filterNot { it.cancelled }.minByOrNull { it.due }
             ?: error("No pending callback")
         fun nextCallback(): () -> Unit = next().callback
+        fun nextDelay(): Long = next().due - now
         fun runNext() {
             val entry = next()
             entry.cancelled = true
@@ -2885,6 +2886,50 @@ class AccountBrowseManualRecoveryTest {
         generation++
         stale()
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun coalescedRecoveryEventReadsBeforeLongTimerEvenOutsideOrdinaryWakePhases() {
+        val scheduler = QueuedScheduler()
+        var touch = false
+        var returned = false
+        var reads = 0
+        lateinit var runtime: AccountBrowseRuntime
+        runtime = runtime(scheduler = scheduler, isTouchActive = { touch },
+            onReadOnlyObservation = {
+                reads++
+                val evidence = if (returned) page() else page(BrowsePageKind.UNKNOWN)
+                    .copy(fingerprint = "", confidence = 0)
+                runtime.observeRecoveryPage(evidence)
+                runtime.observeDynamicFeedFingerprintReadOnly(
+                    if (returned) "fresh-feed" else "", evidence, returned)
+            })
+        runtime.transitionTo(AccountBrowsePhase.WAIT_FOR_LIST_SCROLL)
+        runtime.requestRecovery("away", {}, {}, {})
+        repeat(5) { scheduler.runNext() }
+        assertEquals(30_000L, scheduler.nextDelay())
+        val oldLongTimer = scheduler.nextCallback()
+        val before = reads
+        runtime.onCoalescedPageObservation(emptySet(), 300L)
+        assertEquals(before + 1, reads)
+        assertEquals(30_000L, scheduler.nextDelay())
+        assertFalse(runtime.canExecuteAutomaticStep())
+        returned = true
+        touch = true
+        runtime.onCoalescedPageObservation(emptySet(), 300L)
+        assertEquals(before + 1, reads)
+        touch = false
+        runtime.onCoalescedPageObservation(emptySet(), 300L)
+        assertEquals(before + 2, reads)
+        assertEquals(1, runtime.recoveryStableSamples())
+        assertFalse(runtime.canExecuteAutomaticStep())
+        assertEquals(500L, scheduler.nextDelay())
+        oldLongTimer()
+        assertEquals(before + 2, reads)
+        scheduler.runNext()
+        assertEquals(RecoveryTransactionState.ACTIVE, runtime.recoveryState())
+        assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_SCROLL, runtime.phase)
+        assertTrue(runtime.canExecuteAutomaticStep())
     }
 
     @Test

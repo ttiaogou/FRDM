@@ -6517,23 +6517,35 @@ class AiReplyObservationRuntime(
         messageReadCoordinator.latestPrivateMessageBatch = null
         invalidateMessageReadTransaction()
         onLog("PRIVATE_DETAIL_SEARCH SUBMIT;direction=OLDER_MESSAGES;attempt=1;freshStructure=true")
+        fun currentSearchVisit(): Boolean =
+            actionGeneration == sessionActionGeneration &&
+                runGeneration == currentRunGeneration() &&
+                visit == messageReadCoordinator.draftVisitToken &&
+                sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive
+        val cycleOrigin = runCatching { captureCycleOrigin(PRIVATE_MESSAGES_TASK_ID, runGeneration) }.getOrNull()
         val submission = runCatching {
             gesturePolicy.execute(request) { result ->
-                // Hold the same request slot through the existing settle interval. A stale
-                // callback may retire its own slot, never continue another visit or run.
+                // The command, run and visit must still own the slot before accepting a receipt.
+                if (result.commandId != request.id || activeSessionGestureRequestId != request.id) return@execute
+                if (!currentSearchVisit()) {
+                    activeSessionGestureRequestId = null
+                    return@execute
+                }
                 val settleScheduled = runCatching {
                     scheduler.schedule(fullInspectionDebounceMs) {
                         if (activeSessionGestureRequestId != request.id) return@schedule
                         activeSessionGestureRequestId = null
-                        if (actionGeneration != sessionActionGeneration ||
-                            runGeneration != currentRunGeneration() ||
-                            visit != messageReadCoordinator.draftVisitToken ||
-                            !sessionRunStarted || !isAiReplyActive() ||
-                            !canPerformPrivateMessagesUiAction()
-                        ) return@schedule
+                        if (!currentSearchVisit()) return@schedule
+                        if (!canPerformPrivateMessagesUiAction()) {
+                            // A current visit losing write admission is not a stale callback.
+                            // Retain an already-owned recovery; otherwise use its existing checkpoint lane.
+                            if (!recoveryContext.pending) {
+                                recoverTransientPrivateGesture("PRIVATE_DETAIL_SEARCH_SETTLE_WRITE_UNAVAILABLE")
+                            }
+                            return@schedule
+                        }
                         onLog("PRIVATE_DETAIL_SEARCH RESULT;status=${result.status.name};nextAction=FRESH_OBSERVATION")
                         if (result.status == GestureExecutionStatus.DEFERRED) {
-                            // Runtime explicitly reports that no gesture was dispatched.
                             privateDetailSearchAttemptVisit = null
                             schedulePrivateDetailSearchRecheck("PRIVATE_DETAIL_SEARCH_DEFERRED")
                         } else {
@@ -6542,20 +6554,33 @@ class AiReplyObservationRuntime(
                     }
                 }
                 if (settleScheduled.isFailure) {
-                    // The gesture has a terminal receipt, but no settle/read callback was
-                    // accepted. Release this request's in-flight slot and transfer the
-                    // observation duty to existing unified recovery. Only explicit
-                    // DEFERRED proves the swipe was not dispatched and permits a later
-                    // attempt in this visit; every other result keeps the no-replay latch.
-                    if (activeSessionGestureRequestId == request.id) {
-                        activeSessionGestureRequestId = null
-                    }
+                    // Never clear another request's latch or enter recovery from an old visit.
+                    if (activeSessionGestureRequestId != request.id) return@execute
+                    activeSessionGestureRequestId = null
+                    if (!currentSearchVisit()) return@execute
                     if (result.status == GestureExecutionStatus.DEFERRED) {
                         privateDetailSearchAttemptVisit = null
                     }
                     onLog("PRIVATE_DETAIL_SEARCH SETTLE_SCHEDULE_REJECTED;status=${result.status.name};" +
                         "requestReleased=true;recovery=UNIFIED_READ_ONLY")
-                    recoverTransientPrivateGesture("PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED")
+                    runCatching {
+                        onDiagnosticLog(RunDiagnosticInput(
+                            eventType = "PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED",
+                            level = RunLogLevel.ERROR,
+                            category = RunLogCategory.TASK,
+                            component = "AiReplyObservationRuntime",
+                            message = "Private detail search terminal received; settle scheduler rejected",
+                            taskId = PRIVATE_MESSAGES_TASK_ID, requestGeneration = runGeneration,
+                            requestId = request.id, traceId = request.id, actionId = request.id,
+                            currentState = sessionManagerState.name, result = "SCHEDULE_REJECTED",
+                            reason = "PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED",
+                            errorType = settleScheduled.exceptionOrNull()?.javaClass?.simpleName,
+                            cycleOrigin = cycleOrigin
+                        ))
+                    }
+                    if (!recoveryContext.pending) {
+                        recoverTransientPrivateGesture("PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED")
+                    }
                 }
             }
         }.getOrDefault(GestureSubmission.REJECTED)
