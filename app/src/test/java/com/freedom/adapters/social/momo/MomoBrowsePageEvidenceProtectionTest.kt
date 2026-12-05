@@ -341,23 +341,33 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun richTextContinuesPastFormerTimeAndSwipeLimitsUntilContentEnd() {
+        verifyWorkflowReturn(openImageCard = false, scrollText = true, textScreens = 7)
+    }
+
+    @Test
+    fun twoCompletedMotionlessProbesWithStableContentConfirmEndWithoutCountingSwipes() {
+        verifyWorkflowReturn(openImageCard = false, scrollText = true, textChanges = false, bottomNoMotion = true)
+    }
+
+    @Test
     fun unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns() {
         verifyWorkflowReturn(openImageCard = false, scrollText = true, textChanges = false)
     }
 
     @Test
-    fun expiredImageBudgetReturnsWithoutDispatchingOrClaimingAnySwipe() {
-        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true)
+    fun longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex() {
+        verifyWorkflowReturn(openImageCard = true, longImageVisit = true)
     }
 
     @Test
     fun unverifiedCommentOverlayBlocksUnderlyingPagingAndBack() {
         verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN)
-        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true, obstruction = ImageCommentOverlay.UNKNOWN)
+        verifyWorkflowReturn(openImageCard = true, longImageVisit = true, obstruction = ImageCommentOverlay.UNKNOWN)
     }
 
     @Test
-    fun commentObstructionRecoveryPreservesTheOriginalImageVisitAndBudget() {
+    fun commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval() {
         verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN, recoverObstruction = true)
     }
 
@@ -369,7 +379,7 @@ class AndroidBrowseWorkflowReturnTest {
     @Test
     fun commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack() {
         verifyWorkflowReturn(openImageCard = true, lateObstruction = true)
-        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true, lateObstruction = true)
+        verifyWorkflowReturn(openImageCard = true, singleImage = true, lateObstruction = true)
     }
 
     private fun verifyWorkflowReturn(
@@ -378,11 +388,14 @@ class AndroidBrowseWorkflowReturnTest {
         rejectFirstRescan: Boolean = false,
         scrollText: Boolean = false,
         textChanges: Boolean = true,
-        expireImageBudget: Boolean = false,
+        longImageVisit: Boolean = false,
         obstruction: ImageCommentOverlay? = null,
         recoverObstruction: Boolean = false,
         obstructPendingSwipe: Boolean = false,
-        lateObstruction: Boolean = false
+        lateObstruction: Boolean = false,
+        singleImage: Boolean = false,
+        textScreens: Int = 2,
+        bottomNoMotion: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -405,7 +418,7 @@ class AndroidBrowseWorkflowReturnTest {
         var imageContentReads = 0
         val imageVisits = mutableSetOf<Long>()
         var readingClock = 0L
-        var secondTextScreen = false
+        var textScreen = 0
         val scheduledDelays = mutableListOf<Long>()
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<GlobalAccessibilityAction>()
@@ -468,18 +481,19 @@ class AndroidBrowseWorkflowReturnTest {
                     }
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
                         request, ImageIndexReadResult.Confirmed(
-                            ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport
+                            ImageSequencePosition(imageIndex, if (singleImage) 1 else 2), detail.fingerprint, imageWindow, viewport
                         ),
                         BrowseContentCount.Known(2), BrowseContentCount.Unknown.MISSING,
                         overlayState, null, null, false, null
                     ) else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
-                        canContinue = scrollText && !secondTextScreen, endVisible = secondTextScreen,
-                        contentSignature = if (secondTextScreen) "second-screen" else "first-screen"
+                        canContinue = scrollText && textScreen < textScreens - 1,
+                        endVisible = textScreen == textScreens - 1,
+                        contentSignature = "screen-$textScreen"
                     )
                 }
                 "readImageIndex" -> ImageIndexReadResult.Confirmed(
-                    ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport)
+                    ImageSequencePosition(imageIndex, if (singleImage) 1 else 2), detail.fingerprint, imageWindow, viewport)
                 "inspectFeed" -> FeedEvidence(page == feed, feed.fingerprint, 4, viewport, "FRESH_READ")
                 "captureVisibleFeedSnapshot" -> visibleSnapshot
                 "loadFeedGestureProfile" -> FeedGestureProfile(500L)
@@ -534,7 +548,7 @@ class AndroidBrowseWorkflowReturnTest {
                             val listener = args[1] as GestureExecutionListener
                             assertTrue(listener.isDispatchTargetCurrent(request.id))
                             listener.onDispatched(request.id, readingClock)
-                            workflow.handleManualInteractionFallback(AccessibilityEventEnvelope(
+                            if (!bottomNoMotion) workflow.handleManualInteractionFallback(AccessibilityEventEnvelope(
                                 AccessibilityEventType.VIEW_SCROLLED, pkg, "RecyclerView", emptySet(),
                                 readingClock, emptyList(), null,
                                 AccessibilitySourceSnapshot(
@@ -649,7 +663,7 @@ class AndroidBrowseWorkflowReturnTest {
         assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
         if (obstruction != null) {
             overlayState = obstruction
-            if (expireImageBudget) readingClock += 45_000L
+            if (longImageVisit) readingClock += 45_000L
             step()
             assertTrue(actions.isEmpty())
             assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe || it.intent is GestureIntent.VerticalSwipe })
@@ -675,7 +689,7 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals("OVERLAY_NOT_PROVEN_CLOSED", obstructionEvent.reason)
         }
         if (lateObstruction) {
-            if (expireImageBudget) readingClock += 45_000L
+            if (longImageVisit) readingClock += 45_000L
             step()
             assertEquals(3, imageContentReads)
             assertEquals(ImageCommentOverlay.OPEN, overlayState)
@@ -685,10 +699,8 @@ class AndroidBrowseWorkflowReturnTest {
             assertFalse(runtime.canExecuteAutomaticStep())
             return
         }
-        if (openImageCard && expireImageBudget) {
-            assertTrue(scheduledDelays.last() in 1_500L..3_000L)
-            readingClock += 45_000L
-        } else if (openImageCard) {
+        if (openImageCard) {
+            if (longImageVisit) readingClock += 45_000L
             if (!recoverObstruction) {
                 assertTrue("First image is read before any swipe", scheduledDelays.last() in 1_500L..3_000L)
             }
@@ -732,10 +744,28 @@ class AndroidBrowseWorkflowReturnTest {
                 assertEquals(1, requests.size)
                 assertTrue(actions.isEmpty())
                 if (textChanges) {
-                    secondTextScreen = true
-                    step() // Proof of new content triggers a second reading interval.
+                    textScreen = 1
+                    step() // Proof of new content triggers another reading interval.
                     assertTrue(scheduledDelays.last() in 6_000L..10_000L)
                     assertTrue(actions.isEmpty())
+                    while (textScreen < textScreens - 1) {
+                        step()
+                        assertEquals(textScreen + 1, requests.size)
+                        assertTrue(actions.isEmpty())
+                        textScreen++
+                        step()
+                        assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+                        assertTrue(actions.isEmpty())
+                    }
+                } else if (bottomNoMotion) {
+                    readingClock += 20_000L
+                    step() // A first terminal, motionless probe is not sufficient to declare the bottom.
+                    assertEquals(2, requests.size)
+                    assertTrue(actions.isEmpty())
+                    step() // First fresh observation after the independent second probe.
+                    assertEquals(2, requests.size)
+                    assertTrue(actions.isEmpty())
+                    readingClock += 20_000L
                 } else {
                     readingClock += 20_000L // Expire underlying verification without pretending it succeeded.
                 }
@@ -744,10 +774,15 @@ class AndroidBrowseWorkflowReturnTest {
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
-        if (expireImageBudget) {
-            assertEquals(0, requests.count { it.intent is GestureIntent.ImagePagingSwipe })
-            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
-            assertFalse(diagnostics.any { it.result == "BROWSE_IMAGE_VERIFIED" })
+        if (bottomNoMotion) {
+            val ended = diagnostics.single { it.result == "DETAIL_READING_ENDED" }
+            assertEquals("STABLE_CONTENT_END", ended.reason)
+            assertTrue(ended.inputOriginEvidence.orEmpty().contains("confirmed=0"))
+            assertEquals(2, requests.count { it.intent is GestureIntent.VerticalSwipe })
+        }
+        if (longImageVisit) {
+            assertEquals(1, requests.count { it.intent is GestureIntent.ImagePagingSwipe })
+            assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
         }
 
         // Even two identical wrong-position samples cannot restore the original feed.

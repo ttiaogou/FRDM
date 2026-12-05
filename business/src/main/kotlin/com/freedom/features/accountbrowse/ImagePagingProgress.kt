@@ -60,22 +60,18 @@ data class ImageReadingProgress(
     val fingerprint: String,
     val request: BrowseContentRequest?,
     val tier: ImageReadingTier,
-    val wait: BrowseReadingWait = BrowseReadingWait(45_000),
+    val wait: BrowseReadingWait = BrowseReadingWait(),
     val visitId: Long = request?.visitId ?: 0L
 ) {
-    fun remainingAt(now: Long): Long =
-        (wait.budgetMs - if (wait.suspendedMs == null) (now - wait.dueAt).coerceAtLeast(0) else 0)
-            .coerceAtLeast(0)
+    fun remainingAt(now: Long): Long = wait.remainingAt(now)
 
     fun readNext(now: Long, random: Random): ImageReadingProgress {
-        val available = if (wait.dueAt == 0L) wait.budgetMs else remainingAt(now)
         val duration = random.nextLong(tier.minimumMs, tier.maximumMs + 1)
-        return copy(wait = wait.copy(budgetMs = available).start(now, duration))
+        return copy(wait = wait.start(now, duration))
     }
 
     fun suspend(now: Long): ImageReadingProgress =
-        if (wait.suspendedMs != null) this
-        else copy(wait = wait.copy(budgetMs = remainingAt(now)).suspend(now))
+        if (wait.suspendedMs != null) this else copy(wait = wait.suspend(now))
 
     fun resume(now: Long): ImageReadingProgress = copy(wait = wait.resume(now))
 }

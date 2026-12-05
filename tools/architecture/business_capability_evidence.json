@@ -1250,7 +1250,7 @@
       "ownsPhaseTransitionsAndReset"
     ],
     "DetailDwellScrollPolicyTest": [
-      "activeReadingBudgetIsBoundedAndSuspensionPreservesUnspentWait",
+      "perScreenReadingIntervalSurvivesLongVisitsAndSuspension",
       "readingTierUsesConfirmedLowerBoundsAndInclusiveThresholds",
       "ignoresRecyclerViewScrollImmediatelyAfterDetailDwellStarts",
       "ignoresScrollUntilGracePeriodBoundary",
@@ -1941,7 +1941,7 @@
     ],
     "ImageBrowsePlanningPolicyTest": [
       "popularitySeparatesLowAndHighImageReadingBudgets",
-      "imageReadBudgetIncludesActiveSettlingAndExcludesPause",
+      "imageReadingIntervalIsRenewedAfterLongVisitAndExcludesPause",
       "directPlanConstructionCannotCrossImageBoundary",
       "equalCapacityRandomizesDirectionAndCount",
       "prefersDirectionWithMoreAvailableImages"
@@ -2498,9 +2498,11 @@
     "AndroidBrowseWorkflowReturnTest": [
       "detailReturnRequiresFreshMatchingFeedBeforeNextScroll",
       "textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn",
-      "expiredImageBudgetReturnsWithoutDispatchingOrClaimingAnySwipe",
+      "richTextContinuesPastFormerTimeAndSwipeLimitsUntilContentEnd",
+      "twoCompletedMotionlessProbesWithStableContentConfirmEndWithoutCountingSwipes",
+      "longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex",
       "unverifiedCommentOverlayBlocksUnderlyingPagingAndBack",
-      "commentObstructionRecoveryPreservesTheOriginalImageVisitAndBudget",
+      "commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval",
       "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
       "commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"

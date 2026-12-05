@@ -105,9 +105,9 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
 
         def check(source, receipt_source):
             callbacks = list(re.finditer(r"gesturePolicy\.execute\((tap\.request|gestureRequest|request)\)\s*\{\s*result ->", source))
-            # The card entry now supplies an explicit listener for fresh pre-dispatch
-            # validation. Five other common callbacks and the image callback remain lambdas.
-            if len(callbacks) != 6:
+            # Five unchanged callbacks and explicit card/detail/image listeners.
+            # The image listener now additionally vetoes stale or obstructed dispatch.
+            if len(callbacks) != 5:
                 return False
             common = [match for match in callbacks if match.group(1) != "request"]
             if len(common) != 5:
@@ -162,7 +162,16 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
             return guarded(image, ("val generation = currentRunGeneration()", "val epoch = browseCallbackEpoch",
                                     "activeBrowseGestureRequestId = request.id", "fun settle(",
                                     "if (!isCurrentBrowseCallback(generation, epoch) || activeBrowseGestureRequestId != request.id) return",
-                                    "activeBrowseGestureRequestId = null", "gesturePolicy.execute(request)",
+                                    "activeBrowseGestureRequestId = null",
+                                    "gesturePolicy.execute(request, object : GestureExecutionListener",
+                                    "override fun isDispatchTargetCurrent(commandId: String)",
+                                    "commandId != request.id", "!isCurrentBrowseCallback(generation, epoch)",
+                                    "activeBrowseGestureRequestId != request.id",
+                                    "!accountBrowseRuntime.canExecuteAutomaticStep()",
+                                    "!accessibilityGateway.isWindowCurrent(context.targetWindow)",
+                                    "dispatchPage.fingerprint == progress.fingerprint",
+                                    "socialBrowsePort.inspectPopup() == null && hasUnobstructedImageReading(dispatchPage)",
+                                    "override fun onResult(result: GestureExecutionResult)",
                                     "if (result.commandId == request.id)", "settle(result.status",
                                     "if (submission != GestureSubmission.ACCEPTED)", "settle(submission"))
 
@@ -179,6 +188,8 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
             ("activeBrowseGestureRequestId == commandId", "true"),
             ("epoch == browseCallbackEpoch", "true"),
             ("if (result.commandId == request.id)", "if (true)"),
+            ("hasUnobstructedImageReading(dispatchPage)", "true"),
+            ("dispatchPage.fingerprint == progress.fingerprint", "true"),
             ("activeBrowseGestureRequestId != request.id) return", "false) return"),
         ):
             self.assertIn(old, workflow)

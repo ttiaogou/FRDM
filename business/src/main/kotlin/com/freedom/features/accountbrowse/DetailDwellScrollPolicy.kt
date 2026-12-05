@@ -25,11 +25,11 @@ internal object DetailDwellScrollPolicy {
             elapsedSinceDwellStartMs in 0 until STARTUP_GRACE_PERIOD_MS
 }
 
-internal enum class DetailReadingTier(val minimumMs: Long, val maximumMs: Long, val swipeLimit: Int) {
-    SIMPLE(2_000, 4_000, 1),
-    MODERATE(4_000, 7_000, 2),
-    RICH(6_000, 10_000, 3),
-    VERY_RICH(8_000, 12_000, 4);
+internal enum class DetailReadingTier(val minimumMs: Long, val maximumMs: Long) {
+    SIMPLE(2_000, 4_000),
+    MODERATE(4_000, 7_000),
+    RICH(6_000, 10_000),
+    VERY_RICH(8_000, 12_000);
 
     companion object {
         fun from(evidence: BrowseContentEvidence.Detail?): DetailReadingTier {
@@ -48,16 +48,15 @@ internal enum class DetailReadingTier(val minimumMs: Long, val maximumMs: Long, 
     }
 }
 
-/** The interval and its active budget are owned by the visit, including while suspended. */
+/** A per-screen reading interval, not a limit on total visit duration. */
 data class BrowseReadingWait(
-    val budgetMs: Long,
     val dueAt: Long = 0,
     val suspendedMs: Long? = null
 ) {
-    fun start(now: Long, durationMs: Long): BrowseReadingWait {
-        val charged = durationMs.coerceIn(0, budgetMs)
-        return BrowseReadingWait(budgetMs - charged, now + charged)
-    }
+    fun start(now: Long, durationMs: Long): BrowseReadingWait =
+        BrowseReadingWait(now + durationMs.coerceAtLeast(0))
+
+    fun remainingAt(now: Long): Long = suspendedMs ?: (dueAt - now).coerceAtLeast(0)
 
     fun suspend(now: Long): BrowseReadingWait =
         if (suspendedMs != null) this else copy(suspendedMs = (dueAt - now).coerceAtLeast(0))
@@ -70,9 +69,10 @@ data class DetailReadingProgress(
     val run: Long,
     val visit: Long,
     val fingerprint: String,
-    val wait: BrowseReadingWait = BrowseReadingWait(30_000),
-    val swipeLimit: Int? = null,
+    val wait: BrowseReadingWait = BrowseReadingWait(),
+    val hasReadScreen: Boolean = false,
     val verifiedSwipes: Int = 0,
+    val noProgressProbes: Int = 0,
     val initialRetry: Boolean = false,
     val allowScroll: Boolean = false,
     val pending: PendingDetailScroll? = null,
@@ -87,7 +87,8 @@ data class PendingDetailScroll(
     val positionObserved: Boolean = false,
     val verifyBy: Long? = null,
     val mayVerify: Boolean = false,
-    val stopAfterVerification: Boolean = false
+    val stopAfterVerification: Boolean = false,
+    val unchangedSamples: Int = 0
 )
 
 sealed interface DetailReadingStep {

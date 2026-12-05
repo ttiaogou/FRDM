@@ -2886,11 +2886,6 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(freshPage, "图片滑动前评论浮窗未证明关闭")
             return true
         }
-        if (!accountBrowseRuntime.canDispatchImageWithinReadingBudget(page.fingerprint)) {
-            restoreMonitorOverlayTouchPassthrough("图片阅读预算已用尽")
-            scheduleAccountBrowseStep(0L)
-            return true
-        }
         val request = GestureIntentRequest(
             id = "accountbrowse-image-${System.nanoTime()}",
             intent = scrollExecutor.imagePagingSwipeIntent(freshViewport, direction),
@@ -3021,9 +3016,6 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseRuntime.recordImageReadingObstruction()
                 awaitContentPageEvidence(imagePage, "评论浮窗未证明关闭；不翻页、不执行详情 BACK")
                 return
-            }
-            if (accountBrowseRuntime.endImagePagingOnBudget(identity.fingerprint)) {
-                log("图片阅读预算用尽；仅保留已真实确认的翻页，进入原有返回验证")
             }
         }
         if (accountBrowseSession.imagePagingProgress?.finished == false) {

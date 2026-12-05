@@ -1819,16 +1819,16 @@ class AccountBrowseStateMachineTest {
 
 class DetailDwellScrollPolicyTest {
     @Test
-    fun activeReadingBudgetIsBoundedAndSuspensionPreservesUnspentWait() {
-        var wait = BrowseReadingWait(30_000)
-        repeat(3) { index -> wait = wait.start(index * 10_000L, 10_000) }
-        assertEquals(0L, wait.budgetMs)
-        assertEquals(30_000L, wait.dueAt)
-        val paused = wait.suspend(26_000)
+    fun perScreenReadingIntervalSurvivesLongVisitsAndSuspension() {
+        var wait = BrowseReadingWait()
+        repeat(10) { index -> wait = wait.start(index * 10_000L, 10_000) }
+        assertEquals(100_000L, wait.dueAt)
+        val paused = wait.suspend(96_000)
         assertEquals(4_000L, paused.suspendedMs)
-        wait = paused.resume(90_000)
-        assertEquals(94_000L, wait.dueAt)
-        assertEquals(94_000L, wait.start(94_000L, 8_000).dueAt)
+        assertEquals(4_000L, paused.remainingAt(190_000))
+        wait = paused.resume(190_000)
+        assertEquals(194_000L, wait.dueAt)
+        assertEquals(202_000L, wait.start(194_000L, 8_000).dueAt)
     }
 
     @Test
@@ -2462,14 +2462,14 @@ class ImageBrowsePlanningPolicyTest {
     }
 
     @Test
-    fun imageReadBudgetIncludesActiveSettlingAndExcludesPause() {
+    fun imageReadingIntervalIsRenewedAfterLongVisitAndExcludesPause() {
         val initial = ImageReadingProgress("image", null, ImageReadingTier.HIGH).readNext(10, Random(8))
         assertTrue(initial.wait.dueAt - 10 in 3_000L..5_000L)
         val paused = initial.suspend(1_010)
         val resumed = paused.resume(100_010)
         assertEquals(initial.wait.dueAt + 99_000, resumed.wait.dueAt)
-        val verification = resumed.wait.dueAt + 1_000
-        assertEquals(initial.wait.budgetMs - 1_000, resumed.remainingAt(verification))
+        val verification = resumed.wait.dueAt + 50_000
+        assertEquals(0L, resumed.remainingAt(verification))
         val next = resumed.readNext(verification, Random(8))
         assertTrue(next.wait.dueAt - verification in 3_000L..5_000L)
         assertEquals(0L, next.remainingAt(verification + 50_000))

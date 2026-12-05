@@ -331,8 +331,10 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertLess(verified.index("markImagePagingVerified("), verified.index("imageReadingDelayMs("))
         self.assertTrue(("AccountBrowsePhase.DETAIL_DWELL" in load))
         back = workflow.split("private fun returnFromDetailPage() {", 1)[-1].split("private fun beginDynamicNavigationRecovery(", 1)[0]
-        self.assertLess(back.index("imageReadingDelayMs("), back.index("endImagePagingOnBudget("))
-        self.assertLess(back.index("endImagePagingOnBudget("), back.index("advanceImagePaging("))
+        self.assertLess(back.index("imageReadingDelayMs("), back.index("hasUnobstructedImageReading("))
+        self.assertLess(back.index("hasUnobstructedImageReading("), back.index("advanceImagePaging("))
+        self.assertNotIn("endImagePagingOnBudget(", back)
+        self.assertNotIn("canDispatchImageWithinReadingBudget(", workflow)
         self.assertLess(back.index("advanceImagePaging("), back.index("performGlobalAction(GlobalAccessibilityAction.BACK)"))
         self.assertTrue(("socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)" in back))
         self.assertTrue(("if (identity.isFeedPage)" in back))
