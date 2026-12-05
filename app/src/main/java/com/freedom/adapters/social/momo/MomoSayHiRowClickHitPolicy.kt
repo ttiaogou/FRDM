@@ -35,6 +35,36 @@ internal object MomoSayHiRowClickHitPolicy {
     fun mayAccept(previousConflict: Boolean, evidence: ActionTargetEvidence): Boolean =
         !previousConflict && evidence == ActionTargetEvidence.VERIFIED
 
+    /**
+     * The source event and the destination identity are independent facts. A missing
+     * event is never changed to VERIFIED. Only actual dispatch, a completed gesture
+     * and an independently matched platform ID can substitute for missing evidence.
+     * Explicit source conflict and retired visits always veto.
+     */
+    fun mayAcceptVisitEvidence(
+        source: ActionTargetEvidence,
+        visitCurrent: Boolean,
+        actuallyDispatched: Boolean,
+        gestureCompleted: Boolean,
+        originalIdentityVerified: Boolean,
+        identityRecheckRequired: Boolean,
+        independentIdentityVerified: Boolean
+    ): Boolean {
+        if (source == ActionTargetEvidence.CONFLICT || !visitCurrent || !actuallyDispatched ||
+            !originalIdentityVerified
+        ) return false
+        return if (identityRecheckRequired || source == ActionTargetEvidence.MISSING) {
+            gestureCompleted && independentIdentityVerified
+        } else source == ActionTargetEvidence.VERIFIED
+    }
+
+    /** A new message-read admission also requires the actual current destination. */
+    fun mayAdmitChatDestination(
+        visitEvidenceVerified: Boolean,
+        destinationHeaderVerified: Boolean,
+        destinationWindowVerified: Boolean
+    ): Boolean = visitEvidenceVerified && destinationHeaderVerified && destinationWindowVerified
+
     fun evaluate(
         safeTapBounds: ScreenRect,
         sourceViewId: String?,

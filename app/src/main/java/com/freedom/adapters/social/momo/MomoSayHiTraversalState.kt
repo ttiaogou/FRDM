@@ -262,6 +262,24 @@ internal class MomoSayHiTraversalState(
         return result
     }
 
+    /** Preserve coverage after an original greeting row's dynamic key disappears.
+     * This uses the existing durable revisit, not another cursor or recovery controller.
+     * A local failed search cannot establish a completed row or completed list. */
+    fun requestProfileReturnCoverageRevisit() {
+        if (reanchorToTopPending) return
+        val previousForwardScan = forwardScanBeforeReanchor
+        val wasReverse = isReverseTraversal
+        reanchorToTopPending = true
+        forwardScanBeforeReanchor = !wasReverse
+        try {
+            persist()
+        } catch (failure: Throwable) {
+            reanchorToTopPending = false
+            forwardScanBeforeReanchor = previousForwardScan
+            throw failure
+        }
+    }
+
     /** Only the existing confirmed forward boundary can activate the durable revisit. */
     fun beginPendingTopReanchorAtForwardBoundary(): Boolean {
         if (!reanchorToTopPending || !forwardScanBeforeReanchor) return false

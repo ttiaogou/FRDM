@@ -229,3 +229,20 @@
 - 回归归属现有 PrivateMessagesGoldenClosureTest（private/recovery 能力既有映射）：旧匿名/具名 UNKNOWN 新运行、真实重连接续阻断、现行 UNKNOWN 与新运行隔离；沿用现有启动故障夹具、双快照、独立工作区证明、实际定位及持久化点击意图断言。保留原断言。目标提交的自动化与退化执行 PENDING；Android 真机 NOT_RUN。未证明进程被杀后全部重启场景，不改变 PP-DEV 原运行授权与停止持久化策略。
 - CI 47545012041 FAILED：A09 样本启动结构检测 1 项因参数签名变化无法定位；business 1061 项中 9 项失败（8 项原私聊/招呼交接及恢复、1 项未读 UNKNOWN 原视口保护）。接续纠正：保留非页面选择入口原 durable checkpoint 身份及既有游标初始化契约；页面选择的新运行仍用 NEW_RUN_MEMORY 及归一化检查点，恢复详情比较和招呼回接使用同一归一化语义。未锁定集合的活跃 UNKNOWN 仅在存在原已验证视口证据且独立行成立时允许定位，保留无锚点 UNKNOWN 原阻断。A09 同一结构检测仅适配真实新参数签名并增加参数传递检查，原准入断言不降低；旧 Kotlin 测试及新黄金回归不修改。修复后 CI PENDING，真机 NOT_RUN。
 - 接续 CI 47545958461：Groups 2–3 SUCCESS，原 9 项业务失败已消除；Group 1 三项失败同源（AiReplyObservationRuntime.pageSelectedStartup 引用 5 > 4）。在既有启动模式分支统一计算招呼启动仲裁与中断私聊游标恢复两个局部决策，保留页面选择/兼容入口原真值关系及异步归档门禁，不增加持久状态或修改架构检测、回归断言；该控制引用从 5 收敛至 4。目标 CI PENDING，设备 NOT_RUN。
+- 接续 CI 47546551330 SUCCESS；第一批自动化验收通过，设备 NOT_RUN。
+
+## 2026-12-05：G-GREETINGS 资料页返回动态行键退化（GREETING-PROFILE-RETURN-01）
+
+- PP 来源修复前基线：`43f96a1b5a599765f8cd4218178eb8e9135d6e02`。两份脱敏业务证据来源 SHA-256：`874303340ab5e4c6edf37ee698cca16383867cb9e397037868f83b5466246575`（新招呼插入、原行位移及距离变化）与 `e27825ec6b819ccaae568d0bcef1073cbec4bd8db2051a5cdbd253b163fa44cf`（原行预览变化）。
+- 故障：平台身份已确认，返回原列表后内容行键变化，局部查询耗尽仍保留 `PROFILE_BACK_PENDING`，禁止滚动/其他任务，未进入聊天；不写入原始昵称、消息、平台 ID、坐标或 ZIP。
+- 修复契约：内容行键仍用于精确快照和账本；同名仅为新只读头像采集候选，重新验证平台身份与原 ID 一致才允许现有安全点击/去重链。可见目标缺失或不完整，复用现有列表滑动；局部耗尽后使用原覆盖回访义务继续遍历，不伪造发送、计数、已处理行或新建不存在的旧键延期记录。
+- 组件回归（现有 G-PRIVATE/G-GREETINGS 身份支持入口）：`MomoIdentityProfileRecoveryTest.greetingProfileReturnFindsChangedRowByNicknameButRequiresFreshPlatformId`、`MomoIdentityProfileRecoveryTest.greetingProfileReturnLocalExhaustionPreservesCoverageWithoutFalseProgress`。覆盖位移、距离/预览变化、同名歧义、不可读昵称、不同/缺失身份、持久化失败与覆盖债务；不是 Android 真机端到端回放。
+- 交付状态：设备复测 NOT_RUN；构建与回归以该修复提交的 Actions 结果为准。点击来源缺失见下节，OCR 准入另批施工。
+
+## 2026-12-05：G-GREETINGS 点击来源缺失后的目标身份续接（GREETING-DETAIL-RETURN-02）
+
+- 基线：`8cc61d1606348205edc9bccb0f32059c10091ae7`，Freedom CI 47528083544 已通过。脱敏证据 SHA-256：`8d9af79ae92dabe433ebe30ee6bcd46b14f28e6073f59da1afd2caa47ca6ccd7`、`73387523225229e347586cfdce94e2e5482a52601deafb2f4a0c3db1a4e4ea04`、`8184a35fab5e462f3853a2446db10d79751f40772034596b9d0f71e77abb7929`。三次失败均为实际点击、来源缺失、超时、当前聊天指纹通过而 BACK；其中两组另有正常发送收据。
+- 修复契约：真实点击来源仍分 VERIFIED/MISSING/CONFLICT；不伪造反馈。不缺证据的正常路径不增加资料页访问；缺失来源且真实派发、手势完成、原平台身份与当前聊天标题/窗口/租约一致时，复用现有聊天详情头像及资料页返回事务，重新读取当前聊天联系人 ID。只有同一子事务的原聊天返回凭证和平台 ID 一致才独立确认目标、进入现有 OCR/绑定/发送确认/返回闭环。明确冲突、不同 ID、过期访问、未派发、错误返回及无法确认的子事务不授权 OCR 或发送。原反馈超时不延长；现有隔离路径及双快照返回仍保留。
+- 组件回归：`MomoIdentityProfileRecoveryTest.missingGreetingClickSourceRequiresCompletedDispatchAndIndependentDestinationIdentity`、`MomoIdentityProfileRecoveryTest.greetingDestinationIdentityChildUsesExactVisitAndOriginalReturnReceipt`，归 G-GREETINGS 身份/恢复支撑入口；保留原点击来源、错误控件、手势及返回收据断言。组件回归不是 Android 真机端到端回放。
+- 构建及测试结果以本次提交 Actions 为准；设备复测 NOT_RUN。真机仍需验证资料页返回同一窗口 ID、头像目标可用、反馈缺失路径能读消息/产生草稿/正常发送并返回、明确冲突不回复；第三批 OCR 视觉内容准入未改。
+- PP-DEV 增量同步第二批：基线 `f38ce509f71c7ad93ffc58f03c13ae6c1372aa75`，CI 47546551330 SUCCESS；PP 来源 `8cc61d1606348205edc9bccb0f32059c10091ae7` / `c36adf0c39a31cabb662c71743d6ed68182bee06`，来源 CI 47528083544 / 47530627915 SUCCESS。保留 DEV 已私有化的身份状态访问与原测试、异步归档及第一批恢复修复；既有组件回归加入四项场景及证据映射。未修改页面指纹、手势参数、持久化 schema 或架构检测。目标分支 CI PENDING；设备 NOT_RUN；未运行独立退化注入。
