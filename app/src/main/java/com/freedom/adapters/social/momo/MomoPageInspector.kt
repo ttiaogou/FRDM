@@ -192,14 +192,15 @@ internal class MomoPageInspector(
                             queue.add(Triple(child, path + i, ancestors + listOf(id).filter(String::isNotBlank)))
                         }
                     }
+                } catch (failureFromPlatform: RuntimeException) {
+                    if (contentRequest == null) throw failureFromPlatform
+                    failure = failure ?: BrowseContentUnavailable.NODE_READ_FAILED
+                    truncated = true
+                    if (path.isEmpty()) break
                 } finally {
                     runCatching { node.recycle() }
                 }
             }
-        } catch (failureFromPlatform: RuntimeException) {
-            if (contentRequest == null) throw failureFromPlatform
-            failure = failure ?: BrowseContentUnavailable.NODE_READ_FAILED
-            truncated = true
         } finally {
             if (queue.isNotEmpty() || System.nanoTime() >= deadline || visited >= maxNodes) {
                 truncated = true
@@ -1127,10 +1128,14 @@ internal class MomoPageInspector(
         }
     }
 
-    /** An independent, complete read of relevant content. Fingerprint pruning is unchanged. */
+    /** A bounded content read that preserves only facts supported by the current root. */
     fun readBrowseContent(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
         val scan = scanPageFacts(root, contentRequest = request)
-        scan.failure?.let { return BrowseContentEvidence.Unknown(it, scan.visitedNodes, scan.elapsedMs) }
+        if (scan.nodes.none { it.path.isEmpty() }) {
+            return BrowseContentEvidence.Unknown(
+                scan.failure ?: BrowseContentUnavailable.STRUCTURE_UNCONFIRMED, scan.visitedNodes, scan.elapsedMs
+            )
+        }
         val metrics = context.resources.displayMetrics
         val evidence = parseBrowseContent(
             request,
@@ -1142,7 +1147,8 @@ internal class MomoPageInspector(
                     it.visible, it.clickable, it.scrollable
                 )
             },
-            complete = !scan.truncated
+            complete = !scan.truncated,
+            incompleteReason = scan.failure
         )
         return if (evidence is BrowseContentEvidence.Unknown)
             evidence.copy(visitedNodes = scan.visitedNodes, elapsedMs = scan.elapsedMs)
@@ -1178,17 +1184,27 @@ internal class MomoPageInspector(
             request: BrowseContentRequest,
             display: ScreenRect,
             nodes: List<ContentNode>,
-            complete: Boolean
+            complete: Boolean,
+            incompleteReason: BrowseContentUnavailable? = null
         ): BrowseContentEvidence {
-            if (!complete) return BrowseContentEvidence.Unknown(BrowseContentUnavailable.SCAN_INCOMPLETE)
+            val partial = if (complete) null else incompleteReason ?: BrowseContentUnavailable.SCAN_INCOMPLETE
+            if (partial == BrowseContentUnavailable.WINDOW_CHANGED) return BrowseContentEvidence.Unknown(partial)
             val root = nodes.singleOrNull { it.path.isEmpty() && it.visible }
                 ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
             val windowBounds = display.intersection(root.bounds)
                 ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
             val visible = nodes.filter { it.visible && it.bounds.intersection(windowBounds) != null }
             return when (request.pageKind) {
-                BrowsePageKind.DETAIL -> parseDetail(request, display, windowBounds, visible)
-                BrowsePageKind.IMAGE_VIEWER -> parseImage(request, windowBounds, visible)
+                BrowsePageKind.DETAIL -> parseDetail(request, display, windowBounds, visible, partial)
+                BrowsePageKind.IMAGE_VIEWER -> parseImage(request, windowBounds, visible).let { image ->
+                    val index = image.index
+                    if (partial == null) image else image.copy(
+                        index = if (index is ImageIndexReadResult.Confirmed) index.copy(viewport = null) else index,
+                        overlay = ImageCommentOverlay.UNKNOWN, commentViewport = null,
+                        commentEntry = null, overlayCanScroll = false, overlayEndVisible = false,
+                        overlayContentSignature = null, incompleteReason = partial
+                    )
+                }
                 else -> BrowseContentEvidence.Unsupported
             }
         }
@@ -1197,9 +1213,10 @@ internal class MomoPageInspector(
             request: BrowseContentRequest,
             display: ScreenRect,
             windowBounds: ScreenRect,
-            visible: List<ContentNode>
+            visible: List<ContentNode>,
+            incompleteReason: BrowseContentUnavailable?
         ): BrowseContentEvidence {
-            val unknown = BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
+            val unknown = BrowseContentEvidence.Unknown(incompleteReason ?: BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
             val list = visible.singleOrNull {
                 it.kind == "RecyclerView" && it.bounds.width >= display.width * .88f &&
                     it.bounds.height >= display.height * .55f && it.bounds.top < display.height * .22f
@@ -1208,18 +1225,17 @@ internal class MomoPageInspector(
             val main = structure.single { it.path == list.path }
             val launcher = MomoDynamicDetailFingerprintPolicy.findCommentLaunchers(
                 structure, main, display.width, display.height
-            ).singleOrNull() ?: return unknown
+            ).singleOrNull()
             val listBounds = list.bounds.intersection(windowBounds)
                 ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
-            val viewport = if (listBounds.intersection(launcher.bounds) != null) {
+            val viewport = if (launcher != null && listBounds.intersection(launcher.bounds) != null) {
                 listBounds.copy(bottom = minOf(listBounds.bottom, launcher.bounds.top))
             } else listBounds
             if (viewport.isEmpty) return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
 
             val inList = visible.filter { it.below(list) && it.bounds.intersection(viewport) != null }
-            if (inList.any { it.kind == "ProgressBar" || it.text == "正在加载评论" }) {
-                return BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING)
-            }
+            val loadingNodes = inList.filter { it.kind == "ProgressBar" || it.text == "正在加载评论" }
+            val loading = loadingNodes.isNotEmpty()
             val rows = inList.filter { it.path.size == list.path.size + 1 }.sortedBy { it.path.last() }
             fun ContentNode.row(): ContentNode? = rows.singleOrNull { it.path == path || below(it) }
             val titles = inList.filter { it.text.startsWith("全部评论") && it.row() != null }
@@ -1238,25 +1254,35 @@ internal class MomoPageInspector(
             }.toSet()
             val first = rows.firstOrNull { it.path.last() == 0 }
             val body = first?.takeUnless {
-                it in nestedRows || it in endRows || it in commentRows || it == headerRow
+                it in nestedRows || it in endRows || it in commentRows || it == headerRow || it in loadingNodes
             }
             val bodyNodes = inList.filter { body != null && (it == body || it.below(body)) }
             val commentNodes = inList.filter { node -> commentRows.any { node == it || node.below(it) } }
-            if (bodyNodes.isEmpty() && commentNodes.isEmpty() && ends.isEmpty()) return unknown
+            if (bodyNodes.isEmpty() && commentNodes.isEmpty() && ends.isEmpty()) {
+                return if (loading) BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING) else unknown
+            }
             val count = when {
                 titles.size > 1 -> BrowseContentCount.Unknown.AMBIGUOUS
                 titles.size == 1 -> commentTitle.matchEntire(titles.single().text)
                     ?.groupValues?.drop(1)?.firstOrNull(String::isNotEmpty)?.let(::numericCount) ?: BrowseContentCount.Unknown.INVALID
-                ends.count { it.text == "暂无评论" } == 1 && commentNodes.isEmpty() -> BrowseContentCount.Known(0)
+                !loading && incompleteReason == null && ends.count { it.text == "暂无评论" } == 1 && commentNodes.isEmpty() -> BrowseContentCount.Known(0)
                 else -> BrowseContentCount.Unknown.MISSING
             }
+            val safeViewport = incompleteReason == null && launcher != null
             val clippedBody = body?.bounds?.bottom?.let { it > viewport.bottom } == true
             val unfinishedComments = ends.isEmpty() && nestedRows.isEmpty() && titles.size <= 1 &&
                 (commentNodes.isNotEmpty() || (count as? BrowseContentCount.Known)?.value?.let { it > 0 } == true)
             return BrowseContentEvidence.Detail(
-                request, viewport, bodyNodes.size, commentNodes.size, count,
-                list.scrollable && (clippedBody || unfinishedComments), ends.isNotEmpty(),
-                signature(request, bodyNodes + commentNodes)
+                request, if (safeViewport) viewport else ScreenRect(0, 0, 0, 0),
+                bodyNodes.size, commentNodes.size, count,
+                safeViewport && !loading && list.scrollable && (clippedBody || unfinishedComments),
+                !loading && incompleteReason == null && ends.isNotEmpty(),
+                signature(request, bodyNodes + commentNodes),
+                incompleteReason ?: when {
+                    loading -> BrowseContentUnavailable.CONTENT_LOADING
+                    !safeViewport -> BrowseContentUnavailable.UNSAFE_VIEWPORT
+                    else -> null
+                }
             )
         }
 
@@ -1315,10 +1341,12 @@ internal class MomoPageInspector(
             windowBounds: ScreenRect,
             visible: List<ContentNode>
         ): BrowseContentEvidence.Image {
-            val index = ImageIndexReadResult.fromVisibleLabels(
+            val parsedIndex = ImageIndexReadResult.fromVisibleLabels(
                 visible.filter { it.id == "include_feed_tv_index" }.map { it.text },
                 request.fingerprint, request.window
             )
+            val index = if (parsedIndex is ImageIndexReadResult.Confirmed)
+                parsedIndex.copy(viewport = windowBounds) else parsedIndex
             val likeContainers = visible.filter { it.id == "include_feed_like_container" }
             val switchers = visible.filter { node ->
                 node.id == "include_feed_like_switcher" && likeContainers.any(node::below)

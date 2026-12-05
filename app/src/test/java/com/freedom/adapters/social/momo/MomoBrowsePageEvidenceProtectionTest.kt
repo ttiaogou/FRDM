@@ -184,8 +184,15 @@ class MomoDynamicDetailFingerprintPolicyTest {
         ) as BrowseContentEvidence.Image
         assertEquals(BrowseContentCount.Unknown.INVALID, ambiguous.likes)
         assertEquals(BrowseContentCount.Unknown.AMBIGUOUS, ambiguous.comments)
-        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.SCAN_INCOMPLETE),
-            MomoPageInspector.parseBrowseContent(request, display, rich, false))
+        val partial = MomoPageInspector.parseBrowseContent(request, display, rich, false)
+            as BrowseContentEvidence.Image
+        assertEquals(BrowseContentUnavailable.SCAN_INCOMPLETE, partial.incompleteReason)
+        assertEquals(BrowseContentCount.Known(129), partial.comments)
+        assertEquals(ImageCommentOverlay.UNKNOWN, partial.overlay)
+        assertNull(partial.commentViewport)
+        assertNull(partial.commentEntry)
+        assertFalse(partial.overlayCanScroll)
+        assertFalse(partial.overlayEndVisible)
     }
 
     @Test
@@ -232,6 +239,16 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertTrue(rich.canContinue)
         assertFalse(rich.endVisible)
 
+        val withoutLauncher = MomoPageInspector.parseBrowseContent(
+            request, display, common.filterNot { it.path.firstOrNull() == 1 } + comments, true
+        ) as BrowseContentEvidence.Detail
+        assertEquals(2, withoutLauncher.bodyNodes)
+        assertTrue(withoutLauncher.commentNodes >= 2)
+        assertEquals(BrowseContentUnavailable.UNSAFE_VIEWPORT, withoutLauncher.incompleteReason)
+        assertTrue(withoutLauncher.viewport.isEmpty)
+        assertFalse(withoutLauncher.canContinue)
+        assertFalse(withoutLauncher.endVisible)
+
         val likes = node(listOf(0, 2, 2), "TextView", rect(1120, 1150), "6", "like_count")
         fun withCounter(counter: MomoPageInspector.ContentNode) =
             MomoPageInspector.parseBrowseContent(request, display, common + comments + counter, true)
@@ -247,16 +264,31 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertFalse(MomoPageInspector.isVisibleCommentObstruction(true, ScreenRect(0, 1601, 720, 1700), display))
         assertTrue(MomoPageInspector.isVisibleCommentObstruction(true, ScreenRect(0, 528, 720, 1600), display))
         val loading = node(listOf(0, 3), "ProgressBar", rect(1300, 1360))
-        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING),
-            MomoPageInspector.parseBrowseContent(request, display, common + comments + loading, true))
+        val loadingEvidence = MomoPageInspector.parseBrowseContent(request, display, common + comments + loading, true)
+            as BrowseContentEvidence.Detail
+        assertEquals(BrowseContentUnavailable.CONTENT_LOADING, loadingEvidence.incompleteReason)
+        assertEquals(rich.bodyNodes, loadingEvidence.bodyNodes)
+        assertFalse(loadingEvidence.canContinue)
+        assertFalse(loadingEvidence.endVisible)
 
         val finished = MomoPageInspector.parseBrowseContent(request, display, common + comments +
             node(listOf(0, 3), "TextView", rect(1300, 1360), "没有更多评论了"), true)
             as BrowseContentEvidence.Detail
         assertTrue(finished.endVisible)
         assertFalse(finished.canContinue)
-        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED),
-            MomoPageInspector.parseBrowseContent(request, display, common.filter { it.path.firstOrNull() != 1 }, true))
+        val incomplete = MomoPageInspector.parseBrowseContent(
+            request, display, common + comments, false, BrowseContentUnavailable.FOREIGN_NODE
+        ) as BrowseContentEvidence.Detail
+        assertEquals(BrowseContentUnavailable.FOREIGN_NODE, incomplete.incompleteReason)
+        assertEquals(rich.bodyNodes, incomplete.bodyNodes)
+        assertEquals(rich.commentNodes, incomplete.commentNodes)
+        assertTrue(incomplete.viewport.isEmpty)
+        assertFalse(incomplete.canContinue)
+        assertFalse(incomplete.endVisible)
+        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED),
+            MomoPageInspector.parseBrowseContent(
+                request, display, common + comments, false, BrowseContentUnavailable.WINDOW_CHANGED
+            ))
     }
 
     @Test fun anonymousDetailCommentsRemainReadableWhenTitleScrollsAway() {

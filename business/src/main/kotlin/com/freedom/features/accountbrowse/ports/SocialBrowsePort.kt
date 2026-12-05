@@ -156,7 +156,7 @@ data class BrowseContentRequest(
 enum class BrowseContentUnavailable {
     WINDOW_CHANGED, INDEPENDENT_DIALOG, IDENTITY_UNCONFIRMED, SCAN_INCOMPLETE, NODE_READ_FAILED,
     FOREIGN_NODE, CHILD_UNAVAILABLE, NODE_LIMIT, TIME_LIMIT, DEPTH_LIMIT, CONTENT_LOADING,
-    STRUCTURE_UNCONFIRMED, UNSAFE_VIEWPORT
+    STRUCTURE_UNCONFIRMED, UNSAFE_VIEWPORT, OBSERVED_WINDOW_MISSING
 }
 
 sealed interface BrowseContentCount {
@@ -186,7 +186,8 @@ sealed interface BrowseContentEvidence {
         val commentCount: BrowseContentCount,
         val canContinue: Boolean,
         val endVisible: Boolean,
-        val contentSignature: String
+        val contentSignature: String,
+        val incompleteReason: BrowseContentUnavailable? = null
     ) : BrowseContentEvidence
 
     data class Image(
@@ -200,7 +201,8 @@ sealed interface BrowseContentEvidence {
         val overlayCanScroll: Boolean,
         val overlayContentSignature: String?,
         val overlayVisibleCommentNodes: Int = 0,
-        val overlayEndVisible: Boolean = false
+        val overlayEndVisible: Boolean = false,
+        val incompleteReason: BrowseContentUnavailable? = null
     ) : BrowseContentEvidence
 }
 

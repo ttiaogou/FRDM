@@ -1111,10 +1111,12 @@ internal class MomoSocialAdapter(
     override fun readImageIndex(expectedFingerprint: String): ImageIndexReadResult =
         runCatching<ImageIndexReadResult> {
             rootAccess.withActiveTargetRoot { root, window ->
-                val fingerprint = confirmedImageBrowserIdentity(root, window)
+                val fingerprint = if (isImageBrowserActivity(window.activityClass))
+                    MomoWindowPageFingerprint.windowIdentity(window, targetPackage, BrowsePageKind.IMAGE_VIEWER.name)
+                else null
                 if (fingerprint == null || fingerprint != expectedFingerprint ||
                     root.packageName?.toString() != targetPackage ||
-                    root.windowId != window.windowId
+                    root.windowId != window.windowId || !accessibilityGateway.isWindowCurrent(window)
                 ) return@withActiveTargetRoot ImageIndexReadResult.Unavailable(
                     ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED
                 )
@@ -1122,7 +1124,19 @@ internal class MomoSocialAdapter(
                 val viewId = "$targetPackage:id/include_feed_tv_index"
                 val nodes = root.findAccessibilityNodeInfosByViewId(viewId).orEmpty()
                 try {
-                    val visible = nodes.filter { it.isVisibleToUser }
+                    val metrics = context.resources.displayMetrics
+                    val bounds = Rect()
+                    root.getBoundsInScreen(bounds)
+                    if (!bounds.intersect(0, 0, metrics.widthPixels, metrics.heightPixels)) {
+                        return@withActiveTargetRoot ImageIndexReadResult.Unavailable(
+                            ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED
+                        )
+                    }
+                    val visible = nodes.filter {
+                        val labelBounds = Rect()
+                        it.getBoundsInScreen(labelBounds)
+                        it.isVisibleToUser && !labelBounds.isEmpty && Rect.intersects(bounds, labelBounds)
+                    }
                     if (visible.any {
                             it.viewIdResourceName != viewId ||
                                 it.packageName?.toString() != targetPackage ||
@@ -1135,12 +1149,10 @@ internal class MomoSocialAdapter(
                     if (!accessibilityGateway.isWindowCurrent(window)) {
                         ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED)
                     } else {
-                        val bounds = Rect()
-                        root.getBoundsInScreen(bounds)
                         val result = ImageIndexReadResult.fromVisibleLabels(labels, fingerprint, window)
                         if (!accessibilityGateway.isWindowCurrent(window)) {
                             ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED)
-                        } else if (result is ImageIndexReadResult.Confirmed && !bounds.isEmpty) {
+                        } else if (result is ImageIndexReadResult.Confirmed) {
                             result.copy(viewport = bounds.toScreenRect())
                         } else result
                     }
@@ -1197,20 +1209,16 @@ internal class MomoSocialAdapter(
                 if (window != request.window || !accessibilityGateway.isWindowCurrent(window)) {
                     return@withActiveTargetRoot windowChanged
                 }
-                if (observedDialogWindowIdFor(window) != null) {
-                    return@withActiveTargetRoot BrowseContentEvidence.Unknown(BrowseContentUnavailable.INDEPENDENT_DIALOG)
+                if (root.packageName?.toString() != targetPackage || root.windowId != window.windowId) {
+                    return@withActiveTargetRoot windowChanged
                 }
                 val inspector = browseComponents.pageInspector
                 val fingerprint = if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) {
-                    // The caller already confirmed the image visit. An in-window overlay can
-                    // prevent writes; that must not prevent observing its content read-only.
                     if (!isImageBrowserActivity(window.activityClass)) null
                     else MomoWindowPageFingerprint.windowIdentity(window, targetPackage, BrowsePageKind.IMAGE_VIEWER.name)
                 } else {
-                    val detail = inspector.inspectCurrentDynamicDetailIdentity(root, window.activityClass)
-                    if (!detail.identityConfirmed || detail.videoViewer || detail.isFeedPage) null else MomoWindowPageFingerprint.create(
-                        window, targetPackage, BrowsePageKind.DETAIL.name, detail.fingerprint.signature
-                    )
+                    browseComponents.pageIdentityMemory.retainForObstruction(window, SystemClock.uptimeMillis())
+                        ?.takeIf { it.pageKind == BrowsePageKind.DETAIL.name }?.fingerprint
                 }
                 if (fingerprint.isNullOrBlank() || fingerprint != request.fingerprint) {
                     return@withActiveTargetRoot BrowseContentEvidence.Unknown(
@@ -1218,12 +1226,7 @@ internal class MomoSocialAdapter(
                     )
                 }
                 val evidence = inspector.readBrowseContent(root, request)
-                when {
-                    !accessibilityGateway.isWindowCurrent(window) -> windowChanged
-                    observedDialogWindowIdFor(window) != null ->
-                        BrowseContentEvidence.Unknown(BrowseContentUnavailable.INDEPENDENT_DIALOG)
-                    else -> evidence
-                }
+                if (accessibilityGateway.isWindowCurrent(window)) evidence else windowChanged
             } ?: windowChanged
         }.getOrElse { BrowseContentEvidence.Unknown(BrowseContentUnavailable.NODE_READ_FAILED) }
         if (evidence is BrowseContentEvidence.Unknown) runCatching {

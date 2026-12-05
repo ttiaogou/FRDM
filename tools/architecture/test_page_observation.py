@@ -403,7 +403,9 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
     def test_imageIndexRemainsOptionalReadOnlyBusinessEvidence(self):
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         read = adapter.split("override fun readImageIndex(", 1)[-1].split("override fun inspectDetail(", 1)[0]
-        self.assertTrue(("confirmedImageBrowserIdentity(root, window)" in read))
+        self.assertIn("MomoWindowPageFingerprint.windowIdentity(", read)
+        self.assertNotIn("confirmedImageBrowserIdentity(", read)
+        self.assertIn("Rect.intersects(bounds, labelBounds)", read)
         self.assertTrue(("fingerprint != expectedFingerprint" in read))
         self.assertTrue(("root.findAccessibilityNodeInfosByViewId(viewId)" in read))
         self.assertTrue(("it.isVisibleToUser" in read))
@@ -412,9 +414,21 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertTrue(("node.recycle()" in read))
         self.assertFalse(("gesturePolicy.execute(" in read))
         self.assertFalse(("performGlobalAction(" in read))
+        content = adapter.split("override fun readBrowseContent(", 1)[1].split("override fun inspectDetail(", 1)[0]
+        self.assertIn("window != request.window", content)
+        self.assertIn("root.windowId != window.windowId", content)
+        self.assertIn("fingerprint != request.fingerprint", content)
+        self.assertIn("inspector.readBrowseContent(root, request)", content)
+        self.assertNotIn("inspectCurrentDynamicDetailIdentity(", content)
+        self.assertNotIn("inspectGesturePageReadiness(", content)
         identity = adapter.split("private fun confirmedImageBrowserIdentity(", 1)[-1].split("override fun inspectPage()", 1)[0]
         self.assertFalse(("include_feed_tv_index" in identity))
         workflow = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt").read_text(encoding="utf-8")
+        for helper in ("advanceDetailReading", "imageReadingRequest"):
+            body = workflow.split(f"private fun {helper}(", 1)[1].split("\n    private fun ", 1)[0]
+            self.assertIn("page.observedWindow", body)
+            self.assertIn("accessibilityGateway.isWindowCurrent(it)", body)
+            self.assertNotIn("currentGestureWindow()", body)
         readStart = "private fun readImagePosition("
         initStart = "private fun initializeImagePaging("
         advanceStart = "private fun advanceImagePaging("

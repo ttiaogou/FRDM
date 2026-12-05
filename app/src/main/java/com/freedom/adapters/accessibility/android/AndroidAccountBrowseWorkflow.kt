@@ -2648,8 +2648,9 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun advanceDetailReading(page: BrowsePageEvidence): Boolean {
-        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
-            it.packageName == page.packageName && it.windowId == page.windowId &&
+        val window = page.observedWindow?.takeIf {
+            it.packageName == page.packageName && it.activityClass == page.activityClass &&
+                it.windowId == page.windowId && page.confidence >= 80 &&
                 accessibilityGateway.isWindowCurrent(it)
         }
         return when (val step = accountBrowseRuntime.advanceDetailReading(
@@ -2768,15 +2769,16 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun imageReadingRequest(page: BrowsePageEvidence): BrowseContentRequest? {
-        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
-            it.packageName == page.packageName && it.windowId == page.windowId &&
+        val window = page.observedWindow?.takeIf {
+            it.packageName == page.packageName && it.activityClass == page.activityClass &&
+                it.windowId == page.windowId && page.confidence >= 80 &&
                 accessibilityGateway.isWindowCurrent(it)
         } ?: return null
         return accountBrowseRuntime.imageContentRequest(page.fingerprint, window)
     }
 
     private fun readImageContent(request: BrowseContentRequest?): BrowseContentEvidence =
-        if (request == null) BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
+        if (request == null) BrowseContentEvidence.Unknown(BrowseContentUnavailable.OBSERVED_WINDOW_MISSING)
         else socialBrowsePort.readBrowseContent(request)
 
     /** Only pending image paging needs this positive obstruction check. BACK uses the common page gates. */

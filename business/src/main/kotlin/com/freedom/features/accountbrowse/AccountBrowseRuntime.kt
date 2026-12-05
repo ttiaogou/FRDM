@@ -16,6 +16,7 @@ import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+import com.freedom.features.accountbrowse.ports.BrowseContentUnavailable
 import com.freedom.features.accountbrowse.ports.BrowseContentRequest
 import kotlin.random.Random
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
@@ -252,6 +253,7 @@ class AccountBrowseRuntime(
             BrowseContentRequest(progress.pageKind, fingerprint, it, progress.run, progress.visit)
         }
         val sample = request?.let(read)
+            ?: BrowseContentEvidence.Unknown(BrowseContentUnavailable.OBSERVED_WINDOW_MISSING)
         val content = (sample as? BrowseContentEvidence.Detail)?.takeIf { it.request == request }
 
         fun readScreen(allowScroll: Boolean): DetailReadingStep {
@@ -270,11 +272,15 @@ class AccountBrowseRuntime(
             ))
             val quality = when {
                 content == null -> (sample as? BrowseContentEvidence.Unknown)?.reason?.name ?: "UNAVAILABLE"
-                content.commentCount is BrowseContentCount.Unknown -> "PARTIAL"
+                content.incompleteReason != null || content.commentCount is BrowseContentCount.Unknown -> "PARTIAL"
                 else -> "CONFIRMED"
             }
             recordAdaptiveReading("DETAIL_READING_WAIT", quality, progress.visit, request,
-                "tier=${tier.name};confirmed=${progress.verifiedSwipes};remainingMs=${wait.remainingAt(now)}",
+                "tier=${tier.name};confirmed=${progress.verifiedSwipes};remainingMs=${wait.remainingAt(now)};" +
+                    "bodyNodes=${content?.bodyNodes};commentNodes=${content?.commentNodes};" +
+                    "countKnown=${content?.commentCount is BrowseContentCount.Known};" +
+                    "scrollable=${content?.canContinue};viewport=${content?.viewport?.isEmpty == false};" +
+                    "missing=${content?.incompleteReason?.name}",
                 actionId = pending?.requestId)
             return DetailReadingStep.Wait((wait.dueAt - now).coerceAtLeast(0))
         }
@@ -317,7 +323,9 @@ class AccountBrowseRuntime(
             return finish(if (currentWindow != pending.content.request.window) "WINDOW_CHANGED" else "ACTION_UNVERIFIED")
         }
         if (!progress.hasReadScreen) {
-            if (content == null && !progress.initialRetry) {
+            if ((content == null || content.incompleteReason == BrowseContentUnavailable.CONTENT_LOADING) &&
+                !progress.initialRetry
+            ) {
                 save(progress.copy(initialRetry = true))
                 return DetailReadingStep.Wait(retryMs)
             }
@@ -609,9 +617,12 @@ class AccountBrowseRuntime(
         recoveryOutcomeEvidence = null
         sessionStateOwner.update { it.copy(imagePagingProgress = null, imageReading = null) }
         if (page.pageKind != BrowsePageKind.IMAGE_VIEWER) return
-        val evidence = readImagePosition(page) as? ImageIndexReadResult.Confirmed
         val matchingContent = (content as? BrowseContentEvidence.Image)?.takeIf { it.request == contentRequest }
         val sampledIndex = matchingContent?.index as? ImageIndexReadResult.Confirmed
+        val evidence = sampledIndex?.takeIf {
+            matchingContent.incompleteReason == null && it.targetWindow == page.observedWindow &&
+                it.viewport?.isEmpty == false
+        } ?: (readImagePosition(page) as? ImageIndexReadResult.Confirmed)
         val samePosition = sampledIndex == null || (
             evidence?.position == sampledIndex.position && evidence?.targetWindow == sampledIndex.targetWindow
         )
@@ -644,13 +655,17 @@ class AccountBrowseRuntime(
         if (reading != null) {
             val quality = when {
                 evidence == null || matchingContent == null || !samePosition -> "UNAVAILABLE"
-                matchingContent.likes is BrowseContentCount.Unknown ||
+                matchingContent.incompleteReason != null || matchingContent.likes is BrowseContentCount.Unknown ||
                     matchingContent.comments is BrowseContentCount.Unknown -> "PARTIAL"
                 else -> "CONFIRMED"
             }
             recordAdaptiveReading("IMAGE_READING_STARTED", quality, reading.visitId, reading.request,
                 "tier=${tier.name};planned=${plan?.swipeCount ?: 0};confirmed=0;" +
-                    "remainingMs=${reading.wait.remainingAt(readingNow)};overlay=${matchingContent?.overlay ?: ImageCommentOverlay.UNKNOWN}")
+                    "remainingMs=${reading.wait.remainingAt(readingNow)};overlay=${matchingContent?.overlay ?: ImageCommentOverlay.UNKNOWN};" +
+                    "likesKnown=${matchingContent?.likes is BrowseContentCount.Known};" +
+                    "commentsKnown=${matchingContent?.comments is BrowseContentCount.Known};" +
+                    "viewport=${evidence?.viewport?.isEmpty == false};" +
+                    "missing=${matchingContent?.incompleteReason?.name ?: (content as? BrowseContentEvidence.Unknown)?.reason?.name}")
         }
         addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；tier=${reading?.tier}")
     }
