@@ -39,6 +39,7 @@ import com.freedom.features.accountbrowse.AccountBrowseInteractionEvidenceClassi
 import com.freedom.features.accountbrowse.AccountBrowsePhase
 import com.freedom.features.accountbrowse.AccountBrowseRuntime
 import com.freedom.features.accountbrowse.AccountBrowseTask
+import com.freedom.features.accountbrowse.DetailReadingStep
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepository
 import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.accountbrowse.AccountBrowseSessionStatePort
@@ -76,7 +77,8 @@ internal class AndroidAccountBrowseWorkflow(
     private val isGlobalTouchActive: () -> Boolean = { false },
     private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
-    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
+    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
+    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -214,6 +216,7 @@ internal class AndroidAccountBrowseWorkflow(
             onReadOnlyRecoveryObservation = ::observeAccountBrowseRecoveryReadOnly,
             onDiagnosticLog = onDiagnosticLog,
             captureCycleOrigin = captureCycleOrigin,
+            readingClockMs = readingClockMs,
             actions = AccountBrowseRuntime.Actions(
                 waitForDynamicTab = ::waitForMomoDynamicTab,
                 verifyNavigationAction = ::verifyNavigationAction,
@@ -619,10 +622,11 @@ internal class AndroidAccountBrowseWorkflow(
             },
             observationHint = observationHint
         )
-        // Invalidate a queued or running image command on entry into recovery; the
-        // shared executor owns cancellation and the result still requires fresh evidence.
-        activeBrowseGestureRequestId?.takeIf { it.startsWith("accountbrowse-image-") }?.let {
-            gesturePolicy.cancelActive(it, "account_browse_image_recovery")
+        // The shared executor owns cancellation and every result still requires fresh evidence.
+        activeBrowseGestureRequestId?.takeIf {
+            it.startsWith("accountbrowse-image-") || it.startsWith("accountbrowse-detail-")
+        }?.let {
+            gesturePolicy.cancelActive(it, "account_browse_detail_recovery")
         }
     }
 
@@ -829,6 +833,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.detailActivityClass = ""
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.programmaticActionLabel = ""
+        accountBrowseRuntime.clearDetailReading()
         accountBrowseSession.detailDwellDueAt = 0L
         accountBrowseSession.detailDwellStartedAt = 0L
         accountBrowseSession.detailDwellRemainingMs = 0L
@@ -1773,6 +1778,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.detailActivityClass = ""
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.programmaticActionLabel = ""
+        accountBrowseRuntime.clearDetailReading()
         accountBrowseSession.detailDwellDueAt = 0L
         accountBrowseSession.detailDwellStartedAt = 0L
         accountBrowseSession.detailDwellRemainingMs = 0L
@@ -2489,6 +2495,7 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.imageBrowserActive = false
         accountBrowseSession.imageBrowserReturnActivityClass = ""
         accountBrowseSession.imagePagingProgress = null
+        accountBrowseRuntime.clearDetailReading()
         accountBrowseRuntime.clearCardEntryEvidence()
         // No BACK was issued by this reconciliation. A late detail arrival must
         // be admitted as a fresh visit rather than treated as a failed BACK.
@@ -2549,13 +2556,21 @@ internal class AndroidAccountBrowseWorkflow(
                     page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     page.activityClass
                 } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
-                val dwell = page.pageKind.readingDwellMs { scrollExecutor.randomBrowseDelayMs() }
+                val dwell = when (page.pageKind) {
+                    BrowsePageKind.DETAIL -> {
+                        accountBrowseRuntime.beginDetailReading(fingerprint)
+                        0L
+                    }
+                    else -> page.pageKind.readingDwellMs { scrollExecutor.randomBrowseDelayMs() }
+                }
                 accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
                 accountBrowseSession.detailDwellRemainingMs = dwell
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
                 accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
                 if (page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     log("全屏视频动态稳定确认；不安排阅读停留；进入原有 BACK 复核流程")
+                } else if (page.pageKind == BrowsePageKind.DETAIL) {
+                    log("动态详情已确认载入；等待独立正文和评论证据")
                 } else {
                     log("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
                 }
@@ -2633,6 +2648,118 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+    }
+
+    private fun advanceDetailReading(page: BrowsePageEvidence): Boolean {
+        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
+            it.packageName == page.packageName && it.windowId == page.windowId &&
+                accessibilityGateway.isWindowCurrent(it)
+        }
+        return when (val step = accountBrowseRuntime.advanceDetailReading(
+            page.fingerprint, window, PAGE_STATE_POLL_MS, socialBrowsePort::readBrowseContent
+        )) {
+            DetailReadingStep.Return -> false
+            is DetailReadingStep.Wait -> {
+                scheduleAccountBrowseStep(step.delayMs)
+                true
+            }
+            is DetailReadingStep.Scroll -> {
+                dispatchDetailScroll(step.content)
+                true
+            }
+        }
+    }
+
+    private fun dispatchDetailScroll(content: BrowseContentEvidence.Detail) {
+        val duration = socialBrowsePort.loadFeedGestureProfile().durationMillis
+        if (duration <= 0 || content.viewport.isEmpty) {
+            addLog("详情纵向阅读结束：没有安全手势参数或视口")
+            accountBrowseRuntime.clearDetailReading()
+            scheduleAccountBrowseStep(0L)
+            return
+        }
+        if (!enableMonitorOverlayTouchPassthrough("详情纵向阅读")) {
+            pauseAccountBrowse("详情纵滑前无法切换触摸穿透；等待重新确认")
+            return
+        }
+        val fresh = socialBrowsePort.inspectPage()
+        val window = content.request.window
+        val context = if (fresh.pageKind == BrowsePageKind.DETAIL && fresh.confidence >= 80 &&
+            !isRetainedObstructionEvidence(fresh.reason) && fresh.fingerprint == content.request.fingerprint &&
+            socialBrowsePort.inspectPopup() == null && accessibilityGateway.isWindowCurrent(window)
+        ) gesturePolicy.captureContext(window, displayMetrics.toGestureCoordinateContext()) else null
+        if (context == null || accountBrowseSession.touchActive || !accountBrowseRuntime.canExecuteAutomaticStep()) {
+            restoreMonitorOverlayTouchPassthrough("详情滑动授权上下文失效")
+            pauseAccountBrowse("详情纵滑前页面或操作授权已变化；等待重新确认")
+            return
+        }
+        val request = GestureIntentRequest(
+            id = "accountbrowse-detail-${System.nanoTime()}",
+            intent = scrollExecutor.detailReadingSwipeIntent(content.viewport, duration),
+            description = "动态详情纵向阅读",
+            executionContext = context
+        )
+        if (!accountBrowseRuntime.startDetailScroll(request.id, content)) {
+            restoreMonitorOverlayTouchPassthrough("详情滑动访问已变化")
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return
+        }
+
+        val receipt = beginBrowseGesture(request.id)
+        accountBrowseSession.gestureInFlight = true
+        accountBrowseSession.touchStartedDuringGesture = false
+        accountBrowseSession.touchEndedDuringGesture = false
+        accountBrowseSession.programmaticActionLabel = "Freedom 详情纵向滑动"
+        accountBrowseSession.lastProgrammaticScrollAt = System.currentTimeMillis()
+        accountBrowseSession.lastProgrammaticScrollLabel = accountBrowseSession.programmaticActionLabel
+        accountBrowseSession.ignoreManualEventsUntil =
+            accountBrowseSession.lastProgrammaticScrollAt + duration + SCROLL_SETTLE_MS
+
+        fun settle(deferred: Boolean, completed: Boolean) {
+            activeBrowseGestureRequestId = null
+            val touchStarted = accountBrowseSession.touchStartedDuringGesture
+            val touchEnded = accountBrowseSession.touchEndedDuringGesture
+            accountBrowseSession.gestureInFlight = false
+            accountBrowseSession.touchStartedDuringGesture = false
+            accountBrowseSession.touchEndedDuringGesture = false
+            val restored = restoreMonitorOverlayTouchPassthrough("详情滑动结果")
+            accountBrowseRuntime.settleDetailScroll(
+                request.id, deferred, completed, touchStarted || touchEnded, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
+            )
+            if (!restored || touchStarted || touchEnded || (!completed && !deferred)) {
+                if (touchStarted && !touchEnded) accountBrowseSession.touchActive = true
+                pauseAccountBrowse("详情滑动结果待核验；等待统一观察")
+                if (touchStarted && !touchEnded) accountBrowseRuntime.onUserInteractionStarted()
+                if (touchEnded) accountBrowseRuntime.onUserInteractionEnded()
+                return
+            }
+            scheduleAccountBrowseStep(if (deferred) PAGE_STATE_POLL_MS else SCROLL_SETTLE_MS)
+        }
+
+        val submission = runCatching {
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && accountBrowsePhase == AccountBrowsePhase.DETAIL_DWELL &&
+                        !accountBrowseSession.touchActive && accountBrowseRuntime.canExecuteAutomaticStep() &&
+                        accessibilityGateway.isWindowCurrent(window)
+
+                override fun onDispatched(commandId: String, dispatchedAtUptimeMs: Long) {
+                    if (receipt.isPending(commandId)) {
+                        accountBrowseRuntime.noteDetailScrollDispatch(commandId, dispatchedAtUptimeMs)
+                    }
+                }
+
+                override fun onResult(result: GestureExecutionResult) {
+                    if (receipt.claimResult(result)) settle(
+                        result.status == GestureExecutionStatus.DEFERRED,
+                        result.status == GestureExecutionStatus.COMPLETED
+                    )
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (submission != GestureSubmission.ACCEPTED && receipt.claimSubmission(submission)) {
+            settle(submission == GestureSubmission.DEFERRED_NOT_READY, false)
+        }
     }
 
     private fun readImagePosition(page: BrowsePageEvidence): ImageIndexReadResult =
@@ -2791,8 +2918,11 @@ internal class AndroidAccountBrowseWorkflow(
             captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
         }.getOrNull()
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
-        // An accepted or queued image command must settle before another gesture or BACK.
-        if (activeBrowseGestureRequestId?.startsWith("accountbrowse-image-") == true) return
+        // A queued or admitted reading gesture must settle before another gesture or BACK.
+        if (activeBrowseGestureRequestId?.let {
+                it.startsWith("accountbrowse-image-") || it.startsWith("accountbrowse-detail-")
+            } == true
+        ) return
         val identity = socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)
         if (identity.isFeedPage) {
             val page = socialBrowsePort.inspectPage()
@@ -2825,6 +2955,17 @@ internal class AndroidAccountBrowseWorkflow(
             }
             if (advanceImagePaging(pagingPage)) return
         }
+        if (accountBrowseRuntime.hasDetailReading()) {
+            val readingPage = socialBrowsePort.inspectPage()
+            if (resumeFeedReturnIfConfirmed(readingPage)) return
+            if (readingPage.pageKind != BrowsePageKind.DETAIL || readingPage.confidence < 80 ||
+                isRetainedObstructionEvidence(readingPage.reason) || readingPage.fingerprint != identity.fingerprint
+            ) {
+                awaitContentPageEvidence(readingPage, "详情阅读前页面身份复核失败")
+                return
+            }
+            if (advanceDetailReading(readingPage)) return
+        }
         // Reacquire the active page immediately before BACK. The inspector's fingerprint already
         // contains package/windowId/generation, so an intervening dialog or Activity/window switch
         // cannot reuse the earlier positive result.
@@ -2856,6 +2997,7 @@ internal class AndroidAccountBrowseWorkflow(
         }
         // Record the actual confirmed BACK source, not an Activity remembered before a page change.
         accountBrowseSession.detailActivityClass = preBackPage.activityClass
+        accountBrowseRuntime.clearDetailReading()
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         accountBrowseSession.returnedStableSamples = 0
         accountBrowseSession.lastReturnedSnapshot = ""
@@ -2921,6 +3063,7 @@ internal class AndroidAccountBrowseWorkflow(
                     .takeIf { it.isNotBlank() && !socialBrowsePort.isImageBrowserActivity(it) }
                     ?: socialBrowsePort.detailActivityClass
                 accountBrowseSession.imageBrowserActive = true
+                accountBrowseRuntime.suspendDetailReading()
                 accountBrowseSession.detailDwellRemainingMs =
                     (accountBrowseSession.detailDwellDueAt - System.currentTimeMillis()).coerceAtLeast(0L)
                 accountBrowseRuntime.cancelScheduledStep()
@@ -3077,6 +3220,7 @@ internal class AndroidAccountBrowseWorkflow(
     internal fun handleManualInteractionFallback(event: AccessibilityEventEnvelope) {
         val eventType = event.type
         if (!isTrackedInteractionEvent(eventType)) return
+        accountBrowseRuntime.observeDetailScrollPosition(event)
         val now = System.currentTimeMillis()
         val interactionContext = interactionContext()
         if (interactionEventClassifier.isVerifiedSelfClick(event, interactionContext.touchActive)) {

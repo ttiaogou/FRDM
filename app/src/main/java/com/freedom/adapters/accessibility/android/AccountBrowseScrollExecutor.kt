@@ -5,6 +5,7 @@ import com.freedom.features.accountbrowse.FeedPositionMatcher
 import com.freedom.features.accountbrowse.ports.FeedGestureProfile
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.ImagePagingDirection
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.features.accountbrowse.ImageSwipeDirection
 import kotlin.random.Random
 
@@ -14,6 +15,9 @@ internal class AccountBrowseScrollExecutor(
 ) {
     fun feedSwipeIntent(bounds: ScreenRect, profile: FeedGestureProfile): GestureIntent.FeedSwipe =
         GestureIntent.FeedSwipe(viewport = bounds, durationMs = profile.durationMillis)
+
+    fun detailReadingSwipeIntent(bounds: ScreenRect, durationMs: Long): GestureIntent.VerticalSwipe =
+        GestureIntent.VerticalSwipe(bounds, VerticalSwipeDirection.UP, durationMs)
 
     fun imagePagingSwipeIntent(bounds: ScreenRect, direction: ImageSwipeDirection): GestureIntent.ImagePagingSwipe =
         GestureIntent.ImagePagingSwipe(

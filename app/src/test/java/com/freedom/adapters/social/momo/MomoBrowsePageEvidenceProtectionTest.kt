@@ -1,6 +1,9 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.core.accessibility.api.*
+import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.accessibility.events.AccessibilityEventType
+import com.freedom.core.accessibility.events.AccessibilitySourceSnapshot
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.gesture.GestureExecutionContext
 import com.freedom.core.accessibility.gesture.GestureCoordinateContext
@@ -9,6 +12,7 @@ import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.gesture.GestureIntent
 import com.freedom.core.accessibility.gesture.GestureIntentRequest
 import com.freedom.core.accessibility.gesture.ImagePagingDirection
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
 import com.freedom.core.runtime.TaskCoordinator
 import com.freedom.core.runtime.UiOperationOwnershipCoordinator
 import com.freedom.features.aireply.ports.ChatDraftInputTarget
@@ -261,10 +265,22 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true, deferredTaps = 2, rejectFirstRescan = true)
     }
 
+    @Test
+    fun textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn() {
+        verifyWorkflowReturn(openImageCard = false, scrollText = true)
+    }
+
+    @Test
+    fun unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns() {
+        verifyWorkflowReturn(openImageCard = false, scrollText = true, textChanges = false)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
-        rejectFirstRescan: Boolean = false
+        rejectFirstRescan: Boolean = false,
+        scrollText: Boolean = false,
+        textChanges: Boolean = true
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -283,6 +299,9 @@ class AndroidBrowseWorkflowReturnTest {
         var scrollPlans = 0
         var cardSelections = 0
         var imageIndex = 1
+        var readingClock = 0L
+        var secondTextScreen = false
+        val scheduledDelays = mutableListOf<Long>()
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<GlobalAccessibilityAction>()
         val callbacks = mutableListOf<() -> Unit>()
@@ -295,8 +314,10 @@ class AndroidBrowseWorkflowReturnTest {
                     rejectNextSchedule = false
                     throw java.util.concurrent.RejectedExecutionException("fixture rescan rejected")
                 }
-                callbacks += task
-                return ScheduledTask { callbacks.remove(task) }
+                scheduledDelays += delayMillis
+                val timed = { readingClock += delayMillis; task() }
+                callbacks += timed
+                return ScheduledTask { callbacks.remove(timed) }
             }
         }
         val gateway = strictPort(AccessibilityGateway::class.java) { name, args ->
@@ -318,6 +339,8 @@ class AndroidBrowseWorkflowReturnTest {
             when (name) {
                 "getDetailActivityClass" -> detail.activityClass
                 "supportsTargetPackage" -> args.single() == pkg
+                "isMainActivity" -> args.single() == feed.activityClass
+                "isDetailActivity" -> args.single() == detail.activityClass
                 "isImageBrowserActivity" -> openImageCard && args.single() == detail.activityClass
                 "isVideoViewerActivity" -> false
                 "inspectPage" -> page
@@ -327,6 +350,15 @@ class AndroidBrowseWorkflowReturnTest {
                     cardSelections++
                     FeedSelectionResult(FeedCardCandidate(cardBounds, "image-card", feedWindow, cardBounds),
                         1, 0, 0, 0, "FRESH_READ", feed.fingerprint, original, observationWindow = feedWindow)
+                }
+                "readBrowseContent" -> {
+                    val request = args.single() as BrowseContentRequest
+                    assertEquals(imageWindow, request.window)
+                    BrowseContentEvidence.Detail(
+                        request, viewport, 49, 41, BrowseContentCount.Known(51),
+                        canContinue = scrollText && !secondTextScreen, endVisible = secondTextScreen,
+                        contentSignature = if (secondTextScreen) "second-screen" else "first-screen"
+                    )
                 }
                 "readImageIndex" -> ImageIndexReadResult.Confirmed(
                     ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport)
@@ -348,6 +380,7 @@ class AndroidBrowseWorkflowReturnTest {
                 else -> error("Unexpected overlay call: $name")
             }
         }
+        lateinit var workflow: AndroidAccountBrowseWorkflow
         val gesture = strictPort(GestureApi::class.java) { name, args ->
             when (name) {
                 "captureContext" -> GestureExecutionContext(1L, args[0] as WindowRef,
@@ -374,6 +407,24 @@ class AndroidBrowseWorkflowReturnTest {
                                 page = detail
                             }
                         }
+                        is GestureIntent.VerticalSwipe -> {
+                            assertTrue(scrollText)
+                            assertEquals(imageWindow, request.executionContext.targetWindow)
+                            assertEquals(VerticalSwipeDirection.UP, intent.direction)
+                            assertEquals(viewport, intent.viewport)
+                            assertTrue(actions.isEmpty())
+                            val listener = args[1] as GestureExecutionListener
+                            assertTrue(listener.isDispatchTargetCurrent(request.id))
+                            listener.onDispatched(request.id, readingClock)
+                            workflow.handleManualInteractionFallback(AccessibilityEventEnvelope(
+                                AccessibilityEventType.VIEW_SCROLLED, pkg, "RecyclerView", emptySet(),
+                                readingClock, emptyList(), null,
+                                AccessibilitySourceSnapshot(
+                                    "RecyclerView", "", null, null, viewport, false, false, true, false
+                                ),
+                                windowId = imageWindow.windowId, pageGeneration = imageWindow.generation
+                            ))
+                        }
                         is GestureIntent.ImagePagingSwipe -> {
                             assertTrue(openImageCard)
                             assertEquals(imageWindow, request.executionContext.targetWindow)
@@ -392,7 +443,7 @@ class AndroidBrowseWorkflowReturnTest {
                 else -> error("Unexpected gesture port call: $name")
             }
         }
-        val workflow = AndroidAccountBrowseWorkflow(
+        workflow = AndroidAccountBrowseWorkflow(
             accessibilityGateway = gateway,
             gesturePolicy = gesture,
             taskScheduler = scheduler,
@@ -405,6 +456,7 @@ class AndroidBrowseWorkflowReturnTest {
             onLog = {},
             pageObservationCoordinator = PageObservationCoordinator(scheduler),
             currentRunGeneration = { 1L },
+            readingClockMs = { readingClock },
             onDiagnosticLog = diagnostics::add
         )
         // Seed only the visit already opened by the preceding card-selection phase.
@@ -490,6 +542,26 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
+        } else {
+            step() // Read current content and wait according to the initial score.
+            assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+            assertTrue(requests.isEmpty())
+            assertTrue(actions.isEmpty())
+            if (scrollText) {
+                step() // Issue and settle one vertical reading gesture.
+                assertEquals(1, requests.size)
+                step() // Unchanged snapshot cannot confirm the swipe or return.
+                assertEquals(1, requests.size)
+                assertTrue(actions.isEmpty())
+                if (textChanges) {
+                    secondTextScreen = true
+                    step() // Proof of new content triggers a second reading interval.
+                    assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+                    assertTrue(actions.isEmpty())
+                } else {
+                    readingClock += 20_000L // Expire underlying verification without pretending it succeeded.
+                }
+            }
         }
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)

@@ -2,6 +2,9 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
+import com.freedom.core.accessibility.events.AccessibilityEventType
+import com.freedom.core.accessibility.events.InputOrigin
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
@@ -11,6 +14,9 @@ import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.features.accountbrowse.ports.BrowsePageEvidence
 import com.freedom.features.accountbrowse.ports.BrowsePageKind
+import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+import kotlin.random.Random
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpoint
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepository
@@ -43,7 +49,9 @@ class AccountBrowseRuntime(
     /** Production selects this business before activating any persisted recovery. */
     pageSelectedStartup: Boolean = false,
     private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
-    private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null }
+    private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
+    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val readingRandom: Random = Random.Default
 ) {
     data class Actions(
         val waitForDynamicTab: () -> Unit,
@@ -180,6 +188,167 @@ class AccountBrowseRuntime(
         scheduleRepository = recoveryScheduleRepository,
         sharedManager = recoveryTransactionManager
     )
+
+    fun beginDetailReading(fingerprint: String) {
+        val progress = DetailReadingProgress(currentRunGeneration(), nextReadingVisitId(), fingerprint)
+        sessionStateOwner.update { it.copy(detailReading = progress) }
+    }
+
+    private fun nextReadingVisitId(): Long = System.nanoTime()
+
+    fun hasDetailReading(): Boolean = sessionStateOwner.snapshot().detailReading != null
+
+    fun clearDetailReading() {
+        sessionStateOwner.update { it.copy(detailReading = null) }
+    }
+
+    fun suspendDetailReading() {
+        val now = readingClockMs()
+        sessionStateOwner.update { snapshot ->
+            val progress = snapshot.detailReading ?: return@update snapshot
+            snapshot.copy(detailReading = progress.copy(wait = progress.wait.suspend(now)))
+        }
+    }
+
+    fun advanceDetailReading(
+        fingerprint: String,
+        currentWindow: WindowRef?,
+        retryMs: Long,
+        read: (BrowseContentRequest) -> BrowseContentEvidence
+    ): DetailReadingStep {
+        val original = sessionStateOwner.snapshot().detailReading ?: return DetailReadingStep.Return
+        if (original.finished) return DetailReadingStep.Return
+        if (!canExecuteAutomaticStep() || phase != AccountBrowsePhase.DETAIL_DWELL) {
+            return DetailReadingStep.Wait(retryMs)
+        }
+        val now = readingClockMs()
+        var progress = original.copy(wait = original.wait.resume(now))
+        fun save(next: DetailReadingProgress) {
+            sessionStateOwner.update { it.copy(detailReading = next) }
+        }
+        fun finish(): DetailReadingStep {
+            save(progress.copy(pending = null, finished = true))
+            return DetailReadingStep.Return
+        }
+        if (progress.run != currentRunGeneration() || fingerprint != progress.fingerprint) return finish()
+        save(progress)
+        val readingRemaining = progress.wait.dueAt - now
+        if (readingRemaining > 0) return DetailReadingStep.Wait(readingRemaining)
+        val pending = progress.pending
+        if (pending != null && pending.verifyBy == null) return DetailReadingStep.Wait(retryMs)
+        if (pending == null && progress.swipeLimit != null &&
+            (!progress.allowScroll || progress.verifiedSwipes >= requireNotNull(progress.swipeLimit) ||
+                progress.wait.budgetMs == 0L)
+        ) return finish()
+
+        val request = currentWindow?.let {
+            BrowseContentRequest(BrowsePageKind.DETAIL, fingerprint, it, progress.run, progress.visit)
+        }
+        val content = request?.let(read).let { it as? BrowseContentEvidence.Detail }
+            ?.takeIf { it.request == request }
+
+        fun readScreen(allowScroll: Boolean): DetailReadingStep {
+            val tier = DetailReadingTier.from(content)
+            val wait = progress.wait.start(now, readingRandom.nextLong(tier.minimumMs, tier.maximumMs + 1))
+            save(progress.copy(
+                wait = wait,
+                swipeLimit = progress.swipeLimit ?: tier.swipeLimit,
+                allowScroll = allowScroll
+            ))
+            return DetailReadingStep.Wait((wait.dueAt - now).coerceAtLeast(0))
+        }
+        if (pending != null) {
+            if (pending.mayVerify && pending.positionObserved && now <= requireNotNull(pending.verifyBy) &&
+                content != null && content.request == pending.content.request &&
+                content.contentSignature != pending.content.contentSignature
+            ) {
+                progress = progress.copy(
+                    pending = null, verifiedSwipes = progress.verifiedSwipes + 1, deferredOnce = false
+                )
+                return readScreen(content.canContinue && !pending.stopAfterVerification)
+            }
+            if (now < requireNotNull(pending.verifyBy) && currentWindow == pending.content.request.window) {
+                return DetailReadingStep.Wait(retryMs)
+            }
+            return finish()
+        }
+        if (progress.swipeLimit == null) {
+            if (content == null && !progress.initialRetry) {
+                save(progress.copy(initialRetry = true))
+                return DetailReadingStep.Wait(retryMs)
+            }
+            return readScreen(content?.canContinue == true)
+        }
+        return if (content?.canContinue == true) DetailReadingStep.Scroll(content) else finish()
+    }
+
+    /** A terminal receipt alone cannot advance the reading cursor. */
+    fun startDetailScroll(requestId: String, content: BrowseContentEvidence.Detail): Boolean {
+        val progress = sessionStateOwner.snapshot().detailReading ?: return false
+        if (progress.pending != null || progress.finished || !canExecuteAutomaticStep() ||
+            phase != AccountBrowsePhase.DETAIL_DWELL ||
+            content.request.runGeneration != currentRunGeneration() ||
+            progress.visit != content.request.visitId || progress.fingerprint != content.request.fingerprint
+        ) return false
+        sessionStateOwner.update { it.copy(detailReading = progress.copy(pending = PendingDetailScroll(requestId, content))) }
+        return true
+    }
+
+    fun noteDetailScrollDispatch(requestId: String, dispatchedAtUptime: Long) {
+        sessionStateOwner.update { snapshot ->
+            val progress = snapshot.detailReading ?: return@update snapshot
+            val pending = progress.pending?.takeIf { it.requestId == requestId } ?: return@update snapshot
+            if (progress.run != currentRunGeneration()) return@update snapshot
+            snapshot.copy(detailReading = progress.copy(pending = pending.copy(dispatchedAtUptime = dispatchedAtUptime)))
+        }
+    }
+
+    fun observeDetailScrollPosition(event: AccessibilityEventEnvelope) {
+        if (event.type != AccessibilityEventType.VIEW_SCROLLED || isTouchActive() ||
+            event.inputOriginDecision?.origin in setOf(InputOrigin.PHYSICAL_USER, InputOrigin.EXTERNAL_INJECTED)
+        ) return
+        val source = event.source ?: return
+        val bounds = source.bounds ?: return
+        if (source.className.substringAfterLast('.') != "RecyclerView" || !source.scrollable) return
+        sessionStateOwner.update { snapshot ->
+            val progress = snapshot.detailReading ?: return@update snapshot
+            val pending = progress.pending ?: return@update snapshot
+            val started = pending.dispatchedAtUptime ?: return@update snapshot
+            val window = pending.content.request.window
+            val expected = pending.content.viewport
+            if (progress.run != currentRunGeneration() || event.packageName != window.packageName ||
+                event.windowId != window.windowId || event.pageGeneration != window.generation ||
+                event.eventTimeMillis < started || bounds.left > expected.left || bounds.top > expected.top ||
+                bounds.right < expected.right || bounds.bottom < expected.bottom
+            ) return@update snapshot
+            snapshot.copy(detailReading = progress.copy(pending = pending.copy(positionObserved = true)))
+        }
+    }
+
+    fun settleDetailScroll(
+        requestId: String,
+        deferred: Boolean,
+        completed: Boolean,
+        touchOverlap: Boolean,
+        verifyMs: Long
+    ) {
+        val now = readingClockMs()
+        sessionStateOwner.update { snapshot ->
+            val progress = snapshot.detailReading ?: return@update snapshot
+            val pending = progress.pending?.takeIf { it.requestId == requestId } ?: return@update snapshot
+            if (progress.run != currentRunGeneration()) return@update snapshot
+            val next = if (deferred) {
+                progress.copy(pending = null, allowScroll = !progress.deferredOnce && !touchOverlap, deferredOnce = true)
+            } else {
+                progress.copy(pending = pending.copy(
+                    verifyBy = now + verifyMs,
+                    mayVerify = !touchOverlap,
+                    stopAfterVerification = !completed
+                ))
+            }
+            snapshot.copy(detailReading = next)
+        }
+    }
 
     /** Read-only image evidence initializes the Feature-owned visit cursor; no gesture admission. */
     fun initializeImagePaging(
@@ -433,7 +602,16 @@ class AccountBrowseRuntime(
     fun recoveryStableSamples(): Int = dynamicPageRecovery.stableSamples()
 
     /** Touch only changes observation cadence; it never establishes a manual-resume latch. */
-    fun onUserInteractionStarted() = dynamicPageRecovery.onUserInteractionStarted()
+    fun onUserInteractionStarted() {
+        sessionStateOwner.update { snapshot ->
+            val progress = snapshot.detailReading ?: return@update snapshot
+            val pending = progress.pending ?: return@update snapshot
+            snapshot.copy(detailReading = progress.copy(pending = pending.copy(
+                dispatchedAtUptime = null, positionObserved = false, mayVerify = false
+            )))
+        }
+        dynamicPageRecovery.onUserInteractionStarted()
+    }
 
     fun onUserInteractionEnded() = dynamicPageRecovery.onUserInteractionEnded()
 
@@ -779,6 +957,7 @@ class AccountBrowseRuntime(
         ) return
 
         if (!alreadyPrepared) {
+            suspendDetailReading()
             beforePause()
             preparedRecoveryGeneration = generation
             session.gestureInFlight = false

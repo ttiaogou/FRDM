@@ -1250,6 +1250,8 @@
       "ownsPhaseTransitionsAndReset"
     ],
     "DetailDwellScrollPolicyTest": [
+      "activeReadingBudgetIsBoundedAndSuspensionPreservesUnspentWait",
+      "readingTierUsesConfirmedLowerBoundsAndInclusiveThresholds",
       "ignoresRecyclerViewScrollImmediatelyAfterDetailDwellStarts",
       "ignoresScrollUntilGracePeriodBoundary",
       "doesNotIgnoreScrollAtOrAfterGracePeriodBoundary",
@@ -2492,7 +2494,9 @@
       "toolbarBackButtonIsNotRequiredForPageIdentity"
     ],
     "AndroidBrowseWorkflowReturnTest": [
-      "detailReturnRequiresFreshMatchingFeedBeforeNextScroll"
+      "detailReturnRequiresFreshMatchingFeedBeforeNextScroll",
+      "textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn",
+      "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
       "imageContentDistinguishesUnknownCountsAndOverlayObstruction",

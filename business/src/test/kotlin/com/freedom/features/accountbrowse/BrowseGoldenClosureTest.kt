@@ -1,5 +1,11 @@
 package com.freedom.features.accountbrowse
 
+import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+
+import com.freedom.features.accountbrowse.ports.BrowseContentCount
+
+import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
 import com.freedom.features.accountbrowse.ports.FeedSelectionResult
@@ -1812,6 +1818,44 @@ class AccountBrowseStateMachineTest {
 }
 
 class DetailDwellScrollPolicyTest {
+    @Test
+    fun activeReadingBudgetIsBoundedAndSuspensionPreservesUnspentWait() {
+        var wait = BrowseReadingWait(30_000)
+        repeat(3) { index -> wait = wait.start(index * 10_000L, 10_000) }
+        assertEquals(0L, wait.budgetMs)
+        assertEquals(30_000L, wait.dueAt)
+        val paused = wait.suspend(26_000)
+        assertEquals(4_000L, paused.suspendedMs)
+        wait = paused.resume(90_000)
+        assertEquals(94_000L, wait.dueAt)
+        assertEquals(94_000L, wait.start(94_000L, 8_000).dueAt)
+    }
+
+    @Test
+    fun readingTierUsesConfirmedLowerBoundsAndInclusiveThresholds() {
+        val window = com.freedom.core.accessibility.api.WindowRef("social", "Detail", 1, 2)
+        val request = BrowseContentRequest(
+            BrowsePageKind.DETAIL, "detail", window, 1, 1
+        )
+        val viewport = com.freedom.core.accessibility.api.ScreenRect(0, 0, 720, 1400)
+        val unknown = BrowseContentCount.Unknown.MISSING
+        val base = BrowseContentEvidence.Detail(
+            request, viewport, 39, 0, unknown, canContinue = true, endVisible = false, contentSignature = "anon"
+        )
+        assertEquals(DetailReadingTier.SIMPLE, DetailReadingTier.from(null))
+        for ((nodes, tier) in listOf(
+            39 to DetailReadingTier.SIMPLE, 40 to DetailReadingTier.MODERATE,
+            74 to DetailReadingTier.MODERATE, 75 to DetailReadingTier.RICH,
+            109 to DetailReadingTier.RICH, 110 to DetailReadingTier.VERY_RICH
+        )) {
+            assertEquals(tier, DetailReadingTier.from(base.copy(bodyNodes = nodes)))
+        }
+        assertEquals(DetailReadingTier.RICH, DetailReadingTier.from(base.copy(
+            bodyNodes = 49, commentNodes = 41,
+            commentCount = BrowseContentCount.Known(51)
+        )))
+    }
+
     private fun assertDwellScrollDecision(
         expected: Boolean,
         isScrollEvent: Boolean,
