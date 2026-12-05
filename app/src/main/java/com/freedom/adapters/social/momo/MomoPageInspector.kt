@@ -1072,8 +1072,13 @@ internal class MomoPageInspector(
                 .mapNotNull { it.row() }.toSet()
             val headerRow = titles.singleOrNull()?.row()
             val endRows = ends.mapNotNull { it.row() }.toSet()
-            val commentRows = inList.filter { it.id in setOf("view_comment_info", "tv_comment_content") }
-                .mapNotNull { it.row() }.toSet() - nestedRows - endRows - setOfNotNull(headerRow)
+            val commentRows = rows.filter { row ->
+                row !in nestedRows && row !in endRows && row != headerRow &&
+                    (headerRow == null || row.path.last() > headerRow.path.last()) &&
+                    (inList.any { node ->
+                        (node == row || node.below(row)) && node.id in setOf("view_comment_info", "tv_comment_content")
+                    } || isAnonymousDetailCommentRow(row, inList, headerRow != null))
+            }.toSet()
             val first = rows.firstOrNull { it.path.last() == 0 }
             val body = first?.takeUnless {
                 it in nestedRows || it in endRows || it in commentRows || it == headerRow
@@ -1096,6 +1101,56 @@ internal class MomoPageInspector(
                 list.scrollable && (clippedBody || unfinishedComments), ends.isNotEmpty(),
                 signature(request, bodyNodes + commentNodes)
             )
+        }
+
+        /**
+         * The ordinary detail RecyclerView uses anonymous custom views, unlike the image
+         * comment sheet. Confirm a local comment shell instead of assuming every row after
+         * the title is a comment. A reply footer plus a body proves the row even after the
+         * title/name scrolls out of view; a clipped first screen may use the confirmed
+         * title and the avatar/name/body sibling structure instead.
+         */
+        private fun isAnonymousDetailCommentRow(
+            row: ContentNode,
+            inList: List<ContentNode>,
+            afterCommentTitle: Boolean
+        ): Boolean {
+            if (row.kind != "FrameLayout" || !row.clickable) return false
+            val descendants = inList.filter { it.below(row) }
+            fun children(parent: ContentNode) = descendants.filter {
+                it.path.size == parent.path.size + 1 && it.below(parent)
+            }
+            return descendants.any { shell ->
+                if (shell.kind != "FrameLayout") return@any false
+                val siblings = children(shell)
+                siblings.any content@{ content ->
+                    if (content.kind != "ViewGroup" || !content.clickable) return@content false
+                    val parts = children(content)
+                    val body = parts.any { it.kind == "View" || (it.kind == "TextView" && !it.clickable) }
+                    val replyFooter = parts.any { footer ->
+                        footer.kind == "ViewGroup" && children(footer).any {
+                            it.kind == "TextView" && it.text.endsWith(" · 回复")
+                        }
+                    }
+                    val name = parts.any { nameGroup ->
+                        nameGroup.kind == "ViewGroup" && children(nameGroup).any {
+                            it.kind == "TextView" && it.clickable && it.text.isNotBlank()
+                        }
+                    }
+                    val avatar = siblings.any { avatarGroup ->
+                        avatarGroup.kind == "FrameLayout" && avatarGroup.bounds.right <= content.bounds.left &&
+                            children(avatarGroup).any { it.kind == "ImageView" && it.clickable }
+                    }
+                    val action = siblings.any { actionGroup ->
+                        actionGroup.kind == "ViewGroup" && actionGroup.clickable &&
+                            actionGroup.bounds.left >= content.bounds.right &&
+                            children(actionGroup).any { it.kind == "ImageView" }
+                    }
+                    // No generic title-only or index-only admission; require a body/footer
+                    // or a title-associated, independently structured clipped comment row.
+                    (body && replyFooter) || (afterCommentTitle && avatar && name && action)
+                }
+            }
         }
 
         private fun parseImage(

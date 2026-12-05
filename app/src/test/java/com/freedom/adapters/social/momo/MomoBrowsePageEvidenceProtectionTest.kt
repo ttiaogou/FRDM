@@ -173,6 +173,76 @@ class MomoDynamicDetailFingerprintPolicyTest {
             MomoPageInspector.parseBrowseContent(request, display, common.filter { it.path.firstOrNull() != 1 }, true))
     }
 
+    @Test fun anonymousDetailCommentsRemainReadableWhenTitleScrollsAway() {
+        // Anonymized from the ordinary detail samples: the actual comment row,
+        // avatar, content, name, custom body and reply footer all have empty IDs.
+        val display = ScreenRect(0, 0, 720, 1600)
+        val window = WindowRef("com.immomo.momo", "DetailActivity", 3L, 21)
+        val request = BrowseContentRequest(BrowsePageKind.DETAIL, "detail", window, 1L, 7L)
+        fun node(path: List<Int>, kind: String, bounds: ScreenRect, text: String = "",
+                 clickable: Boolean = false, scrollable: Boolean = false) =
+            MomoPageInspector.ContentNode(path, "", kind, text, bounds, clickable = clickable, scrollable = scrollable)
+        fun rect(top: Int, bottom: Int) = ScreenRect(0, top, 720, bottom)
+        val chrome = listOf(
+            node(emptyList(), "FrameLayout", display),
+            node(listOf(0), "RecyclerView", rect(144, 1600), scrollable = true),
+            node(listOf(1), "FrameLayout", ScreenRect(500, 1400, 720, 1480), clickable = true),
+            node(listOf(1, 0), "ViewGroup", ScreenRect(510, 1410, 700, 1470)),
+            node(listOf(1, 0, 0), "ImageView", ScreenRect(530, 1420, 570, 1460)),
+            node(listOf(1, 0, 1), "TextView", ScreenRect(580, 1420, 680, 1460), "评论")
+        )
+        fun comment(index: Int, top: Int): List<MomoPageInspector.ContentNode> {
+            val row = listOf(0, index)
+            val shell = row + listOf(0, 0, 0)
+            val avatar = shell + 0
+            val content = shell + 1
+            val action = shell + 2
+            return listOf(
+                node(row, "FrameLayout", rect(top, top + 200), clickable = true),
+                node(row + 0, "ViewGroup", rect(top, top + 200)),
+                node(row + listOf(0, 0), "ViewGroup", rect(top, top + 169)),
+                node(shell, "FrameLayout", ScreenRect(30, top + 30, 720, top + 169)),
+                node(avatar, "FrameLayout", ScreenRect(30, top + 30, 105, top + 105)),
+                node(avatar + 0, "ImageView", ScreenRect(36, top + 36, 99, top + 99), clickable = true),
+                node(content, "ViewGroup", ScreenRect(121, top + 30, 592, top + 169), clickable = true),
+                node(content + 0, "ViewGroup", ScreenRect(121, top + 30, 247, top + 68)),
+                node(content + listOf(0, 0), "TextView", ScreenRect(121, top + 30, 247, top + 68), "匿名", clickable = true),
+                node(content + 1, "View", ScreenRect(121, top + 74, 592, top + 116)),
+                node(content + 2, "ViewGroup", ScreenRect(121, top + 126, 411, top + 159)),
+                node(content + listOf(2, 0), "TextView", ScreenRect(121, top + 126, 411, top + 159), "1天前 · 1km · 回复"),
+                node(action, "ViewGroup", ScreenRect(592, top + 30, 720, top + 134), clickable = true),
+                node(action + 0, "ImageView", ScreenRect(632, top + 30, 680, top + 78))
+            )
+        }
+        val title = node(listOf(0, 1), "TextView", rect(650, 710), "全部评论(51)")
+        val initial = MomoPageInspector.parseBrowseContent(request, display, chrome + listOf(
+            node(listOf(0, 0), "FrameLayout", rect(144, 650), clickable = true),
+            node(listOf(0, 0, 0), "View", rect(170, 600)),
+            title
+        ) + comment(2, 710), true) as BrowseContentEvidence.Detail
+        assertEquals(2, initial.bodyNodes)
+        assertEquals(14, initial.commentNodes)
+        assertEquals(BrowseContentCount.Known(51), initial.commentCount)
+        assertTrue(initial.canContinue)
+
+        val continued = MomoPageInspector.parseBrowseContent(request, display, chrome +
+            comment(0, 200) + comment(1, 400), true) as BrowseContentEvidence.Detail
+        assertEquals(0, continued.bodyNodes)
+        assertEquals(28, continued.commentNodes)
+        assertEquals(BrowseContentCount.Unknown.MISSING, continued.commentCount)
+        assertTrue(continued.canContinue)
+        assertNotEquals(initial.contentSignature, continued.contentSignature)
+
+        val ended = MomoPageInspector.parseBrowseContent(request, display, chrome +
+            comment(0, 200) + node(listOf(0, 1), "TextView", rect(450, 500), "没有更多评论了") +
+            listOf(node(listOf(0, 2), "FrameLayout", rect(500, 700)),
+                node(listOf(0, 2, 0), "RecyclerView", rect(510, 690), scrollable = true)), true)
+            as BrowseContentEvidence.Detail
+        assertEquals(14, ended.commentNodes)
+        assertTrue(ended.endVisible)
+        assertFalse(ended.canContinue)
+    }
+
     private fun complete() = MomoDynamicDetailFingerprintSignals(
         packageMatches = true,
         snapshotComplete = true,
@@ -296,6 +366,12 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true, obstructPendingSwipe = true)
     }
 
+    @Test
+    fun commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack() {
+        verifyWorkflowReturn(openImageCard = true, lateObstruction = true)
+        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true, lateObstruction = true)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
@@ -305,7 +381,8 @@ class AndroidBrowseWorkflowReturnTest {
         expireImageBudget: Boolean = false,
         obstruction: ImageCommentOverlay? = null,
         recoverObstruction: Boolean = false,
-        obstructPendingSwipe: Boolean = false
+        obstructPendingSwipe: Boolean = false,
+        lateObstruction: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -325,6 +402,7 @@ class AndroidBrowseWorkflowReturnTest {
         var cardSelections = 0
         var imageIndex = 1
         var overlayState = ImageCommentOverlay.CLOSED
+        var imageContentReads = 0
         val imageVisits = mutableSetOf<Long>()
         var readingClock = 0L
         var secondTextScreen = false
@@ -381,7 +459,13 @@ class AndroidBrowseWorkflowReturnTest {
                 "readBrowseContent" -> {
                     val request = args.single() as BrowseContentRequest
                     assertEquals(imageWindow, request.window)
-                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) imageVisits += request.visitId
+                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+                        imageVisits += request.visitId
+                        imageContentReads++
+                        // Initialization and the ordinary step check see CLOSED;
+                        // the final action check sees a newly opened same-window sheet.
+                        if (lateObstruction && imageContentReads == 3) overlayState = ImageCommentOverlay.OPEN
+                    }
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
                         request, ImageIndexReadResult.Confirmed(
                             ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport
@@ -464,6 +548,7 @@ class AndroidBrowseWorkflowReturnTest {
                             assertEquals(imageWindow, request.executionContext.targetWindow)
                             assertEquals(ImagePagingDirection.LEFT, intent.direction)
                             assertEquals(viewport, intent.viewport)
+                            assertTrue((args[1] as GestureExecutionListener).isDispatchTargetCurrent(request.id))
                             // Gesture completion alone does NOT change the observed index.
                         }
                         else -> error("Unexpected gesture before the next scroll is planned")
@@ -588,6 +673,17 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(startedEvent.traceId, obstructionEvent.traceId)
             assertEquals(imageWindow.generation, obstructionEvent.windowGeneration)
             assertEquals("OVERLAY_NOT_PROVEN_CLOSED", obstructionEvent.reason)
+        }
+        if (lateObstruction) {
+            if (expireImageBudget) readingClock += 45_000L
+            step()
+            assertEquals(3, imageContentReads)
+            assertEquals(ImageCommentOverlay.OPEN, overlayState)
+            assertTrue(actions.isEmpty())
+            assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe })
+            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertFalse(runtime.canExecuteAutomaticStep())
+            return
         }
         if (openImageCard && expireImageBudget) {
             assertTrue(scheduledDelays.last() in 1_500L..3_000L)

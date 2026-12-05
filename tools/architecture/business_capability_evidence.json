@@ -2502,11 +2502,13 @@
       "unverifiedCommentOverlayBlocksUnderlyingPagingAndBack",
       "commentObstructionRecoveryPreservesTheOriginalImageVisitAndBudget",
       "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
+      "commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
       "imageContentDistinguishesUnknownCountsAndOverlayObstruction",
       "textContentCountsOnlyClippedBodyAndIdentifiedCommentRows",
+      "anonymousDetailCommentsRemainReadableWhenTitleScrollsAway",
       "allFourStableControlsAndTheirContainerRelationshipsConfirmDetail",
       "bottomCommentLauncherMustBeOutsideTheDynamicContentRecyclerView",
       "contentListRemainsMandatoryAndOnlyOneCompletePathExists",

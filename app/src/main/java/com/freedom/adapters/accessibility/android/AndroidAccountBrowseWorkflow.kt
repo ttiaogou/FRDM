@@ -2874,6 +2874,18 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return true
         }
+        // The sheet may open inside the same window while overlay passthrough or
+        // coordinate admission is being prepared. Re-read the actual content before
+        // submitting a new command; the earlier reading-step check is not a permit.
+        if (!hasUnobstructedImageReading(freshPage)) {
+            if (!restoreMonitorOverlayTouchPassthrough("图片滑动前评论遮挡")) {
+                pauseAccountBrowse("图片滑动前评论遮挡且触摸穿透恢复失败")
+                return true
+            }
+            accountBrowseRuntime.recordImageReadingObstruction()
+            awaitContentPageEvidence(freshPage, "图片滑动前评论浮窗未证明关闭")
+            return true
+        }
         if (!accountBrowseRuntime.canDispatchImageWithinReadingBudget(page.fingerprint)) {
             restoreMonitorOverlayTouchPassthrough("图片阅读预算已用尽")
             scheduleAccountBrowseStep(0L)
@@ -2933,11 +2945,27 @@ internal class AndroidAccountBrowseWorkflow(
         }
 
         val submission = runCatching {
-            gesturePolicy.execute(request) { result ->
-                if (result.commandId == request.id) {
-                    settle(result.status == GestureExecutionStatus.DEFERRED, result.status == GestureExecutionStatus.COMPLETED)
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean {
+                    if (commandId != request.id || !isCurrentBrowseCallback(generation, epoch) ||
+                        activeBrowseGestureRequestId != request.id ||
+                        accountBrowsePhase != AccountBrowsePhase.DETAIL_DWELL ||
+                        accountBrowseSession.touchActive || !accountBrowseRuntime.canExecuteAutomaticStep() ||
+                        !accessibilityGateway.isWindowCurrent(context.targetWindow)
+                    ) return false
+                    val dispatchPage = socialBrowsePort.inspectPage()
+                    return dispatchPage.pageKind == BrowsePageKind.IMAGE_VIEWER &&
+                        dispatchPage.confidence >= 80 && dispatchPage.fingerprint == progress.fingerprint &&
+                        !isRetainedObstructionEvidence(dispatchPage.reason) &&
+                        socialBrowsePort.inspectPopup() == null && hasUnobstructedImageReading(dispatchPage)
                 }
-            }
+
+                override fun onResult(result: GestureExecutionResult) {
+                    if (result.commandId == request.id) {
+                        settle(result.status == GestureExecutionStatus.DEFERRED, result.status == GestureExecutionStatus.COMPLETED)
+                    }
+                }
+            })
         }.getOrDefault(GestureSubmission.REJECTED)
         if (submission != GestureSubmission.ACCEPTED) {
             settle(submission == GestureSubmission.DEFERRED_NOT_READY, false)
@@ -3033,6 +3061,11 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(
                 preBackPage, "BACK 前页面身份复核失败：当前页类型=${preBackPage.pageKind}；窗口/代次/结构指纹已变化；取消本次 BACK"
             )
+            return
+        }
+        if (preBackPage.pageKind == BrowsePageKind.IMAGE_VIEWER && !hasUnobstructedImageReading(preBackPage)) {
+            accountBrowseRuntime.recordImageReadingObstruction()
+            awaitContentPageEvidence(preBackPage, "详情 BACK 前评论浮窗未证明关闭")
             return
         }
         val previousActionLabel = accountBrowseSession.programmaticActionLabel
