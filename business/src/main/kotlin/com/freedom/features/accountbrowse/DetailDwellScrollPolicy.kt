@@ -2,6 +2,7 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+import com.freedom.features.accountbrowse.ports.BrowsePageKind
 import kotlin.math.ln1p
 
 /**
@@ -77,7 +78,8 @@ data class DetailReadingProgress(
     val allowScroll: Boolean = false,
     val pending: PendingDetailScroll? = null,
     val deferredOnce: Boolean = false,
-    val finished: Boolean = false
+    val finished: Boolean = false,
+    val pageKind: BrowsePageKind = BrowsePageKind.DETAIL
 )
 
 data class PendingDetailScroll(

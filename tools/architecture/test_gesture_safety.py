@@ -158,6 +158,20 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
                 "isPending(id) && settled.compareAndSet(false, true) && isCurrent()",
             )):
                 return False
+            comment = source.split("private fun maybeOpenImageComments(", 1)[1].split("private fun advanceImageCommentVisit(", 1)[0]
+            if not guarded(comment, ("beginImageCommentOpen(image, command.id", "val receipt = beginBrowseGesture(command.id)",
+                                     "gesturePolicy.execute(command, object : GestureExecutionListener",
+                                     "override fun isDispatchTargetCurrent(commandId: String)",
+                                     "!receipt.isPending(commandId)", "!accountBrowseRuntime.canExecuteAutomaticStep()",
+                                     "comment.openCommandId != commandId",
+                                     "freshOwnedImageComment(socialBrowsePort.inspectPage(), comment)",
+                                     "fresh.overlay == ImageCommentOverlay.CLOSED", "fresh.commentEntry == bounds",
+                                     "override fun onDispatched(", "receipt.isPending(commandId)",
+                                     "accountBrowseRuntime.noteImageCommentDispatch(commandId)",
+                                     "override fun onResult(result: GestureExecutionResult)",
+                                     "receipt.claimResult(result)", "settle(result.status",
+                                     "receipt.claimSubmission(submission)")):
+                return False
             image = source.split("private fun advanceImagePaging(", 1)[1].split("private fun returnFromDetailPage(", 1)[0]
             return guarded(image, ("val generation = currentRunGeneration()", "val epoch = browseCallbackEpoch",
                                     "activeBrowseGestureRequestId = request.id", "fun settle(",
@@ -189,6 +203,9 @@ class BrowseGestureCallbackBoundaryTest(unittest.TestCase):
             ("epoch == browseCallbackEpoch", "true"),
             ("if (result.commandId == request.id)", "if (true)"),
             ("hasUnobstructedImageReading(dispatchPage)", "true"),
+            ("fresh.commentEntry == bounds", "true"),
+            ("comment.openCommandId != commandId", "false"),
+            ("accountBrowseRuntime.noteImageCommentDispatch(commandId)", "Unit"),
             ("dispatchPage.fingerprint == progress.fingerprint", "true"),
             ("activeBrowseGestureRequestId != request.id) return", "false) return"),
         ):

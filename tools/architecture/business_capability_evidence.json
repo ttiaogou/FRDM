@@ -2505,6 +2505,8 @@
       "commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval",
       "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
       "commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack",
+      "ownedImageCommentsScrollToEndThenCloseAndRestoreOriginalImageBeforeFeedBack",
+      "unconfirmedCommentOpeningNeverAdoptsOrClosesSheet",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [

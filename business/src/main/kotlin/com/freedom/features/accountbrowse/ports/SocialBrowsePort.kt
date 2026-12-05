@@ -191,7 +191,9 @@ sealed interface BrowseContentEvidence {
         val commentViewport: ScreenRect?,
         val commentEntry: ScreenRect?,
         val overlayCanScroll: Boolean,
-        val overlayContentSignature: String?
+        val overlayContentSignature: String?,
+        val overlayVisibleCommentNodes: Int = 0,
+        val overlayEndVisible: Boolean = false
     ) : BrowseContentEvidence
 }
 

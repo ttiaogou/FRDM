@@ -101,7 +101,36 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals(ImageCommentOverlay.OPEN, open.overlay)
         assertEquals(ScreenRect(0, 578, 720, 1469), open.commentViewport)
         assertTrue(open.overlayCanScroll)
+        assertEquals(1, open.overlayVisibleCommentNodes)
+        assertFalse(open.overlayEndVisible)
         assertNull(open.commentEntry)
+
+        val stablePayload = MomoPageInspector.parseBrowseContent(request, display,
+            photo("8/9", "337", "129") + overlayNodes, true) as BrowseContentEvidence.Image
+        assertEquals(open.overlayContentSignature, stablePayload.overlayContentSignature)
+        val ended = MomoPageInspector.parseBrowseContent(request, display, rich + listOf(
+            node(listOf(3, 0, 1), "tv_comment_content", "below input", 1500, 1580),
+            node(listOf(3, 0, 2), "", "没有更多评论了", 1320, 1390)
+        ), true) as BrowseContentEvidence.Image
+        assertEquals(1, ended.overlayVisibleCommentNodes)
+        assertTrue(ended.overlayEndVisible)
+        assertFalse(ended.overlayCanScroll)
+        assertNotEquals(open.overlayContentSignature, ended.overlayContentSignature)
+
+        val entryBounds = ScreenRect(420, 1400, 510, 1490)
+        val entryPhoto = photo("8/9", "336", "129").map {
+            when (it.id) {
+                "include_feed_comment_container" -> it.copy(bounds = entryBounds, clickable = true)
+                "include_feed_tv_comment" -> it.copy(bounds = ScreenRect(430, 1410, 490, 1480))
+                else -> it
+            }
+        }
+        val entry = MomoPageInspector.parseBrowseContent(request, display, entryPhoto, true) as BrowseContentEvidence.Image
+        assertEquals(entryBounds, entry.commentEntry)
+        val nonClickable = MomoPageInspector.parseBrowseContent(request, display,
+            entryPhoto.map { if (it.id == "include_feed_comment_container") it.copy(clickable = false) else it },
+            true) as BrowseContentEvidence.Image
+        assertNull(nonClickable.commentEntry)
 
         val blocked = MomoPageInspector.parseBrowseContent(
             request, display, rich.filterNot { it.id == "feed_comment_input_layout" }, true
@@ -377,6 +406,16 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun ownedImageCommentsScrollToEndThenCloseAndRestoreOriginalImageBeforeFeedBack() {
+        verifyWorkflowReturn(openImageCard = true, readImageComments = true)
+    }
+
+    @Test
+    fun unconfirmedCommentOpeningNeverAdoptsOrClosesSheet() {
+        verifyWorkflowReturn(openImageCard = true, readImageComments = true, unconfirmedCommentOpen = true)
+    }
+
+    @Test
     fun commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack() {
         verifyWorkflowReturn(openImageCard = true, lateObstruction = true)
         verifyWorkflowReturn(openImageCard = true, singleImage = true, lateObstruction = true)
@@ -395,7 +434,9 @@ class AndroidBrowseWorkflowReturnTest {
         lateObstruction: Boolean = false,
         singleImage: Boolean = false,
         textScreens: Int = 2,
-        bottomNoMotion: Boolean = false
+        bottomNoMotion: Boolean = false,
+        readImageComments: Boolean = false,
+        unconfirmedCommentOpen: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -419,6 +460,10 @@ class AndroidBrowseWorkflowReturnTest {
         val imageVisits = mutableSetOf<Long>()
         var readingClock = 0L
         var textScreen = 0
+        var commentScreen = 0
+        val commentScreens = 7
+        val commentEntry = ScreenRect(420, 1400, 510, 1490)
+        val commentViewport = ScreenRect(0, 578, 720, 1469)
         val scheduledDelays = mutableListOf<Long>()
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<GlobalAccessibilityAction>()
@@ -447,7 +492,11 @@ class AndroidBrowseWorkflowReturnTest {
                     val action = args.single() as GlobalAccessibilityAction
                     actions += action
                     assertEquals(GlobalAccessibilityAction.BACK, action)
-                    page = feed // Only the platform result changes the visible page.
+                    if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
+                        assertEquals(commentScreens - 1, commentScreen)
+                        assertEquals(2, imageIndex)
+                        overlayState = ImageCommentOverlay.CLOSED
+                    } else page = feed // Only the platform result changes the visible page.
                     true
                 }
                 else -> error("Unexpected gateway call: $name")
@@ -483,8 +532,15 @@ class AndroidBrowseWorkflowReturnTest {
                         request, ImageIndexReadResult.Confirmed(
                             ImageSequencePosition(imageIndex, if (singleImage) 1 else 2), detail.fingerprint, imageWindow, viewport
                         ),
-                        BrowseContentCount.Known(2), BrowseContentCount.Unknown.MISSING,
-                        overlayState, null, null, false, null
+                        BrowseContentCount.Known(2),
+                        if (readImageComments) BrowseContentCount.Known(129) else BrowseContentCount.Unknown.MISSING,
+                        overlayState,
+                        if (readImageComments && overlayState == ImageCommentOverlay.OPEN) commentViewport else null,
+                        if (readImageComments && overlayState == ImageCommentOverlay.CLOSED) commentEntry else null,
+                        readImageComments && overlayState == ImageCommentOverlay.OPEN && commentScreen < commentScreens - 1,
+                        if (readImageComments && overlayState == ImageCommentOverlay.OPEN) "comment-screen-$commentScreen" else null,
+                        overlayVisibleCommentNodes = if (readImageComments) 5 else 0,
+                        overlayEndVisible = readImageComments && commentScreen == commentScreens - 1
                     ) else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
                         canContinue = scrollText && textScreen < textScreens - 1,
@@ -523,6 +579,17 @@ class AndroidBrowseWorkflowReturnTest {
                     when (val intent = request.intent) {
                         is GestureIntent.Tap -> {
                             assertTrue(openImageCard)
+                            if (request.id.startsWith("accountbrowse-detail-comment-open-")) {
+                                assertTrue(readImageComments)
+                                assertEquals(imageWindow, request.executionContext.targetWindow)
+                                assertEquals(commentEntry, intent.targetBounds)
+                                assertEquals(2, imageIndex)
+                                assertTrue(actions.isEmpty())
+                                val listener = args[1] as GestureExecutionListener
+                                assertTrue(listener.isDispatchTargetCurrent(request.id))
+                                listener.onDispatched(request.id, readingClock)
+                                overlayState = ImageCommentOverlay.OPEN
+                            } else {
                             assertEquals(feedWindow, request.executionContext.targetWindow)
                             assertEquals(cardBounds, intent.targetBounds)
                             val listener = args[1] as GestureExecutionListener
@@ -538,21 +605,28 @@ class AndroidBrowseWorkflowReturnTest {
                                 listener.onDispatched(request.id, 100L)
                                 page = detail
                             }
+                            }
                         }
                         is GestureIntent.VerticalSwipe -> {
-                            assertTrue(scrollText)
+                            assertTrue(scrollText || readImageComments)
                             assertEquals(imageWindow, request.executionContext.targetWindow)
                             assertEquals(VerticalSwipeDirection.UP, intent.direction)
-                            assertEquals(viewport, intent.viewport)
+                            val expectedViewport = if (readImageComments) commentViewport else viewport
+                            assertEquals(expectedViewport, intent.viewport)
                             assertTrue(actions.isEmpty())
                             val listener = args[1] as GestureExecutionListener
                             assertTrue(listener.isDispatchTargetCurrent(request.id))
                             listener.onDispatched(request.id, readingClock)
+                            if (readImageComments) {
+                                assertEquals(ImageCommentOverlay.OPEN, overlayState)
+                                assertTrue(commentScreen < commentScreens - 1)
+                                commentScreen++
+                            }
                             if (!bottomNoMotion) workflow.handleManualInteractionFallback(AccessibilityEventEnvelope(
                                 AccessibilityEventType.VIEW_SCROLLED, pkg, "RecyclerView", emptySet(),
                                 readingClock, emptyList(), null,
                                 AccessibilitySourceSnapshot(
-                                    "RecyclerView", "", null, null, viewport, false, false, true, false
+                                    "RecyclerView", "", null, null, expectedViewport, false, false, true, false
                                 ),
                                 windowId = imageWindow.windowId, pageGeneration = imageWindow.generation
                             ))
@@ -568,8 +642,11 @@ class AndroidBrowseWorkflowReturnTest {
                         else -> error("Unexpected gesture before the next scroll is planned")
                     }
                     if (request.intent !is GestureIntent.Tap || requests.size > deferredTaps) {
+                        val status = if (unconfirmedCommentOpen &&
+                            request.id.startsWith("accountbrowse-detail-comment-open-"))
+                            GestureExecutionStatus.CANCELLED else GestureExecutionStatus.COMPLETED
                         (args[1] as GestureExecutionListener).onResult(
-                            GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
+                            GestureExecutionResult(request.id, status))
                     }
                     GestureSubmission.ACCEPTED
                 }
@@ -702,7 +779,8 @@ class AndroidBrowseWorkflowReturnTest {
         if (openImageCard) {
             if (longImageVisit) readingClock += 45_000L
             if (!recoverObstruction) {
-                assertTrue("First image is read before any swipe", scheduledDelays.last() in 1_500L..3_000L)
+                assertTrue("First image is read before any swipe",
+                    scheduledDelays.last() in if (readImageComments) 2_000L..4_000L else 1_500L..3_000L)
             }
             step() // Production image swipe request and completed callback.
             assertEquals(deferredTaps + 2, requests.size)
@@ -729,7 +807,8 @@ class AndroidBrowseWorkflowReturnTest {
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
             val reading = diagnostics.single { it.result == "IMAGE_READING_WAIT" }
             assertEquals(requests.last().id, reading.actionId)
-            assertTrue("Last confirmed image is read before BACK", scheduledDelays.last() in 1_500L..3_000L)
+            assertTrue("Last confirmed image is read before BACK",
+                scheduledDelays.last() in if (readImageComments) 2_000L..4_000L else 1_500L..3_000L)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
         } else {
@@ -771,9 +850,34 @@ class AndroidBrowseWorkflowReturnTest {
                 }
             }
         }
-        step()
+        if (readImageComments) {
+            step() // Open the comment sheet from the final confirmed image.
+            assertEquals(ImageCommentOverlay.OPEN, overlayState)
+            assertEquals(1, requests.count { it.id.startsWith("accountbrowse-detail-comment-open-") })
+            assertTrue(actions.isEmpty())
+            if (unconfirmedCommentOpen) {
+                step()
+                assertTrue(actions.isEmpty())
+                assertTrue(requests.none { it.intent is GestureIntent.VerticalSwipe })
+                assertFalse(runtime.canExecuteAutomaticStep())
+                assertFalse(diagnostics.any { it.result == "IMAGE_COMMENT_OPEN_CONFIRMED" })
+                return
+            }
+            var steps = 0
+            while (workflow.phase != AccountBrowsePhase.WAIT_FOR_LIST_RETURN && steps++ < 80) {
+                if (actions.isNotEmpty()) assertEquals(ImageCommentOverlay.CLOSED, overlayState)
+                step()
+            }
+            assertEquals(commentScreens - 1, requests.count { it.intent is GestureIntent.VerticalSwipe })
+            assertEquals(commentScreens - 1, commentScreen)
+            assertEquals(2, imageIndex)
+            assertEquals(1, imageVisits.size)
+            assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_OPEN_CONFIRMED" })
+            assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_CLOSED" && it.reason == "ORIGINAL_IMAGE_RESTORED" })
+        } else step()
+        val expectedBacks = List(if (readImageComments) 2 else 1) { GlobalAccessibilityAction.BACK }
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
-        assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+        assertEquals(expectedBacks, actions)
         if (bottomNoMotion) {
             val ended = diagnostics.single { it.result == "DETAIL_READING_ENDED" }
             assertEquals("STABLE_CONTENT_END", ended.reason)
@@ -793,7 +897,7 @@ class AndroidBrowseWorkflowReturnTest {
             step()
             assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
             assertEquals(0, scrollPlans)
-            assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+            assertEquals(expectedBacks, actions)
         }
         visibleSnapshot = original
         step()
@@ -802,7 +906,7 @@ class AndroidBrowseWorkflowReturnTest {
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_SCROLL_SETTLE, workflow.phase)
         assertEquals(1, scrollPlans)
-        assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+        assertEquals(expectedBacks, actions)
     }
 
     private fun <T> strictPort(type: Class<T>, call: (String, List<Any?>) -> Any?): T =

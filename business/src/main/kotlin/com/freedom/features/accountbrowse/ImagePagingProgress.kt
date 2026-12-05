@@ -2,6 +2,9 @@ package com.freedom.features.accountbrowse
 
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
 import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
+import com.freedom.features.accountbrowse.ports.ImageCommentOverlay
 import kotlin.random.Random
 
 /** Volatile cursor for one admitted image visit. No coordinates or pending command survive reset. */
@@ -61,7 +64,8 @@ data class ImageReadingProgress(
     val request: BrowseContentRequest?,
     val tier: ImageReadingTier,
     val wait: BrowseReadingWait = BrowseReadingWait(),
-    val visitId: Long = request?.visitId ?: 0L
+    val visitId: Long = request?.visitId ?: 0L,
+    val comment: ImageCommentReadingProgress? = null
 ) {
     fun remainingAt(now: Long): Long = wait.remainingAt(now)
 
@@ -74,4 +78,35 @@ data class ImageReadingProgress(
         if (wait.suspendedMs != null) this else copy(wait = wait.suspend(now))
 
     fun resume(now: Long): ImageReadingProgress = copy(wait = wait.resume(now))
+}
+
+/** Owned by the original image visit; not a new task or a global popup permit. */
+enum class ImageCommentReadingStage { OPENING, READING, CLOSING, DONE, ABANDONED }
+
+data class ImageCommentReadingProgress(
+    val request: BrowseContentRequest,
+    val position: ImageSequencePosition,
+    val openCommandId: String,
+    val stage: ImageCommentReadingStage = ImageCommentReadingStage.OPENING,
+    val dispatched: Boolean = false,
+    val completed: Boolean = false,
+    val deadlineAt: Long = 0L,
+    val closedSamples: Int = 0
+) {
+    fun matches(content: BrowseContentEvidence.Image): Boolean {
+        val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
+        return content.request == request && index.position == position &&
+            index.targetWindow == request.window && index.pageFingerprint == request.fingerprint
+    }
+
+    fun readingEvidence(content: BrowseContentEvidence.Image): BrowseContentEvidence.Detail? {
+        if (!matches(content) || content.overlay != ImageCommentOverlay.OPEN ||
+            (content.overlayVisibleCommentNodes <= 0 && !content.overlayEndVisible)) return null
+        val viewport = content.commentViewport?.takeUnless { it.isEmpty } ?: return null
+        val signature = content.overlayContentSignature?.takeIf { it.isNotBlank() } ?: return null
+        return BrowseContentEvidence.Detail(
+            request, viewport, 0, content.overlayVisibleCommentNodes, content.comments,
+            content.overlayCanScroll && !content.overlayEndVisible, content.overlayEndVisible, signature
+        )
+    }
 }

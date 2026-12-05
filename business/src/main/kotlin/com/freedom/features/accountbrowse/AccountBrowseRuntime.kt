@@ -249,7 +249,7 @@ class AccountBrowseRuntime(
             return finish("READING_COMPLETE_OR_SAFE_STOP")
 
         val request = currentWindow?.let {
-            BrowseContentRequest(BrowsePageKind.DETAIL, fingerprint, it, progress.run, progress.visit)
+            BrowseContentRequest(progress.pageKind, fingerprint, it, progress.run, progress.visit)
         }
         val content = request?.let(read).let { it as? BrowseContentEvidence.Detail }
             ?.takeIf { it.request == request }
@@ -326,7 +326,8 @@ class AccountBrowseRuntime(
         if (progress.pending != null || progress.finished || !canExecuteAutomaticStep() ||
             phase != AccountBrowsePhase.DETAIL_DWELL ||
             content.request.runGeneration != currentRunGeneration() ||
-            progress.visit != content.request.visitId || progress.fingerprint != content.request.fingerprint
+            progress.visit != content.request.visitId || progress.fingerprint != content.request.fingerprint ||
+            progress.pageKind != content.request.pageKind
         ) return false
         sessionStateOwner.update { it.copy(detailReading = progress.copy(pending = PendingDetailScroll(requestId, content))) }
         return true
@@ -384,7 +385,12 @@ class AccountBrowseRuntime(
                     stopAfterVerification = !completed
                 ))
             }
-            snapshot.copy(detailReading = next)
+            val reading = snapshot.imageReading
+            val comment = reading?.comment
+            snapshot.copy(detailReading = next, imageReading =
+                if (touchOverlap && progress.pageKind == BrowsePageKind.IMAGE_VIEWER && reading != null && comment != null)
+                    reading.copy(comment = comment.copy(stage = ImageCommentReadingStage.ABANDONED))
+                else reading)
         }
     }
 
@@ -417,6 +423,113 @@ class AccountBrowseRuntime(
             "planned=${progress?.plan?.swipeCount ?: 0};confirmed=${progress?.confirmedSwipes ?: 0};" +
                 "remainingMs=${reading.remainingAt(readingClockMs())};overlay=UNVERIFIED")
     }
+
+    fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment
+
+    fun beginImageCommentOpen(content: BrowseContentEvidence.Image, commandId: String, verifyMs: Long): Boolean {
+        val snapshot = sessionStateOwner.snapshot()
+        val reading = snapshot.imageReading ?: return false
+        val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
+        val count = (content.comments as? BrowseContentCount.Known)?.value ?: return false
+        if (count <= 0 || reading.comment != null || snapshot.imagePagingProgress?.finished != true ||
+            content.overlay != ImageCommentOverlay.CLOSED || content.commentEntry?.isEmpty != false ||
+            reading.request != content.request || content.request.runGeneration != currentRunGeneration() ||
+            index.targetWindow != content.request.window || index.pageFingerprint != content.request.fingerprint ||
+            !canExecuteAutomaticStep() || phase != AccountBrowsePhase.DETAIL_DWELL) return false
+        val paging = snapshot.imagePagingProgress ?: return false
+        if (index.position.total != 1 && (paging.plan == null || paging.stopAfterVerification ||
+                paging.confirmedSwipes != paging.plan.swipeCount ||
+                index.position.total != paging.plan.startPosition.total ||
+                index.position.current != paging.plan.startPosition.current +
+                    (if (paging.plan.direction == ImageSwipeDirection.LEFT) 1 else -1) * paging.confirmedSwipes)) return false
+        val comment = ImageCommentReadingProgress(content.request, index.position, commandId,
+            deadlineAt = readingClockMs() + verifyMs)
+        sessionStateOwner.update { it.copy(imageReading = reading.copy(comment = comment)) }
+        recordAdaptiveReading("IMAGE_COMMENT_OPEN_REQUESTED", "CONFIRMED_ENTRY", reading.visitId,
+            content.request, "index=${index.position.current}/${index.position.total}", commandId)
+        return true
+    }
+
+    private fun updateImageComment(transform: (ImageCommentReadingProgress) -> ImageCommentReadingProgress) {
+        sessionStateOwner.update { snapshot ->
+            val reading = snapshot.imageReading ?: return@update snapshot
+            val comment = reading.comment ?: return@update snapshot
+            if (comment.request.runGeneration != currentRunGeneration()) return@update snapshot
+            snapshot.copy(imageReading = reading.copy(comment = transform(comment)))
+        }
+    }
+
+    fun noteImageCommentDispatch(commandId: String) = updateImageComment {
+        if (it.stage == ImageCommentReadingStage.OPENING && it.openCommandId == commandId)
+            it.copy(dispatched = true) else it
+    }
+
+    fun settleImageCommentOpen(commandId: String, completed: Boolean, verifyMs: Long) = updateImageComment {
+        if (it.stage != ImageCommentReadingStage.OPENING || it.openCommandId != commandId) it
+        else if (completed && it.dispatched) it.copy(completed = true, deadlineAt = readingClockMs() + verifyMs)
+        else it.copy(stage = ImageCommentReadingStage.ABANDONED)
+    }
+
+    fun acceptImageCommentOpen(content: BrowseContentEvidence.Image): Boolean {
+        val snapshot = sessionStateOwner.snapshot()
+        val reading = snapshot.imageReading ?: return false
+        val comment = reading.comment ?: return false
+        if (comment.stage != ImageCommentReadingStage.OPENING || !comment.completed ||
+            comment.readingEvidence(content) == null || comment.request.runGeneration != currentRunGeneration() ||
+            !canExecuteAutomaticStep()) return false
+        val detail = DetailReadingProgress(comment.request.runGeneration, comment.request.visitId,
+            comment.request.fingerprint, pageKind = BrowsePageKind.IMAGE_VIEWER)
+        sessionStateOwner.update {
+            it.copy(imageReading = reading.copy(comment = comment.copy(stage = ImageCommentReadingStage.READING)),
+                detailReading = detail)
+        }
+        recordAdaptiveReading("IMAGE_COMMENT_OPEN_CONFIRMED", "OWNED_SHEET", reading.visitId,
+            content.request, "overlay=OPEN", comment.openCommandId)
+        return true
+    }
+
+    fun imageCommentVerificationExpired(): Boolean =
+        imageCommentProgress()?.let { it.deadlineAt > 0L && readingClockMs() >= it.deadlineAt } == true
+
+    fun beginImageCommentClose(content: BrowseContentEvidence.Image, verifyMs: Long): Boolean {
+        val snapshot = sessionStateOwner.snapshot()
+        val reading = snapshot.imageReading ?: return false
+        val comment = reading.comment ?: return false
+        if (comment.stage != ImageCommentReadingStage.READING || comment.readingEvidence(content) == null ||
+            snapshot.detailReading?.finished != true || !canExecuteAutomaticStep() ||
+            phase != AccountBrowsePhase.DETAIL_DWELL ||
+            comment.request.runGeneration != currentRunGeneration()) return false
+        sessionStateOwner.update { it.copy(imageReading = reading.copy(comment = comment.copy(
+            stage = ImageCommentReadingStage.CLOSING, deadlineAt = readingClockMs() + verifyMs, closedSamples = 0))) }
+        return true
+    }
+
+    fun rejectImageCommentClose() = updateImageComment {
+        if (it.stage == ImageCommentReadingStage.CLOSING)
+            it.copy(stage = ImageCommentReadingStage.READING, deadlineAt = 0L) else it
+    }
+
+    fun observeImageCommentClosed(content: BrowseContentEvidence.Image): Boolean {
+        val snapshot = sessionStateOwner.snapshot()
+        val reading = snapshot.imageReading ?: return false
+        val comment = reading.comment ?: return false
+        if (!comment.matches(content) || content.overlay != ImageCommentOverlay.CLOSED ||
+            comment.request.runGeneration != currentRunGeneration()) return false
+        if (comment.stage == ImageCommentReadingStage.OPENING && !imageCommentVerificationExpired()) return false
+        val samples = (comment.closedSamples + 1).coerceAtMost(2)
+        val done = samples >= 2
+        sessionStateOwner.update {
+            it.copy(imageReading = reading.copy(comment = comment.copy(
+                closedSamples = samples, stage = if (done) ImageCommentReadingStage.DONE else comment.stage)),
+                detailReading = if (done) null else it.detailReading)
+        }
+        if (done) recordAdaptiveReading("IMAGE_COMMENT_CLOSED", if (comment.stage == ImageCommentReadingStage.CLOSING)
+            "ORIGINAL_IMAGE_RESTORED" else "SHEET_NOT_OWNED_OR_NO_LONGER_VISIBLE", reading.visitId,
+            content.request, "overlay=CLOSED", comment.openCommandId)
+        return done
+    }
+
+    fun invalidateImageCommentClosedSamples() = updateImageComment { it.copy(closedSamples = 0) }
 
     fun imageContentRequest(fingerprint: String, window: WindowRef): BrowseContentRequest {
         val reading = sessionStateOwner.snapshot().imageReading
@@ -747,6 +860,12 @@ class AccountBrowseRuntime(
 
     /** Touch only changes observation cadence; it never establishes a manual-resume latch. */
     fun onUserInteractionStarted() {
+        // A physical interaction revokes the automation's ownership of a comment sheet.
+        // Never adopt or close a user-controlled sheet using an earlier open receipt.
+        updateImageComment {
+            if (it.stage != ImageCommentReadingStage.DONE)
+                it.copy(stage = ImageCommentReadingStage.ABANDONED) else it
+        }
         sessionStateOwner.update { snapshot ->
             val progress = snapshot.detailReading ?: return@update snapshot
             val pending = progress.pending ?: return@update snapshot

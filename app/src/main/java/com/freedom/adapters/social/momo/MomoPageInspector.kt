@@ -1186,7 +1186,8 @@ internal class MomoPageInspector(
             }
             val body = visible.filter { node ->
                 list != null && node.below(list) &&
-                    (node.id in setOf("section_title", "view_comment_info", "tv_comment_content", "rv_follow_comment"))
+                    (node.id in setOf("section_title", "view_comment_info", "tv_comment_content", "rv_follow_comment") ||
+                        node.text in setOf("没有更多评论了", "暂无评论"))
             }
             val relationProven = overlayRoot != null && list != null && title != null && input != null &&
                 body.isNotEmpty() && list.bounds.intersection(overlayRoot.bounds) != null &&
@@ -1202,6 +1203,19 @@ internal class MomoPageInspector(
                     it.copy(top = maxOf(it.top, title.bounds.bottom), bottom = minOf(it.bottom, input.bounds.top))
                 }?.takeUnless { it.isEmpty }
             } else null
+            val clipped = viewport?.let { safe -> body.filter { it.bounds.intersection(safe) != null } }.orEmpty()
+            val commentPayload = clipped.filter { it.id == "tv_comment_content" }
+            val endVisible = clipped.any { it.text in setOf("没有更多评论了", "暂无评论") }
+            val entryNode = entrances.singleOrNull()?.takeIf { it.clickable }
+            val entry = entryNode?.bounds
+                ?.intersection(windowBounds)?.takeIf { overlay == ImageCommentOverlay.CLOSED && commentLabels.size == 1 &&
+                    index is ImageIndexReadResult.Confirmed }
+            val conflictingAction = entry != null && entryNode != null && visible.any { node ->
+                val actionSibling = node != entryNode && node.clickable &&
+                    node.path.dropLast(1) == entryNode.path.dropLast(1)
+                (actionSibling || node.id in setOf("include_feed_like_container", "include_feed_send_container",
+                    "feed_comment_input_layout")) && node.bounds.intersection(entry) != null
+            }
             return BrowseContentEvidence.Image(
                 request = request,
                 index = index,
@@ -1209,12 +1223,18 @@ internal class MomoPageInspector(
                 comments = countLabels(commentLabels, entrances.size > 1, unnumbered = "评论"),
                 overlay = overlay,
                 commentViewport = viewport,
-                commentEntry = entrances.singleOrNull()?.bounds?.intersection(windowBounds)
-                    ?.takeIf { overlay == ImageCommentOverlay.CLOSED && commentLabels.size == 1 },
-                overlayCanScroll = viewport != null && list?.scrollable == true,
-                overlayContentSignature = viewport?.let { safe ->
-                    signature(request, body.filter { it.bounds.intersection(safe) != null })
-                }
+                commentEntry = entry.takeUnless { conflictingAction },
+                overlayCanScroll = viewport != null && list?.scrollable == true && !endVisible,
+                // Only visible comment payload and row geometry; likes, sort, timestamps
+                // and underlying photo changes cannot simulate comment-list progress.
+                overlayContentSignature = viewport?.let {
+                    signature(request, clipped.filter { node ->
+                        node.id in setOf("view_comment_info", "tv_comment_content", "rv_follow_comment") ||
+                            node.text in setOf("没有更多评论了", "暂无评论")
+                    })
+                },
+                overlayVisibleCommentNodes = commentPayload.size,
+                overlayEndVisible = endVisible
             )
         }
 
