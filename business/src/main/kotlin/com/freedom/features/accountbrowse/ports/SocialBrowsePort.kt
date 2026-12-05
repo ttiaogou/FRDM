@@ -142,6 +142,59 @@ data class DetailEvidence(
     val nodeCount: Int = 0
 )
 
+/** Binds a short-lived read to the caller's confirmed visit and current window generation. */
+data class BrowseContentRequest(
+    val pageKind: BrowsePageKind,
+    val fingerprint: String,
+    val window: WindowRef,
+    val runGeneration: Long,
+    val visitId: Long
+)
+
+enum class BrowseContentUnavailable {
+    WINDOW_CHANGED, IDENTITY_UNCONFIRMED, SCAN_INCOMPLETE, NODE_READ_FAILED,
+    STRUCTURE_UNCONFIRMED, UNSAFE_VIEWPORT
+}
+
+sealed interface BrowseContentCount {
+    data class Known(val value: Int) : BrowseContentCount {
+        init { require(value >= 0) }
+    }
+
+    enum class Unknown : BrowseContentCount { MISSING, AMBIGUOUS, INVALID }
+}
+
+enum class ImageCommentOverlay { OPEN, CLOSED, UNKNOWN }
+
+/** A complete scan may still contain missing or ambiguous individual metrics. */
+sealed interface BrowseContentEvidence {
+    data object Unsupported : BrowseContentEvidence
+    data class Unknown(val reason: BrowseContentUnavailable) : BrowseContentEvidence
+
+    data class Detail(
+        val request: BrowseContentRequest,
+        val viewport: ScreenRect,
+        val bodyNodes: Int,
+        val commentNodes: Int,
+        val commentCount: BrowseContentCount,
+        val canContinue: Boolean,
+        val endVisible: Boolean,
+        val contentSignature: String
+    ) : BrowseContentEvidence
+
+    data class Image(
+        val request: BrowseContentRequest,
+        val index: ImageIndexReadResult,
+        val likes: BrowseContentCount,
+        val comments: BrowseContentCount,
+        val overlay: ImageCommentOverlay,
+        val commentViewport: ScreenRect?,
+        val commentEntry: ScreenRect?,
+        val overlayCanScroll: Boolean,
+        val overlayContentSignature: String?
+    ) : BrowseContentEvidence
+}
+
 data class FeedReturnEvidence(
     val restored: Boolean,
     val stable: Boolean,
@@ -180,5 +233,8 @@ interface SocialBrowsePort {
     /** Optional fresh business evidence, independent of page identity and BACK eligibility. */
     fun readImageIndex(expectedFingerprint: String): ImageIndexReadResult =
         ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NOT_SUPPORTED)
+    /** Content evidence never confers UI operation permission. */
+    fun readBrowseContent(request: BrowseContentRequest): BrowseContentEvidence =
+        BrowseContentEvidence.Unsupported
     fun inspectFeedReturn(expectedFingerprint: String): FeedReturnEvidence
 }

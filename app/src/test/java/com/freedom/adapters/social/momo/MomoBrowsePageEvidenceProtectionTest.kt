@@ -53,6 +53,122 @@ import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 
 class MomoDynamicDetailFingerprintPolicyTest {
+    @Test
+    fun imageContentDistinguishesUnknownCountsAndOverlayObstruction() {
+        fun node(path: List<Int>, id: String, text: String = "", top: Int = 0, bottom: Int = 160,
+                 visible: Boolean = true, scrollable: Boolean = false) =
+            MomoPageInspector.ContentNode(
+                path, id, "", text, ScreenRect(0, top, 720, bottom), visible, scrollable = scrollable
+            )
+
+        val window = WindowRef("com.immomo.momo", "ImageBrowser", 14, 7)
+        val request = BrowseContentRequest(BrowsePageKind.IMAGE_VIEWER, "image", window, 2, 1)
+        val display = ScreenRect(0, 0, 720, 1600)
+        fun photo(index: String, likes: String, comments: String) = listOf(
+            node(emptyList(), "", bottom = 1600),
+            node(listOf(0), "include_feed_tv_index", index),
+            node(listOf(1), "include_feed_like_container"),
+            node(listOf(1, 0), "include_feed_like_switcher"),
+            node(listOf(1, 0, 0), "", likes),
+            node(listOf(2), "include_feed_comment_container"),
+            node(listOf(2, 0), "include_feed_tv_comment", comments)
+        )
+        val closed = MomoPageInspector.parseBrowseContent(request, display, photo("5/6", "2", "评论") + listOf(
+            node(listOf(3), "comment_layout", visible = false),
+            node(listOf(3, 0), "list_view_feed_comment", visible = false)
+        ), complete = true) as BrowseContentEvidence.Image
+        assertEquals(ImageSequencePosition(5, 6), (closed.index as ImageIndexReadResult.Confirmed).position)
+        assertEquals(BrowseContentCount.Known(2), closed.likes)
+        assertEquals(BrowseContentCount.Unknown.MISSING, closed.comments)
+        assertEquals(ImageCommentOverlay.CLOSED, closed.overlay)
+
+        val overlayNodes = listOf(
+            node(listOf(3), "comment_layout", top = 528, bottom = 1600),
+            node(listOf(3, 0), "list_view_feed_comment", top = 578, bottom = 1600, scrollable = true),
+            node(listOf(3, 0, 0), "tv_comment_content", "sample", 600, 720),
+            node(listOf(3, 1), "comment_title_icon", top = 528, bottom = 578),
+            node(listOf(3, 2), "feed_comment_input_layout", top = 1469, bottom = 1600)
+        )
+        val rich = photo("8/9", "336", "129") + overlayNodes
+        val open = MomoPageInspector.parseBrowseContent(request, display, rich, true) as BrowseContentEvidence.Image
+        assertEquals(ImageSequencePosition(8, 9), (open.index as ImageIndexReadResult.Confirmed).position)
+        assertEquals(BrowseContentCount.Known(336), open.likes)
+        assertEquals(BrowseContentCount.Known(129), open.comments)
+        assertEquals(ImageCommentOverlay.OPEN, open.overlay)
+        assertEquals(ScreenRect(0, 578, 720, 1469), open.commentViewport)
+        assertTrue(open.overlayCanScroll)
+        assertNull(open.commentEntry)
+
+        val blocked = MomoPageInspector.parseBrowseContent(
+            request, display, rich.filterNot { it.id == "feed_comment_input_layout" }, true
+        ) as BrowseContentEvidence.Image
+        assertEquals(ImageCommentOverlay.UNKNOWN, blocked.overlay)
+        assertFalse(blocked.overlayCanScroll)
+        assertNull(blocked.commentEntry)
+
+        val ambiguous = MomoPageInspector.parseBrowseContent(
+            request, display, photo("1/2", "999999999999999", "129") +
+                node(listOf(2, 1), "include_feed_tv_comment", "129"), true
+        ) as BrowseContentEvidence.Image
+        assertEquals(BrowseContentCount.Unknown.INVALID, ambiguous.likes)
+        assertEquals(BrowseContentCount.Unknown.AMBIGUOUS, ambiguous.comments)
+        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.SCAN_INCOMPLETE),
+            MomoPageInspector.parseBrowseContent(request, display, rich, false))
+    }
+
+    @Test
+    fun textContentCountsOnlyClippedBodyAndIdentifiedCommentRows() {
+        val window = WindowRef("com.immomo.momo", "Detail", 14, 7)
+        val request = BrowseContentRequest(BrowsePageKind.DETAIL, "detail", window, 2, 1)
+        val display = ScreenRect(0, 0, 720, 1600)
+        fun node(path: List<Int>, kind: String, bounds: ScreenRect, text: String = "", id: String = "",
+                 clickable: Boolean = false, scrollable: Boolean = false) =
+            MomoPageInspector.ContentNode(path, id, kind, text, bounds, clickable = clickable, scrollable = scrollable)
+        fun rect(top: Int, bottom: Int) = ScreenRect(0, top, 720, bottom)
+        val common = listOf(
+            node(emptyList(), "FrameLayout", display),
+            node(listOf(0), "RecyclerView", rect(170, 1520), scrollable = true),
+            node(listOf(0, 0), "ViewGroup", rect(180, 780)),
+            node(listOf(0, 0, 0), "View", rect(190, 350)),
+            node(listOf(1), "FrameLayout", ScreenRect(500, 1400, 720, 1480), clickable = true),
+            node(listOf(1, 0), "ViewGroup", ScreenRect(510, 1410, 700, 1470)),
+            node(listOf(1, 0, 0), "ImageView", ScreenRect(530, 1420, 570, 1460)),
+            node(listOf(1, 0, 1), "TextView", ScreenRect(580, 1420, 680, 1460), "评论")
+        )
+        val empty = MomoPageInspector.parseBrowseContent(request, display, common + listOf(
+            node(listOf(0, 1), "TextView", rect(825, 865), "暂无评论"),
+            node(listOf(0, 2), "RecyclerView", rect(900, 1380), scrollable = true),
+            node(listOf(0, 2, 0), "TextView", rect(960, 1040), "recommendation")
+        ), true) as BrowseContentEvidence.Detail
+        assertEquals(2, empty.bodyNodes)
+        assertEquals(0, empty.commentNodes)
+        assertEquals(BrowseContentCount.Known(0), empty.commentCount)
+        assertTrue(empty.endVisible)
+        assertFalse(empty.canContinue)
+
+        val comments = listOf(
+            node(listOf(0, 1), "TextView", rect(825, 865), "全部评论(51)"),
+            node(listOf(0, 2), "ViewGroup", rect(870, 1500), id = "view_comment_info"),
+            node(listOf(0, 2, 0), "TextView", rect(1000, 1120), "sample", "tv_comment_content"),
+            node(listOf(0, 2, 1), "TextView", rect(1400, 1460), "obscured", "tv_comment_content")
+        )
+        val rich = MomoPageInspector.parseBrowseContent(request, display, common + comments, true)
+            as BrowseContentEvidence.Detail
+        assertEquals(BrowseContentCount.Known(51), rich.commentCount)
+        assertEquals(2, rich.commentNodes)
+        assertEquals(rect(170, 1400), rich.viewport)
+        assertTrue(rich.canContinue)
+        assertFalse(rich.endVisible)
+
+        val finished = MomoPageInspector.parseBrowseContent(request, display, common + comments +
+            node(listOf(0, 3), "TextView", rect(1300, 1360), "没有更多评论了"), true)
+            as BrowseContentEvidence.Detail
+        assertTrue(finished.endVisible)
+        assertFalse(finished.canContinue)
+        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED),
+            MomoPageInspector.parseBrowseContent(request, display, common.filter { it.path.firstOrNull() != 1 }, true))
+    }
+
     private fun complete() = MomoDynamicDetailFingerprintSignals(
         packageMatches = true,
         snapshotComplete = true,

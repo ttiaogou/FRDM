@@ -11,6 +11,14 @@ import com.freedom.adapters.social.momo.FeedReadinessInspection
 import com.freedom.adapters.social.momo.HomeBottomNavEvidence
 import com.freedom.adapters.social.momo.PageFingerprint
 import com.freedom.adapters.social.momo.TabLabelEvidence
+import com.freedom.features.accountbrowse.ports.BrowseContentCount
+import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
+import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+import com.freedom.features.accountbrowse.ports.BrowseContentUnavailable
+import com.freedom.features.accountbrowse.ports.BrowsePageKind
+import com.freedom.features.accountbrowse.ports.ImageCommentOverlay
+import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
+import java.security.MessageDigest
 import java.util.ArrayDeque
 
 /**
@@ -71,8 +79,12 @@ internal class MomoPageInspector(
     private fun scanPageFacts(
         root: AccessibilityNodeInfo,
         pruneDynamicContentLists: Boolean = false,
-        pruneDynamicDetailPayload: Boolean = false
+        pruneDynamicDetailPayload: Boolean = false,
+        contentRequest: BrowseContentRequest? = null
     ): PageNodeScan {
+        fun <T> read(fallback: T, operation: () -> T): T =
+            if (contentRequest != null) operation() else runCatching(operation).getOrDefault(fallback)
+
         val queue = ArrayDeque<Triple<AccessibilityNodeInfo, List<Int>, List<String>>>()
         queue.add(Triple(AccessibilityNodeInfo.obtain(root), emptyList(), emptyList()))
         val facts = ArrayList<PageNodeFact>()
@@ -86,26 +98,38 @@ internal class MomoPageInspector(
                 val (node, path, ancestors) = queue.removeFirst()
                 visited++
                 try {
-                    val rawId = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("")
-                    val id = rawId.substringAfterLast('/').substringAfterLast(':')
+                    if (contentRequest != null &&
+                        (node.windowId != contentRequest.window.windowId ||
+                            node.packageName?.toString() != contentRequest.window.packageName)
+                    ) {
+                        truncated = true
+                        break
+                    }
+                    val rawId = read("") { node.viewIdResourceName.orEmpty() }
+                    val contentId = contentRequest?.let { request ->
+                        rawId.takeIf { it.startsWith("${request.window.packageName}:id/") }
+                            ?.substringAfterLast('/').orEmpty()
+                    }
+                    val id = contentId ?: rawId.substringAfterLast('/').substringAfterLast(':')
                     val className = runCatching { node.className?.toString().orEmpty().substringAfterLast('.') }
                         .getOrDefault("")
                     val bounds = Rect()
-                    runCatching { node.getBoundsInScreen(bounds) }
+                    if (contentRequest != null) node.getBoundsInScreen(bounds)
+                    else runCatching { node.getBoundsInScreen(bounds) }
                     facts += PageNodeFact(
                         path = path,
                         ancestors = ancestors,
                         id = id,
                         className = className,
-                        text = runCatching { node.text?.toString()?.trim().orEmpty() }.getOrDefault(""),
-                        visible = runCatching { node.isVisibleToUser }.getOrDefault(false) &&
+                        text = read("") { node.text?.toString()?.trim().orEmpty() },
+                        visible = read(false) { node.isVisibleToUser } &&
                             bounds.width() > 0 && bounds.height() > 0,
                         selected = runCatching { node.isSelected || node.isChecked }.getOrDefault(false),
-                        clickable = runCatching { node.isClickable && node.isEnabled }.getOrDefault(false),
-                        scrollable = runCatching { node.isScrollable }.getOrDefault(false),
+                        clickable = read(false) { node.isClickable && node.isEnabled },
+                        scrollable = read(false) { node.isScrollable },
                         bounds = Rect(bounds)
                     )
-                    val childCount = runCatching { node.childCount }.getOrDefault(0)
+                    val childCount = read(0) { node.childCount }
                     val isDynamicFeedList = pruneDynamicContentLists && className == "RecyclerView" &&
                         ancestors.contains("pagertabcontent") && bounds.width() >=
                         context.resources.displayMetrics.widthPixels * config.minListWidthRatio &&
@@ -125,7 +149,14 @@ internal class MomoPageInspector(
                                 truncated = true
                                 break
                             }
-                            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                            val child = if (contentRequest != null) {
+                                node.getChild(i)
+                            } else runCatching { node.getChild(i) }.getOrNull()
+                            if (child == null) {
+                                if (contentRequest == null) continue
+                                truncated = true
+                                break
+                            }
                             queue.add(Triple(child, path + i, ancestors + listOf(id).filter(String::isNotBlank)))
                         }
                     }
@@ -953,4 +984,212 @@ internal class MomoPageInspector(
         return DetailPageIdentityInspection(feedPage, confirmed, fingerprint, reason)
     }
 
+    /** An independent, complete read. The default fingerprint scan keeps its original pruning. */
+    fun readBrowseContent(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
+        val scan = scanPageFacts(root, contentRequest = request)
+        val metrics = context.resources.displayMetrics
+        return parseBrowseContent(
+            request,
+            ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels),
+            scan.nodes.map {
+                ContentNode(
+                    it.path, it.id, it.className, it.text,
+                    ScreenRect(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom),
+                    it.visible, it.clickable, it.scrollable
+                )
+            },
+            complete = !scan.truncated
+        )
+    }
+
+    internal data class ContentNode(
+        val path: List<Int>,
+        val id: String,
+        val kind: String,
+        val text: String,
+        val bounds: ScreenRect,
+        val visible: Boolean = true,
+        val clickable: Boolean = false,
+        val scrollable: Boolean = false
+    ) {
+        fun below(parent: ContentNode): Boolean =
+            path.size > parent.path.size && path.take(parent.path.size) == parent.path
+    }
+
+    companion object {
+        private val decimalCount = Regex("[0-9]+")
+        private val commentTitle = Regex("全部评论(?:[(]([0-9]+)[)]|（([0-9]+)）)")
+
+        internal fun parseBrowseContent(
+            request: BrowseContentRequest,
+            display: ScreenRect,
+            nodes: List<ContentNode>,
+            complete: Boolean
+        ): BrowseContentEvidence {
+            if (!complete) return BrowseContentEvidence.Unknown(BrowseContentUnavailable.SCAN_INCOMPLETE)
+            val root = nodes.singleOrNull { it.path.isEmpty() && it.visible }
+                ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
+            val windowBounds = display.intersection(root.bounds)
+                ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
+            val visible = nodes.filter { it.visible && it.bounds.intersection(windowBounds) != null }
+            return when (request.pageKind) {
+                BrowsePageKind.DETAIL -> parseDetail(request, display, windowBounds, visible)
+                BrowsePageKind.IMAGE_VIEWER -> parseImage(request, windowBounds, visible)
+                else -> BrowseContentEvidence.Unsupported
+            }
+        }
+
+        private fun parseDetail(
+            request: BrowseContentRequest,
+            display: ScreenRect,
+            windowBounds: ScreenRect,
+            visible: List<ContentNode>
+        ): BrowseContentEvidence {
+            val unknown = BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
+            val list = visible.singleOrNull {
+                it.kind == "RecyclerView" && it.bounds.width >= display.width * .88f &&
+                    it.bounds.height >= display.height * .55f && it.bounds.top < display.height * .22f
+            } ?: return unknown
+            val structure = visible.map { MomoDetailStructureNode(it.path, it.kind, it.bounds, it.clickable, it.text) }
+            val main = structure.single { it.path == list.path }
+            val launcher = MomoDynamicDetailFingerprintPolicy.findCommentLaunchers(
+                structure, main, display.width, display.height
+            ).singleOrNull() ?: return unknown
+            val listBounds = list.bounds.intersection(windowBounds)
+                ?: return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
+            val viewport = if (listBounds.intersection(launcher.bounds) != null) {
+                listBounds.copy(bottom = minOf(listBounds.bottom, launcher.bounds.top))
+            } else listBounds
+            if (viewport.isEmpty) return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
+
+            val inList = visible.filter { it.below(list) && it.bounds.intersection(viewport) != null }
+            val rows = inList.filter { it.path.size == list.path.size + 1 }.sortedBy { it.path.last() }
+            fun ContentNode.row(): ContentNode? = rows.singleOrNull { it.path == path || below(it) }
+            val titles = inList.filter { it.text.startsWith("全部评论") && it.row() != null }
+            val ends = inList.filter { it.text in setOf("暂无评论", "没有更多评论了") && it.row() != null }
+            // Exclude any nested recommendation list and its containing row from reading evidence.
+            val nestedRows = inList.filter { it.kind == "RecyclerView" && it.id != "rv_follow_comment" }
+                .mapNotNull { it.row() }.toSet()
+            val headerRow = titles.singleOrNull()?.row()
+            val endRows = ends.mapNotNull { it.row() }.toSet()
+            val commentRows = inList.filter { it.id in setOf("view_comment_info", "tv_comment_content") }
+                .mapNotNull { it.row() }.toSet() - nestedRows - endRows - setOfNotNull(headerRow)
+            val first = rows.firstOrNull { it.path.last() == 0 }
+            val body = first?.takeUnless {
+                it in nestedRows || it in endRows || it in commentRows || it == headerRow
+            }
+            val bodyNodes = inList.filter { body != null && (it == body || it.below(body)) }
+            val commentNodes = inList.filter { node -> commentRows.any { node == it || node.below(it) } }
+            if (bodyNodes.isEmpty() && commentNodes.isEmpty() && ends.isEmpty()) return unknown
+            val count = when {
+                titles.size > 1 -> BrowseContentCount.Unknown.AMBIGUOUS
+                titles.size == 1 -> commentTitle.matchEntire(titles.single().text)
+                    ?.groupValues?.drop(1)?.firstOrNull(String::isNotEmpty)?.let(::numericCount) ?: BrowseContentCount.Unknown.INVALID
+                ends.count { it.text == "暂无评论" } == 1 && commentNodes.isEmpty() -> BrowseContentCount.Known(0)
+                else -> BrowseContentCount.Unknown.MISSING
+            }
+            val clippedBody = body?.bounds?.bottom?.let { it > viewport.bottom } == true
+            val unfinishedComments = ends.isEmpty() && nestedRows.isEmpty() && titles.size <= 1 &&
+                (commentNodes.isNotEmpty() || (count as? BrowseContentCount.Known)?.value?.let { it > 0 } == true)
+            return BrowseContentEvidence.Detail(
+                request, viewport, bodyNodes.size, commentNodes.size, count,
+                list.scrollable && (clippedBody || unfinishedComments), ends.isNotEmpty(),
+                signature(request, bodyNodes + commentNodes)
+            )
+        }
+
+        private fun parseImage(
+            request: BrowseContentRequest,
+            windowBounds: ScreenRect,
+            visible: List<ContentNode>
+        ): BrowseContentEvidence.Image {
+            val index = ImageIndexReadResult.fromVisibleLabels(
+                visible.filter { it.id == "include_feed_tv_index" }.map { it.text },
+                request.fingerprint, request.window
+            )
+            val likeContainers = visible.filter { it.id == "include_feed_like_container" }
+            val switchers = visible.filter { node ->
+                node.id == "include_feed_like_switcher" && likeContainers.any(node::below)
+            }
+            val likeLabels = visible.filter { node ->
+                node.text.isNotEmpty() && switchers.any { node.below(it) && node.bounds.intersection(it.bounds) != null }
+            }
+            val entrances = visible.filter { it.id == "include_feed_comment_container" }
+            val commentLabels = visible.filter { node ->
+                node.id == "include_feed_tv_comment" &&
+                    entrances.any { node.below(it) && node.bounds.intersection(it.bounds) != null }
+            }
+            val roots = visible.filter { it.id == "comment_layout" }
+            val lists = visible.filter { it.id == "list_view_feed_comment" }
+            val overlayRoot = roots.singleOrNull()
+            val list = lists.singleOrNull()?.takeIf { overlayRoot != null && it.below(overlayRoot) }
+            val title = visible.singleOrNull {
+                overlayRoot != null && it.id == "comment_title_icon" && it.below(overlayRoot)
+            }
+            val input = visible.singleOrNull {
+                overlayRoot != null && it.id == "feed_comment_input_layout" && it.below(overlayRoot)
+            }
+            val body = visible.filter { node ->
+                list != null && node.below(list) &&
+                    (node.id in setOf("section_title", "view_comment_info", "tv_comment_content", "rv_follow_comment"))
+            }
+            val relationProven = overlayRoot != null && list != null && title != null && input != null &&
+                body.isNotEmpty() && list.bounds.intersection(overlayRoot.bounds) != null &&
+                title.bounds.intersection(overlayRoot.bounds) != null &&
+                input.bounds.intersection(overlayRoot.bounds) != null
+            val overlay = when {
+                roots.isEmpty() && lists.isEmpty() -> ImageCommentOverlay.CLOSED
+                relationProven -> ImageCommentOverlay.OPEN
+                else -> ImageCommentOverlay.UNKNOWN
+            }
+            val viewport = if (relationProven && list != null && title != null && input != null && overlayRoot != null) {
+                list.bounds.intersection(windowBounds)?.intersection(overlayRoot.bounds)?.let {
+                    it.copy(top = maxOf(it.top, title.bounds.bottom), bottom = minOf(it.bottom, input.bounds.top))
+                }?.takeUnless { it.isEmpty }
+            } else null
+            return BrowseContentEvidence.Image(
+                request = request,
+                index = index,
+                likes = countLabels(likeLabels, likeContainers.size > 1 || switchers.size > 1),
+                comments = countLabels(commentLabels, entrances.size > 1, unnumbered = "评论"),
+                overlay = overlay,
+                commentViewport = viewport,
+                commentEntry = entrances.singleOrNull()?.bounds?.intersection(windowBounds)
+                    ?.takeIf { overlay == ImageCommentOverlay.CLOSED && commentLabels.size == 1 },
+                overlayCanScroll = viewport != null && list?.scrollable == true,
+                overlayContentSignature = viewport?.let { safe ->
+                    signature(request, body.filter { it.bounds.intersection(safe) != null })
+                }
+            )
+        }
+
+        private fun countLabels(
+            labels: List<ContentNode>,
+            conflictingContainers: Boolean,
+            unnumbered: String? = null
+        ): BrowseContentCount = when {
+            conflictingContainers || labels.size > 1 -> BrowseContentCount.Unknown.AMBIGUOUS
+            labels.isEmpty() || labels.single().text == unnumbered -> BrowseContentCount.Unknown.MISSING
+            else -> numericCount(labels.single().text)
+        }
+
+        private fun numericCount(text: String): BrowseContentCount =
+            text.takeIf(decimalCount::matches)?.toIntOrNull()?.let { BrowseContentCount.Known(it) }
+                ?: BrowseContentCount.Unknown.INVALID
+
+        private fun signature(request: BrowseContentRequest, nodes: List<ContentNode>): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update("${request.runGeneration}/${request.visitId}/${request.window.generation}".toByteArray())
+            nodes.forEach { node ->
+                digest.update(0.toByte())
+                digest.update("${node.kind}/${node.id}/${node.bounds}/${node.text.take(256)}".toByteArray())
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private fun ScreenRect.intersection(other: ScreenRect): ScreenRect? = ScreenRect(
+            maxOf(left, other.left), maxOf(top, other.top),
+            minOf(right, other.right), minOf(bottom, other.bottom)
+        ).takeUnless { it.isEmpty }
+    }
 }

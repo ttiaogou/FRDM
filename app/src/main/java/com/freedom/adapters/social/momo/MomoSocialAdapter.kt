@@ -1076,6 +1076,43 @@ internal class MomoSocialAdapter(
             } ?: ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED)
         }.getOrElse { ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED) }
 
+    override fun readBrowseContent(request: BrowseContentRequest): BrowseContentEvidence {
+        if (request.pageKind != BrowsePageKind.DETAIL && request.pageKind != BrowsePageKind.IMAGE_VIEWER) {
+            return BrowseContentEvidence.Unsupported
+        }
+        val windowChanged = BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
+        return runCatching {
+            rootAccess.withActiveTargetRoot { root, window ->
+                if (window != request.window || !accessibilityGateway.isWindowCurrent(window) ||
+                    observedDialogWindowIdFor(window) != null
+                ) {
+                    return@withActiveTargetRoot windowChanged
+                }
+                val inspector = browseComponents.pageInspector
+                val fingerprint = if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+                    // The caller already confirmed the image visit. An in-window overlay can
+                    // prevent writes; that must not prevent observing its content read-only.
+                    if (!isImageBrowserActivity(window.activityClass)) null
+                    else MomoWindowPageFingerprint.windowIdentity(window, targetPackage, BrowsePageKind.IMAGE_VIEWER.name)
+                } else {
+                    val detail = inspector.inspectCurrentDynamicDetailIdentity(root, window.activityClass)
+                    if (!detail.identityConfirmed || detail.videoViewer || detail.isFeedPage) null else MomoWindowPageFingerprint.create(
+                        window, targetPackage, BrowsePageKind.DETAIL.name, detail.fingerprint.signature
+                    )
+                }
+                if (fingerprint.isNullOrBlank() || fingerprint != request.fingerprint) {
+                    return@withActiveTargetRoot BrowseContentEvidence.Unknown(
+                        BrowseContentUnavailable.IDENTITY_UNCONFIRMED
+                    )
+                }
+                val evidence = inspector.readBrowseContent(root, request)
+                if (accessibilityGateway.isWindowCurrent(window) && observedDialogWindowIdFor(window) == null) {
+                    evidence
+                } else windowChanged
+            } ?: windowChanged
+        }.getOrElse { BrowseContentEvidence.Unknown(BrowseContentUnavailable.NODE_READ_FAILED) }
+    }
+
     override fun inspectDetail(expectedFingerprint: String): DetailEvidence =
         rootAccess.withActiveTargetRoot { root, window ->
             if (window.packageName != targetPackage || window.windowId < 0 ||

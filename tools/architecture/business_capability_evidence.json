@@ -2495,6 +2495,8 @@
       "detailReturnRequiresFreshMatchingFeedBeforeNextScroll"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
+      "imageContentDistinguishesUnknownCountsAndOverlayObstruction",
+      "textContentCountsOnlyClippedBodyAndIdentifiedCommentRows",
       "allFourStableControlsAndTheirContainerRelationshipsConfirmDetail",
       "bottomCommentLauncherMustBeOutsideTheDynamicContentRecyclerView",
       "contentListRemainsMandatoryAndOnlyOneCompletePathExists",
