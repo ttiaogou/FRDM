@@ -7092,8 +7092,7 @@ class AiReplyObservationRuntime(
             // The same read owner counts fresh exact-crop evidence. UNKNOWN stays UNKNOWN;
             // this only parks an unfinished visit, without an AI request or send receipt.
             val stableVisual = messageReadCoordinator.observeStableVisualReadFailure(batch, draftAdmission)
-            if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail,
-                    if (unreadableOcr) draftAdmission.detail else null)) return
+            if (stableVisual && tryDeferUnreadableVisualVisit(snapshot, batch, greetingDetail)) return
             // 使用新快照重新 OCR；不把重试成功等同于内容已验证。
             if (messageReadCoordinator.draftRetryTask != null) return
             if (messageReadCoordinator.draftReadRetries < 2) {
@@ -10670,10 +10669,15 @@ class AiReplyObservationRuntime(
     }
 
     private fun tryDeferUnreadableVisualVisit(
-        snapshot: ChatPageSnapshot, batch: ChatMessageBatch, greeting: Boolean,
-        unreadableOcrReason: String? = null
+        snapshot: ChatPageSnapshot, batch: ChatMessageBatch, greeting: Boolean
     ): Boolean {
         if (!unreadableVisualReturnIdle()) return false
+        // Reuse the same pure admission owner for diagnostic classification only.
+        // The caller has already proved consecutive fresh observations; this does not
+        // grant any navigation or send authority.
+        val unreadableOcrReason = VisibleDraftContext.assess(batch).takeIf {
+            it.recoveryAction == VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR
+        }?.detail
         val fresh = runCatching { readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY) }
             .getOrNull() ?: return false
         if (!hasSameWindowSession(snapshot, fresh) || batch.windowSessionKey != windowSessionKey(fresh) ||

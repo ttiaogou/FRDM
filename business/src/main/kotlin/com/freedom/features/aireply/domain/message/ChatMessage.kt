@@ -297,6 +297,36 @@ data class ChatMessageBatch(
         return true
     }
 
+    /**
+     * Structural evidence for a failed OCR content read, not a deferral, reply or UI permit.
+     * Consume the existing confirmed row and OCR target; only this evidence owner interprets
+     * the classified body reason and requires all text targets to belong to effective rows.
+     */
+    fun confirmedUnreadableOcrBody(message: ChatMessage): ChatMessageOcrTarget? {
+        val index = message.observationRowIndex ?: return null
+        val row = confirmedRow(message) ?: return null
+        if (!hasConfirmedChatRow(message) || message.type != ChatMessageType.UNKNOWN ||
+            row.contentType != ChatMessageType.UNKNOWN || row.direction != message.direction ||
+            row.directionEvidence != message.directionEvidence || row.contentQuality != message.contentQuality ||
+            row.reason !in setOf(ChatMessageRowReason.FORMAL_MESSAGE_BODY,
+                ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY)
+        ) return null
+        val target = ocrTargets.singleOrNull { it.rowIndex == index } ?: return null
+        val rows = effectiveMessagesBottomToTop
+        if (!target.isMessageTextTarget || !target.bodyOwnershipConfirmed || target.rowBounds != message.bounds ||
+            target.bodyBounds.isEmpty || target.bodyBounds.left < message.bounds.left ||
+            target.bodyBounds.top < message.bounds.top || target.bodyBounds.right > message.bounds.right ||
+            target.bodyBounds.bottom > message.bounds.bottom ||
+            target.explicitDirectionHint != ChatMessageDirection.INCOMING ||
+            target.explicitDirectionEvidence == DirectionEvidence.AMBIGUOUS ||
+            target.identityDirectionHint != ChatMessageDirection.INCOMING ||
+            ocrTargets.any { it.isMessageTextTarget &&
+                rows.none { observed -> observed.observationRowIndex == it.rowIndex &&
+                    observed.bounds == it.rowBounds } }
+        ) return null
+        return target
+    }
+
     /** Use the same parsed payloads; do not copy, renumber or synthesize missing messages. */
     val effectiveMessagesBottomToTop: List<ChatMessage>
         get() = messagesBottomToTop.filter(::hasConfirmedChatRow)

@@ -127,25 +127,7 @@ internal object VisibleDraftContext {
                 it.directionEvidence == DirectionEvidence.AMBIGUOUS ||
                 it.contentQuality == MessageContentQuality.FAILED }
         ) return blocked
-        val row = batch.effectiveRows.singleOrNull { it.rowIndex == index } ?: return blocked
-        if (row.rowBounds != latest.bounds || row.contentType != ChatMessageType.UNKNOWN ||
-            row.direction != latest.direction || row.directionEvidence != latest.directionEvidence ||
-            row.contentQuality != latest.contentQuality ||
-            row.reason !in setOf(ChatMessageRowReason.FORMAL_MESSAGE_BODY,
-                ChatMessageRowReason.OCR_SUPPLEMENTAL_TEXT_BODY)
-        ) return blocked
-        val target = batch.ocrTargets.singleOrNull { it.rowIndex == index } ?: return blocked
-        if (!target.isMessageTextTarget || !target.bodyOwnershipConfirmed || target.rowBounds != latest.bounds ||
-            target.bodyBounds.isEmpty || target.bodyBounds.left < latest.bounds.left ||
-            target.bodyBounds.top < latest.bounds.top || target.bodyBounds.right > latest.bounds.right ||
-            target.bodyBounds.bottom > latest.bounds.bottom ||
-            target.explicitDirectionHint != ChatMessageDirection.INCOMING ||
-            target.explicitDirectionEvidence == DirectionEvidence.AMBIGUOUS ||
-            target.identityDirectionHint != ChatMessageDirection.INCOMING ||
-            batch.ocrTargets.any { it.isMessageTextTarget &&
-                rows.none { observed -> observed.observationRowIndex == it.rowIndex &&
-                    observed.bounds == it.rowBounds } }
-        ) return blocked
+        val target = batch.confirmedUnreadableOcrBody(latest) ?: return blocked
         if (index in batch.ocrTextProjectionsByRowIndex || batch.ocrLineCountByRowIndex[index] != 1) return blocked
         val tokens = batch.ocrTokensByRowIndex[index] ?: return blocked
         val candidate = OcrTextProjection.isolatedTextCandidate(tokens) ?: return blocked
