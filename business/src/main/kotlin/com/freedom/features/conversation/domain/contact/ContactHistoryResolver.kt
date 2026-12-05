@@ -41,35 +41,70 @@ class ContactHistoryResolver(private val repository: ConversationRepository) {
         private val loadHistory: (ContactRowIdentity, String?) -> VerifiedDraftHistory?,
         private val addLog: (String) -> Unit
     ) {
-        private var preparedDraftHistory: VerifiedDraftHistory? = null
+        data class Context(
+            val visitToken: String,
+            val runGeneration: Long,
+            val taskId: String,
+            val windowSessionKey: String?
+        ) {
+            internal fun isComplete(): Boolean = visitToken.isNotBlank() && runGeneration >= 0L &&
+                taskId.isNotBlank() && !windowSessionKey.isNullOrBlank()
+        }
+
+        private data class PreparedHistory(
+            val context: Context,
+            val contactId: String,
+            val history: VerifiedDraftHistory
+        )
+
+        private var preparedDraftHistory: PreparedHistory? = null
 
         fun clear() {
             preparedDraftHistory = null
         }
 
-        fun prepare(verifiedIdentity: ContactRowIdentity, chatTitle: String?) {
+        fun prepare(verifiedIdentity: ContactRowIdentity, chatTitle: String?, context: Context) {
+            clear()
+            if (!context.isComplete()) {
+                addLog("AI 草稿历史预加载：visit/run/task/window 上下文不完整；跳过缓存")
+                return
+            }
             val history = loadHistory(verifiedIdentity, chatTitle)
-            preparedDraftHistory = history
+            val verifiedContactId = verifiedIdentity.contactId
+            val reusableHistory = history?.takeIf {
+                !verifiedContactId.isNullOrBlank() && it.contactId == verifiedContactId
+            }
+            preparedDraftHistory = reusableHistory?.let {
+                PreparedHistory(context, requireNotNull(verifiedContactId), it)
+            }
             addLog(
-                if (history != null) {
-                    "AI 草稿历史预加载：已验证联系人历史=${history.messages.size}条；OCR 尚未启动"
+                if (reusableHistory != null) {
+                    "AI 草稿历史预加载：已验证联系人历史=${reusableHistory.messages.size}条；OCR 尚未启动"
                 } else {
                     "AI 草稿历史预加载：未找到可用历史；OCR 尚未启动"
                 }
             )
         }
 
-        fun consume(verifiedIdentity: ContactRowIdentity?, chatTitle: String?): VerifiedDraftHistory? =
-            if (verifiedIdentity != null) {
-                // OCR can be invalidated before consume; never reuse a previous contact's history.
-                if (preparedDraftHistory?.let { it.contactId != verifiedIdentity.contactId } == true) {
+        fun consume(
+            verifiedIdentity: ContactRowIdentity?,
+            chatTitle: String?,
+            context: Context
+        ): VerifiedDraftHistory? = if (verifiedIdentity != null) {
+            val prepared = preparedDraftHistory
+            if (prepared != null && prepared.contactId == verifiedIdentity.contactId &&
+                prepared.history.contactId == verifiedIdentity.contactId && prepared.context == context &&
+                context.isComplete()
+            ) {
+                clear()
+                addLog("AI 草稿历史读取：复用当前 visit/run/task/window 的单次预加载；不重复查询")
+                prepared.history
+            } else {
+                if (prepared != null) {
                     clear()
-                    addLog("AI 草稿历史读取：预加载联系人已变化；丢弃旧历史并重新查询")
+                    addLog("AI 草稿历史读取：预加载联系人或 visit/run/task/window 已变化；丢弃旧历史并重新查询")
                 }
-                preparedDraftHistory?.also {
-                    preparedDraftHistory = null
-                    addLog("AI 草稿历史读取：复用 OCR 前已完成的历史预加载；不重复查询")
-                } ?: runCatching {
+                runCatching {
                     loadHistory(verifiedIdentity, chatTitle)
                 }.onFailure {
                     addLog(
@@ -78,10 +113,11 @@ class ContactHistoryResolver(private val repository: ConversationRepository) {
                             "降级为仅当前窗口上下文"
                     )
                 }.getOrNull()
-            } else {
-                preparedDraftHistory = null
-                addLog("AI 草稿上下文：身份未达到 PLATFORM_ID_VERIFIED；不加载联系人历史；仅当前窗口上下文")
-                null
             }
+        } else {
+            preparedDraftHistory = null
+            addLog("AI 草稿上下文：身份未达到 PLATFORM_ID_VERIFIED；不加载联系人历史；仅当前窗口上下文")
+            null
+        }
     }
 }

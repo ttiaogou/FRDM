@@ -968,14 +968,14 @@ internal class AccessibilityServiceDependencies internal constructor(
                 com.freedom.features.conversation.domain.contact.ContactHistoryResolver(root.conversationRepository)
                     .resolve(identity, title)
             },
-            prepareDraftHistory = { identity, snapshot ->
+            prepareDraftHistory = { identity, snapshot, context ->
                 draftHistoryPreload.clear()
                 val privatePolicy = requireNotNull(root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)) {
                     "Private messages policy is not registered"
                 }
                 val verifiedIdentity = privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)
                 if (verifiedIdentity != null) {
-                    draftHistoryPreload.prepare(verifiedIdentity, snapshot.chatTitleText)
+                    draftHistoryPreload.prepare(verifiedIdentity, snapshot.chatTitleText, context)
                 }
             },
             onDraftConversationObserved = { batch, snapshot, identity, visitToken ->
@@ -983,7 +983,17 @@ internal class AccessibilityServiceDependencies internal constructor(
                     "Private messages policy is not registered"
                 }
                 val verifiedIdentity = privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)
-                val history = draftHistoryPreload.consume(verifiedIdentity, snapshot.chatTitleText)
+                val history = draftHistoryPreload.consume(
+                    verifiedIdentity,
+                    snapshot.chatTitleText,
+                    com.freedom.features.conversation.domain.contact.ContactHistoryResolver
+                        .DraftHistoryPreload.Context(
+                            visitToken = visitToken,
+                            runGeneration = runSessionCoordinator.currentRunGeneration(),
+                            taskId = privatePolicy.taskId,
+                            windowSessionKey = batch.windowSessionKey
+                        )
+                )
                 addLog(
                     if (history != null) {
                         "AI 草稿上下文合并顺序：已验证联系人历史=${history.messages.size}条；" +

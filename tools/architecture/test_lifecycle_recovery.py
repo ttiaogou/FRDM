@@ -17,8 +17,17 @@ READ_OWNER = "business/src/main/kotlin/com/freedom/features/aireply/ChatMessageR
 
 REQUIRED = {
   "business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactHistoryResolver.kt": [
-    "it.contactId != verifiedIdentity.contactId",
-    "clear()\n                    addLog(\"AI 草稿历史读取：预加载联系人已变化；丢弃旧历史并重新查询\")",
+    "data class Context(",
+    "val visitToken: String,",
+    "val runGeneration: Long,",
+    "val taskId: String,",
+    "val windowSessionKey: String?",
+    "private data class PreparedHistory(",
+    "prepared.contactId == verifiedIdentity.contactId",
+    "prepared.history.contactId == verifiedIdentity.contactId",
+    "prepared.context == context",
+    "context.isComplete()",
+    "clear()\n                    addLog(\"AI 草稿历史读取：预加载联系人或 visit/run/task/window 已变化；丢弃旧历史并重新查询\")",
     "loadHistory(verifiedIdentity, chatTitle)"
   ],
   "business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduler.kt": [

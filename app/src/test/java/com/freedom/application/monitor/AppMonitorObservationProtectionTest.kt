@@ -241,6 +241,31 @@ class GlobalNodeLayoutVisualizationUseCaseTest {
     }
 
     @Test
+    fun failedBoundsAttachmentRetainsFreshDetachedSnapshotsForHierarchyUntilCleared() {
+        val fresh = snapshot("com.example.target", 11, listOf(
+            node("com.example.target", 11, listOf(0), ScreenRect(0, 0, 50, 50))
+        ))
+        val gateway = FakeGateway(listOf(fresh))
+        val overlay = FakeOverlay().apply { interactiveAttachResult = false }
+        val useCase = GlobalNodeLayoutVisualizationUseCase(
+            gateway = gateway,
+            targetPackage = { "com.example.target" },
+            overlay = overlay,
+            onLog = {}
+        )
+
+        assertFalse(useCase.show())
+        assertEquals(listOf(fresh), useCase.snapshots())
+        assertEquals(listOf(fresh), overlay.snapshots)
+
+        // The service clears this owner on target/window changes and lifecycle teardown.
+        // The fresh detached snapshot remains available only until that invalidation runs.
+        useCase.clear()
+        assertTrue(useCase.snapshots().isEmpty())
+        assertEquals(1, overlay.clearCount)
+    }
+
+    @Test
     fun explicitClearRemovesSnapshotCacheAndPersistentBounds() {
         val gateway = FakeGateway(listOf(snapshot("com.example.target", 11, listOf(
             node("com.example.target", 11, listOf(0), ScreenRect(0, 0, 50, 50))
@@ -280,6 +305,7 @@ class GlobalNodeLayoutVisualizationUseCaseTest {
         var snapshots: List<AccessibilityTreeSnapshot> = emptyList()
         var showCount = 0
         var clearCount = 0
+        var interactiveAttachResult = true
         override fun isMonitorAttached() = false
         override fun touchStateDescription() = ""
         override fun setMonitorTouchPassthrough(enabled: Boolean, watchdogTimeoutMillis: Long?) = true
@@ -300,7 +326,7 @@ class GlobalNodeLayoutVisualizationUseCaseTest {
         ): Boolean {
             this.snapshots = snapshots
             showCount++
-            return true
+            return interactiveAttachResult
         }
         override fun clearNodeBoundsHighlight() {
             bounds = emptyList()

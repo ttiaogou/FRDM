@@ -35,6 +35,7 @@ import com.freedom.features.aireply.domain.message.ChatMessageBatch
 import com.freedom.features.aireply.domain.message.MessageReadStatus
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
+import com.freedom.features.conversation.domain.contact.ContactHistoryResolver
 import com.freedom.features.aireply.domain.contact.ContactMessageLedger
 import com.freedom.features.aireply.domain.contact.ContactMessageLedgerRepository
 import com.freedom.features.aireply.domain.contact.InMemoryContactMessageLedgerRepository
@@ -126,7 +127,9 @@ class AiReplyObservationRuntime(
     /** Current-window draft callback; true reserves the page for generation/review. */
     private val resolveConversationIdentity: (ContactRowIdentity?, String?) -> ContactRowIdentity? = { identity, _ -> identity },
     /** Loads verified draft history after identity restoration and before OCR starts. */
-    private val prepareDraftHistory: (ContactRowIdentity?, ChatPageSnapshot) -> Unit = { _, _ -> },
+    private val prepareDraftHistory: (
+        ContactRowIdentity?, ChatPageSnapshot, ContactHistoryResolver.DraftHistoryPreload.Context
+    ) -> Unit = { _, _, _ -> },
     private val onDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String) -> Boolean = { _, _, _, _ -> false },
     /** Received greetings never consults stored chat history; its verified current-window batch owns the draft. */
     private val onGreetingDraftConversationObserved: (ChatMessageBatch, ChatPageSnapshot, ContactRowIdentity?, String, GreetingReplySource) -> Boolean =
@@ -7005,7 +7008,13 @@ class AiReplyObservationRuntime(
                 if (preOcrIdentity?.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED &&
                     !preOcrIdentity.contactId.isNullOrBlank()
                 ) {
-                    runCatching { prepareDraftHistory(preOcrIdentity, snapshot) }.onFailure {
+                    val preloadContext = ContactHistoryResolver.DraftHistoryPreload.Context(
+                        visitToken = messageReadCoordinator.draftVisitToken,
+                        runGeneration = currentRunGeneration(),
+                        taskId = PRIVATE_MESSAGES_TASK_ID,
+                        windowSessionKey = batch.windowSessionKey
+                    )
+                    runCatching { prepareDraftHistory(preOcrIdentity, snapshot, preloadContext) }.onFailure {
                         onLog("AI 草稿历史预加载失败：CONTACT_HISTORY_PRELOAD_FAILED；" +
                             "exception=${it.javaClass.simpleName}；继续使用当前窗口消息")
                     }

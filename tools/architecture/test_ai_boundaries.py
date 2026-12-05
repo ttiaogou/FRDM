@@ -136,7 +136,7 @@ class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
 
     def test_composition_uses_strategies_for_private_identity_and_draft_history(self):
         app = (ROOT / APP).read_text(encoding="utf-8")
-        preload = app.split("prepareDraftHistory = { identity, snapshot ->", 1)[1].split(
+        preload = app.split("prepareDraftHistory = { identity, snapshot, context ->", 1)[1].split(
             "onDraftConversationObserved = {", 1)[0]
         private = app.split("onDraftConversationObserved = {", 1)[1].split(
             "onGreetingDraftConversationObserved = {", 1)[0]
@@ -146,7 +146,13 @@ class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
         self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.PRIVATE_MESSAGES)", private)
         self.assertIn("privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)", preload)
         self.assertIn("privatePolicy.contextPolicy().verifiedHistoryIdentity(identity)", private)
+        self.assertIn("draftHistoryPreload.prepare(verifiedIdentity, snapshot.chatTitleText, context)", preload)
         self.assertIn("privatePolicy.contextPolicy().selectHistory(history)", private)
+        for token in ("visitToken = visitToken",
+                      "runGeneration = runSessionCoordinator.currentRunGeneration()",
+                      "taskId = privatePolicy.taskId",
+                      "windowSessionKey = batch.windowSessionKey"):
+            self.assertIn(token, private)
         self.assertIn("root.aiReplyPolicyRegistry.resolve(AiDecisionTaskIds.RECEIVED_GREETINGS)", greeting)
         self.assertIn("greetingPolicy.contextPolicy().selectHistory(null)", greeting)
         self.assertNotIn("loadDraftHistory(", greeting)

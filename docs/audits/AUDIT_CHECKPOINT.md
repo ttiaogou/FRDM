@@ -5,7 +5,7 @@
 - 仓库：`ttiaogou/FRDM`；分支：`PP-DEV`；PSC-A 完成提交/当前 PSC-B 起点：`45e9ffff136f87682e6aab1c48026e7bb302b012`，远端 CI `47486887263` SUCCESS。A 阶段生产及治理文件仅以该提交事实为准；旧检查点中的 `01861bad...`、未提交 diff 及“尚无 Gradle”描述已过期。
 - A1：实际检查 SharedPreferences `commit()` 结果；启动耐久提交失败不放行，停止失败不派发并继续撤权/清理；停止提交仍同步，完全异步化 DEFERRED。异常退出后旧磁盘授权可能在进程恢复时重新采用的风险仍未解决。
 - A2/A3：复用现有 RunDiagnosticsManager 和 Momo 样本 store writer；维持 run/代次隔离与原授权门禁。对应的生产差异及规范证据见 PSC-A 提交和当时 CI。
-- 当前阶段状态：PSC-A/B/C/D/E COMPLETE；PSC-D CI [47495173065](https://github.com/ttiaogou/FRDM/actions/runs/47495173065)、PSC-E CI [47496541419](https://github.com/ttiaogou/FRDM/actions/runs/47496541419) 均 SUCCESS，架构、全模块/业务回归和双 APK jobs 通过。当前施工 PSC-F，已完成既有观测/证据与资源上限复核，治理记录待提交。全量架构测试 301 项、`verify_boundaries.py` 和 XML 解析 PASS。PSC-E 本地 Gradle 8.9 在配置阶段因无法解析 Android Gradle Plugin 8.7.3 停止，本机无 Android SDK；同提交完整 CI 已覆盖模块测试和双 APK。真实 caller 时延、跨通道读取次数、5m/1h/5h/24h 设备压力、stop 失败后进程重启授权风险仍未验证/解决，不能标作已修复。
+- 当前阶段状态：PSC-A/B/C/D/E/F COMPLETE；PSC-D CI [47495173065](https://github.com/ttiaogou/FRDM/actions/runs/47495173065)、PSC-E CI [47496541419](https://github.com/ttiaogou/FRDM/actions/runs/47496541419)、PSC-F CI [47497570392](https://github.com/ttiaogou/FRDM/actions/runs/47497570392) 均 SUCCESS，相关架构、全模块/业务回归和双 APK jobs 通过；CodeQL/发布按 PP-DEV 工作流条件 SKIPPED。当前施工 PSC-G：联系人历史缓存上下文隔离和 detached 层级快照生命周期复核已完成，源码/测试差异待提交与 CI。PSC-E/F 本地 Gradle 8.9 未能解析 Android Gradle Plugin 8.7.3，且本机无 Android SDK；对应远端完整 CI 已覆盖模块测试和双 APK。真实 caller 时延、跨通道读取次数、5m/1h/5h/24h 设备压力、stop 失败后进程重启授权风险仍未验证/解决，不能标作已修复。
 
 ## PSC-B 回复账本工作包检查点
 
@@ -71,4 +71,14 @@
 - F4 资源边界：原 `resource_usage.json` 记录五个既有根的逻辑字节、文件/目录状态、非加性可用空间、队列数及有界内存项；跨目录扫描非原子且超时/写入器压力标记 PARTIAL。已知例：事件 8 MiB + critical extra 2 MiB、20 KiB/record；recent ring 512；AI context 2 MiB/run；sample runtime log 8 MiB/2500、timeline 8 MiB/4000、node tree 64/run (480 nodes/tree)；OCR review 256 MiB/8192 nodes；incident screenshot 32 MiB/run。`sampleImagesAndArchivesBytes`、`exportTemporaryGlobalBytes`、payload heap 为 NULL，`globalBudgetStatus=UNSET_PENDING_REAL_DEVICE_CALIBRATION`。全局跨根总预算与样本图片/ZIP上界仍不可证；按原方案 DEFERRED，不能定新额度或删除未导出故障证据。已有 CAP-E/ER8 提交 `563ff69c36c24c77d224825373ce89a140c8133e` 的 CI [47393837565](https://github.com/ttiaogou/FRDM/actions/runs/47393837565) SUCCESS，资源部分/损坏/跨 run 状态、zero-space 与源保留反例由原测试覆盖。
 - F5 唯一导出：RunIncidentAiExport 区分引用有效/缺失/部分及资源检查点状态；SessionSampleArchiveManager 保留 manifest/hash、写入后回读和来源删除准入。ZIP 存在不等同完整证据，既有行为无缺口；导出归属/合同 RETAIN。无新生产入口或测试文件。
 - 测量限制：云端无 Android SDK/设备；Gradle 8.9 无法解析 `com.android.application:8.7.3`，无法在本机运行模块任务或真机故障链。caller P50/P95/P99、真实窗口截图/节点一致性、5m/1h/5h/24h 与物理磁盘占用 NOT_RUN；CI/JVM 不替代。F 生产候选无证据需改，工作包裁决 RETAIN/DEFERRED；当前仅更新既有治理文档。
-- 阶段状态：CI_PENDING；本地提交：NONE。提交前重核 PP-DEV HEAD、完整 diff 和路径白名单；CI 成功后进入 PSC-G。
+- PSC-F 阶段 COMPLETE：提交 `36394239dc3011d6494b18b7270c61fa91f518e8`，parent `649595549c40e7f21f6ce2f6bc2c267da899aa57`；仅三份既有治理文件变化。CI [47497570392](https://github.com/ttiaogou/FRDM/actions/runs/47497570392) SUCCESS：架构、模块/业务回归、Freedom APK 与 OCR APK 均通过；CodeQL 和发布 SKIPPED。真实设备指标仍 NOT_RUN。
+
+
+## PSC-G 缓存新鲜度及访问隔离
+
+- 阶段起点 HEAD：`36394239dc3011d6494b18b7270c61fa91f518e8`；PP-DEV 本地/远端一致，PSC-F CI [47497570392](https://github.com/ttiaogou/FRDM/actions/runs/47497570392) SUCCESS。
+- G1 联系人历史：生产调用仅由 AppCompositionRoot 建立 runtime 本地 `DraftHistoryPreload`，Runtime 在 OCR 前准备、当前已确认批次回调后消费；私聊 OCR 交付前核验原 visit token、run generation、任务 lease 和新鲜窗口，失配时不调用草稿。发现旧单槽仅检验 contactId 的边界，已把槽改为不可变 context：已验证 contactId、visitToken、runGeneration、taskId、windowSessionKey；prepare 先清旧槽，不完整 context 不缓存；consume 必须精确匹配并仅单次使用，错联系人/visit/run/task/window 清槽后按当前身份重新查询。收到招呼仍只清缓存并使用当前窗口。
+- G2 层级快照：`GlobalNodeLayoutVisualizationUseCase` 只缓存当前目标包 fresh detached snapshots；边界 overlay 附加失败后保留这些只读数据给现有节点层级入口。AccessibilityService 在目标包变更、窗口/Activity 转换、显式清除、interrupt、destroy 路径同时清理 bounds/hierarchy 和 use-case snapshots；导出仍写 textCapture=NONE。没有把快照转换为 UI 操作或授权证据。
+- 验证：business `R09dDraftHistoryIsolationTest` 增加同联系人但 visit/run/task/window 改变时必须重查；既有跨联系人和 OCR 超时/迟到、运行时代次及招呼行/身份/窗口/lease/run 负例保留。app `GlobalNodeLayoutVisualizationUseCaseTest` 增加 attach 失败后只读 snapshots 保留并在 clear 后失效。现有 `test_lifecycle_recovery` 保护迁移为检查 Context 各字段、同联系人/同 history 联系人、精确上下文相等及错配清槽后重查，并继续运行负向删除保护；`test_ai_boundaries` 检查 CompositionRoot 双向传递 visit/run/task/window。相关 Python 用例 139 PASS；全量架构 unittest 301 PASS；`verify_boundaries.py` PASS。Kotlin/JVM 模块测试本地 NOT_RUN（本机 Android Gradle Plugin 8.7.3 无法解析且无 Android SDK），需由本提交完整 CI 执行。
+- 裁决：缓存/平台逻辑均在原 owner 内收敛，无新增架构、持久化格式、文件或入口。AIOBS-012 caller 延迟分位与 OCR Binder 16 秒事件的设备复测仍 DEFERRED；真机同联系人跨 visit、OCR 长迟到、overlay 附加失败/销毁与临时文本物理生命周期 NOT_RUN，不以 JVM/CI 替代。
+- 阶段状态：CI_PENDING；本地提交：NONE；下一步为复核 PP-DEV 当前 HEAD、完整 diff 和白名单后，按 PSC-G 一次原子提交并等待完整 CI。

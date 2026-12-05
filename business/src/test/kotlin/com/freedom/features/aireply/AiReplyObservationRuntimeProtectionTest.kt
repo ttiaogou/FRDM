@@ -7129,7 +7129,7 @@ class AiReplyObservationRuntimeTest {
                     historyLookups++
                     verified // A name-only historical match must never be consulted in fallback.
                 },
-                prepareDraftHistory = { _, _ -> historyLookups++ },
+                prepareDraftHistory = { _, _, _ -> historyLookups++ },
                 onDraftConversationObserved = { _, _, identity, _ ->
                     draftCalls++
                     passedIdentity = identity
@@ -8057,7 +8057,7 @@ class AiReplyObservationRuntimeTest {
                 storedIdentityLookups++
                 error("Greeting draft must not consult stored contacts")
             },
-            prepareDraftHistory = { _, _ -> historyPreloads++ },
+            prepareDraftHistory = { _, _, _ -> historyPreloads++ },
             onDraftConversationObserved = { _, _, _, _ ->
                 privateDraftCallbacks++
                 true

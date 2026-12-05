@@ -1496,6 +1496,10 @@ class PrivateMessagesGoldenClosureTest {
 
         private fun history(id: String) =
             VerifiedDraftHistory("", id, "momo-direct-$id", emptyList(), "LOCAL_PLATFORM_CONTACT")
+        private val context = ContactHistoryResolver.DraftHistoryPreload.Context(
+            "visit-1", 7L, "AI_REPLY_PRIVATE_MESSAGES",
+            "com.immomo.momo|windowId=11|generation=2|conversation=same-title"
+        )
 
         fun abandonedPreloadCannotBeConsumedByDifferentContactEvenWithSameTitle() {
             val a = identity("contact-a")
@@ -1508,12 +1512,12 @@ class PrivateMessagesGoldenClosureTest {
                 { id, _ -> reads.add(id.contactId); if (id.contactId == a.contactId) historyA else historyB },
                 { logs.add(it) }
             )
-            preload.prepare(a, "same-title")
-            assertSame(historyB, preload.consume(b, "same-title"))
+            preload.prepare(a, "same-title", context)
+            assertSame(historyB, preload.consume(b, "same-title", context))
             assertEquals(listOf(a.contactId, b.contactId), reads)
-            assertSame(historyA, preload.consume(a, "same-title"))
+            assertSame(historyA, preload.consume(a, "same-title", context))
             assertEquals(listOf(a.contactId, b.contactId, a.contactId), reads)
-            assertTrue(logs.any { it.contains("预加载联系人已变化") })
+            assertTrue(logs.any { it.contains("预加载联系人或 visit/run/task/window 已变化") })
             assertTrue(logs.none { it.contains("contact-a") || it.contains("contact-b") })
         }
 
@@ -1529,10 +1533,10 @@ class PrivateMessagesGoldenClosureTest {
                     historyA
                 }, {}
             )
-            preload.prepare(a, null)
-            assertNull(preload.consume(b, null))
+            preload.prepare(a, null, context)
+            assertNull(preload.consume(b, null, context))
             assertEquals(2, reads)
-            assertSame(historyA, preload.consume(a, null))
+            assertSame(historyA, preload.consume(a, null, context))
             assertEquals(3, reads)
         }
     }

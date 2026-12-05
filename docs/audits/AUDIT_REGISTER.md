@@ -13,7 +13,7 @@
 | R09G-G03 | 相同方法体/低 | 七组 recycle、clear、getOrCreateKey、sha256、reset、bool/int、intersect；不同生命周期、存储、密钥域、APK、lane、类型或 S0 | RETAINED | 保留原分类，若有新证据才复审语义；不强行合并 |
 | R09G-G04 | 接口/中 | PDC-G 基线 `35207585e3ab4c9f638be97ebb0e74ed1fad970f`：ChatPagePort 实有 47 个声明；全仓检索仅 `isReceivedGreetingsListActivity`、`canSafelyNavigateBackToSessionList` 各有接口及 Adapter 定义、无调用者；身份状态方法仅供 Adapter 内部样本投影使用。其余端口具有生产/测试调用或默认兼容语义；ChatMessagePort 三个发送确认重载仍承载调用、新鲜度及 fixture 契约 | RETAINED | PDC-G 在同一端口内移除两个无消费者的平台判断；样本状态读取改为 Adapter 私有 helper。其余接口与重载保留；若未来考虑兼容退役，需先证明外部消费者切流并独立授权 |
 | R09G-G05 | 结构风险/中 | 当前边界检查列出 16 个大文件 advisory（历史初筛为 11）；文件长度本身不是职责越界或冗余证据，本轮未取得逐项状态/调用链证据 | DEFERRED | 仅在有具体职责、状态或调用链证据时恢复审计；不按行数拆分，不阻断已独立完成的 PDC 阶段 |
-| R09G-G06 | 缓存与异步/高 | 同联系人跨 visit 新鲜度、已离开定时令牌门禁的回调；跨联系人问题已修，仍依赖现行代次/路由/租约。2026-12-01 故障记录还显示 OCR Binder 返回约 16 秒后结果已过期；MomoChatMessageOcrProcessor 在交付前重新检查原观察有效性并拒绝失效结果，本次仅补充耗时/有效性日志，发送收据事务失败时保留运行时消息锚点和确认 ID供幂等重试 | CANDIDATE | 保留代次、路由、租约和页面/会话新鲜度门禁；通过 PP CI 检查结构化时延日志，再基于真机日志决定是否需专项性能修复 |
+| R09G-G06 | 缓存与异步/高 | PSC-G 找到单次联系人历史槽未绑定 visit/run/task/window，已在既有 `DraftHistoryPreload` owner 内用不可变 Context 绑定已验证 contactId、visit token、run generation、任务及 windowSessionKey；消费仅精确匹配后单次复用，错配清槽并按当前验证身份重新查询。旧 OCR 仍由 Runtime visit/run/任务/页面门禁及 coordinator 请求代次拒绝。2026-12-01 约16秒 OCR Binder 迟到记录对应结果失效，不把过期结果当业务证据 | VERIFY_PENDING | 等待 PSC-G 完整 CI；真实设备 OCR/caller 时延分位仍 DEFERRED，按 AIOBS-012 同设备测量，不改变 OCR 节律或安全门禁 |
 | R09G-G07 | APK 体积/中 | R09-G 普通 5595612 / 精简 5593806 bytes，差 1806 bytes；DEX 变化不等于 APK 变化 | OPEN | 独立打包分析，记录实际 APK 内各项大小；不得用外层 ZIP 比较 |
 | R09G-G08 | 签名与隐私/高 | debug 签名只保证同 run 配套；debug 日志可能含聊天正文 | LIMITATION | 使用授权会话、脱敏日志；正式签名/隐私专项另行授权，勿视 debug 为正式发布 |
 | R09G-G09 | 真机/高 | F01–F12 均 DEFERRED/NOT_RUN；用户独立验收 | DEFERRED | 按 R09-F 原场景记录设备、版本、配套 APK、行为和脱敏证据；通过后才关闭 |
@@ -35,7 +35,7 @@
 | D01-010 | 遗留/中 | D01-D1：同一基线分批扫描 App 239 个 main 源码及资源，createBatchArchive 仅见定义；旧两项单测已迁移到唯一 createExportBundle，生产仅删旧方法 61 行 | VERIFY_PENDING | 新提交全模块引用检测、单元测试及完整 CI；不宣称动态可达性穷尽 |
 | D01-011 | 交互/中 | D01-F：综合导出唯一入口保留隐私提示、确认、活动采集封存选择、取消及失败保留、回读校验后清理；移除旧归档选择专属提示 | VERIFY_PENDING | 新 CI；真机导出、取消及失败验证 |
 | D01-012 | 导出/中 | 原节点 ZIP 默认优先手动缓存而非时间最新；相关方法已移除，CI 46142186044 success | VERIFY_PENDING | 随 D01-001 真机验收 |
-| D01-013 | 生命周期/中 | GlobalNodeLayoutVisualizationUseCase.show 在 visibleNodeCount == 0 或 overlay attach 失败时 latestSnapshots 已赋值；层级入口仍可读取。可能是允许独立查看层级的有意行为，需明确契约及真机复核 | CANDIDATE | 独立评估失败后层级可用性、窗口及临时文本生命周期；不在 D01-D4 改生产行为 |
+| D01-013 | 生命周期/中 | PSC-G 保留 attach 失败后的 fresh detached snapshot 供只读层级查看；捕获仅纳入当前目标包，服务在目标变更、窗口切换、显式清除、中断及销毁时同时清理层级/边界浮层与 use-case 缓存；导出仍剥离 EPHEMERAL 文本。既有 app 用例补 attach 失败保留/清除正例，架构测试核验服务失效路径 | RETAINED | 真机临时文本内存生命周期 NOT_RUN；不把 detached snapshot 用作操作或授权证据 |
 | D01-014 | 遗留/低 | D01-D4 CI 46148339153：NodeCaptureSource 仍供 NodeInspectorValidationReport 使用并有测试；NodeBoundsHighlightPlanner 仅见自身及单测。Gateway 实际调用 NodeTargetResolver.resolve；NodeTreeIndex 有 Momo、归档、定位等生产引用，后二者保留 | CANDIDATE | 前两组需独立语义、API 契约审计及删除授权；不扩大 D01-E 范围 |
 
 ## R10-A 真机故障与子事务审计
@@ -80,7 +80,7 @@
 | AIOBS-008 | legacy 分级/中 | toEvent 依赖旧文本推断；用户历史 R11-002 的部分 INFO/WARN 误判已修，**不是新故障** | CANDIDATE | D01-B typed 来源迁移并复核 R11-002，不重复立项 bug；UO-B 异常双提交改为一次 typed+展示投影，legacy 兼容仍保留，第一批 CI 47289301858 SUCCESS；剩余必要 legacy 生产者逐项处置仍未穷尽 |
 | AIOBS-009 | 进程中断/中 | 恢复前次运行已有；未落盘的 recent ring 在异常强杀时可丢失 | CANDIDATE | D03-B 检查点与恢复完整性；UO-E 封存清理 pending 引用并写明缺失状态，前次进程退出缺节点状态显式记录，不重取现场。第二批 CI 47293884620 SUCCESS；UO-F 原子发布诊断清单。强杀/重连实际证据待验 |
 | AIOBS-010 | 隐私/高 | 结构化节点不含文本、日志已规则脱敏；OCR/原截图/样本/导出敏感数据边界未穷尽 | CANDIDATE | D03-D 数据分类与导出安全；UO-B 展示在截断前复用原脱敏规则，异常展示不再复制 Throwable.message；原始截图、模型/样本及完整隐私验证未核销 |
-| AIOBS-011 | 读取目的/中 | 监控 preview 与业务观察由不同 channel/目的触发，业务回调仍执行独立新鲜读取；没有共同快照及相同证据时点证明，复用会有过期授权风险 | RETAINED | 不复用；跨通道真实次数尚无同条件计量，只有获得窗口/代次/目的匹配的测量后再评估 |
+| AIOBS-011 | 读取目的/中 | PSC-F/G 复核监控 preview 和业务读取目的不同；快照不跨通道共享。G 的单槽历史缓存只在同联系人、visit、run、task、window 全匹配时复用，不用于页面操作授权 | RETAINED | 不复用观察快照；真实跨通道成本仍待 AIOBS-001/012 的同条件设备测量 |
 | AIOBS-012 | 诊断开销/中 | caller 执行字段边界、事件分类和队列 admission；落盘使用原有 writer，caller 耗时分位未有真实样本。PSC-F 未改变调用路径；本地设备与 Gradle benchmark 均不可用 | DEFERRED | 需同设备/同负载 P50/P95/P99 及主线程样本再评估；不得以 CI wall-clock 代替 |
 
 ## BGP-02 冻结与施工文档复核（2026-11-29）

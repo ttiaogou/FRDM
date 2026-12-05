@@ -1574,6 +1574,9 @@ class ContactHistoryResolverTest {
 class R08DraftHistoryPreloadTest {
     private val identity = ContactRowIdentity("s", "t", "c1", ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
     private fun history() = VerifiedDraftHistory("", "c1", "momo-direct-c1", emptyList(), "LOCAL_PLATFORM_CONTACT")
+    private val context = ContactHistoryResolver.DraftHistoryPreload.Context(
+        "visit-1", 7L, "AI_REPLY_PRIVATE_MESSAGES", "com.immomo.momo|windowId=11|generation=2|conversation=title"
+    )
 
     @Test
     fun preloadIsConsumedOnceWithoutReadingRepositoryAgain() {
@@ -1589,10 +1592,10 @@ class R08DraftHistoryPreloadTest {
             }, { log.add(it) }
         )
         preload.clear()
-        preload.prepare(identity, "title")
-        assertSame(prepared, preload.consume(identity, "title"))
+        preload.prepare(identity, "title", context)
+        assertSame(prepared, preload.consume(identity, "title", context))
         assertEquals(1, reads)
-        assertSame(fallback, preload.consume(identity, "title"))
+        assertSame(fallback, preload.consume(identity, "title", context))
         assertEquals(2, reads)
         assertTrue(log.any { it.contains("不重复查询") })
     }
@@ -1605,13 +1608,13 @@ class R08DraftHistoryPreloadTest {
         val preload = ContactHistoryResolver.DraftHistoryPreload(
             { _, _ -> if (++reads == 1) prepared else fallback }, {}
         )
-        preload.prepare(identity, null)
-        assertNull(preload.consume(null, null))
+        preload.prepare(identity, null, context)
+        assertNull(preload.consume(null, null, context))
         assertEquals(1, reads)
-        assertSame(fallback, preload.consume(identity, null))
-        preload.prepare(identity, null)
+        assertSame(fallback, preload.consume(identity, null, context))
+        preload.prepare(identity, null, context)
         preload.clear()
-        assertSame(fallback, preload.consume(identity, null))
+        assertSame(fallback, preload.consume(identity, null, context))
         assertEquals(4, reads)
     }
 
@@ -1623,9 +1626,9 @@ class R08DraftHistoryPreloadTest {
         val two = ContactHistoryResolver.DraftHistoryPreload(
             { _, _ -> throw IllegalStateException("private error detail") }, { log.add(it) }
         )
-        one.prepare(identity, null)
-        assertNull(two.consume(identity, null))
-        assertSame(prepared, one.consume(identity, null))
+        one.prepare(identity, null, context)
+        assertNull(two.consume(identity, null, context))
+        assertSame(prepared, one.consume(identity, null, context))
         assertTrue(log.single().contains("CONTACT_HISTORY_READ_FAILED"))
         assertTrue(log.none { it.contains("private error detail") })
     }
@@ -1636,7 +1639,7 @@ class R08DraftHistoryPreloadTest {
             { _, _ -> throw IllegalStateException("read failed") }, {}
         )
         preload.clear()
-        preload.prepare(identity, null)
+        preload.prepare(identity, null, context)
     }
 }
 
@@ -1646,9 +1649,12 @@ class R09dDraftHistoryIsolationTest {
         ContactRowIdentity("snapshot", "temporary", id, ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
     private fun history(id: String) =
         VerifiedDraftHistory("", id, "momo-direct-$id", emptyList(), "LOCAL_PLATFORM_CONTACT")
-
-
-
+    private fun context(
+        visitToken: String = "visit-1",
+        runGeneration: Long = 7L,
+        taskId: String = "AI_REPLY_PRIVATE_MESSAGES",
+        windowSessionKey: String? = "com.immomo.momo|windowId=11|generation=2|conversation=title"
+    ) = ContactHistoryResolver.DraftHistoryPreload.Context(visitToken, runGeneration, taskId, windowSessionKey)
 
 
     @Test
@@ -1660,11 +1666,56 @@ class R09dDraftHistoryIsolationTest {
         val preload = ContactHistoryResolver.DraftHistoryPreload(
             { _, _ -> if (++reads == 1) prepared else fallback }, {}
         )
-        preload.prepare(a, "title")
-        assertSame(prepared, preload.consume(a, "title"))
+        val current = context()
+        preload.prepare(a, "title", current)
+        assertSame(prepared, preload.consume(a, "title", current))
         assertEquals(1, reads)
-        assertSame(fallback, preload.consume(a, "title"))
+        assertSame(fallback, preload.consume(a, "title", current))
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun sameContactFromAnotherVisitRunTaskOrWindowCannotConsumeAnAbandonedPreload() {
+        val contactA = identity("contact-a")
+        val current = context()
+        val changedContexts = listOf(
+            current.copy(visitToken = "visit-2"),
+            current.copy(runGeneration = 8L),
+            current.copy(taskId = "AI_REPLY_RECEIVED_GREETINGS"),
+            current.copy(windowSessionKey = "com.immomo.momo|windowId=12|generation=2|conversation=title")
+        )
+        changedContexts.forEach { changed ->
+            val prepared = history("contact-a")
+            val freshlyLoaded = history("contact-a")
+            var reads = 0
+            val preload = ContactHistoryResolver.DraftHistoryPreload(
+                { requested, _ ->
+                    assertEquals(contactA, requested)
+                    if (++reads == 1) prepared else freshlyLoaded
+                }, {}
+            )
+
+            preload.prepare(contactA, "title", current)
+            assertSame(freshlyLoaded, preload.consume(contactA, "title", changed))
+            assertEquals(2, reads)
+        }
+    }
+
+    @Test
+    fun incompleteWindowContextCannotCreateReusableHistory() {
+        val verifiedContact = identity("contact-a")
+        val current = context()
+        val incomplete = current.copy(windowSessionKey = null)
+        val freshlyLoaded = history("contact-a")
+        var reads = 0
+        val preload = ContactHistoryResolver.DraftHistoryPreload(
+            { _, _ -> reads++; freshlyLoaded }, {}
+        )
+
+        preload.prepare(verifiedContact, "title", incomplete)
+        assertEquals(0, reads)
+        assertSame(freshlyLoaded, preload.consume(verifiedContact, "title", current))
+        assertEquals(1, reads)
     }
 }
 
