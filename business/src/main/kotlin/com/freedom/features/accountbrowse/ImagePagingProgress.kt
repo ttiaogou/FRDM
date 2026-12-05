@@ -65,7 +65,8 @@ data class ImageReadingProgress(
     val tier: ImageReadingTier,
     val wait: BrowseReadingWait = BrowseReadingWait(),
     val visitId: Long = request?.visitId ?: 0L,
-    val comment: ImageCommentReadingProgress? = null
+    val comment: ImageCommentReadingProgress? = null,
+    val commentEligible: Boolean = false
 ) {
     fun remainingAt(now: Long): Long = wait.remainingAt(now)
 
@@ -91,7 +92,8 @@ data class ImageCommentReadingProgress(
     val dispatched: Boolean = false,
     val completed: Boolean = false,
     val deadlineAt: Long = 0L,
-    val closedSamples: Int = 0
+    val closedSamples: Int = 0,
+    val closeCommandId: String? = null
 ) {
     fun matches(content: BrowseContentEvidence.Image): Boolean {
         val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
@@ -99,8 +101,12 @@ data class ImageCommentReadingProgress(
             index.targetWindow == request.window && index.pageFingerprint == request.fingerprint
     }
 
+    fun sheetConfirmed(content: BrowseContentEvidence.Image): Boolean =
+        matches(content) && content.overlay == ImageCommentOverlay.OPEN &&
+            content.commentViewport?.isEmpty == false
+
     fun readingEvidence(content: BrowseContentEvidence.Image): BrowseContentEvidence.Detail? {
-        if (!matches(content) || content.overlay != ImageCommentOverlay.OPEN ||
+        if (!sheetConfirmed(content) ||
             (content.overlayVisibleCommentNodes <= 0 && !content.overlayEndVisible)) return null
         val viewport = content.commentViewport?.takeUnless { it.isEmpty } ?: return null
         val signature = content.overlayContentSignature?.takeIf { it.isNotBlank() } ?: return null
@@ -108,5 +114,19 @@ data class ImageCommentReadingProgress(
             request, viewport, 0, content.overlayVisibleCommentNodes, content.comments,
             content.overlayCanScroll && !content.overlayEndVisible, content.overlayEndVisible, signature
         )
+    }
+}
+
+/** An immutable projection of the existing visit/command; it grants no operation rights. */
+data class ImageCommentReadinessScope(
+    val comment: ImageCommentReadingProgress,
+    val scroll: BrowseContentEvidence.Detail? = null
+) {
+    fun accepts(content: BrowseContentEvidence.Image): Boolean {
+        if (!comment.sheetConfirmed(content)) return false
+        val expected = scroll ?: return true
+        val current = comment.readingEvidence(content) ?: return false
+        return current.request == expected.request && current.viewport == expected.viewport &&
+            current.contentSignature == expected.contentSignature && current.canContinue
     }
 }

@@ -555,6 +555,7 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             inspectObservedChildPageReadiness = { root, activity, mode ->
                 momoSocialAdapter.inspectObservedPrivateFollowUpReadiness(root, activity, mode)
+                    ?: momoSocialAdapter.inspectObservedBrowseCommentReadiness(root, activity, mode)
             },
             targetAppReadinessController = targetAppReadinessController,
             inputOriginClassifier = inputOriginClassifier,
@@ -810,6 +811,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             captureOcrTaskLease = { root.taskCoordinator.currentLease() },
             isBrowseLocationRecoveryWindow = { windowId -> accountBrowseWorkflow.isLocationRecoveryWindow(windowId) },
+            browseCommentScope = { commandId, observation ->
+                accountBrowseWorkflow.imageCommentReadinessScope(commandId, observation)
+            },
             onCycleLog = ::recordCycleLog
         )
     }

@@ -488,6 +488,12 @@ interface ActiveWindowInspectionPort {
 interface AccessibilityActionPort {
     fun performNodeAction(request: NodeActionRequest): ActionResult
     fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence
+
+    /** Same global navigation gate, with exact current child-action readiness and window.
+     * Unsupported adapters must not silently fall back to an ordinary BACK. */
+    fun performGlobalAction(action: GlobalAccessibilityAction, expectedWindow: WindowRef,
+                            commandId: String): GlobalActionEvidence =
+        GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "BOUND_NAVIGATION_UNSUPPORTED")
 }
 
 /** Combined platform gateway for the Service composition root. Features may depend on narrower ports. */

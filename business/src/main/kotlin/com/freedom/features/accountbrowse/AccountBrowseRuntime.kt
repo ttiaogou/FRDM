@@ -432,6 +432,30 @@ class AccountBrowseRuntime(
 
     fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment
 
+    fun isImageCommentCandidate(): Boolean = sessionStateOwner.snapshot().imageReading?.commentEligible == true
+
+    /** Observation may identify an actually dispatched opening, never authorize a write.
+     * Action readiness is available only for the exact pending scroll or close command. */
+    fun imageCommentReadinessScope(commandId: String?, observation: Boolean): ImageCommentReadinessScope? {
+        val snapshot = sessionStateOwner.snapshot()
+        val comment = snapshot.imageReading?.comment ?: return null
+        if (!isSessionEnabled() || isTouchActive() || phase != AccountBrowsePhase.DETAIL_DWELL ||
+            comment.request.runGeneration != currentRunGeneration() || !comment.dispatched ||
+            comment.stage !in setOf(ImageCommentReadingStage.OPENING, ImageCommentReadingStage.READING,
+                ImageCommentReadingStage.CLOSING)) return null
+        if (observation && commandId == null) return ImageCommentReadinessScope(comment)
+        if (commandId.isNullOrBlank() || !comment.completed || !canExecuteAutomaticStep()) return null
+        return when (comment.stage) {
+            ImageCommentReadingStage.READING -> snapshot.detailReading?.pending?.takeIf {
+                it.requestId == commandId && it.content.request == comment.request &&
+                    it.verifyBy == null && it.dispatchedAtUptime == null
+            }?.let { ImageCommentReadinessScope(comment, it.content) }
+            ImageCommentReadingStage.CLOSING -> if (comment.closeCommandId == commandId)
+                ImageCommentReadinessScope(comment) else null
+            else -> null
+        }
+    }
+
     fun isImageCommentHeatEligible(content: BrowseContentEvidence.Image): Boolean {
         val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
         val count = content.comments as? BrowseContentCount.Known ?: return false
@@ -490,7 +514,7 @@ class AccountBrowseRuntime(
         val reading = snapshot.imageReading ?: return false
         val comment = reading.comment ?: return false
         if (comment.stage != ImageCommentReadingStage.OPENING || !comment.completed ||
-            comment.readingEvidence(content) == null || comment.request.runGeneration != currentRunGeneration() ||
+            !comment.sheetConfirmed(content) || comment.request.runGeneration != currentRunGeneration() ||
             !canExecuteAutomaticStep()) return false
         val detail = DetailReadingProgress(comment.request.runGeneration, comment.request.visitId,
             comment.request.fingerprint, pageKind = BrowsePageKind.IMAGE_VIEWER)
@@ -506,22 +530,30 @@ class AccountBrowseRuntime(
     fun imageCommentVerificationExpired(): Boolean =
         imageCommentProgress()?.let { it.deadlineAt > 0L && readingClockMs() >= it.deadlineAt } == true
 
-    fun beginImageCommentClose(content: BrowseContentEvidence.Image, verifyMs: Long): Boolean {
+    fun beginImageCommentClose(content: BrowseContentEvidence.Image, commandId: String, verifyMs: Long): Boolean {
         val snapshot = sessionStateOwner.snapshot()
         val reading = snapshot.imageReading ?: return false
         val comment = reading.comment ?: return false
-        if (comment.stage != ImageCommentReadingStage.READING || comment.readingEvidence(content) == null ||
+        if (commandId.isBlank() || comment.stage != ImageCommentReadingStage.READING || !comment.sheetConfirmed(content) ||
             snapshot.detailReading?.finished != true || !canExecuteAutomaticStep() ||
             phase != AccountBrowsePhase.DETAIL_DWELL ||
             comment.request.runGeneration != currentRunGeneration()) return false
         sessionStateOwner.update { it.copy(imageReading = reading.copy(comment = comment.copy(
-            stage = ImageCommentReadingStage.CLOSING, deadlineAt = readingClockMs() + verifyMs, closedSamples = 0))) }
+            stage = ImageCommentReadingStage.CLOSING, deadlineAt = readingClockMs() + verifyMs,
+            closedSamples = 0, closeCommandId = commandId))) }
         return true
+    }
+
+    /** Retire the exact close command as soon as its submission has a receipt.
+     * CLOSING retains only destination verification, never a reusable BACK permit. */
+    fun settleImageCommentCloseDispatch(commandId: String) = updateImageComment {
+        if (it.stage == ImageCommentReadingStage.CLOSING && it.closeCommandId == commandId)
+            it.copy(closeCommandId = null) else it
     }
 
     fun rejectImageCommentClose() = updateImageComment {
         if (it.stage == ImageCommentReadingStage.CLOSING)
-            it.copy(stage = ImageCommentReadingStage.READING, deadlineAt = 0L) else it
+            it.copy(stage = ImageCommentReadingStage.READING, deadlineAt = 0L, closeCommandId = null) else it
     }
 
     fun observeImageCommentClosed(content: BrowseContentEvidence.Image): Boolean {
@@ -596,7 +628,9 @@ class AccountBrowseRuntime(
         val readingNow = readingClockMs()
         val reading = if (content == null) null
         else ImageReadingProgress(page.fingerprint, contentRequest, tier,
-            visitId = contentRequest?.visitId ?: nextReadingVisitId()).readNext(readingNow, readingRandom)
+            visitId = contentRequest?.visitId ?: nextReadingVisitId(),
+            commentEligible = samePosition && matchingContent?.let(::isImageCommentHeatEligible) == true
+        ).readNext(readingNow, readingRandom)
         val plan = if (reading == null) {
             evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
         } else evidence?.let {

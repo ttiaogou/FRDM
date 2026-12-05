@@ -32,7 +32,8 @@ internal class MomoGesturePageReadinessInspector(
         mode: RunMode,
         albumPermit: MomoAlbumGesturePermit? = null,
         observedOwnedChildPage: Boolean = false,
-        allowLocationReturn: Boolean = false
+        allowLocationReturn: Boolean = false,
+        ownedBrowseCommentSheet: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -105,6 +106,12 @@ internal class MomoGesturePageReadinessInspector(
                     "elapsedMs=${safetyInspection.elapsedMs}；Activity=$currentActivity"
             )
         }
+
+        // The adapter supplies a live, owner-bound structural proof. This is
+        // evaluated only after the same complete popup and independent-window checks.
+        if (ownedBrowseCommentSheet && mode == RunMode.ACCOUNT_BROWSE &&
+            currentActivity == MomoAppDescriptor.FEED_IMAGE_BROWSER_ACTIVITY_CLASS
+        ) return TargetAppPageReadiness(true, "AccountBrowse: verified owned image comment sheet")
 
         // Explicit media capability only; never grant generic AI_REPLY album access.
         // All existing popup and independent-window checks above still apply.

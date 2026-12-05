@@ -1058,6 +1058,72 @@ internal class MomoPageInspector(
         return false
     }
 
+    /** Targeted structural read for an owned sheet, independent of optional payload.
+     * Each child lookup is scoped to the verified sheet root. Relative fact paths
+     * represent only the proven container ancestry, not persisted platform paths. */
+    fun readImageCommentStructure(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
+        val unknown = BrowseContentEvidence.Unknown(BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)
+        if (request.pageKind != BrowsePageKind.IMAGE_VIEWER) return BrowseContentEvidence.Unsupported
+        val handles = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        val deadline = System.nanoTime() + CONTENT_MAX_DURATION_NS
+        return try {
+            if (root.windowId != request.window.windowId ||
+                root.packageName?.toString() != request.window.packageName)
+                return BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
+            val metrics = context.resources.displayMetrics
+            val display = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
+            fun bounds(node: AccessibilityNodeInfo): ScreenRect {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                return ScreenRect(rect.left, rect.top, rect.right, rect.bottom)
+            }
+            val rootBounds = bounds(root)
+            if (!root.isVisibleToUser || rootBounds.isEmpty) return unknown
+            fun visible(scope: AccessibilityNodeInfo, id: String): List<AccessibilityNodeInfo> {
+                check(System.nanoTime() < deadline)
+                val fullId = "${request.window.packageName}:id/$id"
+                val nodes = scope.findAccessibilityNodeInfosByViewId(fullId).orEmpty()
+                handles.addAll(nodes.filter { it !== root })
+                check(nodes.size <= 8 && System.nanoTime() < deadline)
+                // Do not accept a foreign or stale view as physical evidence.
+                check(nodes.all { it.viewIdResourceName == fullId &&
+                    it.windowId == request.window.windowId &&
+                    it.packageName?.toString() == request.window.packageName })
+                return nodes.filter { it.isVisibleToUser && !bounds(it).isEmpty }
+            }
+            fun fact(node: AccessibilityNodeInfo, path: List<Int>, id: String, text: String = "") =
+                ContentNode(path, id, node.className?.toString().orEmpty().substringAfterLast('.'),
+                    text, bounds(node), visible = true)
+            val index = visible(root, "include_feed_tv_index").singleOrNull() ?: return unknown
+            val facts = mutableListOf(fact(root, emptyList(), ""),
+                fact(index, listOf(0), "include_feed_tv_index", index.text?.toString().orEmpty()))
+            val sheets = visible(root, "comment_layout")
+            val lists = visible(root, "list_view_feed_comment")
+            if (sheets.isNotEmpty() || lists.isNotEmpty()) {
+                val sheet = sheets.singleOrNull() ?: return unknown
+                val list = lists.singleOrNull() ?: return unknown
+                val nestedList = visible(sheet, "list_view_feed_comment").singleOrNull() ?: return unknown
+                if (nestedList != list || bounds(nestedList) != bounds(list)) return unknown
+                val title = visible(sheet, "comment_title_icon").singleOrNull() ?: return unknown
+                val input = visible(sheet, "feed_comment_input_layout").singleOrNull() ?: return unknown
+                facts += fact(sheet, listOf(1), "comment_layout")
+                facts += fact(nestedList, listOf(1, 0), "list_view_feed_comment")
+                facts += fact(title, listOf(1, 1), "comment_title_icon")
+                facts += fact(input, listOf(1, 2), "feed_comment_input_layout")
+            }
+            // The same structural parser proves viewport and index; structural
+            // reads deliberately report unknown counts and no scrollable payload.
+            if (System.nanoTime() >= deadline)
+                BrowseContentEvidence.Unknown(BrowseContentUnavailable.TIME_LIMIT)
+            else parseBrowseContent(request, display, facts, complete = true)
+        } catch (_: RuntimeException) {
+            BrowseContentEvidence.Unknown(BrowseContentUnavailable.NODE_READ_FAILED)
+        } finally {
+            handles.forEach { runCatching { it.recycle() } }
+        }
+    }
+
     /** An independent, complete read of relevant content. Fingerprint pruning is unchanged. */
     fun readBrowseContent(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
         val scan = scanPageFacts(root, contentRequest = request)
@@ -1277,8 +1343,12 @@ internal class MomoPageInspector(
                     (node.id in setOf("section_title", "view_comment_info", "tv_comment_content", "rv_follow_comment") ||
                         node.text in setOf("没有更多评论了", "暂无评论"))
             }
-            val relationProven = overlayRoot != null && list != null && title != null && input != null &&
-                body.isNotEmpty() && list.bounds.intersection(overlayRoot.bounds) != null &&
+            // Opening/closing requires structural sheet proof, not successful payload
+            // collection. A loading or empty sheet must still be safely closable.
+            val relationProven = overlayRoot != null && overlayRoot.kind == "FrameLayout" &&
+                list != null && list.kind == "RecyclerView" && title != null && input != null &&
+                title.bounds.bottom < input.bounds.top &&
+                list.bounds.intersection(overlayRoot.bounds) != null &&
                 title.bounds.intersection(overlayRoot.bounds) != null &&
                 input.bounds.intersection(overlayRoot.bounds) != null
             val overlay = when {
@@ -1292,8 +1362,12 @@ internal class MomoPageInspector(
                 }?.takeUnless { it.isEmpty }
             } else null
             val clipped = viewport?.let { safe -> body.filter { it.bounds.intersection(safe) != null } }.orEmpty()
-            val commentPayload = clipped.filter { it.id == "tv_comment_content" }
-            val endVisible = clipped.any { it.text in setOf("没有更多评论了", "暂无评论") }
+            val loading = viewport != null && list != null && visible.any {
+                it.below(list) && it.bounds.intersection(viewport) != null &&
+                    (it.kind == "ProgressBar" || it.text == "正在加载评论")
+            }
+            val commentPayload = if (loading) emptyList() else clipped.filter { it.id == "tv_comment_content" }
+            val endVisible = !loading && clipped.any { it.text in setOf("没有更多评论了", "暂无评论") }
             val entryNode = entrances.singleOrNull()?.takeIf { it.clickable }
             val entry = entryNode?.bounds
                 ?.intersection(windowBounds)?.takeIf { overlay == ImageCommentOverlay.CLOSED && commentLabels.size == 1 &&
@@ -1312,10 +1386,11 @@ internal class MomoPageInspector(
                 overlay = overlay,
                 commentViewport = viewport,
                 commentEntry = entry.takeUnless { conflictingAction },
-                overlayCanScroll = viewport != null && list?.scrollable == true && !endVisible,
+                overlayCanScroll = viewport != null && list?.scrollable == true &&
+                    commentPayload.isNotEmpty() && !endVisible,
                 // Only visible comment payload and row geometry; likes, sort, timestamps
                 // and underlying photo changes cannot simulate comment-list progress.
-                overlayContentSignature = viewport?.let {
+                overlayContentSignature = viewport?.takeIf { commentPayload.isNotEmpty() || endVisible }?.let {
                     signature(request, clipped.filter { node ->
                         node.id in setOf("view_comment_info", "tv_comment_content", "rv_follow_comment") ||
                             node.text in setOf("没有更多评论了", "暂无评论")

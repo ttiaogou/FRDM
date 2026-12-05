@@ -243,6 +243,10 @@ interface SocialBrowsePort {
     /** Positive physical obstruction only; independent of optional content/heat capture.
      * The caller must still use the existing page, popup and operation-authority gates. */
     fun hasImageNavigationObstruction(window: WindowRef): Boolean = false
+    /** Structural observation for an already started image-comment transaction.
+     * No payload or global write authority is implied by this read. */
+    fun readImageCommentStructure(request: BrowseContentRequest): BrowseContentEvidence =
+        BrowseContentEvidence.Unsupported
     /** Content evidence never confers UI operation permission. */
     fun readBrowseContent(request: BrowseContentRequest): BrowseContentEvidence =
         BrowseContentEvidence.Unsupported

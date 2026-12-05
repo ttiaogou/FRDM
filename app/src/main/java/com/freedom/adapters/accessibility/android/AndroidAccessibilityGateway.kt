@@ -588,35 +588,52 @@ internal class AndroidAccessibilityGateway(
         }
     }
 
-    override fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence {
+    override fun performGlobalAction(action: GlobalAccessibilityAction): GlobalActionEvidence =
+        performGlobalActionInternal(action, null, null)
+
+    override fun performGlobalAction(action: GlobalAccessibilityAction, expectedWindow: WindowRef,
+                                     commandId: String): GlobalActionEvidence {
+        if (action != GlobalAccessibilityAction.BACK || commandId.isBlank() ||
+            inspectBoundPageReadiness == null || !isWindowCurrent(expectedWindow))
+            return GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "BOUND_BACK_TARGET_UNCONFIRMED")
+        return performGlobalActionInternal(action, expectedWindow, commandId)
+    }
+
+    private fun performGlobalActionInternal(action: GlobalAccessibilityAction, expectedWindow: WindowRef?,
+                                            commandId: String?): GlobalActionEvidence {
         fun reject(reason: String) = GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, reason)
         // Lock-screen requests are a safety response to manual-review holds. Every other global
         // action changes the target UI and must pass the same current-page readiness gate.
         if (action != GlobalAccessibilityAction.LOCK_SCREEN) {
             if (!uiWriteAuthorization.permits(UiWriteScope.GLOBAL_NAVIGATION)) return reject("UI_WRITE_NOT_AUTHORIZED")
-            val readinessFailure = inspectAutonomousDispatchReadiness()
+            val readinessFailure = if (commandId == null) inspectAutonomousDispatchReadiness()
+                else inspectAutonomousDispatchReadiness(commandId)
             if (readinessFailure != null) return reject("PAGE_NOT_READY")
+            if (expectedWindow != null && !isWindowCurrent(expectedWindow)) return reject("BOUND_BACK_WINDOW_CHANGED")
         }
         if (action == GlobalAccessibilityAction.LOCK_SCREEN && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return reject("PLATFORM_ACTION_UNSUPPORTED")
         }
         val submit = {
-            val platformResult = runCatching {
-                service.performGlobalAction(
-                    when (action) {
-                        GlobalAccessibilityAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
-                        GlobalAccessibilityAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
-                        GlobalAccessibilityAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
-                        GlobalAccessibilityAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
-                        GlobalAccessibilityAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
-                        GlobalAccessibilityAction.LOCK_SCREEN -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
-                    }
-                )
+            if (expectedWindow != null && !isWindowCurrent(expectedWindow)) reject("BOUND_BACK_WINDOW_CHANGED")
+            else {
+                val platformResult = runCatching {
+                    service.performGlobalAction(
+                        when (action) {
+                            GlobalAccessibilityAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
+                            GlobalAccessibilityAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME
+                            GlobalAccessibilityAction.RECENTS -> AccessibilityService.GLOBAL_ACTION_RECENTS
+                            GlobalAccessibilityAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                            GlobalAccessibilityAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                            GlobalAccessibilityAction.LOCK_SCREEN -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
+                        }
+                    )
+                }
+                if (platformResult.getOrDefault(false))
+                    GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "PLATFORM_ACTION_ACCEPTED")
+                else GlobalActionEvidence(ActionDispatchFact.UNKNOWN,
+                    if (platformResult.isFailure) "PLATFORM_ACTION_EXCEPTION" else "PLATFORM_ACTION_REJECTED")
             }
-            if (platformResult.getOrDefault(false))
-                GlobalActionEvidence(ActionDispatchFact.PLATFORM_ACCEPTED, "PLATFORM_ACTION_ACCEPTED")
-            else GlobalActionEvidence(ActionDispatchFact.UNKNOWN,
-                if (platformResult.isFailure) "PLATFORM_ACTION_EXCEPTION" else "PLATFORM_ACTION_REJECTED")
         }
         // LOCK_SCREEN is a manual-review safety response, not an autonomous task action.
         return if (action == GlobalAccessibilityAction.LOCK_SCREEN) submit()

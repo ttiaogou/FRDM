@@ -2510,6 +2510,8 @@
       "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
       "commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack",
       "ownedImageCommentsScrollToEndThenCloseAndRestoreOriginalImageBeforeFeedBack",
+      "lowHeatWithKnownCommentsDoesNotOpenCommentSheet",
+      "structurallyOwnedLoadingSheetClosesWithoutFakingReadingCompletion",
       "unconfirmedCommentOpeningNeverAdoptsOrClosesSheet",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],

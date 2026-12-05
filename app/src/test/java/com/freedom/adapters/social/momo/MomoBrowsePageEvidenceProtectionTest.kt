@@ -87,11 +87,12 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals(ImageCommentOverlay.CLOSED, closed.overlay)
 
         val overlayNodes = listOf(
-            node(listOf(3), "comment_layout", top = 528, bottom = 1600),
-            node(listOf(3, 0), "list_view_feed_comment", top = 578, bottom = 1600, scrollable = true),
+            node(listOf(3), "comment_layout", top = 528, bottom = 1600).copy(kind = "FrameLayout"),
+            node(listOf(3, 0), "list_view_feed_comment", top = 578, bottom = 1600, scrollable = true).copy(kind = "RecyclerView"),
             node(listOf(3, 0, 0), "tv_comment_content", "sample", 600, 720),
-            node(listOf(3, 1), "comment_title_icon", top = 528, bottom = 578),
-            node(listOf(3, 2), "feed_comment_input_layout", top = 1469, bottom = 1600)
+            node(listOf(3, 1), "comment_title_icon", top = 528, bottom = 578)
+                .copy(kind = "View", bounds = ScreenRect(330, 542, 390, 550)),
+            node(listOf(3, 2), "feed_comment_input_layout", top = 1469, bottom = 1600).copy(kind = "LinearLayout")
         )
         val rich = photo("8/9", "336", "129") + overlayNodes
         val open = MomoPageInspector.parseBrowseContent(request, display, rich, true) as BrowseContentEvidence.Image
@@ -104,6 +105,24 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertEquals(1, open.overlayVisibleCommentNodes)
         assertFalse(open.overlayEndVisible)
         assertNull(open.commentEntry)
+
+        // Shape is the observed real same-window sheet, independent of successful payload.
+        val loading = MomoPageInspector.parseBrowseContent(request, display,
+            rich.filterNot { it.id == "tv_comment_content" } +
+                node(listOf(3, 0, 0), "", "正在加载评论", 600, 720).copy(kind = "ProgressBar"),
+            true) as BrowseContentEvidence.Image
+        assertEquals(ImageCommentOverlay.OPEN, loading.overlay)
+        assertEquals(open.commentViewport, loading.commentViewport)
+        assertFalse(loading.overlayCanScroll)
+        assertFalse(loading.overlayEndVisible)
+        assertNull(loading.overlayContentSignature)
+        val owner = com.freedom.features.accountbrowse.ImageCommentReadingProgress(
+            request, ImageSequencePosition(8, 9), "open", dispatched = true, completed = true)
+        assertTrue(owner.sheetConfirmed(loading))
+        assertNull(owner.readingEvidence(loading))
+        assertTrue(com.freedom.features.accountbrowse.ImageCommentReadinessScope(owner).accepts(loading))
+        assertFalse(com.freedom.features.accountbrowse.ImageCommentReadinessScope(owner, owner.readingEvidence(open)!!)
+            .accepts(loading))
 
         val stablePayload = MomoPageInspector.parseBrowseContent(request, display,
             photo("8/9", "337", "129") + overlayNodes, true) as BrowseContentEvidence.Image
@@ -431,6 +450,16 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun lowHeatWithKnownCommentsDoesNotOpenCommentSheet() {
+        verifyWorkflowReturn(openImageCard = true, knownLowHeatComments = true)
+    }
+
+    @Test
+    fun structurallyOwnedLoadingSheetClosesWithoutFakingReadingCompletion() {
+        verifyWorkflowReturn(openImageCard = true, readImageComments = true, commentBodyUnavailable = true)
+    }
+
+    @Test
     fun unconfirmedCommentOpeningNeverAdoptsOrClosesSheet() {
         verifyWorkflowReturn(openImageCard = true, readImageComments = true, unconfirmedCommentOpen = true)
     }
@@ -473,7 +502,9 @@ class AndroidBrowseWorkflowReturnTest {
         readImageComments: Boolean = false,
         unconfirmedCommentOpen: Boolean = false,
         imageEvidenceFailure: BrowseContentUnavailable? = null,
-        textEvidenceFailure: BrowseContentUnavailable? = null
+        textEvidenceFailure: BrowseContentUnavailable? = null,
+        knownLowHeatComments: Boolean = false,
+        commentBodyUnavailable: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -509,6 +540,8 @@ class AndroidBrowseWorkflowReturnTest {
         val pendingCardTerminals = mutableListOf<() -> Unit>()
         val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
         var rejectNextSchedule = false
+        lateinit var workflow: AndroidAccountBrowseWorkflow
+        var retiredCloseCommand: String? = null
         val scheduler = object : TaskScheduler {
             override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
                 if (rejectNextSchedule) {
@@ -527,14 +560,27 @@ class AndroidBrowseWorkflowReturnTest {
                 "currentGestureWindow" -> if (page == feed) feedWindow else imageWindow
                 "isWindowCurrent" -> args.single() == if (page == feed) feedWindow else imageWindow
                 "performGlobalAction" -> {
-                    val action = args.single() as GlobalAccessibilityAction
+                    val action = args[0] as GlobalAccessibilityAction
                     actions += action
                     assertEquals(GlobalAccessibilityAction.BACK, action)
                     if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
-                        assertEquals(commentScreens - 1, commentScreen)
+                        assertEquals(3, args.size)
+                        assertEquals(imageWindow, args[1])
+                        val closeId = args[2] as String
+                        val scope = requireNotNull(workflow.imageCommentReadinessScope(closeId, false))
+                        assertEquals(closeId, scope.comment.closeCommandId)
+                        assertNull(scope.scroll)
+                        assertNull(workflow.imageCommentReadinessScope("wrong-close-command", false))
+                        assertNull(workflow.imageCommentReadinessScope(null, false))
+                        retiredCloseCommand = closeId
+                        assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
                         assertEquals(2, imageIndex)
                         overlayState = ImageCommentOverlay.CLOSED
-                    } else page = feed // Only the platform result changes the visible page.
+                    } else {
+                        assertEquals(1, args.size)
+                        retiredCloseCommand?.let { assertNull(workflow.imageCommentReadinessScope(it, false)) }
+                        page = feed // Only the platform result changes the visible page.
+                    }
                     true
                 }
                 else -> error("Unexpected gateway call: $name")
@@ -564,6 +610,19 @@ class AndroidBrowseWorkflowReturnTest {
                     FeedSelectionResult(FeedCardCandidate(cardBounds, "image-card", feedWindow, cardBounds),
                         1, 0, 0, 0, "FRESH_READ", feed.fingerprint, original, observationWindow = feedWindow)
                 }
+                "readImageCommentStructure" -> {
+                    val request = args.single() as BrowseContentRequest
+                    assertEquals(imageWindow, request.window)
+                    assertTrue(readImageComments)
+                    BrowseContentEvidence.Image(
+                        request, ImageIndexReadResult.Confirmed(
+                            ImageSequencePosition(imageIndex, if (singleImage) 1 else 2),
+                            detail.fingerprint, imageWindow, viewport),
+                        BrowseContentCount.Unknown.MISSING, BrowseContentCount.Unknown.MISSING,
+                        overlayState, if (overlayState == ImageCommentOverlay.OPEN) commentViewport else null,
+                        null, false, null
+                    )
+                }
                 "readBrowseContent" -> {
                     val request = args.single() as BrowseContentRequest
                     assertEquals(imageWindow, request.window)
@@ -573,19 +632,28 @@ class AndroidBrowseWorkflowReturnTest {
                     }
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER && imageEvidenceFailure != null) {
                         BrowseContentEvidence.Unknown(imageEvidenceFailure)
+                    } else if (request.pageKind == BrowsePageKind.IMAGE_VIEWER &&
+                        commentBodyUnavailable && overlayState == ImageCommentOverlay.OPEN) {
+                        BrowseContentEvidence.Unknown(BrowseContentUnavailable.SCAN_INCOMPLETE)
                     } else if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
                         request, ImageIndexReadResult.Confirmed(
                             ImageSequencePosition(imageIndex, if (singleImage) 1 else 2), detail.fingerprint, imageWindow, viewport
                         ),
                         BrowseContentCount.Known(2),
-                        if (readImageComments) BrowseContentCount.Known(129) else BrowseContentCount.Unknown.MISSING,
+                        when {
+                            readImageComments -> BrowseContentCount.Known(129)
+                            knownLowHeatComments -> BrowseContentCount.Known(1)
+                            else -> BrowseContentCount.Unknown.MISSING
+                        },
                         overlayState,
                         if (readImageComments && overlayState == ImageCommentOverlay.OPEN) commentViewport else null,
                         if (readImageComments && overlayState == ImageCommentOverlay.CLOSED) commentEntry else null,
-                        readImageComments && overlayState == ImageCommentOverlay.OPEN && commentScreen < commentScreens - 1,
-                        if (readImageComments && overlayState == ImageCommentOverlay.OPEN) "comment-screen-$commentScreen" else null,
-                        overlayVisibleCommentNodes = if (readImageComments) 5 else 0,
-                        overlayEndVisible = readImageComments && commentScreen == commentScreens - 1
+                        readImageComments && !commentBodyUnavailable && overlayState == ImageCommentOverlay.OPEN &&
+                            commentScreen < commentScreens - 1,
+                        if (readImageComments && !commentBodyUnavailable && overlayState == ImageCommentOverlay.OPEN)
+                            "comment-screen-$commentScreen" else null,
+                        overlayVisibleCommentNodes = if (readImageComments && !commentBodyUnavailable) 5 else 0,
+                        overlayEndVisible = readImageComments && !commentBodyUnavailable && commentScreen == commentScreens - 1
                     ) else if (textEvidenceFailure != null) {
                         BrowseContentEvidence.Unknown(textEvidenceFailure)
                     } else BrowseContentEvidence.Detail(
@@ -615,7 +683,6 @@ class AndroidBrowseWorkflowReturnTest {
                 else -> error("Unexpected overlay call: $name")
             }
         }
-        lateinit var workflow: AndroidAccountBrowseWorkflow
         val gesture = strictPort(GestureApi::class.java) { name, args ->
             when (name) {
                 "captureContext" -> GestureExecutionContext(1L, args[0] as WindowRef,
@@ -636,6 +703,8 @@ class AndroidBrowseWorkflowReturnTest {
                                 assertTrue(listener.isDispatchTargetCurrent(request.id))
                                 listener.onDispatched(request.id, readingClock)
                                 overlayState = ImageCommentOverlay.OPEN
+                                assertNotNull(workflow.imageCommentReadinessScope(null, true))
+                                assertNull(workflow.imageCommentReadinessScope(request.id, false))
                             } else {
                             assertEquals(feedWindow, request.executionContext.targetWindow)
                             assertEquals(cardBounds, intent.targetBounds)
@@ -663,8 +732,21 @@ class AndroidBrowseWorkflowReturnTest {
                             assertTrue(actions.isEmpty())
                             val listener = args[1] as GestureExecutionListener
                             assertTrue(listener.isDispatchTargetCurrent(request.id))
+                            if (readImageComments) {
+                                val scope = requireNotNull(workflow.imageCommentReadinessScope(request.id, false))
+                                val fresh = social.readBrowseContent(scope.comment.request) as BrowseContentEvidence.Image
+                                assertTrue(scope.accepts(fresh))
+                                assertNull(workflow.imageCommentReadinessScope("wrong-scroll-command", false))
+                                assertNull(workflow.imageCommentReadinessScope(null, false))
+                                assertFalse(scope.accepts(fresh.copy(overlay = ImageCommentOverlay.CLOSED)))
+                                assertFalse(scope.accepts(fresh.copy(overlayContentSignature = "stale-signature")))
+                                assertFalse(scope.accepts(fresh.copy(commentViewport = ScreenRect(0, 0, 720, 1600))))
+                                assertFalse(scope.accepts(fresh.copy(index = ImageIndexReadResult.Confirmed(
+                                    ImageSequencePosition(1, 2), detail.fingerprint, imageWindow, viewport))))
+                            }
                             listener.onDispatched(request.id, readingClock)
                             if (readImageComments) {
+                                assertNull(workflow.imageCommentReadinessScope(request.id, false))
                                 assertEquals(ImageCommentOverlay.OPEN, overlayState)
                                 assertTrue(commentScreen < commentScreens - 1)
                                 commentScreen++
@@ -714,8 +796,7 @@ class AndroidBrowseWorkflowReturnTest {
             pageObservationCoordinator = PageObservationCoordinator(scheduler),
             currentRunGeneration = { 1L },
             readingClockMs = { readingClock },
-            onDiagnosticLog = diagnostics::add,
-            commentSheetRoundTripVerified = readImageComments
+            onDiagnosticLog = diagnostics::add
         )
         // Seed only the visit already opened by the preceding card-selection phase.
         // No test-driven phase transitions after this setup; the scheduled production
@@ -919,8 +1000,13 @@ class AndroidBrowseWorkflowReturnTest {
                 if (actions.isNotEmpty()) assertEquals(ImageCommentOverlay.CLOSED, overlayState)
                 step()
             }
-            assertEquals(commentScreens - 1, requests.count { it.intent is GestureIntent.VerticalSwipe })
-            assertEquals(commentScreens - 1, commentScreen)
+            assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1,
+                requests.count { it.intent is GestureIntent.VerticalSwipe })
+            assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
+            if (commentBodyUnavailable) {
+                assertTrue(diagnostics.any { it.reason == "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN" })
+                assertFalse(diagnostics.any { it.reason == "CONTENT_END_CONFIRMED" || it.reason == "STABLE_CONTENT_END" })
+            }
             assertEquals(2, imageIndex)
             assertEquals(1, imageVisits.size)
             assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_OPEN_CONFIRMED" })
@@ -930,6 +1016,10 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(diagnostics.any { it.result == "DETAIL_READING_WAIT" && it.reason == textEvidenceFailure.name })
             assertTrue(diagnostics.any { it.reason == "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN" })
             assertFalse(diagnostics.any { it.reason == "CONTENT_END_CONFIRMED" || it.reason == "STABLE_CONTENT_END" })
+        }
+        if (knownLowHeatComments) {
+            assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
+            assertEquals(1, imageContentReads)
         }
         if (imageEvidenceFailure != null) {
             assertEquals("Optional full content is read only for initial planning", 1, imageContentReads)

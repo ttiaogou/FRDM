@@ -48,6 +48,7 @@ import com.freedom.features.accountbrowse.FeedReturnVerificationPolicy
 import com.freedom.features.accountbrowse.ImageBrowsePlanningPolicy
 import com.freedom.features.accountbrowse.ImagePagingProgress
 import com.freedom.features.accountbrowse.ImageCommentReadingProgress
+import com.freedom.features.accountbrowse.ImageCommentReadinessScope
 import com.freedom.features.accountbrowse.ImageCommentReadingStage
 import com.freedom.features.accountbrowse.ports.*
 
@@ -80,8 +81,7 @@ internal class AndroidAccountBrowseWorkflow(
     private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
     private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
-    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val commentSheetRoundTripVerified: Boolean = false
+    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -2699,7 +2699,8 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         val request = GestureIntentRequest(
-            id = "accountbrowse-detail-${System.nanoTime()}",
+            id = if (commentScroll) "accountbrowse-detail-comment-scroll-${System.nanoTime()}"
+                else "accountbrowse-detail-${System.nanoTime()}",
             intent = scrollExecutor.detailReadingSwipeIntent(content.viewport, duration),
             description = "动态详情纵向阅读",
             executionContext = context
@@ -2791,6 +2792,16 @@ internal class AndroidAccountBrowseWorkflow(
             accessibilityGateway.isWindowCurrent(window)
     }
 
+    /** Read-only projection of the existing runtime owner. No additional state or lease. */
+    internal fun imageCommentReadinessScope(commandId: String?, observation: Boolean): ImageCommentReadinessScope? {
+        if (!isMonitoringRunning() || !isBrowseModeActive() || isGlobalTouchActive() ||
+            accountBrowseSession.touchActive) return null
+        if (!observation && commandId != null &&
+            commandId != activeBrowseGestureRequestId &&
+            commandId != accountBrowseRuntime.imageCommentProgress()?.closeCommandId) return null
+        return accountBrowseRuntime.imageCommentReadinessScope(commandId, observation)
+    }
+
     /** A transaction-owned sheet does not grant global READY or override popup checks. */
     private fun freshOwnedImageComment(
         page: BrowsePageEvidence,
@@ -2801,16 +2812,25 @@ internal class AndroidAccountBrowseWorkflow(
             !accessibilityGateway.isWindowCurrent(comment.request.window) ||
             socialBrowsePort.inspectPopup() != null
         ) return null
-        val evidence = readImageContent(comment.request) as? BrowseContentEvidence.Image ?: return null
-        return evidence.takeIf { comment.matches(it) && accessibilityGateway.isWindowCurrent(comment.request.window) }
+        val full = readImageContent(comment.request)
+        // A full optional scan may fail while the physical sheet remains safely
+        // identifiable. Never use this fallback for entry or a new scroll.
+        if (full is BrowseContentEvidence.Unknown && full.reason in setOf(
+                BrowseContentUnavailable.WINDOW_CHANGED, BrowseContentUnavailable.INDEPENDENT_DIALOG)) return null
+        if (full is BrowseContentEvidence.Image && (full.request != comment.request ||
+                full.index is ImageIndexReadResult.Confirmed && !comment.matches(full))) return null
+        val evidence = (full as? BrowseContentEvidence.Image)?.takeIf {
+            comment.matches(it) && it.overlay != ImageCommentOverlay.UNKNOWN
+        } ?: (socialBrowsePort.readImageCommentStructure(comment.request) as? BrowseContentEvidence.Image)
+        return evidence?.takeIf { comment.matches(it) && accessibilityGateway.isWindowCurrent(comment.request.window) }
     }
 
     private fun hasOwnedCommentSheet(page: BrowsePageEvidence): Boolean {
         val comment = accountBrowseRuntime.imageCommentProgress() ?: return false
-        if (!comment.completed || comment.stage !in setOf(ImageCommentReadingStage.OPENING,
+        if (!comment.dispatched || comment.stage !in setOf(ImageCommentReadingStage.OPENING,
                 ImageCommentReadingStage.READING, ImageCommentReadingStage.CLOSING)) return false
         val evidence = freshOwnedImageComment(page, comment) ?: return false
-        return comment.readingEvidence(evidence) != null
+        return comment.sheetConfirmed(evidence)
     }
 
     private fun freshCommentScrollTarget(content: BrowseContentEvidence.Detail, page: BrowsePageEvidence): Boolean {
@@ -2822,7 +2842,7 @@ internal class AndroidAccountBrowseWorkflow(
 
     /** Entry is admitted only once, from the completed, unobstructed original image visit. */
     private fun maybeOpenImageComments(page: BrowsePageEvidence): Boolean {
-        if (!commentSheetRoundTripVerified || accountBrowseRuntime.imageCommentProgress() != null ||
+        if (!accountBrowseRuntime.isImageCommentCandidate() || accountBrowseRuntime.imageCommentProgress() != null ||
             accountBrowseSession.imagePagingProgress?.finished != true)
             return false
         val request = imageReadingRequest(page)
@@ -2833,15 +2853,31 @@ internal class AndroidAccountBrowseWorkflow(
         val index = image.index as? ImageIndexReadResult.Confirmed ?: return false
         if (!accountBrowseRuntime.isImageCommentHeatEligible(image) || socialBrowsePort.inspectPopup() != null ||
             !accountBrowseRuntime.canExecuteAutomaticStep() || accountBrowseSession.touchActive) return false
+        if (!enableMonitorOverlayTouchPassthrough("图片评论入口")) {
+            pauseAccountBrowse("图片评论入口前触摸穿透未确认")
+            return true
+        }
         val context = gesturePolicy.captureContext(image.request.window, displayMetrics.toGestureCoordinateContext())
-            ?: return false
+        if (context == null) {
+            if (!restoreMonitorOverlayTouchPassthrough("图片评论入口上下文失效")) {
+                pauseAccountBrowse("图片评论入口上下文失效且触摸状态未恢复")
+                return true
+            }
+            return false
+        }
         val command = GestureIntentRequest(
             id = "accountbrowse-detail-comment-open-${System.nanoTime()}",
             intent = GestureIntent.Tap(bounds, bounds, COORDINATE_TAP_DURATION_MS),
             description = "图片评论只读入口",
             executionContext = context
         )
-        if (!accountBrowseRuntime.beginImageCommentOpen(image, command.id, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)) return false
+        if (!accountBrowseRuntime.beginImageCommentOpen(image, command.id, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)) {
+            if (!restoreMonitorOverlayTouchPassthrough("图片评论访问已变化")) {
+                pauseAccountBrowse("图片评论访问变化且触摸状态未恢复")
+                return true
+            }
+            return false
+        }
         val receipt = beginBrowseGesture(command.id)
         accountBrowseSession.gestureInFlight = true
         accountBrowseSession.touchStartedDuringGesture = false
@@ -2855,8 +2891,9 @@ internal class AndroidAccountBrowseWorkflow(
             val touched = accountBrowseSession.touchStartedDuringGesture || accountBrowseSession.touchEndedDuringGesture
             accountBrowseSession.touchStartedDuringGesture = false
             accountBrowseSession.touchEndedDuringGesture = false
+            val restored = restoreMonitorOverlayTouchPassthrough("图片评论入口结果")
             accountBrowseRuntime.settleImageCommentOpen(command.id, completed && !touched, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
-            if (touched) pauseAccountBrowse("评论入口执行期间发生用户操作")
+            if (touched || !restored) pauseAccountBrowse("评论入口执行期间用户操作或触摸状态恢复异常")
             else scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
         }
 
@@ -2919,14 +2956,17 @@ internal class AndroidAccountBrowseWorkflow(
             return true
         }
         val owned = accountBrowseRuntime.imageCommentProgress() ?: return true
-        val reading = owned.readingEvidence(image)
-        if (reading == null) {
-            awaitContentPageEvidence(page, "评论安全视口不可读")
+        if (!owned.sheetConfirmed(image)) {
+            awaitContentPageEvidence(page, "评论浮窗结构未确认")
             return true
         }
+        val reading = owned.readingEvidence(image)
         when (val step = accountBrowseRuntime.advanceDetailReading(
             page.fingerprint, owned.request.window, PAGE_STATE_POLL_MS,
-            { requested -> if (requested == reading.request) reading else BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED) }
+            { requested ->
+                if (requested != owned.request) BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
+                else reading ?: BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING)
+            }
         )) {
             is DetailReadingStep.Wait -> scheduleAccountBrowseStep(step.delayMs)
             is DetailReadingStep.Scroll -> dispatchDetailScroll(step.content)
@@ -2935,8 +2975,9 @@ internal class AndroidAccountBrowseWorkflow(
                 // normal gateway still independently enforces GLOBAL_NAVIGATION/READY.
                 val freshPage = socialBrowsePort.inspectPage()
                 val fresh = freshOwnedImageComment(freshPage, owned)
-                if (fresh == null || fresh.overlay != ImageCommentOverlay.OPEN ||
-                    !accountBrowseRuntime.beginImageCommentClose(fresh, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)) {
+                val closeCommandId = "accountbrowse-detail-comment-close-${System.nanoTime()}"
+                if (fresh == null || !owned.sheetConfirmed(fresh) ||
+                    !accountBrowseRuntime.beginImageCommentClose(fresh, closeCommandId, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)) {
                     awaitContentPageEvidence(freshPage, "评论关闭前原图片和浮窗未确认")
                     return true
                 }
@@ -2947,13 +2988,16 @@ internal class AndroidAccountBrowseWorkflow(
                     val finalSheet = live?.takeIf { it.stage == ImageCommentReadingStage.CLOSING &&
                         it.request.runGeneration == currentRunGeneration() }
                         ?.let { freshOwnedImageComment(socialBrowsePort.inspectPage(), it) }
-                    if (live == null || finalSheet == null || live.readingEvidence(finalSheet) == null ||
+                    if (live == null || finalSheet == null || !live.sheetConfirmed(finalSheet) ||
+                        live.closeCommandId != closeCommandId ||
                         !accountBrowseRuntime.canExecuteAutomaticStep() || accountBrowseSession.touchActive)
                         com.freedom.core.accessibility.api.GlobalActionEvidence(
                             com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED,
                             "IMAGE_COMMENT_CLOSE_TARGET_CHANGED")
-                    else accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+                    else accessibilityGateway.performGlobalAction(
+                        GlobalAccessibilityAction.BACK, live.request.window, closeCommandId)
                 }
+                accountBrowseRuntime.settleImageCommentCloseDispatch(closeCommandId)
                 if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
                     accountBrowseRuntime.rejectImageCommentClose()
                     pauseAccountBrowse("评论关闭未派发；保留事务并重新取得原安全授权")
