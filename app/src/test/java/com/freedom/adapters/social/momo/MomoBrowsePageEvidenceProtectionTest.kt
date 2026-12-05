@@ -135,7 +135,21 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true)
     }
 
-    private fun verifyWorkflowReturn(openImageCard: Boolean) {
+    @Test
+    fun twoDeferredCardTapsReacquireAndCompleteRealWorkflowThroughNextScroll() {
+        verifyWorkflowReturn(openImageCard = true, deferredTaps = 2)
+    }
+
+    @Test
+    fun rejectedCardRescanReportsFaultAndRecoversBeforeNextCardTap() {
+        verifyWorkflowReturn(openImageCard = true, deferredTaps = 2, rejectFirstRescan = true)
+    }
+
+    private fun verifyWorkflowReturn(
+        openImageCard: Boolean,
+        deferredTaps: Int = 0,
+        rejectFirstRescan: Boolean = false
+    ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
             if (openImageCard) "ImageActivity" else "DetailActivity",
@@ -147,7 +161,7 @@ class AndroidBrowseWorkflowReturnTest {
         val viewport = ScreenRect(0, 200, 720, 1400)
         val feedWindow = WindowRef(pkg, feed.activityClass, 2L, 22)
         val imageWindow = WindowRef(pkg, detail.activityClass, 3L, 21)
-        val cardBounds = ScreenRect(0, 300, 720, 1000)
+        var cardBounds = ScreenRect(0, 300, 720, 1000)
         var page = if (openImageCard) feed else detail
         var visibleSnapshot = original
         var scrollPlans = 0
@@ -156,8 +170,15 @@ class AndroidBrowseWorkflowReturnTest {
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<GlobalAccessibilityAction>()
         val callbacks = mutableListOf<() -> Unit>()
+        val pendingCardTerminals = mutableListOf<() -> Unit>()
+        val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
+        var rejectNextSchedule = false
         val scheduler = object : TaskScheduler {
             override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask {
+                if (rejectNextSchedule) {
+                    rejectNextSchedule = false
+                    throw java.util.concurrent.RejectedExecutionException("fixture rescan rejected")
+                }
                 callbacks += task
                 return ScheduledTask { callbacks.remove(task) }
             }
@@ -205,7 +226,11 @@ class AndroidBrowseWorkflowReturnTest {
             }
         }
         val overlay = strictPort(OverlayPort::class.java) { name, _ ->
-            if (name == "isMonitorAttached") false else error("Unexpected overlay call: $name")
+            when (name) {
+                "isMonitorAttached" -> false
+                "hideFirstSwipeCountdown" -> Unit
+                else -> error("Unexpected overlay call: $name")
+            }
         }
         val gesture = strictPort(GestureApi::class.java) { name, args ->
             when (name) {
@@ -220,9 +245,18 @@ class AndroidBrowseWorkflowReturnTest {
                             assertEquals(feedWindow, request.executionContext.targetWindow)
                             assertEquals(cardBounds, intent.targetBounds)
                             val listener = args[1] as GestureExecutionListener
-                            assertTrue(listener.isDispatchTargetCurrent(request.id))
-                            listener.onDispatched(request.id, 100L)
-                            page = detail
+                            assertTrue("Every new card, including a reselected one, must pass its live phase gate",
+                                listener.isDispatchTargetCurrent(request.id))
+                            if (requests.size <= deferredTaps) {
+                                // Accepted by the queue, then explicitly deferred before platform dispatch.
+                                // Deliver after execute() has returned to exercise the asynchronous terminal path.
+                                pendingCardTerminals += {
+                                    listener.onResult(GestureExecutionResult(request.id, GestureExecutionStatus.DEFERRED))
+                                }
+                            } else {
+                                listener.onDispatched(request.id, 100L)
+                                page = detail
+                            }
                         }
                         is GestureIntent.ImagePagingSwipe -> {
                             assertTrue(openImageCard)
@@ -233,8 +267,10 @@ class AndroidBrowseWorkflowReturnTest {
                         }
                         else -> error("Unexpected gesture before the next scroll is planned")
                     }
-                    (args[1] as GestureExecutionListener).onResult(
-                        GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
+                    if (request.intent !is GestureIntent.Tap || requests.size > deferredTaps) {
+                        (args[1] as GestureExecutionListener).onResult(
+                            GestureExecutionResult(request.id, GestureExecutionStatus.COMPLETED))
+                    }
                     GestureSubmission.ACCEPTED
                 }
                 else -> error("Unexpected gesture port call: $name")
@@ -252,7 +288,8 @@ class AndroidBrowseWorkflowReturnTest {
             monitorPageContext = { "" },
             onLog = {},
             pageObservationCoordinator = PageObservationCoordinator(scheduler),
-            currentRunGeneration = { 1L }
+            currentRunGeneration = { 1L },
+            onDiagnosticLog = diagnostics::add
         )
         // Seed only the visit already opened by the preceding card-selection phase.
         // No test-driven phase transitions after this setup; the scheduled production
@@ -277,10 +314,46 @@ class AndroidBrowseWorkflowReturnTest {
             callbacks.removeAt(0).invoke()
         }
         if (openImageCard) {
+            repeat(deferredTaps) { index ->
+                step()
+                assertEquals(index + 1, requests.size)
+                assertEquals((index + 1) * 2, cardSelections)
+                assertEquals(AccountBrowsePhase.WAIT_FOR_CARD_OPEN, workflow.phase)
+                assertTrue(runtime.session.gestureInFlight)
+                assertEquals(feed, page)
+                assertNull(runtime.session.cardEntryEvidence)
+                rejectNextSchedule = rejectFirstRescan && index == 0
+                pendingCardTerminals.removeAt(0).invoke()
+                assertFalse(runtime.session.gestureInFlight)
+                assertNull(runtime.session.cardEntryEvidence)
+                assertEquals("", runtime.session.sourceFingerprint)
+                assertEquals("", runtime.session.sourceSnapshot)
+                assertEquals(AccountBrowsePhase.WAIT_FOR_SAFE_CARD, workflow.phase)
+                assertTrue(actions.isEmpty())
+                cardBounds = ScreenRect(0, 310 + index * 10, 720, 1010 + index * 10)
+                if (rejectFirstRescan && index == 0) {
+                    val fault = diagnostics.single { it.result == "CONTINUATION_FAILED" }
+                    assertEquals("CARD_RESCAN_SCHEDULE_REJECTED", fault.reason)
+                    assertEquals(requests.single().id, fault.actionId)
+                    assertEquals(feedWindow.windowId, fault.windowId)
+                    assertEquals(feedWindow.generation, fault.windowGeneration)
+                    assertTrue(com.freedom.core.logging.RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(fault))
+                    assertFalse(runtime.canExecuteAutomaticStep())
+                    step() // First fresh read-only sample.
+                    assertFalse(runtime.canExecuteAutomaticStep())
+                    assertEquals(1, requests.size)
+                    step() // Second sample reopens the existing phase scheduler.
+                    assertTrue(runtime.canExecuteAutomaticStep())
+                    assertEquals(1, requests.size)
+                }
+            }
             step() // Production card selection, window-bound tap and completed callback.
-            assertEquals(2, cardSelections) // selection plus fresh dispatch admission
-            assertEquals(1, requests.size)
+            assertEquals((deferredTaps + 1) * 2, cardSelections)
+            assertEquals(deferredTaps + 1, requests.size)
             assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
+            if (!rejectFirstRescan) {
+                assertFalse(diagnostics.any { it.result == "CONTINUATION_FAILED" })
+            }
         }
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD, workflow.phase)
@@ -289,17 +362,17 @@ class AndroidBrowseWorkflowReturnTest {
         assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
         if (openImageCard) {
             step() // Production image swipe request and completed callback.
-            assertEquals(2, requests.size)
+            assertEquals(deferredTaps + 2, requests.size)
             assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
             assertTrue(actions.isEmpty())
             step() // Re-reading the unchanged index must neither count nor BACK.
             assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
-            assertEquals(2, requests.size)
+            assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
             imageIndex = 2 // New platform observation, not a business state transition.
             step()
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
-            assertEquals(2, requests.size)
+            assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
         }
         step()

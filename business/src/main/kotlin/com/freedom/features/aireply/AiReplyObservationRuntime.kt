@@ -6536,6 +6536,11 @@ class AiReplyObservationRuntime(
                         if (activeSessionGestureRequestId != request.id) return@schedule
                         activeSessionGestureRequestId = null
                         if (!currentSearchVisit()) return@schedule
+                        // A proven non-dispatch remains retryable even if this visit has
+                        // temporarily lost its write lease before the settle callback.
+                        if (result.status == GestureExecutionStatus.DEFERRED) {
+                            privateDetailSearchAttemptVisit = null
+                        }
                         if (!canPerformPrivateMessagesUiAction()) {
                             // A current visit losing write admission is not a stale callback.
                             // Retain an already-owned recovery; otherwise use its existing checkpoint lane.
@@ -6546,7 +6551,6 @@ class AiReplyObservationRuntime(
                         }
                         onLog("PRIVATE_DETAIL_SEARCH RESULT;status=${result.status.name};nextAction=FRESH_OBSERVATION")
                         if (result.status == GestureExecutionStatus.DEFERRED) {
-                            privateDetailSearchAttemptVisit = null
                             schedulePrivateDetailSearchRecheck("PRIVATE_DETAIL_SEARCH_DEFERRED")
                         } else {
                             scheduleFullInspectionAfter(0L, AiReplyPageReadPurpose.SCROLL_AFTER)

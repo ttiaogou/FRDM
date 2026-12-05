@@ -2942,6 +2942,14 @@ class RunDiagnosticsStabilityTest {
     }
 
     @Test fun browseStallRequiresExactOwnedFailureWindowAndTerminalDetailProof() {
+        verifyBrowseAdmissionIncident("CONTINUOUS_NO_PROGRESS", "PRE_DISPATCH_INVALIDATED")
+    }
+
+    @Test fun browseContinuationFailureRetainsExactSceneAndSealedEvidence() {
+        verifyBrowseAdmissionIncident("CONTINUATION_FAILED", "CARD_RESCAN_SCHEDULE_REJECTED")
+    }
+
+    private fun verifyBrowseAdmissionIncident(faultResult: String, faultReason: String) {
         val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
         val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)
         val trace = "browse-card:7:episode"
@@ -2949,7 +2957,7 @@ class RunDiagnosticsStabilityTest {
             eventType = "BROWSE_CARD_ADMISSION", level = RunLogLevel.WARN,
             category = RunLogCategory.NAVIGATION, component = "AccountBrowseRuntime",
             taskId = "ACCOUNT_BROWSE", requestGeneration = 7L, traceId = trace, requestId = trace,
-            result = "CONTINUOUS_NO_PROGRESS", reason = "PRE_DISPATCH_INVALIDATED",
+            result = faultResult, reason = faultReason,
             message = "consecutiveNoProgress=3", previousState = "WAIT_FOR_CARD_OPEN",
             packageName = window.packageName, activityClass = window.activityClass,
             windowId = window.windowId, pageGeneration = window.generation, windowGeneration = window.generation)
@@ -2978,7 +2986,7 @@ class RunDiagnosticsStabilityTest {
             selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
         val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
             window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 101L)
-        assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 7L, "PRE_DISPATCH_INVALIDATED", snapshot, 1L))
+        assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 7L, faultReason, snapshot, 1L))
         val evidence = JSONObject(RunIncidentEvidenceStore.pageEvidenceFiles(directory).single().readText())
             .getJSONObject("evidence")
         assertEquals("incident-1", evidence.getString("incidentId"))
@@ -3008,6 +3016,13 @@ class RunDiagnosticsStabilityTest {
         assertEquals("TRIGGER_WINDOW_NOT_CURRENT", JSONObject(File(directory,
             "incidents/incident-3/node_tree_status.json").readText()).getString("reason"))
         assertEquals(1L, store.stats.resolved)
+        if (faultResult == "CONTINUATION_FAILED") {
+            RunIncidentAiExport.writeSealedRun(directory, "run", 100L, 200L, "ACCOUNT_BROWSE", "STOPPED")
+            val sealed = JSONObject(File(directory, "incidents/incident-1/evidence.json").readText())
+            assertEquals("CAPTURED", sealed.getJSONObject("screenshot").getString("status"))
+            assertTrue(File(directory, "ai_evidence/manifest.json").isFile)
+            assertTrue(File(directory, "ai_evidence/incident_index.jsonl").readText().contains("incident-1"))
+        }
     }
 
     @Test fun scopedFaultIngressAndWindowOnlyExportCoverAllThreeBusinessOwners() {

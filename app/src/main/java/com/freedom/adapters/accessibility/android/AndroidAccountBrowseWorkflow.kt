@@ -2354,6 +2354,20 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.ignoreManualEventsUntil = 0L
         accountBrowseSession.gestureInFlight = true
         val receipt = beginBrowseGesture(tap.request.id)
+        val cardRun = currentRunGeneration()
+        val cardEpoch = browseCallbackEpoch
+        fun recoverCardContinuation(reason: String) {
+            if (!isCurrentBrowseCallback(cardRun, cardEpoch) ||
+                accountBrowsePhase == AccountBrowsePhase.IDLE ||
+                accountBrowseRuntime.isRecoveryWriteBlocked()
+            ) return
+            // Report only an actual lost continuation, not an ordinary pre-dispatch delay.
+            // The existing card episode and ingress gate bind evidence to the live window.
+            accountBrowseRuntime.recordCardAdmissionBlocked(
+                emptySet(), runCatching { accessibilityGateway.currentGestureWindow() }.getOrNull(),
+                actionId = tap.request.id, continuationFailure = reason)
+            pauseAccountBrowse("动态卡片续接失败；交由统一只读恢复：$reason")
+        }
         val admissionInvalidationReported = java.util.concurrent.atomic.AtomicBoolean(false)
         val submission = runCatching {
             gesturePolicy.execute(tap.request, object : GestureExecutionListener {
@@ -2389,6 +2403,7 @@ internal class AndroidAccountBrowseWorkflow(
                 activeBrowseGestureRequestId = null
                 accountBrowseSession.gestureInFlight = false
                 if (accountBrowsePhase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || !isMonitoringRunning()) {
+                    recoverCardContinuation("CARD_TERMINAL_PHASE_MISMATCH")
                     return
                 }
                 if (result.status != GestureExecutionStatus.COMPLETED) accountBrowseRuntime.clearCardEntryEvidence()
@@ -2403,7 +2418,9 @@ internal class AndroidAccountBrowseWorkflow(
                     accountBrowseSession.sourceSnapshot = ""
                     accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
                     log("动态卡片点击在平台派发前延期；丢弃旧坐标，等待重新扫描，不标记卡片失败")
-                    scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
+                    runCatching { scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS) }.onFailure {
+                        recoverCardContinuation("CARD_RESCAN_SCHEDULE_REJECTED")
+                    }
                     return
                 }
                 if (result.status != GestureExecutionStatus.COMPLETED) {
@@ -2444,7 +2461,9 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.sourceSnapshot = ""
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD
             log("动态卡片点击因页面暂时被遮挡而延期；丢弃旧坐标，稍后重新扫描可安全打开的卡片")
-            scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
+            runCatching { scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS) }.onFailure {
+                recoverCardContinuation("CARD_RESCAN_SCHEDULE_REJECTED")
+            }
             return
         }
         if (submission != GestureSubmission.ACCEPTED) {

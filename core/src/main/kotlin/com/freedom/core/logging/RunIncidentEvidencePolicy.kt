@@ -73,6 +73,7 @@ object RunIncidentEvidencePolicy {
             event.pageGeneration != null && event.pageGeneration == event.windowGeneration
 
     private const val BROWSE_CARD_ADMISSION = "BROWSE_CARD_ADMISSION"
+    private val browseAdmissionFaultResults = setOf("CONTINUOUS_NO_PROGRESS", "CONTINUATION_FAILED")
 
     private fun isBrowseAdmissionIdentity(component: String, eventType: String, taskId: String?,
                                           generation: Long?, trace: String?): Boolean =
@@ -83,13 +84,13 @@ object RunIncidentEvidencePolicy {
     fun isBrowseAdmissionTrigger(input: RunDiagnosticInput): Boolean =
         isBrowseAdmissionIdentity(input.component, input.eventType, input.taskId,
             input.requestGeneration, input.traceId) &&
-            input.level == RunLogLevel.WARN && input.result == "CONTINUOUS_NO_PROGRESS"
+            input.level == RunLogLevel.WARN && input.result in browseAdmissionFaultResults
 
     fun isBrowseAdmissionTrigger(event: RunDiagnosticEvent): Boolean =
         event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
             isBrowseAdmissionIdentity(event.component, event.eventType, event.taskId,
                 event.requestGeneration, event.traceId) &&
-            event.level == RunLogLevel.WARN && event.result == "CONTINUOUS_NO_PROGRESS"
+            event.level == RunLogLevel.WARN && event.result in browseAdmissionFaultResults
 
     /** The producer's actual scan/failure window must still match at owned ingress.
      * Never acquire a replacement window for a missing/stale scan. */

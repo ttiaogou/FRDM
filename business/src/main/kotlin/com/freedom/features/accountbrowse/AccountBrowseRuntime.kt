@@ -109,9 +109,12 @@ class AccountBrowseRuntime(
         stages: Set<FeedCardAdmissionStage>,
         window: WindowRef?,
         selection: FeedSelectionResult? = null,
-        actionId: String? = null
+        actionId: String? = null,
+        continuationFailure: String? = null
     ) {
-        if (stages.isEmpty() || !isSessionEnabled() || isTouchActive()) return
+        if ((stages.isEmpty() && continuationFailure == null) ||
+            !isSessionEnabled() || isTouchActive()
+        ) return
         val run = currentRunGeneration()
         val cycleOrigin = runCatching { captureCycleOrigin("ACCOUNT_BROWSE", run) }.getOrNull()
         val input = synchronized(this) {
@@ -119,17 +122,22 @@ class AccountBrowseRuntime(
             val count = ((prior?.count ?: 0) + 1).coerceAtMost(999)
             val trace = prior?.trace ?: "browse-card:$run:${java.util.UUID.randomUUID()}"
             cardAdmissionEpisode = CardAdmissionEpisode(run, trace, count)
-            val reason = stages.map { it.name }.sorted().joinToString("+")
-            // Only the threshold crossing opens the incident; further observations are
-            // context for the same episode, not new capture requests.
-            val trigger = count == 3
+            val reason = continuationFailure ?: stages.map { it.name }.sorted().joinToString("+")
+            // A bounded ordinary retry is not a stall. A real continuation failure,
+            // such as rejection of the rescan scheduler, needs evidence immediately.
+            // It belongs to this same episode and is resolved only by existing detail proof.
+            val trigger = count == 3 || continuationFailure != null
             RunDiagnosticInput(
                 eventType = "BROWSE_CARD_ADMISSION", component = "AccountBrowseRuntime",
                 level = if (trigger) RunLogLevel.WARN else RunLogLevel.INFO,
                 category = RunLogCategory.NAVIGATION, taskId = "ACCOUNT_BROWSE",
                 requestGeneration = run, traceId = trace, requestId = trace, actionId = actionId,
                 previousState = phase.name, currentState = phase.name,
-                result = if (trigger) "CONTINUOUS_NO_PROGRESS" else "RETRY_PENDING", reason = reason,
+                result = when {
+                    continuationFailure != null -> "CONTINUATION_FAILED"
+                    trigger -> "CONTINUOUS_NO_PROGRESS"
+                    else -> "RETRY_PENDING"
+                }, reason = reason,
                 message = "Browse card admission: stages=$reason; consecutiveNoProgress=$count;" +
                     " inspected=${selection?.inspectedCount}; unconfirmed=${selection?.unconfirmedCount};" +
                     " incomplete=${selection?.incompleteCount}; noSafeRegion=${selection?.noSafeRegionCount}",
