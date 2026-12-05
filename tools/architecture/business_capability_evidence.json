@@ -2504,6 +2504,9 @@
     ],
     "AndroidBrowseWorkflowReturnTest": [
       "detailReturnRequiresFreshMatchingFeedBeforeNextScroll",
+      "projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow",
+      "projectedSameWindowSingleImageReadsWithoutGestureWindow",
+      "lateHeatOpensCommentsWithoutRestartingImageVisit",
       "textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn",
       "richTextContinuesPastFormerTimeAndSwipeLimitsUntilContentEnd",
       "twoCompletedMotionlessProbesWithStableContentConfirmEndWithoutCountingSwipes",
@@ -2521,6 +2524,7 @@
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
+      "productionProjectionCarriesCurrentWindowOnlyForPositiveObservation",
       "imageContentDistinguishesUnknownCountsAndOverlayObstruction",
       "textContentCountsOnlyClippedBodyAndIdentifiedCommentRows",
       "anonymousDetailCommentsRemainReadableWhenTitleScrollsAway",

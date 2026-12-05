@@ -454,6 +454,21 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow() {
+        verifyWorkflowReturn(
+            openImageCard = false, scrollText = true, parseVisibleDetail = true, missingAuxWindowDuringContent = true
+        )
+    }
+
+    @Test
+    fun projectedSameWindowSingleImageReadsWithoutGestureWindow() {
+        verifyWorkflowReturn(
+            openImageCard = true, singleImage = true, knownLowHeatComments = true,
+            missingAuxWindowDuringContent = true, samePhysicalWindow = true
+        )
+    }
+
+    @Test
     fun textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn() {
         verifyWorkflowReturn(openImageCard = false, scrollText = true)
     }
@@ -565,11 +580,17 @@ class AndroidBrowseWorkflowReturnTest {
         knownLowHeatComments: Boolean = false,
         commentBodyUnavailable: Boolean = false,
         missingAuxWindowAfterImagePlan: Boolean = false,
-        heatArrivesAfterPlanning: Boolean = false
+        heatArrivesAfterPlanning: Boolean = false,
+        parseVisibleDetail: Boolean = false,
+        missingAuxWindowDuringContent: Boolean = false,
+        samePhysicalWindow: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val feedWindow = WindowRef(pkg, "MainActivity", 2L, 22)
-        val imageWindow = WindowRef(pkg, if (openImageCard) "ImageActivity" else "DetailActivity", 3L, 21)
+        val imageWindow = WindowRef(
+            pkg, if (openImageCard) "ImageActivity" else "DetailActivity", 3L,
+            if (samePhysicalWindow) feedWindow.windowId else 21
+        )
         val detail = projectObservedBrowsePage(imageWindow,
             if (openImageCard) BrowsePageKind.IMAGE_VIEWER else BrowsePageKind.DETAIL,
             "detail-window", 100, "FRESH_READ")
@@ -591,6 +612,27 @@ class AndroidBrowseWorkflowReturnTest {
         var textScreen = 0
         var commentScreen = 0
         val commentScreens = 7
+        fun readVisibleDetail(request: BrowseContentRequest): BrowseContentEvidence {
+            fun node(path: List<Int>, kind: String, top: Int, bottom: Int, text: String = "",
+                     id: String = "", clickable: Boolean = false, scrollable: Boolean = false) =
+                MomoPageInspector.ContentNode(path, id, kind, text, ScreenRect(0, top, 720, bottom),
+                    clickable = clickable, scrollable = scrollable)
+            val nodes = listOf(
+                node(emptyList(), "FrameLayout", 0, 1600),
+                node(listOf(0), "RecyclerView", 200, 1520, scrollable = true),
+                node(listOf(0, 0), "ViewGroup", 200, 500),
+                node(listOf(0, 0, 0), "TextView", 200, 340, "screen-$textScreen"),
+                node(listOf(0, 1), "ViewGroup", 600, 840, id = "view_comment_info"),
+                node(listOf(0, 1, 0), "TextView", 640, 740, "comment-$textScreen", id = "tv_comment_content"),
+                MomoPageInspector.ContentNode(listOf(1), "", "FrameLayout", "", ScreenRect(500, 1400, 720, 1480),
+                    clickable = true),
+                MomoPageInspector.ContentNode(listOf(1, 0), "", "ViewGroup", "", ScreenRect(510, 1410, 700, 1470)),
+                MomoPageInspector.ContentNode(listOf(1, 0, 0), "", "ImageView", "", ScreenRect(530, 1420, 570, 1460)),
+                MomoPageInspector.ContentNode(listOf(1, 0, 1), "", "TextView", "评论", ScreenRect(580, 1420, 680, 1460))
+            ) + if (textScreen == textScreens - 1)
+                listOf(node(listOf(0, 2), "TextView", 900, 950, "没有更多评论了")) else emptyList()
+            return MomoPageInspector.parseBrowseContent(request, ScreenRect(0, 0, 720, 1600), nodes, true)
+        }
         val commentEntry = ScreenRect(420, 1400, 510, 1490)
         val commentViewport = ScreenRect(0, 578, 720, 1469)
         val scheduledDelays = mutableListOf<Long>()
@@ -619,6 +661,7 @@ class AndroidBrowseWorkflowReturnTest {
                 "displayMetrics" -> DisplayMetricsSnapshot(720, 1600, 2f)
                 "currentGestureWindow" -> when {
                     page == feed -> feedWindow
+                    missingAuxWindowDuringContent -> null
                     missingAuxWindowAfterImagePlan && imageContentReads > 0 -> null
                     else -> imageWindow
                 }
@@ -729,7 +772,8 @@ class AndroidBrowseWorkflowReturnTest {
                         overlayEndVisible = readImageComments && !commentBodyUnavailable && commentScreen == commentScreens - 1
                     ) else if (textEvidenceFailure != null) {
                         BrowseContentEvidence.Unknown(textEvidenceFailure)
-                    } else BrowseContentEvidence.Detail(
+                    } else if (parseVisibleDetail) readVisibleDetail(request)
+                    else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
                         canContinue = scrollText && textScreen < textScreens - 1,
                         endVisible = textScreen == textScreens - 1,
@@ -1018,7 +1062,14 @@ class AndroidBrowseWorkflowReturnTest {
             step() // Read current content and wait according to the initial score.
             if (textEvidenceFailure != null) step() // One bounded retry before safe fallback.
 
-            assertTrue(scheduledDelays.last() in if (textEvidenceFailure == null) 6_000L..10_000L else 2_000L..4_000L)
+            val detailDelay = if (textEvidenceFailure != null || parseVisibleDetail) 2_000L..4_000L else 6_000L..10_000L
+            assertTrue(scheduledDelays.last() in detailDelay)
+            if (parseVisibleDetail) {
+                val reading = diagnostics.single { it.result == "DETAIL_READING_WAIT" }
+                assertEquals("PARTIAL", reading.reason)
+                assertTrue(reading.inputOriginEvidence.orEmpty().contains("tier=SIMPLE"))
+                assertTrue(reading.inputOriginEvidence.orEmpty().contains("countKnown=false"))
+            }
             assertTrue(requests.isEmpty())
             assertTrue(actions.isEmpty())
             if (scrollText) {
@@ -1030,7 +1081,7 @@ class AndroidBrowseWorkflowReturnTest {
                 if (textChanges) {
                     textScreen = 1
                     step() // Proof of new content triggers another reading interval.
-                    assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+                    assertTrue(scheduledDelays.last() in detailDelay)
                     assertTrue(actions.isEmpty())
                     while (textScreen < textScreens - 1) {
                         step()
@@ -1038,7 +1089,7 @@ class AndroidBrowseWorkflowReturnTest {
                         assertTrue(actions.isEmpty())
                         textScreen++
                         step()
-                        assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+                        assertTrue(scheduledDelays.last() in detailDelay)
                         assertTrue(actions.isEmpty())
                     }
                 } else if (bottomNoMotion) {

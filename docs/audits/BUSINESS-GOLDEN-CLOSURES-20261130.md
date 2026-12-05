@@ -270,3 +270,25 @@
 - 用户授权调整评论子业务契约：未触发评论时保留 PP 原详情返回；触发时原丰富度、入口动作收据及安全区域阅读保留，结束后交还同一主详情 BACK，不再要求独立关闭评论或关闭样本。已确认自动打开的同一 visit 仅复用原窗口绑定授权执行主 BACK；用户操作撤销归属；真实未归属遮挡、独立弹窗、旧代次、未确认动作及返回列表位置不符仍由原安全门禁阻断。图片专用正面遮挡判断限于尚待翻阅的图片，不参与已完成阅读的 BACK 或统一恢复样本。视频原返回链不变。
 - 现有 AndroidBrowseWorkflowReturnTest 支撑 G-BROWSE：低热单图且辅助活动窗口不可用时走主返回、已确认评论安全滑动至底部后单次主 BACK、评论正文缺失不伪称读到底、实际遮挡及未确认打开不误执行、原位置确认后才继续。旧两次 BACK 契约经授权替换为单次主 BACK；原真实遮挡、滚动结果、操作权限及位置确认保护保留。同步现有 A04 结构检查及能力证据映射，不新增文件或测试入口。
 - 目标 CI PENDING；设备 NOT_RUN。夹具模拟一次系统 BACK 返回原列表，不证明真实 Android 在评论展开时 GLOBAL_ACTION_BACK 的行为；必须真机核实。未执行独立退化注入。
+
+## G-BROWSE 动态浏览子业务职责与丰富度采集
+
+- B03 仍使用 `BrowseGoldenClosureTest` 主入口。现有 `AndroidBrowseWorkflowReturnTest` 组合生产投影、普通详情内容解析、无辅助手势窗口、SIMPLE 停留、真实滑动收据与新屏、单主 Back、原列表位置验证。另有同窗口单图与迟到热度用例；`MomoDynamicDetailFingerprintPolicyTest` 覆盖生产投影、部分结构证据和安全视口负例。
+- 代表性退化与各阶段 CI 见治理检查点。当前证据来自自动化夹具和真实生产调用点。设备验收见 DB-BROWSE-DEVICE。
+
+| 验收项 | 自动化证据 |
+| --- | --- |
+| V01 | `productionProjectionCarriesCurrentWindowOnlyForPositiveObservation`、A04 生产调用接线、DB-D 两项组合回归 |
+| V02 | `projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow`、`projectedSameWindowSingleImageReadsWithoutGestureWindow`、A04 只读与写权边界 |
+| V03 | `projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow`、`anonymousDetailCommentsRemainReadableWhenTitleScrollsAway` |
+| V04 | `textContentCountsOnlyClippedBodyAndIdentifiedCommentRows`、`imageContentDistinguishesUnknownCountsAndOverlayObstruction` |
+| V05 | `unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd`、普通详情解析的加载及跨窗口负例 |
+| V06 | `lateHeatOpensCommentsWithoutRestartingImageVisit`、`lowHeatWithKnownCommentsDoesNotOpenCommentSheet`、`longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex` |
+| V07 | `ownedImageCommentsScrollToEndThenUseSingleDetailBack` |
+| V08 | `structurallyOwnedLoadingSheetReturnsWithoutFakingReadingCompletion`、`unconfirmedCommentOpeningNeverAdoptsOrClosesSheet`、评论回调及错误命令范围断言 |
+| V09 | `overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe`、`commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack`、`commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval` |
+| V10 | B03 主入口的动态内容恢复与视频分支、`productionProjectionCarriesCurrentWindowOnlyForPositiveObservation`、A04 媒体父详情保护 |
+| V11 | B03 错误目标与租约负例、A04 真实独立窗口与弹窗扫描断言、动作回调窗口当前性退化 |
+| V12 | `commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval`、B03 中断后验证及 A06 检查点隔离 |
+| V13 | `detailReturnRequiresFreshMatchingFeedBeforeNextScroll`、A06 原位置双样本及重复 Back 退化 |
+| V14 | 两项无手势窗口组合回归及 `unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd`、`commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval` 中的质量、原因和访问关联断言 |
