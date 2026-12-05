@@ -1,6 +1,7 @@
 # BLR — 全业务执行活性与统一异常恢复闭环专项
 
-> ACTIVE | 当前检查点 BLR-A / PENDING
+> ACTIVE | 当前检查点 BLR-B/C / IN_PROGRESS
+> BLR-A 完成基线：2956d3dd91337b75cee82afca53270cd9d9bc734；远端 origin/PP-DEV 同步；工作区初始干净
 > 仓库：ttiaogou/FRDM；唯一施工分支：PP-DEV；不得修改 PP。
 > 前期定向源码审计基线：f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002（PSC-H）。
 > 方案发布前核对 HEAD：a1fde299efbf3dfe8da1d732f7b3622078059278（fix: preserve stop revocation across failed authorization commit and process restart）。
@@ -154,15 +155,28 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 
 | 阶段 | 状态 | 实际证据 / commit / 验证 / 下一步 |
 |---|---|---|
-| BLR-A | PENDING | 接收 Chat 已审计成果；锁定当前HEAD，仅核对相关差异并补齐未覆盖调用点 |
-| BLR-B | PENDING | 待A裁决；DB-01/02与C同批 |
-| BLR-C | PENDING | 待A裁决 |
-| BLR-D | PENDING | 待A裁决 |
-| BLR-E | PENDING | 待A裁决 |
-| BLR-F | PENDING | 待A裁决；解锁根因未证实 |
-| BLR-G | PENDING | 待A裁决 |
-| BLR-H | PENDING | 待生产修复及独立退化证据 |
-| BLR-I | PENDING | CI/设备未执行 |
+| BLR-A | VERIFIED | HEAD 2956d3dd91337b75cee82afca53270cd9d9bc734；前期基线 f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002 至当前，仅 MonitorStore 停止撤权生产修复影响生命周期保护；其余 BLR 源码锚点未变，继承此前审计。基线完整 CI 47503287093 SUCCESS（架构、全模块测试/业务证据、两 APK；CodeQL/发布按 PP-DEV workflow 条件 SKIPPED）。剩余调用链补审与裁决见本节覆盖台账。
+| BLR-B | IN_PROGRESS | DB-01/02 CONFIRMED；与 C 同批，当前未提交。 |
+| BLR-C | IN_PROGRESS | XR-01 CONFIRMED；只处理回调排队拒绝后的请求槽清理与现有恢复交接。 |
+| BLR-D | PENDING | DB-03 CONFIRMED；待 B/C 完整 CI 后修改。 |
+| BLR-E | PENDING | DB-04 CONFIRMED；XR-03 异常轮询需最小修复/其余延期。 |
+| BLR-F | PENDING | 共享生命周期/停止链复核；解锁事故根因未证实。 |
+| BLR-G | PENDING | 复用既有统一诊断，核实修复点是否已有可定位证据。 |
+| BLR-H | PENDING | 使用现有黄金入口及架构测试，补独立退化断言。 |
+| BLR-I | PENDING | CI/设备待最终执行；当前环境无 adb/连接设备能力。 |
+
+### BLR-A 覆盖台账与裁决（基线 2956d3dd91337b75cee82afca53270cd9d9bc734）
+
+| ID/路径 | 覆盖来源 | 触发→终态/后续所有者 | 裁决、修复与验证映射 |
+|---|---|---|---|
+| DB-01/02 动态安全卡重选、`openVisibleFeedCard`、派发证据 | INHERITED f34dac3；相关实现差异复核未变 | WAIT_FOR_SAFE_CARD → 新鲜候选/安全坐标命令 → 统一手势；Runtime 阶段门禁与 `recordCardEntryDispatch` 要求 WAIT_FOR_CARD_OPEN。重选路径缺阶段迁移使准入自相冲突；第二次延期无法重新到真实派发点 | CONFIRMED；B/C 同批，在有效手势命令准备后、统一手势提交前调用现有 Runtime 阶段迁移；延期回退继续清旧证据并重新扫描。测试落点 BrowseGoldenClosureTest 与现有 A05 架构检测 |
+| DB-03 动态恢复事件/长退避 | INHERITED 根因 + SUPPLEMENTED RecoveryScheduler、PageObservationCoordinator、RunSessionCoordinator 与 AccountBrowse route 接线 | 当前 Activity READY 精确租约回调触发新鲜只读读取；同事务 `RecoveryScheduler.begin()` 保留已挂定时器/backoff，首个稳定样本无法重排 30s timer | CONFIRMED；D 复用现有 scheduler，在业务已验证的恢复观察样本后重置并安排现有快速稳定验证；错页/触摸/旧代次不触发；现有 RecoverySchedulerTest 与 BrowseGoldenClosureTest |
+| DB-04 `AndroidAccountBrowseWorkflow.obtainTargetPageOrPause` | INHERITED + 调用者复核 | window unavailable 只排 300ms 普通步骤，未建统一恢复检查点；恢复/服务重连另有 owner 但该分支未进入 | CONFIRMED；E 经现有 `pauseAccountBrowse`/`AccountBrowseRuntime.requestRecovery` 保存检查点并进入只读恢复，不改局部正常轮询参数；现有浏览恢复测试及 A05 检测 |
+| XR-01 私聊详情搜索 gesture terminal 调度 | INHERITED + GestureExecutionCoordinator `notify` 边界复核 | terminal 回调内 `scheduler.schedule` 可抛 RejectedExecutionException；`notify` 隔离回调异常后，active request id 与同 visit attempt 槽保留，阻止后续搜索/正常结算 | CONFIRMED；C 在现有业务 owner 精确清请求槽，保持已派发结果不重放，并移交 `recoverTransientPrivateGesture` 的统一检查点观察；已有 PrivateMessagesGoldenClosureTest / RuntimeProtectionTest，补拒绝注入 |
+| XR-02 READY 与显式观察计时器竞争 | SUPPLEMENTED `requestPageRouteObservation`、受保护 send/private inspection 与 coordinator READY exact-lease | READY 仅请求新鲜读取；既有显式发送/关键滚动复查被保护，入口重试有明确针对性唤醒；普通 timer 有界且仍负责后续观察 | NO_DEFECT（无已证实丢失责任）；保留，不做无差别取消 |
+| XR-03 私聊图片/拦截子事务 500ms观察 | SUPPLEMENTED `runPrivateFollowUpObservation` 及 `MomoPrivateFollowUpController` 进度契约 | `observe()` 异常会每 500ms固定再读；ACTIVE/用户触摸也用同间隔。ACTIVE 属事务进行态，修改整体节律可能破坏快速平台确认；异常分支没有既有失败计数 owner | 异常固定轮询 CONFIRMED，先在 E 检查现有恢复所有者能否承接；若必须新增权威状态或无可证明的升级条件则 DEFERRED。ACTIVE 快轮询 RETAIN；无节律变更授权/证据不作宽泛调整 |
+| XR-04 招呼/私聊其余终态及浏览导航/滑动/媒体 | SUPPLEMENTED 按生产源码及现行闭环入口定向核对 | 入口/行手势已通过各 owner 的结果分类、事务槽、页面/租约条件决定下一步；主动切换、未知派发、未知发送走现有只读恢复/核验；浏览导航及图片/返回分阶段验证 | 对已查看调用点 NO_DEFECT/INHERITED；条件及未遍历资源生命周期不作“全仓已证”表述，具体阶段仅处理新增确证同类缺口 |
+| 生命周期/服务/用户停止 | RECHECKED 2956 与 f34 基线差异；BP-007/010/011、AIOBS-002/006 保持既有治理证据 | service disconnect 使旧代次/操作权失效并保留业务检查点；用户停止进入既有显式撤权；最新 MonitorStore 停止 marker 作为负向回归保护 | NO_DEFECT 新增施工；保留 MonitorStore 语义与现有 RunSessionLifecycleProtectionTest；设备进程重启与双持久化同时失败仍为原治理待验，不在 BLR 擅改 |
 
 覆盖台账最小行格式：ID | 主/子业务 | 路径:符号 | 阶段/身份 | 触发及终态 | 后续所有者 | 审计来源/基线（INHERITED、RECHECKED、SUPPLEMENTED） | 缺陷证据及可达性 | 裁决 | 修复commit | 测试映射/证据等级 | 未验证项。
 每一未完成项必须有明确原因和下一步，不能用“整体正常”代替逐项裁决。相关长期台账使用现有落点，不制造空壳或重复文件。

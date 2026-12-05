@@ -1021,6 +1021,61 @@ class FloatingWindowLifecycleBoundaryTest(unittest.TestCase):
 
 class BrowseRecoveryBoundaryTest(unittest.TestCase):
     """Browse protection preserved from 19ab986."""
+
+    def test_reselected_safe_card_enters_dispatch_phase_and_deferral_rescans(self):
+        path = ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
+        source = path.read_text(encoding="utf-8")
+        body = source.split("private fun openVisibleFeedCard() {", 1)[-1].split(
+            "private fun resumeFeedReturnIfConfirmed(", 1)[0]
+
+        def has_dispatch_transition(text):
+            if "if (tap == null) {" not in text:
+                return False
+            if "if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {\n            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN\n        }" not in text:
+                return False
+            transition = "if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {\n            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN\n        }"
+            return text.index("if (tap == null) {") < text.index(transition) < text.index(
+                "gesturePolicy.execute(tap.request")
+
+        self.assertTrue(has_dispatch_transition(body),
+                        "Fresh safe command must enter the existing dispatch phase before execute")
+        callback = body.split("override fun onResult(result: GestureExecutionResult)", 1)[-1].split(
+            "})\n        }.getOrDefault(GestureSubmission.REJECTED)", 1)[0]
+        deferred = callback.split("if (result.status == GestureExecutionStatus.DEFERRED) {", 1)[-1].split(
+            "if (result.status != GestureExecutionStatus.COMPLETED)", 1)[0]
+        self.assertIn("clearCardEntryEvidence()", callback)
+        for token in ("sourceFingerprint = \"\"", "sourceSnapshot = \"\"",
+                      "WAIT_FOR_SAFE_CARD", "scheduleAccountBrowseStep("):
+            self.assertIn(token, deferred)
+
+        # A representative return to the old self-invalidating state must fail this guard.
+        degraded = body.replace("accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN",
+                                "accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD", 1)
+        self.assertFalse(has_dispatch_transition(degraded))
+
+    def test_private_detail_search_settle_rejection_releases_only_its_request_and_recovers(self):
+        path = ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        source = path.read_text(encoding="utf-8")
+        body = source.split("private fun trySearchUnreadPrivateDetail(", 1)[-1].split(
+            "private fun privateDetailSearchEligible(", 1)[0]
+        callback = body.split("gesturePolicy.execute(request) { result ->", 1)[-1].split(
+            "val submission = runCatching", 1)[0]
+
+        def has_rejection_handoff(text):
+            return all(token in text for token in (
+                "val settleScheduled = runCatching", "if (settleScheduled.isFailure)",
+                "activeSessionGestureRequestId = null",
+                "result.status == GestureExecutionStatus.DEFERRED",
+                "privateDetailSearchAttemptVisit = null",
+                'recoverTransientPrivateGesture("PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED")'))
+
+        self.assertTrue(has_rejection_handoff(callback),
+                        "Rejected callback scheduling must release the request and hand off recovery")
+        degraded = callback.replace(
+            'recoverTransientPrivateGesture("PRIVATE_DETAIL_SEARCH_SETTLE_SCHEDULE_REJECTED")',
+            'onLog("rejected")')
+        self.assertFalse(has_rejection_handoff(degraded),
+                         "Removing recovery handoff must be caught by this independent boundary")
     # AccountBrowseManualHandoffBoundaryTest#obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent
     def test_obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent(self):
         self.assertFalse((ROOT / "core/src/main/kotlin/com/freedom/core/runtime/TieredManualHandoffQuietPeriod.kt").exists())

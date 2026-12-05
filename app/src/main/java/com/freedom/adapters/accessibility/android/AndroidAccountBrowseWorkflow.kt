@@ -2342,6 +2342,12 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(SAFE_CARD_RECHECK_INTERVAL_MS)
             return
         }
+        // A reselected card is now backed by a fresh safe target and a prepared
+        // unified gesture command. Move through the existing Runtime phase owner
+        // before the dispatcher checks its WAIT_FOR_CARD_OPEN admission contract.
+        if (accountBrowsePhase == AccountBrowsePhase.WAIT_FOR_SAFE_CARD) {
+            accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN
+        }
         accountBrowseSession.programmaticActionLabel = "Freedom COORDINATE_TAP 动态卡片"
         // The queue/pre-dispatch delay is not a click feedback window. Only the
         // platform ledger may identify this card click as our own action.
