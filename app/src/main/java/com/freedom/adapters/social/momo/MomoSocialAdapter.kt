@@ -1076,6 +1076,28 @@ internal class MomoSocialAdapter(
             } ?: ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.WINDOW_NOT_CONFIRMED)
         }.getOrElse { ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED) }
 
+    override fun hasImageNavigationObstruction(window: WindowRef): Boolean {
+        if (!accessibilityGateway.isWindowCurrent(window)) return true
+        // This is a positive obstruction observation, not a complete sheet/content
+        // proof or a replacement for common READY. A missing optional subtree cannot
+        // turn the already confirmed image page into UNKNOWN.
+        val observed = runCatching {
+            rootAccess.withActiveTargetRoot { root, current ->
+                if (current != window || !accessibilityGateway.isWindowCurrent(current) ||
+                    observedDialogWindowIdFor(current) != null) return@withActiveTargetRoot true
+                if (!isImageBrowserActivity(current.activityClass) ||
+                    root.windowId != current.windowId || root.packageName?.toString() != targetPackage
+                ) return@withActiveTargetRoot true
+                val obstruction = browseComponents.pageInspector.hasVisibleImageCommentObstruction(root, current)
+                obstruction || !accessibilityGateway.isWindowCurrent(current) ||
+                    observedDialogWindowIdFor(current) != null
+            }
+        }.getOrNull()
+        // An unavailable optional lookup is not evidence of a changed activity.
+        // The existing mandatory page and gateway gates still independently authorize all writes.
+        return observed == true || !accessibilityGateway.isWindowCurrent(window)
+    }
+
     override fun readBrowseContent(request: BrowseContentRequest): BrowseContentEvidence {
         if (request.pageKind != BrowsePageKind.DETAIL && request.pageKind != BrowsePageKind.IMAGE_VIEWER) {
             return BrowseContentEvidence.Unsupported

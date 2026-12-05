@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.adapters.social.momo.DetailPageIdentityInspection
 import com.freedom.adapters.social.momo.DynamicTabInspection
 import com.freedom.adapters.social.momo.DynamicTabRowEvidence
@@ -108,14 +109,20 @@ internal class MomoPageInspector(
                 try {
                     if (contentRequest != null) {
                         val nodeFailure = when {
-                            node.windowId != contentRequest.window.windowId -> BrowseContentUnavailable.WINDOW_CHANGED
-                            node.packageName?.toString() != contentRequest.window.packageName -> BrowseContentUnavailable.FOREIGN_NODE
+                            node.windowId != contentRequest.window.windowId && path.isEmpty() ->
+                                BrowseContentUnavailable.WINDOW_CHANGED
+                            node.windowId != contentRequest.window.windowId ||
+                                node.packageName?.toString() != contentRequest.window.packageName ->
+                                BrowseContentUnavailable.FOREIGN_NODE
                             else -> null
                         }
                         if (nodeFailure != null) {
                             failure = failure ?: nodeFailure
                             truncated = true
-                            break
+                            if (path.isEmpty()) break
+                            // A foreign child is not a changed active window. Never retain
+                            // its payload, but continue collecting independent siblings.
+                            continue
                         }
                     }
                     val rawId = read("") { node.viewIdResourceName.orEmpty() }
@@ -142,6 +149,12 @@ internal class MomoPageInspector(
                         scrollable = read(false) { node.isScrollable },
                         bounds = Rect(bounds)
                     )
+                    // The hidden, collapsed image comment sheet is not reading content.
+                    // Keep its own fact, skip only its proven empty hidden subtree.
+                    if (contentRequest?.pageKind == BrowsePageKind.IMAGE_VIEWER &&
+                        id in setOf("comment_layout", "list_view_feed_comment") &&
+                        !facts.last().visible && bounds.isEmpty
+                    ) continue
                     val childCount = read(0) { node.childCount }
                     val isDynamicFeedList = pruneDynamicContentLists && className == "RecyclerView" &&
                         ancestors.contains("pagertabcontent") && bounds.width() >=
@@ -174,7 +187,7 @@ internal class MomoPageInspector(
                                 if (contentRequest == null) continue
                                 failure = failure ?: BrowseContentUnavailable.CHILD_UNAVAILABLE
                                 truncated = true
-                                break
+                                continue
                             }
                             queue.add(Triple(child, path + i, ancestors + listOf(id).filter(String::isNotBlank)))
                         }
@@ -1014,7 +1027,38 @@ internal class MomoPageInspector(
         return DetailPageIdentityInspection(feedPage, confirmed, fingerprint, reason)
     }
 
-    /** An independent, complete read. The default fingerprint scan keeps its original pruning. */
+    /**
+     * Targeted lookup for a physically visible comment sheet. Unlike reading evidence,
+     * it needs no counts, payload, title, footer or complete tree. A positive match
+     * only vetoes underlying navigation; it never grants write authority.
+     */
+    fun hasVisibleImageCommentObstruction(root: AccessibilityNodeInfo, window: WindowRef): Boolean {
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+        for (id in listOf("comment_layout", "list_view_feed_comment")) {
+            val viewId = "${window.packageName}:id/$id"
+            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(viewId).orEmpty() }
+                .getOrDefault(emptyList())
+            try {
+                if (nodes.any { node ->
+                    runCatching {
+                        val bounds = Rect()
+                        node.getBoundsInScreen(bounds)
+                        node.viewIdResourceName == viewId && node.windowId == window.windowId &&
+                            node.packageName?.toString() == window.packageName &&
+                            isVisibleCommentObstruction(node.isVisibleToUser,
+                                ScreenRect(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                                ScreenRect(rootBounds.left, rootBounds.top, rootBounds.right, rootBounds.bottom))
+                    }.getOrDefault(false)
+                }) return true
+            } finally {
+                nodes.forEach { runCatching { it.recycle() } }
+            }
+        }
+        return false
+    }
+
+    /** An independent, complete read of relevant content. Fingerprint pruning is unchanged. */
     fun readBrowseContent(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
         val scan = scanPageFacts(root, contentRequest = request)
         scan.failure?.let { return BrowseContentEvidence.Unknown(it, scan.visitedNodes, scan.elapsedMs) }
@@ -1056,8 +1100,10 @@ internal class MomoPageInspector(
         private const val CONTENT_MAX_DURATION_NS = 350_000_000L
 
         private val decimalCount = Regex("[0-9]+")
-        private val volatileContentLabel = Regex("[0-9]+|刚刚|[0-9]+(?:秒|分钟|小时|天)前")
         private val commentTitle = Regex("全部评论(?:[(]([0-9]+)[)]|（([0-9]+)）)")
+
+        internal fun isVisibleCommentObstruction(visible: Boolean, bounds: ScreenRect, root: ScreenRect): Boolean =
+            visible && !bounds.isEmpty && !root.isEmpty && bounds.intersection(root) != null
 
         internal fun parseBrowseContent(
             request: BrowseContentRequest,
@@ -1299,9 +1345,10 @@ internal class MomoPageInspector(
             digest.update("${request.runGeneration}/${request.visitId}/${request.window.generation}".toByteArray())
             nodes.forEach { node ->
                 val label = node.text.take(256)
+                // Only identified metadata is volatile. Anonymous numeric or
+                // time-shaped message text can itself be the actual payload.
                 if (node.id.contains("like", ignoreCase = true) ||
-                    node.id.contains("time", ignoreCase = true) ||
-                    node.id != "tv_comment_content" && volatileContentLabel.matches(label)
+                    node.id.contains("time", ignoreCase = true)
                 ) return@forEach
                 digest.update(0.toByte())
                 digest.update("${node.kind}/${node.id}/${node.bounds}/$label".toByteArray())

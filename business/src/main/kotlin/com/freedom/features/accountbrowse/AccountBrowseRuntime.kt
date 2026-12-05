@@ -425,9 +425,9 @@ class AccountBrowseRuntime(
     fun recordImageReadingObstruction() {
         val reading = sessionStateOwner.snapshot().imageReading ?: return
         val progress = session.imagePagingProgress
-        recordAdaptiveReading("IMAGE_READING_SUSPENDED", "OVERLAY_NOT_PROVEN_CLOSED", reading.visitId, reading.request,
+        recordAdaptiveReading("IMAGE_READING_SUSPENDED", "NAVIGATION_OBSTRUCTION_OR_WINDOW_INVALID", reading.visitId, reading.request,
             "planned=${progress?.plan?.swipeCount ?: 0};confirmed=${progress?.confirmedSwipes ?: 0};" +
-                "remainingMs=${reading.remainingAt(readingClockMs())};overlay=UNVERIFIED")
+                "remainingMs=${reading.remainingAt(readingClockMs())};navigationCheck=BLOCKED")
     }
 
     fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment

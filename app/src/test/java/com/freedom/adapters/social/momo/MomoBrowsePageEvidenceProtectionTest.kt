@@ -198,6 +198,15 @@ class MomoDynamicDetailFingerprintPolicyTest {
             MomoPageInspector.parseBrowseContent(request, display, common + comments + counter, true)
                 as BrowseContentEvidence.Detail
         assertEquals(withCounter(likes).contentSignature, withCounter(likes.copy(text = "7")).contentSignature)
+        val anonymousPayload = node(listOf(0, 2, 2), "TextView", rect(1120, 1150), "123")
+        assertNotEquals(withCounter(anonymousPayload).contentSignature,
+            withCounter(anonymousPayload.copy(text = "456")).contentSignature)
+        assertNotEquals(withCounter(anonymousPayload.copy(text = "刚刚")).contentSignature,
+            withCounter(anonymousPayload.copy(text = "1分钟前")).contentSignature)
+        assertFalse(MomoPageInspector.isVisibleCommentObstruction(false, display, display))
+        assertFalse(MomoPageInspector.isVisibleCommentObstruction(true, ScreenRect(0, 1600, 720, 1600), display))
+        assertFalse(MomoPageInspector.isVisibleCommentObstruction(true, ScreenRect(0, 1601, 720, 1700), display))
+        assertTrue(MomoPageInspector.isVisibleCommentObstruction(true, ScreenRect(0, 528, 720, 1600), display))
         val loading = node(listOf(0, 3), "ProgressBar", rect(1300, 1360))
         assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING),
             MomoPageInspector.parseBrowseContent(request, display, common + comments + loading, true))
@@ -402,6 +411,8 @@ class AndroidBrowseWorkflowReturnTest {
     fun unverifiedCommentOverlayBlocksUnderlyingPagingAndBack() {
         verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN)
         verifyWorkflowReturn(openImageCard = true, longImageVisit = true, obstruction = ImageCommentOverlay.OPEN)
+        verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN,
+            imageEvidenceFailure = BrowseContentUnavailable.FOREIGN_NODE)
     }
 
     @Test
@@ -433,7 +444,9 @@ class AndroidBrowseWorkflowReturnTest {
     @Test
     fun optionalImageEvidenceFailureDoesNotBlockVerifiedPagingAndReturn() {
         for (reason in listOf(BrowseContentUnavailable.SCAN_INCOMPLETE, BrowseContentUnavailable.NODE_READ_FAILED,
-            BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)) {
+            BrowseContentUnavailable.STRUCTURE_UNCONFIRMED, BrowseContentUnavailable.FOREIGN_NODE,
+            BrowseContentUnavailable.CHILD_UNAVAILABLE, BrowseContentUnavailable.TIME_LIMIT,
+            BrowseContentUnavailable.WINDOW_CHANGED)) {
             verifyWorkflowReturn(openImageCard = true, imageEvidenceFailure = reason)
         }
     }
@@ -481,6 +494,7 @@ class AndroidBrowseWorkflowReturnTest {
         var imageIndex = 1
         var overlayState = ImageCommentOverlay.CLOSED
         var imageContentReads = 0
+        var imageObstructionReads = 0
         val imageVisits = mutableSetOf<Long>()
         var readingClock = 0L
         var textScreen = 0
@@ -536,6 +550,14 @@ class AndroidBrowseWorkflowReturnTest {
                 "isVideoViewerActivity" -> false
                 "inspectPage" -> page
                 "inspectPopup" -> null
+                "hasImageNavigationObstruction" -> {
+                    assertEquals(imageWindow, args.single())
+                    imageObstructionReads++
+                    // The first physical check succeeds; the last fresh pre-action check
+                    // observes a newly visible sheet, independent of content availability.
+                    if (lateObstruction && imageObstructionReads == 2) overlayState = ImageCommentOverlay.OPEN
+                    overlayState == ImageCommentOverlay.OPEN
+                }
                 "inspectDetail" -> DetailEvidence(page == feed, page == detail, detail.fingerprint, "FRESH_READ")
                 "selectVisibleFeedCard" -> {
                     cardSelections++
@@ -548,9 +570,6 @@ class AndroidBrowseWorkflowReturnTest {
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) {
                         imageVisits += request.visitId
                         imageContentReads++
-                        // Initialization and the ordinary step check see CLOSED;
-                        // the final action check sees a newly opened same-window sheet.
-                        if (lateObstruction && imageContentReads == 3) overlayState = ImageCommentOverlay.OPEN
                     }
                     if (request.pageKind == BrowsePageKind.IMAGE_VIEWER && imageEvidenceFailure != null) {
                         BrowseContentEvidence.Unknown(imageEvidenceFailure)
@@ -792,12 +811,13 @@ class AndroidBrowseWorkflowReturnTest {
             val startedEvent = diagnostics.single { it.result == "IMAGE_READING_STARTED" }
             assertEquals(startedEvent.traceId, obstructionEvent.traceId)
             assertEquals(imageWindow.generation, obstructionEvent.windowGeneration)
-            assertEquals("OVERLAY_NOT_PROVEN_CLOSED", obstructionEvent.reason)
+            assertEquals("NAVIGATION_OBSTRUCTION_OR_WINDOW_INVALID", obstructionEvent.reason)
         }
         if (lateObstruction) {
             if (longImageVisit) readingClock += 45_000L
             step()
-            assertEquals(3, imageContentReads)
+            assertEquals(1, imageContentReads)
+            assertEquals(2, imageObstructionReads)
             assertEquals(ImageCommentOverlay.OPEN, overlayState)
             assertTrue(actions.isEmpty())
             assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe })
@@ -910,6 +930,11 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(diagnostics.any { it.result == "DETAIL_READING_WAIT" && it.reason == textEvidenceFailure.name })
             assertTrue(diagnostics.any { it.reason == "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN" })
             assertFalse(diagnostics.any { it.reason == "CONTENT_END_CONFIRMED" || it.reason == "STABLE_CONTENT_END" })
+        }
+        if (imageEvidenceFailure != null) {
+            assertEquals("Optional full content is read only for initial planning", 1, imageContentReads)
+            assertTrue(imageObstructionReads > 0)
+            assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }
         val expectedBacks = List(if (readImageComments) 2 else 1) { GlobalAccessibilityAction.BACK }
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)

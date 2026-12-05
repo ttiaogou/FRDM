@@ -2780,17 +2780,15 @@ internal class AndroidAccountBrowseWorkflow(
         if (request == null) BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
         else socialBrowsePort.readBrowseContent(request)
 
-    /** Content evidence can veto writes; the existing gesture and BACK gates still authorize them. */
+    /** Base navigation uses fresh physical obstruction evidence, never optional reading data. */
     private fun hasUnobstructedImageReading(page: BrowsePageEvidence): Boolean {
-        val request = imageReadingRequest(page)
-        if (request == null || socialBrowsePort.inspectPopup() != null) return false
-        return when (val evidence = readImageContent(request)) {
-            is BrowseContentEvidence.Image -> evidence.request == request &&
-                evidence.overlay != ImageCommentOverlay.OPEN
-            is BrowseContentEvidence.Unknown -> evidence.reason != BrowseContentUnavailable.INDEPENDENT_DIALOG &&
-                evidence.reason != BrowseContentUnavailable.WINDOW_CHANGED
-            else -> true
-        }
+        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
+            it.packageName == page.packageName && it.windowId == page.windowId &&
+                accessibilityGateway.isWindowCurrent(it)
+        } ?: return false
+        return socialBrowsePort.inspectPopup() == null &&
+            !socialBrowsePort.hasImageNavigationObstruction(window) &&
+            accessibilityGateway.isWindowCurrent(window)
     }
 
     /** A transaction-owned sheet does not grant global READY or override popup checks. */
