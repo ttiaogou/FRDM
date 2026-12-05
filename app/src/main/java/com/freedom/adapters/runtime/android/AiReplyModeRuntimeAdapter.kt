@@ -11,20 +11,25 @@ internal class AiReplyModeRuntimeAdapter(
     private val runtime: () -> AiReplyObservationRuntime,
     private val onLog: (String) -> Unit = {},
     private val onReadinessStarting: (RunMode, String) -> Unit = { _, _ -> },
-    private val onReadinessInvalidated: (String) -> Unit = {}
+    private val onReadinessInvalidated: (String) -> Unit = {},
+    private val currentRunGeneration: () -> Long
 ) : ModeRuntimePort {
     override val mode: RunMode = RunMode.AI_REPLY
 
-    private var awaitingServiceReconnect = false
+    // RunSessionCoordinator advances the generation before notifying a service
+    // boundary. Only that replacement generation may resume the interrupted run.
+    private var awaitingServiceReconnect: Long? = null
 
     override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
+        val resumeInterruptedRun = awaitingServiceReconnect == currentRunGeneration()
         if (!retry) {
             onReadinessStarting(mode, "AI Reply 页面运行时启动；等待目标应用正式就绪")
-            awaitingServiceReconnect = false
-            runtime().reset("开始新页面运行前清理")
+            if (!resumeInterruptedRun) awaitingServiceReconnect = null
+            runtime().reset("开始新页面运行前清理", preservePendingRecovery = resumeInterruptedRun)
         }
         // Configuration/consent and archive admission remain mandatory.
-        if (!runtime().preparePageSelectedStartup(taskId)) return false
+        if (!runtime().preparePageSelectedStartup(taskId, resumeInterruptedRun)) return false
+        awaitingServiceReconnect = null
         runtime().requestPageRouteObservation()
         return true
     }
@@ -48,28 +53,26 @@ internal class AiReplyModeRuntimeAdapter(
 
     override fun onRunPaused(reason: String) {
         onReadinessInvalidated("AI Reply 页面任务暂停：$reason")
-        awaitingServiceReconnect = false
+        awaitingServiceReconnect = null
         runtime().reset("页面任务暂停：$reason", preservePendingRecovery = false)
     }
 
     override fun onRunStopped(reason: String) {
         onReadinessInvalidated("AI Reply 已停止：$reason")
+        awaitingServiceReconnect = null
         val activeRuntime = runtime()
         try {
-            activeRuntime.reset("运行停止：$reason")
+            activeRuntime.reset("运行停止：$reason", preservePendingRecovery = false)
         } finally {
             activeRuntime.clearRecoverySchedulesAfterRunStop()
         }
     }
 
     override fun onAccessibilityServiceConnected() {
-        if (awaitingServiceReconnect) {
-            // 在重新绑定持久化调度之前，先重建本次运行所需的恢复门禁。
-            // 否则后续 scheduleInitialObservation() 可能清除刚刚重新绑定的验证证据。
-            awaitingServiceReconnect = false
-            onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
-            runtime().scheduleInitialObservation()
-        }
+        if (awaitingServiceReconnect != currentRunGeneration()) return
+        awaitingServiceReconnect = null
+        onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
+        runtime().scheduleInitialObservationAfterServiceReconnect()
         val messageCheckpointLoaded = runCatching {
             runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()
         }.getOrDefault(false)
@@ -94,7 +97,7 @@ internal class AiReplyModeRuntimeAdapter(
 
     override fun onAccessibilityServiceDisconnected() {
         onReadinessInvalidated("无障碍服务断开；目标应用就绪状态失效")
-        awaitingServiceReconnect = true
+        awaitingServiceReconnect = currentRunGeneration()
         val activeRuntime = runtime()
         activeRuntime.persistCheckpointBeforeServiceInterruption("SERVICE_DISCONNECTED")
         activeRuntime.reset("无障碍服务断开连接")
@@ -106,7 +109,7 @@ internal class AiReplyModeRuntimeAdapter(
 
     override fun onAccessibilityServiceInterrupted(reason: String) {
         onReadinessInvalidated("无障碍服务中断；目标应用就绪状态失效：$reason")
-        awaitingServiceReconnect = true
+        awaitingServiceReconnect = currentRunGeneration()
         val activeRuntime = runtime()
         activeRuntime.persistCheckpointBeforeServiceInterruption("SERVICE_INTERRUPTED")
         activeRuntime.reset("无障碍服务中断：$reason")

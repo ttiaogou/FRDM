@@ -330,3 +330,11 @@
 - G-PRIVATE 原 verifyPrivateOcrFailureDoesNotReturnOrCount(unknownContent = true) 增补新鲜读取恢复草稿入口及真实归档调用无序号/异常的日志与 Incident 断言，原历史 settledReturn 回归检查 INFO 无 Incident，保持无重复计数、原检查点和安全返回不变量。
 - G-GREETINGS 原 verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn 增补 confirmedVisual 正例，只有两次新鲜明确 IMAGE 才调用已有延期端口，不将 UNKNOWN 或重复 ID 计为证明。仅组合夹具，设备安全返回须复测。OCR 能力证据映射加入现有 ReceivedGreetingsGoldenClosureTest，三条主入口及原断言不变。
 - OCR-P1/P2/OBS-P1 CI success；OCR-V1 CI PENDING，设备 NOT_RUN，完整源码退化变体未重跑。提交后需按原完整 CI、APK 构建门禁及设备复测结论更新验收，不提前关闭事故。
+
+## G-PRIVATE 回归事故：2026-12-05 新运行不开始遍历
+
+- 事故编号：G-PRIVATE-20261205-STALE-LIST-RECOVERY；基线 `a4f0c2c45409ba1b93a8c4ecf2130111bba869a4`，Freedom CI 47397830296 success。故障归档 SHA-256 `852b8dea23721814989e3e7c7b9d30f454f1300591a3c2a1af65299228cbe4b3`；三次启动均出现旧检查点 ORIGINAL_UNKNOWN_STILL_BLOCKED、列表已识别但禁止滚动/点击；原始归档不入库，安装 APK SHA 未核验。
+- 根因：新运行重置执行器游标，却将未归一化的旧检查点及服务重连语义提交给恢复验证器；旧视口 UNKNOWN 可能要求重新定位才能解除，而恢复门禁又禁止定位。
+- 修复：新运行使用同一执行器归一化后的记忆检查点与 NEW_RUN_MEMORY 来源，重新建立只读双快照计划，不重用旧计划；历史可识别 UNKNOWN 转入既有待复核行 ledger，不视为 READ 或完成；上一轮无身份/几何异常重新采集。真实服务中断的同一接续代次保留完整检查点；命名 UNKNOWN 在原有独立完整行条件成立时允许局部定位，即使尚未锁定未读集合；实际选择、返回、发送、计数门禁不变。
+- 回归映射：既有私聊黄金入口内增加旧匿名 UNKNOWN、旧命名 UNKNOWN 冷启动运行时故障注入、真实重连接续的负向阻塞和新运行/活跃 UNKNOWN 对照；验证原双样本、租约、工作区稳定采样、真实定位及新鲜行点击，保留发送记忆及命名异常复核义务；不修改原有业务结果断言。自动化 PENDING；设备 NOT_RUN；未证明进程被杀后精确区分用户主动停止与恢复（现有持久化运行授权仅布尔值）。
+- 招呼及浏览检查点使用各自页面验证链，未发现本次私聊专属未读 UNKNOWN latch 的直接复用；不改变其他业务恢复契约。无新文件、无持久化 schema 变化。

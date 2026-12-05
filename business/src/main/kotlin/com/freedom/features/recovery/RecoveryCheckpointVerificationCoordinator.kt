@@ -33,6 +33,7 @@ class RecoveryCheckpointVerificationCoordinator(
                 when (source) {
                     RecoveryCheckpointRestoreSource.SERVICE_RECONNECT -> RecoveryTransactionEvent.Source.SERVICE_RECONNECT
                     RecoveryCheckpointRestoreSource.PROCESS_RESTART -> RecoveryTransactionEvent.Source.PROCESS_RESTART
+                    RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY -> RecoveryTransactionEvent.Source.NEW_RUN_MEMORY
                     RecoveryCheckpointRestoreSource.PAGE_OBSERVATION -> RecoveryTransactionEvent.Source.PAGE_OBSERVATION
                 }
             ),
@@ -41,6 +42,7 @@ class RecoveryCheckpointVerificationCoordinator(
         val plan = when (source) {
             RecoveryCheckpointRestoreSource.SERVICE_RECONNECT,
             RecoveryCheckpointRestoreSource.PROCESS_RESTART -> scheduler.restorePersisted(identity)
+            RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY,
             RecoveryCheckpointRestoreSource.PAGE_OBSERVATION -> scheduler.begin(identity)
         }
         onLog(plan.logFields("checkpoint_restored"))

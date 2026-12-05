@@ -127,7 +127,9 @@ internal fun assessPrivateListRecoveryFault(
     if (probe.observeUnreadBlockers(snapshot) || probe.unresolvedUnknownUnreadKeys.isNotEmpty()) {
         // Resume independent work, not the unresolved row or completion. Legacy and
         // anonymous evidence still require their original recovery proof.
-        return if (probe.lockedUnreadSetFinalized && probe.canContinueWithUnknownUnread(snapshot))
+        // The same independent-row evidence already permits safe positioning before
+        // the unread set freezes. Candidate selection and completion remain separately gated.
+        return if (probe.canContinueWithUnknownUnread(snapshot))
             PrivateListRecoveryFaultEvidence.LOCAL_REMEDIATION
         else PrivateListRecoveryFaultEvidence.ORIGINAL_UNKNOWN_STILL_BLOCKED
     }
@@ -320,8 +322,18 @@ internal class PrivateMessagesTraversalTaskExecutor {
     }
 
     /** A new run restores business memory, not the old round's navigation authority. */
-    fun restoreForNewRun(checkpoint: PrivateMessagesTraversalCheckpoint) {
+    fun restoreForNewRun(checkpoint: PrivateMessagesTraversalCheckpoint): PrivateMessagesTraversalCheckpoint {
         restore(checkpoint)
+        // A previous round's UNKNOWN latch and geometry-only evidence cannot establish
+        // a fault in this run. Keep named debt in the existing retryable row ledger:
+        // it must be reobserved before selection/completion, never treated as READ.
+        unresolvedIncompleteUnreadKeys.removeAll { !it.startsWith("identity:") }
+        unresolvedIncompleteUnreadKeys += unresolvedUnknownUnreadKeys.filter(String::isNotBlank)
+            .map { "identity:$it" }
+        unresolvedUnknownUnreadKeys.clear()
+        unknownUnreadViewportKeys.clear()
+        legacyUnknownUnreadViewportKeys = null
+        normalInboxUnreadStateUnknown = false
         phase = SessionListTraversalPhase.POSITIONING_AT_BOTTOM
         atTop = false
         initialInboxPositionCheckCompleted = false
@@ -346,6 +358,10 @@ internal class PrivateMessagesTraversalTaskExecutor {
                 item.setValue(entry.copy(disposition = UnfinishedPrivateSessionDisposition.SEND_REVISIT_ELIGIBLE))
             }
         }
+        // The verifier must see the same new-run state as the live executor, not
+        // the original checkpoint's obsolete fault/position flags. Preserve the
+        // original save timestamp for correlation; no durable write occurs here.
+        return this.checkpoint().copy(savedAtEpochMs = checkpoint.savedAtEpochMs)
     }
 
     internal enum class RestoreReanchorStatus { REANCHORED, NOT_FOUND, AMBIGUOUS }

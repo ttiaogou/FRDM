@@ -1120,6 +1120,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                 RunMode.ACCOUNT_BROWSE to accountBrowseRuntimeAdapter,
                 RunMode.AI_REPLY to AiReplyModeRuntimeAdapter(
                     runtime = { aiReplyObservationRuntime },
+                    currentRunGeneration = root.runGenerationClock::current,
                     onLog = addLog,
                     onReadinessStarting = { mode, reason ->
                         targetAppReadinessController.markStarting(mode, reason, SystemClock.uptimeMillis())

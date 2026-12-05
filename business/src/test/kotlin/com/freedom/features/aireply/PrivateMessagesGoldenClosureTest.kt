@@ -273,6 +273,11 @@ class PrivateMessagesGoldenClosureTest {
         verifyHistoricalMemoryCompensation()
         verifyInterruptedTapAndTerminalReturnMemory()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof()
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(historicalUnreadFault = "LEGACY_UNKNOWN")
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(historicalUnreadFault = "NAMED_UNKNOWN")
+        GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(
+            historicalUnreadFault = "LEGACY_UNKNOWN", resumeInterruptedRun = true)
+        verifyNewRunAndLiveUnreadRecoveryIsolation()
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof(failTapMemorySave = true)
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("LOST_CONTINUATION")
         GoldenRuntimeFailureInjections.verifyColdCheckpointRecoveryRestartsPendingStartupProof("UNSTABLE_PROOF")
@@ -483,6 +488,52 @@ class PrivateMessagesGoldenClosureTest {
             error("An interrupted search cannot publish absence")
         })
         assertEquals(listOf(entry), interrupted.checkpoint().unfinishedSessions)
+    }
+
+    /** Old viewport debt has no new-run authority; named work still needs fresh proof. */
+    private fun verifyNewRunAndLiveUnreadRecoveryIsolation() {
+        val original = candidate(0, "old unknown row", ChatUnreadStatus.UNKNOWN)
+        val originalKey = key(original)
+        val independent = candidate(1, "independent read row", ChatUnreadStatus.READ)
+        val oldViewport = snapshot(original).copy(windowGeneration = 1L)
+        val freshViewport = snapshot(independent).copy(windowGeneration = 1L)
+        val saved = PrivateMessagesTraversalTaskExecutor().apply {
+            recordVerifiedViewport(oldViewport)
+            normalInboxUnreadStateUnknown = true
+        }.checkpoint()
+        val executor = PrivateMessagesTraversalTaskExecutor()
+        val normalized = executor.restoreForNewRun(saved)
+        assertFalse(normalized.normalInboxUnreadStateUnknown)
+        assertTrue(normalized.unknownUnreadViewportKeys.isEmpty())
+        assertEquals(PrivateListRecoveryFaultEvidence.NOT_APPLICABLE,
+            assessPrivateListRecoveryFault(normalized, "NEW_RUN_MEMORY_CHECKPOINT", freshViewport))
+        assertEquals(PrivateListRecoveryFaultEvidence.ORIGINAL_UNKNOWN_STILL_BLOCKED,
+            assessPrivateListRecoveryFault(saved, "SERVICE_RECONNECT_CHECKPOINT", freshViewport))
+        assertEquals(PrivateMessagesUnreadAdmissionDecision.UNKNOWN_BLOCKED,
+            executor.evaluateUnreadAdmission(oldViewport))
+
+        val named = saved.copy(unresolvedUnknownUnreadKeys = setOf(originalKey),
+            unresolvedIncompleteUnreadKeys = setOf("unnamed:old-geometry"))
+        val freshMemory = executor.restoreForNewRun(named)
+        assertEquals(setOf("identity:$originalKey"), freshMemory.unresolvedIncompleteUnreadKeys)
+        assertTrue(freshMemory.unresolvedUnknownUnreadKeys.isEmpty())
+        assertFalse(freshMemory.lockedUnreadSetFinalized)
+        assertEquals(PrivateListRecoveryFaultEvidence.LOCAL_REMEDIATION,
+            assessPrivateListRecoveryFault(freshMemory, "NEW_RUN_MEMORY_CHECKPOINT", freshViewport))
+        assertTrue(executor.observeIncompleteUnreadEvidence(freshViewport))
+        // No selection or false READ while the named anomaly remains unresolved.
+        assertNull(executor.evaluateListSnapshot(oldViewport, false, 2).nextCandidate)
+        val repaired = snapshot(original.copy(unreadStatus = ChatUnreadStatus.READ)).copy(windowGeneration = 1L)
+        assertFalse(executor.observeIncompleteUnreadEvidence(repaired))
+
+        val live = PrivateMessagesTraversalTaskExecutor().apply { restore(named.copy(unresolvedIncompleteUnreadKeys = emptySet())) }
+        assertTrue(live.normalInboxUnreadStateUnknown)
+        assertEquals(setOf(originalKey), live.unresolvedUnknownUnreadKeys)
+        assertEquals(PrivateListRecoveryFaultEvidence.LOCAL_REMEDIATION,
+            assessPrivateListRecoveryFault(live.checkpoint(), "INITIAL_UNREAD_STATE_UNKNOWN", freshViewport))
+        assertEquals(PrivateListRecoveryFaultEvidence.ORIGINAL_UNKNOWN_STILL_BLOCKED,
+            assessPrivateListRecoveryFault(live.checkpoint(), "INITIAL_UNREAD_STATE_UNKNOWN", oldViewport))
+        assertNull(live.evaluateListSnapshot(oldViewport, false, 2).nextCandidate)
     }
 
     /** Cold restore between platform click and detail verification uses the same
@@ -2818,7 +2869,8 @@ internal object GoldenRuntimeFailureInjections {
         /** E1: real cold durable-list restore, not an injected startup/recovery flag. */
         fun verifyColdCheckpointRecoveryRestartsPendingStartupProof(
             fault: String? = null, confirmedReturnPending: Boolean = false,
-            failTapMemorySave: Boolean = false
+            failTapMemorySave: Boolean = false, historicalUnreadFault: String? = null,
+            resumeInterruptedRun: Boolean = false
         ) {
             val scheduler = FakeScheduler()
             val startupFaults = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
@@ -2876,6 +2928,14 @@ internal object GoldenRuntimeFailureInjections {
                 recordVerifiedViewport(inbox)
             }.checkpoint().let {
                 if (confirmedReturnPending) it.copy(unfinishedSessions = listOf(originalVisit)) else it
+            }.let {
+                when (historicalUnreadFault) {
+                    "LEGACY_UNKNOWN" -> it.copy(normalInboxUnreadStateUnknown = true,
+                        lastStableVisibleKeys = listOf("retired-viewport"), lockedUnreadSetFinalized = false)
+                    "NAMED_UNKNOWN" -> it.copy(normalInboxUnreadStateUnknown = true,
+                        unresolvedUnknownUnreadKeys = setOf("retired-named-row"), lockedUnreadSetFinalized = false)
+                    else -> it
+                }
             }
             var persisted: PrivateMessagesTraversalCheckpoint? = saved
             var failReturnSave = confirmedReturnPending
@@ -2942,11 +3002,22 @@ internal object GoldenRuntimeFailureInjections {
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
-            assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID, resumeInterruptedRun))
             assertTrue(logs.any { it.contains("统一恢复[CHECKPOINT_LOADED]") })
             assertTrue(commands.isEmpty())
             assertEquals(0, port.sessionListSamples)
+            if (resumeInterruptedRun) {
+                awaitStage("live recovery blocked") { logs.any { it.contains("ORIGINAL_UNKNOWN_STILL_BLOCKED") } }
+                assertTrue(logs.any { it.contains("PRIVATE_HISTORY SERVICE_RECONNECT") })
+                assertFalse(logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") })
+                assertTrue(commands.isEmpty())
+                assertEquals(0, port.sessionListSamples)
+                assertEquals(saved, persisted)
+                return
+            }
             awaitStage("checkpoint recovery") { logs.any { it.contains("统一页面恢复[RECOVERY_VERIFIED]") } }
+            assertTrue(logs.any { it.contains("NEW_RUN_MEMORY_LOADED") })
+            assertFalse(logs.any { it.contains("ORIGINAL_UNKNOWN_STILL_BLOCKED") })
             assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
             assertTrue(logs.any { it.contains("CHECKPOINT_RECOVERY_HANDOFF") })
             assertTrue(commands.isEmpty())
@@ -3057,6 +3128,10 @@ internal object GoldenRuntimeFailureInjections {
             val tapMemory = requireNotNull(persisted).unfinishedSessions.single { it.sourceKey == nextKey }
             assertTrue(tapMemory.awaitingDetailVerification)
             assertFalse(requireNotNull(persisted).attemptedSessionKeys.contains(nextKey))
+            if (historicalUnreadFault == "NAMED_UNKNOWN") {
+                assertTrue("Named historical debt is not silently completed",
+                    "identity:retired-named-row" in requireNotNull(persisted).unresolvedIncompleteUnreadKeys)
+            }
         }
 
         /** Ordinary list-origin identity capture (not the observed-detail startup path). */
