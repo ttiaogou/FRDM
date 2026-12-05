@@ -137,9 +137,11 @@ internal fun assessPrivateListRecoveryFault(
     if (probe.observeUnreadBlockers(snapshot) || probe.unresolvedUnknownUnreadKeys.isNotEmpty()) {
         // Resume independent work, not the unresolved row or completion. Legacy and
         // anonymous evidence still require their original recovery proof.
-        // The same independent-row evidence already permits safe positioning before
-        // the unread set freezes. Candidate selection and completion remain separately gated.
-        return if (probe.canContinueWithUnknownUnread(snapshot))
+        // Before the unread set freezes, allow positioning only when the original
+        // checkpoint already contains verified viewport evidence. An unrelated clean
+        // viewport alone cannot relax an unanchored live UNKNOWN fault.
+        val hasPositioningProof = probe.lockedUnreadSetFinalized || checkpoint.lastStableVisibleKeys.isNotEmpty()
+        return if (hasPositioningProof && probe.canContinueWithUnknownUnread(snapshot))
             PrivateListRecoveryFaultEvidence.LOCAL_REMEDIATION
         else PrivateListRecoveryFaultEvidence.ORIGINAL_UNKNOWN_STILL_BLOCKED
     }

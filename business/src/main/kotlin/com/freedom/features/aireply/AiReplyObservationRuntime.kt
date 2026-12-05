@@ -581,15 +581,16 @@ class AiReplyObservationRuntime(
         sharedPageObservationCoordinator.registerRecoveryAdapter(chatDetailRecoveryRoute)
         // Creating the classifier must not activate an unrelated task or recovery lane.
         if (!pageSelectedStartup) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            messageListCheckpointForUnified = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
             messageListCheckpointRestored = true
-            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY
+            messageListCheckpointForUnified = checkpoint
+            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
             recoveryContext.request(
                 PRIVATE_MESSAGES_TASK_ID,
-                "NEW_RUN_MEMORY_CHECKPOINT",
+                "PROCESS_RESTART_CHECKPOINT",
                 recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
                 currentRunGeneration().coerceAtLeast(0L),
-                newRunMemoryCheckpointId(checkpoint),
+                durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
                 0L
             )
             recoveryContext.markCheckpointLoaded()
@@ -598,15 +599,15 @@ class AiReplyObservationRuntime(
                     taskId = PRIVATE_MESSAGES_TASK_ID,
                     routeId = recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
                     runGeneration = currentRunGeneration().coerceAtLeast(0L),
-                    checkpointId = newRunMemoryCheckpointId(checkpoint),
+                    checkpointId = durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
                     observationGeneration = 0L,
-                    unknownReason = "NEW_RUN_MEMORY_CHECKPOINT"
+                    unknownReason = "PROCESS_RESTART_CHECKPOINT"
                 )
             )
             recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.NEW_RUN_MEMORY)
+                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.PROCESS_RESTART)
             )
-            onLog("消息列表历史记忆：已加载新运行记忆；等待页面结构重新确认，不恢复旧遍历故障")
+            onLog("消息列表进程恢复：已读取持久化检查点；等待页面结构重新确认后继续")
         }
     }
     private var sessionManagerState: SessionManagerState
@@ -3688,7 +3689,11 @@ class AiReplyObservationRuntime(
             scheduleFullInspectionAfter(EXTERNAL_PAGE_RECOVERY_POLL_DELAY_MS)
             return true
         }
-        privateMessagesTraversalTaskExecutor.restore(checkpoint)
+        if (messageListCheckpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY) {
+            messageListCheckpointForUnified = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+        } else {
+            privateMessagesTraversalTaskExecutor.restore(checkpoint)
+        }
         finishGreetingsToPrivateHandoff()
         releaseTaskOwnership("收到的招呼任务已确认返回普通消息路由；恢复原私聊检查点")
         suspendedPrivateRecovery = null
@@ -4175,7 +4180,13 @@ class AiReplyObservationRuntime(
         if (!recoveryContext.matches(old) || old.taskId != PRIVATE_MESSAGES_TASK_ID ||
             old.runGeneration != currentRunGeneration() || observationGeneration <= old.observationGeneration ||
             (!saved.checkpointSaved && !saved.checkpointLoaded) ||
-            runCatching { privateMessagesCheckpointRepository?.load() }.getOrNull() != checkpoint
+            runCatching {
+                privateMessagesCheckpointRepository?.load()?.let { persisted ->
+                    if (messageListCheckpointRestoreSource == RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY)
+                        PrivateMessagesTraversalTaskExecutor().restoreForNewRun(persisted)
+                    else persisted
+                }
+            }.getOrNull() != checkpoint
         ) return false
         if (old.routeId == chatDetailRecoveryRoute.routeId &&
             privateListRecoveryReasonAfterObservedDetail != null
@@ -5302,7 +5313,12 @@ class AiReplyObservationRuntime(
             val checkpointId: String
             val verificationCheckpoint: PrivateMessagesTraversalCheckpoint
             if (resumeInterruptedRun) {
-                privateMessagesTraversalTaskExecutor.restore(checkpoint)
+                // The original non-page-selected startup already restores the historical
+                // cursor separately from its durable proof. Keep that compatibility entry
+                // on the same checkpoint identity; production page-selected reconnects
+                // retain the complete interrupted cursor.
+                if (pageSelectedStartup) privateMessagesTraversalTaskExecutor.restore(checkpoint)
+                else privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
                 verificationCheckpoint = checkpoint
                 reason = "SERVICE_RECONNECT_CHECKPOINT"
                 source = RecoveryTransactionEvent.Source.SERVICE_RECONNECT

@@ -206,11 +206,12 @@ class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
     def test_ai_runtime_keeps_sample_archive_success_as_business_start_gate(self):
         runtime = read("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt")
         adapter = read("app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt")
-        prepare = runtime.split("fun preparePageSelectedStartup(taskId: String)", 1)[1].split("fun scheduleInitialObservation()", 1)[0]
+        prepare = runtime.split("fun preparePageSelectedStartup(taskId: String, resumeInterruptedRun: Boolean = false)", 1)[1].split("fun scheduleInitialObservation()", 1)[0]
         self.assertIn("return sessionRunStarted || sampleStartPending", prepare)
-        self.assertIn("completeInitialObservation(selectedTaskId, directory)", runtime)
+        self.assertIn("scheduleInitialObservation(taskId, resumeInterruptedRun)", prepare)
+        self.assertIn("completeInitialObservation(selectedTaskId, directory, resumeInterruptedRun)", runtime)
         self.assertIn("sessionRunStarted = sampleCaptureActive", runtime)
-        self.assertIn("if (!runtime().preparePageSelectedStartup(taskId)) return false", adapter)
+        self.assertIn("if (!runtime().preparePageSelectedStartup(taskId, resumeInterruptedRun)) return false", adapter)
         self.assertIn("保持运行授权并等待新鲜入口复查", runtime)
 
 
