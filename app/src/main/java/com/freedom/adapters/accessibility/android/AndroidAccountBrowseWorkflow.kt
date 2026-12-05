@@ -1844,7 +1844,7 @@ internal class AndroidAccountBrowseWorkflow(
         if (!page.windowAvailable) {
             if (pauseWhenUnavailable) {
                 addLog("当前活动窗口/无障碍根节点暂时不可读取；保留业务阶段和待执行目标，稍后重新获取新快照")
-                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+                pauseAccountBrowse("当前窗口不可读取；保存检查点并交由统一只读恢复观察")
             }
             return null
         }

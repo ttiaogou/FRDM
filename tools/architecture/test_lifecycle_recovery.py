@@ -199,6 +199,8 @@ class LifecycleRecoveryVerifierTest(unittest.TestCase):
             (runtime, "repository?.save(executor.checkpoint())", "Unit"),
             (adapter, "persistSayHiTraversalCheckpoint()", "Unit"),
             (adapter, "sayHiTraversalState.suspendTraversal(preserveTraversal)", "sayHiTraversalState.clear()"),
+            (runtime, "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)", "500L"),
+            (runtime, "scheduleFullInspectionAfter(500L)\n            return\n        }\n        val interception =", "Unit\n            return\n        }\n        val interception ="),
         ):
             with self.subTest(path=path, old=old):
                 code = dict(self.recovery_code)
@@ -1052,6 +1054,53 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
         degraded = body.replace("accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_CARD_OPEN",
                                 "accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_SAFE_CARD", 1)
         self.assertFalse(has_dispatch_transition(degraded))
+
+    def test_missing_browse_window_enters_checkpointed_unified_recovery(self):
+        path = ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt"
+        source = path.read_text(encoding="utf-8")
+        body = source.split("private fun obtainTargetPageOrPause(", 1)[-1].split(
+            "/** Temporarily remove the live monitor window", 1)[0]
+        unavailable = body.split("if (!page.windowAvailable)", 1)[-1].split(
+            "if (!socialBrowsePort.supportsTargetPackage", 1)[0]
+
+        def has_unified_recovery(text):
+            return ("if (pauseWhenUnavailable)" in text and
+                    'pauseAccountBrowse("当前窗口不可读取；保存检查点并交由统一只读恢复观察")' in text and
+                    "scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)" not in text)
+
+        self.assertTrue(has_unified_recovery(unavailable))
+        degraded = unavailable.replace(
+            'pauseAccountBrowse("当前窗口不可读取；保存检查点并交由统一只读恢复观察")',
+            "scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)")
+        self.assertFalse(has_unified_recovery(degraded),
+                         "Window absence must not fall back to ordinary step polling")
+
+    def test_private_follow_up_observation_exceptions_use_shared_bounded_backoff(self):
+        path = ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"
+        source = path.read_text(encoding="utf-8")
+        body = source.split("private fun runPrivateFollowUpObservation()", 1)[-1].split(
+            "private fun continueConfirmedPrivateCompletion", 1)[0]
+        failure = body.split("if (observed.isFailure)", 1)[-1].split(
+            "if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp !== child)", 1)[0]
+        active = body.split("if (port.progress() == PrivateChatFollowUpProgress.ACTIVE)", 1)[-1].split(
+            "val interception =", 1)[0]
+
+        def has_bounded_exception_backoff(text):
+            return all(token in text for token in (
+                "child.recordObservationFailure()",
+                "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)",
+                "count=${child.observationCount}", "delayMs=$retryDelayMs",
+                "scheduleFullInspectionAfter(retryDelayMs)"))
+
+        self.assertIn("child.clearObservationFailures()", body)
+
+        self.assertTrue(has_bounded_exception_backoff(failure))
+        self.assertIn("scheduleFullInspectionAfter(500L)", active,
+                      "Healthy ACTIVE confirmation keeps its existing fast cadence")
+        degraded = failure.replace("scheduleFullInspectionAfter(retryDelayMs)",
+                                   "scheduleFullInspectionAfter(500L)")
+        self.assertFalse(has_bounded_exception_backoff(degraded),
+                         "Persistent observation exceptions must not poll forever at 500ms")
 
     def test_private_detail_search_settle_rejection_releases_only_its_request_and_recovers(self):
         path = ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt"

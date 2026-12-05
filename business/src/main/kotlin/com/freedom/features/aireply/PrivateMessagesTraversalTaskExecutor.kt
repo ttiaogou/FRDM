@@ -26,7 +26,17 @@ internal class PrivateFollowUp(
     @Volatile var checkpoint: ContactFollowUpCheckpoint
 ) {
     var observationCount = 0L
+    private var consecutiveObservationFailures = 0
     var unconfirmedReported = false
+
+    fun recordObservationFailure(): Int {
+        if (consecutiveObservationFailures < Int.MAX_VALUE) consecutiveObservationFailures += 1
+        return consecutiveObservationFailures
+    }
+
+    fun clearObservationFailures() {
+        consecutiveObservationFailures = 0
+    }
 }
 
 /**

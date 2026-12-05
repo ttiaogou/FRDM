@@ -4251,6 +4251,12 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun l07bRepeatedFollowUpObservationExceptionsUseBoundedSharedBackoff() {
+        assertM04dPrivateFollowUp(imageConfirmed = true, interceptionOnly = true,
+            verifyObservationBackoff = true)
+    }
+
+    @Test
     fun l07eConfirmedVisitRetriesChildAdmissionAndCompletionCheckpointBeforeBack() {
         assertM04dPrivateFollowUp(imageConfirmed = true, retryCompletion = true)
     }
@@ -4288,7 +4294,8 @@ class AiReplyObservationRuntimeTest {
         verifyWrongReturn: Boolean = false,
         interceptionOnly: Boolean = false,
         imageThreshold: Int = if (interceptionOnly) 0 else 1,
-        interceptionThreshold: Int = 1
+        interceptionThreshold: Int = 1,
+        verifyObservationBackoff: Boolean = false
     ) {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
@@ -4326,7 +4333,7 @@ class AiReplyObservationRuntimeTest {
         val rejectedAdmissions = mutableSetOf<Boolean>()
         var result: Boolean? = null
         var observations = 0
-        var transientObservationFailure = false
+        var transientObservationFailures = 0
         val transactionIds = mutableListOf<String>()
         val media = object : com.freedom.features.aireply.ports.PrivateChatFollowUpPort {
             private var state = com.freedom.features.aireply.ports.PrivateChatFollowUpProgress.IDLE
@@ -4353,8 +4360,8 @@ class AiReplyObservationRuntimeTest {
             override fun privateFollowUpSucceeded() = verified
             override fun observe() {
                 observations++
-                if (transientObservationFailure) {
-                    transientObservationFailure = false
+                if (transientObservationFailures > 0) {
+                    transientObservationFailures--
                     error("temporary observation failure")
                 }
                 result?.let {
@@ -4461,8 +4468,22 @@ class AiReplyObservationRuntimeTest {
                 ledgerRepo.loadAll().single().imageStatus)
             // Transient child observation failure and unconfirmed terminal must retry
             // the existing transaction without another AI draft, text send or quota.
-            transientObservationFailure = true
+            transientObservationFailures = if (verifyObservationBackoff) 7 else 1
             runUntilLog(scheduler, logs, "PRIVATE_FOLLOW_UP OBSERVATION_RETRY")
+            if (verifyObservationBackoff) {
+                assertTrue(
+                    logs.last { it.contains("PRIVATE_FOLLOW_UP OBSERVATION_RETRY") }.contains("delayMs=500")
+                )
+                val retryDelays = mutableListOf<Long>()
+                repeat(6) {
+                    val observationsBefore = observations
+                    runUntilShortestDelay(scheduler, 20) { observations > observationsBefore }
+                    val retryLog = logs.last { it.contains("PRIVATE_FOLLOW_UP OBSERVATION_RETRY") }
+                    val delay = Regex("delayMs=(\\d+)").find(retryLog)?.groupValues?.get(1)?.toLong()
+                    retryDelays += requireNotNull(delay)
+                }
+                assertEquals(listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 30_000L), retryDelays)
+            }
             val transaction = transactionIds.single()
             result = false
             runUntilShortestDelay(scheduler, 40) { actions.size == 2 }
@@ -4577,7 +4598,7 @@ class AiReplyObservationRuntimeTest {
                 ledgerRepo.loadAll().single().imageStatus)
             if (retryInterception) {
                 val beforeWait = observations
-                transientObservationFailure = true
+                transientObservationFailures = 1
                 // No accessibility event is necessary for the retry after a transient read failure.
                 runUntilShortestDelay(scheduler, 30) { observations >= beforeWait + 2 }
                 assertTrue(logs.any { it.contains("PRIVATE_FOLLOW_UP OBSERVATION_RETRY") })

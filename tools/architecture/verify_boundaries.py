@@ -2186,16 +2186,31 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
             issues.append(f"Paired task boundary lost shared child submission delegation: {token}")
     if adapter_code.count("privateFollowUpController.submitPrivateFollowUpStep(child, PrivateFollowUpStage.WAIT_SEND_RESULT)") != 2:
         issues.append("Paired task boundary lost shared image retry submission delegation")
-    require_order(runtime, "runPrivateFollowUpObservation", "!ownsPrivateFollowUp(child)",
-                  "port.observe()", "scheduleFullInspectionAfter(500L)",
-                  "if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp !== child) return",
-                  "if (!port.privateFollowUpSucceeded())",
-                  "val fresh = if (interception) privateFollowUpReturnedSnapshot(child) else null",
-                  "contactMessageLedger.followUpCheckpoint(child.contactKey) == child.checkpoint",
-                  "val fresh = privateFollowUpReturnedSnapshot(child)",
-                  "contactMessageLedger.confirmImageSent(", "if (!confirmed)",
-                  "privateMessagesTraversalTaskExecutor.clearPrivateFollowUpBinding()", "pendingPrivateFollowUpEnabled(child.contactKey)",
-                  "finishConfirmedPrivateSend(")
+    follow_up_observation = require_order(
+        runtime, "runPrivateFollowUpObservation", "!ownsPrivateFollowUp(child)",
+        "port.observe()", "if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp !== child) return",
+        "if (!port.privateFollowUpSucceeded())",
+        "val fresh = if (interception) privateFollowUpReturnedSnapshot(child) else null",
+        "contactMessageLedger.followUpCheckpoint(child.contactKey) == child.checkpoint",
+        "val fresh = privateFollowUpReturnedSnapshot(child)",
+        "contactMessageLedger.confirmImageSent(", "if (!confirmed)",
+        "privateMessagesTraversalTaskExecutor.clearPrivateFollowUpBinding()", "pendingPrivateFollowUpEnabled(child.contactKey)",
+        "finishConfirmedPrivateSend(")
+    exception_backoff = all(token in follow_up_observation for token in (
+        "child.recordObservationFailure()",
+        "RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)",
+        "scheduleFullInspectionAfter(retryDelayMs)"
+    ))
+    healthy_observation = (
+        follow_up_observation.split("child.clearObservationFailures()", 1)[1]
+        if "child.clearObservationFailures()" in follow_up_observation else ""
+    )
+    healthy_fast_cadence = "if (port.progress() == PrivateChatFollowUpProgress.ACTIVE)" in healthy_observation and \
+        "scheduleFullInspectionAfter(500L)" in healthy_observation
+    if not exception_backoff:
+        issues.append("Paired task boundary runPrivateFollowUpObservation lost bounded exception backoff")
+    if not healthy_fast_cadence:
+        issues.append("Paired task boundary runPrivateFollowUpObservation lost fast healthy confirmation polling")
     admission = require_order(
         traversal, "evaluateUnreadAdmission", "reconcileAdmittedUnread(snapshot)",
         "val cleanReadViewport =", "if (scanContinuityRecoveryPending && !cleanReadViewport)",

@@ -6076,12 +6076,19 @@ class AiReplyObservationRuntime(
         if (port.progress() == PrivateChatFollowUpProgress.ACTIVE) {
             val observed = runCatching { port.observe() }
             if (observed.isFailure) {
-                onLog("PRIVATE_FOLLOW_UP OBSERVATION_RETRY;type=${observed.exceptionOrNull()?.javaClass?.simpleName};checkpointRetained=true")
-                if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp === child) scheduleFullInspectionAfter(500L)
+                val retryAttempt = child.recordObservationFailure()
+                val retryDelayMs = RecoveryScheduler.readOnlyRetryDelayMs(retryAttempt)
+                onLog("PRIVATE_FOLLOW_UP OBSERVATION_RETRY;type=${observed.exceptionOrNull()?.javaClass?.simpleName};" +
+                    "count=${child.observationCount};retryAttempt=$retryAttempt;" +
+                    "delayMs=$retryDelayMs;checkpointRetained=true")
+                if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp === child) {
+                    scheduleFullInspectionAfter(retryDelayMs)
+                }
                 return
             }
         }
         if (privateMessagesTraversalTaskExecutor.activePrivateFollowUp !== child) return
+        child.clearObservationFailures()
         if (port.progress() == PrivateChatFollowUpProgress.ACTIVE) {
             scheduleFullInspectionAfter(500L)
             return

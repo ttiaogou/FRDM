@@ -1,6 +1,6 @@
 # BLR — 全业务执行活性与统一异常恢复闭环专项
 
-> ACTIVE | 当前检查点 BLR-D / IN_PROGRESS
+> ACTIVE | 当前检查点 BLR-E / IN_PROGRESS
 > BLR-A 基线：2956d3dd91337b75cee82afca53270cd9d9bc734；B/C 提交：1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS
 > 仓库：ttiaogou/FRDM；唯一施工分支：PP-DEV；不得修改 PP。
 > 前期定向源码审计基线：f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002（PSC-H）。
@@ -158,8 +158,8 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 | BLR-A | VERIFIED | HEAD 2956d3dd91337b75cee82afca53270cd9d9bc734；前期基线 f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002 至当前，仅 MonitorStore 停止撤权生产修复影响生命周期保护；其余 BLR 源码锚点未变，继承此前审计。基线完整 CI 47503287093 SUCCESS（架构、全模块测试/业务证据、两 APK；CodeQL/发布按 PP-DEV workflow 条件 SKIPPED）。剩余调用链补审与裁决见本节覆盖台账。
 | BLR-B | VERIFIED | DB-01/02：新鲜安全候选及可执行统一手势命令准备后，经 Runtime 转入 WAIT_FOR_CARD_OPEN；派发前延期清证据并重扫。与 C 原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；架构、全部模块测试/业务证据、两 APK CI 47504664741 SUCCESS。 |
 | BLR-C | VERIFIED | XR-01：详情搜索终态调度拒绝时只释放本请求、已实际派发结果不重放、显式未派发 DEFERRED 可恢复尝试，并请求既有统一只读检查点恢复；同一原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS。 |
-| BLR-D | IN_PROGRESS | DB-03 CONFIRMED；已在现有 RecoveryScheduler 增加当前事务正向页面样本的快速复核唤醒；错代与触摸仍保留原计划。待测试、diff 与 CI。 |
-| BLR-E | PENDING | DB-04 CONFIRMED；XR-03 异常轮询需最小修复/其余延期。 |
+| BLR-D | VERIFIED | DB-03 CONFIRMED；当前事务的有效新鲜页面样本可将长退避复位到既有快速只读复核，错代与触摸不唤醒。提交 eb358c0c4a91e78c746131f37c8cbcf29d8bb1b6；本地 305 项架构测试、verify_boundaries、diff check 通过；CI 47505553234 SUCCESS（架构、全模块测试及业务证据、Freedom 与 OCR plugin APK；CodeQL/发布按 PP-DEV 条件 SKIPPED）。 |
+| BLR-E | IN_PROGRESS | DB-04：窗口不可用改由既有 pauseAccountBrowse 保存检查点并进入统一只读恢复。XR-03：同一 child 的连续 observe 异常使用现有 500ms、1s、2s、5s、10s、30s 退避，成功样本清零；健康 ACTIVE 仍为 500ms。307 项本地架构测试、verify_boundaries、:business:test、:app:testDebugUnitTest 均通过；diff check 通过；CI 待推送后核验。 |
 | BLR-F | PENDING | 共享生命周期/停止链复核；解锁事故根因未证实。 |
 | BLR-G | PENDING | 复用既有统一诊断，核实修复点是否已有可定位证据。 |
 | BLR-H | PENDING | 使用现有黄金入口及架构测试，补独立退化断言。 |
@@ -174,7 +174,7 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 | DB-04 `AndroidAccountBrowseWorkflow.obtainTargetPageOrPause` | INHERITED + 调用者复核 | window unavailable 只排 300ms 普通步骤，未建统一恢复检查点；恢复/服务重连另有 owner 但该分支未进入 | CONFIRMED；E 经现有 `pauseAccountBrowse`/`AccountBrowseRuntime.requestRecovery` 保存检查点并进入只读恢复，不改局部正常轮询参数；现有浏览恢复测试及 A05 检测 |
 | XR-01 私聊详情搜索 gesture terminal 调度 | INHERITED + GestureExecutionCoordinator `notify` 边界复核 | terminal 回调内 `scheduler.schedule` 可抛 RejectedExecutionException；`notify` 隔离回调异常后，active request id 与同 visit attempt 槽保留，阻止后续搜索/正常结算 | CONFIRMED；C 在现有业务 owner 精确清请求槽，保持已派发结果不重放，并移交 `recoverTransientPrivateGesture` 的统一检查点观察；已有 PrivateMessagesGoldenClosureTest / RuntimeProtectionTest，补拒绝注入 |
 | XR-02 READY 与显式观察计时器竞争 | SUPPLEMENTED `requestPageRouteObservation`、受保护 send/private inspection 与 coordinator READY exact-lease | READY 仅请求新鲜读取；既有显式发送/关键滚动复查被保护，入口重试有明确针对性唤醒；普通 timer 有界且仍负责后续观察 | NO_DEFECT（无已证实丢失责任）；保留，不做无差别取消 |
-| XR-03 私聊图片/拦截子事务 500ms观察 | SUPPLEMENTED `runPrivateFollowUpObservation` 及 `MomoPrivateFollowUpController` 进度契约 | `observe()` 异常会每 500ms固定再读；ACTIVE/用户触摸也用同间隔。ACTIVE 属事务进行态，修改整体节律可能破坏快速平台确认；异常分支没有既有失败计数 owner | 异常固定轮询 CONFIRMED，先在 E 检查现有恢复所有者能否承接；若必须新增权威状态或无可证明的升级条件则 DEFERRED。ACTIVE 快轮询 RETAIN；无节律变更授权/证据不作宽泛调整 |
+| XR-03 私聊图片/拦截子事务 500ms观察 | SUPPLEMENTED `runPrivateFollowUpObservation`、`PrivateFollowUp` 与 `MomoPrivateFollowUpController` 进度契约 | `observe()` 异常原先每 500ms固定再读；ACTIVE/用户触摸也用同间隔。ACTIVE 属事务进行态，修改整体节律会影响快速平台确认 | E 将连续异常计数归当前私聊 child 事务，使用现有只读退避函数至 30s；成功观察清零，检查点与原事务保留；健康 ACTIVE 仍 500ms。用户触摸路径仍由现有触摸/事务所有者决定，未改变。行为测试与 E CI 待核。 |
 | XR-04 招呼/私聊其余终态及浏览导航/滑动/媒体 | SUPPLEMENTED 按生产源码及现行闭环入口定向核对 | 入口/行手势已通过各 owner 的结果分类、事务槽、页面/租约条件决定下一步；主动切换、未知派发、未知发送走现有只读恢复/核验；浏览导航及图片/返回分阶段验证 | 对已查看调用点 NO_DEFECT/INHERITED；条件及未遍历资源生命周期不作“全仓已证”表述，具体阶段仅处理新增确证同类缺口 |
 | 生命周期/服务/用户停止 | RECHECKED 2956 与 f34 基线差异；BP-007/010/011、AIOBS-002/006 保持既有治理证据 | service disconnect 使旧代次/操作权失效并保留业务检查点；用户停止进入既有显式撤权；最新 MonitorStore 停止 marker 作为负向回归保护 | NO_DEFECT 新增施工；保留 MonitorStore 语义与现有 RunSessionLifecycleProtectionTest；设备进程重启与双持久化同时失败仍为原治理待验，不在 BLR 擅改 |
 
