@@ -463,13 +463,13 @@ internal class MomoSocialAdapter(
      * A dispatched opening may be observed before completion; only completed
      * ownership and a specific pending action can pass the command path. */
     internal fun inspectObservedBrowseCommentReadiness(
-        root: AccessibilityNodeInfo, activity: String, mode: RunMode
+        root: AccessibilityNodeInfo, activity: String, mode: RunMode, observedWindow: WindowRef? = null
     ): TargetAppPageReadiness? =
-        inspectBrowseCommentReadiness(root, activity, mode, null, observation = true)
+        inspectBrowseCommentReadiness(root, activity, mode, null, observation = true, observedWindow = observedWindow)
 
     private fun inspectBrowseCommentReadiness(
         root: AccessibilityNodeInfo, activity: String, mode: RunMode,
-        commandId: String?, observation: Boolean
+        commandId: String?, observation: Boolean, observedWindow: WindowRef? = null
     ): TargetAppPageReadiness? {
         // Reserved exact child-action IDs must never fall through to ordinary
         // page readiness, including after the owner or the sheet has disappeared.
@@ -485,7 +485,7 @@ internal class MomoSocialAdapter(
         // inspector. A hidden/absent sheet must not trigger a second window lookup.
         val visible = inspector.hasVisibleImageCommentObstruction(root)
         if (!visible && !childCommand) return null
-        val window = accessibilityGateway.currentGestureWindow()
+        val window = observedWindow ?: accessibilityGateway.currentGestureWindow()
             ?: return blocked("Image comment window unavailable")
         if (window.activityClass != activity || window.packageName != targetPackage ||
             root.windowId != window.windowId || root.packageName?.toString() != window.packageName ||
@@ -596,7 +596,7 @@ internal class MomoSocialAdapter(
                 val verified = when (currentTaskId) {
                     "ACCOUNT_BROWSE" ->
                         chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
-                            (inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE)?.ready
+                            (inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE, window)?.ready
                                 ?: inspectGesturePageReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE).ready)
                     "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> {
                         val profileTransaction = if (currentTaskId == "AI_REPLY_PRIVATE_MESSAGES") {

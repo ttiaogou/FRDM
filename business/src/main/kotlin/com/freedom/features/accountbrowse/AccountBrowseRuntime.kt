@@ -440,8 +440,6 @@ class AccountBrowseRuntime(
 
     fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment
 
-    fun isImageCommentCandidate(): Boolean = sessionStateOwner.snapshot().imageReading?.commentEligible == true
-
     /** Observation may identify an actually dispatched opening, never authorize a write.
      * Action readiness is available only for the exact pending scroll or the original detail return. */
     fun imageCommentReadinessScope(commandId: String?, observation: Boolean): ImageCommentReadinessScope? {
@@ -463,6 +461,22 @@ class AccountBrowseRuntime(
                 ImageCommentReadinessScope(comment) else null
             else -> null
         }
+    }
+
+    fun recordImageCommentDecision(evidence: BrowseContentEvidence, eligible: Boolean) {
+        val reading = sessionStateOwner.snapshot().imageReading ?: return
+        val image = (evidence as? BrowseContentEvidence.Image)?.takeIf { it.request == reading.request }
+        val knownComments = image?.comments is BrowseContentCount.Known
+        val knownLikes = image?.likes is BrowseContentCount.Known
+        val reason = when {
+            image == null -> "UNAVAILABLE"
+            image.incompleteReason != null || !knownComments || !knownLikes -> "PARTIAL"
+            else -> "CONFIRMED"
+        }
+        val missing = image?.incompleteReason ?: (evidence as? BrowseContentEvidence.Unknown)?.reason
+        recordAdaptiveReading("IMAGE_COMMENT_DECISION", reason, reading.visitId, reading.request,
+            "likesKnown=$knownLikes;commentsKnown=$knownComments;eligible=$eligible;" +
+                "entry=${image?.commentEntry != null};missing=${missing?.name}")
     }
 
     fun isImageCommentHeatEligible(content: BrowseContentEvidence.Image): Boolean {
@@ -632,8 +646,7 @@ class AccountBrowseRuntime(
         val readingNow = readingClockMs()
         val reading = if (content == null) null
         else ImageReadingProgress(page.fingerprint, contentRequest, tier,
-            visitId = contentRequest?.visitId ?: nextReadingVisitId(),
-            commentEligible = samePosition && matchingContent?.let(::isImageCommentHeatEligible) == true
+            visitId = contentRequest?.visitId ?: nextReadingVisitId()
         ).readNext(readingNow, readingRandom)
         val plan = if (reading == null) {
             evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
@@ -647,7 +660,7 @@ class AccountBrowseRuntime(
             } else {
                 System.currentTimeMillis() + navigationActionVerifyTimeoutMs + (reading.wait.dueAt - readingNow)
             },
-            finished = evidence?.position?.total == 1 || (reading != null && plan == null)
+            finished = evidence?.position?.total == 1
         )
         sessionStateOwner.update { it.copy(imagePagingProgress = progress, imageReading = reading) }
         if (evidence?.position?.total == 1 && matchingContent?.overlay != ImageCommentOverlay.OPEN)

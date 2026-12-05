@@ -1191,7 +1191,10 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
         self.assertTrue(("lateContentArrival" in verify))
         self.assertTrue(("AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD" in verify))
         imageReturn = workflow.split("private fun waitForImageBrowserReturn() {", 1)[-1].split("private fun waitForDetailRestabilize()", 1)[0]
-        self.assertTrue(("page.pageKind.isDynamicContent" in imageReturn))
+        self.assertIn("currentObservedContentWindow(page)", imageReturn)
+        observed = workflow.split("private fun currentObservedContentWindow(", 1)[1].split("private fun advanceDetailReading(", 1)[0]
+        self.assertIn("page.pageKind.isDynamicContent", observed)
+        self.assertIn("accessibilityGateway.isWindowCurrent(it)", observed)
         self.assertTrue(("AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE" in imageReturn))
         self.assertFalse(("performGlobalAction(" in imageReturn))
 

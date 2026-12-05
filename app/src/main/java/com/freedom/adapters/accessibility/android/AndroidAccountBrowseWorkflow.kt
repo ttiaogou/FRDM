@@ -45,7 +45,6 @@ import com.freedom.features.recovery.RecoveryScheduleRepository
 import com.freedom.features.accountbrowse.AccountBrowseSessionStatePort
 import com.freedom.features.accountbrowse.FeedRefreshVerificationPolicy
 import com.freedom.features.accountbrowse.FeedReturnVerificationPolicy
-import com.freedom.features.accountbrowse.ImageBrowsePlanningPolicy
 import com.freedom.features.accountbrowse.ImagePagingProgress
 import com.freedom.features.accountbrowse.ImageCommentReadingProgress
 import com.freedom.features.accountbrowse.ImageCommentReadinessScope
@@ -485,11 +484,7 @@ internal class AndroidAccountBrowseWorkflow(
                     page.locationWindow?.let(accountBrowseRuntime::isLocationRecoveryWindow) == true,
                 NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
         } else if (detailPhase && page.pageKind.isDynamicContent) {
-            val identity = if (!isRetainedObstructionEvidence(page.reason) &&
-                socialBrowsePort.inspectPopup() == null
-            ) socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint) else null
-            val confirmed = identity != null && identity.identityConfirmed &&
-                !identity.isFeedPage && identity.fingerprint == page.fingerprint
+            val confirmed = currentObservedContentWindow(page) != null && socialBrowsePort.inspectPopup() == null
             accountBrowseRuntime.observeDetailFingerprintReadOnly(
                 page, confirmed, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS
             ).also { completed ->
@@ -2541,10 +2536,7 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         val fingerprint = page.fingerprint
-        if (page.pageKind.isDynamicContent &&
-            page.confidence >= 80 && !isRetainedObstructionEvidence(page.reason) &&
-            fingerprint != accountBrowseSession.sourceFingerprint && fingerprint.isNotBlank()
-        ) {
+        if (currentObservedContentWindow(page) != null && fingerprint != accountBrowseSession.sourceFingerprint) {
             if (fingerprint == accountBrowseSession.lastStableFingerprint) {
                 accountBrowseSession.stableSamples++
             } else {
@@ -2647,6 +2639,14 @@ internal class AndroidAccountBrowseWorkflow(
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
     }
 
+    private fun currentObservedContentWindow(page: BrowsePageEvidence): WindowRef? =
+        page.observedWindow?.takeIf {
+            page.pageKind.isDynamicContent && page.windowAvailable && page.confidence >= 80 &&
+                page.fingerprint.isNotBlank() && !isRetainedObstructionEvidence(page.reason) &&
+                it.packageName == page.packageName && it.activityClass == page.activityClass &&
+                it.windowId == page.windowId && accessibilityGateway.isWindowCurrent(it)
+        }
+
     private fun advanceDetailReading(page: BrowsePageEvidence): Boolean {
         val window = page.observedWindow?.takeIf {
             it.packageName == page.packageName && it.activityClass == page.activityClass &&
@@ -2684,14 +2684,10 @@ internal class AndroidAccountBrowseWorkflow(
             pauseAccountBrowse("详情纵滑前无法切换触摸穿透；等待重新确认")
             return
         }
-        val fresh = socialBrowsePort.inspectPage()
         val window = content.request.window
         val commentScroll = content.request.pageKind == BrowsePageKind.IMAGE_VIEWER
-        val context = if (fresh.pageKind == content.request.pageKind && fresh.confidence >= 80 &&
-            !isRetainedObstructionEvidence(fresh.reason) && fresh.fingerprint == content.request.fingerprint &&
-            socialBrowsePort.inspectPopup() == null && accessibilityGateway.isWindowCurrent(window) &&
-            (!commentScroll || freshCommentScrollTarget(content, fresh))
-        ) gesturePolicy.captureContext(window, displayMetrics.toGestureCoordinateContext()) else null
+        val context = if (accessibilityGateway.isWindowCurrent(window) && socialBrowsePort.inspectPopup() == null)
+            gesturePolicy.captureContext(window, displayMetrics.toGestureCoordinateContext()) else null
         if (context == null || accountBrowseSession.touchActive || !accountBrowseRuntime.canExecuteAutomaticStep()) {
             restoreMonitorOverlayTouchPassthrough("详情滑动授权上下文失效")
             pauseAccountBrowse("详情纵滑前页面或操作授权已变化；等待重新确认")
@@ -2827,17 +2823,19 @@ internal class AndroidAccountBrowseWorkflow(
 
     /** Entry is admitted only once, from the completed, unobstructed original image visit. */
     private fun maybeOpenImageComments(page: BrowsePageEvidence): Boolean {
-        if (!accountBrowseRuntime.isImageCommentCandidate() || accountBrowseRuntime.imageCommentProgress() != null ||
+        if (accountBrowseRuntime.imageCommentProgress() != null ||
             accountBrowseSession.imagePagingProgress?.finished != true)
             return false
         val request = imageReadingRequest(page)
         val evidence = readImageContent(request)
-        val image = evidence as? BrowseContentEvidence.Image ?: return false
-        if (image.request != request || image.overlay != ImageCommentOverlay.CLOSED) return false
+        val image = (evidence as? BrowseContentEvidence.Image)?.takeIf { it.request == request }
+        val eligible = image?.let(accountBrowseRuntime::isImageCommentHeatEligible) == true
+        accountBrowseRuntime.recordImageCommentDecision(evidence, eligible)
+        if (image == null || !eligible || image.overlay != ImageCommentOverlay.CLOSED) return false
         val bounds = image.commentEntry?.takeUnless { it.isEmpty } ?: return false
         val index = image.index as? ImageIndexReadResult.Confirmed ?: return false
-        if (!accountBrowseRuntime.isImageCommentHeatEligible(image) || socialBrowsePort.inspectPopup() != null ||
-            !accountBrowseRuntime.canExecuteAutomaticStep() || accountBrowseSession.touchActive) return false
+        if (socialBrowsePort.inspectPopup() != null || !accountBrowseRuntime.canExecuteAutomaticStep() ||
+            accountBrowseSession.touchActive) return false
         if (!enableMonitorOverlayTouchPassthrough("图片评论入口")) {
             pauseAccountBrowse("图片评论入口前触摸穿透未确认")
             return true
@@ -2889,9 +2887,11 @@ internal class AndroidAccountBrowseWorkflow(
                         !accountBrowseRuntime.canExecuteAutomaticStep()) return false
                     val comment = accountBrowseRuntime.imageCommentProgress() ?: return false
                     if (comment.stage != ImageCommentReadingStage.OPENING || comment.openCommandId != commandId) return false
-                    val fresh = freshOwnedImageComment(socialBrowsePort.inspectPage(), comment) ?: return false
-                    return fresh.overlay == ImageCommentOverlay.CLOSED && fresh.commentEntry == bounds &&
-                        accountBrowseRuntime.isImageCommentHeatEligible(fresh) &&
+                    if (!accessibilityGateway.isWindowCurrent(comment.request.window) ||
+                        socialBrowsePort.inspectPopup() != null
+                    ) return false
+                    val fresh = readImageContent(comment.request) as? BrowseContentEvidence.Image ?: return false
+                    return fresh.request == comment.request && fresh.overlay == ImageCommentOverlay.CLOSED && fresh.commentEntry == bounds &&
                         (fresh.index as? ImageIndexReadResult.Confirmed)?.position == index.position
                 }
 
@@ -2909,11 +2909,9 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     /** Reuse the existing detail reading engine and its per-scroll verification. */
-    private fun advanceImageCommentVisit(): Boolean {
+    private fun advanceImageCommentVisit(page: BrowsePageEvidence): Boolean {
         val comment = accountBrowseRuntime.imageCommentProgress() ?: return false
         if (comment.stage == ImageCommentReadingStage.DONE) return false
-        val page = socialBrowsePort.inspectPage()
-        if (resumeFeedReturnIfConfirmed(page)) return true
         val image = freshOwnedImageComment(page, comment)
         if (image == null || image.overlay == ImageCommentOverlay.UNKNOWN) {
             accountBrowseRuntime.invalidateImageCommentClosedSamples()
@@ -3013,12 +3011,16 @@ internal class AndroidAccountBrowseWorkflow(
         }
         val current = evidence ?: return true
         if (progress.plan == null) {
-            val plan = ImageBrowsePlanningPolicy.plan(current.position) ?: run {
+            val request = imageReadingRequest(page)
+            accountBrowseRuntime.initializeImagePaging(
+                page, { current }, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog, readImageContent(request), request
+            )
+            if (accountBrowseSession.imagePagingProgress?.plan == null) {
                 accountBrowseSession.imagePagingProgress = progress.copy(finished = true)
                 return false
             }
-            progress = progress.copy(plan = plan, deadlineAt = now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
-            accountBrowseSession.imagePagingProgress = progress
+            scheduleAccountBrowseStep(accountBrowseRuntime.imageReadingDelayMs(page.fingerprint))
+            return true
         }
         val viewport = current.viewport
         if (viewport == null || viewport.isEmpty) {
@@ -3031,11 +3033,8 @@ internal class AndroidAccountBrowseWorkflow(
             return true
         }
         // Overlay changes may invalidate the window: reacquire both position and viewport.
-        val freshPage = socialBrowsePort.inspectPage()
-        val fresh = if (freshPage.pageKind == BrowsePageKind.IMAGE_VIEWER &&
-            freshPage.confidence >= 80 && !isRetainedObstructionEvidence(freshPage.reason) &&
-            freshPage.fingerprint == progress.fingerprint && socialBrowsePort.inspectPopup() == null
-        ) readImagePosition(freshPage) as? ImageIndexReadResult.Confirmed else null
+        val fresh = if (accessibilityGateway.isWindowCurrent(current.targetWindow))
+            readImagePosition(page) as? ImageIndexReadResult.Confirmed else null
         val freshViewport = fresh?.viewport
         val context = if (fresh != null && fresh.position == current.position &&
             fresh.targetWindow == current.targetWindow && freshViewport != null && !freshViewport.isEmpty
@@ -3053,13 +3052,13 @@ internal class AndroidAccountBrowseWorkflow(
         // The sheet may open inside the same window while overlay passthrough or
         // coordinate admission is being prepared. Re-read the actual content before
         // submitting a new command; the earlier reading-step check is not a permit.
-        if (!hasUnobstructedImageReading(freshPage)) {
+        if (!hasUnobstructedImageReading(page)) {
             if (!restoreMonitorOverlayTouchPassthrough("图片滑动前评论遮挡")) {
                 pauseAccountBrowse("图片滑动前评论遮挡且触摸穿透恢复失败")
                 return true
             }
             accountBrowseRuntime.recordImageReadingObstruction()
-            awaitContentPageEvidence(freshPage, "图片滑动前已观察到真实遮挡")
+            awaitContentPageEvidence(page, "图片滑动前已观察到真实遮挡")
             return true
         }
         val request = GestureIntentRequest(
@@ -3154,86 +3153,37 @@ internal class AndroidAccountBrowseWorkflow(
                 it.startsWith("accountbrowse-image-") || it.startsWith("accountbrowse-detail-")
             } == true
         ) return
-        if (advanceImageCommentVisit()) return
-        val identity = socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)
-        if (identity.isFeedPage) {
-            val page = socialBrowsePort.inspectPage()
-            if (!resumeFeedReturnIfConfirmed(page)) {
-                awaitContentPageEvidence(page, "详情停留结束时列表返回证据尚未复核；不执行 BACK")
-            }
+        val preBackPage = socialBrowsePort.inspectPage()
+        if (resumeFeedReturnIfConfirmed(preBackPage)) return
+        val currentWindow = currentObservedContentWindow(preBackPage)
+        if (currentWindow == null || preBackPage.fingerprint != accountBrowseSession.detailFingerprint) {
+            awaitContentPageEvidence(preBackPage, "当前动态访问的页面或窗口证据未确认")
             return
         }
-        if (!identity.identityConfirmed) {
-            log("详情停留结束时无法确认当前页面仍是原动态详情：${identity.reason}；交由统一只读恢复重新确认页面，不执行猜测性返回")
-            val page = socialBrowsePort.inspectPage()
-            if (!resumeFeedReturnIfConfirmed(page)) {
-                awaitContentPageEvidence(page, "详情页面身份验证未通过：${identity.reason}")
-            }
-            return
-        }
-        if (identity.fingerprint != accountBrowseSession.detailFingerprint) {
-            log("动态详情内容发生变化（可见锚点=${identity.nodeCount}）；页面指纹仍确认在同一窗口代次的动态详情页，按正常内容更新处理")
-            accountBrowseSession.detailFingerprint = identity.fingerprint
-        }
+        if (advanceImageCommentVisit(preBackPage)) return
         if (accountBrowseSession.imagePagingProgress != null) {
-            val readingDelay = accountBrowseRuntime.imageReadingDelayMs(identity.fingerprint)
+            val readingDelay = accountBrowseRuntime.imageReadingDelayMs(preBackPage.fingerprint)
             if (readingDelay > 0) {
                 scheduleAccountBrowseStep(readingDelay)
                 return
             }
         }
         if (accountBrowseSession.imagePagingProgress?.finished == false) {
-            val pagingPage = socialBrowsePort.inspectPage()
-            if (resumeFeedReturnIfConfirmed(pagingPage)) return
-            if (!pagingPage.pageKind.isDynamicContent || pagingPage.confidence < 80 ||
-                isRetainedObstructionEvidence(pagingPage.reason) || pagingPage.fingerprint.isBlank() ||
-                pagingPage.fingerprint != identity.fingerprint
-            ) {
-                awaitContentPageEvidence(pagingPage, "图片翻阅前详情身份复核失败；保留当前访问上下文")
-                return
-            }
-            if (!hasUnobstructedImageReading(pagingPage)) {
+            if (!hasUnobstructedImageReading(preBackPage)) {
                 accountBrowseRuntime.recordImageReadingObstruction()
-                awaitContentPageEvidence(pagingPage, "图片翻阅前已观察到真实遮挡；等待新鲜页面")
+                awaitContentPageEvidence(preBackPage, "图片翻阅前已观察到真实遮挡；等待新鲜页面")
                 return
             }
-            if (advanceImagePaging(pagingPage)) return
+            if (advanceImagePaging(preBackPage)) return
         }
-        if (accountBrowseSession.imagePagingProgress?.finished == true &&
-            accountBrowseRuntime.isImageCommentCandidate() && accountBrowseRuntime.imageCommentProgress() == null
-        ) {
-            val commentPage = socialBrowsePort.inspectPage()
-            if (resumeFeedReturnIfConfirmed(commentPage)) return
-            if (commentPage.pageKind != BrowsePageKind.IMAGE_VIEWER || commentPage.confidence < 80 ||
-                commentPage.fingerprint != identity.fingerprint || isRetainedObstructionEvidence(commentPage.reason)) {
-                awaitContentPageEvidence(commentPage, "图片评论入口前页面身份未确认")
-                return
-            }
-            if (maybeOpenImageComments(commentPage)) return
-        }
-        if (accountBrowseRuntime.hasDetailReading()) {
-            val readingPage = socialBrowsePort.inspectPage()
-            if (resumeFeedReturnIfConfirmed(readingPage)) return
-            if (readingPage.pageKind != BrowsePageKind.DETAIL || readingPage.confidence < 80 ||
-                isRetainedObstructionEvidence(readingPage.reason) || readingPage.fingerprint != identity.fingerprint
-            ) {
-                awaitContentPageEvidence(readingPage, "详情阅读前页面身份复核失败")
-                return
-            }
-            if (advanceDetailReading(readingPage)) return
-        }
-        // Reacquire the active page immediately before BACK. The inspector's fingerprint already
-        // contains package/windowId/generation, so an intervening dialog or Activity/window switch
-        // cannot reuse the earlier positive result.
-        val preBackPage = socialBrowsePort.inspectPage()
-        if (resumeFeedReturnIfConfirmed(preBackPage)) return
-        if (!preBackPage.pageKind.isDynamicContent || preBackPage.confidence < 80 ||
-            isRetainedObstructionEvidence(preBackPage.reason) ||
-            preBackPage.fingerprint != identity.fingerprint || preBackPage.fingerprint.isBlank()
-        ) {
-            awaitContentPageEvidence(
-                preBackPage, "BACK 前页面身份复核失败：当前页类型=${preBackPage.pageKind}；窗口/代次/结构指纹已变化；取消本次 BACK"
-            )
+        if (preBackPage.pageKind == BrowsePageKind.IMAGE_VIEWER &&
+            accountBrowseRuntime.imageCommentProgress() == null && maybeOpenImageComments(preBackPage)
+        ) return
+        if (preBackPage.pageKind == BrowsePageKind.DETAIL && accountBrowseRuntime.hasDetailReading() &&
+            advanceDetailReading(preBackPage)
+        ) return
+        if (!accessibilityGateway.isWindowCurrent(currentWindow)) {
+            awaitContentPageEvidence(preBackPage, "BACK 前原动态窗口已变化；等待新鲜页面")
             return
         }
         val previousActionLabel = accountBrowseSession.programmaticActionLabel
@@ -3370,10 +3320,7 @@ internal class AndroidAccountBrowseWorkflow(
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = socialBrowsePort.inspectPage()
         if (resumeFeedReturnIfConfirmed(page)) return
-        if (page.pageKind.isDynamicContent && page.windowAvailable && page.confidence >= 80 &&
-            !isRetainedObstructionEvidence(page.reason) && page.fingerprint.isNotBlank() &&
-            socialBrowsePort.inspectPopup() == null
-        ) {
+        if (currentObservedContentWindow(page) != null && socialBrowsePort.inspectPopup() == null) {
             // A still-open image is normal dynamic content too. Once touch and
             // recovery gates permit it, use the already saved remaining dwell.
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_RESTABILIZE
@@ -3394,26 +3341,18 @@ internal class AndroidAccountBrowseWorkflow(
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause() ?: return
         if (resumeFeedReturnIfConfirmed(page)) return
-        val identity = socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)
-        val currentDetailPage = socialBrowsePort.inspectPage()
-        if (resumeFeedReturnIfConfirmed(currentDetailPage)) return
-        if (!identity.identityConfirmed || !currentDetailPage.pageKind.isDynamicContent ||
-            currentDetailPage.confidence < 80 || isRetainedObstructionEvidence(currentDetailPage.reason)
-        ) {
-            awaitContentPageEvidence(currentDetailPage, "图片浏览器返回后未能确认原动态详情身份：${identity.reason}")
+        val currentDetailPage = page
+        if (currentObservedContentWindow(currentDetailPage) == null || socialBrowsePort.inspectPopup() != null) {
+            awaitContentPageEvidence(currentDetailPage, "图片浏览器返回后未能确认原动态详情身份")
             return
         }
-        if (identity.fingerprint != currentDetailPage.fingerprint || identity.fingerprint.isBlank()) {
-            awaitContentPageEvidence(currentDetailPage, "图片浏览器返回详情的窗口代次或结构证据已变化")
-            return
-        }
-        if (accountBrowseSession.lastStableFingerprint == identity.fingerprint) {
+        if (accountBrowseSession.lastStableFingerprint == currentDetailPage.fingerprint) {
             accountBrowseSession.stableSamples++
         } else {
-            accountBrowseSession.lastStableFingerprint = identity.fingerprint
+            accountBrowseSession.lastStableFingerprint = currentDetailPage.fingerprint
             accountBrowseSession.stableSamples = 1
         }
-        accountBrowseSession.detailFingerprint = identity.fingerprint
+        accountBrowseSession.detailFingerprint = currentDetailPage.fingerprint
         accountBrowseSession.detailActivityClass = currentDetailPage.activityClass
         if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
             accountBrowseSession.imageBrowserActive = false

@@ -502,6 +502,11 @@ class AndroidBrowseWorkflowReturnTest {
     }
 
     @Test
+    fun lateHeatOpensCommentsWithoutRestartingImageVisit() {
+        verifyWorkflowReturn(openImageCard = true, readImageComments = true, heatArrivesAfterPlanning = true)
+    }
+
+    @Test
     fun lowHeatWithKnownCommentsDoesNotOpenCommentSheet() {
         verifyWorkflowReturn(openImageCard = true, knownLowHeatComments = true)
         verifyWorkflowReturn(openImageCard = true, singleImage = true, knownLowHeatComments = true,
@@ -559,7 +564,8 @@ class AndroidBrowseWorkflowReturnTest {
         textEvidenceFailure: BrowseContentUnavailable? = null,
         knownLowHeatComments: Boolean = false,
         commentBodyUnavailable: Boolean = false,
-        missingAuxWindowAfterImagePlan: Boolean = false
+        missingAuxWindowAfterImagePlan: Boolean = false,
+        heatArrivesAfterPlanning: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val feedWindow = WindowRef(pkg, "MainActivity", 2L, 22)
@@ -707,7 +713,8 @@ class AndroidBrowseWorkflowReturnTest {
                         ),
                         BrowseContentCount.Known(2),
                         when {
-                            readImageComments -> BrowseContentCount.Known(129)
+                            readImageComments && (!heatArrivesAfterPlanning || imageIndex == 2) ->
+                                BrowseContentCount.Known(129)
                             knownLowHeatComments -> BrowseContentCount.Known(1)
                             else -> BrowseContentCount.Unknown.MISSING
                         },
@@ -1086,10 +1093,11 @@ class AndroidBrowseWorkflowReturnTest {
         }
         if (knownLowHeatComments) {
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
-            assertEquals(1, imageContentReads)
+            assertEquals(2, imageContentReads)
         }
         if (imageEvidenceFailure != null) {
-            assertEquals("Optional full content is read only for initial planning", 1, imageContentReads)
+            assertEquals("Optional content is sampled once for planning and once for the comment decision",
+                2, imageContentReads)
             assertTrue(imageObstructionReads > 0)
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }

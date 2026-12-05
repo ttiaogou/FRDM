@@ -348,10 +348,10 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertNotIn("endImagePagingOnBudget(", back)
         self.assertNotIn("canDispatchImageWithinReadingBudget(", workflow)
         self.assertLess(back.index("advanceImagePaging("), back.index("performGlobalAction(GlobalAccessibilityAction.BACK)"))
-        self.assertLess(back.index("advanceImageCommentVisit()"), back.index("inspectDetail("))
+        self.assertLess(back.index("currentObservedContentWindow("), back.index("advanceImageCommentVisit("))
         self.assertLess(back.index("advanceImagePaging("), back.index("maybeOpenImageComments("))
         self.assertLess(back.index("maybeOpenImageComments("), back.index("performGlobalAction(GlobalAccessibilityAction.BACK)"))
-        comment = workflow.split("private fun advanceImageCommentVisit()", 1)[1].split("private fun readImagePosition(", 1)[0]
+        comment = workflow.split("private fun advanceImageCommentVisit(", 1)[1].split("private fun readImagePosition(", 1)[0]
         self.assertLess(comment.index("freshOwnedImageComment("), comment.index("advanceDetailReading("))
         self.assertIn("if (accountBrowseRuntime.finishImageCommentReading()) return false", comment)
         self.assertNotIn("accessibilityGateway.performGlobalAction(", comment)
@@ -360,14 +360,17 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertIn("GlobalAccessibilityAction.BACK, comment.request.window, comment.returnCommandId", back)
         self.assertIn("it.ownsReturn && it.request.fingerprint == preBackPage.fingerprint", back)
         self.assertNotIn("commentSheetRoundTripVerified", workflow)
-        self.assertIn("accountBrowseRuntime.isImageCommentCandidate()", workflow)
+        self.assertNotIn("isImageCommentCandidate()", workflow)
         self.assertIn("observeImageCommentClosed(image)", comment)
         self.assertIn("NavigationTransactionPolicy.requiresDestinationVerification(receipt)", back)
-        self.assertIn("accountBrowseRuntime.isImageCommentCandidate() && accountBrowseRuntime.imageCommentProgress() == null", back)
-        self.assertTrue(("socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)" in back))
-        self.assertTrue(("if (identity.isFeedPage)" in back))
-        self.assertTrue(("!preBackPage.pageKind.isDynamicContent" in back))
-        self.assertTrue(("preBackPage.fingerprint != identity.fingerprint" in back))
+        entry = workflow.split("private fun maybeOpenImageComments(", 1)[1].split("private fun advanceImageCommentVisit(", 1)[0]
+        self.assertLess(entry.index("readImageContent(request)"), entry.index("accountBrowseRuntime::isImageCommentHeatEligible"))
+        self.assertIn("accountBrowseRuntime.imageCommentProgress() == null && maybeOpenImageComments(preBackPage)", back)
+        self.assertEqual(back.count("socialBrowsePort.inspectPage()"), 1)
+        self.assertNotIn("inspectDetail(", back)
+        self.assertIn("resumeFeedReturnIfConfirmed(preBackPage)", back)
+        self.assertIn("preBackPage.fingerprint != accountBrowseSession.detailFingerprint", back)
+        self.assertIn("accessibilityGateway.isWindowCurrent(currentWindow)", back)
         self.assertTrue(("accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)" in back))
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = adapter.split("private fun confirmedImageBrowserIdentity(", 1)[-1].split("override fun inspectPage()", 1)[0]
@@ -397,7 +400,10 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertIn("uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.GLOBAL_NAVIGATION, submit)", gateway)
         self.assertFalse(("viewIdResourceName" in image))
         self.assertTrue(("fingerprint = imageIdentity" in adapter))
-        self.assertTrue(("preBackPage.fingerprint.isBlank()" in back))
+        observed = workflow.split("private fun currentObservedContentWindow(", 1)[1].split("private fun advanceDetailReading(", 1)[0]
+        self.assertIn("page.fingerprint.isNotBlank()", observed)
+        self.assertIn("page.pageKind.isDynamicContent", observed)
+        self.assertIn("accessibilityGateway.isWindowCurrent(it)", observed)
 
     # AccountBrowseManualHandoffBoundaryTest#imageIndexRemainsOptionalReadOnlyBusinessEvidence
     def test_imageIndexRemainsOptionalReadOnlyBusinessEvidence(self):
@@ -460,9 +466,9 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertFalse(("readImageIndex(" in back))
         self.assertFalse(("readImagePosition(" in back))
         self.assertTrue(("if (accountBrowseSession.imagePagingProgress?.finished == false)" in back))
-        self.assertTrue(("if (advanceImagePaging(pagingPage)) return" in back))
-        safeBack = back.split("val preBackPage = socialBrowsePort.inspectPage()", 1)[-1]
-        self.assertTrue(("preBackPage.fingerprint != identity.fingerprint" in safeBack))
+        self.assertTrue(("if (advanceImagePaging(preBackPage)) return" in back))
+        self.assertIn("preBackPage.fingerprint != accountBrowseSession.detailFingerprint", back)
+        safeBack = back.split("if (!accessibilityGateway.isWindowCurrent(currentWindow))", 1)[1]
         self.assertTrue(("accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)" in safeBack))
         self.assertFalse(("ImageIndex" in safeBack))
         self.assertFalse(("imagePagingProgress" in safeBack))
@@ -561,7 +567,11 @@ class BrowseImagePlanBoundaryTest(unittest.TestCase):
         self.assertTrue("when (progress.observe(evidence?.position, now))" in advance)
         self.assertTrue("val current = evidence ?: return true" in advance)
         self.assertTrue("if (progress.plan == null)" in advance)
-        self.assertTrue("ImageBrowsePlanningPolicy.plan(current.position)" in advance)
+        unplanned = advance.split("if (progress.plan == null)", 1)[1].split("val viewport", 1)[0]
+        self.assertIn("accountBrowseRuntime.initializeImagePaging(", unplanned)
+        self.assertIn("page, { current },", unplanned)
+        self.assertIn("readImageContent(request), request", unplanned)
+        self.assertIn("ImageBrowsePlanningPolicy.plan(it.position, readingRandom, tier)", initialize)
         self.assertTrue("accountBrowseRuntime.markImagePagingVerified(progress, now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)" in advance)
         verified_owner = runtime.split("fun markImagePagingVerified(", 1)[-1].split("\n    }", 1)[0]
         self.assertTrue("val verified = progress.markVerified(nextDeadlineAt)" in verified_owner)
