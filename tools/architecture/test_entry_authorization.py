@@ -576,7 +576,11 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         finalDecision = profile_return_code.find("ConversationFilterPolicy.evaluate(settings, evidence)")
         self.assertTrue(0 <= profile_return_code.find("val resolvedContactId = sayHiSelectedContactIdentity") < finalDecision)
         self.assertTrue(0 <= profile_return_code.find("val priorSend = priorSendRecords.firstOrNull") < finalDecision)
-        self.assertTrue(0 <= finalDecision < profile_return_code.find("return dispatchSayHiReadOnlyRowTap(tree, row, target)"))
+        # The dispatch result now controls bounded relocation; it is no longer returned directly.
+        row_dispatch = "dispatchSayHiReadOnlyRowTap(tree, row, target)"
+        self.assertEqual(1, profile_return_code.count(row_dispatch))
+        self.assertTrue(0 <= finalDecision < profile_return_code.find(row_dispatch))
+        self.assertTrue(0 <= profile_return_code.find("if (!sayHiTraversalState.isDeferredRow(selected.rowKey))") < finalDecision)
         rejection = profileReturn.split("if (decision.result != ConversationFilterResult.ALLOW) {", 1)[-1].split("if (settings.hasEnabledConditions)", 1)[0]
         self.assertTrue(("markFilterSkipped" in rejection))
         self.assertTrue(("clearSayHiSelectedGreeting()" in rejection))
@@ -584,6 +588,7 @@ class HistoricalArchitectureA03BoundaryTest(unittest.TestCase):
         self.assertFalse(("deferSayHiRow(" in rejection))
         self.assertFalse(("markProcessedRow(" in rejection))
         self.assertFalse(("persistSayHiTraversalCheckpoint(" in rejection))
+        self.assertNotIn(row_dispatch, mask_kotlin_non_code(rejection))
         newCandidates = processing.split("val unprocessedCandidates =", 1)[-1].split("val deferredRetryCandidates =", 1)[0]
         self.assertTrue(("passesSayHiListFilter" in newCandidates))
         recoveryCandidates = processing.split("val deferredRetryCandidates =", 1)[-1].split("val candidate =", 1)[0]

@@ -569,17 +569,47 @@ class HistoricalArchitectureA04BoundaryTest(unittest.TestCase):
         source = adapter.read_text(encoding="utf-8")
         profileBackBranch = source.split("if (sayHiReadOnlyStage == SayHiReadOnlyStage.PROFILE_BACK_PENDING) {", 1)[-1].split("if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true", 1)[0]
         pageProof = profileBackBranch.find("inspection.kind != MomoSayHiPageKind.RECEIVED_GREETINGS_LIST")
-        rowIdentityProof = profileBackBranch.find("val matches = inspection.listRows.filter { MomoSayHiIdentityFingerprintPolicy.rowKey(it) == selected.rowKey }")
+        rowIdentityProof = profileBackBranch.find("MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(")
+        relocationGate = profileBackBranch.find("if (candidate == null || resolution.requiresIdentityRecheck)")
+        exactRow = profileBackBranch.find("val row = candidate")
         platformIdentityProof = profileBackBranch.find("val resolvedContactId = sayHiSelectedContactIdentity")
         targetRebuild = profileBackBranch.find("MomoSayHiAvatarTargetPolicy.resolveRowTarget(")
-        generationRebind = profileBackBranch.find("sourceWindow = tree.window")
+        # A nickname candidate gets a separate profile-only selection. The actual
+        # row-tap rebind must still come after rebuilding the exact row's target.
+        generationRebind = profileBackBranch.find("sourceWindow = tree.window", targetRebuild)
         rowDispatch = profileBackBranch.find("dispatchSayHiReadOnlyRowTap(tree, row, target)")
         self.assertTrue((pageProof >= 0), "Profile return must reconfirm the received-greetings page")
         self.assertTrue((rowIdentityProof > pageProof), "Original row identity must be uniquely reacquired")
+        self.assertTrue(rowIdentityProof < relocationGate < exactRow < platformIdentityProof,
+                        "Only an exact row may reach the existing platform identity and chat-tap gates")
+        relocation = profileBackBranch[relocationGate:exactRow]
+        self.assertIn("inspection.listRows, selected.rowKey, selected.displayName", profileBackBranch)
+        self.assertIn("dispatchSayHiReadOnlyAvatarTap(tree, retrySelection, avatar)", relocation)
+        self.assertIn("expectedRecoveryContactId = selected.expectedRecoveryContactId ?: verifiedId", relocation)
+        self.assertIn("sayHiStableCandidateWindow == tree.window", relocation)
+        self.assertTrue(relocation.rstrip().endswith("return false\n            }"))
+        self.assertNotIn("dispatchSayHiReadOnlyRowTap(", mask_kotlin_non_code(relocation))
+        policy = (adapter.parent / "MomoSayHiIdentityFingerprintPolicy.kt").read_text(encoding="utf-8")
+        resolve = policy.split("fun resolveProfileReturnRow(", 1)[1].split("fun classifyRecoveredContact(", 1)[0]
+        self.assertIn("val exact = rows.filter { rowKey(it) == originalRowKey }", resolve)
+        self.assertIn("if (exact.size == 1) return ProfileReturnRowResolution(exact.single(), false,", resolve)
+        self.assertIn("if (exact.size > 1) return ProfileReturnRowResolution(null, false,", resolve)
+        self.assertIn("1 -> ProfileReturnRowResolution(candidates.single(), true,", resolve)
+        self.assertIn("else -> ProfileReturnRowResolution(null, false,", resolve)
+        classify = policy.split("fun classifyRecoveredContact(", 1)[1].split("fun contactIdHash(", 1)[0]
+        self.assertIn("expectedContactId != observedContactId", classify)
+        self.assertIn("MomoIdentityVerificationResult.IDENTITY_CONFLICT", classify)
+        self.assertIn("selected.expectedRecoveryContactId, resolved?.contactId,", source)
+        self.assertIn("sayHiSelectedContactIdentity = resolved.takeIf { verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED }", source)
+        identityGate = profileBackBranch[platformIdentityProof:targetRebuild]
+        self.assertIn("ContactIdentityConfidence.PLATFORM_ID_VERIFIED", identityGate)
+        self.assertIn("if (resolvedContactId == null)", identityGate)
         self.assertTrue((platformIdentityProof > rowIdentityProof), "Platform identity must be confirmed before rebinding")
         self.assertTrue((targetRebuild > platformIdentityProof), "The row click target must be rebuilt from the current snapshot")
         self.assertTrue((generationRebind > targetRebuild), "Only the current snapshot may supply the rebound window generation")
         self.assertTrue((rowDispatch > generationRebind), "Dispatch must follow all revalidation and rebinding")
+        self.assertIn("val reboundSelection = selected.copy(", profileBackBranch[targetRebuild:generationRebind])
+        self.assertIn("sayHiSelectedGreeting = reboundSelection", profileBackBranch[generationRebind:rowDispatch])
         self.assertFalse(("row.rowTapTarget" in profileBackBranch), "Profile return must not reuse the row's retained tap target")
         validation = source.split("private fun revalidateSayHiRowTarget(", 1)[-1].split("private fun containsBounds(", 1)[0]
         self.assertTrue(("selected.sourceStructureFingerprint != MomoSayHiIdentityFingerprintPolicy.treeStructureFingerprint(tree)" in validation), "The final safety validation must bind the structure fingerprint to the same snapshot")
