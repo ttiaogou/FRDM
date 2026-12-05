@@ -2502,6 +2502,7 @@
       "twoCompletedMotionlessProbesWithStableContentConfirmEndWithoutCountingSwipes",
       "longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex",
       "unverifiedCommentOverlayBlocksUnderlyingPagingAndBack",
+      "optionalImageEvidenceFailureDoesNotBlockVerifiedPagingAndReturn",
       "commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval",
       "overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe",
       "commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack",

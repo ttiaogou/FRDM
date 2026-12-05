@@ -426,12 +426,21 @@ class AccountBrowseRuntime(
 
     fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment
 
+    fun isImageCommentHeatEligible(content: BrowseContentEvidence.Image): Boolean {
+        val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
+        val count = content.comments as? BrowseContentCount.Known ?: return false
+        return when (ImageReadingTier.from(index.position.total, content.likes, count)) {
+            ImageReadingTier.LOW -> false
+            ImageReadingTier.MEDIUM -> count.value >= 10
+            ImageReadingTier.HIGH, ImageReadingTier.VERY_HIGH -> count.value > 0
+        }
+    }
+
     fun beginImageCommentOpen(content: BrowseContentEvidence.Image, commandId: String, verifyMs: Long): Boolean {
         val snapshot = sessionStateOwner.snapshot()
         val reading = snapshot.imageReading ?: return false
         val index = content.index as? ImageIndexReadResult.Confirmed ?: return false
-        val count = (content.comments as? BrowseContentCount.Known)?.value ?: return false
-        if (count <= 0 || reading.comment != null || snapshot.imagePagingProgress?.finished != true ||
+        if (!isImageCommentHeatEligible(content) || reading.comment != null || snapshot.imagePagingProgress?.finished != true ||
             content.overlay != ImageCommentOverlay.CLOSED || content.commentEntry?.isEmpty != false ||
             reading.request != content.request || content.request.runGeneration != currentRunGeneration() ||
             index.targetWindow != content.request.window || index.pageFingerprint != content.request.fingerprint ||
@@ -576,7 +585,7 @@ class AccountBrowseRuntime(
             evidence?.position == sampledIndex.position && evidence?.targetWindow == sampledIndex.targetWindow
         )
         val tier = ImageReadingTier.from(
-            evidence?.position?.total?.takeIf { samePosition }, matchingContent?.likes, matchingContent?.comments
+            evidence?.position?.total, matchingContent?.likes?.takeIf { samePosition }, matchingContent?.comments?.takeIf { samePosition }
         )
         val readingNow = readingClockMs()
         val reading = if (content == null) null
@@ -584,7 +593,7 @@ class AccountBrowseRuntime(
             visitId = contentRequest?.visitId ?: nextReadingVisitId()).readNext(readingNow, readingRandom)
         val plan = if (reading == null) {
             evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
-        } else evidence?.takeIf { samePosition }?.let {
+        } else evidence?.let {
             ImageBrowsePlanningPolicy.plan(it.position, readingRandom, tier)
         }
         val progress = ImagePagingProgress(
@@ -597,10 +606,8 @@ class AccountBrowseRuntime(
             finished = evidence?.position?.total == 1 || (reading != null && plan == null)
         )
         sessionStateOwner.update { it.copy(imagePagingProgress = progress, imageReading = reading) }
-        if (evidence?.position?.total == 1 && samePosition &&
-            (reading == null || matchingContent?.overlay == ImageCommentOverlay.CLOSED ||
-                content == BrowseContentEvidence.Unsupported)
-        ) recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
+        if (evidence?.position?.total == 1 && matchingContent?.overlay != ImageCommentOverlay.OPEN)
+            recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
         if (reading != null) {
             val quality = when {
                 evidence == null || matchingContent == null || !samePosition -> "UNAVAILABLE"

@@ -392,7 +392,7 @@ class AndroidBrowseWorkflowReturnTest {
     @Test
     fun unverifiedCommentOverlayBlocksUnderlyingPagingAndBack() {
         verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN)
-        verifyWorkflowReturn(openImageCard = true, longImageVisit = true, obstruction = ImageCommentOverlay.UNKNOWN)
+        verifyWorkflowReturn(openImageCard = true, longImageVisit = true, obstruction = ImageCommentOverlay.OPEN)
     }
 
     @Test
@@ -421,6 +421,14 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true, singleImage = true, lateObstruction = true)
     }
 
+    @Test
+    fun optionalImageEvidenceFailureDoesNotBlockVerifiedPagingAndReturn() {
+        for (reason in listOf(BrowseContentUnavailable.SCAN_INCOMPLETE, BrowseContentUnavailable.NODE_READ_FAILED,
+            BrowseContentUnavailable.STRUCTURE_UNCONFIRMED)) {
+            verifyWorkflowReturn(openImageCard = true, imageEvidenceFailure = reason)
+        }
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
@@ -436,7 +444,8 @@ class AndroidBrowseWorkflowReturnTest {
         textScreens: Int = 2,
         bottomNoMotion: Boolean = false,
         readImageComments: Boolean = false,
-        unconfirmedCommentOpen: Boolean = false
+        unconfirmedCommentOpen: Boolean = false,
+        imageEvidenceFailure: BrowseContentUnavailable? = null
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -528,7 +537,9 @@ class AndroidBrowseWorkflowReturnTest {
                         // the final action check sees a newly opened same-window sheet.
                         if (lateObstruction && imageContentReads == 3) overlayState = ImageCommentOverlay.OPEN
                     }
-                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
+                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER && imageEvidenceFailure != null) {
+                        BrowseContentEvidence.Unknown(imageEvidenceFailure)
+                    } else if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
                         request, ImageIndexReadResult.Confirmed(
                             ImageSequencePosition(imageIndex, if (singleImage) 1 else 2), detail.fingerprint, imageWindow, viewport
                         ),
@@ -667,7 +678,8 @@ class AndroidBrowseWorkflowReturnTest {
             pageObservationCoordinator = PageObservationCoordinator(scheduler),
             currentRunGeneration = { 1L },
             readingClockMs = { readingClock },
-            onDiagnosticLog = diagnostics::add
+            onDiagnosticLog = diagnostics::add,
+            commentSheetRoundTripVerified = readImageComments
         )
         // Seed only the visit already opened by the preceding card-selection phase.
         // No test-driven phase transitions after this setup; the scheduled production
