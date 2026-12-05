@@ -1762,6 +1762,58 @@ class RunDiagnosticsStabilityTest {
             RunIncidentEvidenceStore.transactionState(File(dir, "incidents/incident-${other.sequence}")))
     }
 
+    @Test fun largeFaultTreesKeepAllCapturedNodesAndExportFirstAndRecentProof() {
+        val dir = temporary.newFolder("large-scene-run")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        val base = System.currentTimeMillis() - 10_000L
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val window = WindowRef("example", "ExampleActivity", 4L, 7)
+        val root = AccessibilityNodeSnapshot(
+            path = NodePath(emptyList()), className = "ExampleView", viewId = "example:id/root",
+            text = "DO_NOT_EXPORT_MESSAGE", contentDescription = null, bounds = ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 1800, packageName = "example", windowId = 7)
+        val nodes = listOf(root) + (0 until 1800).map { i ->
+            root.copy(path = NodePath(listOf(i)), childCount = 0,
+                viewId = "example:id/node_" + i + "_" + "layout".repeat(90))
+        }
+        fun capture(sequence: Long, tree: List<AccessibilityNodeSnapshot>) {
+            val event = RunDiagnosticInput("MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, RunLogCategory.TASK,
+                "AiModel", "same", taskId = task, traceId = "request", parentEventId = "root",
+                requestGeneration = 1L, reason = "SAME", result = "FAILED", windowId = 7,
+                pageGeneration = 4L, packageName = "example", activityClass = "ExampleActivity")
+                .toEvent(dir.name, sequence, base + sequence, sequence)
+            store.observe(event, emptyList())
+            val snapshot = AccessibilityTreeSnapshot(window, tree, tree.size, false,
+                capturedAtEpochMs = base + sequence + 1L, windowId = 7, textCapture = NodeTextCapture.NONE)
+            assertTrue(store.recordPageEvidence(task, 1L, "FAULT", snapshot, sequence))
+        }
+        capture(1L, nodes)
+        val first = RunIncidentEvidenceStore.pageEvidenceFiles(dir).single()
+        assertTrue(first.length() > 1024L * 1024L)
+        val firstText = first.readText()
+        val manifest = JSONObject(firstText).getJSONObject("manifest")
+        assertEquals(nodes.size, manifest.getInt("exportedNodeCount"))
+        assertFalse(manifest.getBoolean("truncated"))
+        assertTrue(firstText.contains("example:id/node_1799_"))
+        assertFalse(firstText.contains("DO_NOT_EXPORT_MESSAGE"))
+        capture(2L, nodes.dropLast(1) + nodes.last().copy(bounds = ScreenRect(0, 0, 20, 20)))
+        val incident = File(dir, "incidents/incident-1")
+        val recent = RunIncidentEvidenceStore.recentBlobs(incident, "node").single()
+        assertTrue(recent.length() > 1024L * 1024L)
+        val recentManifest = JSONObject(recent.readText()).getJSONObject("manifest")
+        assertEquals(nodes.size, recentManifest.getInt("exportedNodeCount"))
+        assertFalse(recentManifest.getBoolean("truncated"))
+        assertEquals(firstText, first.readText())
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, base, System.currentTimeMillis(), "AI", "STOPPED")
+        val evidence = JSONObject(File(incident, "evidence.json").readText())
+        assertEquals("CAPTURED", evidence.getJSONObject("nodeTree").getString("status"))
+        assertEquals("CAPTURED", evidence.getJSONObject("recentNodeTree").getString("status"))
+    }
+
     @Test fun repeatedScenesReuseContentAndPreserveFirstAndLatestProof() {
         val dir = temporary.newFolder("scene-run")
         var png = byteArrayOf(1, 2, 3)

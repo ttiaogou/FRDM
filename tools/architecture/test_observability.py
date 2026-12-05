@@ -608,10 +608,13 @@ class AnomalyNodeEvidenceTest(unittest.TestCase):
                       "state.pageAnomalyWritePending", "hasQueueRoom(RunEventRollingStore.Lane.WARNING)",
                       "state.incidentStore.recordPageEvidence", "RunIncidentEvidenceStore.files(directory)"):
             self.assertIn(token, manager)
-        for token in ("MAX_PAGE_EVIDENCE = 16", "MAX_PAGE_EVIDENCE_BYTES = 128L * 1024L",
+        for token in ("MAX_PAGE_EVIDENCE = 16", "MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L",
                       "includeText = false", "signature in pageSignatures", "writeAtomic(file, payload)",
                       "+ pageEvidenceFiles(runDirectory)"):
             self.assertIn(token, store)
+        self.assertNotIn("limit = (limit / 2)", store)
+        self.assertEqual(2, store.count("maxNodes = snapshot.nodes.size"))
+        self.assertIn("NODE_FULL_PAYLOAD_BYTE_BUDGET", store)
         self.assertIn("RunIncidentEvidenceStore.pageEvidenceFiles(run).isEmpty()", history)
         self.assertIn("sourceFiles = RunIncidentEvidenceStore.files(run)", history)
 

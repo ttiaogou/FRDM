@@ -597,7 +597,7 @@ internal class MomoSocialAdapter(
             }
             attemptAdmitted = true
             val snapshot = accessibilityGateway.inspectActiveWindow(
-                TreeInspectionRequest(maxNodes = 480, maxDepth = 48, maxDurationMs = 300L,
+                TreeInspectionRequest(maxNodes = AccessibilityTreeLimits.MAX_NODES_PER_SCAN,
                     textCapture = NodeTextCapture.NONE)
             )
             if (snapshot == null) {

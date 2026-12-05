@@ -251,6 +251,8 @@ internal class RunIncidentEvidenceStore(
                 .put("reason", reason).toString())
         }.onFailure { stats = stats.copy(writeFailures = stats.writeFailures + 1) }
     }
+    // Bounded by admitted incident count; distinguish rejected whole payloads from capture failures.
+    private val nodeByteBudgetRejectedIncidents = mutableSetOf<String>()
     private val linkedNodeIncidents = mutableSetOf<String>()
     private val postRecoveryNodeIncidents = mutableSetOf<String>()
     private val open = mutableListOf<OpenCapture>()
@@ -315,7 +317,7 @@ internal class RunIncidentEvidenceStore(
         if (!hasNewPageEvidenceCapacity) return false
         return runCatching {
             val full = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
-                format = NodeDumpFormat.JSON, maxNodes = 480, includeText = false, indent = ""))
+                format = NodeDumpFormat.JSON, maxNodes = snapshot.nodes.size, includeText = false, indent = ""))
             val stopReason = snapshot.stopReason?.takeIf { Regex("[A-Za-z0-9_.:-]{1,100}").matches(it) }
                 ?: "UNKNOWN"
             // The formatter is deterministic; remove only its top-level capture timestamp.
@@ -367,10 +369,9 @@ internal class RunIncidentEvidenceStore(
                 signature !in promotedPageSignatures
             if (signature in pageSignatures && !admittedPromotion) return false
 
-            var limit = 480
-            var dump = full
+            val dump = full
             var payload: String
-            while (true) {
+            run {
                 // task/reason/signature are bounded code strings; both nested objects come
                 // from the existing escaping formatter, never raw chat text.
                 payload = """{"schemaVersion":1,"capturePriority":"ANOMALY","taskId":"$taskId","runGeneration":$runGeneration,"reason":"$reason","signature":"$signature","snapshotTruncated":${snapshot.truncated},"snapshotStopReason":"$stopReason","manifest":${dump.manifestJson},"tree":${dump.content}}"""
@@ -453,12 +454,11 @@ internal class RunIncidentEvidenceStore(
                     .append(",\"ocrStatus\":\"MISSING_NO_VERIFIED_LINK\"}")
                 // Retain original v1 tree field bytes for backward compatibility.
                 payload = payload.dropLast(1) + ",\"evidence\":" + correlation + "}"
-                if (bytes(payload) <= MAX_PAGE_EVIDENCE_BYTES) break
-
-                check(limit > 1) { "node evidence exceeds byte ceiling" }
-                limit = (limit / 2).coerceAtLeast(1)
-                dump = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
-                    format = NodeDumpFormat.JSON, maxNodes = limit, includeText = false, indent = ""))
+                // Do not manufacture a smaller, misleading fault tree to fit a file budget.
+                if (bytes(payload) > MAX_PAGE_EVIDENCE_BYTES) {
+                    matched?.let { nodeByteBudgetRejectedIncidents.add(it.directory.name) }
+                    return false
+                }
             }
             val directory = File(File(runDirectory, ROOT), PAGE_NODES)
             check(directory.isDirectory || directory.mkdirs())
@@ -1417,15 +1417,12 @@ internal class RunIncidentEvidenceStore(
             return false
         }
         return runCatching {
-            var limit = 480
-            var payload: ByteArray
-            while (true) {
-                val dump = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
-                    format = NodeDumpFormat.JSON, maxNodes = limit, includeText = false, indent = ""))
-                payload = normalizedNodePayload(JSONObject(dump.content), JSONObject(dump.manifestJson))
-                if (payload.size.toLong() <= MAX_PAGE_EVIDENCE_BYTES) break
-                check(limit > 1)
-                limit = (limit / 2).coerceAtLeast(1)
+            val dump = NodeDumpFormatter.dump(snapshot, NodeDumpOptions(
+                format = NodeDumpFormat.JSON, maxNodes = snapshot.nodes.size, includeText = false, indent = ""))
+            val payload = normalizedNodePayload(JSONObject(dump.content), JSONObject(dump.manifestJson))
+            if (payload.size.toLong() > MAX_PAGE_EVIDENCE_BYTES) {
+                writeRecentStatus(capture.directory, "node", trigger, "MISSING", "NODE_FULL_PAYLOAD_BYTE_BUDGET")
+                return false
             }
             val first = pageEvidenceFiles(runDirectory).firstOrNull { file ->
                 runCatching {
@@ -1628,6 +1625,7 @@ internal class RunIncidentEvidenceStore(
                 RunIncidentEvidencePolicy.isNonPageExport(trigger) -> "NON_PAGE_EXPORT_TRANSACTION"
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 postRecoveryLinked -> "ONLY_POST_RECOVERY_NODE_AVAILABLE"
+                capture.directory.name in nodeByteBudgetRejectedIncidents -> "NODE_FULL_PAYLOAD_BYTE_BUDGET"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
                 (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
                     !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
@@ -1667,7 +1665,9 @@ internal class RunIncidentEvidenceStore(
         private const val PAGE_NODES = "page_nodes"
         internal const val MAX_PAGE_EVIDENCE = 16
         private const val MAX_CONTEXT_PAGE_EVIDENCE = MAX_PAGE_EVIDENCE - 4
-        internal const val MAX_PAGE_EVIDENCE_BYTES = 128L * 1024L
+        // Safety admission ceiling for a whole structural tree, not a truncation target.
+        // Existing run slot limit remains until the separate retention stage.
+        internal const val MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L
         private const val TIMELINE = "timeline.jsonl"
         private const val CAPTURE = "capture.json"
         private const val END = "capture_end.json"

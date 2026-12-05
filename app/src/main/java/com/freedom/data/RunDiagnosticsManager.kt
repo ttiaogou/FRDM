@@ -1,6 +1,7 @@
 package com.freedom.data
 
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.AccessibilityTreeLimits
 import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.logging.RunDiagnosticInput
@@ -758,7 +759,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         val state = activeRun?.takeIf { it.runId == runId && !it.finishRequested } ?: return
         // Preserve the trigger selected before the tree read; never relink to a newer warning.
         if (snapshot.textCapture != NodeTextCapture.NONE || snapshot.nodes.isEmpty() ||
-            snapshot.nodes.size > 480 || snapshot.windowId < 0 ||
+            snapshot.nodes.size > AccessibilityTreeLimits.MAX_NODES_PER_SCAN || snapshot.windowId < 0 ||
             snapshot.windowId != snapshot.window.windowId || state.pageAnomalyWritePending ||
             !state.incidentStore.hasPageEvidenceCapacity) {
             triggerSequence?.let { rememberNodeMissing(state, it, "NODE_SNAPSHOT_INVALID_OR_CAPACITY_REJECTED") }

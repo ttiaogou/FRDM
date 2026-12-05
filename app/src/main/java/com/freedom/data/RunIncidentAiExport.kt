@@ -193,7 +193,7 @@ internal object RunIncidentAiExport {
             if (selection.incidentId != null && continuationVerified)
                 continuationRows.orEmpty().forEach { selectedIncidentSequences.add(it.sequence) }
             val linkedPages = pages.mapNotNull { file ->
-                val doc = jsonFile(file) ?: return@mapNotNull null
+                val doc = jsonFile(file, RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES) ?: return@mapNotNull null
                 val node = doc.optJSONObject("evidence") ?: return@mapNotNull null
                 if (node.optString("incidentId") != incident.name) return@mapNotNull null
                 // The directory name alone is not a proof of attachment identity.
@@ -252,6 +252,8 @@ internal object RunIncidentAiExport {
                         .put("capturedAtEpochMs", doc.optJSONObject("evidence")?.optLong("capturedAtEpochMs"))
                         .put("captureDelayMs", doc.optJSONObject("evidence")?.opt("captureDelayMs") ?: JSONObject.NULL)
                         .put("nodeEvidenceLevels", doc.optJSONObject("evidence")?.optJSONArray("levels") ?: JSONObject().put("status", "LEGACY"))
+                        .put("truncated", doc.optJSONObject("manifest")?.opt("truncated") ?: JSONObject.NULL)
+                        .put("exportedNodeCount", doc.optJSONObject("manifest")?.opt("exportedNodeCount") ?: JSONObject.NULL)
                         .put("observationId", doc.optJSONObject("evidence")?.opt("observationId") ?: JSONObject.NULL)
                         .put("observationIdSource", doc.optJSONObject("evidence")?.optString("observationIdSource") ?: "MISSING")
                 }
@@ -672,6 +674,7 @@ internal object RunIncidentAiExport {
             .put("privateSettings", "NOT_EXPORTED")
             .put("incidentCaptureLimit", RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES)
             .put("nodeCaptureLimit", RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE)
+                .put("nodeEvidenceMaxBytes", RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES)
             .put("recoveryPolicy", "UNCHANGED_NO_BUSINESS_DECISION").toString())
         writeAtomic(File(output, "run_summary.json"), protocol(JSONObject()
             .put("schemaVersion", 1).put("runId", runId)
@@ -1084,8 +1087,10 @@ not capture completeness. A reference-only callback is not an attached image.
             .toString())
     }
 
-    private fun jsonFile(file: File): JSONObject? =
-        if (file.isFile && file.length() <= 512 * 1024)
+    private fun jsonFile(file: File): JSONObject? = jsonFile(file, 512L * 1024L)
+
+    private fun jsonFile(file: File, maxBytes: Long): JSONObject? =
+        if (file.isFile && file.length() in 1L..maxBytes)
             runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull() else null
 
     private class JSONArrayLines(
