@@ -729,6 +729,27 @@ class RunAuthorizationPersistenceBoundaryTest(unittest.TestCase):
         self.assertIn("if (runAuthorizationWorker != null)", activity)
         self.assertIn("private fun completeAuthorizedRunStart(targetIntent: Intent)", activity)
 
+    def test_stop_revocation_record_precedes_preference_and_survives_startup(self):
+        store = (ROOT / "app/src/main/java/com/freedom/data/MonitorStore.kt").read_text(encoding="utf-8")
+        recovery = store.split("internal fun persistedRunRequest(", 1)[1].split("private fun stopRevocationFence(", 1)[0]
+        self.assertIn("!runStopFailClosed && runCatching", recovery)
+        self.assertIn("stopRevocationFence(context).allowsRestore", recovery)
+        self.assertIn(".getOrDefault(false)", recovery)
+        readiness = store.split("internal fun completeRunStateStartup(", 1)[1].split("fun setRunning(", 1)[0]
+        self.assertIn("restoredRunReady = !rawRequested || (persisted && resumedRunReady)", readiness)
+        self.assertNotIn("runStopFailClosed = false", readiness)
+        transaction = store.split("fun setRunning(", 1)[1].split("fun isKeepAliveEnabled(", 1)[0]
+        self.assertLess(transaction.index("if (!running) runStopFailClosed = true"),
+                        transaction.index("stopRevocationFence(context).recordStop()"))
+        self.assertLess(transaction.index("stopRevocationFence(context).recordStop()"),
+                        transaction.index("store.edit().putBoolean(KEY_RUNNING, running).remove(LEGACY_ACTIVE_RUN_MODE).commit()"))
+        self.assertLess(transaction.index('beginRun(mode = "PAGE_OBSERVATION")'),
+                        transaction.index("clearForExplicitStart()"))
+        self.assertLess(transaction.index("clearForExplicitStart()"),
+                        transaction.index("runStopFailClosed = false"))
+        self.assertIn("return committed || (!running && stopRevocationRecorded)", transaction)
+        self.assertEqual(1, transaction.count("runStopFailClosed = false"))
+
     def test_diagnostics_recovery_is_the_only_startup_gate_for_persisted_intent(self):
         root = ROOT
         manager = (root / "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt").read_text(encoding="utf-8")

@@ -18,6 +18,8 @@ import com.freedom.core.runtime.PageObservationCoordinator
 import com.freedom.core.runtime.ScheduledTask
 import com.freedom.core.runtime.TaskScheduler
 import com.freedom.core.runtime.RunStateRepository
+import com.freedom.data.MonitorStore.StopRevocationFence
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,6 +55,47 @@ private class FakeState : RunStateRepository {
             this.requested = if (requested) this.requested else false
         }
         return persistResult
+    }
+}
+
+class RunStopRevocationFenceTest {
+    @Test
+    fun failedPreferenceStopCannotRestoreOldTrueWhenRevocationRecordSurvives() {
+        val directory = Files.createTempDirectory("run-stop-fence")
+        try {
+            val path = directory.resolve("monitor_stop_revoked")
+            val oldDiskAuthorization = true // the failed preference commit leaves this unchanged
+            val original = StopRevocationFence(path)
+            assertTrue(original.allowsRestore(oldDiskAuthorization))
+            assertTrue(original.recordStop())
+
+            // Re-create the owner-side reader without any previous process state.
+            val restarted = StopRevocationFence(path)
+            assertFalse(restarted.allowsRestore(oldDiskAuthorization))
+            assertFalse(restarted.allowsRestore(false))
+            assertTrue(restarted.recordStop()) // repeated stop is idempotent
+            assertTrue(restarted.clearForExplicitStart())
+            assertTrue(StopRevocationFence(path).allowsRestore(oldDiskAuthorization))
+            assertFalse(StopRevocationFence(path).allowsRestore(false))
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun malformedRevocationRecordNeverAuthorizesRestoreOrIsSilentlyRemoved() {
+        val directory = Files.createTempDirectory("run-stop-invalid-fence")
+        try {
+            val path = directory.resolve("monitor_stop_revoked")
+            Files.createDirectory(path)
+            val fence = StopRevocationFence(path)
+            assertFalse(fence.allowsRestore(true))
+            assertFalse(fence.recordStop())
+            assertFalse(fence.clearForExplicitStart())
+            assertTrue(Files.isDirectory(path))
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 }
 
