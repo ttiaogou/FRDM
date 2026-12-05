@@ -275,12 +275,18 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = false, scrollText = true, textChanges = false)
     }
 
+    @Test
+    fun expiredImageBudgetReturnsWithoutDispatchingOrClaimingAnySwipe() {
+        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
         rejectFirstRescan: Boolean = false,
         scrollText: Boolean = false,
-        textChanges: Boolean = true
+        textChanges: Boolean = true,
+        expireImageBudget: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -354,7 +360,13 @@ class AndroidBrowseWorkflowReturnTest {
                 "readBrowseContent" -> {
                     val request = args.single() as BrowseContentRequest
                     assertEquals(imageWindow, request.window)
-                    BrowseContentEvidence.Detail(
+                    if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) BrowseContentEvidence.Image(
+                        request, ImageIndexReadResult.Confirmed(
+                            ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport
+                        ),
+                        BrowseContentCount.Known(2), BrowseContentCount.Unknown.MISSING,
+                        ImageCommentOverlay.CLOSED, null, null, false, null
+                    ) else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
                         canContinue = scrollText && !secondTextScreen, endVisible = secondTextScreen,
                         contentSignature = if (secondTextScreen) "second-screen" else "first-screen"
@@ -528,7 +540,11 @@ class AndroidBrowseWorkflowReturnTest {
         assertTrue(actions.isEmpty())
         step()
         assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
-        if (openImageCard) {
+        if (openImageCard && expireImageBudget) {
+            assertTrue(scheduledDelays.last() in 1_500L..3_000L)
+            readingClock += 45_000L
+        } else if (openImageCard) {
+            assertTrue("First image is read before any swipe", scheduledDelays.last() in 1_500L..3_000L)
             step() // Production image swipe request and completed callback.
             assertEquals(deferredTaps + 2, requests.size)
             assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
@@ -540,6 +556,7 @@ class AndroidBrowseWorkflowReturnTest {
             imageIndex = 2 // New platform observation, not a business state transition.
             step()
             assertEquals(1, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertTrue("Last confirmed image is read before BACK", scheduledDelays.last() in 1_500L..3_000L)
             assertEquals(deferredTaps + 2, requests.size)
             assertTrue(actions.isEmpty())
         } else {
@@ -566,6 +583,11 @@ class AndroidBrowseWorkflowReturnTest {
         step()
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(listOf(GlobalAccessibilityAction.BACK), actions)
+        if (expireImageBudget) {
+            assertEquals(0, requests.count { it.intent is GestureIntent.ImagePagingSwipe })
+            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertFalse(diagnostics.any { it.result == "BROWSE_IMAGE_VERIFIED" })
+        }
 
         // Even two identical wrong-position samples cannot restore the original feed.
         // A subsequent matching sample starts a new sequence rather than inheriting proof.

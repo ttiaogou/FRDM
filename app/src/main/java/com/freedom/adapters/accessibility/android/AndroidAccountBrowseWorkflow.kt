@@ -2556,23 +2556,17 @@ internal class AndroidAccountBrowseWorkflow(
                     page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     page.activityClass
                 } else accountBrowseSession.currentActivityClass.ifBlank { socialBrowsePort.detailActivityClass }
-                val dwell = when (page.pageKind) {
-                    BrowsePageKind.DETAIL -> {
-                        accountBrowseRuntime.beginDetailReading(fingerprint)
-                        0L
-                    }
-                    else -> page.pageKind.readingDwellMs { scrollExecutor.randomBrowseDelayMs() }
-                }
+                if (page.pageKind == BrowsePageKind.DETAIL) accountBrowseRuntime.beginDetailReading(fingerprint)
                 accountBrowsePhase = AccountBrowsePhase.DETAIL_DWELL
-                accountBrowseSession.detailDwellRemainingMs = dwell
+                accountBrowseSession.detailDwellRemainingMs = 0L
                 accountBrowseSession.detailDwellStartedAt = System.currentTimeMillis()
-                accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt + dwell
+                accountBrowseSession.detailDwellDueAt = accountBrowseSession.detailDwellStartedAt
                 if (page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
                     log("全屏视频动态稳定确认；不安排阅读停留；进入原有 BACK 复核流程")
                 } else if (page.pageKind == BrowsePageKind.DETAIL) {
                     log("动态详情已确认载入；等待独立正文和评论证据")
                 } else {
-                    log("动态详情已确认载入；内容类型=${page.pageKind.name}；本次阅读停留 ${dwell / 1000.0} 秒")
+                    log("图片详情稳定确认；以当前实证创建本次逐图阅读计划")
                 }
                 accountBrowseRuntime.recordBusinessBoundary(
                     if (page.pageKind == BrowsePageKind.IMAGE_VIEWER)
@@ -2580,7 +2574,7 @@ internal class AndroidAccountBrowseWorkflow(
                     else BusinessCycleBoundary.BROWSE_DETAIL_CONFIRMED,
                     "CONTENT_STABLE")
                 initializeImagePaging(page)
-                scheduleAccountBrowseStep(dwell)
+                scheduleAccountBrowseStep(accountBrowseRuntime.imageReadingDelayMs(fingerprint))
                 return
             }
         } else {
@@ -2762,12 +2756,32 @@ internal class AndroidAccountBrowseWorkflow(
         }
     }
 
+    private fun imageReadingRequest(page: BrowsePageEvidence): BrowseContentRequest? {
+        val window = accessibilityGateway.currentGestureWindow()?.takeIf {
+            it.packageName == page.packageName && it.windowId == page.windowId &&
+                accessibilityGateway.isWindowCurrent(it)
+        } ?: return null
+        return accountBrowseRuntime.imageContentRequest(page.fingerprint, window)
+    }
+
+    private fun readImageContent(request: BrowseContentRequest?): BrowseContentEvidence =
+        if (request == null) BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
+        else socialBrowsePort.readBrowseContent(request)
+
     private fun readImagePosition(page: BrowsePageEvidence): ImageIndexReadResult =
         runCatching { socialBrowsePort.readImageIndex(page.fingerprint) }
             .getOrElse { ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED) }
 
     private fun initializeImagePaging(page: BrowsePageEvidence) {
-        accountBrowseRuntime.initializeImagePaging(page, ::readImagePosition, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog)
+        if (page.pageKind == BrowsePageKind.IMAGE_VIEWER) {
+            val request = imageReadingRequest(page)
+            accountBrowseRuntime.initializeImagePaging(
+                page, ::readImagePosition, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog,
+                readImageContent(request), request
+            )
+        } else {
+            accountBrowseRuntime.initializeImagePaging(page, ::readImagePosition, NAVIGATION_ACTION_VERIFY_TIMEOUT_MS, ::addLog)
+        }
     }
 
     /** True means this detail step is waiting for fresh evidence or one gesture result.
@@ -2802,8 +2816,8 @@ internal class AndroidAccountBrowseWorkflow(
             ImagePagingProgress.Decision.VERIFIED -> {
                 progress = accountBrowseRuntime.markImagePagingVerified(progress, now + NAVIGATION_ACTION_VERIFY_TIMEOUT_MS)
                 addLog("图片翻阅[VERIFIED]：index=${evidence?.position?.current}；verified=${progress.confirmedSwipes}/${progress.plan?.swipeCount}")
-                // Even the last verified swipe returns via a new ordinary detail step.
-                scheduleAccountBrowseStep(SCROLL_SETTLE_MS)
+                // Even the last verified swipe reads the new image before returning.
+                scheduleAccountBrowseStep(maxOf(SCROLL_SETTLE_MS, accountBrowseRuntime.imageReadingDelayMs(page.fingerprint)))
                 return true
             }
             ImagePagingProgress.Decision.READY -> Unit
@@ -2845,6 +2859,11 @@ internal class AndroidAccountBrowseWorkflow(
                 return true
             }
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return true
+        }
+        if (!accountBrowseRuntime.canDispatchImageWithinReadingBudget(page.fingerprint)) {
+            restoreMonitorOverlayTouchPassthrough("图片阅读预算已用尽")
+            scheduleAccountBrowseStep(0L)
             return true
         }
         val request = GestureIntentRequest(
@@ -2942,6 +2961,16 @@ internal class AndroidAccountBrowseWorkflow(
         if (identity.fingerprint != accountBrowseSession.detailFingerprint) {
             log("动态详情内容发生变化（可见锚点=${identity.nodeCount}）；页面指纹仍确认在同一窗口代次的动态详情页，按正常内容更新处理")
             accountBrowseSession.detailFingerprint = identity.fingerprint
+        }
+        if (accountBrowseSession.imagePagingProgress != null) {
+            val readingDelay = accountBrowseRuntime.imageReadingDelayMs(identity.fingerprint)
+            if (readingDelay > 0) {
+                scheduleAccountBrowseStep(readingDelay)
+                return
+            }
+            if (accountBrowseRuntime.endImagePagingOnBudget(identity.fingerprint)) {
+                log("图片阅读预算用尽；仅保留已真实确认的翻页，进入原有返回验证")
+            }
         }
         if (accountBrowseSession.imagePagingProgress?.finished == false) {
             val pagingPage = socialBrowsePort.inspectPage()

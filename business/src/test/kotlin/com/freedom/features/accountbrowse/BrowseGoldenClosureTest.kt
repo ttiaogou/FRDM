@@ -2431,13 +2431,48 @@ class ImageBrowsePlanningPolicyTest {
             requireNotNull(ImageBrowsePlanningPolicy.plan(position, Random(seed)))
         }
         assertEquals(setOf(ImageSwipeDirection.RIGHT, ImageSwipeDirection.LEFT), plans.map { it.direction }.toSet())
-        assertEquals(setOf(1, 2), plans.map { it.swipeCount }.toSet())
+        // The newly approved low-tier fraction always rounds up to one at capacity two.
+        assertEquals(setOf(1), plans.map { it.swipeCount }.toSet())
         assertTrue(plans.all { it.maxSwipes == 2 && it.expectedEndIndex in 1..5 })
         val positionEight = ImageSequencePosition(8, 9)
         val counts = (0 until 256).map { seed ->
             requireNotNull(ImageBrowsePlanningPolicy.plan(positionEight, Random(seed))).swipeCount
         }.toSet()
-        assertEquals((1..7).toSet(), counts)
+        assertEquals(setOf(2, 3), counts)
+    }
+
+    @Test
+    fun popularitySeparatesLowAndHighImageReadingBudgets() {
+        val low = ImageReadingTier.from(6, BrowseContentCount.Known(2), BrowseContentCount.Unknown.MISSING)
+        val high = ImageReadingTier.from(9, BrowseContentCount.Known(336), BrowseContentCount.Known(129))
+        assertEquals(ImageReadingTier.LOW, low)
+        assertEquals(ImageReadingTier.HIGH, high)
+        repeat(64) { seed ->
+            val small = requireNotNull(ImageBrowsePlanningPolicy.plan(ImageSequencePosition(5, 6), Random(seed), low))
+            val rich = requireNotNull(ImageBrowsePlanningPolicy.plan(ImageSequencePosition(8, 9), Random(seed), high))
+            assertEquals(ImageSwipeDirection.RIGHT, small.direction)
+            assertEquals(ImageSwipeDirection.RIGHT, rich.direction)
+            assertTrue(small.swipeCount in 1..2)
+            assertTrue(rich.swipeCount in 5..7)
+            assertTrue(small.swipeCount < rich.swipeCount)
+        }
+        assertEquals(ImageReadingTier.VERY_HIGH, ImageReadingTier.from(
+            Int.MAX_VALUE, BrowseContentCount.Known(Int.MAX_VALUE), BrowseContentCount.Known(Int.MAX_VALUE)
+        ))
+    }
+
+    @Test
+    fun imageReadBudgetIncludesActiveSettlingAndExcludesPause() {
+        val initial = ImageReadingProgress("image", null, ImageReadingTier.HIGH).readNext(10, Random(8))
+        assertTrue(initial.wait.dueAt - 10 in 3_000L..5_000L)
+        val paused = initial.suspend(1_010)
+        val resumed = paused.resume(100_010)
+        assertEquals(initial.wait.dueAt + 99_000, resumed.wait.dueAt)
+        val verification = resumed.wait.dueAt + 1_000
+        assertEquals(initial.wait.budgetMs - 1_000, resumed.remainingAt(verification))
+        val next = resumed.readNext(verification, Random(8))
+        assertTrue(next.wait.dueAt - verification in 3_000L..5_000L)
+        assertEquals(0L, next.remainingAt(verification + 50_000))
     }
 
     @Test(expected = IllegalArgumentException::class)

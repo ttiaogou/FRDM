@@ -1,6 +1,8 @@
 package com.freedom.features.accountbrowse
 
 import com.freedom.features.accountbrowse.ports.ImageSequencePosition
+import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+import kotlin.random.Random
 
 /** Volatile cursor for one admitted image visit. No coordinates or pending command survive reset. */
 data class ImagePagingProgress(
@@ -49,4 +51,29 @@ data class ImagePagingProgress(
             deadlineAt = nextDeadlineAt, finished = stopAfterVerification || count == selected.swipeCount
         )
     }
+}
+
+
+/** Reading time uses a monotonic clock. The action verifier separately owns its deadline. */
+data class ImageReadingProgress(
+    val fingerprint: String,
+    val request: BrowseContentRequest?,
+    val tier: ImageReadingTier,
+    val wait: BrowseReadingWait = BrowseReadingWait(45_000)
+) {
+    fun remainingAt(now: Long): Long =
+        (wait.budgetMs - if (wait.suspendedMs == null) (now - wait.dueAt).coerceAtLeast(0) else 0)
+            .coerceAtLeast(0)
+
+    fun readNext(now: Long, random: Random): ImageReadingProgress {
+        val available = if (wait.dueAt == 0L) wait.budgetMs else remainingAt(now)
+        val duration = random.nextLong(tier.minimumMs, tier.maximumMs + 1)
+        return copy(wait = wait.copy(budgetMs = available).start(now, duration))
+    }
+
+    fun suspend(now: Long): ImageReadingProgress =
+        if (wait.suspendedMs != null) this
+        else copy(wait = wait.copy(budgetMs = remainingAt(now)).suspend(now))
+
+    fun resume(now: Long): ImageReadingProgress = copy(wait = wait.resume(now))
 }

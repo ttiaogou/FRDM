@@ -1940,6 +1940,8 @@
       "readOnlyStatusAndManualPageObservationRemainAvailableWithoutUiLease"
     ],
     "ImageBrowsePlanningPolicyTest": [
+      "popularitySeparatesLowAndHighImageReadingBudgets",
+      "imageReadBudgetIncludesActiveSettlingAndExcludesPause",
       "directPlanConstructionCannotCrossImageBoundary",
       "equalCapacityRandomizesDirectionAndCount",
       "prefersDirectionWithMoreAvailableImages"
@@ -2496,6 +2498,7 @@
     "AndroidBrowseWorkflowReturnTest": [
       "detailReturnRequiresFreshMatchingFeedBeforeNextScroll",
       "textReadingWaitsForFreshContentBeforeContinuingToVerifiedReturn",
+      "expiredImageBudgetReturnsWithoutDispatchingOrClaimingAnySwipe",
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [

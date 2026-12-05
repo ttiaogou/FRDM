@@ -323,9 +323,17 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         load = workflow.split("private fun checkDetailPageLoaded() {", 1)[-1].split("private fun returnFromDetailPage()", 1)[0]
         self.assertTrue(("page.pageKind.isDynamicContent" in load))
         self.assertTrue(("REQUIRED_STABLE_PAGE_SAMPLES" in load))
-        self.assertTrue(("scrollExecutor.randomBrowseDelayMs()" in load))
+        self.assertNotIn("scrollExecutor.randomBrowseDelayMs()", workflow)
+        self.assertIn("initializeImagePaging(page)", load)
+        self.assertIn("readImageContent(request), request", load)
+        self.assertIn("scheduleAccountBrowseStep(accountBrowseRuntime.imageReadingDelayMs(fingerprint))", load)
+        verified = load.split("ImagePagingProgress.Decision.VERIFIED -> {", 1)[1].split("ImagePagingProgress.Decision.READY", 1)[0]
+        self.assertLess(verified.index("markImagePagingVerified("), verified.index("imageReadingDelayMs("))
         self.assertTrue(("AccountBrowsePhase.DETAIL_DWELL" in load))
         back = workflow.split("private fun returnFromDetailPage() {", 1)[-1].split("private fun beginDynamicNavigationRecovery(", 1)[0]
+        self.assertLess(back.index("imageReadingDelayMs("), back.index("endImagePagingOnBudget("))
+        self.assertLess(back.index("endImagePagingOnBudget("), back.index("advanceImagePaging("))
+        self.assertLess(back.index("advanceImagePaging("), back.index("performGlobalAction(GlobalAccessibilityAction.BACK)"))
         self.assertTrue(("socialBrowsePort.inspectDetail(accountBrowseSession.detailFingerprint)" in back))
         self.assertTrue(("if (identity.isFeedPage)" in back))
         self.assertTrue(("!preBackPage.pageKind.isDynamicContent" in back))

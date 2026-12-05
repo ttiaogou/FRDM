@@ -18,6 +18,7 @@ import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 import com.freedom.features.accountbrowse.ports.BrowseContentRequest
 import kotlin.random.Random
 import com.freedom.features.accountbrowse.ports.ImageIndexReadResult
+import com.freedom.features.accountbrowse.ports.ImageCommentOverlay
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpoint
 import com.freedom.features.accountbrowse.ports.AccountBrowseCheckpointRepository
 import com.freedom.features.recovery.RecoveryTransactionState
@@ -199,14 +200,16 @@ class AccountBrowseRuntime(
     fun hasDetailReading(): Boolean = sessionStateOwner.snapshot().detailReading != null
 
     fun clearDetailReading() {
-        sessionStateOwner.update { it.copy(detailReading = null) }
+        sessionStateOwner.update { it.copy(detailReading = null, imageReading = null) }
     }
 
     fun suspendDetailReading() {
         val now = readingClockMs()
         sessionStateOwner.update { snapshot ->
-            val progress = snapshot.detailReading ?: return@update snapshot
-            snapshot.copy(detailReading = progress.copy(wait = progress.wait.suspend(now)))
+            snapshot.copy(
+                detailReading = snapshot.detailReading?.let { it.copy(wait = it.wait.suspend(now)) },
+                imageReading = snapshot.imageReading?.suspend(now)
+            )
         }
     }
 
@@ -350,33 +353,110 @@ class AccountBrowseRuntime(
         }
     }
 
+    fun imageContentRequest(fingerprint: String, window: WindowRef): BrowseContentRequest? {
+        val reading = sessionStateOwner.snapshot().imageReading
+        if (reading == null) {
+            return BrowseContentRequest(
+                BrowsePageKind.IMAGE_VIEWER, fingerprint, window, currentRunGeneration(), nextReadingVisitId()
+            )
+        }
+        return reading.request?.takeIf {
+            it.fingerprint == fingerprint && it.window == window && it.runGeneration == currentRunGeneration()
+        }
+    }
+
+    fun imageReadingDelayMs(fingerprint: String): Long {
+        val reading = sessionStateOwner.snapshot().imageReading?.takeIf { it.fingerprint == fingerprint } ?: return 0L
+        val now = readingClockMs()
+        val resumed = reading.resume(now)
+        if (resumed != reading) {
+            val resumeDelay = (resumed.wait.dueAt - now).coerceAtLeast(0)
+            sessionStateOwner.update {
+                val paging = it.imagePagingProgress
+                it.copy(imageReading = resumed, imagePagingProgress = if (
+                    paging != null && !paging.finished && !paging.awaitingVerification
+                ) paging.copy(deadlineAt = paging.deadlineAt + resumeDelay) else paging)
+            }
+        }
+        return (resumed.wait.dueAt - now).coerceAtLeast(0)
+    }
+
+    fun canDispatchImageWithinReadingBudget(fingerprint: String): Boolean {
+        val reading = sessionStateOwner.snapshot().imageReading ?: return true
+        return reading.fingerprint == fingerprint && reading.wait.suspendedMs == null &&
+            reading.remainingAt(readingClockMs()) > 0
+    }
+
+    fun endImagePagingOnBudget(fingerprint: String): Boolean {
+        val snapshot = sessionStateOwner.snapshot()
+        val progress = snapshot.imagePagingProgress ?: return false
+        val reading = snapshot.imageReading ?: return false
+        if (progress.finished || progress.awaitingVerification || reading.fingerprint != fingerprint ||
+            reading.remainingAt(readingClockMs()) > 0
+        ) return false
+        sessionStateOwner.update { it.copy(imagePagingProgress = progress.copy(finished = true)) }
+        return true
+    }
+
     /** Read-only image evidence initializes the Feature-owned visit cursor; no gesture admission. */
     fun initializeImagePaging(
         page: BrowsePageEvidence,
         readImagePosition: (BrowsePageEvidence) -> ImageIndexReadResult,
         navigationActionVerifyTimeoutMs: Long,
-        addLog: (String) -> Unit
+        addLog: (String) -> Unit,
+        content: BrowseContentEvidence? = null,
+        contentRequest: BrowseContentRequest? = null
     ) {
         // A newly initialized visit cannot inherit the preceding recovery trace.
         recoveryOutcomeEvidence = null
         session.imagePagingProgress = null
         if (page.pageKind != BrowsePageKind.IMAGE_VIEWER) return
         val evidence = readImagePosition(page) as? ImageIndexReadResult.Confirmed
-        val plan = evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
-        session.imagePagingProgress = ImagePagingProgress(
-            fingerprint = page.fingerprint, plan = plan,
-            deadlineAt = session.detailDwellDueAt + navigationActionVerifyTimeoutMs,
-            finished = evidence?.position?.total == 1
+        val matchingContent = (content as? BrowseContentEvidence.Image)?.takeIf { it.request == contentRequest }
+        val sampledIndex = matchingContent?.index as? ImageIndexReadResult.Confirmed
+        val samePosition = sampledIndex == null || (
+            evidence?.position == sampledIndex.position && evidence?.targetWindow == sampledIndex.targetWindow
         )
-        if (evidence?.position?.total == 1)
-            recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
-        addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；保留原详情停留")
+        val tier = ImageReadingTier.from(
+            evidence?.position?.total?.takeIf { samePosition }, matchingContent?.likes, matchingContent?.comments
+        )
+        val readingNow = readingClockMs()
+        val reading = if (content == null) null
+        else ImageReadingProgress(page.fingerprint, contentRequest, tier).readNext(readingNow, readingRandom)
+        val plan = if (reading == null) {
+            evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
+        } else evidence?.takeIf { samePosition }?.let {
+            ImageBrowsePlanningPolicy.plan(it.position, readingRandom, tier)
+        }
+        val progress = ImagePagingProgress(
+            fingerprint = page.fingerprint, plan = plan,
+            deadlineAt = if (reading == null) {
+                session.detailDwellDueAt + navigationActionVerifyTimeoutMs
+            } else {
+                System.currentTimeMillis() + navigationActionVerifyTimeoutMs + (reading.wait.dueAt - readingNow)
+            },
+            finished = evidence?.position?.total == 1 || (reading != null && plan == null)
+        )
+        sessionStateOwner.update { it.copy(imagePagingProgress = progress, imageReading = reading) }
+        if (evidence?.position?.total == 1 && samePosition &&
+            (reading == null || matchingContent?.overlay == ImageCommentOverlay.CLOSED ||
+                content == BrowseContentEvidence.Unsupported)
+        ) recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "SINGLE_IMAGE_INDEX_CONFIRMED")
+        addLog("图片翻阅计划[INIT]：direction=${plan?.direction}；count=${plan?.swipeCount}；tier=${reading?.tier}")
     }
 
     /** Commit only the already verified swipe from the existing image decision branch. */
     fun markImagePagingVerified(progress: ImagePagingProgress, nextDeadlineAt: Long): ImagePagingProgress {
         val verified = progress.markVerified(nextDeadlineAt)
-        session.imagePagingProgress = verified
+        val reading = sessionStateOwner.snapshot().imageReading
+        if (reading == null) {
+            session.imagePagingProgress = verified
+        } else {
+            val now = readingClockMs()
+            val next = reading.readNext(now, readingRandom)
+            val afterReading = verified.copy(deadlineAt = nextDeadlineAt + (next.wait.dueAt - now))
+            sessionStateOwner.update { it.copy(imagePagingProgress = afterReading, imageReading = next) }
+        }
         if (verified.finished && !verified.stopAfterVerification &&
             verified.confirmedSwipes == verified.plan?.swipeCount)
             recordBusinessBoundary(BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED, "PLANNED_IMAGE_SWIPES_CONFIRMED")
