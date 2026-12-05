@@ -909,6 +909,36 @@ class RecoverySchedulerTest {
     }
 
     @Test
+    fun freshVerifiedPageSampleReplacesLongBackoffWithoutGrantingResumeOrTouchAuthority() {
+        val scheduler = SharedRecoveryTestScheduler()
+        val recovery = RecoveryScheduler(scheduler, { 1_000L }, {})
+        val id = identity()
+        recovery.begin(id)
+        listOf(500L, 1_000L, 2_000L, 5_000L, 10_000L).forEach { delay ->
+            scheduler.runNext(delay)
+        }
+        assertEquals(listOf(30_000L), scheduler.pendingDelays())
+        assertEquals(recovery.currentPlan(), recovery.onFreshPageVerificationSample(identity(0L)))
+        assertEquals(listOf(30_000L), scheduler.pendingDelays())
+        val reset = requireNotNull(recovery.onFreshPageVerificationSample(identity(6L)))
+        assertEquals(0, reset.backoffStage)
+        assertEquals(5L, reset.observationCount)
+        assertEquals(1_500L, reset.nextObservationAtEpochMs)
+        assertEquals(listOf(500L), scheduler.pendingDelays())
+        scheduler.runCancelled(30_000L)
+        assertEquals(5L, recovery.currentPlan()?.observationCount)
+        assertEquals(listOf(500L), scheduler.pendingDelays())
+
+        recovery.onUserInteractionStarted(identity(6L))
+        val touchPlan = requireNotNull(recovery.currentPlan())
+        assertTrue(touchPlan.touchActive)
+        assertEquals(listOf(30_000L), scheduler.pendingDelays())
+        recovery.onFreshPageVerificationSample(identity(7L))
+        assertEquals(touchPlan, recovery.currentPlan())
+        assertEquals(listOf(30_000L), scheduler.pendingDelays())
+    }
+
+    @Test
     fun touchUsesLowFrequencyObservationThenAutomaticallyRestoresFastCadence() {
         val scheduler = SharedRecoveryTestScheduler()
         val recovery = RecoveryScheduler(scheduler, { 100L }, {})

@@ -1076,6 +1076,40 @@ class BrowseRecoveryBoundaryTest(unittest.TestCase):
             'onLog("rejected")')
         self.assertFalse(has_rejection_handoff(degraded),
                          "Removing recovery handoff must be caught by this independent boundary")
+    def test_dynamic_recovery_fast_wake_requires_a_fresh_verified_fingerprint(self):
+        path = ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt"
+        source = path.read_text(encoding="utf-8")
+        body = source.split("fun observeFingerprint(fingerprint: String): Boolean {", 1)[-1].split(
+            "fun state(): RecoveryTransactionState", 1)[0]
+        wake = "recoveryScheduler.onFreshPageVerificationSample(eventIdentity)"
+
+        def has_fast_wake(text):
+            return wake in text and text.index("if (fingerprint.isNotBlank())") < text.index(wake)
+
+        self.assertTrue(has_fast_wake(body))
+        self.assertIn("recoveryScheduler.begin(eventIdentity)", body)
+        degraded = body.replace(wake, "Unit")
+        self.assertFalse(has_fast_wake(degraded),
+                         "Removing the valid-sample fast wake must be detected")
+
+        runtime = (ROOT / "business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt").read_text(encoding="utf-8")
+        observe = runtime.split("fun observeDynamicFeedFingerprintReadOnly(", 1)[-1].split(
+            "fun observeDetailFingerprintReadOnly(", 1)[0]
+        freshness = ("!isTouchActive()", "routeVerified", "page.pageKind == BrowsePageKind.DYNAMIC_FEED",
+                     "page.packageName == targetPackage()", "page.confidence >= 80",
+                     "page.windowAvailable", "page.fingerprint.isNotBlank()",
+                     'val freshFingerprint = if (confirmed) fingerprint else ""',
+                     "observeDynamicFeedFingerprint(freshFingerprint, page, confirmed)")
+
+        def preserves_fresh_page_gate(text):
+            return all(token in text for token in freshness)
+
+        self.assertTrue(preserves_fresh_page_gate(observe))
+        degraded_observe = observe.replace('val freshFingerprint = if (confirmed) fingerprint else ""',
+                                           'val freshFingerprint = fingerprint')
+        self.assertFalse(preserves_fresh_page_gate(degraded_observe),
+                         "Allowing an unverified fingerprint into recovery must be detected")
+
     # AccountBrowseManualHandoffBoundaryTest#obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent
     def test_obsoleteManualHandoffPolicyAndCoordinatorRemainAbsent(self):
         self.assertFalse((ROOT / "core/src/main/kotlin/com/freedom/core/runtime/TieredManualHandoffQuietPeriod.kt").exists())

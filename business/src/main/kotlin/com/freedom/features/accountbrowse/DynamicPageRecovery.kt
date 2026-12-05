@@ -269,7 +269,12 @@ class DynamicPageRecovery(
             // Arm the existing read-only recovery lane, not the automatic action lane.
             if (dispatcher.state == RecoveryTransactionState.VERIFYING ||
                 dispatcher.state == RecoveryTransactionState.RECOVERING
-            ) recoveryScheduler.begin(eventIdentity)
+            ) {
+                recoveryScheduler.begin(eventIdentity)
+                if (fingerprint.isNotBlank()) {
+                    recoveryScheduler.onFreshPageVerificationSample(eventIdentity)
+                }
+            }
             return false
         }
         dispatcher.dispatch(RecoveryTransactionEvent.ResumeRequested)

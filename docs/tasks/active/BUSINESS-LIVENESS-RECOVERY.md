@@ -1,7 +1,7 @@
 # BLR — 全业务执行活性与统一异常恢复闭环专项
 
-> ACTIVE | 当前检查点 BLR-B/C / IN_PROGRESS
-> BLR-A 完成基线：2956d3dd91337b75cee82afca53270cd9d9bc734；远端 origin/PP-DEV 同步；工作区初始干净
+> ACTIVE | 当前检查点 BLR-D / IN_PROGRESS
+> BLR-A 基线：2956d3dd91337b75cee82afca53270cd9d9bc734；B/C 提交：1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS
 > 仓库：ttiaogou/FRDM；唯一施工分支：PP-DEV；不得修改 PP。
 > 前期定向源码审计基线：f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002（PSC-H）。
 > 方案发布前核对 HEAD：a1fde299efbf3dfe8da1d732f7b3622078059278（fix: preserve stop revocation across failed authorization commit and process restart）。
@@ -156,9 +156,9 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 | 阶段 | 状态 | 实际证据 / commit / 验证 / 下一步 |
 |---|---|---|
 | BLR-A | VERIFIED | HEAD 2956d3dd91337b75cee82afca53270cd9d9bc734；前期基线 f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002 至当前，仅 MonitorStore 停止撤权生产修复影响生命周期保护；其余 BLR 源码锚点未变，继承此前审计。基线完整 CI 47503287093 SUCCESS（架构、全模块测试/业务证据、两 APK；CodeQL/发布按 PP-DEV workflow 条件 SKIPPED）。剩余调用链补审与裁决见本节覆盖台账。
-| BLR-B | IN_PROGRESS | DB-01/02 CONFIRMED；与 C 同批，当前未提交。 |
-| BLR-C | IN_PROGRESS | XR-01 CONFIRMED；只处理回调排队拒绝后的请求槽清理与现有恢复交接。 |
-| BLR-D | PENDING | DB-03 CONFIRMED；待 B/C 完整 CI 后修改。 |
+| BLR-B | VERIFIED | DB-01/02：新鲜安全候选及可执行统一手势命令准备后，经 Runtime 转入 WAIT_FOR_CARD_OPEN；派发前延期清证据并重扫。与 C 原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；架构、全部模块测试/业务证据、两 APK CI 47504664741 SUCCESS。 |
+| BLR-C | VERIFIED | XR-01：详情搜索终态调度拒绝时只释放本请求、已实际派发结果不重放、显式未派发 DEFERRED 可恢复尝试，并请求既有统一只读检查点恢复；同一原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS。 |
+| BLR-D | IN_PROGRESS | DB-03 CONFIRMED；已在现有 RecoveryScheduler 增加当前事务正向页面样本的快速复核唤醒；错代与触摸仍保留原计划。待测试、diff 与 CI。 |
 | BLR-E | PENDING | DB-04 CONFIRMED；XR-03 异常轮询需最小修复/其余延期。 |
 | BLR-F | PENDING | 共享生命周期/停止链复核；解锁事故根因未证实。 |
 | BLR-G | PENDING | 复用既有统一诊断，核实修复点是否已有可定位证据。 |

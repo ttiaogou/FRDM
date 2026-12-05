@@ -51,6 +51,25 @@ class RecoveryScheduler(
     }
 
     /**
+     * A business owner has supplied a fresh, eligible page sample for the current
+     * recovery verification. Replace a stale long-backoff timer with the existing
+     * fast verification cadence. This is not a resume or write authorization; touch,
+     * transaction and generation checks still apply.
+     */
+    @Synchronized
+    fun onFreshPageVerificationSample(identity: RecoveryEventIdentity): RecoveryScheduleSnapshot? {
+        val current = active?.takeIf { it.accepts(identity) } ?: return active?.snapshot()
+        if (current.touchActive) return current.snapshot()
+        if (identity.observationGeneration >= current.identity.observationGeneration) {
+            current.identity = identity.copy(
+                unknownReason = current.identity.unknownReason ?: identity.unknownReason
+            )
+        }
+        scheduleNext(current, INITIAL_BACKOFF_STAGE, BACKOFF_DELAYS_MS[INITIAL_BACKOFF_STAGE])
+        return current.snapshot()
+    }
+
+    /**
      * Cancel the old service's timer but preserve its durable read-only observation plan.
      * Stale callbacks cannot report observations after disconnect.
      */
