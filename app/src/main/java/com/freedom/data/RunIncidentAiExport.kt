@@ -201,28 +201,37 @@ internal object RunIncidentAiExport {
                 val originalEvent = event ?: return@mapNotNull null
                 if (transactionKey?.family != "OCR") {
                     val manifest = doc.optJSONObject("manifest") ?: return@mapNotNull null
-                    val windowOnly = RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(originalEvent)
+                    val terminalSequence = node.optLong("recoveryTerminalSequence", -1L)
+                    val targetEvent = if (terminalSequence >= 0L) {
+                        terminalEvidence?.takeIf {
+                            it.sequence == terminalSequence && RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(it) &&
+                                node.optString("phase") == "POST_RECOVERY" &&
+                                node.optString("observationId") == it.observationId
+                        } ?: return@mapNotNull null
+                    } else originalEvent
+                    val windowOnly = RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence(targetEvent)
                     val at = node.optLong("capturedAtEpochMs", -1L)
                     if (originalEvent.runId != runId ||
                         doc.optString("taskId") != originalEvent.taskId ||
                         node.optLong("triggerSequence", -1L) != originalEvent.sequence ||
-                        (originalEvent.windowId ?: -1) < 0 ||
-                        node.optInt("windowId", -1) != originalEvent.windowId ||
-                        originalEvent.pageGeneration == null ||
-                        node.optLong("pageGeneration", Long.MIN_VALUE) != originalEvent.pageGeneration ||
-                        node.optLong("windowGeneration", Long.MIN_VALUE) != originalEvent.pageGeneration ||
-                        (originalEvent.windowGeneration != null &&
-                            originalEvent.windowGeneration != originalEvent.pageGeneration) ||
-                        originalEvent.packageName.isNullOrBlank() ||
-                        manifest.optString("packageName") != originalEvent.packageName ||
-                        (!windowOnly && (originalEvent.activityClass.isNullOrBlank() ||
-                            manifest.optString("activityClass") != originalEvent.activityClass)) ||
+                        (targetEvent.windowId ?: -1) < 0 ||
+                        node.optInt("windowId", -1) != targetEvent.windowId ||
+                        targetEvent.pageGeneration == null ||
+                        node.optLong("pageGeneration", Long.MIN_VALUE) != targetEvent.pageGeneration ||
+                        node.optLong("windowGeneration", Long.MIN_VALUE) != targetEvent.pageGeneration ||
+                        (targetEvent.windowGeneration != null &&
+                            targetEvent.windowGeneration != targetEvent.pageGeneration) ||
+                        targetEvent.packageName.isNullOrBlank() ||
+                        manifest.optString("packageName") != targetEvent.packageName ||
+                        (!windowOnly && (targetEvent.activityClass.isNullOrBlank() ||
+                            manifest.optString("activityClass") != targetEvent.activityClass)) ||
                         (transactionKey?.family == "RECOVERY" &&
                             doc.optLong("runGeneration", Long.MIN_VALUE) != originalEvent.requestGeneration) ||
                         node.optString("incidentLinkStatus") != (if (windowOnly)
                             "EXACT_TASK_WINDOW_GENERATION_ACTIVITY_UNAVAILABLE" else "EXACT_TASK_WINDOW_GENERATION") ||
                         node.optString("phase") !in setOf("AT_TRIGGER", "POST_TRIGGER", "POST_RECOVERY") ||
-                        at < timestamp || at - timestamp > 30_000L || timestamp <= 0L
+                        at < targetEvent.timestampEpochMs || at - targetEvent.timestampEpochMs > 30_000L ||
+                        targetEvent.timestampEpochMs <= 0L
                     ) return@mapNotNull null
                 }
                 if (transactionKey?.family == "OCR") {
@@ -301,6 +310,30 @@ internal object RunIncidentAiExport {
                     .put("artifactStorage", "INCIDENT_DIRECTORY")
                     .put("attachmentStatus", if (screenshotVerified) "CAPTURED" else "CAPTURED_UNVERIFIED"))
             }
+            val recoveryScreenshot = File(incident, "post_recovery_screenshot.png")
+            val recoveryScreenshotStatus = jsonFile(File(incident, "post_recovery_screenshot_status.json"))
+            val recoveryScreenshotVerified = terminalEvidence != null &&
+                RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(terminalEvidence) &&
+                recoveryScreenshot.isFile && recoveryScreenshot.length() > 0L &&
+                recoveryScreenshotStatus?.optString("status") == "CAPTURED" &&
+                recoveryScreenshotStatus.optString("contextStatus") == "TRIGGER_WINDOW_MATCHED" &&
+                recoveryScreenshotStatus.optString("runId") == runId &&
+                recoveryScreenshotStatus.optLong("terminalSequence", -1L) == terminalEvidence.sequence &&
+                recoveryScreenshotStatus.optInt("windowId", -1) == terminalEvidence.windowId &&
+                recoveryScreenshotStatus.optLong("pageGeneration", -1L) == terminalEvidence.pageGeneration &&
+                recoveryScreenshotStatus.optLong("requestGeneration", -1L) == terminalEvidence.requestGeneration &&
+                recoveryScreenshotStatus.optString("observationId") == terminalEvidence.observationId &&
+                runCatching { sha256File(recoveryScreenshot) }.getOrNull() ==
+                    recoveryScreenshotStatus.optString("contentSha256")
+            if (recoveryScreenshotVerified) screenshotRefs.put(JSONObject()
+                .put("kind", "RECOVERY_TARGET").put("phase", "POST_RECOVERY")
+                .put("triggerSequence", recoveryScreenshotStatus?.optLong("terminalSequence"))
+                .put("observationId", recoveryScreenshotStatus?.optString("observationId"))
+                .put("providerStartedAtEpochMs", recoveryScreenshotStatus?.optLong("providerStartedAtEpochMs"))
+                .put("recordedAtEpochMs", recoveryScreenshotStatus?.optLong("recordedAtEpochMs"))
+                .put("timestampSource", recoveryScreenshotStatus?.optString("timestampSource"))
+                .put("path", "post_recovery_screenshot.png").put("artifactStorage", "INCIDENT_DIRECTORY")
+                .put("attachmentStatus", "CAPTURED"))
             val sourceScreenshot = File(incident, "last_known_screenshot.png")
             val sourceStatus = jsonFile(File(incident, "last_known_screenshot_status.json"))
             val sourceAt = sourceStatus?.optLong("capturedAtEpochMs", 0L) ?: 0L
@@ -354,6 +387,10 @@ internal object RunIncidentAiExport {
                         nodeStatus != null -> nodeStatus.optString("reason", "NO_VERIFIED_MATCHING_NODE_TREE")
                         else -> "NO_VERIFIED_NODE_LINK_OR_STATUS"
                     }))
+                .put("postRecoveryScreenshot", JSONObject()
+                    .put("status", if (recoveryScreenshotVerified) "CAPTURED" else "MISSING")
+                    .put("reason", if (recoveryScreenshotVerified) "EXACT_RECOVERY_TERMINAL_WINDOW"
+                        else recoveryScreenshotStatus?.optString("reason") ?: "NO_VERIFIED_POST_RECOVERY_FRAME"))
                 .put("postRecoveryNodeTree", JSONObject()
                     .put("status", if (postRecoveryNodePages.isNotEmpty()) "CAPTURED" else "MISSING")
                     .put("reason", if (postRecoveryNodePages.isNotEmpty()) "EXACT_RECOVERY_TERMINAL_NODE"

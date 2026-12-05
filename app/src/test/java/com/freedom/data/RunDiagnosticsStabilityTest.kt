@@ -2176,6 +2176,84 @@ class RunDiagnosticsStabilityTest {
         assertEquals("CAPTURED", evidence.getJSONObject("postRecoveryNodeTree").getString("status"))
     }
 
+    @Test fun latestSameIncidentTriggerWaitsForBusyWorkerWithoutOverwritingFirstScene() {
+        val dir = temporary.newFolder("scene-busy")
+        val tasks = mutableListOf<Runnable>()
+        val at = System.currentTimeMillis() - 100L
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(it.sequence.toByte(), 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val input = RunDiagnosticInput("MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, RunLogCategory.TASK,
+            "AiModel", "same", taskId = "AI_REPLY_PRIVATE_MESSAGES", traceId = "request",
+            parentEventId = "root", requestGeneration = 1L, reason = "SAME", result = "FAILED",
+            windowId = 7, pageGeneration = 4L, packageName = "example", activityClass = "ExampleActivity")
+        for (seq in listOf(1L, 2L, 3L)) store.observe(input.toEvent(dir.name, seq, at + seq, seq), emptyList())
+        val incident = File(dir, "incidents/incident-1")
+        val recent = File(incident, "recent_screenshot_evidence.json")
+        assertEquals(1, tasks.size)
+        assertEquals(3L, JSONObject(recent.readText()).getLong("attemptSequence"))
+        assertEquals("PRIORITY_CAPTURE_WAITING", JSONObject(recent.readText()).getString("attemptReason"))
+        tasks.removeAt(0).run()
+        store.drainScreenshot()
+        assertEquals(1, tasks.size)
+        tasks.removeAt(0).run()
+        store.drainScreenshot()
+        assertArrayEquals(byteArrayOf(1, 2, 3), File(incident, "screenshot.png").readBytes())
+        assertEquals("CAPTURED", JSONObject(recent.readText()).getString("attemptStatus"))
+        assertEquals(3L, JSONObject(recent.readText()).getLong("attemptSequence"))
+        assertEquals(1, RunIncidentEvidenceStore.recentBlobs(incident, "screenshot").size)
+        store.finish()
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, at, System.currentTimeMillis(), "AI", "STOPPED")
+        val exported = JSONObject(File(incident, "evidence.json").readText()).getJSONObject("recentScreenshot")
+        assertEquals(3L, exported.getJSONObject("lastVerifiedCapture").getLong("triggerSequence"))
+    }
+
+    @Test fun recoveryTargetAttachmentsUseTerminalWindowAndDoNotClaimBusinessSuccess() {
+        val dir = temporary.newFolder("exact-recovery-target")
+        val tasks = mutableListOf<Runnable>()
+        val at = System.currentTimeMillis() - 100L
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { byteArrayOf(it.sequence.toByte(), 2, 3) },
+            submitScreenshot = { tasks.add(it); true })
+        val trigger = RunDiagnosticInput("RECOVERY_TRANSACTION_OPENED", RunLogLevel.WARN,
+            RunLogCategory.TASK, "UnifiedRecovery", "start", taskId = "ACCOUNT_BROWSE",
+            traceId = "recovery-1", result = "RECOVERING", requestGeneration = 1L,
+            packageName = "example", activityClass = "Original", windowId = 7, pageGeneration = 4)
+        store.observe(trigger.toEvent(dir.name, 1, at, 100), emptyList())
+        val terminal = trigger.copy(eventType = "RECOVERY_TRANSACTION_RESOLVED", level = RunLogLevel.INFO,
+            result = "ACTIVE", activityClass = "Recovered", windowId = 8, pageGeneration = 5,
+            observationId = "terminal-observation").toEvent(dir.name, 2, at + 2, 102)
+        store.observe(terminal, emptyList())
+        val window = WindowRef("example", "Recovered", 5, 8)
+        val node = AccessibilityNodeSnapshot(NodePath(emptyList()), "android.view.View",
+            "example:id/container", null, null, ScreenRect(0, 0, 100, 100),
+            true, true, false, false, false, false, false, false, false, false, 0)
+        assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1L, "INCIDENT_TRIGGER",
+            AccessibilityTreeSnapshot(window, listOf(node), 1, false, capturedAtEpochMs = at + 3,
+                windowId = 8, textCapture = NodeTextCapture.NONE), triggerSequence = 2L))
+        assertEquals(1, tasks.size)
+        tasks.removeAt(0).run()
+        store.drainScreenshot()
+        assertEquals(1, tasks.size)
+        tasks.removeAt(0).run()
+        store.drainScreenshot()
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, at, System.currentTimeMillis(), "ACCOUNT_BROWSE", "STOPPED")
+        val incident = File(dir, "incidents/incident-1")
+        val evidence = JSONObject(File(incident, "evidence.json").readText())
+        assertEquals("CAPTURED", evidence.getJSONObject("postRecoveryNodeTree").getString("status"))
+        assertEquals("CAPTURED", evidence.getJSONObject("postRecoveryScreenshot").getString("status"))
+        assertTrue(RunIncidentEvidenceStore.files(dir).contains(File(incident, "post_recovery_screenshot.png")))
+        assertEquals("NOT_RETAINED_OR_UNPROVEN", JSONObject(File(incident, "recovery_result.json").readText())
+            .getString("firstEffectiveCycleStatus"))
+        File(incident, "post_recovery_screenshot.png").writeBytes(byteArrayOf(9, 8, 7))
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, at, System.currentTimeMillis(), "ACCOUNT_BROWSE", "STOPPED")
+        val tampered = JSONObject(File(incident, "evidence.json").readText())
+        assertEquals("MISSING", tampered.getJSONObject("postRecoveryScreenshot").getString("status"))
+        assertEquals("CAPTURED", tampered.getJSONObject("postRecoveryNodeTree").getString("status"))
+    }
+
     @Test fun pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal() {
         val directory = temporary.newFolder("pending")
         val tasks = mutableListOf<Runnable>()

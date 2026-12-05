@@ -53,6 +53,12 @@ object RunIncidentEvidencePolicy {
         event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
             event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_OPENED"
 
+    /** The terminal producer must name the actual recovery target before a capture can be queued. */
+    fun isExactRecoveryCaptureTarget(event: RunDiagnosticEvent): Boolean =
+        event.component == "UnifiedRecovery" && event.eventType == "RECOVERY_TRANSACTION_RESOLVED" &&
+            event.result == "ACTIVE" && event.requestGeneration != null &&
+            !event.observationId.isNullOrBlank() && hasPhysicalTriggerWindow(event)
+
     /** Only a producer's complete recovery-window ingress observation can establish
      * physical-window evidence when Activity is unavailable. It is not a page fingerprint. */
     fun hasWindowOnlyRecoveryEvidence(event: RunDiagnosticEvent): Boolean =

@@ -621,7 +621,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // registration for a current, same-run/task window at ingress, never invent one
         // from a later observation and never overwrite producer-supplied context.
         val scopedInput = if (input.component == "UnifiedRecovery" &&
-            input.eventType == "RECOVERY_TRANSACTION_OPENED" &&
+            (input.eventType == "RECOVERY_TRANSACTION_OPENED" ||
+                input.eventType == "RECOVERY_TRANSACTION_RESOLVED" && input.result == "ACTIVE") &&
             input.requestGeneration != null && !input.taskId.isNullOrBlank() &&
             input.windowId == null && input.pageGeneration == null &&
             input.windowGeneration == null && input.packageName == null && input.activityClass == null &&
@@ -1653,7 +1654,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     /** Only admitted events can select a fault-time node read. Category is not a
      * substitute for an explicitly known producer window. Keep legacy candidates. */
     private fun registerPendingPageTrigger(state: ActiveRun, event: RunDiagnosticEvent) {
-        if (RunIncidentEvidencePolicy.triggerLevel(event) == null ||
+        val recoveryTarget = RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(event)
+        if ((!recoveryTarget && RunIncidentEvidencePolicy.triggerLevel(event) == null) ||
             (event.windowId ?: -1) < 0 || event.pageGeneration == null ||
             event.packageName.isNullOrBlank()) return
         val eligible = (event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
@@ -1677,8 +1679,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         state.pendingPageAnomalies[event.sequence] = event
         if (state.pendingPageAnomalies.size > RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES) {
             val discard = state.pendingPageAnomalies.values.minWithOrNull(
-                compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
-                    .thenBy { it.sequence })
+                compareBy<RunDiagnosticEvent> { !RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(it) }
+                    .thenBy { RunIncidentEvidencePolicy.capturePriority(it) }.thenBy { it.sequence })
             discard?.let {
                 state.pendingPageAnomalies.remove(it.sequence)
                 if (!state.nodeMissingReasons.containsKey(it.sequence))
@@ -2645,8 +2647,8 @@ internal fun selectPendingPageTrigger(
     events: Collection<RunDiagnosticEvent>, taskId: String, window: WindowRef?, nowElapsedMs: Long
 ): RunDiagnosticEvent? = events.filter {
     it.taskId == taskId && matchesRecentPageTrigger(it, window, nowElapsedMs)
-}.maxWithOrNull(compareBy<RunDiagnosticEvent> { RunIncidentEvidencePolicy.capturePriority(it) }
-    .thenBy { it.sequence })
+}.maxWithOrNull(compareBy<RunDiagnosticEvent> { !RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(it) }
+    .thenBy { RunIncidentEvidencePolicy.capturePriority(it) }.thenBy { it.sequence })
 
 /** The original run's process identity and time range must match the system record. */
 internal fun matchesPreviousRunExit(

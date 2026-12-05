@@ -571,6 +571,8 @@
       "incidentFreezesProvenOnDiskCycleBeforeNormalRotationEvenOutsideRecentWindow",
       "ordinaryAdmissionRequiresWrittenOpeningAndProtectsUnprovenEvidence",
       "postRecoveryOnlyNodeNeverSatisfiesMissingFaultScene",
+      "latestSameIncidentTriggerWaitsForBusyWorkerWithoutOverwritingFirstScene",
+      "recoveryTargetAttachmentsUseTerminalWindowAndDoNotClaimBusinessSuccess",
       "ordinaryIncidentCapacityCannotConsumeNodeReserveAndFirstEvidenceSurvivesLimit",
       "pendingScreenshotDoesNotBlockFurtherIncidentWritesAndCannotRewriteSeal",
       "producerInfoWithErrorWordsIsNeverReinterpreted",

@@ -633,7 +633,9 @@ internal class AccessibilityServiceDependencies internal constructor(
                 unavailable("TRIGGER_WINDOW_NOT_CURRENT")
             val ownedIngressFault =
                 com.freedom.core.logging.RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event)
-            val ownedPageFault = messageReadFault || textSendFault || browseAdmissionFault || ownedIngressFault
+            val recoveryTarget =
+                com.freedom.core.logging.RunIncidentEvidencePolicy.isExactRecoveryCaptureTarget(event)
+            val ownedPageFault = messageReadFault || textSendFault || browseAdmissionFault || ownedIngressFault || recoveryTarget
             val readFaultLease = if (ownedPageFault) root.taskCoordinator.currentLease() else null
             if ((recoveryOpening || ocrSource || ownedPageFault) && event.requestGeneration != runGeneration)
                 unavailable("TRIGGER_RUN_GENERATION_CHANGED")
