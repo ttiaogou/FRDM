@@ -154,9 +154,6 @@ internal class MomoSocialAdapter(
     // snapshot. Keep only a tiny, text-free set of exact original observations.
     private val observedOcrPageTree = java.util.concurrent.atomic.AtomicReference<List<ObservedOcrPageTree>>(emptyList())
 
-    override fun isReceivedGreetingsListActivity(activityClass: String): Boolean =
-        activityClass == MomoSayHiPageContract.LIST_ACTIVITY
-
     private data class Config(
         val page: MomoPageInspector.Config,
         val navigation: MomoNavigationController.Config,
@@ -452,18 +449,6 @@ internal class MomoSocialAdapter(
         activityClass == MomoAppDescriptor.FEED_VIDEO_VIEWER_ACTIVITY_CLASS
 
     override fun supportsTargetPackage(packageName: String): Boolean = packageName == targetPackage
-
-    override fun canSafelyNavigateBackToSessionList(snapshot: ChatPageSnapshot): Boolean {
-        if (snapshot.packageName != targetPackage) return false
-        return snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-            isReceivedGreetingsListStructureVisible() ||
-            inspectPage().pageKind == BrowsePageKind.DETAIL ||
-            (snapshot.activityClass == MomoSayHiPageContract.CARD_ACTIVITY &&
-                snapshot.structureEvidence.any { it.viewId.substringAfterLast('/') in setOf(
-                    MomoSayHiPageContract.CARD_CONTENT_VIEW_ID.substringAfterLast('/'),
-                    MomoSayHiPageContract.CARD_CLOSE_VIEW_ID.substringAfterLast('/')
-                ) })
-    }
 
     private fun observedDialogWindowIdFor(window: WindowRef): Int? {
         val observation = latestDialogWindowObservation() ?: return null
@@ -4310,7 +4295,7 @@ internal class MomoSocialAdapter(
 
     override fun receivedGreetingsCurrentRowKeyHash(): String? = sayHiSelectedGreeting?.rowKey
 
-    override fun receivedGreetingsCurrentIdentityStatus(): String? = sayHiSelectedIdentityStatus.name
+    private fun receivedGreetingsCurrentIdentityStatus(): String? = sayHiSelectedIdentityStatus.name
 
     override fun persistReceivedGreetingConfirmedSend(confirmationId: String): Boolean {
         if (confirmationId.isBlank() ||

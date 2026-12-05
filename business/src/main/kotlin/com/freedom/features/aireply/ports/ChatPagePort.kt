@@ -58,8 +58,6 @@ enum class MessageWorkAreaNavigationOutcome {
 }
 
 interface ChatPagePort {
-    /** Semantic page-boundary check; concrete Activity identifiers stay in the adapter. */
-    fun isReceivedGreetingsListActivity(activityClass: String): Boolean = false
     /** Returns whether the active social adapter owns the supplied selected package. */
     fun supportsTargetPackage(packageName: String): Boolean
 
@@ -86,10 +84,6 @@ interface ChatPagePort {
      * this evidence retain the legacy entry contract and must not claim positional verification.
      */
     fun supportsVerifiedMessageWorkAreaNavigation(): Boolean = false
-
-    /** True only for an explicitly recognized Momo page from which one global Back is safe. */
-    fun canSafelyNavigateBackToSessionList(snapshot: ChatPageSnapshot): Boolean =
-        snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE
 
     fun refreshKnownChatRegions(previous: ChatPageSnapshot): ChatRegionSnapshot
 
@@ -195,9 +189,6 @@ interface ChatPagePort {
 
     /** Hashed fingerprint of the exact greeting row currently being inspected. */
     fun receivedGreetingsCurrentRowKeyHash(): String? = null
-
-    /** Identity parsing result for the currently selected greeting; contains no raw platform ID. */
-    fun receivedGreetingsCurrentIdentityStatus(): String? = null
 
     /** Durably records the final confirmed greeting send before a safe BACK is permitted. */
     fun persistReceivedGreetingConfirmedSend(confirmationId: String): Boolean = false

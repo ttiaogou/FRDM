@@ -11,7 +11,7 @@
 | R09G-G01 | 可达性/中 | showNodeMoreMenu 单引用；R09-B1 清理触发两项悬浮菜单契约失败，已回滚 | RETAINED | 另行授权真实可达性及 UI 契约审计；验证旧测试，不凭单引用删除 |
 | R09G-G02 | 历史占位/低 | GesturePolicyPort.kt 无声明占位及六个 main、两个 test 失效排除路径；非活动实现 | RETAINED | 保留冻结配置/原测试；精确证明后独立授权处理，不宣称节省 APK |
 | R09G-G03 | 相同方法体/低 | 七组 recycle、clear、getOrCreateKey、sha256、reset、bool/int、intersect；不同生命周期、存储、密钥域、APK、lane、类型或 S0 | RETAINED | 保留原分类，若有新证据才复审语义；不强行合并 |
-| R09G-G04 | 接口/中 | ChatPagePort 42 方法、fixture fallback、跨 owner 薄委托及诊断归档；尚未证明无效 | CANDIDATE | 逐实现/调用/默认契约、锁与副作用审计；独立授权，行为回归 |
+| R09G-G04 | 接口/中 | PDC-G 基线 `35207585e3ab4c9f638be97ebb0e74ed1fad970f`：ChatPagePort 实有 47 个声明；全仓检索仅 `isReceivedGreetingsListActivity`、`canSafelyNavigateBackToSessionList` 各有接口及 Adapter 定义、无调用者；身份状态方法仅供 Adapter 内部样本投影使用。其余端口具有生产/测试调用或默认兼容语义；ChatMessagePort 三个发送确认重载仍承载调用、新鲜度及 fixture 契约 | RETAINED | PDC-G 在同一端口内移除两个无消费者的平台判断；样本状态读取改为 Adapter 私有 helper。其余接口与重载保留；若未来考虑兼容退役，需先证明外部消费者切流并独立授权 |
 | R09G-G05 | 结构风险/中 | 11 个大文件 advisory；详见 R09-G §6 | CANDIDATE | 按职责、状态与链路评估，不按行数拆分；不是硬错误 |
 | R09G-G06 | 缓存与异步/高 | 同联系人跨 visit 新鲜度、已离开定时令牌门禁的回调；跨联系人问题已修，仍依赖现行代次/路由/租约。2026-12-01 故障记录还显示 OCR Binder 返回约 16 秒后结果已过期；MomoChatMessageOcrProcessor 在交付前重新检查原观察有效性并拒绝失效结果，本次仅补充耗时/有效性日志，发送收据事务失败时保留运行时消息锚点和确认 ID供幂等重试 | CANDIDATE | 保留代次、路由、租约和页面/会话新鲜度门禁；通过 PP CI 检查结构化时延日志，再基于真机日志决定是否需专项性能修复 |
 | R09G-G07 | APK 体积/中 | R09-G 普通 5595612 / 精简 5593806 bytes，差 1806 bytes；DEX 变化不等于 APK 变化 | OPEN | 独立打包分析，记录实际 APK 内各项大小；不得用外层 ZIP 比较 |

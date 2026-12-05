@@ -1,5 +1,17 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-G 接口、兼容层与废弃资产裁决及清理
+
+- 阶段基线：`35207585e3ab4c9f638be97ebb0e74ed1fad970f`；确认仓库 `ttiaogou/FRDM`、origin `https://github.com/ttiaogou/FRDM.git`、当前分支 `PP-DEV`、基线工作区干净。阶段范围仅 PDC-G。
+- G1 / R09G-G04：基线 `ChatPagePort` 有 47 个声明、一个生产实现 `MomoSocialAdapter`。`isReceivedGreetingsListActivity` 和 `canSafelyNavigateBackToSessionList` 仅有接口/实现定义，没有生产、测试、资源、Manifest、AIDL 或反射消费者；已从现有端口和 Adapter 移除。`receivedGreetingsCurrentIdentityStatus` 仅在 Adapter 自身样本投影调用，已保留原值与可空语义并改为 Adapter 私有 helper。其余端口有生产/测试消费者或承担 fixture fallback/default capability 契约；未拆接口。`ChatMessagePort.readRecentMessagesForSendConfirmationAsync` 的三种签名保留：现有 coordinator 调用五参新鲜度合同，四参和三参仍由调用/测试替身及兼容 fallback 覆盖。
+- G3 / RD-04：旧 `PluginManager` 未发现生产实例化，但旧 `IOcrPluginService` 客户端、服务端 `legacyBinder`、ACTION 分流、两 APK AIDL 和架构硬检测仍在；无外部旧/新 APK 切流或互操作证据及独立退役授权，全部 RETAIN/DEFERRED，不移除协议资产。
+- G5 / R09G-G02：`GesturePolicyPort.kt` 仍为注释占位，`:core` 仍将其排除，边界检测与 gesture safety 测试仍引用；本阶段未获文件/配置退役授权，保留。未改手势代码/参数。
+- G6 / R09G-G01：`MonitorOverlay.showNodeMoreMenu` 仍有现行结构与 UI 契约检查；历史移除曾导致两项菜单契约失败，保留。
+- G7：`ENABLE_MICRO_PERTURBATION` 仍由 `MomoGesturePolicySettingsProvider` 消费；`MainActivity.onActivityResult` 仍为导出及图片导入回调入口。二者保留。R09G-G03 七组相同函数体维持既有 RETAINED；R09G-G05 的大文件 advisory 不按行数拆分，留待具体职责证据，不在本阶段扩展范围。
+- 裁决及实际变更：R09G-G04 部分精确清理两个无消费者声明；OWN-23 更新为 ChatPagePort/MomoSocialAdapter 当前职责。无新增/删除文件、无依赖或行为流程变化。保留/延期项见上文及 R09G-G01/G02/G03/G05。
+- 验证状态：本次修改后执行 `:business:test` 的招呼闭环/Runtime保护/读取协调器和 `:app:testDebugUnitTest` 的 Momo 收到招呼/身份恢复测试，BUILD SUCCESSFUL；全量架构 unittest 293/293 通过；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` 通过（16 项 advisory）。`git diff --check` 通过。双 APK 完整 CI 待提交后核验；未声称本地双 APK 构建。CI 结果未确认前不准入 PDC-H。真机 NOT_RUN。
+- 提交：NONE（本记录为提交前检查点）；下一步在确认分支/基线与五个相关文件 diff 后一次提交并检查 PP-DEV CI。
+
 ## PDC-F 平台适配、浏览及 UI 事务职责归位
 
 - 阶段基线：`e6bbe0750a6e7e1062d73c4d2406b11e5d71b0cf`；施工前确认 `origin` 为 `https://github.com/ttiaogou/FRDM.git`、当前及远端分支均为 `PP-DEV`、工作区干净；唯一范围为 PDC-F。
