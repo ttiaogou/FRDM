@@ -354,3 +354,10 @@
 - 修复契约：真实点击来源仍分 VERIFIED/MISSING/CONFLICT；不伪造反馈。不缺证据的正常路径不增加资料页访问；缺失来源且真实派发、手势完成、原平台身份与当前聊天标题/窗口/租约一致时，复用现有聊天详情头像及资料页返回事务，重新读取当前聊天联系人 ID。只有同一子事务的原聊天返回凭证和平台 ID 一致才独立确认目标、进入现有 OCR/绑定/发送确认/返回闭环。明确冲突、不同 ID、过期访问、未派发、错误返回及无法确认的子事务不授权 OCR 或发送。原反馈超时不延长；现有隔离路径及双快照返回仍保留。
 - 组件回归：`MomoIdentityProfileRecoveryTest.missingGreetingClickSourceRequiresCompletedDispatchAndIndependentDestinationIdentity`、`MomoIdentityProfileRecoveryTest.greetingDestinationIdentityChildUsesExactVisitAndOriginalReturnReceipt`，归 G-GREETINGS 身份/恢复支撑入口；保留原点击来源、错误控件、手势及返回收据断言。组件回归不是 Android 真机端到端回放。
 - 构建及测试结果以本次提交 Actions 为准；设备复测 NOT_RUN。真机仍需验证资料页返回同一窗口 ID、头像目标可用、反馈缺失路径能读消息/产生草稿/正常发送并返回、明确冲突不回复；第三批 OCR 视觉内容准入未改。
+
+## 2026-12-05：G-GREETINGS / G-PRIVATE OCR 区域识别职责冲突（GREETING-OCR-REGION-03A）
+
+- 基线：`c36adf0c39a31cabb662c71743d6ed68182bee06`，第二批 CI 47530627915 已通过。设备故障样本存在混合文字/视觉图形、分离后二次 OCR 已返回一行但被原文字/置信度合并条件拒绝；现场裁剪由用户确认为文字型 Unicode 图形与文字组合。实际两次文字/置信度分项证据缺失，不能断定当次拒绝具体条件。
+- 修复契约：现有色彩检测仅定位候选区域，不能自行解释图形。原始混合 OCR 保留；有界复用相同 OCR 通道独立读取无色文字及彩色边缘，验证空间、现有 0.80 置信度和混合 OCR 对边缘字符的佐证，按几何顺序构造投影，不要求独立文字完全等于旧混合结果。原有无色文字精确匹配路径、未知图形防误识别、窗口/方向/消息/发送门禁均保留。已明确识别的 Unicode 封闭文字符号依据确定的字符语义还原，普通图形不作为文字猜测。
+- 自动化：`OcrProtectionTest.ocrRegionalRecognitionPreservesTextBearingGlyphWithoutRequiringWholeLineEquality`，`PrivateMessagesGoldenClosureTest` 中共享 `verifyRecognizedTextBearingGlyphProjectionAtModelBoundary`，覆盖分离后文字不一致、低置信度、区域不符、投影篡改、方向未知、普通图形和确切 Unicode 字符；保留原有未知视觉文字误识别回归。两个回复业务共享该生产路径。
+- 范围与缺口：现有 OCR 接口只支持行级文本和框，不提供完整表情分类/字符坐标；本批仅对原单行边缘可安全分离形态增加区域证据，复杂中间/多行混排仍需后续审计；不能证明真实插件识别特定图形的置信度。真机 NOT_RUN；异常延期恢复留下一批，CI 以提交后执行结果为准。

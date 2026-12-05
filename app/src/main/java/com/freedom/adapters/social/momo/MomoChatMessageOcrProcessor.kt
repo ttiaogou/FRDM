@@ -22,6 +22,7 @@ import com.freedom.features.aireply.domain.message.OcrContentToken
 import com.freedom.features.aireply.domain.message.OcrContentKind
 import com.freedom.features.aireply.domain.message.OcrContentRect
 import com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence
+import com.freedom.features.aireply.domain.message.OcrRegionalTextEvidence
 import com.freedom.features.aireply.domain.message.OcrTextProjection
 import com.freedom.features.aireply.domain.message.OcrTextProjectionStatus
 import com.freedom.features.aireply.domain.message.MessageContentQuality
@@ -786,7 +787,8 @@ internal class MomoChatMessageOcrProcessor(
         val finalText = normalizeRecognizedText(reconciled.text)
         val evidenceTokens = if (allowIsolatedText && lines.size == 1 && colorRegions.isNotEmpty() &&
             reconciled.text.length <= MAX_RECOGNIZED_TEXT_LENGTH && isRequestCurrent()
-        ) isolateEdgeText(crop, reconciled, colorRegions, observation, requestDeadlineElapsedMs, isRequestCurrent) else reconciled.tokens
+        ) isolateEdgeText(crop, reconciled, colorRegions, validConfidences.singleOrNull(),
+            observation, requestDeadlineElapsedMs, isRequestCurrent) else reconciled.tokens
         // Projection is separate from the existing P0 text/quality. A truncated OCR render
         // cannot prove that its tokens align with the complete captured message.
         val textProjection = reconciled.text.takeIf { it.length <= MAX_RECOGNIZED_TEXT_LENGTH }
@@ -821,13 +823,15 @@ internal class MomoChatMessageOcrProcessor(
     }
 
     /**
-     * One extra read at most, using the same captured bitmap and existing OCR manager.
-     * Raw text, quality, line count and geometry remain unchanged; this is projection-only evidence.
+     * At most two additional reads of disjoint regions of the same immutable crop, through
+     * the existing OCR manager and request deadline. Color proposes the geometry, never the
+     * glyph's meaning. Raw text, quality and line count remain unchanged.
      */
     private fun isolateEdgeText(
         crop: Bitmap,
         reconciled: OcrVisualReconciliation,
         colorRegions: List<OcrVisualRect>,
+        wholeLineConfidence: Float?,
         observation: com.freedom.core.logging.OcrObservationContext?,
         requestDeadlineElapsedMs: Long,
         isRequestCurrent: () -> Boolean
@@ -845,50 +849,97 @@ internal class MomoChatMessageOcrProcessor(
         if (represented.size != detected.size || represented.toSet() != detected.toSet()) return tokens
         val bounds = OcrTextProjection.isolatedCropBounds(line, region, crop.width, crop.height) ?: return tokens
         if (!isRequestCurrent()) return tokens
-        val isolated = Bitmap.createBitmap(crop, bounds.left, bounds.top,
-            bounds.right - bounds.left, bounds.bottom - bounds.top)
-        try {
-            // Reject residual colored glyphs rather than guessing that the cut was sufficient.
-            if (MomoOcrVisualSymbolGuard.detectColorRegions(isolated.width, isolated.height) { x, y ->
-                    isolated.getPixel(x, y)
-                }.isNotEmpty() || !isRequestCurrent()
-            ) return tokens
-            val result = runCatching { ocrManager.recognize(isolated, observation = observation, requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent) }
-                .getOrElse { failure ->
-                    if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) throw failure
-                    onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=FAILED;reason=LOCAL_OCR_FAILED")
-                    return tokens
+        fun readRegion(area: OcrContentRect, requireNoVisualColor: Boolean): OcrIsolatedTextEvidence? {
+            if (!isRequestCurrent()) return null
+            val kind = if (requireNoVisualColor) "PLAIN" else "VISUAL"
+            val isolated = Bitmap.createBitmap(crop, area.left, area.top,
+                area.right - area.left, area.bottom - area.top)
+            try {
+                if (requireNoVisualColor && MomoOcrVisualSymbolGuard.detectColorRegions(
+                        isolated.width, isolated.height) { x, y -> isolated.getPixel(x, y) }.isNotEmpty()
+                ) {
+                    onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;region=$kind;reason=RESIDUAL_VISUAL_REGION")
+                    return null
                 }
-            if (!isRequestCurrent()) return tokens
-            val read = result.singleOrNull() ?: return tokens
-            val recognized = normalizeRecognizedText(read.text)
-            if (recognized != normalizeRecognizedText(text.text) ||
-                read.points.isEmpty() || !read.confidence.isFinite() ||
-                read.confidence !in OcrTextProjection.MIN_ISOLATED_TEXT_CONFIDENCE..1f
-            ) {
-                onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=TEXT_OR_CONFIDENCE_MISMATCH")
-                return tokens
+                if (!isRequestCurrent()) return null
+                val result = runCatching { ocrManager.recognize(isolated, observation = observation,
+                    requestDeadlineElapsedMs = requestDeadlineElapsedMs, isRequestCurrent = isRequestCurrent) }
+                    .getOrElse { failure ->
+                        if (failure is OcrPluginException && failure.failureKind.requiresFreshOcrObservation()) throw failure
+                        onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=FAILED;region=$kind;reason=LOCAL_OCR_FAILED")
+                        return null
+                    }
+                if (!isRequestCurrent()) return null
+                val read = result.singleOrNull() ?: run {
+                    onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;region=$kind;reason=LINE_COUNT;count=${result.size}")
+                    return null
+                }
+                val recognized = normalizeRecognizedText(read.text)
+                val rejection = when {
+                    recognized.isBlank() -> "TEXT_EMPTY"
+                    read.points.isEmpty() -> "GEOMETRY_MISSING"
+                    !read.confidence.isFinite() ||
+                        read.confidence !in OcrTextProjection.MIN_ISOLATED_TEXT_CONFIDENCE..1f -> "CONFIDENCE_UNVERIFIED"
+                    read.points.any { !it.first.toDouble().isFinite() || !it.second.toDouble().isFinite() } ->
+                        "GEOMETRY_NON_FINITE"
+                    else -> null
+                }
+                if (rejection != null) {
+                    onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;region=$kind;reason=$rejection;" +
+                        "cropWidth=${isolated.width};cropHeight=${isolated.height};confidence=${read.confidence}")
+                    return null
+                }
+                val observed = OcrContentRect(
+                    area.left + floor(read.points.minOf { it.first.toDouble() }).toInt(),
+                    area.top + floor(read.points.minOf { it.second.toDouble() }).toInt(),
+                    area.left + ceil(read.points.maxOf { it.first.toDouble() }).toInt(),
+                    area.top + ceil(read.points.maxOf { it.second.toDouble() }).toInt()
+                )
+                return OcrIsolatedTextEvidence(area, observed, recognized, read.confidence)
+            } finally {
+                if (isolated !== crop) isolated.recycle()
             }
-            if (read.points.any { !it.first.toDouble().isFinite() || !it.second.toDouble().isFinite() }) return tokens
-            val observed = OcrContentRect(
-                bounds.left + floor(read.points.minOf { it.first.toDouble() }).toInt(),
-                bounds.top + floor(read.points.minOf { it.second.toDouble() }).toInt(),
-                bounds.left + ceil(read.points.maxOf { it.first.toDouble() }).toInt(),
-                bounds.top + ceil(read.points.maxOf { it.second.toDouble() }).toInt()
-            )
-            val updated = tokens.map { token ->
-                if (token === text) token.copy(isolatedTextEvidence =
-                    OcrIsolatedTextEvidence(bounds, observed, recognized, read.confidence)) else token
-            }
-            if (MomoOcrTextProjector.extract(reconciled.text, updated) == null) {
-                onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=GEOMETRY_OR_PROJECTION")
-                return tokens
-            }
-            onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=VERIFIED;originalQualityUnchanged=true;visualRegions=${represented.size}")
-            return updated
-        } finally {
-            if (isolated !== crop) isolated.recycle()
         }
+        val plain = readRegion(bounds, requireNoVisualColor = true) ?: return tokens
+        // The first OCR may read a text-bearing colored character as ordinary text.
+        // Do not discard it by requiring its entire result to match the clean crop.
+        // OCR independently reads the colored region; the shared domain validates both
+        // crop bounds, the same confidence threshold and initial edge-label corroboration.
+        if (wholeLineConfidence != null &&
+            wholeLineConfidence in OcrTextProjection.MIN_ISOLATED_TEXT_CONFIDENCE..1f &&
+            isRequestCurrent()
+        ) {
+            val visualBounds = OcrTextProjection.visualRegionCropBounds(line, region, crop.width, crop.height)
+            val visual = visualBounds?.let { readRegion(it, requireNoVisualColor = false) }
+            if (!isRequestCurrent()) return tokens
+            if (visual != null) {
+                val regional = tokens.map { token ->
+                    if (token === marker) token.copy(regionalTextEvidence = OcrRegionalTextEvidence(
+                        crop.width, crop.height, wholeLineConfidence, visual, plain)) else token
+                }
+                if (MomoOcrTextProjector.extract(reconciled.text, regional) != null) {
+                    onLog("OCR_REGIONAL_TEXT_EVIDENCE outcome=VERIFIED;source=OCR;originalQualityUnchanged=true;" +
+                        "wholeConfidence=$wholeLineConfidence;visualConfidence=${visual.confidence};plainConfidence=${plain.confidence}")
+                    return regional
+                }
+                onLog("OCR_REGIONAL_TEXT_EVIDENCE outcome=REJECTED;reason=REGION_GEOMETRY_OR_EDGE_LABEL_UNCONFIRMED")
+            }
+        }
+        // Preserve the existing exact-match independent plain-text path. An unknown
+        // colored region is still not a verified word, and a mismatch never grants it.
+        if (plain.recognizedText != normalizeRecognizedText(text.text)) {
+            onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;region=PLAIN;reason=TEXT_MISMATCH")
+            return tokens
+        }
+        val updated = tokens.map { token ->
+            if (token === text) token.copy(isolatedTextEvidence = plain) else token
+        }
+        if (MomoOcrTextProjector.extract(reconciled.text, updated) == null) {
+            onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=REJECTED;reason=GEOMETRY_OR_PROJECTION")
+            return tokens
+        }
+        onLog("OCR_ISOLATED_TEXT_EVIDENCE outcome=VERIFIED;originalQualityUnchanged=true;visualRegions=${represented.size}")
+        return updated
     }
 
     private fun createAnnotatedCrop(source: Bitmap, boxes: List<OcrDetectionBox>): Bitmap? {

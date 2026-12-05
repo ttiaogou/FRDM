@@ -267,6 +267,7 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
         GoldenRuntimeFailureInjections.verifyPositiveMessageSequenceAndMixedEvidence()
+        GoldenRuntimeFailureInjections.verifyRecognizedTextBearingGlyphProjectionAtModelBoundary()
         GoldenRuntimeFailureInjections.verifyUnknownPayloadCannotProveVisualDeferral()
         GoldenRuntimeFailureInjections.verifySameWindowPartialDetailIsNotConfirmed()
         GoldenRuntimeFailureInjections.verifyDiagnosticEvidenceOverflowDoesNotBlockPrivateDetail()
@@ -999,6 +1000,40 @@ internal object GoldenRuntimeFailureInjections {
                 observationBatchId = "visual-observation-$sequence", rowClassifications = rows,
                 completeEffectiveTailRowBounds = ChatMessageBatch.resolveCompleteEffectiveTail(
                     rows, tailIndex, mapOf(tailIndex to tail.bounds), list, true))
+        }
+
+        fun verifyRecognizedTextBearingGlyphProjectionAtModelBoundary() {
+            val line = OcrContentRect(8, 10, 90, 60)
+            val visual = OcrContentRect(10, 15, 46, 55)
+            val marker = OcrContentToken(OcrContentKind.PLACEHOLDER, OcrTokenStatus.UNVERIFIED,
+                com.freedom.features.aireply.domain.message.OcrUncertaintyMarkers.UNCERTAIN_SYMBOL_ONLY,
+                OcrTokenSource.VISUAL_GUARD, 0, line, visual)
+            val text = OcrContentToken(OcrContentKind.TEXT, OcrTokenStatus.AMBIGUOUS,
+                " 月嘛", OcrTokenSource.OCR_LINE, 0, line)
+            val raw = marker.text + text.text
+            val proof = com.freedom.features.aireply.domain.message.OcrRegionalTextEvidence(99, 75, 0.94f,
+                com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence(
+                    OcrContentRect(0, 0, 48, 75), OcrContentRect(10, 15, 46, 55), "月", 0.95f),
+                com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence(
+                    OcrContentRect(48, 0, 99, 75), OcrContentRect(52, 15, 88, 55), "吗", 0.96f))
+            val source = visualPayloadObservation("regional-ocr-window", ChatMessageType.UNKNOWN, 1L)
+            val message = source.messages.single().copy(type = ChatMessageType.TEXT, content = raw)
+            val tokens = listOf(marker.copy(regionalTextEvidence = proof), text)
+            val projected = OcrTextProjection("月吗", OcrTextProjectionStatus.PARTIAL, listOf(0), emptyList())
+            val batch = source.copy(messages = listOf(message),
+                rowClassifications = source.rowClassifications.map { it.copy(contentType = ChatMessageType.TEXT) },
+                ocrTokensByRowIndex = mapOf(0 to tokens), ocrTextProjectionsByRowIndex = mapOf(0 to projected))
+            assertEquals("月吗", AiSafeConversationText.visible(batch, message))
+            assertEquals("月吗", VisibleDraftContext.build(batch)?.messages?.single()?.content)
+            assertNull(AiSafeConversationText.visible(batch.copy(ocrTextProjectionsByRowIndex =
+                mapOf(0 to projected.copy(text = "伪造文字"))), message))
+            assertNull(VisibleDraftContext.build(batch.copy(ocrTokensByRowIndex = mapOf(0 to listOf(marker, text)))))
+            val unknown = batch.copy(messages = listOf(message.copy(direction = ChatMessageDirection.UNKNOWN)),
+                rowClassifications = batch.rowClassifications.map { it.copy(direction = ChatMessageDirection.UNKNOWN) })
+            assertNull(VisibleDraftContext.build(unknown))
+            assertEquals("月吗", AiSafeConversationText.legacy("🈷️吗"))
+            assertEquals("VS無", AiSafeConversationText.legacy("🆚🈚️"))
+            assertNull(AiSafeConversationText.legacy("🏠"))
         }
 
         fun verifyUnknownPayloadCannotProveVisualDeferral() {

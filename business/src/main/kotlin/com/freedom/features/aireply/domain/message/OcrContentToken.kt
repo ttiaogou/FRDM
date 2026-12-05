@@ -18,6 +18,18 @@ data class OcrIsolatedTextEvidence(
         "OcrIsolatedTextEvidence(cropBounds=$cropBounds,recognizedBounds=$recognizedBounds,text=[REDACTED])"
 }
 
+/** Two spatially disjoint OCR reads of one original line. Color only selects the
+ * regions; it does not classify either read. The original mixed OCR remains evidence. */
+data class OcrRegionalTextEvidence(
+    val cropWidth: Int,
+    val cropHeight: Int,
+    val wholeLineConfidence: Float,
+    val visualRead: OcrIsolatedTextEvidence,
+    val plainRead: OcrIsolatedTextEvidence
+) {
+    override fun toString(): String = "OcrRegionalTextEvidence([REDACTED])"
+}
+
 /**
  * Ordered OCR content piece. lineBounds is the whole OCR-line rectangle, NOT the piece bounds.
  * symbolBounds is null when no character/visual-region coordinates exist.
@@ -34,7 +46,9 @@ data class OcrContentToken(
     val symbolBounds: OcrContentRect? = null,
     val isolatedTextEvidence: OcrIsolatedTextEvidence? = null,
     /** Original components of a grouped edge marker; empty for the legacy single region. */
-    val visualRegions: List<OcrContentRect> = emptyList()
+    val visualRegions: List<OcrContentRect> = emptyList(),
+    /** Only the visual marker may carry the OCR regional proof; not a color classification. */
+    val regionalTextEvidence: OcrRegionalTextEvidence? = null
 ) {
     override fun toString(): String =
         "OcrContentToken(kind=$kind,status=$status,source=$source,lineIndex=$lineIndex," +
