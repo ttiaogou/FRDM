@@ -2353,7 +2353,6 @@ internal class AndroidAccountBrowseWorkflow(
         // platform ledger may identify this card click as our own action.
         accountBrowseSession.ignoreManualEventsUntil = 0L
         accountBrowseSession.gestureInFlight = true
-        val receipt = beginBrowseGesture(tap.request.id)
         val cardRun = currentRunGeneration()
         val cardEpoch = browseCallbackEpoch
         fun recoverCardContinuation(reason: String) {
@@ -2368,6 +2367,7 @@ internal class AndroidAccountBrowseWorkflow(
                 actionId = tap.request.id, continuationFailure = reason)
             pauseAccountBrowse("动态卡片续接失败；交由统一只读恢复：$reason")
         }
+        val receipt = beginBrowseGesture(tap.request.id)
         val admissionInvalidationReported = java.util.concurrent.atomic.AtomicBoolean(false)
         val submission = runCatching {
             gesturePolicy.execute(tap.request, object : GestureExecutionListener {
