@@ -204,7 +204,11 @@ internal class MomoSocialAdapter(
         val sourceWindow: WindowRef,
         val sourceStructureFingerprint: String,
         val listFilterEvidence: ConversationFilterEvidence = ConversationFilterEvidence(),
-        val profileFilterEvidence: ConversationFilterEvidence? = null
+        val profileFilterEvidence: ConversationFilterEvidence? = null,
+        // Visit-local only: a changed row key must prove the original platform identity again.
+        val expectedRecoveryContactId: String? = null,
+        val recoverySourceRowKey: String? = null,
+        val recoveryRecaptures: Int = 0
     )
 
     private sealed interface SayHiCardListTapInspection {
@@ -2523,33 +2527,90 @@ internal class MomoSocialAdapter(
                 )
                 return true
             }
-            // The content-derived row key intentionally excludes RecyclerView path/position.
-            // If the exact original row is temporarily absent or ambiguous after BACK, keep the
-            // selected identity and block list scanning; never fall through to another candidate.
-            val matches = inspection.listRows.filter { MomoSayHiIdentityFingerprintPolicy.rowKey(it) == selected.rowKey }
-            if (matches.size != 1) {
-                sayHiProfileRowRecoveryAttempts++
-                if (sayHiProfileRowRecoveryAttempts <= SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS) {
-                    onLog(
-                        "收到招呼身份复核：返回列表未唯一定位原始行；同一行候选=${matches.size}；" +
-                            "按稳定身份与行内容重新获取快照=${sayHiProfileRowRecoveryAttempts}/" +
-                            "$SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS；禁止选择其他行"
-                    )
-                    scheduleSayHiListSnapshotInspection(
-                        delayMs = 350L,
-                        reason = "PROFILE_RETURN_ORIGINAL_ROW_REIDENTIFICATION",
-                        retry = false
-                    )
-                } else {
-                    onLog(
-                        "收到招呼身份复核暂停：多次快照仍无法唯一定位原始行；保留已验证身份和原始行键，" +
-                            "不滚动、不点击其他用户，等待页面重新稳定"
-                    )
+            // A rowKey is content evidence, not a durable contact identity. Distance, time and
+            // greeting preview can change while the profile is open. Reacquire the nickname
+            // candidate on the CURRENT snapshot, but never attach the old ID to that candidate.
+            val resolution = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(
+                inspection.listRows, selected.rowKey, selected.displayName
+            )
+            val candidate = resolution.row
+            if (candidate == null || resolution.requiresIdentityRecheck) {
+                val attempt = ++sayHiProfileRowRecoveryAttempts
+                val verifiedId = sayHiSelectedContactIdentity?.takeIf {
+                    sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.CONFIRMED &&
+                        it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+                }?.contactId?.takeIf(String::isNotBlank)
+                val currentKey = candidate?.let(MomoSayHiIdentityFingerprintPolicy::rowKey)
+                if (attempt > SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS ||
+                    (resolution.requiresIdentityRecheck &&
+                        selected.recoveryRecaptures >= SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS)
+                ) {
+                    return yieldSayHiProfileReturnForCoverage(selected, resolution.reason, currentKey)
                 }
-                return true
+                onLog("GREETING_PROFILE_RETURN_REIDENTIFICATION reason=${resolution.reason};" +
+                    "anchorHash=${selected.rowKey.take(12)};attempt=$attempt/$SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS;processed=false")
+                if (candidate != null && currentKey != null && verifiedId != null &&
+                    resolution.requiresIdentityRecheck &&
+                    !sayHiTraversalState.isProcessedRow(currentKey) &&
+                    (!sayHiTraversalState.isDeferredRow(currentKey) ||
+                        sayHiTraversalState.isDeferredRetryDue(currentKey, System.currentTimeMillis()))
+                ) {
+                    val avatar = candidate.avatarTapTarget
+                    if (avatar != null) {
+                        val stable = sayHiStableCandidateKey == currentKey &&
+                            sayHiStableCandidateWindow == tree.window &&
+                            sayHiStableCandidateTarget?.let {
+                                MomoSayHiAvatarTargetPolicy.sameTarget(it, avatar)
+                            } == true
+                        if (stable) {
+                            // This is a read-only profile visit, not a chat admission. The
+                            // captured ID must equal the original verified contact before the
+                            // existing row-tap and send-journal gates may run.
+                            val retrySelection = selected.copy(
+                                rowKey = currentKey,
+                                displayName = candidate.displayName.value.orEmpty(),
+                                greetingText = candidate.greetingText.value,
+                                timestampText = candidate.timestampText.value,
+                                sourceWindow = tree.window,
+                                sourceStructureFingerprint = MomoSayHiIdentityFingerprintPolicy.treeStructureFingerprint(tree),
+                                listFilterEvidence = candidate.filterEvidence,
+                                profileFilterEvidence = null,
+                                expectedRecoveryContactId = selected.expectedRecoveryContactId ?: verifiedId,
+                                recoverySourceRowKey = selected.recoverySourceRowKey ?: selected.rowKey,
+                                recoveryRecaptures = selected.recoveryRecaptures + 1
+                            )
+                            onLog("GREETING_PROFILE_RETURN_REIDENTIFICATION nextAction=RECAPTURE_CANDIDATE_ID;" +
+                                "anchorHash=${selected.rowKey.take(12)};candidateHash=${currentKey.take(12)}")
+                            val handled = dispatchSayHiReadOnlyAvatarTap(tree, retrySelection, avatar)
+                            if (handled) return true
+                            // Partially visible target: use the existing outer list swipe.
+                        } else {
+                            sayHiStableCandidateKey = currentKey
+                            sayHiStableCandidateTarget = avatar
+                            sayHiStableCandidateWindow = tree.window
+                            scheduleSayHiListSnapshotInspection(350L, "PROFILE_RETURN_NICKNAME_CANDIDATE_STABILITY", retry = false)
+                            return true
+                        }
+                    }
+                } else if (candidate != null && verifiedId == null) {
+                    // A missing/conflicting platform identity cannot be rebound by nickname.
+                    return yieldSayHiProfileReturnForCoverage(selected, "ORIGINAL_ID_NOT_VERIFIED", currentKey)
+                }
+                sayHiStableCandidateKey = ""
+                sayHiStableCandidateTarget = null
+                sayHiStableCandidateWindow = null
+                if (attempt == 1 && sayHiAutonomousBrowseController.isFinished()) {
+                    sayHiAutonomousBrowseController.reset()
+                }
+                scheduleSayHiListSnapshotInspection(350L, "PROFILE_RETURN_ORIGINAL_ROW_REIDENTIFICATION", retry = false)
+                // The same task-owned, READY-gated list scroll path already used by ordinary
+                // traversal will move the viewport; no cached node or coordinate is reused.
+                return false
             }
-            sayHiProfileRowRecoveryAttempts = 0
-            val row = matches.single()
+            val row = candidate
+            sayHiStableCandidateKey = ""
+            sayHiStableCandidateTarget = null
+            sayHiStableCandidateWindow = null
             val resolvedContactId = sayHiSelectedContactIdentity
                 ?.takeIf {
                     sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.CONFIRMED &&
@@ -2578,6 +2639,12 @@ internal class MomoSocialAdapter(
                 greetingProfile, MomoAvatarClickTransactionState.AVATAR_COMPLETED,
                 "原招呼行及平台身份已复核", onLog
             )
+            // A changed-key visit may retire the previous retry entry only after the same
+            // platform ID and the newly captured exact row have both been independently proven.
+            selected.recoverySourceRowKey?.takeIf { it != selected.rowKey &&
+                selected.expectedRecoveryContactId == resolvedContactId &&
+                sayHiTraversalState.isDeferredRow(it)
+            }?.let(::clearSayHiRowDeferral)
             val contactHash = MomoSayHiIdentityFingerprintPolicy.contactIdHash(resolvedContactId)
             val priorSendRecords = runCatching { receivedGreetingsSendReturnRepository.loadAll() }.getOrElse {
                 onLog("GREETING_JOURNAL_UNAVAILABLE：资料页已验证，但去重凭证不可读；禁止进入聊天")
@@ -2646,7 +2713,20 @@ internal class MomoSocialAdapter(
             recordIdentityProfileReturn("AI_REPLY_RECEIVED_GREETINGS", selected.rowKey, tree.window,
                 MomoIdentityVerificationResult.IDENTITY_VERIFIED, "ORIGINAL_GREETING_ROW_VERIFIED", "REVALIDATE_ROW_TAP")
             onLog("收到招呼身份复核：返回列表页面、原始行、平台身份和新建安全目标均已确认；绑定当前窗口代次后执行二次校验")
-            return dispatchSayHiReadOnlyRowTap(tree, row, target)
+            val handled = dispatchSayHiReadOnlyRowTap(tree, row, target)
+            if (handled) {
+                if (sayHiReadOnlyStage != SayHiReadOnlyStage.PROFILE_BACK_PENDING) {
+                    sayHiProfileRowRecoveryAttempts = 0
+                }
+                return true
+            }
+            // A clipped exact row can also require scrolling. Bound this local recovery
+            // instead of resetting its retry count merely because the old key is visible.
+            if (++sayHiProfileRowRecoveryAttempts > SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS) {
+                return yieldSayHiProfileReturnForCoverage(reboundSelection, "EXACT_ROW_NOT_FULLY_VISIBLE", selected.rowKey)
+            }
+            scheduleSayHiListSnapshotInspection(350L, "PROFILE_RETURN_ROW_NEEDS_SCROLL", retry = false)
+            return false
         }
 
         if (sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE) return true
@@ -2759,6 +2839,38 @@ internal class MomoSocialAdapter(
             listFilterEvidence = candidate.filterEvidence
         )
         return dispatchSayHiReadOnlyAvatarTap(tree, selected, target)
+    }
+
+    /** Finish only this local source-recovery round. The existing durable coverage obligation
+     * ensures the ordinary traversal revisits the skipped area without inventing a processed
+     * user or leaving an unobservable old row key as a new retry debt. */
+    private fun yieldSayHiProfileReturnForCoverage(
+        selected: SayHiSelectedGreeting,
+        reason: String,
+        currentCandidateKey: String?
+    ): Boolean {
+        try {
+            sayHiTraversalState.requestProfileReturnCoverageRevisit()
+            // A currently observable candidate may be retried later; an absent old key must
+            // not be newly inserted into the exact-row deferral ledger.
+            currentCandidateKey?.takeIf {
+                !sayHiTraversalState.isProcessedRow(it) && !sayHiTraversalState.isDeferredRow(it)
+            }?.let { deferSayHiRow(it, "PROFILE_RETURN_REIDENTIFICATION_RETRYABLE") }
+        } catch (failure: Throwable) {
+            onLog("GREETING_PROFILE_RETURN_REIDENTIFICATION reason=RECOVERY_CHECKPOINT_WRITE_FAILED;" +
+                "exception=${failure.javaClass.simpleName};nextAction=RETRY_CHECKPOINT")
+            scheduleSayHiListSnapshotInspection(500L, "PROFILE_RETURN_RECOVERY_CHECKPOINT_WRITE_FAILED", retry = false)
+            return true
+        }
+        onLog("GREETING_PROFILE_RETURN_REIDENTIFICATION result=RETRYABLE;reason=$reason;" +
+            "anchorHash=${selected.rowKey.take(12)};nextAction=CONTINUE_TRAVERSAL_AND_COVERAGE_REVISIT;processed=false")
+        clearSayHiSelectedGreeting()
+        sayHiStableCandidateKey = ""
+        sayHiStableCandidateTarget = null
+        sayHiStableCandidateWindow = null
+        sayHiAutonomousBrowseController.reset()
+        scheduleSayHiListSnapshotInspection(350L, "PROFILE_RETURN_RECOVERY_YIELD", retry = false)
+        return true
     }
 
     private fun readSayHiFilterSettings(): ConversationFilterSettings? {
@@ -3561,12 +3673,15 @@ internal class MomoSocialAdapter(
                 taskId = "AI_REPLY_RECEIVED_GREETINGS",
                 onLog = onLog
             )
-            val verification = classifyMomoProfileIdentity(readout, resolved)
+            val verification = MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact(
+                selected.expectedRecoveryContactId, resolved?.contactId,
+                classifyMomoProfileIdentity(readout, resolved)
+            )
             sayHiSelectedContactIdentity = resolved.takeIf { verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED }
-            sayHiSelectedIdentityStatus = if (verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED) {
-                MomoSayHiPlatformIdentityStatus.CONFIRMED
-            } else {
-                MomoSayHiPlatformIdentityStatus.MISSING
+            sayHiSelectedIdentityStatus = when (verification) {
+                MomoIdentityVerificationResult.IDENTITY_VERIFIED -> MomoSayHiPlatformIdentityStatus.CONFIRMED
+                MomoIdentityVerificationResult.IDENTITY_CONFLICT -> MomoSayHiPlatformIdentityStatus.AMBIGUOUS
+                else -> MomoSayHiPlatformIdentityStatus.MISSING
             }
             onLog("IDENTITY_VERIFICATION result=${verification.name};task=AI_REPLY_RECEIVED_GREETINGS;anchorHash=${selected.rowKey.take(12)};nextAction=VERIFY_ORIGINAL_RETURN")
             val identityArchived = sessionComponents.sampleStore.persistSayHiIdentityResult(

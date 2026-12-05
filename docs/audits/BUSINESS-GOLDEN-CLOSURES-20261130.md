@@ -339,3 +339,11 @@
 - 回归映射：既有私聊黄金入口内增加旧匿名 UNKNOWN、旧命名 UNKNOWN 冷启动运行时故障注入、真实重连接续的负向阻塞和新运行/活跃 UNKNOWN 对照；验证原双样本、租约、工作区稳定采样、真实定位及新鲜行点击，保留发送记忆及命名异常复核义务；不修改原有业务结果断言。自动化 PENDING；设备 NOT_RUN；未证明进程被杀后精确区分用户主动停止与恢复（现有持久化运行授权仅布尔值）。
 - 招呼及浏览检查点使用各自页面验证链，未发现本次私聊专属未读 UNKNOWN latch 的直接复用；不改变其他业务恢复契约。无新文件、无持久化 schema 变化。
 - CI 47520013480（18b5412）失败：R07 生命周期保护要求既有无参重连启动入口先于两个检查点 reload，新增方法名造成两项架构检测失败；黄金夹具误对普通 ChatListCandidateSnapshot 调用 copy，导致 business:compileTestKotlin 失败，APK 未构建。恢复原重连入口及真实重连语义（新运行仍由 preparePageSelectedStartup 接入）；使用原夹具构造同身份的新鲜 READ 行并增加身份一致断言。未修改架构硬检测、旧断言、页面/动作/发送门禁；本次 CI PENDING，真机 NOT_RUN。
+
+## 2026-12-05：G-GREETINGS 资料页返回动态行键退化（GREETING-PROFILE-RETURN-01）
+
+- 只授权 PP；修复前基线：`43f96a1b5a599765f8cd4218178eb8e9135d6e02`。两份脱敏业务证据来源 SHA-256：`874303340ab5e4c6edf37ee698cca16383867cb9e397037868f83b5466246575`（新招呼插入、原行位移及距离变化）与 `e27825ec6b819ccaae568d0bcef1073cbec4bd8db2051a5cdbd253b163fa44cf`（原行预览变化）。
+- 故障：平台身份已确认，返回原列表后内容行键变化，局部查询耗尽仍保留 `PROFILE_BACK_PENDING`，禁止滚动/其他任务，未进入聊天；不写入原始昵称、消息、平台 ID、坐标或 ZIP。
+- 修复契约：内容行键仍用于精确快照和账本；同名仅为新只读头像采集候选，重新验证平台身份与原 ID 一致才允许现有安全点击/去重链。可见目标缺失或不完整，复用现有列表滑动；局部耗尽后使用原覆盖回访义务继续遍历，不伪造发送、计数、已处理行或新建不存在的旧键延期记录。
+- 组件回归（现有 G-PRIVATE/G-GREETINGS 身份支持入口）：`MomoIdentityProfileRecoveryTest.greetingProfileReturnFindsChangedRowByNicknameButRequiresFreshPlatformId`、`MomoIdentityProfileRecoveryTest.greetingProfileReturnLocalExhaustionPreservesCoverageWithoutFalseProgress`。覆盖位移、距离/预览变化、同名歧义、不可读昵称、不同/缺失身份、持久化失败与覆盖债务；不是 Android 真机端到端回放。
+- 交付状态：设备复测 NOT_RUN；构建与回归以该修复提交的 Actions 结果为准。点击来源缺失和 OCR 准入故障另批施工。

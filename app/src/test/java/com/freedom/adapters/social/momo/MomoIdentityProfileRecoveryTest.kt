@@ -38,6 +38,84 @@ class MomoIdentityProfileRecoveryTest {
     private val window = WindowRef("com.immomo.momo", "ProfileActivity", 6L, 2104)
 
     @Test
+    fun greetingProfileReturnFindsChangedRowByNicknameButRequiresFreshPlatformId() {
+        fun <T> confirmed(value: T) = FieldEvidence(value, value.toString(), EvidenceStatus.CONFIRMED)
+        fun <T> unknown() = FieldEvidence<T>(null, null, EvidenceStatus.UNKNOWN)
+        fun row(name: String, message: String, distance: String, top: Int) = MomoSayHiListRow(
+            rowPath = listOf(top), bounds = ScreenRect(0, top, 1080, top + 300),
+            displayName = confirmed(name), age = unknown(), gender = unknown(),
+            distanceText = confirmed(distance), distanceKm = unknown(), online = unknown(),
+            greetingText = confirmed(message), timestampText = confirmed("now"),
+            unread = confirmed(true), hasAvatarNode = true
+        )
+        val old = row("Target", "hello", "10.31km", 300)
+        val oldKey = MomoSayHiIdentityFingerprintPolicy.rowKey(old)
+        val unrelated = row("New greeting", "new", "1km", 300)
+        val moved = old.copy(rowPath = listOf(9), bounds = ScreenRect(0, 600, 1080, 900))
+        val exact = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, moved), oldKey, "Target")
+        assertEquals(moved, exact.row)
+        assertFalse(exact.requiresIdentityRecheck)
+        val changedDistance = moved.copy(distanceText = confirmed("10.24km"))
+        val changedMessage = old.copy(greetingText = confirmed("new message"))
+        for (changed in listOf(changedDistance, changedMessage)) {
+            assertFalse(oldKey == MomoSayHiIdentityFingerprintPolicy.rowKey(changed))
+            val result = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated, changed), oldKey, "Target")
+            assertEquals(changed, result.row)
+            assertTrue(result.requiresIdentityRecheck)
+            assertEquals("NICKNAME_RECHECK_REQUIRED", result.reason)
+        }
+        assertNull(MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(listOf(unrelated), oldKey, "Target").row)
+        val duplicate = MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(
+            listOf(changedDistance, changedMessage), oldKey, "Target"
+        )
+        assertNull(duplicate.row)
+        assertEquals("NICKNAME_AMBIGUOUS", duplicate.reason)
+        assertNull(MomoSayHiIdentityFingerprintPolicy.resolveProfileReturnRow(
+            listOf(changedDistance.copy(displayName = unknown())), oldKey, "Target"
+        ).row)
+        val verified = MomoIdentityVerificationResult.IDENTITY_VERIFIED
+        val retryable = MomoIdentityVerificationResult.IDENTITY_RETRYABLE
+        assertEquals(verified, MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-a", verified))
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT,
+            MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", "contact-b", verified))
+        assertEquals(retryable, MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact("contact-a", null, retryable))
+    }
+
+    @Test
+    fun greetingProfileReturnLocalExhaustionPreservesCoverageWithoutFalseProgress() {
+        class MemoryCheckpoint : MomoSayHiTraversalCheckpointRepository {
+            var saved: MomoSayHiTraversalCheckpointRecord? = null
+            var failSave = false
+            override fun load(nowEpochMs: Long) = saved
+            override fun save(checkpoint: MomoSayHiTraversalCheckpointRecord) {
+                check(!failSave)
+                saved = checkpoint
+            }
+            override fun clear() { saved = null }
+        }
+        val repo = MemoryCheckpoint()
+        val state = MomoSayHiTraversalState(MomoSayHiTraversalCheckpointStore(repo))
+        val row = "a".repeat(64)
+        state.observeVerifiedViewport(listOf(row, "b".repeat(64)))
+        repo.failSave = true
+        assertTrue(runCatching { state.requestProfileReturnCoverageRevisit() }.isFailure)
+        assertFalse(state.reanchorToTopPending)
+        repo.failSave = false
+        state.requestProfileReturnCoverageRevisit()
+        assertTrue(state.reanchorToTopPending)
+        assertFalse(state.isReverseTraversal)
+        assertTrue(repo.saved?.reanchorToTopPending == true)
+        assertFalse(state.isProcessedRow(row))
+        assertEquals(0, state.processedContactCount)
+        assertFalse(state.hasDeferredRows)
+        assertTrue(state.beginPendingTopReanchorAtForwardBoundary())
+        assertTrue(state.isReverseTraversal)
+        assertTrue(state.completeTopReanchor())
+        assertFalse(state.reanchorToTopPending)
+        assertFalse(state.isProcessedRow(row))
+    }
+
+    @Test
     fun delayedGreetingSnapshotBelongsToOriginalRunAndLease() {
         val ownership = com.freedom.core.runtime.TaskCoordinator(
             com.freedom.core.runtime.UiOperationOwnershipCoordinator()

@@ -45,6 +45,44 @@ internal object MomoSayHiIdentityFingerprintPolicy {
             .joinToString("") { "%02x".format(it) }
     }
 
+    /** Row content keys remain exact snapshot/ledger evidence. A nickname only locates a
+     * candidate for a NEW read-only profile verification; it never transfers a platform ID. */
+    data class ProfileReturnRowResolution(
+        val row: MomoSayHiListRow?,
+        val requiresIdentityRecheck: Boolean,
+        val reason: String
+    )
+
+    fun resolveProfileReturnRow(
+        rows: List<MomoSayHiListRow>,
+        originalRowKey: String,
+        originalDisplayName: String
+    ): ProfileReturnRowResolution {
+        val exact = rows.filter { rowKey(it) == originalRowKey }
+        if (exact.size == 1) return ProfileReturnRowResolution(exact.single(), false, "EXACT_ROW")
+        if (exact.size > 1) return ProfileReturnRowResolution(null, false, "EXACT_ROW_AMBIGUOUS")
+        val name = normalizeIdentityDisplayName(originalDisplayName)
+        if (name.isBlank()) return ProfileReturnRowResolution(null, false, "ORIGINAL_NICKNAME_MISSING")
+        val candidates = rows.filter {
+            it.displayName.status == EvidenceStatus.CONFIRMED &&
+                normalizeIdentityDisplayName(it.displayName.value) == name
+        }
+        return when (candidates.size) {
+            0 -> ProfileReturnRowResolution(null, false, "NICKNAME_NOT_VISIBLE")
+            1 -> ProfileReturnRowResolution(candidates.single(), true, "NICKNAME_RECHECK_REQUIRED")
+            else -> ProfileReturnRowResolution(null, false, "NICKNAME_AMBIGUOUS")
+        }
+    }
+
+    fun classifyRecoveredContact(
+        expectedContactId: String?,
+        observedContactId: String?,
+        verification: MomoIdentityVerificationResult
+    ): MomoIdentityVerificationResult =
+        if (expectedContactId != null && verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED &&
+            expectedContactId != observedContactId
+        ) MomoIdentityVerificationResult.IDENTITY_CONFLICT else verification
+
     fun contactIdHash(contactId: String): String =
         sha256(contactId.trim())
 
