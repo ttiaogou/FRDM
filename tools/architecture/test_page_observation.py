@@ -371,10 +371,13 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertTrue(("accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)" in back))
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
         image = adapter.split("private fun confirmedImageBrowserIdentity(", 1)[-1].split("override fun inspectPage()", 1)[0]
-        self.assertTrue(("inspectGesturePageReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE).ready" in image))
+        self.assertIn("gestureReadinessInspector.hasVisibleContent(root)", image)
+        self.assertNotIn("inspectGesturePageReadiness(", image)
         self.assertTrue(("observedDialogWindowIdFor(window)" in image))
         self.assertTrue(("MomoWindowPageFingerprint.windowIdentity(" in image))
-        self.assertIn("inspectObservedBrowseCommentReadiness(", image)
+        self.assertNotIn("inspectObservedBrowseCommentReadiness(", image)
+        page = adapter.split("override fun inspectPage()", 1)[1].split("override fun ", 1)[0]
+        self.assertIn("projectObservedBrowsePage(", page)
         scoped = adapter.split("private fun inspectBrowseCommentReadiness(", 1)[1].split("override fun isDetailActivity(", 1)[0]
         self.assertIn("if (childCommand && scope == null) return blocked(", scoped)
         self.assertIn("if (scope == null || scope.comment.request.window != window", scoped)

@@ -87,7 +87,7 @@ OWN 编号稳定。一行中的多个组件承担不同子职责，不代表共�
 - **AI 模型及发送（OWN-17/18/24）**：AiModelCallDiagnostics/AiReplyDraftCoordinator 输出 MODEL/SEND typed 生命周期，传输 wire 与 legacy 元数据绑定原诊断 run；模型结果、输入、发送确认、收据、计数不同事实；MomoDraftTransactionController 的局部观察文本保留，不伪造新的发送终态。
 - **私聊图片/拦截（OWN-19/20）**：MomoPrivateFollowUpController、MomoImageSendTransactionController、MomoInterceptionTransactionController；原子事务和 adapter 异常入口保留，未具备精确身份的子阶段迁移与现场取证列待办。
 - **招呼（OWN-10/12/13）**：ReceivedGreetingsTaskFlowController、AiReplyObservationRuntime、MomoSayHi 平台适配；列表/档案/回复确认/返回交接依业务证据，复用公共模型/发送/恢复 typed；其余 legacy 阶段待按真实失败点补证。
-- **浏览（OWN-11）**：AccountBrowseRuntime、AndroidAccountBrowseWorkflow 及导航/滚动 executor；图片及返回核验由原业务持有，pending observation typed、平台细节 legacy；不得以日志推断翻页/返回成功。
+- **浏览（OWN-11）**：AccountBrowseRuntime、AndroidAccountBrowseWorkflow 及导航/滚动 executor；图片及返回核验由原业务持有，pending observation typed、平台细节 legacy；不得以日志推断翻页/返回成功。 实际卡片派发完成证据由原 Runtime 维护；Adapter 只投影同次已确认的窗口事实，统一写授权仍在既有门禁。
 - **公共恢复（OWN-08）**：UnifiedRecoveryTransactionManager 产生 RECOVERY typed 开始/进展/精确终态；RecoveryEventDispatcher、RecoveryScheduler 输出已有兼容日志；仅精确事务键允许诊断终态。
 - **手势与路由（OWN-25/26/27）**：GestureExecutionCoordinator、GesturePolicyPipeline、AndroidGestureDispatcher、InputOriginClassifier、AndroidAccessibilityEventPipeline；原 command/回调/许可权威不变；String 诊断不提升为业务证据，待核实跨代关键失败输出。
 - **样本、节点、可视化与持久化（OWN-21/23/24/32）**：MomoChatSessionSampleStore 仅无 paired diagnosticRunId 才保留 legacy fallback；普通样本、手动布局、自动预览、故障证据职责分离。NodeLayoutSnapshotExporter、ContactMessageLedgerDataStore、RecoveryScheduleDataStore 的 Logcat 另按实际业务影响复核。

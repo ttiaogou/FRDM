@@ -58,6 +58,26 @@ import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 
 class MomoDynamicDetailFingerprintPolicyTest {
     @Test
+    fun productionProjectionCarriesCurrentWindowOnlyForPositiveObservation() {
+        val window = WindowRef("com.immomo.momo", "ContentActivity", 12L, 35)
+        for (kind in listOf(BrowsePageKind.DETAIL, BrowsePageKind.IMAGE_VIEWER, BrowsePageKind.VIDEO_VIEWER)) {
+            val evidence = projectObservedBrowsePage(window, kind, "live", 100, "confirmed")
+            assertEquals(window, evidence.observedWindow)
+            assertEquals(window.windowId, evidence.windowId)
+            assertNull(evidence.locationWindow)
+        }
+        assertNull(projectObservedBrowsePage(
+            window, BrowsePageKind.DETAIL, "retained", 35, "obstructed"
+        ).observedWindow)
+        assertNull(projectObservedBrowsePage(
+            window, BrowsePageKind.UNKNOWN, "unclassified", 100, "unclassified"
+        ).observedWindow)
+        assertEquals(window, projectObservedBrowsePage(
+            window, BrowsePageKind.LOCATION_FEED, "location", 100, "confirmed"
+        ).locationWindow)
+    }
+
+    @Test
     fun imageContentDistinguishesUnknownCountsAndOverlayObstruction() {
         fun node(path: List<Int>, id: String, text: String = "", top: Int = 0, bottom: Int = 160,
                  visible: Boolean = true, scrollable: Boolean = false) =
@@ -510,16 +530,15 @@ class AndroidBrowseWorkflowReturnTest {
         missingAuxWindowAfterImagePlan: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
-        val detail = BrowsePageEvidence(pkg,
-            if (openImageCard) "ImageActivity" else "DetailActivity",
+        val feedWindow = WindowRef(pkg, "MainActivity", 2L, 22)
+        val imageWindow = WindowRef(pkg, if (openImageCard) "ImageActivity" else "DetailActivity", 3L, 21)
+        val detail = projectObservedBrowsePage(imageWindow,
             if (openImageCard) BrowsePageKind.IMAGE_VIEWER else BrowsePageKind.DETAIL,
-            "detail-window", 100, "FRESH_READ", windowId = 21)
-        val feed = BrowsePageEvidence(pkg, "MainActivity", BrowsePageKind.DYNAMIC_FEED,
-            "feed-window", 100, "FRESH_READ", windowId = 22)
+            "detail-window", 100, "FRESH_READ")
+        val feed = projectObservedBrowsePage(feedWindow, BrowsePageKind.DYNAMIC_FEED,
+            "feed-window", 100, "FRESH_READ")
         val original = "card-a | card-b | card-c | card-d"
         val viewport = ScreenRect(0, 200, 720, 1400)
-        val feedWindow = WindowRef(pkg, feed.activityClass, 2L, 22)
-        val imageWindow = WindowRef(pkg, detail.activityClass, 3L, 21)
         var cardBounds = ScreenRect(0, 300, 720, 1000)
         var page = if (openImageCard) feed else detail
         var visibleSnapshot = original

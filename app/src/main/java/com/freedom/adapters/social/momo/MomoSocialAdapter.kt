@@ -694,9 +694,7 @@ internal class MomoSocialAdapter(
         }
     }
 
-    /** Reuse the existing image-browser readiness check and canonical window identity.
-     * No image-content anchors, coordinates or new structural fingerprint are required.
-     */
+    /** Read-only image identity. The execution entry still evaluates gesture and popup safety. */
     private fun confirmedImageBrowserIdentity(root: AccessibilityNodeInfo, window: WindowRef): String? {
         if (!isImageBrowserActivity(window.activityClass) ||
             window.packageName != targetPackage || window.windowId < 0 ||
@@ -704,10 +702,8 @@ internal class MomoSocialAdapter(
             observedDialogWindowIdFor(window) != null ||
             browseComponents.pageInspector.hasMomoHomePageNavigationFingerprint(root)
         ) return null
-        val ownedSheet = inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE)
-        val ready = ownedSheet?.ready ?:
-            inspectGesturePageReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE).ready
-        if (!ready || !accessibilityGateway.isWindowCurrent(window)) return null
+        if (!pageInspectionComponents.gestureReadinessInspector.hasVisibleContent(root) ||
+            !accessibilityGateway.isWindowCurrent(window)) return null
         return MomoWindowPageFingerprint.windowIdentity(window, targetPackage, BrowsePageKind.IMAGE_VIEWER.name)
     }
 
@@ -826,9 +822,8 @@ internal class MomoSocialAdapter(
                 reason = "无法建立当前活动窗口的页面身份键"
             )
         }
-        BrowsePageEvidence(
-            packageName = packageName,
-            activityClass = activity,
+        projectObservedBrowsePage(
+            window = window,
             pageKind = kind,
             fingerprint = windowScopedFingerprint,
             confidence = when (kind) {
@@ -845,14 +840,13 @@ internal class MomoSocialAdapter(
                 BrowsePageKind.HOME -> "首页导航结构指纹确认"
                 BrowsePageKind.OTHER -> "当前陌陌窗口未匹配已验证的页面结构指纹"
                 BrowsePageKind.LOCATION_FEED -> "地点动态结构已确认；非普通详情，仅可按当前访问证据恢复"
-                BrowsePageKind.IMAGE_VIEWER -> "图片动态内容已通过原有图片浏览器安全检查与当前窗口身份确认"
+                BrowsePageKind.IMAGE_VIEWER -> "图片浏览器与当前窗口可见内容已确认"
             },
             nodeCount = when {
                 readiness.fingerprint != null -> readiness.fingerprint.nodeCount
                 detail?.identityConfirmed == true -> detail.fingerprint.nodeCount
                 else -> 0
-            },
-            locationWindow = window.takeIf { kind == BrowsePageKind.LOCATION_FEED }
+            }
         )
     } ?: BrowsePageEvidence(
         packageName = "",
@@ -9107,4 +9101,18 @@ internal class MomoSocialAdapter(
             )
         )
     }
+}
+
+internal fun projectObservedBrowsePage(
+    window: WindowRef, pageKind: BrowsePageKind, fingerprint: String,
+    confidence: Int, reason: String, nodeCount: Int = 0
+): BrowsePageEvidence {
+    val current = window.takeIf { confidence >= 80 && pageKind != BrowsePageKind.UNKNOWN &&
+        fingerprint.isNotBlank() && it.windowId >= 0 }
+    return BrowsePageEvidence(
+        window.packageName, window.activityClass, pageKind, fingerprint, confidence, reason, nodeCount,
+        windowId = current?.windowId,
+        locationWindow = current?.takeIf { pageKind == BrowsePageKind.LOCATION_FEED },
+        observedWindow = current
+    )
 }

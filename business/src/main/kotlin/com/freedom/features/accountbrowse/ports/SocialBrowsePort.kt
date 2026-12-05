@@ -16,7 +16,9 @@ data class BrowsePageEvidence(
     val windowId: Int? = null,
     val windowSessionKey: String? = null,
     /** Fresh window for a verified non-content location page. */
-    val locationWindow: WindowRef? = null
+    val locationWindow: WindowRef? = null,
+    /** Window observed with this positive classification. Carries no write permission. */
+    val observedWindow: WindowRef? = null
 )
 
 enum class BrowsePageKind {

@@ -601,7 +601,7 @@ class AnomalyNodeEvidenceTest(unittest.TestCase):
         self.assertIn('} else {\n            return true\n        }\n        return false', route_owner)
         self.assertIn('runCatching { onPageAnomaly(child, reason) }', child)
         self.assertIn('followUpCurrent(child) && (reason.startsWith("UNKNOWN_")', child)
-        capture = adapter.split("internal fun captureAnomalyPage(", 1)[1].split("/** Reuse the existing image-browser", 1)[0]
+        capture = adapter.split("internal fun captureAnomalyPage(", 1)[1].split("private fun confirmedImageBrowserIdentity(", 1)[0]
         for token in ("diagnostics.claimPageAnomaly(runId)", "NodeTextCapture.NONE",
                       "snapshot.window != window", "snapshot.windowId != window.windowId",
                       "accessibilityGateway.isWindowCurrent(window)", "diagnostics.activeRunId() != runId"):

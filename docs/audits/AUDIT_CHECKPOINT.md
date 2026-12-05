@@ -1,5 +1,11 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## 动态浏览子业务职责与丰富度采集 · DB-A
+
+- 审计基线 `c7619f21b106f2b8e726da300569a0e0d365cc79`，tree `b57f104eb2e5e0dea972fbabb6fb75474d0493c0`，基线 CI [47552978267](https://github.com/ttiaogou/FRDM/actions/runs/47552978267) SUCCESS。
+- 当前页面投影携带同一次已验证根窗口事实。普通详情、图片和视频复用该投影，地点窗口保留原专用字段。卡片派发证据由原 Runtime 按完成状态、访问阶段、运行与窗口事实校验，原写授权继续独立裁决。
+- 实际生产投影接线、窗口与遮挡负向保护由既有 Android 和架构测试覆盖。本阶段提交的 CI 需按实际 SHA 回读。真机 NOT_RUN。
+
 ## 当前任务：BP-007 运行授权停止失败后的进程重启保护
 
 - 仓库/分支：`ttiaogou/FRDM` / `PP-DEV`；本次基线 `f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002`（PSC-H），基线 CI [47500625510](https://github.com/ttiaogou/FRDM/actions/runs/47500625510) SUCCESS。仅修复停止授权与进程重启交界。

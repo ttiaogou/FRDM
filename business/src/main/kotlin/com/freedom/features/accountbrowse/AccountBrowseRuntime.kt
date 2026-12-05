@@ -1029,6 +1029,22 @@ class AccountBrowseRuntime(
      */
     fun clearCardEntryEvidence() { session.cardEntryEvidence = null }
 
+    /** Keep the real card receipt only when it can belong to this positively observed child. */
+    fun retainCardEntryForObservedChild(page: BrowsePageEvidence) {
+        val entry = session.cardEntryEvidence ?: return
+        val window = page.observedWindow
+        val valid = window != null && page.pageKind.isDynamicContent && page.confidence >= 80 &&
+            phase == AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD && entry.completed && !isTouchActive() &&
+            entry.runGeneration == currentRunGeneration() && window.packageName == entry.source.packageName &&
+            window.generation >= entry.source.generation &&
+            (window.windowId == entry.source.windowId || window.generation > entry.source.generation) &&
+            entry.destination?.let {
+                it.targetWindowId == window.windowId && it.targetPageGeneration == window.generation &&
+                    it.targetActivityClass == window.activityClass
+            } != false
+        if (!valid) clearCardEntryEvidence()
+    }
+
     fun recordCardEntryDispatch(source: com.freedom.core.accessibility.api.WindowRef, dispatchedAtUptimeMs: Long) {
         if (phase != AccountBrowsePhase.WAIT_FOR_CARD_OPEN || source.windowId < 0 ||
             source.packageName != targetPackage() || dispatchedAtUptimeMs < 0L ||

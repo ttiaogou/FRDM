@@ -2553,7 +2553,7 @@ internal class AndroidAccountBrowseWorkflow(
             }
             if (accountBrowseSession.stableSamples >= REQUIRED_STABLE_PAGE_SAMPLES) {
                 accountBrowseRuntime.recordCardAdmissionDetailConfirmed()
-                accountBrowseRuntime.clearCardEntryEvidence()
+                accountBrowseRuntime.retainCardEntryForObservedChild(page)
                 accountBrowseSession.detailFingerprint = fingerprint
                 accountBrowseSession.detailActivityClass = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER ||
                     page.pageKind == BrowsePageKind.VIDEO_VIEWER) {
@@ -3607,6 +3607,7 @@ internal class AndroidAccountBrowseWorkflow(
         )
         when (decision) {
             FeedReturnVerificationPolicy.Decision.RESTORED -> {
+                accountBrowseRuntime.clearCardEntryEvidence()
                 accountBrowseSession.detailActivityClass = ""
                 accountBrowseSession.detailFingerprint = ""
                 accountBrowseSession.imagePagingProgress = null

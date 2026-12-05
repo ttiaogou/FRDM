@@ -286,7 +286,7 @@ internal class MomoGesturePageReadinessInspector(
         return false
     }
 
-    private fun hasVisibleContent(root: AccessibilityNodeInfo): Boolean {
+    internal fun hasVisibleContent(root: AccessibilityNodeInfo): Boolean {
         val queue = java.util.ArrayDeque<AccessibilityNodeInfo>()
         queue.add(AccessibilityNodeInfo.obtain(root))
         var visited = 0
