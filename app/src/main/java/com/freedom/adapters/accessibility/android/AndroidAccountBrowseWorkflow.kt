@@ -1,5 +1,7 @@
 package com.freedom.adapters.accessibility.android
 
+import com.freedom.adapters.social.momo.MomoNavigationController
+import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.logging.BusinessCycleBoundary
 import com.freedom.core.logging.BusinessCycleOrigin
 import com.freedom.gesture.api.GestureApi
@@ -15,8 +17,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureExecutionResult
 import com.freedom.core.accessibility.events.SelfNavigationTransition
-import com.freedom.core.accessibility.api.GlobalAccessibilityAction
-import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.api.NodeAction
 import com.freedom.core.accessibility.api.NodeActionRequest
 import com.freedom.core.accessibility.api.ScreenRect
@@ -80,7 +80,15 @@ internal class AndroidAccountBrowseWorkflow(
     private val onDiagnosticLog: (com.freedom.core.logging.RunDiagnosticInput) -> Unit = {},
     private val captureCycleOrigin: (String?, Long?) -> BusinessCycleOrigin? = { _, _ -> null },
     private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
-    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 }
+    private val readingClockMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val findReturnTarget: (MomoNavigationController.ReturnSource, WindowRef) -> MomoNavigationController.ReturnTarget? =
+        { _, _ -> null },
+    private val submitPageReturn: (
+        MomoNavigationController.ReturnTarget, String, () -> Boolean, () -> Boolean, (ActionDispatchFact) -> Unit
+    ) -> GestureSubmission = { _, _, _, _, terminal ->
+        terminal(ActionDispatchFact.NOT_DISPATCHED)
+        GestureSubmission.DEFERRED_NOT_READY
+    }
 ) {
     private val displayMetrics get() = accessibilityGateway.displayMetrics()
     private val navigationExecutor = AccountBrowseNavigationExecutor(gesturePolicy) { displayMetrics }
@@ -872,6 +880,15 @@ internal class AndroidAccountBrowseWorkflow(
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         } else {
+            if (recoveryExecutor.isConfirmedDetailPage(page) &&
+                (page.fingerprint == accountBrowseSession.detailFingerprint ||
+                    page.fingerprint == accountBrowseSession.navigationBeforeFingerprint)
+            ) {
+                if (accountBrowseSession.recoveryBackAttempts >= MAX_RECOVERY_BACK_STEPS) {
+                    pauseAccountBrowse("页面组件返回次数已达上限；等待恢复")
+                } else submitNavigationBack(page)
+                return
+            }
             val startupWaitReason = if (
                 accountBrowseSession.feedRefreshRecoveryActive &&
                 !accountBrowseSession.feedRefreshStartupReady
@@ -981,13 +998,6 @@ internal class AndroidAccountBrowseWorkflow(
                     } else {
                         reason = "识别到陌陌底部‘首页’导航，但没有找到可安全点击的控件"
                     }
-                } else if (isKnownMomoChildPage()) {
-                    if (accountBrowseSession.recoveryBackAttempts >= MAX_RECOVERY_BACK_STEPS) {
-                        pauseAccountBrowse("已连续返回 $MAX_RECOVERY_BACK_STEPS 次，仍无法识别动态标签页；停止导航以避免误退出陌陌")
-                        return
-                    }
-                    submitNavigationBack(page.fingerprint)
-                    return
                 } else {
                     reason = when {
                         socialBrowsePort.isMainActivity(accountBrowseSession.currentActivityClass) ->
@@ -1015,17 +1025,6 @@ internal class AndroidAccountBrowseWorkflow(
             }
         }
         scheduleAccountBrowseStep(maxOf(PAGE_STATE_POLL_MS, 750L))
-    }
-
-    private fun isKnownMomoChildPage(): Boolean {
-        val imageBrowserKnown = accountBrowseSession.imageBrowserActive
-        if (imageBrowserKnown && socialBrowsePort.isImageBrowserActivity(accountBrowseSession.currentActivityClass)) {
-            return true
-        }
-        // A stored detail fingerprint describes where the workflow was, not where the
-        // foreground window is now. Only a fresh structural identity may authorize recovery BACK.
-        val currentPage = socialBrowsePort.inspectPage()
-        return recoveryExecutor.isConfirmedDetailPage(currentPage)
     }
 
     private fun submitNavigationClick(
@@ -1155,20 +1154,16 @@ internal class AndroidAccountBrowseWorkflow(
         )
     }
 
-    private fun submitNavigationBack(beforeFingerprint: String) {
-        val beforeActivity = accountBrowseSession.currentActivityClass
-        val previousActionLabel = accountBrowseSession.programmaticActionLabel
-        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
-        accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 页面层级返回"
-        accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + NAVIGATION_ACTION_EVENT_WINDOW_MS
-        val receipt = NavigationTransactionPolicy.submitBack {
-            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+    private fun submitNavigationBack(page: BrowsePageEvidence) {
+        val window = currentObservedContentWindow(page) ?: return
+        val beforeActivity = page.activityClass
+        dispatchBrowseReturn(page, window) { fact ->
+            finishNavigationBack(page.fingerprint, beforeActivity, fact)
         }
-        addLog("浏览 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
-            accountBrowseSession.programmaticActionLabel = previousActionLabel
-            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
-            addLog("浏览 BACK 未派发；不消耗导航次数，等待新鲜页面")
+    }
+
+    private fun finishNavigationBack(beforeFingerprint: String, beforeActivity: String, fact: ActionDispatchFact) {
+        if (fact == ActionDispatchFact.NOT_DISPATCHED) {
             scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
             return
         }
@@ -2618,14 +2613,14 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(fresh, "地点动态返回前页面复核失败；不执行 BACK")
             return
         }
-        val receipt = NavigationTransactionPolicy.submitBack {
-            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        dispatchBrowseReturn(fresh, window) { fact ->
+            if (fact == ActionDispatchFact.NOT_DISPATCHED) {
+                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            } else finishLocationReturn()
         }
-        addLog("误入地点动态恢复[BACK]：fact=${receipt.fact}；reason=${receipt.reason}；稳定确认后直接返回，不停留；不计为普通详情访问")
-        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
-            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            return
-        }
+    }
+
+    private fun finishLocationReturn() {
         accountBrowseRuntime.clearCardEntryEvidence()
         accountBrowseSession.detailFingerprint = ""
         accountBrowseSession.detailActivityClass = ""
@@ -3186,29 +3181,14 @@ internal class AndroidAccountBrowseWorkflow(
             awaitContentPageEvidence(preBackPage, "BACK 前原动态窗口已变化；等待新鲜页面")
             return
         }
-        val previousActionLabel = accountBrowseSession.programmaticActionLabel
-        val previousIgnoreUntil = accountBrowseSession.ignoreManualEventsUntil
-        accountBrowseSession.programmaticActionLabel = "Freedom GLOBAL_ACTION_BACK 返回详情"
-        accountBrowseSession.ignoreManualEventsUntil = System.currentTimeMillis() + 1_500L
-        val receipt = NavigationTransactionPolicy.submitBack {
-            // Both branches use the same parent navigation transaction. When its
-            // optional comment read has finished, retain only the existing exact
-            // window-bound authorization for this BACK (not a separate sheet close).
-            val comment = accountBrowseRuntime.imageCommentProgress()?.takeIf {
-                it.ownsReturn && it.request.fingerprint == preBackPage.fingerprint
-            }
-            if (comment != null) accessibilityGateway.performGlobalAction(
-                GlobalAccessibilityAction.BACK, comment.request.window, comment.returnCommandId
-            ) else accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
+        dispatchBrowseReturn(preBackPage, currentWindow) { fact ->
+            log("浏览详情组件返回执行证据：fact=$fact")
+            if (fact == ActionDispatchFact.NOT_DISPATCHED) scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            else finishDetailReturn(preBackPage, fact)
         }
-        log("浏览详情 BACK 执行证据：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
-            accountBrowseSession.programmaticActionLabel = previousActionLabel
-            accountBrowseSession.ignoreManualEventsUntil = previousIgnoreUntil
-            log("浏览详情 BACK 未派发；保留详情与原列表位置，等待新鲜页面")
-            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
-            return
-        }
+    }
+
+    private fun finishDetailReturn(preBackPage: BrowsePageEvidence, fact: ActionDispatchFact) {
         // Record the actual confirmed BACK source, not an Activity remembered before a page change.
         accountBrowseSession.detailActivityClass = preBackPage.activityClass
         accountBrowseRuntime.clearDetailReading()
@@ -3217,10 +3197,59 @@ internal class AndroidAccountBrowseWorkflow(
         accountBrowseSession.lastReturnedSnapshot = ""
         accountBrowseSession.returnMismatchLogged = false
         accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
-        if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(
-            BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "PLATFORM_ACCEPTED_BACK")
-        log("动态详情身份已确认；正在返回并验证原动态列表位置")
+        if (fact == ActionDispatchFact.COMPLETED) accountBrowseRuntime.recordBusinessBoundary(
+            BusinessCycleBoundary.BROWSE_BACK_ADMITTED, "PAGE_RETURN_GESTURE_COMPLETED")
+        addLog("动态详情已提交组件返回；验证原动态列表位置")
         scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+    }
+
+    private fun dispatchBrowseReturn(
+        page: BrowsePageEvidence,
+        window: WindowRef,
+        onTerminal: (ActionDispatchFact) -> Unit
+    ) {
+        if (activeBrowseGestureRequestId != null || accountBrowseSession.gestureInFlight) return
+        val source = when (page.pageKind) {
+            BrowsePageKind.IMAGE_VIEWER -> MomoNavigationController.ReturnSource.IMAGE
+            BrowsePageKind.DETAIL -> MomoNavigationController.ReturnSource.DETAIL
+            BrowsePageKind.VIDEO_VIEWER -> MomoNavigationController.ReturnSource.VIDEO
+            BrowsePageKind.LOCATION_FEED -> MomoNavigationController.ReturnSource.LOCATION
+            else -> return
+        }
+        val target = findReturnTarget(source, window)
+        if (target == null) {
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return
+        }
+        val comment = accountBrowseRuntime.imageCommentProgress()?.takeIf {
+            source == MomoNavigationController.ReturnSource.IMAGE && it.ownsReturn &&
+                it.request.window == window && it.request.fingerprint == page.fingerprint
+        }
+        val prefix = if (source == MomoNavigationController.ReturnSource.LOCATION)
+            "accountbrowse-location-return-" else "accountbrowse-detail-return-"
+        val commandId = comment?.returnCommandId ?: "$prefix${System.nanoTime()}"
+        val expectedPhase = accountBrowsePhase
+        val generation = currentRunGeneration()
+        val epoch = browseCallbackEpoch
+        activeBrowseGestureRequestId = commandId
+        accountBrowseSession.gestureInFlight = true
+        fun ownerCurrent() = isCurrentBrowseCallback(generation, epoch) &&
+            activeBrowseGestureRequestId == commandId && accountBrowsePhase == expectedPhase
+        submitPageReturn(target, commandId, ::ownerCurrent, {
+            val fresh = socialBrowsePort.inspectPage()
+            !accountBrowseSession.touchActive && !isGlobalTouchActive() &&
+                accountBrowseRuntime.canExecuteAutomaticStep() &&
+                accessibilityGateway.isWindowCurrent(window) && fresh.confidence >= 80 &&
+                !isRetainedObstructionEvidence(fresh.reason) &&
+                fresh.fingerprint == page.fingerprint && fresh.pageKind == page.pageKind &&
+                (source != MomoNavigationController.ReturnSource.LOCATION ||
+                    accountBrowseRuntime.isLocationRecoveryWindow(window))
+        }) { fact ->
+            if (!ownerCurrent()) return@submitPageReturn
+            activeBrowseGestureRequestId = null
+            accountBrowseSession.gestureInFlight = false
+            onTerminal(fact)
+        }
     }
 
     /** Machine-detected page uncertainty should enter the same verified navigator, not dead-end PAUSED. */

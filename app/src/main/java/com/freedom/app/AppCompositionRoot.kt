@@ -1180,7 +1180,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             isGlobalTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
             onDiagnosticLog = addDiagnosticLog,
             captureCycleOrigin = diagnostics::captureBusinessCycleOrigin,
-            onCycleLog = ::recordCycleLog
+            onCycleLog = ::recordCycleLog,
+            findReturnTarget = momoSocialAdapter::findPageReturnTarget,
+            submitPageReturn = momoSocialAdapter::submitPageReturn
         )
     }
     val accountBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {

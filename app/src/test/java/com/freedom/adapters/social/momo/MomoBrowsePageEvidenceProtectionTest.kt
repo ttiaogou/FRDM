@@ -729,7 +729,7 @@ class AndroidBrowseWorkflowReturnTest {
         val commentViewport = ScreenRect(0, 578, 720, 1469)
         val scheduledDelays = mutableListOf<Long>()
         val requests = mutableListOf<GestureIntentRequest>()
-        val actions = mutableListOf<GlobalAccessibilityAction>()
+        val actions = mutableListOf<MomoNavigationController.ReturnSource>()
         val callbacks = mutableListOf<() -> Unit>()
         val pendingCardTerminals = mutableListOf<() -> Unit>()
         val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
@@ -758,27 +758,7 @@ class AndroidBrowseWorkflowReturnTest {
                     else -> imageWindow
                 }
                 "isWindowCurrent" -> args.single() == if (page == feed) feedWindow else imageWindow
-                "performGlobalAction" -> {
-                    val action = args[0] as GlobalAccessibilityAction
-                    actions += action
-                    assertEquals(GlobalAccessibilityAction.BACK, action)
-                    if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
-                        assertEquals(3, args.size)
-                        assertEquals(imageWindow, args[1])
-                        val returnId = args[2] as String
-                        val scope = requireNotNull(workflow.imageCommentReadinessScope(returnId, false))
-                        assertTrue(scope.comment.ownsReturn)
-                        assertEquals(returnId, scope.comment.returnCommandId)
-                        assertNull(scope.scroll)
-                        assertNull(workflow.imageCommentReadinessScope("wrong-return-command", false))
-                        assertNull(workflow.imageCommentReadinessScope(null, false))
-                        assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
-                        assertEquals(2, imageIndex)
-                        overlayState = ImageCommentOverlay.CLOSED
-                    } else assertEquals(1, args.size)
-                    page = feed // The single parent BACK changes the platform page.
-                    true
-                }
+                "performGlobalAction" -> throw AssertionError("Dynamic return must use its own component")
                 else -> error("Unexpected gateway call: $name")
             }
         }
@@ -1005,7 +985,32 @@ class AndroidBrowseWorkflowReturnTest {
             pageObservationCoordinator = PageObservationCoordinator(scheduler),
             currentRunGeneration = { 1L },
             readingClockMs = { readingClock },
-            onDiagnosticLog = diagnostics::add
+            onDiagnosticLog = diagnostics::add,
+            findReturnTarget = { source, window ->
+                MomoNavigationController.ReturnTarget(source, window, ScreenRect(25, 40, 100, 120))
+            },
+            submitPageReturn = { target, command, owner, currentSource, terminal ->
+                assertTrue(owner())
+                assertTrue(currentSource())
+                assertEquals(imageWindow, target.window)
+                assertEquals(if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
+                    else MomoNavigationController.ReturnSource.DETAIL, target.source)
+                actions += target.source
+                if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
+                    val scope = requireNotNull(workflow.imageCommentReadinessScope(command, false))
+                    assertTrue(scope.comment.ownsReturn)
+                    assertEquals(command, scope.comment.returnCommandId)
+                    assertNull(scope.scroll)
+                    assertNull(workflow.imageCommentReadinessScope("wrong-return-command", false))
+                    assertNull(workflow.imageCommentReadinessScope(null, false))
+                    assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
+                    assertEquals(2, imageIndex)
+                    overlayState = ImageCommentOverlay.CLOSED
+                }
+                page = feed
+                terminal(com.freedom.core.accessibility.api.ActionDispatchFact.COMPLETED)
+                GestureSubmission.ACCEPTED
+            }
         )
         // Seed only the visit already opened by the preceding card-selection phase.
         // No test-driven phase transitions after this setup; the scheduled production
@@ -1262,7 +1267,8 @@ class AndroidBrowseWorkflowReturnTest {
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }
         if (singleImage) assertEquals(0, imageObstructionReads)
-        val expectedBacks = listOf(GlobalAccessibilityAction.BACK)
+        val expectedBacks = listOf(if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
+            else MomoNavigationController.ReturnSource.DETAIL)
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(expectedBacks, actions)
         if (bottomNoMotion) {

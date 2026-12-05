@@ -572,7 +572,7 @@ class BusinessCycleBoundaryLinkageTest(unittest.TestCase):
         restored = browse.split("private fun checkFeedListReturned()", 1)[1]
         self.assertLess(restored.index("FeedReturnVerificationPolicy.Decision.RESTORED ->"),
                         restored.index("BusinessCycleBoundary.BROWSE_RETURN_CONFIRMED"))
-        self.assertIn("if (receipt.accepted) accountBrowseRuntime.recordBusinessBoundary(", browse)
+        self.assertIn("if (fact == ActionDispatchFact.COMPLETED) accountBrowseRuntime.recordBusinessBoundary(", browse)
         self.assertIn("BusinessCycleBoundary.BROWSE_RETURN_RECONCILED", browse)
         ready = coordinator.split("private fun tryCompletePageStart(", 1)[1].split("private fun schedulePageRecoveryHandoff(", 1)[0]
         self.assertLess(ready.index("tasks.withCurrentLease(lease)"), ready.index("BusinessCycleBoundary.MAIN_READY"))

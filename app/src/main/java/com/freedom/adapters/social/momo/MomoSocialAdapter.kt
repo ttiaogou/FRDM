@@ -466,7 +466,8 @@ internal class MomoSocialAdapter(
         return pageInspectionComponents.gestureReadinessInspector.inspect(
             root, currentActivity, mode,
             activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) },
-            allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE && commandId == null &&
+            allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE &&
+                (commandId == null || commandId.startsWith("accountbrowse-location-return-")) &&
                 isBrowseLocationRecoveryWindow(root.windowId)
         )
     }
@@ -508,10 +509,17 @@ internal class MomoSocialAdapter(
         ) return blocked("Image comment window changed")
         if (scope == null || scope.comment.request.window != window ||
             observedDialogWindowIdFor(window) != null) return blocked("Image comment sheet has no current action scope")
-        // The finished visit returns via the parent's existing BACK. No sheet closure,
-        // comment payload, or extra structure confirmation is a return prerequisite.
+        // Only this parent visit's exact return command can use the visible owned sheet.
         if (scope.comment.ownsReturn && (observation || returnCommand)) {
-            val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(root, activity, mode)
+            if (visible && !scope.accepts(
+                    inspector.readImageCommentStructure(root, scope.comment.request) as? BrowseContentEvidence.Image
+                        ?: return blocked("Owned image comment structure unavailable")
+                )) return blocked("Owned image comment sheet changed")
+            if (returnCommand && findPageReturnTarget(MomoNavigationController.ReturnSource.IMAGE, window) == null)
+                return blocked("Image detail close target unavailable")
+            val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(
+                root, activity, mode, ownedBrowseCommentSheet = visible
+            )
             return if (accessibilityGateway.isWindowCurrent(window) &&
                 observedDialogWindowIdFor(window) == null && browseCommentScope(commandId, observation) == scope
             ) readiness else blocked("Image detail return scope changed")
@@ -6405,6 +6413,7 @@ internal class MomoSocialAdapter(
         target: MomoNavigationController.ReturnTarget,
         commandId: String,
         ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
         onResult: (ActionDispatchFact) -> Unit
     ): GestureSubmission {
         val receipt = GestureTerminalReceipt(commandId, ownerCurrent)
@@ -6422,7 +6431,7 @@ internal class MomoSocialAdapter(
         val submission = runCatching {
             gesturePolicy.execute(request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean =
-                    receipt.isPending(commandId) && findPageReturnTarget(target.source, target.window) == target
+                    receipt.isPending(commandId) && sourceCurrent() && findPageReturnTarget(target.source, target.window) == target
 
                 override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
                     if (receipt.claimResult(result)) onResult(result.dispatchFact)
