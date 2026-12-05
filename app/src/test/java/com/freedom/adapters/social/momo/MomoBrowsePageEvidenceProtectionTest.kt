@@ -95,6 +95,37 @@ class MomoDynamicDetailFingerprintPolicyTest {
             val page = MomoPageInspector.projectNearbyPage(display, list + users + extra) as NearbyPage.ListPage
             assertEquals(listOf(userArea), page.userTargets)
         }
+        // Real captured user-info shape (sanitized): nickname/distance, clickable
+        // age/gender badge with its own ImageView, description, and independent media.
+        // Positive row recognition must not reject the whole info region.
+        val infoPath = base + 1
+        val nickname = ScreenRect(180, 300, 350, 330)
+        val distance = ScreenRect(420, 300, 510, 330)
+        val age = ScreenRect(180, 335, 240, 360)
+        val description = ScreenRect(180, 365, 480, 400)
+        val actualInfo = users.take(4) + listOf(
+            node(infoPath, kind = "ViewGroup", bounds = userArea),
+            node(infoPath + 0, kind = "ViewGroup", bounds = ScreenRect(180, 300, 510, 330)),
+            node(infoPath + listOf(0, 0), kind = "TextView", bounds = nickname),
+            node(infoPath + listOf(0, 1), kind = "TextView", bounds = distance),
+            node(infoPath + 1, kind = "LinearLayout", bounds = age, clickable = true),
+            node(infoPath + listOf(1, 0), kind = "ImageView", bounds = ScreenRect(180, 335, 200, 360)),
+            node(infoPath + listOf(1, 1), kind = "TextView", bounds = ScreenRect(200, 335, 240, 360)),
+            node(infoPath + 2, kind = "ViewGroup", bounds = description),
+            node(infoPath + listOf(2, 0), kind = "TextView", bounds = description)
+        )
+        for (extra in listOf(emptyList(), listOf(node(shell + 1, kind = "ImageView",
+            bounds = ScreenRect(30, 450, 300, 590), clickable = true)), listOf(node(base + listOf(0, 0),
+            bounds = ScreenRect(0, 300, 120, 380), clickable = true)))) {
+            val projected = MomoPageInspector.projectNearbyPage(display, list + actualInfo + extra) as NearbyPage.ListPage
+            assertEquals(listOf(description), projected.userTargets)
+        }
+        val partialCover = node(listOf(8), bounds = description, clickable = true)
+        val covered = MomoPageInspector.projectNearbyPage(display, list + actualInfo + partialCover) as NearbyPage.ListPage
+        assertEquals(listOf(nickname), covered.userTargets)
+        val fullyCovered = MomoPageInspector.projectNearbyPage(display, list + actualInfo +
+            node(listOf(8), bounds = userArea, clickable = true)) as NearbyPage.ListPage
+        assertTrue(fullyCovered.userTargets.isEmpty())
         assertNull(MomoPageInspector.projectNearbyPage(display, list + users +
             node(listOf(8), "bg_click_intercept_view")))
         val tabBounds = ScreenRect(0, 80, 240, 190)

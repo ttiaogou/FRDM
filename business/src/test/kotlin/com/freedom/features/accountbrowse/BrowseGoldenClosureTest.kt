@@ -180,6 +180,82 @@ class BrowseGoldenClosureTest {
         assertTrue(f.actions.none { it.kind == NearbyActionKind.DYNAMIC_TAB })
     }
 
+    @Test
+    fun nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage() {
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.settle(tap, ActionDispatchFact.UNKNOWN)
+        f.noAction()
+        f.page = NearbyObservation(f.child, NearbyPage.Profile(21, f.viewport, false))
+        f.noAction() // An unrelated window is not an entry receipt.
+        f.attachProfile(tap, 21)
+        val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+        f.settle(tab, ActionDispatchFact.UNKNOWN)
+        f.noAction()
+        f.now += 12_001L
+        f.noAction()
+        val retriedTab = f.step(NearbyActionKind.DYNAMIC_TAB)
+        assertTrue(tab.id != retriedTab.id)
+        f.settle(retriedTab, ActionDispatchFact.UNKNOWN)
+        val changed = f.child.copy(generation = f.child.generation + 1)
+        f.page = NearbyObservation(changed, NearbyPage.Dynamic(f.viewport, false))
+        val scroll = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+        assertEquals(changed, scroll.window)
+        assertEquals(1, f.actions.count { it.kind == NearbyActionKind.USER_TAP })
+        f.settle(scroll)
+        f.page = NearbyObservation(changed, NearbyPage.Dynamic(f.viewport, true))
+        val back = f.step(NearbyActionKind.BACK)
+        f.settle(back, ActionDispatchFact.PLATFORM_ACCEPTED)
+        f.list()
+        f.noAction()
+        f.step(NearbyActionKind.LIST_SCROLL)
+    }
+
+    @Test
+    fun nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit() {
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.attachProfile(tap, 21)
+        f.settle(tap)
+        f.settle(f.step(NearbyActionKind.DYNAMIC_TAB))
+        f.dynamic(false)
+        val inFlight = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+        assertEquals(inFlight, f.runtime.interrupt())
+        assertFalse(f.settle(inFlight))
+        f.page = NearbyObservation(f.child.copy(windowId = f.child.windowId + 1,
+            generation = f.child.generation + 1), NearbyPage.Dynamic(f.viewport, false))
+        f.noAction()
+        val recovered = f.child.copy(generation = f.child.generation + 2)
+        f.page = NearbyObservation(recovered, NearbyPage.Dynamic(f.viewport, false))
+        f.noAction(ready = false)
+        f.noAction()
+        val resumed = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+        assertEquals(recovered, resumed.window)
+        f.settle(resumed)
+        f.page = NearbyObservation(recovered, NearbyPage.Dynamic(f.viewport, true))
+        val back = f.step(NearbyActionKind.BACK)
+        f.settle(back, ActionDispatchFact.UNKNOWN)
+        f.noAction()
+        f.now += 12_001L
+        f.noAction()
+        val newBack = f.step(NearbyActionKind.BACK)
+        assertTrue(newBack.id != back.id)
+        f.settle(newBack, ActionDispatchFact.PLATFORM_ACCEPTED)
+        f.list()
+        f.noAction()
+        f.step(NearbyActionKind.LIST_SCROLL)
+
+        val manual = NearbyFixture()
+        manual.settle(manual.step(NearbyActionKind.LIST_SCROLL))
+        val cancelled = manual.step(NearbyActionKind.USER_TAP)
+        assertEquals(cancelled, manual.runtime.interrupt())
+        assertFalse(manual.settle(cancelled))
+        manual.page = NearbyObservation(cancelled.window, NearbyPage.Profile(21, manual.viewport, false))
+        manual.noAction() // A manual entry without an attached action cannot inherit ownership.
+    }
+
     private class NearbyFixture {
         val viewport = ScreenRect(0, 100, 700, 1400)
         val users = listOf(ScreenRect(120, 200, 420, 310), ScreenRect(150, 400, 460, 510))
@@ -187,7 +263,8 @@ class BrowseGoldenClosureTest {
         val child = source.copy(activityClass = "Profile", generation = 2L, windowId = 14)
         var generation = 8L
         var page: NearbyObservation? = NearbyObservation(source, NearbyPage.ListPage(viewport, users))
-        val runtime = NearbyBrowseRuntime({ page }, { 100L }, Random(17))
+        var now = 100L
+        val runtime = NearbyBrowseRuntime({ page }, { now }, Random(17))
         val actions = mutableListOf<NearbyAction>()
         init { runtime.start(generation) }
 

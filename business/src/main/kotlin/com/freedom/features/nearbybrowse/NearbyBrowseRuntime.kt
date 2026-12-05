@@ -64,6 +64,7 @@ class NearbyBrowseRuntime(
     private var childDeadline = 0L
     private var tabTransitionExpected = false
     private var returnedFrom: NearbyAction? = null
+    private var requireEntryNavigation = false
 
     fun start(generation: Long) {
         if (run == generation) return
@@ -87,13 +88,45 @@ class NearbyBrowseRuntime(
         childDeadline = 0L
         tabTransitionExpected = false
         returnedFrom = null
+        requireEntryNavigation = false
     }
 
     fun interrupt(): NearbyAction? {
         val cancelled = pending
-        resetVisit()
-        phase = Phase.VERIFY_LIST
+        pending = null
+        // A touch suspends an in-flight action, not the already owned visit.
+        // Never inherit a newly opened profile from an uncorrelated manual touch.
+        when {
+            cancelled?.kind == NearbyActionKind.USER_TAP -> {
+                awaitProfile(cancelled)
+                requireEntryNavigation = true
+            }
+            phase == Phase.PROFILE && childWindow == null -> requireEntryNavigation = true
+            cancelled?.kind == NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
+            cancelled?.kind == NearbyActionKind.DYNAMIC_SCROLL -> phase = Phase.VERIFY_DYNAMIC
+            cancelled?.kind == NearbyActionKind.BACK -> {
+                returnedFrom = cancelled
+                childDeadline = nowMs() + TRANSITION_WAIT_MS
+                phase = Phase.WAIT_RETURN
+            }
+            phase == Phase.LIST || phase == Phase.SELECT || phase == Phase.VERIFY_LIST -> {
+                resetVisit()
+                phase = Phase.VERIFY_LIST
+            }
+        }
         return cancelled
+    }
+
+    private fun awaitProfile(action: NearbyAction) {
+        phase = Phase.PROFILE
+        selectedFrom = action
+        childDeadline = nowMs() + TRANSITION_WAIT_MS
+    }
+
+    private fun awaitDynamic() {
+        tabTransitionExpected = true
+        childDeadline = nowMs() + TRANSITION_WAIT_MS
+        phase = Phase.DYNAMIC
     }
 
     fun pendingAction() = pending
@@ -108,13 +141,15 @@ class NearbyBrowseRuntime(
     private fun matchesChild(snapshot: NearbyObservation): Boolean {
         val window = snapshot.window
         childWindow?.let {
-            return it == window || (tabTransitionExpected && snapshot.page is NearbyPage.Dynamic &&
-                it.packageName == window.packageName && it.windowId == window.windowId &&
+            // A new generation of the already owned physical child window can
+            // recover from an overlay/window event. Never adopt another window/activity.
+            return it == window || (it.windowId >= 0 && it.packageName == window.packageName &&
+                it.windowId == window.windowId && it.activityClass.isNotBlank() &&
                 it.activityClass == window.activityClass && window.generation > it.generation)
         }
         val source = selectedFrom ?: return false
-        if (nowMs() > childDeadline || window.packageName != source.window.packageName) return false
-        return window == source.window || transition?.let {
+        if (window.packageName != source.window.packageName) return false
+        return (!requireEntryNavigation && window == source.window) || transition?.let {
             it.actionId == source.id && it.targetWindowId == window.windowId &&
                 it.targetPageGeneration == window.generation && it.targetActivityClass == window.activityClass
         } == true
@@ -179,16 +214,37 @@ class NearbyBrowseRuntime(
                 }
             }
             Phase.DYNAMIC -> {
+                if (page is NearbyPage.Profile && !page.selected) {
+                    // A terminal gesture receipt is not proof that its tab changed.
+                    // Wait for the transition, then use the fresh owned profile to retry.
+                    if (tabTransitionExpected && nowMs() < childDeadline) return false
+                    tabTransitionExpected = false
+                    phase = Phase.PROFILE
+                    return true
+                }
                 if (page !is NearbyPage.Dynamic) return false
                 bounds = page.viewport.takeUnless { page.atBottom }
                 kind = if (page.atBottom) NearbyActionKind.BACK else NearbyActionKind.DYNAMIC_SCROLL
             }
             Phase.VERIFY_DYNAMIC -> {
-                if (page !is NearbyPage.Dynamic) return false
-                phase = Phase.DYNAMIC
+                phase = when (page) {
+                    is NearbyPage.Dynamic -> Phase.DYNAMIC
+                    is NearbyPage.Profile -> if (!page.selected) Phase.PROFILE else return false
+                    else -> return false
+                }
                 return true
             }
-            Phase.WAIT_RETURN, Phase.VERIFY_LIST -> return false
+            Phase.WAIT_RETURN -> {
+                val source = returnedFrom ?: return false
+                // A delayed/unknown Back must not be replayed on a different page.
+                // Only the same owned source, with the original positive Back reason,
+                // can be re-observed after the transition wait.
+                if (nowMs() < childDeadline ||
+                    !source.copy(window = snapshot.window).matches(snapshot)) return false
+                phase = if (source.dynamicBottom) Phase.DYNAMIC else Phase.PROFILE
+                return true
+            }
+            Phase.VERIFY_LIST -> return false
         }
         val action = NearbyAction("nearby-$generation-${++nextCommand}", generation, snapshot.window, kind, bounds,
             dynamicBottom = page is NearbyPage.Dynamic && page.atBottom)
@@ -209,21 +265,20 @@ class NearbyBrowseRuntime(
                 scrollWindow = action.window.takeIf { fact == ActionDispatchFact.COMPLETED }
                 phase = if (scrollWindow != null) Phase.SELECT else Phase.VERIFY_LIST
             }
-            NearbyActionKind.USER_TAP -> if (fact == ActionDispatchFact.COMPLETED) {
-                phase = Phase.PROFILE
-                selectedFrom = action
-                childDeadline = nowMs() + 12_000L
-                record(BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, action)
-            } else phase = Phase.VERIFY_LIST
-            NearbyActionKind.DYNAMIC_TAB -> {
-                tabTransitionExpected = fact == ActionDispatchFact.COMPLETED
-                phase = Phase.DYNAMIC
+            NearbyActionKind.USER_TAP -> {
+                // Even UNKNOWN may have opened the profile. Retain this round's
+                // exact source and any attached navigation; do not click twice.
+                awaitProfile(action)
+                if (fact == ActionDispatchFact.COMPLETED)
+                    record(BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, action)
             }
+            NearbyActionKind.DYNAMIC_TAB -> awaitDynamic()
             NearbyActionKind.DYNAMIC_SCROLL -> {
                 if (fact != ActionDispatchFact.COMPLETED) phase = Phase.VERIFY_DYNAMIC
             }
             NearbyActionKind.BACK -> {
                 returnedFrom = action
+                childDeadline = nowMs() + TRANSITION_WAIT_MS
                 phase = Phase.WAIT_RETURN
                 record(if (action.dynamicBottom) BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM
                     else BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, action)
@@ -245,4 +300,8 @@ class NearbyBrowseRuntime(
     }
 
     fun diagnostics() = "NEARBY_${phase.name};pending=${pending?.kind?.name ?: "NONE"}"
+
+    private companion object {
+        const val TRANSITION_WAIT_MS = 12_000L
+    }
 }

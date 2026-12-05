@@ -1235,15 +1235,21 @@ internal class MomoPageInspector(
                         } ?: return@mapNotNull null
                         val textGroup = descendants(info).singleOrNull { group ->
                             group.childOf(info) && group.kind == "ViewGroup" &&
-                                descendants(group).count { it.kind == "TextView" } >= 2 &&
-                                descendants(group).none { it.kind == "ImageView" }
+                                descendants(group).count { it.kind == "TextView" } >= 2
                         } ?: return@mapNotNull null
-                        val candidate = textGroup.bounds.intersection(row.bounds)?.intersection(viewport)
-                            ?: return@mapNotNull null
-                        candidate.takeUnless { area ->
-                            visible.any { it.clickable && it != row && it != shell &&
-                                !textGroup.below(it) && it.bounds.intersection(area) != null }
-                        }
+                        // The positive user-info structure can contain age/gender icons and
+                        // independently clickable badges. They are not a reason to reject the row.
+                        // Choose one actual non-clickable text region, not the whole info block.
+                        descendants(textGroup).asSequence()
+                            .filter { it.kind == "TextView" && !it.clickable }
+                            .mapNotNull { label ->
+                                label.bounds.intersection(textGroup.bounds)?.intersection(row.bounds)
+                                    ?.intersection(viewport)?.takeUnless { area ->
+                                        visible.any { it.clickable && it != row && it != shell &&
+                                            !row.below(it) && it.bounds.intersection(area) != null }
+                                    }
+                            }
+                            .maxByOrNull { it.width.toLong() * it.height }
                     }
                 return NearbyPage.ListPage(viewport, targets)
             }

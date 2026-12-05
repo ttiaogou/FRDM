@@ -521,6 +521,8 @@
       "nearbyRandomVisitAndReturnClosure",
       "nearbyThresholdAndFooterAreExact",
       "nearbyWriteAndReturnRemainBoundToCurrentRound",
+      "nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage",
+      "nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit",
       "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",
       "allPositionsStayWithinSequenceAndSeededPlansAreRepeatable",
       "cancellationCancelsOnlyTheActiveTaskAndIgnoresLateCallbacks",
