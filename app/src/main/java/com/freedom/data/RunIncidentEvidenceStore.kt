@@ -105,7 +105,9 @@ internal class RunIncidentEvidenceStore(
         var continuationEpoch: Long? = null,
         var continuationBlocked: String? = null,
         var continuationFinished: Boolean = false,
-        var latestTrigger: RunDiagnosticEvent = trigger
+        var latestTrigger: RunDiagnosticEvent = trigger,
+        // Only first-trigger evidence; repeated trigger proof has its own bounded content references.
+        val firstNodeCompleteness: MutableMap<Triple<String, Long, Boolean>, Boolean> = mutableMapOf()
     )
 
     // Only the FIFO writer owns the pending slot and all evidence-file writes.
@@ -197,8 +199,8 @@ internal class RunIncidentEvidenceStore(
         }
         // Consume once; share the existing page evidence count/byte limits and writer.
         ocrSourceTree = null
-        // Leave one existing evidence slot available for actual fault-time capture.
-        capture.sourceNodeReason = if (pageEvidenceCount + recentNodeFiles >= MAX_PAGE_EVIDENCE - 1) "NODE_EVIDENCE_CAPACITY_REJECTED"
+        // Source context must not consume the byte reserve for actual fault-time capture.
+        capture.sourceNodeReason = if (!hasPageEvidenceCapacityFor(null)) "NODE_EVIDENCE_CAPACITY_REJECTED"
         else if (recordPageEvidence(source.context.taskId, source.context.runGeneration,
                 "OCR_SOURCE_PAGE", source.snapshot, capture.trigger.sequence, source.context))
             "EXACT_OCR_SOURCE_PAGE"
@@ -253,6 +255,7 @@ internal class RunIncidentEvidenceStore(
     }
     // Bounded by admitted incident count; distinguish rejected whole payloads from capture failures.
     private val nodeByteBudgetRejectedIncidents = mutableSetOf<String>()
+    private val nodeRunBudgetRejectedIncidents = mutableSetOf<String>()
     private val linkedNodeIncidents = mutableSetOf<String>()
     private val postRecoveryNodeIncidents = mutableSetOf<String>()
     private val open = mutableListOf<OpenCapture>()
@@ -277,10 +280,10 @@ internal class RunIncidentEvidenceStore(
     @Volatile private var recentNodeFiles = 0
     @Volatile private var contextRecentNodeFiles = 0
     // Immutable bounded writer publication: callers may attempt a replacement
-    // even when all original node slots are occupied. The writer decides admission.
+    // even when the new-content byte budget is exhausted. The writer decides admission.
     @Volatile private var recentNodeTriggers: Set<Long> = emptySet()
     private val hasNewPageEvidenceCapacity: Boolean get() =
-        pageEvidenceCount + recentNodeFiles < MAX_PAGE_EVIDENCE
+        stats.pageEvidenceBytes < MAX_RUN_PAGE_EVIDENCE_BYTES
     val hasPageEvidenceCapacity: Boolean get() =
         hasNewPageEvidenceCapacity || recentNodeTriggers.isNotEmpty()
 
@@ -288,12 +291,17 @@ internal class RunIncidentEvidenceStore(
         event != null && RunIncidentEvidencePolicy.capturePriority(event) >
             com.freedom.core.logging.RunIncidentCaptureTier.CONTEXT.ordinal
 
-    /** Reserve part of the existing ceiling for exact, fault-time UNKNOWN/severe evidence.
-     * Unlinked and source-only trees are context, not proof of a live incident. */
+    /** Preserve a byte reserve for exact UNKNOWN/severe evidence; context retains its own count ceiling.
+     * An independent incident does not compete for a fixed shared node-file slot. */
+    private fun nodeByteLimit(event: RunDiagnosticEvent?): Long =
+        if (highPriority(event)) MAX_RUN_PAGE_EVIDENCE_BYTES else MAX_CONTEXT_PAGE_EVIDENCE_BYTES
+
+    private fun admitsNewNode(event: RunDiagnosticEvent?, payloadBytes: Long = 1L): Boolean =
+        payloadBytes in 1L..(nodeByteLimit(event) - stats.pageEvidenceBytes) &&
+            (highPriority(event) || contextPageEvidenceCount + contextRecentNodeFiles < MAX_CONTEXT_PAGE_EVIDENCE)
+
     fun hasPageEvidenceCapacityFor(event: RunDiagnosticEvent?): Boolean =
-        event?.sequence in recentNodeTriggers ||
-            (hasNewPageEvidenceCapacity &&
-                (highPriority(event) || contextPageEvidenceCount + contextRecentNodeFiles < MAX_CONTEXT_PAGE_EVIDENCE))
+        event?.sequence in recentNodeTriggers || admitsNewNode(event)
 
     /** Same diagnostic writer; store structural JSON only, with the actual page and reason.
      * A repeated reason/structure is not a new capture, even if its timestamp changes.
@@ -348,10 +356,18 @@ internal class RunIncidentEvidenceStore(
             }
             if (source != null && matched == null) return false
             val priorityEvent = matched?.trigger?.takeIf { source == null }
-            if (!hasNewPageEvidenceCapacity ||
-                (!highPriority(priorityEvent) && contextPageEvidenceCount + contextRecentNodeFiles >= MAX_CONTEXT_PAGE_EVIDENCE)) return false
+            if (!admitsNewNode(priorityEvent)) {
+                if (source == null) matched?.let { nodeRunBudgetRejectedIncidents.add(it.directory.name) }
+                return false
+            }
             val recoveryConfirmedAt = matched?.transaction?.recoveryConfirmedAt
                 ?.takeIf { snapshot.capturedAtEpochMs > it }
+            // A second read for the same original trigger/reason is not a second fault.
+            // Retain a partial original and allow one complete supplement, never downgrade it.
+            val retentionKey = if (source == null && matched != null)
+                Triple(reason, runGeneration, recoveryConfirmedAt != null) else null
+            val priorComplete = retentionKey?.let { matched?.firstNodeCompleteness?.get(it) }
+            if (priorComplete == true || (priorComplete == false && full.truncated)) return false
             val signatureMaterial = listOf(taskId, runGeneration.toString(), reason,
                 stopReason, snapshot.truncated.toString(), structure).joinToString("|") +
                 (matched?.let { "|TRIGGER|${it.trigger.sequence}" } ?: "") +
@@ -456,7 +472,11 @@ internal class RunIncidentEvidenceStore(
                 payload = payload.dropLast(1) + ",\"evidence\":" + correlation + "}"
                 // Do not manufacture a smaller, misleading fault tree to fit a file budget.
                 if (bytes(payload) > MAX_PAGE_EVIDENCE_BYTES) {
-                    matched?.let { nodeByteBudgetRejectedIncidents.add(it.directory.name) }
+                    if (source == null) matched?.let { nodeByteBudgetRejectedIncidents.add(it.directory.name) }
+                    return false
+                }
+                if (!admitsNewNode(priorityEvent, bytes(payload))) {
+                    if (source == null) matched?.let { nodeRunBudgetRejectedIncidents.add(it.directory.name) }
                     return false
                 }
             }
@@ -465,6 +485,7 @@ internal class RunIncidentEvidenceStore(
             val file = File(directory, "page-${pageEvidenceCount + 1}.json")
             check(!file.exists()) { "page evidence already exists" }
             writeAtomic(file, payload)
+            if (retentionKey != null) matched?.firstNodeCompleteness?.put(retentionKey, !dump.truncated)
             pageSignatures.add(signature)
             if (admittedPromotion) promotedPageSignatures.add(signature)
             pageEvidenceCount++
@@ -1352,8 +1373,7 @@ internal class RunIncidentEvidenceStore(
                 else "recent-node-" + (if (highPriority(event)) "priority-" else "context-") + contentHash + ".json")
             if (firstPath == null && matchingBlob == null) {
                 val admitted = if (kind == "screenshot") payload.size.toLong() <= screenshotByteLimit(event) - screenshotBytes
-                else hasNewPageEvidenceCapacity && (highPriority(event) ||
-                    contextPageEvidenceCount + contextRecentNodeFiles < MAX_CONTEXT_PAGE_EVIDENCE)
+                else admitsNewNode(event, payload.size.toLong())
                 if (!admitted || recentBlobs(directory, kind).size > 2) {
                     writeRecentStatus(directory, kind, event, "MISSING", "RECENT_SCENE_CAPACITY_REJECTED")
                     return false
@@ -1626,6 +1646,7 @@ internal class RunIncidentEvidenceStore(
                 linked -> "EXACT_INCIDENT_NODE_LINK"
                 postRecoveryLinked -> "ONLY_POST_RECOVERY_NODE_AVAILABLE"
                 capture.directory.name in nodeByteBudgetRejectedIncidents -> "NODE_FULL_PAYLOAD_BYTE_BUDGET"
+                capture.directory.name in nodeRunBudgetRejectedIncidents -> "NODE_RUN_BYTE_OR_CONTEXT_BUDGET"
                 missingReasons.containsKey(trigger.sequence) -> safeCode(missingReasons.getValue(trigger.sequence))
                 (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
                     !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
@@ -1663,11 +1684,12 @@ internal class RunIncidentEvidenceStore(
         private const val NODE_STATUS = "node_tree_status.json"
         private const val ROOT = "incidents"
         private const val PAGE_NODES = "page_nodes"
-        internal const val MAX_PAGE_EVIDENCE = 16
-        private const val MAX_CONTEXT_PAGE_EVIDENCE = MAX_PAGE_EVIDENCE - 4
-        // Safety admission ceiling for a whole structural tree, not a truncation target.
-        // Existing run slot limit remains until the separate retention stage.
+        internal const val MAX_CONTEXT_PAGE_EVIDENCE = 12
+        // Whole-file admission; preserve the previous theoretical 16 * 8 MiB ceiling,
+        // but let small independent fault trees use the available bytes instead of slots.
         internal const val MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L
+        internal const val MAX_RUN_PAGE_EVIDENCE_BYTES = 128L * 1024L * 1024L
+        internal const val MAX_CONTEXT_PAGE_EVIDENCE_BYTES = 96L * 1024L * 1024L
         private const val TIMELINE = "timeline.jsonl"
         private const val CAPTURE = "capture.json"
         private const val END = "capture_end.json"

@@ -486,7 +486,9 @@ class IncidentEvidenceContractTest(unittest.TestCase):
         self.assertIn("includeText = false", store)
         self.assertIn("MAX_PAGE_EVIDENCE_BYTES", store)
         self.assertIn("WINDOW_MS = 30_000L", store)
-        self.assertIn('MAX_PAGE_EVIDENCE = 16', store)
+        self.assertIn('MAX_RUN_PAGE_EVIDENCE_BYTES = 128L * 1024L * 1024L', store)
+        self.assertIn('MAX_CONTEXT_PAGE_EVIDENCE = 12', store)
+        self.assertNotIn('pageEvidenceCount + recentNodeFiles < MAX_PAGE_EVIDENCE', store)
         self.assertIn('RunIncidentAiExport.writeSealedRun(', manager)
         self.assertIn('MAX_INDEX_ROWS = 2_048', export)
         self.assertIn('MAX_INDEX_BYTES = 256 * 1024', export)
@@ -608,7 +610,8 @@ class AnomalyNodeEvidenceTest(unittest.TestCase):
                       "state.pageAnomalyWritePending", "hasQueueRoom(RunEventRollingStore.Lane.WARNING)",
                       "state.incidentStore.recordPageEvidence", "RunIncidentEvidenceStore.files(directory)"):
             self.assertIn(token, manager)
-        for token in ("MAX_PAGE_EVIDENCE = 16", "MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L",
+        for token in ("MAX_RUN_PAGE_EVIDENCE_BYTES = 128L * 1024L * 1024L",
+                      "MAX_CONTEXT_PAGE_EVIDENCE = 12", "MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L",
                       "includeText = false", "signature in pageSignatures", "writeAtomic(file, payload)",
                       "+ pageEvidenceFiles(runDirectory)"):
             self.assertIn(token, store)

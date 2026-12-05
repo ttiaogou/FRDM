@@ -1817,6 +1817,50 @@ class RunDiagnosticsStabilityTest {
         assertEquals("CAPTURED", evidence.getJSONObject("recentNodeTree").getString("status"))
     }
 
+    @Test fun samePageIndependentIncidentsFreezeSeparateCompleteTreesAfterRecovery() {
+        val dir = temporary.newFolder("independent-node-scenes")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        val task = "AI_REPLY_PRIVATE_MESSAGES"
+        val window = WindowRef("example", "ExampleActivity", 4L, 7)
+        val node = AccessibilityNodeSnapshot(
+            path = NodePath(emptyList()), className = "ExampleView", viewId = "example:id/root",
+            text = null, contentDescription = null, bounds = ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 7)
+        val input = RunDiagnosticInput("MODEL_ATTEMPT_FINISHED", RunLogLevel.WARN, RunLogCategory.TASK,
+            "AiModel", "same", taskId = task, traceId = "request", parentEventId = "root",
+            requestGeneration = 1L, reason = "SAME", result = "FAILED", windowId = 7,
+            pageGeneration = 4L, packageName = "example", activityClass = "ExampleActivity")
+        fun capture(seq: Long, at: Long, truncated: Boolean = false): Boolean =
+            store.recordPageEvidence(task, 1L, "FAULT", AccessibilityTreeSnapshot(
+                window, listOf(node), 1, truncated, capturedAtEpochMs = at,
+                windowId = 7, textCapture = NodeTextCapture.NONE), seq)
+        store.observe(input.toEvent(dir.name, 1L, 100L, 100L), emptyList())
+        assertTrue(capture(1L, 101L, true))
+        assertFalse(capture(1L, 102L, true))
+        assertTrue(capture(1L, 103L))
+        assertFalse(capture(1L, 104L))
+        val firstFiles = RunIncidentEvidenceStore.pageEvidenceFiles(dir)
+        assertEquals(2, firstFiles.size)
+        val firstBytes = firstFiles.map { it.readBytes() }
+        store.observe(input.copy(eventType = "MODEL_REQUEST_FINISHED", level = RunLogLevel.INFO,
+            result = "SUCCEEDED").toEvent(dir.name, 2L, 110L, 110L), emptyList())
+        assertEquals(RunIncidentEvidencePolicy.Outcome.RESOLVED,
+            RunIncidentEvidenceStore.transactionState(File(dir, "incidents/incident-1")))
+        store.observe(input.toEvent(dir.name, 3L, 120L, 120L), emptyList())
+        assertTrue(capture(3L, 121L))
+        assertFalse(capture(3L, 122L))
+        val all = RunIncidentEvidenceStore.pageEvidenceFiles(dir)
+        assertEquals(3, all.size)
+        firstFiles.forEachIndexed { i, file -> assertArrayEquals(firstBytes[i], file.readBytes()) }
+        val second = JSONObject(all.last().readText())
+        assertEquals("incident-3", second.getJSONObject("evidence").getString("incidentId"))
+        assertEquals(3L, second.getJSONObject("evidence").getLong("triggerSequence"))
+        assertFalse(second.getJSONObject("manifest").getBoolean("dumpTruncated"))
+        assertEquals(2L, store.stats.captured)
+    }
+
     @Test fun repeatedScenesReuseContentAndPreserveFirstAndLatestProof() {
         val dir = temporary.newFolder("scene-run")
         var png = byteArrayOf(1, 2, 3)
@@ -2209,7 +2253,12 @@ class RunDiagnosticsStabilityTest {
         }
         assertEquals(16L, store.stats.captured)
         assertEquals(16L, store.stats.pageEvidenceCount)
-        assertFalse(store.hasPageEvidenceCapacity)
+        assertTrue(store.hasPageEvidenceCapacity)
+        assertFalse(store.hasPageEvidenceCapacityFor(null))
+        val next = fault(25L)
+        submit(next)
+        assertTrue(store.recordPageEvidence("task", 1L, "FAULT", snapshot(25L), 25L))
+        assertEquals(17L, store.stats.pageEvidenceCount)
         store.finish()
         store.writeNodeEvidenceStatuses(emptyMap())
         val late = JSONObject(File(directory, "incidents/incident-24/node_tree_status.json").readText())
@@ -2669,7 +2718,7 @@ class RunDiagnosticsStabilityTest {
                 ), emptyList())
             }
             assertTrue(store.stats.rejected > 0)
-            // Context evidence can fill only its 12 slots; the last four are reserved for exact faults.
+            // Context evidence remains bounded to 12; exact faults use the remaining byte budget.
             val contextLimit = 12
             for (i in 1..contextLimit) {
                 assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "REASON_$i", snapshot()))
@@ -2679,12 +2728,13 @@ class RunDiagnosticsStabilityTest {
             assertTrue(store.hasPageEvidenceCapacity)
             assertFalse(store.hasPageEvidenceCapacityFor(null))
             assertFalse(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "CONTEXT_OVER_LIMIT", snapshot()))
-            for (i in 41L..44L) {
+            for (i in 41L..45L) {
                 val tree = snapshot(at = 100L + i)
                 val fault = RunDiagnosticEvent(
                     sequence = i, eventId = "event-$i", runId = "run", taskId = "ACCOUNT_BROWSE",
                     traceId = "trace-$i", timestampEpochMs = tree.capturedAtEpochMs,
-                    elapsedRealtimeMs = i, level = RunLogLevel.WARN, category = RunLogCategory.NAVIGATION,
+                    elapsedRealtimeMs = i, level = if (i == 45L) RunLogLevel.FATAL else RunLogLevel.WARN,
+                    category = RunLogCategory.NAVIGATION,
                     component = "Test", eventType = "UNKNOWN_PAGE", message = "bounded fault",
                     reason = "UNKNOWN_PAGE", packageName = tree.window.packageName,
                     activityClass = tree.window.activityClass, windowId = tree.windowId,
@@ -2696,10 +2746,12 @@ class RunDiagnosticsStabilityTest {
                 assertTrue(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "UNKNOWN_PAGE", tree, i))
             }
             val files = RunIncidentEvidenceStore.pageEvidenceFiles(directory)
-            assertEquals(16L, store.stats.captured)
-            assertFalse(store.hasPageEvidenceCapacity)
+            assertEquals(17L, store.stats.captured)
+            assertTrue(store.hasPageEvidenceCapacity)
+            assertFalse(store.hasPageEvidenceCapacityFor(null))
             assertFalse(store.recordPageEvidence("ACCOUNT_BROWSE", 1, "OVER_LIMIT", snapshot()))
-            assertEquals(RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE, files.size)
+            assertEquals(17, files.size)
+            assertTrue(store.stats.pageEvidenceBytes <= RunIncidentEvidenceStore.MAX_RUN_PAGE_EVIDENCE_BYTES)
             assertArrayEquals(first, files.first().readBytes())
             assertTrue(files.all { it.length() <= RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES })
         }
