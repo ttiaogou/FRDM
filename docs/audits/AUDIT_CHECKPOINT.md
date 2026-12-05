@@ -5,16 +5,21 @@
 - 仓库：`ttiaogou/FRDM`；分支：`PP-DEV`；PSC-A 完成提交/当前 PSC-B 起点：`45e9ffff136f87682e6aab1c48026e7bb302b012`，远端 CI `47486887263` SUCCESS。A 阶段生产及治理文件仅以该提交事实为准；旧检查点中的 `01861bad...`、未提交 diff 及“尚无 Gradle”描述已过期。
 - A1：实际检查 SharedPreferences `commit()` 结果；启动耐久提交失败不放行，停止失败不派发并继续撤权/清理；停止提交仍同步，完全异步化 DEFERRED。异常退出后旧磁盘授权可能在进程恢复时重新采用的风险仍未解决。
 - A2/A3：复用现有 RunDiagnosticsManager 和 Momo 样本 store writer；维持 run/代次隔离与原授权门禁。对应的生产差异及规范证据见 PSC-A 提交和当时 CI。
-- 当前阶段状态：PSC-A COMPLETE；PSC-B 为进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
+- 当前阶段状态：PSC-A COMPLETE；PSC-B 已完成（修正 CI 47492514010 SUCCESS）；PSC-C 进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
 
 ## PSC-B 回复账本工作包检查点
 
-- 仓库：`ttiaogou/FRDM`；授权分支：`PP-DEV`；阶段起点 HEAD：`45e9ffff136f87682e6aab1c48026e7bb302b012`。PSC-B 首次提交的 parent 为该 SHA；截至本检查点，本地与远端已有 `1d9a31a24362fed8dfb4c14d4c69548a63f14d1d`，当前工作区仅有待提交的测试与治理纠正差异。
-- 已实施：既有两个 Repository 增加批量段队列及 compare/write/readback 路径；相同写入跳过；Coordinator 的请求账本认领、分段队列建立、发送前 SENDING 证据和重置清理移到既有后台 executor，回调复核代次、租约和新鲜 composer。发送证据读回失败不会派发手势；旧段队列冲突拒绝且不部分写入。
-- 同步边界保留：`confirmSendTransaction` 必须在返回最终确认 ID 前持久化段 SENT 与整任务 SENT，Runtime 随后才计数/返回；将其改成异步需要改动既有同步观察结果契约及其页面/租约续接链。本轮不在存储确认未获验证时推进计数，余下恢复读、收据和终态确认的同步仓储事务已识别，需在现有契约内继续证明可移出调用线程；不宣称全路径无同步 I/O。精确 SENT 和异步准入的测试证明见代码测试。账本绝对容量/安全淘汰期限没有合同，按 PSC-B DEFERRED 保留。
-- 已验证：`gradle :business:test` 全部 1048 项 PASS；`ReplyLedgerPersistenceTest` 28 项 PASS；三项 PSC-B 适用架构测试 123 项 PASS；全量架构测试 298 项 PASS；`verify_boundaries.py` PASS；Freedom `:app:assembleDebug` PASS。首轮 CI `47491686638` 的架构门禁、Freedom APK、OCR APK 均 PASS，模块测试 job FAIL；Actions 日志/附件下载被代理以 HTTP 403 阻断，故无法直接确认其全部失败项。本地复跑同一模块测试命令时复现 `AiModelFailureDiagnosticsTest.coordinatorLogsCorrelatedTechnicalFailureAndNeverAttemptsInput`：旧夹具未为新增空输入框复核提供 VERIFIED 结果；现已修正夹具并单测 PASS。随后本地所有可运行模块测试（不含需要外部 OCR 模型下载的 `:ocr-plugin:testDebugUnitTest`）PASS；`verify_gesture_behavior_results.py` PASS，`verify_business_results.py` 因 OCR 插件保护测试未运行而 BLOCKED。当地 `:ocr-plugin:prepareBundledOcrModels` 同样被代理 HTTP 403 阻断，不能把该保护门禁记作通过。Correction CI 尚待提交后运行。
-- PSC-B 首次提交实际文件：`AiReplyDraftCoordinator.kt`、`ReplyTaskRepository.kt`、`ReplySegmentTask.kt`、`LocalReplyTaskRepository.kt`、`LocalReplySegmentTaskRepository.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`ReplyLedgerPersistenceTest.kt`、`AUDIT_REGISTER.md`、本检查点；第二次仅纠正测试 fixture 和同步治理事实。当前 correction diff：`RunDiagnosticsStabilityTest.kt`、`AUDIT_REGISTER.md`、本检查点；新增/删除 0。首次提交 `1d9a31a24362fed8dfb4c14d4c69548a63f14d1d` 已推送，correction 尚未提交。
-- 下一步：复核此最小测试夹具修正、全量测试结果和治理 diff；在 PP-DEV 原子提交并推送 correction，等待新的完整 CI。CI SUCCESS 前不得进入 PSC-C。
+- 阶段起点 HEAD：`45e9ffff136f87682e6aab1c48026e7bb302b012`。PSC-B 首次提交 `1d9a31a24362fed8dfb4c14d4c69548a63f14d1d`，parent 为 A；最小 fixture 修正提交 `174b53d08529a7dd6405909e374d9afb67b40861`，parent 为首次 B 提交。Correction CI [47492514010](https://github.com/ttiaogou/FRDM/actions/runs/47492514010) SUCCESS，架构、完整模块/回归、Freedom APK、OCR APK jobs 全部通过；CodeQL 与发布按分支条件 SKIPPED。
+- 结论：阶段 B COMPLETE。未改变持久化格式、发送收据及未知结果不得重放保护。同步最终发送确认仍按契约保留；账本绝对容量/安全淘汰期限、真实 Android Keystore 与设备文件系统断电验证仍 DEFERRED/NOT_RUN。
+- 本地证据：business 全量 1048 项、回复账本持久化 28 项、架构 298 项、边界检测与 Freedom APK PASS；本地 OCR plugin 模型下载被代理 403 阻断的限制由完整 CI 双 APK/模块 job 补足。
+
+## PSC-C marker 恢复与持久化结果
+
+- 阶段起点及当前核验 HEAD：`174b53d08529a7dd6405909e374d9afb67b40861`；授权仓库 `ttiaogou/FRDM`、分支 `PP-DEV`，本地与 origin HEAD 一致，阶段开始工作区干净。
+- 已完成实现：`RunDiagnosticsManager.writeMarker` 返回真实原子替换结果，不再吞异常或在 rename 失败后直接截断旧 marker；启动活动 marker 发布失败拒绝激活运行会话；finalizer 与前进程恢复在非活动 marker 真正发布前保留失败结果。恢复入口区分无文件与读取/JSON/版本/必需字段错误；非法 marker 原样保留；事件封存、报告、计数/清单或 marker 写入失败时不将恢复误报完成。没有改变 PSC-A 授权状态所有者或增加恢复机制。
+- 风险边界：PSC-A stop 的 SharedPreferences 磁盘提交失败后，进程异常退出时旧磁盘 `true` 仍可能在进程重启恢复中再次被采用；本轮无跨格式或启动授权协议授权，未解决此风险。同步事务线程成本未在设备测量；不得宣称完全异步化。
+- 当前 diff 共 5 个既有文件：`RunDiagnosticsManager.kt`、其既有 `RunDiagnosticsStabilityTest.kt`、现有 `test_observability.py`、本检查点及台账；新增/删除文件 0。定向 app 测试 `RunDiagnosticsStabilityTest`、`ReplyLedgerPersistenceTest`、`RunSessionLifecycleProtectionTest` PASS；`business:test`、`core:test`、`app:testDebugUnitTest` PASS；全量架构测试 299 项 PASS，PSC-C 相关架构用例 118 项 PASS，`verify_boundaries.py` PASS，Freedom `:app:assembleDebug` PASS。组合构建时 OCR plugin 模型准备因代理 HTTP 403 阻断；OCR APK 与全量远端 CI 尚待。marker 原子替换的 JVM 正例和损坏 marker 保留测试 PASS；真实文件系统替换失败注入未执行。
+- 下一步：复核变更文件从目标 PP-DEV 工作树内容、确认 diff/分支与远端 HEAD 后一次原子提交并推送，等待完整 PP-DEV CI（含 OCR APK）。CI SUCCESS 前不得准入 PSC-D。
 
 ## PDC-E 补充纠正：权威状态所有权封闭
 

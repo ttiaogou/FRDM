@@ -421,7 +421,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
         // Keep filesystem marker I/O outside the manager monitor. The process run gate remains
         // closed until this transaction returns, so no business observation can consume this run.
-        writeMarker(
+        check(writeMarker(
             JSONObject()
                 .put("schemaVersion", 1)
                 .put("active", true)
@@ -431,7 +431,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 .put("processPid", Process.myPid())
                 .put("processName", if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else appContext.packageName)
                 .put("directory", runId)
-        )
+        )) { "运行诊断活动标记未能持久化；拒绝发布运行会话" }
         synchronized(this) {
             check(activeRun == null && !finalizationPending) { "诊断运行状态在启动事务期间发生变化" }
             activeRun = state
@@ -1396,7 +1396,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     }
                 }
                 writeDiagnosticManifest(state.directory, state.runId)
-                writeMarker(
+                check(writeMarker(
                     JSONObject()
                         .put("schemaVersion", 1)
                         .put("active", false)
@@ -1406,7 +1406,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                         .put("finishedAtEpochMs", finishedAt)
                         .put("result", result)
                         .put("directory", state.runId)
-                )
+                )) { "运行诊断结束标记未能持久化" }
                 runCatching { appendCompletionSummary(report) }
             } catch (error: Exception) {
                 synchronized(this) { state.writeFailures++ }
@@ -1424,7 +1424,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     )
                     writeReport(state.directory, fallback)
                     writeDiagnosticManifest(state.directory, state.runId)
-                    writeMarker(
+                    check(writeMarker(
                         JSONObject()
                             .put("schemaVersion", 1)
                             .put("active", false)
@@ -1435,7 +1435,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                             .put("result", "DIAGNOSTIC_FINALIZATION_FAILED")
                             .put("finalizationFailed", true)
                             .put("directory", state.runId)
-                    )
+                    )) { "运行诊断失败状态标记未能持久化" }
                 }
             } finally {
                 synchronized(this) {
@@ -1453,13 +1453,29 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // A live in-process owner is never a previous-process interruption.
         val canRecover = synchronized(this) { activeRun == null && finalizingRun == null }
         if (!canRecover) return false
-        if (!markerFile.isFile) return false
-        val marker = runCatching { JSONObject(markerFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return false
+        if (!markerFile.exists()) return false
+        check(markerFile.isFile) { "运行诊断标记路径不是普通文件" }
+        val markerText = try {
+            markerFile.readText(Charsets.UTF_8)
+        } catch (error: IOException) {
+            throw IllegalStateException("运行诊断标记读取失败；不得将读取错误视为无活动运行", error)
+        }
+        val marker = try {
+            JSONObject(markerText)
+        } catch (error: Exception) {
+            throw IllegalStateException("运行诊断标记格式无效；原文件已保留", error)
+        }
+        check(marker.optInt("schemaVersion", -1) == 1) { "运行诊断标记版本不受支持；原文件已保留" }
+        check(marker.has("active")) { "运行诊断标记缺少 active 状态；原文件已保留" }
+        check(marker.get("active") is Boolean) { "运行诊断标记 active 类型无效；原文件已保留" }
         if (!marker.optBoolean("active", false)) return false
-        val runId = marker.optString("runId").takeIf(String::isNotBlank) ?: return false
+        val runId = marker.optString("runId").takeIf { isSafeRunId(it) }
+            ?: throw IllegalStateException("活动运行标记缺少 runId；原文件已保留")
         val safeDirectory = File(runsDirectory, runId)
-        if (!safeDirectory.canonicalPath.startsWith(runsDirectory.canonicalPath + File.separator)) return false
-        safeDirectory.mkdirs()
+        check(safeDirectory.canonicalPath.startsWith(runsDirectory.canonicalPath + File.separator)) {
+            "活动运行标记目录越界；原文件已保留"
+        }
+        check(safeDirectory.mkdirs() || safeDirectory.isDirectory) { "活动运行证据目录不可用；原标记已保留" }
         val startedAt = marker.optLong("startedAtEpochMs", safeDirectory.lastModified())
         val finishedAt = System.currentTimeMillis()
         // The process may have stopped before the canonical compatibility file was sealed.
@@ -1471,6 +1487,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 appendRecoveryEvent(safeDirectory, runId, finishedAt, previousProcessExitEvidence(marker, startedAt, finishedAt))
             }
         }.isSuccess
+        check(sealed) { "运行事件分段封存失败；活动标记保留以便后续恢复重试" }
         val recoveredEvents = readEvents(safeDirectory)
         val incidentRecoveryFailures = RunIncidentEvidenceStore.recoverInterrupted(safeDirectory) +
             if (runCatching { writeIncidentIndex(safeDirectory) }.isSuccess) 0L else 1L
@@ -1495,7 +1512,9 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
             baseReport,
             loadHistoricalIssueCodes(excludingRunId = runId)
         )
-        writeReport(safeDirectory, report)
+        check(runCatching { writeReport(safeDirectory, report) }.isSuccess) {
+            "恢复报告写入失败；活动标记保留以便后续恢复重试"
+        }
         // A recovered process cannot recreate missing observations or late
         // callbacks. Mark those gaps in a bounded, read-only AI export.
         runCatching {
@@ -1503,9 +1522,11 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 safeDirectory, runId, startedAt, finishedAt,
                 marker.optString("mode", "UNKNOWN"), "ABORTED_UNCLEANLY")
         }
-        writeCounterSnapshot(safeDirectory, RunDiagnosticEventJsonCodec.counters(report.counters).toString())
-        writeDiagnosticManifest(safeDirectory, runId)
-        writeMarker(
+        check(runCatching {
+            writeCounterSnapshot(safeDirectory, RunDiagnosticEventJsonCodec.counters(report.counters).toString())
+            writeDiagnosticManifest(safeDirectory, runId)
+        }.isSuccess) { "恢复计数或清单写入失败；活动标记保留以便后续恢复重试" }
+        check(writeMarker(
             JSONObject()
                 .put("schemaVersion", 1)
                 .put("active", false)
@@ -1515,7 +1536,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 .put("finishedAtEpochMs", finishedAt)
                 .put("result", "ABORTED_UNCLEANLY")
                 .put("directory", runId)
-        )
+        )) { "恢复报告已生成，但非活动标记未能原子持久化；原活动标记已保留" }
         pruneHistory(runId)
         return true
     }
@@ -2422,14 +2443,19 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
     }
 
-    private fun writeMarker(json: JSONObject) {
-        runCatching {
-            val temporary = File(rootDirectory, "$MARKER_FILE.tmp")
+    private fun writeMarker(json: JSONObject): Boolean {
+        val temporary = File(rootDirectory, "$MARKER_FILE.tmp")
+        return try {
+            check(rootDirectory.isDirectory || rootDirectory.mkdirs()) { "运行诊断根目录不可用" }
             temporary.writeText(json.toString(), Charsets.UTF_8)
-            if (!temporary.renameTo(markerFile)) {
-                markerFile.writeText(json.toString(), Charsets.UTF_8)
-                temporary.delete()
-            }
+            Files.move(temporary.toPath(), markerFile.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING)
+            true
+        } catch (error: Exception) {
+            Log.e("RunDiagnosticsManager", "运行诊断标记原子写入失败；保留既有标记", error)
+            false
+        } finally {
+            if (temporary.exists()) temporary.delete()
         }
     }
 

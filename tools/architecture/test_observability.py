@@ -528,6 +528,25 @@ class ObservabilityProducerLinkageTest(unittest.TestCase):
         self.assertIn('output.toPath().toAbsolutePath().normalize()', export)
         self.assertNotIn('dispatchGesture(', business)
 
+    def test_run_marker_failures_remain_visible_and_preserve_previous_marker(self):
+        manager = (ROOT / MANAGER).read_text(encoding="utf-8")
+        begin = manager.split("fun beginRun(", 1)[1].split("fun recordStructured(", 1)[0]
+        recovery = manager.split("fun recoverPreviousRunIfNeeded(", 1)[1].split(
+            "private fun loadHistoricalIssueCodes(", 1)[0]
+        writer = manager.split("private fun writeMarker(", 1)[1].split("private fun pruneHistory(", 1)[0]
+        self.assertIn("check(writeMarker(", begin)
+        self.assertIn("Files.move(temporary.toPath(), markerFile.toPath(), StandardCopyOption.ATOMIC_MOVE", writer)
+        self.assertNotIn("markerFile.writeText", writer)
+        self.assertIn("Log.e(\"RunDiagnosticsManager\", \"运行诊断标记原子写入失败", writer)
+        self.assertIn("if (!markerFile.exists()) return false", recovery)
+        self.assertIn("运行诊断标记读取失败", recovery)
+        self.assertIn("运行诊断标记格式无效", recovery)
+        self.assertIn("活动运行标记缺少 runId", recovery)
+        self.assertIn("check(sealed)", recovery)
+        self.assertIn("恢复报告写入失败", recovery)
+        self.assertIn("恢复计数或清单写入失败", recovery)
+        self.assertIn("check(writeMarker(", recovery)
+
 class BusinessCycleBoundaryLinkageTest(unittest.TestCase):
     def test_observation_boundaries_follow_existing_owner_decisions(self):
         def read(path):

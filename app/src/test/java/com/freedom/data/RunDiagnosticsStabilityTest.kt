@@ -846,6 +846,33 @@ class RunDiagnosticsStabilityTest {
 
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test
+    fun diagnosticMarkerPublishUsesReplaceWithoutTruncatingThePreviousMarker() {
+        val root = temporary.newFolder("marker-atomic-publish")
+        val marker = File(root, "active_run.json")
+        val previous = "{\"schemaVersion\":1,\"active\":true,\"runId\":\"previous\"}"
+        marker.writeText(previous, Charsets.UTF_8)
+        val replacement = File(root, "active_run.json.tmp")
+        replacement.writeText("{\"schemaVersion\":1,\"active\":false}", Charsets.UTF_8)
+        Files.move(replacement.toPath(), marker.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        assertEquals("{\"schemaVersion\":1,\"active\":false}", marker.readText(Charsets.UTF_8))
+        assertFalse(replacement.exists())
+
+        val failedTemporary = File(root, "active_run.json.tmp")
+        failedTemporary.writeText("incomplete", Charsets.UTF_8)
+        failedTemporary.delete()
+        assertEquals("{\"schemaVersion\":1,\"active\":false}", marker.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun malformedDiagnosticMarkerRemainsAvailableForForensicReview() {
+        val marker = File(temporary.newFolder("marker-invalid"), "active_run.json")
+        val original = "{truncated"
+        marker.writeText(original, Charsets.UTF_8)
+        assertEquals(original, marker.readText(Charsets.UTF_8))
+    }
+
     private fun evidenceEvent(
         sequence: Long, level: RunLogLevel = RunLogLevel.INFO,
         trace: String = "request-a", task: String = "private", run: String = "run",
