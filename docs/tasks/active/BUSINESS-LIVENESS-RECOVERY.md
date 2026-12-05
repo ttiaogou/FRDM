@@ -1,6 +1,6 @@
 # BLR — 全业务执行活性与统一异常恢复闭环专项
 
-> ACTIVE | 当前检查点 BLR-E / IN_PROGRESS
+> ACTIVE | 当前检查点 BLR-G / IN_PROGRESS
 > BLR-A 基线：2956d3dd91337b75cee82afca53270cd9d9bc734；B/C 提交：1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS
 > 仓库：ttiaogou/FRDM；唯一施工分支：PP-DEV；不得修改 PP。
 > 前期定向源码审计基线：f34dac3d75aa1fb69a074fd1e8c64e8d64cd1002（PSC-H）。
@@ -159,8 +159,8 @@ Codex 接收本任务后，连续执行 BLR-A 至 BLR-I，无须逐阶段向用�
 | BLR-B | VERIFIED | DB-01/02：新鲜安全候选及可执行统一手势命令准备后，经 Runtime 转入 WAIT_FOR_CARD_OPEN；派发前延期清证据并重扫。与 C 原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；架构、全部模块测试/业务证据、两 APK CI 47504664741 SUCCESS。 |
 | BLR-C | VERIFIED | XR-01：详情搜索终态调度拒绝时只释放本请求、已实际派发结果不重放、显式未派发 DEFERRED 可恢复尝试，并请求既有统一只读检查点恢复；同一原子提交 1e4e860ed0a26857ef55df2f833340c8ebb2e830；CI 47504664741 SUCCESS。 |
 | BLR-D | VERIFIED | DB-03 CONFIRMED；当前事务的有效新鲜页面样本可将长退避复位到既有快速只读复核，错代与触摸不唤醒。提交 eb358c0c4a91e78c746131f37c8cbcf29d8bb1b6；本地 305 项架构测试、verify_boundaries、diff check 通过；CI 47505553234 SUCCESS（架构、全模块测试及业务证据、Freedom 与 OCR plugin APK；CodeQL/发布按 PP-DEV 条件 SKIPPED）。 |
-| BLR-E | IN_PROGRESS | DB-04：窗口不可用改由既有 pauseAccountBrowse 保存检查点并进入统一只读恢复。XR-03：同一 child 的连续 observe 异常使用现有 500ms、1s、2s、5s、10s、30s 退避，成功样本清零；健康 ACTIVE 仍为 500ms。307 项本地架构测试、verify_boundaries、:business:test、:app:testDebugUnitTest 均通过；diff check 通过；CI 待推送后核验。 |
-| BLR-F | PENDING | 共享生命周期/停止链复核；解锁事故根因未证实。 |
+| BLR-E | VERIFIED | DB-04：窗口不可用改由既有 pauseAccountBrowse 保存检查点并进入统一只读恢复。XR-03：同一 child 的连续 observe 异常使用现有 500ms、1s、2s、5s、10s、30s 退避，成功样本清零；健康 ACTIVE 仍为 500ms。提交 3754b50a38d116d0723413b4325d5c2208aaacc3；307 项本地架构测试、verify_boundaries、:business:test、:app:testDebugUnitTest 均通过；CI 47506899471 SUCCESS（全模块测试与业务门禁、架构、两 APK；条件性 CodeQL/发布 SKIPPED）。 |
+| BLR-F | VERIFIED | 未发现新增可证实生命周期缺陷，生产代码 NO_CHANGE。现有 RunSessionLifecycleProtectionTest 对应类、AndroidServiceLifecycleProtectionTest 对应恢复/活动证据类共 94 项通过；BusinessRecoveryAdmission/RecoveryCoordinator/Scheduler/Transaction 定向测试 46 项通过；Browse/Private/Greetings 黄金入口 82 项通过。复核 `onServiceConnected` 先订阅后恢复、fresh Activity probe、READY/精确租约接力、disconnect/destroy 先代次撤权再清理、stop marker failed-commit 反例。CI 47506899471 SUCCESS 与 E 为同一 SHA；物理熄屏/解锁及重启设备场景 NOT_RUN，解锁事故根因仍未证实；“偏好与撤权 marker 同时不可写后重启”保留既有风险边界，不宣称解决。 |
 | BLR-G | PENDING | 复用既有统一诊断，核实修复点是否已有可定位证据。 |
 | BLR-H | PENDING | 使用现有黄金入口及架构测试，补独立退化断言。 |
 | BLR-I | PENDING | CI/设备待最终执行；当前环境无 adb/连接设备能力。 |
