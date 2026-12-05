@@ -95,6 +95,10 @@ data class ObservedPrivateChatIdentityTarget(
 interface ChatSessionManagementPort {
     fun beginSessionManagement(): String?
 
+    /** Starts sample-run preparation without blocking page observation; callback carries the exact run directory. */
+    fun beginSessionManagementAsync(onComplete: (String?) -> Unit) =
+        onComplete(beginSessionManagement())
+
     /** Non-consuming diagnostic probe; never authorizes UI or message actions. */
     fun hasPendingIdentityReturnReinspectionRequest(): Boolean = false
 
@@ -169,6 +173,10 @@ interface ChatSessionManagementPort {
 
     /** Finalizes the current run and returns the exported ZIP path when successful. */
     fun finishSessionManagement(): String?
+
+    /** Seals only the supplied sample run; late completion cannot close a replacement run. */
+    fun finishSessionManagementAsync(expectedRunDirectory: String?, onComplete: (String?) -> Unit) =
+        onComplete(finishSessionManagement())
 
     /** Stores the visible session rows and captures their screen state before navigation. */
     fun captureSessionListSample(snapshot: ChatPageSnapshot, onComplete: (String?) -> Unit)

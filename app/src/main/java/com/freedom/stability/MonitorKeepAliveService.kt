@@ -30,13 +30,16 @@ class MonitorKeepAliveService : Service() {
         if (intent?.action == ACTION_STOP) {
             startGate.markStopped()
             val repository = FreedomApplication.root(this).monitorRepository
-            repository.addLog(
+            runCatching { repository.addLog(
                 "运行请求停止[REQUESTED]：source=MonitorKeepAliveService.ACTION_STOP；" +
                     "previousRunRequested=${repository.isRunRequested()}"
-            )
-            repository.setRunRequested(false)
-            sendBroadcast(Intent(MonitorActions.ACTION_REFRESH).setPackage(packageName))
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            ) }
+            val persisted = runCatching { repository.setRunRequested(false) }.getOrDefault(false)
+            if (!persisted) runCatching { repository.addLog(
+                "运行请求停止[NOT_DURABLE]：服务停止仍继续并通知无障碍服务撤权；异常退出后可能恢复旧磁盘授权"
+            ) }
+            runCatching { sendBroadcast(Intent(MonitorActions.ACTION_REFRESH).setPackage(packageName)) }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf(startId)
             return START_NOT_STICKY
         }

@@ -1245,7 +1245,7 @@ class PageDrivenRunAuthorizationBoundaryTest(unittest.TestCase):
         migration = (base / "data/RunModePreferences.kt").read_text(encoding="utf-8")
         runState = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/RunStatePorts.kt").read_text(encoding="utf-8")
         recovery = (base / "adapters/accessibility/android/AndroidAccessibilityServiceRecoveryCoordinator.kt").read_text(encoding="utf-8")
-        self.assertTrue("fun requestStart(): Boolean" in command and "state.setRunRequested(true)" in command)
+        self.assertTrue("fun requestStart(): Boolean" in command and "return state.setRunRequested(true)" in command)
         self.assertFalse(any(x in runState for x in ("activeMode(", "setActiveMode(", "RunModeSelectionSource")))
         self.assertFalse(any(x in coordinator for x in ("state.activeMode(", "observedMode", "pageRoutedMode", "resolveActiveModeForRestore", "onObserveCurrentPage == null")))
         self.assertNotIn("fun markPageRuntimeReady(runGeneration: Long)", coordinator)

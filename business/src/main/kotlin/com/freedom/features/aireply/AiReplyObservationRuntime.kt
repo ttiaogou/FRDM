@@ -615,6 +615,9 @@ class AiReplyObservationRuntime(
         }
     /** Archive lifecycle is independent from the optional automatic session traversal state. */
     private var sampleCaptureActive = false
+    private var sampleStartPending = false
+    private var sampleStartGeneration = 0L
+    private var sampleCaptureDirectory: String? = null
     private var sessionRunStarted = false
     /** Startup stays provisional until the first autonomous gesture is accepted by Android. */
     // Compatibility accessors keep this large coordinator readable while the executor owns the
@@ -3875,6 +3878,8 @@ class AiReplyObservationRuntime(
     }
 
     fun reset(reason: String = "未指定", preservePendingRecovery: Boolean = true) {
+        sampleStartGeneration++
+        sampleStartPending = false
         if (isPrivateFollowUpActive()) {
             privateChatFollowUpPort?.reset("PRIVATE_FOLLOW_UP_RUNTIME_RESET")
             privateMessagesTraversalTaskExecutor.clearPrivateFollowUpBinding()
@@ -3936,16 +3941,25 @@ class AiReplyObservationRuntime(
         ocrDebugBatchLimitLogged = false
         invalidatePendingMessageRead()
         if (sampleCaptureActive) {
-            val archivePath = runCatching {
-                chatSessionManagementPort.finishSessionManagement()
-            }.getOrNull()
-            if (!archivePath.isNullOrBlank()) {
-                runCatching { onLog("AI 会话管理：本次样本包已封存；ZIP=$archivePath") }
-            } else {
-                runCatching { onLog("AI 会话管理：本次样本包已停止写入；ZIP 封装失败或无可封存样本") }
+            val closingDirectory = sampleCaptureDirectory
+            runCatching {
+                chatSessionManagementPort.finishSessionManagementAsync(closingDirectory) { archivePath ->
+                    val report = {
+                        if (!archivePath.isNullOrBlank()) {
+                            onLog("AI 会话管理：本次样本包已封存；ZIP=$archivePath")
+                        } else {
+                            onLog("AI 会话管理：本次样本包已停止写入；异步封存失败或无可封存样本；原始目录保留供重试")
+                        }
+                    }
+                    runCatching { scheduler.schedule(0L) { report() } }
+                        .onFailure { runCatching { report() } }
+                }
+            }.onFailure {
+                runCatching { onLog("AI 会话管理：样本封存请求失败；原始目录保留供重试；type=${it.javaClass.simpleName}") }
             }
         }
         sampleCaptureActive = false
+        sampleCaptureDirectory = null
         sessionRunStarted = false
         pageSelectedPrivateStartupVerificationPending = false
         resetPairWake()
@@ -5112,12 +5126,13 @@ class AiReplyObservationRuntime(
     fun preparePageSelectedStartup(taskId: String): Boolean {
         require(taskId == PRIVATE_MESSAGES_TASK_ID || taskId == RECEIVED_GREETINGS_TASK_ID)
         if (!sessionRunStarted) scheduleInitialObservation(taskId)
-        return sessionRunStarted
+        return sessionRunStarted || sampleStartPending
     }
 
     fun scheduleInitialObservation() = scheduleInitialObservation(null)
 
     private fun scheduleInitialObservation(selectedTaskId: String?) {
+        if (sampleStartPending) return
         pageSelectedPrivateStartupVerificationPending = false
         pageRecoveryVerificationGate.reset(PRIVATE_STARTUP_DETAIL_OWNERSHIP_GATE)
         taskOwnership.resetCrossTaskGreetingsHandoffRetry()
@@ -5141,10 +5156,44 @@ class AiReplyObservationRuntime(
         receivedGreetingsCheckpointVerifier.reset()
         messageListCheckpointForUnified = null
         receivedGreetingsCheckpointForUnified = null
-        val directory = runCatching {
-            chatSessionManagementPort.beginSessionManagement()
-        }.getOrNull()
+        sampleStartPending = true
+        val expectedActionGeneration = sessionActionGeneration
+        val expectedRunGeneration = currentRunGeneration()
+        val startGeneration = ++sampleStartGeneration
+        val callbackThread = Thread.currentThread()
+        chatSessionManagementPort.beginSessionManagementAsync { directory ->
+            val complete = {
+                if (startGeneration != sampleStartGeneration ||
+                    expectedActionGeneration != sessionActionGeneration ||
+                    expectedRunGeneration != currentRunGeneration() || !isAiReplyActive()
+                ) {
+                    if (startGeneration == sampleStartGeneration) sampleStartPending = false
+                    if (!directory.isNullOrBlank()) {
+                        chatSessionManagementPort.finishSessionManagementAsync(directory) { }
+                    }
+                } else {
+                    sampleStartPending = false
+                    completeInitialObservation(selectedTaskId, directory)
+                }
+            }
+            if (Thread.currentThread() === callbackThread) {
+                complete()
+            } else {
+                runCatching { scheduler.schedule(0L) { complete() } }.onFailure {
+                    sampleStartPending = false
+                    onLog("AI 样本启动回调无法返回页面观察调度器；保持业务未启动并封存迟到样本目录")
+                    if (!directory.isNullOrBlank()) {
+                        chatSessionManagementPort.finishSessionManagementAsync(directory) { }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    private fun completeInitialObservation(selectedTaskId: String?, directory: String?) {
         sampleCaptureActive = !directory.isNullOrBlank()
+        sampleCaptureDirectory = directory?.takeIf(String::isNotBlank)
         sessionRunStarted = sampleCaptureActive
         if (selectedTaskId != null && !sessionRunStarted) {
             sessionManagerState = SessionManagerState.PAUSED

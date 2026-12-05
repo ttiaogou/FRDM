@@ -4936,8 +4936,8 @@ internal class MomoSocialAdapter(
             val partialRecorded = sessionComponents.sampleStore.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
             if (partialRecorded) {
                 onLog(
-                    "收到招呼列表不完整快照已归档：scope=$snapshotScopeLabel；" +
-                        "visited=${tree.visitedNodeCount}；stopReason=${tree.stopReason ?: "UNKNOWN"}；仅保存结构元数据"
+                    "收到招呼列表不完整快照已排入样本串行写入：scope=$snapshotScopeLabel；" +
+                        "visited=${tree.visitedNodeCount}；stopReason=${tree.stopReason ?: "UNKNOWN"}；仅保存结构元数据；队列受理不代表文件已提交"
                 )
             }
             val reason = tree.stopReason ?: when {
@@ -4962,9 +4962,9 @@ internal class MomoSocialAdapter(
         val nodeTreeRecorded = sessionComponents.sampleStore.recordNodeTree(tree, MomoNodeTreeCapturePriorityPolicy.classify(tree.window.activityClass))
         if (nodeTreeRecorded) {
             onLog(
-                "节点树样本已写入本次采集归档：Activity=${tree.window.activityClass}；" +
+                "节点树样本已排入本次采集归档写入队列：Activity=${tree.window.activityClass}；" +
                     "范围=$snapshotScopeLabel；" +
-                    "节点=${tree.visitedNodeCount}；截断=${tree.truncated}；格式=JSON/TXT/XML"
+                "节点=${tree.visitedNodeCount}；截断=${tree.truncated}；格式=JSON/TXT/XML；队列受理不代表文件已提交"
             )
         }
         if (!usedListSubtree) recordMomoNavigationEvidence(tree)
@@ -7635,6 +7635,27 @@ internal class MomoSocialAdapter(
         )
     }.getOrNull()
 
+    override fun beginSessionManagementAsync(onComplete: (String?) -> Unit) {
+        runCatching {
+            resetReceivedGreetingsRunState("BEGIN_RUN")
+            sessionComponents.inboxIdentity.resetForRun()
+            sessionComponents.sampleStore.beginRunAsync { directory ->
+                if (!directory.isNullOrBlank()) receivedGreetingsEntryPositionMemory.beginRun()
+                onComplete(directory)
+            }
+        }.onFailure { error ->
+            runCatching {
+                diagnostics.recordException(
+                    component = "MomoSocialAdapter",
+                    eventType = "sample_archive_begin_failed",
+                    message = "AI 会话样本归档初始化失败",
+                    error = error
+                )
+            }
+            onComplete(null)
+        }
+    }
+
     /** Called by the Service log boundary; records only while an AI collection run is open. */
     fun recordRuntimeLog(message: String) {
         sessionComponents.sampleStore.recordRuntimeLog(message)
@@ -7649,6 +7670,23 @@ internal class MomoSocialAdapter(
         resetReceivedGreetingsRunState("FINISH_RUN")
         sessionComponents.inboxIdentity.resetForRun()
         return runCatching { sessionComponents.sampleStore.finishRun() }.getOrNull()
+    }
+
+    override fun finishSessionManagementAsync(expectedRunDirectory: String?, onComplete: (String?) -> Unit) {
+        runCatching {
+            resetReceivedGreetingsRunState("FINISH_RUN")
+            sessionComponents.inboxIdentity.resetForRun()
+        }.onFailure { error ->
+            runCatching {
+                diagnostics.recordException(
+                    component = "MomoSocialAdapter",
+                    eventType = "sample_archive_finish_failed",
+                    message = "AI 会话运行状态清理失败；仍继续关闭并封存原样本目录",
+                    error = error
+                )
+            }
+        }
+        sessionComponents.sampleStore.finishRunAsync(expectedRunDirectory, onComplete)
     }
 
     override fun blockSessionIdentityKey(sessionKey: String) {

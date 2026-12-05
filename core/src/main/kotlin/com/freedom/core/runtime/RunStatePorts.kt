@@ -3,7 +3,8 @@ package com.freedom.core.runtime
 /** Persists only the user's authorization to run, independent of any business page. */
 interface RunStateRepository {
     fun isRunRequested(): Boolean
-    fun setRunRequested(requested: Boolean)
+    /** Returns false when the authorization change was not durably committed. */
+    fun setRunRequested(requested: Boolean): Boolean
 }
 
 /** Structured logging boundary; implementations decide storage and redaction. */

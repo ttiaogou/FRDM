@@ -520,7 +520,12 @@ class RunSessionCoordinator(
     fun stop(reason: String) {
         runCatching { log.append("运行请求准备停止：来源=RunSessionCoordinator.stop；原因=$reason") }
         pageRuntime?.let(::markPageStopping)
-        state.setRunRequested(false)
+        val persisted = runCatching { state.setRunRequested(false) }.getOrDefault(false)
+        if (!persisted) {
+            runCatching {
+                log.append("运行停止[AUTHORIZATION_NOT_DURABLE]：内存撤权后继续清理；磁盘授权未确认，异常退出后可能恢复旧授权")
+            }
+        }
         observedRunRequested = false
         pageTransitionInProgress = true
         try {

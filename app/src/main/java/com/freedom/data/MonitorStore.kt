@@ -42,6 +42,11 @@ object MonitorStore {
     private var displayLogsInitialized = false
     private var displayLogSequence = 0L
     private var legacyImportedThrough = 0L
+    @Volatile private var runStateInitializationStarted = false
+    @Volatile private var runStateStartupReady = false
+    @Volatile private var restoredRunReady = true
+    @Volatile private var runStartTransactionPending = false
+    @Volatile private var runStopFailClosed = false
 
     data class Snapshot(
         val app: String,
@@ -73,12 +78,46 @@ object MonitorStore {
     }
 
     /** Persisted user intent: whether monitoring should resume after a system rebind. */
-    @Synchronized
-    fun isRunning(context: Context): Boolean =
+    fun isRunning(context: Context): Boolean {
+        // Do not block accessibility observation on the authorization transaction's disk I/O.
+        // The volatile gates stay closed until diagnostics recovery/startup has completed and
+        // until a new start has both durable authorization and an active diagnostic run.
+        if (!runStateStartupReady || !restoredRunReady || runStartTransactionPending || runStopFailClosed) {
+            return false
+        }
+        return prefs(context).getBoolean(KEY_RUNNING, false)
+    }
+
+    internal fun persistedRunRequest(context: Context): Boolean =
         prefs(context).getBoolean(KEY_RUNNING, false)
 
     @Synchronized
-    fun setRunning(context: Context, running: Boolean) {
+    internal fun beginRunStateStartup() {
+        runStateInitializationStarted = true
+        runStateStartupReady = false
+        restoredRunReady = false
+        runStopFailClosed = true
+    }
+
+    @Synchronized
+    internal fun failRunStateStartup() {
+        runStateStartupReady = false
+        restoredRunReady = false
+        runStopFailClosed = true
+    }
+
+    @Synchronized
+    internal fun completeRunStateStartup(context: Context, initialized: Boolean, resumedRunReady: Boolean) {
+        val persisted = persistedRunRequest(context)
+        restoredRunReady = !persisted || resumedRunReady
+        runStopFailClosed = false
+        runStateStartupReady = initialized
+    }
+
+    @Synchronized
+    fun setRunning(context: Context, running: Boolean): Boolean {
+        if (!running) runStopFailClosed = true
+        if (running && (!runStateInitializationStarted || !runStateStartupReady)) return false
         val store = prefs(context)
         val wasRunning = store.getBoolean(KEY_RUNNING, false)
         // The user command prepares prior diagnostic finalization before entering
@@ -88,19 +127,59 @@ object MonitorStore {
             check(RunDiagnosticsManager.get(context).isReadyForRunStart()) {
                 "上一次运行诊断仍在封存"
             }
+            runStartTransactionPending = true
         }
         // Persist only user authorization; a page route is never restored from preferences.
-        store.edit().putBoolean(KEY_RUNNING, running).remove(LEGACY_ACTIVE_RUN_MODE).commit()
-        if (running && !wasRunning) {
-            RunDiagnosticsManager.get(context).beginRun(
-                mode = "PAGE_OBSERVATION"
-            )
-        } else if (!running && wasRunning) {
-            RunDiagnosticsManager.get(context).finishRun(
-                result = "STOPPED",
-                reason = "运行请求被清除；具体停止原因由任务结束前的关联日志补充"
-            )
+        val committed = runCatching {
+            store.edit().putBoolean(KEY_RUNNING, running).remove(LEGACY_ACTIVE_RUN_MODE).commit()
+        }.getOrDefault(false)
+        if (!committed) {
+            // SharedPreferences updates its process cache before commit() reports disk success.
+            // Keep the in-process dispatch gate revoked after a failed stop, and prevent a failed
+            // start from being observed as authorization. apply() here only restores that
+            // fail-closed process view; it is not reported as durable persistence.
+            store.edit().putBoolean(KEY_RUNNING, if (running) wasRunning else false).apply()
         }
+        if (running && !wasRunning) {
+            if (!committed) {
+                runStartTransactionPending = false
+                return false
+            }
+            try {
+                RunDiagnosticsManager.get(context).beginRun(mode = "PAGE_OBSERVATION")
+                restoredRunReady = true
+                runStopFailClosed = false
+            } catch (failure: Exception) {
+                // A run cannot be authorized if its diagnostic owner could not open the run.
+                // Revoke the in-memory gate immediately and only report persistence if rollback
+                // itself was durably committed.
+                store.edit().putBoolean(KEY_RUNNING, false).apply()
+                val rolledBack = runCatching {
+                    store.edit().putBoolean(KEY_RUNNING, false).remove(LEGACY_ACTIVE_RUN_MODE).commit()
+                }.getOrDefault(false)
+                if (!rolledBack) throw IllegalStateException(
+                    "运行诊断启动失败且运行授权回滚未能持久化；本进程保持撤权，异常退出后旧磁盘授权可能恢复", failure
+                )
+                throw failure
+            } finally {
+                runStartTransactionPending = false
+            }
+        } else if (!running && wasRunning) {
+            // Stop cleanup must run even when the preference commit failed. A false in-memory
+            // value closes isRunning()-based dispatch for this process; the return value still
+            // reports that disk durability was not confirmed.
+            runCatching {
+                RunDiagnosticsManager.get(context).finishRun(
+                    result = "STOPPED",
+                    reason = "运行请求被清除；具体停止原因由任务结束前的关联日志补充"
+                )
+            }
+        }
+        if (!running && committed) {
+            restoredRunReady = true
+            runStopFailClosed = false
+        }
+        return committed
     }
 
     @Synchronized

@@ -39,12 +39,14 @@ import java.util.ArrayDeque
 
 private class FakeState : RunStateRepository {
     var requested = false
+    var persistResult = true
     val writes = mutableListOf<String>()
 
     override fun isRunRequested() = requested
-    override fun setRunRequested(requested: Boolean) {
+    override fun setRunRequested(requested: Boolean): Boolean {
         this.requested = requested
         writes += "running:$requested"
+        return persistResult
     }
 }
 
@@ -82,11 +84,29 @@ class RunSessionCommandUseCaseTest {
     }
 
     @Test
+    fun requestStartDoesNotReportSuccessWhenAuthorizationCommitFails() {
+        val state = FakeState().apply { persistResult = false }
+        assertFalse(RunSessionCommandUseCase(state).requestStart())
+        assertFalse(state.requested)
+    }
+
+    @Test
     fun requestStopClearsOnlyPersistedRunIntent() {
         val state = FakeState().apply {
             requested = true
         }
         RunSessionCommandUseCase(state).requestStop()
+        assertFalse(state.requested)
+        assertEquals(listOf("running:false"), state.writes)
+    }
+
+    @Test
+    fun requestStopReportsCommitFailureAfterClearingProcessRunGate() {
+        val state = FakeState().apply {
+            requested = true
+            persistResult = false
+        }
+        assertFalse(RunSessionCommandUseCase(state).requestStop())
         assertFalse(state.requested)
         assertEquals(listOf("running:false"), state.writes)
     }
@@ -1036,6 +1056,30 @@ class RunSessionCoordinatorTest {
     }
 
     @Test
+    fun stopStillRevokesRuntimeAndCleansUpWhenAuthorizationCommitFails() {
+        val state = FakeState().apply {
+            requested = true
+            persistResult = false
+        }
+        val ai = FakeRuntime(RunMode.AI_REPLY)
+        val coordinator = RunSessionCoordinator(
+            state,
+            mapOf(ai.mode to ai),
+            RuntimeLogSink { }
+        )
+        coordinator.synchronizeRunRequest()
+        coordinator.routePageTask(ai.mode, "AI_REPLY_PRIVATE_MESSAGES")
+
+        coordinator.stop("user")
+
+        assertFalse(state.requested)
+        assertEquals(listOf("start", "stop:user"), ai.calls)
+        assertNull(coordinator.currentWriteRoute())
+        assertNull(coordinator.currentPageRuntimeSession())
+        assertEquals(2L, coordinator.currentRunGeneration())
+    }
+
+    @Test
     fun stopRevokesLeaseEvenWhenInitialStopDiagnosticFails() {
         val state = FakeState().apply { requested = true }
         val ai = FakeRuntime(RunMode.AI_REPLY)
@@ -1890,7 +1934,7 @@ class PageRecoveryHandoffTest {
     private class State : RunStateRepository {
         private var requested = true
         override fun isRunRequested() = requested
-        override fun setRunRequested(requested: Boolean) { this.requested = requested }
+        override fun setRunRequested(requested: Boolean): Boolean { this.requested = requested; return true }
     }
 
     private class Owner(

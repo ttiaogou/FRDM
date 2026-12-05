@@ -16,12 +16,17 @@ import com.freedom.application.ports.RunDiagnosticsPort
 import com.freedom.application.ports.SessionSampleArchivePort
 import com.freedom.core.accessibility.diagnostics.NodeSelectorDiagnosticsBuffer
 import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.NodePath
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 import com.freedom.features.conversation.domain.contact.ContactRowIdentity
 import com.freedom.features.conversation.domain.contact.ContactIdentityConfidence
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Explicit AI-mode sample store. Contact names, previews and OCR text are persisted only in this
@@ -43,6 +48,19 @@ internal class MomoChatSessionSampleStore(
         appContext.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS) ?: appContext.filesDir,
         "FreedomSamples"
     )
+    // One bounded serial owner preserves node-tree diff order and places the final archive seal
+    // after every accepted tree write. One extra queue slot is reserved for a seal control item.
+    private val archiveWriter = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(65),
+        { runnable -> Thread(runnable, "Freedom-MomoSampleWriter").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+    private var pendingNodeTreeWrites = 0
+    private var nodeTreeQueueRejectedCount = 0
+    private var nodeTreeAsyncRejectedCount = 0
+    private var nodeTreeWriteFailedCount = 0
+    private var nodeTreeStaleCallbackCount = 0
+    private var sampleRunGeneration = 0L
     private var runDirectory: File? = null
     private var diagnosticRunId: String? = null
     private var nextChatBatchIndex = 1
@@ -128,6 +146,12 @@ internal class MomoChatSessionSampleStore(
             "无法创建样本目录"
         }
         runDirectory = directory
+        sampleRunGeneration++
+        pendingNodeTreeWrites = 0
+        nodeTreeQueueRejectedCount = 0
+        nodeTreeAsyncRejectedCount = 0
+        nodeTreeWriteFailedCount = 0
+        nodeTreeStaleCallbackCount = 0
         diagnosticRunId = diagnostics.activeRunId()
         imageStore.resetForNewRun()
         nodeTreeStore.resetForNewRun()
@@ -167,6 +191,17 @@ internal class MomoChatSessionSampleStore(
             .put("startedAt", System.currentTimeMillis())
             .put("package", MomoAppDescriptor.PACKAGE_NAME))
         return directory.absolutePath
+    }
+
+    fun beginRunAsync(onComplete: (String?) -> Unit): Boolean = try {
+        archiveWriter.execute {
+            val result = runCatching { beginRun() }.getOrNull()
+            runCatching { onComplete(result) }
+        }
+        true
+    } catch (_: RejectedExecutionException) {
+        runCatching { onComplete(null) }
+        false
     }
 
     /** Compatibility fallback for a sample run that has no canonical diagnostic run ID. */
@@ -531,7 +566,59 @@ internal class MomoChatSessionSampleStore(
     fun recordNodeTree(
         snapshot: AccessibilityTreeSnapshot,
         priority: NodeTreeCapturePriority = NodeTreeCapturePriority.STANDARD
-    ): Boolean = nodeTreeStore.record(snapshot, priority)
+    ): Boolean {
+        val runDirectoryAtAdmission: File
+        val generationAtAdmission: Long
+        synchronized(this) {
+            if (!runAcceptingRecords) return false
+            runDirectoryAtAdmission = runDirectory ?: return false
+            generationAtAdmission = sampleRunGeneration
+            if (pendingNodeTreeWrites >= RunLogBudgetPolicy.MAX_SAMPLE_NODE_TREE_SAMPLES) {
+                nodeTreeQueueRejectedCount++
+                return false
+            }
+            pendingNodeTreeWrites++
+        }
+        val detached = try {
+            snapshot.detachedForSampleWrite()
+        } catch (_: Exception) {
+            synchronized(this) { pendingNodeTreeWrites = (pendingNodeTreeWrites - 1).coerceAtLeast(0) }
+            return false
+        }
+        return try {
+            archiveWriter.execute {
+                try {
+                    val stillOwned = synchronized(this) {
+                        sampleRunGeneration == generationAtAdmission &&
+                            runDirectory == runDirectoryAtAdmission
+                    }
+                    if (stillOwned) {
+                        val failuresBeforeWrite = nodeTreeStore.writeFailureCount
+                        val written = nodeTreeStore.record(
+                            detached,
+                            priority,
+                            admittedRunDirectory = runDirectoryAtAdmission,
+                            admissionAlreadyChecked = true
+                        )
+                        if (!written && nodeTreeStore.writeFailureCount > failuresBeforeWrite) {
+                            synchronized(this) { nodeTreeWriteFailedCount++ }
+                        }
+                    } else {
+                        synchronized(this) { nodeTreeStaleCallbackCount++ }
+                    }
+                } finally {
+                    synchronized(this) { pendingNodeTreeWrites = (pendingNodeTreeWrites - 1).coerceAtLeast(0) }
+                }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            synchronized(this) {
+                pendingNodeTreeWrites = (pendingNodeTreeWrites - 1).coerceAtLeast(0)
+                nodeTreeAsyncRejectedCount++
+            }
+            false
+        }
+    }
 
     @Synchronized
     fun blockSessionIdentityKey(sessionKey: String) {
@@ -588,6 +675,10 @@ internal class MomoChatSessionSampleStore(
                 if (eventTimelineDroppedCount > 0) add("EVENT_TIMELINE_BYTE_BUDGET_OR_ENTRY_LIMIT_REACHED")
                 if (nodeTreeStore.captureLimitReached) add("NODE_TREE_SAMPLE_LIMIT_REACHED")
                 if (nodeTreeStore.writeFailureCount > 0) add("NODE_TREE_WRITE_FAILURE")
+                if (nodeTreeQueueRejectedCount > 0) add("NODE_TREE_QUEUE_REJECTED")
+                if (nodeTreeAsyncRejectedCount > 0) add("NODE_TREE_ASYNC_ADMISSION_REJECTED")
+                if (nodeTreeWriteFailedCount > 0) add("NODE_TREE_ASYNC_WRITE_FAILED")
+                if (nodeTreeStaleCallbackCount > 0) add("NODE_TREE_STALE_RUN_CALLBACK")
                 if (archiveWriteFailureCount > 0) add("ARCHIVE_ENTRY_WRITE_FAILURE")
                 if (screenshotWriteFailureCount > 0) add("SCREENSHOT_WRITE_FAILURE")
                 if (selectorDiagnosticsDroppedCount > 0L) add("NODE_SEARCH_DIAGNOSTICS_EVICTED")
@@ -630,6 +721,10 @@ internal class MomoChatSessionSampleStore(
                     .put("sayHiPageSampleCount", metadataStore.sayHiSampleCount)
                     .put("nodeTreeCaptureLimitReached", nodeTreeStore.captureLimitReached)
                     .put("nodeTreeWriteFailureCount", nodeTreeStore.writeFailureCount)
+                    .put("nodeTreeQueueRejectedCount", nodeTreeQueueRejectedCount)
+                    .put("nodeTreeAsyncRejectedCount", nodeTreeAsyncRejectedCount)
+                    .put("nodeTreeAsyncWriteFailedCount", nodeTreeWriteFailedCount)
+                    .put("nodeTreeStaleRunCallbackCount", nodeTreeStaleCallbackCount)
                     .put("archiveWriteFailureCount", archiveWriteFailureCount)
                     .put("screenshotWriteFailureCount", screenshotWriteFailureCount)
                     .put("selectorDiagnosticCount", selectorDiagnostics.lineSequence().count { it.isNotBlank() })
@@ -681,6 +776,10 @@ internal class MomoChatSessionSampleStore(
                         .put("sayHiPageSampleCount", metadataStore.sayHiSampleCount)
                         .put("nodeTreeCaptureLimitReached", nodeTreeStore.captureLimitReached)
                         .put("nodeTreeWriteFailureCount", nodeTreeStore.writeFailureCount)
+                        .put("nodeTreeQueueRejectedCount", nodeTreeQueueRejectedCount)
+                        .put("nodeTreeAsyncRejectedCount", nodeTreeAsyncRejectedCount)
+                        .put("nodeTreeAsyncWriteFailedCount", nodeTreeWriteFailedCount)
+                        .put("nodeTreeStaleRunCallbackCount", nodeTreeStaleCallbackCount)
                         .put("archiveWriteFailureCount", archiveWriteFailureCount)
                         .put("screenshotWriteFailureCount", screenshotWriteFailureCount)
                         .put("selectorDiagnosticsDroppedCount", selectorDiagnosticsDroppedCount)
@@ -726,6 +825,10 @@ internal class MomoChatSessionSampleStore(
                     "eventTimelineDropped=$eventTimelineDroppedCount/$eventTimelineDroppedBytes bytes；" +
                     "nodeTrees=${nodeTreeStore.captureCount}；keyPageTrees=${nodeTreeStore.keyPageCount}；" +
                     "standardTrees=${nodeTreeStore.standardCount}；standardQuotaSkipped=${nodeTreeStore.standardQuotaSkippedCount}；" +
+                    "nodeTreeQueueRejected=$nodeTreeQueueRejectedCount；" +
+                    "nodeTreeAsyncRejected=$nodeTreeAsyncRejectedCount；" +
+                    "nodeTreeAsyncWriteFailed=$nodeTreeWriteFailedCount；" +
+                    "nodeTreeStaleCallback=$nodeTreeStaleCallbackCount；" +
                     "sayHiSamples=${metadataStore.sayHiSampleCount}；" +
                     "writeFailures=${archiveWriteFailureCount + nodeTreeStore.writeFailureCount + screenshotWriteFailureCount}；" +
                     "captureWarnings=${captureWarnings.joinToString(",")}",
@@ -743,6 +846,37 @@ internal class MomoChatSessionSampleStore(
             )
             runCatching { File(directory.parentFile, "${directory.name}.zip").delete() }
             null
+        }
+    }
+
+    fun finishRunAsync(expectedRunDirectory: String?, onComplete: (String?) -> Unit): Boolean {
+        if (expectedRunDirectory.isNullOrBlank()) {
+            runCatching { onComplete(null) }
+            return false
+        }
+        val generationAtClose: Long
+        synchronized(this) {
+            if (runDirectory?.absolutePath != expectedRunDirectory) {
+                runCatching { onComplete(null) }
+                return false
+            }
+            runAcceptingRecords = false
+            generationAtClose = sampleRunGeneration
+        }
+        return try {
+            archiveWriter.execute {
+                val result = synchronized(this) {
+                    if (runDirectory?.absolutePath == expectedRunDirectory &&
+                        sampleRunGeneration == generationAtClose
+                    ) finishRun() else null
+                }
+                runCatching { onComplete(result) }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            synchronized(this) { nodeTreeAsyncRejectedCount++ }
+            runCatching { onComplete(null) }
+            false
         }
     }
 
@@ -818,3 +952,17 @@ internal class MomoChatSessionSampleStore(
     private fun relativeSamplePath(path: String): String = runDirectory?.let { archivePort.relativePath(it, path) } ?: path
 
 }
+
+private fun AccessibilityTreeSnapshot.detachedForSampleWrite(): AccessibilityTreeSnapshot = copy(
+    nodes = nodes.map { node ->
+        node.copy(
+            path = NodePath(node.path.childIndices.toList()),
+            actions = node.actions.toList(),
+            captureEvidence = node.captureEvidence.copy(
+                failedFields = node.captureEvidence.failedFields.toSet(),
+                unsupportedFields = node.captureEvidence.unsupportedFields.toSet(),
+                notCapturedFields = node.captureEvidence.notCapturedFields.toSet()
+            )
+        )
+    }
+)

@@ -17,16 +17,9 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
     init {
         LegacyRunModeMigration.removeObsoleteSelection(appContext)
         MonitorStore.removeObsoleteRunMode(appContext)
-        val diagnostics = RunDiagnosticsManager.get(appContext)
-        diagnostics.recoverPreviousRunIfNeeded()
-        // If the persisted run intent survived process death, start a new diagnostic trace only
-        // after the previous process has been marked as an uncleanly ended run.
-        if (MonitorStore.isRunning(appContext)) {
-            diagnostics.beginRun(
-                mode = "PAGE_OBSERVATION",
-                resumedAfterProcessRecovery = true
-            )
-        }
+        // Construction schedules directory setup and interrupted-run recovery on the diagnostics
+        // owner's serial writer. The run gate stays closed until that owner restores diagnostics.
+        RunDiagnosticsManager.get(appContext)
     }
 
     override fun targetPackage(): String = MonitorStore.targetPackage(appContext)
@@ -36,7 +29,8 @@ class MonitorStoreRepository(context: Context) : MonitorControlRepository {
 
     override fun isRunRequested(): Boolean = MonitorStore.isRunning(appContext)
 
-    override fun setRunRequested(requested: Boolean) = MonitorStore.setRunning(appContext, requested)
+    override fun setRunRequested(requested: Boolean): Boolean =
+        MonitorStore.setRunning(appContext, requested)
 
     override fun isKeepAliveEnabled(): Boolean = MonitorStore.isKeepAliveEnabled(appContext)
 

@@ -53,10 +53,12 @@ internal class MomoChatSampleNodeTreeStore(
 
     fun record(
         snapshot: AccessibilityTreeSnapshot,
-        priority: NodeTreeCapturePriority = NodeTreeCapturePriority.STANDARD
+        priority: NodeTreeCapturePriority = NodeTreeCapturePriority.STANDARD,
+        admittedRunDirectory: File? = null,
+        admissionAlreadyChecked: Boolean = false
     ): Boolean {
-        if (!isRunAcceptingRecords()) return false
-        val directory = runDirectory() ?: return false
+        if (!admissionAlreadyChecked && !isRunAcceptingRecords()) return false
+        val directory = admittedRunDirectory ?: runDirectory() ?: return false
         val signature = MomoChatSampleDataMapper.structuralNodeTreeSignature(snapshot)
         if (signature.isBlank() || signature == lastNodeTreeSignature) return false
 

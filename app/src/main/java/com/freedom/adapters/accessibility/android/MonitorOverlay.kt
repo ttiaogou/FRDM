@@ -347,10 +347,11 @@ object MonitorOverlay {
         collapseMenu()
         runCatching {
             if (state.isRunRequested()) {
-                RunSessionCommandUseCase(state, onDiagnostic = state::addLog).requestStop()
+                val persisted = RunSessionCommandUseCase(state, onDiagnostic = state::addLog).requestStop()
                 MonitorKeepAliveService.stop(app)
                 app.sendBroadcast(Intent(MonitorActions.ACTION_REFRESH).setPackage(app.packageName))
-                state.addLog("双击悬浮按钮：已提交停止请求")
+                state.addLog(if (persisted) "双击悬浮按钮：停止授权已持久化" else
+                    "双击悬浮按钮：本进程已撤权并通知停止，但磁盘授权持久化未确认")
                 Toast.makeText(app, "正在停止运行，返回 Freedom…", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(app, "当前没有运行中的任务，返回 Freedom", Toast.LENGTH_SHORT).show()

@@ -1,5 +1,15 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PSC-A 补充施工检查点（A1 授权裁决 / A2 诊断启动 / A3 样本 I/O）
+
+- 仓库：`ttiaogou/FRDM`；唯一授权分支：`PP-DEV`；阶段起点/最近核验 HEAD：`01861bad7977af398023e47c56424ecc96717d09`；执行时本地与 origin 一致且工作区干净。当前状态：IN_PROGRESS；未提交 diff 仅属于 PSC-A，本地尚无 Gradle wrapper 或安装 Gradle/kotlinc。
+- A1 已实施但待整体验收：`MonitorStore.setRunning` 传播实际 `commit()` 结果，start 先耐久写入再启动诊断并由 volatile gate 关闭并发派发窗口；失败 start 不放行业务。stop 先关闭本进程派发、尝试同步耐久提交，失败时仍执行诊断/运行时清理并向调用者报告；失败 stop 的旧磁盘 `true` 可能在进程异常退出后恢复，风险明确保留。MainActivity start 使用现有用户命令路径内的后台线程；stop 同步 I/O保留，完全异步化因尚无可证明的异步撤权/持久化顺序而 DEFERRED，成本未作设备测量。
+- A2 已实施待验证：RunDiagnosticsManager 现有 serial writer 完成目录准备、历史 run 恢复和 OCR 中断恢复；通过现有 diagnostics port 初始化回调通知 Service，授权门闩只有恢复成功后开启。`recoverPreviousRunIfNeeded` 磁盘扫描不持有 manager 全局监视器；begin/finish 用生命周期串行锁保持顺序，marker I/O 在 manager 全局锁外，避免观察事件等待该磁盘 I/O。MonitorStoreRepository 不再同步扫描/恢复。marker 写入语义细节仍归 PSC-C。
+- A3 已实施待验证：MomoChatSessionSampleStore 的 bounded single-thread writer 承载 detached 节点树序列化/文件写入、启动及封存；节点录入绑定 run directory/generation；封存前关闭准入并在同一队列排于已接收节点写入之后。拒绝/写失败/旧代次计数进入归档 manifest，页面日志明确“入队不代表文件已提交”。实际 Runtime 使用异步 begin/finish；旧同步端口保持兼容。AI 启动仍以 archive directory 创建成功为业务启动条件。
+- 当前实际 diff 文件：MainActivity、FreedomAccessibilityService、MonitorOverlay、MomoChatSampleNodeTreeStore、MomoChatSessionSampleStore、MomoSocialAdapter、RunDiagnosticsPort、RunSessionCommandUseCase、RunSessionCoordinator、MonitorStore、MonitorStoreRepository、RunDiagnosticsManager、MonitorKeepAliveService、AppEntryAuthorityProtectionTest、RunSessionLifecycleProtectionTest、RunDiagnosticsStabilityTest、AiReplyObservationRuntime、ChatSessionManagementPort、RunStatePorts、tools/architecture/test_lifecycle_recovery.py、test_entry_authorization.py、test_observability.py、RESPONSIBILITY_MAP.md、AUDIT_REGISTER.md、AUDIT_CHECKPOINT.md；新增/删除文件：0。
+- 已执行最终 Python 验证：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` 共 298 项 PASS；`python3 tools/architecture/verify_boundaries.py --root .` PASS；`git diff --check` PASS。checkout 无 Gradle wrapper 且未安装 Gradle/kotlinc，Kotlin/Android 单测和双 APK 未本地执行；真实 PP-DEV CI 尚待提交后运行，必须等待所有必需 jobs 成功后才能进入 PSC-B。设备和线程耗时测量 NOT_RUN。
+- 下一执行位置：审阅 25 个既有文件的完整 diff，并在写入前再次确认本地/远端 PP-DEV HEAD 均为 `01861bad7977af398023e47c56424ecc96717d09`；提交并推送单一 PSC-A 原子变更，查询该 commit 的完整 CI/APK 结果。CI PASS 后转 PSC-B1；若失败，只在 PSC-A 修复并再次验证。
+
 ## PDC-E 补充纠正：权威状态所有权封闭
 
 - 阶段基线：`78631e9d41fa6d490a462d12bbfb6d9b8f26249c`；核验仓库 `ttiaogou/FRDM`、分支 `PP-DEV`、origin 与远端 HEAD 一致、工作区干净。仅处理 E-R01/E-R02，不重开 PDC-E 其他工作。

@@ -194,6 +194,19 @@ class FreedomAccessibilityService : AccessibilityService() {
             currentState = "CONNECTED",
             result = "CONNECTED"
         )
+        diagnostics.whenInitialized { initialized ->
+            mainHandler.post {
+                if (serviceReceiverRegistry.isRegistered(refreshReceiver)) {
+                    if (initialized) {
+                        // A persisted run is admitted only after startup diagnostics recovery.
+                        runSessionCoordinator.onExternalRefresh()
+                        applyTargetPackageFilter()
+                    } else {
+                        addLog("诊断启动恢复未完成；运行授权保持关闭，服务不派发业务动作")
+                    }
+                }
+            }
+        }
         addLog("无障碍服务已连接；按运行授权应用目标包名和事件类型订阅策略")
     }
 

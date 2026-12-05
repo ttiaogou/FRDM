@@ -35,7 +35,7 @@ class R09cPageWriteAuthorityTest {
     private class State : RunStateRepository {
         private var requested = true
         override fun isRunRequested() = requested
-        override fun setRunRequested(requested: Boolean) { this.requested = requested }
+        override fun setRunRequested(requested: Boolean): Boolean { this.requested = requested; return true }
     }
 
     private class Fixture {

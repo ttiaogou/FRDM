@@ -13,6 +13,8 @@ interface RunDiagnosticsPort {
     /** Readiness only; this never grants run authorization or starts another run. */
     fun isReadyForRunStart(): Boolean
     fun awaitReadyForRunStart(timeoutMillis: Long = 14_000L): Boolean
+    /** Completion notification for callers that must recheck run authorization after startup recovery. */
+    fun whenInitialized(onComplete: (Boolean) -> Unit) = onComplete(isReadyForRunStart())
     fun awaitFinalizedRun(runId: String, timeoutMillis: Long = 8_000L): Boolean
     fun latestReportText(): String
     /** Export only sealed history; the data owner prevents concurrent retention eviction. */

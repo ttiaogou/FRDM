@@ -4392,7 +4392,7 @@ class RunSessionCoordinatorFailureDiagnosticsTest {
     private class FakeState : RunStateRepository {
         var runRequestedState = false
         override fun isRunRequested() = runRequestedState
-        override fun setRunRequested(requested: Boolean) { runRequestedState = requested }
+        override fun setRunRequested(requested: Boolean): Boolean { runRequestedState = requested; return true }
     }
 
     private class FakeLog : RuntimeLogSink {

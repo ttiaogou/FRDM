@@ -113,6 +113,8 @@ class MainActivity : Activity() {
     // Activity-scoped I/O admission, not a second archive or run-state owner.
     private var archiveReadWorker: Thread? = null
     private var runStartWaitWorker: Thread? = null
+    private var runAuthorizationWorker: Thread? = null
+    private val runAuthorizationStartCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private var modelConfigurationReadWorker: Thread? = null
     @Volatile private var activityResumed = false
     private var imagePoolOperationRunning = false
@@ -313,9 +315,13 @@ class MainActivity : Activity() {
         // Accessibility is required for monitoring. The optional floating button does not
         // control whether event monitoring or an existing run session can continue.
         if (monitorRepository.isRunRequested() && !isAccessibilityEnabled()) {
-            runSessionCommands.requestStop()
+            val persisted = runSessionCommands.requestStop()
             MonitorKeepAliveService.stop(this)
-            monitorRepository.addLog(timestamp() + "  无障碍服务授权已关闭，监听已停止")
+            monitorRepository.addLog(timestamp() + if (persisted) {
+                "  无障碍服务授权已关闭，监听已停止"
+            } else {
+                "  无障碍服务授权已关闭；本进程已撤权并停止，磁盘授权持久化未确认"
+            })
         } else if (monitorRepository.isRunRequested() && monitorRepository.isKeepAliveEnabled()) {
             MonitorKeepAliveService.start(this)
         }
@@ -1746,9 +1752,19 @@ class MainActivity : Activity() {
             refreshScreen()
             return
         }
+        if (runAuthorizationWorker != null) {
+            cancelPendingRunStart()
+            monitorRepository.addLog(timestamp() + "  启动授权事务正在后台完成；已请求取消，提交完成后会立即撤权并保持业务未启动")
+            refreshScreen()
+            return
+        }
         if (monitorRepository.isRunRequested()) {
-            runSessionCommands.requestStop()
-            monitorRepository.addLog(timestamp() + "  监听已停止")
+            val persisted = runSessionCommands.requestStop()
+            monitorRepository.addLog(timestamp() + if (persisted) {
+                "  监听已停止"
+            } else {
+                "  监听已撤权并进入停止清理；磁盘授权持久化未确认"
+            })
             MonitorKeepAliveService.stop(this)
             sendRefresh()
             refreshScreen()
@@ -1952,6 +1968,7 @@ class MainActivity : Activity() {
 
     private fun cancelPendingRunStart() {
         synchronized(ocrPreflightLock) { ocrPreflight?.cancelActivation() }
+        if (runAuthorizationWorker != null) runAuthorizationStartCancelled.set(true)
         runStartWaitWorker?.interrupt()
         runStartWaitWorker = null
     }
@@ -2030,14 +2047,70 @@ class MainActivity : Activity() {
         }
         if (!prepareRunStart(ocrPreflightAttempted)) return
         val targetIntent = resolveTargetLaunchIntent(showError = true) ?: return
-        // A run authorizes observation; only a fresh page can select a business runtime.
-        val started = runCatching { runSessionCommands.requestStart() }.getOrElse { failure ->
-            monitorRepository.addLog(timestamp() + "  启动请求未完成：${failure.javaClass.simpleName}")
+        val expectedTargetPackage = monitorRepository.targetPackage()
+        if (runAuthorizationWorker != null) return
+        runAuthorizationStartCancelled.set(false)
+        lateinit var worker: Thread
+        worker = Thread({
+            // SharedPreferences commit and diagnostic run preparation are one authorization
+            // transaction. Keep both off the UI/observation dispatcher; the owner exposes no
+            // run authorization to the service until both complete.
+            var result = runCatching { runSessionCommands.requestStart() }
+            if (result.getOrDefault(false) && monitorRepository.targetPackage() != expectedTargetPackage) {
+                result = runCatching {
+                    runSessionCommands.requestStop()
+                    false
+                }
+            }
+            if (runAuthorizationStartCancelled.get() && result.getOrDefault(false)) {
+                runCatching { runSessionCommands.requestStop() }
+            }
+            runOnUiThread {
+                if (runAuthorizationWorker !== worker) return@runOnUiThread
+                runAuthorizationWorker = null
+                if (runAuthorizationStartCancelled.get() || isFinishing || isDestroyed ||
+                    !activityResumed || currentScreen != Screen.CONFIGURATION ||
+                    monitorRepository.targetPackage() != expectedTargetPackage
+                ) {
+                    if (result.getOrDefault(false) && monitorRepository.isRunRequested()) {
+                        if (monitorRepository.targetPackage() != expectedTargetPackage) {
+                            runCatching { runSessionCommands.requestStop() }
+                        } else {
+                            Thread({ runCatching { runSessionCommands.requestStop() } },
+                                "Freedom-RunAuthorizationRollback").apply { isDaemon = true }.start()
+                        }
+                    }
+                    runAuthorizationStartCancelled.set(false)
+                    return@runOnUiThread
+                }
+                val started = result.getOrElse { failure ->
+                    monitorRepository.addLog(timestamp() + "  启动请求未完成：${failure.javaClass.simpleName}")
+                    Toast.makeText(this, "运行启动未完成，请检查运行记录", Toast.LENGTH_LONG).show()
+                    refreshScreen()
+                    return@runOnUiThread
+                }
+                if (!started) {
+                    if (!monitorRepository.isRunRequested()) {
+                        monitorRepository.addLog(timestamp() + "  运行启动未授权：磁盘未确认持久化或诊断准备未完成，业务未启动")
+                        Toast.makeText(this, "运行启动未完成，请检查运行记录", Toast.LENGTH_LONG).show()
+                    }
+                    refreshScreen()
+                    return@runOnUiThread
+                }
+                completeAuthorizedRunStart(targetIntent)
+            }
+        }, "Freedom-RunAuthorization").apply { isDaemon = true }
+        runAuthorizationWorker = worker
+        runCatching { worker.start() }.onFailure { failure ->
+            runAuthorizationWorker = null
+            runAuthorizationStartCancelled.set(false)
+            monitorRepository.addLog(timestamp() + "  运行授权工作线程不可用：${failure.javaClass.simpleName}；未启动业务")
             Toast.makeText(this, "运行启动未完成，请检查运行记录", Toast.LENGTH_LONG).show()
             refreshScreen()
-            return
         }
-        if (!started) return
+    }
+
+    private fun completeAuthorizedRunStart(targetIntent: Intent) {
         val sessionLabel = "统一页面观察"
         monitorRepository.addLog(
             timestamp() + "  ${sessionLabel}已启动；通知发布权限由用户在配置页自主决定"
@@ -2059,10 +2132,10 @@ class MainActivity : Activity() {
             monitorRepository.addLog(timestamp() + "  已启动目标应用：${monitorRepository.targetPackage()}"
             )
         } catch (error: Exception) {
-            runSessionCommands.requestStop()
+            val persisted = runSessionCommands.requestStop()
             MonitorKeepAliveService.stop(this)
             monitorRepository.addLog(timestamp() + "  启动目标应用失败：${error.javaClass.simpleName}: " +
-                    (error.message ?: "无详细信息")
+                    (error.message ?: "无详细信息") + if (persisted) "；运行授权已清除" else "；本进程已撤权但磁盘授权未确认"
             )
             Toast.makeText(this, "目标应用启动失败，请检查应用是否可用", Toast.LENGTH_LONG).show()
             refreshScreen()
@@ -2284,10 +2357,14 @@ class MainActivity : Activity() {
                                 Toast.makeText(this, "运行会话已切换，请重新确认导出", Toast.LENGTH_LONG).show()
                                 return@onSuccess
                             }
-                            runSessionCommands.requestStop()
+                            val persisted = runSessionCommands.requestStop()
                             MonitorKeepAliveService.stop(this)
                             sendRefresh()
-                            monitorRepository.addLog(timestamp() + "  采集导出：用户确认停止当前运行；等待本轮样本 ZIP 完成封存")
+                            monitorRepository.addLog(timestamp() + if (persisted) {
+                                "  采集导出：用户确认停止当前运行；等待本轮样本 ZIP 完成封存"
+                            } else {
+                                "  采集导出：运行已在本进程撤权并进入停止清理，但磁盘授权持久化未确认；等待本轮样本 ZIP 完成封存"
+                            })
                             refreshScreen()
                         }
                         beginWaitingForSessionArchiveSeal(

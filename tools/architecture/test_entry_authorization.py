@@ -700,3 +700,52 @@ class HistoricalAdapterA03BoundaryTest(unittest.TestCase):
         request = root.split("fun requestIndependentPageObservation()", 1)[-1].split("val activityEvidenceReader", 1)[0]
         self.assertTrue(("if (runSessionCoordinator.isPageObservationAllowed()) entryPageObservation.requestSnapshot()" in request))
         self.assertFalse(("routePageTask(" in request))
+
+
+class RunAuthorizationPersistenceBoundaryTest(unittest.TestCase):
+    def test_start_and_stop_use_durable_commit_result_and_fail_closed_dispatch(self):
+        root = ROOT
+        store = (root / "app/src/main/java/com/freedom/data/MonitorStore.kt").read_text(encoding="utf-8")
+        command = (root / "app/src/main/java/com/freedom/application/runtime/RunSessionCommandUseCase.kt").read_text(encoding="utf-8")
+        coordinator = (root / "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt").read_text(encoding="utf-8")
+        activity = (root / "app/src/main/java/com/freedom/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("store.edit().putBoolean(KEY_RUNNING, running).remove(LEGACY_ACTIVE_RUN_MODE).commit()", store)
+        self.assertIn("if (!committed)", store)
+        self.assertIn("if (!runStateStartupReady || !restoredRunReady || runStartTransactionPending || runStopFailClosed)", store)
+        self.assertIn("if (!running) runStopFailClosed = true", store)
+        self.assertIn("runStartTransactionPending = true", store)
+        self.assertIn("runStartTransactionPending = false", store)
+        self.assertIn("return state.setRunRequested(true)", command)
+        self.assertIn("if (!persisted)", command)
+        self.assertIn("旧磁盘授权可能在重启时恢复", command)
+        stop = coordinator.split("fun stop(reason: String)", 1)[1].split("fun synchronizeRunRequest()", 1)[0]
+        self.assertIn("if (!persisted)", stop)
+        self.assertLess(stop.index("state.setRunRequested(false)"), stop.index("stopPageRuntime(reason"))
+        self.assertIn('Thread({', activity)
+        self.assertIn('}, "Freedom-RunAuthorization")', activity)
+        self.assertIn("runSessionCommands.requestStart()", activity)
+        self.assertIn("expectedTargetPackage = monitorRepository.targetPackage()", activity)
+        self.assertIn("monitorRepository.targetPackage() != expectedTargetPackage", activity)
+        self.assertIn("if (runAuthorizationWorker != null)", activity)
+        self.assertIn("private fun completeAuthorizedRunStart(targetIntent: Intent)", activity)
+
+    def test_diagnostics_recovery_is_the_only_startup_gate_for_persisted_intent(self):
+        root = ROOT
+        manager = (root / "app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt").read_text(encoding="utf-8")
+        repository = (root / "app/src/main/java/com/freedom/data/MonitorStoreRepository.kt").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt").read_text(encoding="utf-8")
+        self.assertIn("writer.execute {", manager)
+        self.assertIn("recoverPreviousRunIfNeeded()", manager)
+        self.assertIn("MonitorStore.persistedRunRequest(appContext)", manager)
+        self.assertIn("MonitorStore.completeRunStateStartup(", manager)
+        self.assertIn("override fun whenInitialized(onComplete: (Boolean) -> Unit)", manager)
+        self.assertNotIn("@Synchronized\n    fun recoverPreviousRunIfNeeded()", manager)
+        begin = manager.split("fun beginRun(mode: String", 1)[1].split("/** Records a redacted free-text log", 1)[0]
+        self.assertIn("synchronized(runLifecycleLock)", begin)
+        self.assertLess(begin.index("writeMarker("), begin.index("synchronized(this) {\n            check(activeRun == null"))
+        self.assertIn("if (!stillRequested && activeRun != null)", manager)
+        init = repository.split("init {", 1)[1].split("override fun targetPackage()", 1)[0]
+        self.assertIn("RunDiagnosticsManager.get(appContext)", init)
+        self.assertNotIn("recoverPreviousRunIfNeeded", init)
+        self.assertIn("diagnostics.whenInitialized { initialized ->", service)
+        self.assertIn("runSessionCoordinator.onExternalRefresh()", service)

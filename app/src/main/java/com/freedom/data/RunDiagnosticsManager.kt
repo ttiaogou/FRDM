@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import android.os.Looper
+import android.util.Log
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.SynchronousQueue
 
@@ -210,6 +211,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     private val incidentHistory = RunIncidentHistoryStore(File(rootDirectory, RunIncidentHistoryStore.DIRECTORY))
     private val markerFile = File(rootDirectory, MARKER_FILE)
     private val historyLock = Any()
+    /** Serializes begin/finish transitions without blocking diagnostic event methods during disk I/O. */
+    private val runLifecycleLock = Any()
     private val finishScheduler = createRunDiagnosticsFinishScheduler()
     // One in-flight platform capture, no backlog of stale screenshots. The
     // existing diagnostic writer remains the only evidence-file owner.
@@ -227,13 +230,77 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     @Volatile private var activeRun: ActiveRun? = null
     @Volatile private var finalizingRun: ActiveRun? = null
     @Volatile private var finalizationPending: Boolean = false
+    @Volatile private var initializationSucceeded = false
+    private val initializationLatch = CountDownLatch(1)
+    private val initializationCallbacks = mutableListOf<(Boolean) -> Unit>()
 
     init {
-        rootDirectory.mkdirs()
-        runsDirectory.mkdirs()
-        ocrTestRoot.mkdirs()
-        recoverPreviousRunIfNeeded()
-        runCatching { writer.execute { recoverInterruptedOcrTests() } }
+        MonitorStore.beginRunStateStartup()
+        runCatching {
+            writer.execute {
+                var startupSucceeded = false
+                var resumedRunReady = false
+                try {
+                    check(rootDirectory.mkdirs() || rootDirectory.isDirectory) { "无法创建诊断根目录" }
+                    check(runsDirectory.mkdirs() || runsDirectory.isDirectory) { "无法创建诊断运行目录" }
+                    check(ocrTestRoot.mkdirs() || ocrTestRoot.isDirectory) { "无法创建 OCR 诊断目录" }
+                    recoverPreviousRunIfNeeded()
+                    recoverInterruptedOcrTests()
+                    if (MonitorStore.persistedRunRequest(appContext)) {
+                        beginRun(mode = "PAGE_OBSERVATION", resumedAfterProcessRecovery = true)
+                        // A stop can race startup recovery. The stop command shares the lifecycle
+                        // lock and, if it committed first, this recheck prevents publishing a
+                        // diagnostic-only run after user authorization has already been cleared.
+                        val stillRequested = MonitorStore.persistedRunRequest(appContext)
+                        resumedRunReady = stillRequested && activeRun != null
+                        if (!stillRequested && activeRun != null) {
+                            finishRun(result = "STOPPED", reason = "启动恢复期间运行授权已清除")
+                        }
+                        if (stillRequested) check(resumedRunReady) { "进程恢复后的诊断运行未建立" }
+                    }
+                    startupSucceeded = true
+                } catch (error: Exception) {
+                    Log.e("RunDiagnosticsManager", "诊断启动恢复失败；运行授权保持关闭", error)
+                } finally {
+                    val ready = runCatching {
+                        MonitorStore.completeRunStateStartup(
+                            appContext,
+                            initialized = startupSucceeded,
+                            resumedRunReady = resumedRunReady
+                        )
+                    }.onFailure { error ->
+                        Log.e("RunDiagnosticsManager", "运行授权启动门闩无法完成；继续 fail-closed", error)
+                        MonitorStore.failRunStateStartup()
+                    }.isSuccess && startupSucceeded
+                    initializationSucceeded = ready
+                    completeInitialization(ready)
+                }
+            }
+        }.onFailure { error ->
+            Log.e("RunDiagnosticsManager", "诊断启动工作未能排队；运行授权保持关闭", error)
+            MonitorStore.failRunStateStartup()
+            completeInitialization(false)
+        }
+    }
+
+    private fun completeInitialization(succeeded: Boolean) {
+        val callbacks = synchronized(this) {
+            initializationSucceeded = succeeded
+            initializationLatch.countDown()
+            initializationCallbacks.toList().also { initializationCallbacks.clear() }
+        }
+        callbacks.forEach { callback -> runCatching { callback(succeeded) } }
+    }
+
+    override fun whenInitialized(onComplete: (Boolean) -> Unit) {
+        val completed = synchronized(this) {
+            if (initializationLatch.count == 0L) initializationSucceeded
+            else {
+                initializationCallbacks += onComplete
+                null
+            }
+        }
+        if (completed != null) runCatching { onComplete(completed) }
     }
 
     /** Returns the diagnostic run currently accepting events, for pairing with sample archives. */
@@ -256,11 +323,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         // A sample archive is only exportable after its task stopped. If the diagnostic manager
         // has already received that stop request but its fallback timer has not fired yet, ask it
         // to run the idempotent finalizer now so the paired report is available in this export.
-        if (shouldRequestFinalization) synchronized(this) {
-            // The original run may have been detached while the export worker
-            // was waking up. Never issue a stop against a replacement run.
-            if (activeRun === state && state.finishRequested) finishRun()
-        }
+        if (shouldRequestFinalization) finishRunForState(state)
         val completed = runCatching { state.finishLatch.await(timeoutMillis, TimeUnit.MILLISECONDS) }
             .getOrDefault(false)
         if (!completed) return false
@@ -280,17 +343,28 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     @Synchronized
     override fun isReadyForRunStart(): Boolean =
-        activeRun?.finishRequested != true && !finalizationPending
+        initializationSucceeded && activeRun?.finishRequested != true && !finalizationPending
 
     override fun awaitReadyForRunStart(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0L)
         check(Looper.myLooper() != Looper.getMainLooper()) { "诊断封存等待必须在工作线程执行" }
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val initialized = try {
+            initializationLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!initialized || !initializationSucceeded) return false
         val state = synchronized(this) {
             activeRun?.takeIf { it.finishRequested } ?: finalizingRun
         }
         if (state != null) {
+            val remainingMillis = TimeUnit.NANOSECONDS.toMillis(
+                (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
+            )
             val completed = try {
-                state.finishLatch.await(timeoutMillis, TimeUnit.MILLISECONDS)
+                state.finishLatch.await(remainingMillis, TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 false
@@ -300,59 +374,67 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         return isReadyForRunStart()
     }
 
-    fun beginRun(mode: String, resumedAfterProcessRecovery: Boolean = false): String {
+    fun beginRun(mode: String, resumedAfterProcessRecovery: Boolean = false): String =
+        synchronized(runLifecycleLock) lifecycle@{
         // Do not wait for a previous writer/finalizer from the UI or while the
         // caller holds MonitorStore's lock. The start UI performs readiness
         // waiting before publishing run intent. Other callers must be ready.
-        return synchronized(this) {
+        val existing = synchronized(this) state@{
             activeRun?.let {
                 check(!it.finishRequested) { "上一次诊断报告仍在收尾，无法复用已关闭的运行会话" }
-                return@synchronized it.runId
+                return@state it.runId
             }
             check(!finalizationPending) { "上一次诊断报告仍在封存，请勿并发启动新任务" }
-            // A stale marker is recovered before a new run can overwrite it.
-            recoverPreviousRunIfNeeded()
-            val runId = "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
-            val directory = File(runsDirectory, runId)
-            check(directory.mkdirs() || directory.isDirectory) { "无法创建运行诊断目录" }
-            val state = ActiveRun(
-                runId = runId,
-                processSessionId = processSessionId,
-                mode = mode.ifBlank { "UNKNOWN" },
-                startedAt = System.currentTimeMillis(),
-                directory = directory,
-                incidentStore = RunIncidentEvidenceStore(
-                    directory,
-                    RunDiagnosticEventJsonCodec::encode,
-                    captureScreenshot = { event ->
-                        incidentScreenshotCapture?.invoke(event)
-                            ?: throw RunIncidentEvidenceStore.ScreenshotUnavailable(
-                                if (incidentScreenshotCapture == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
-                            )
-                    },
-                    submitScreenshot = { task ->
-                        try {
-                            screenshotWorker.execute(task)
-                            true
-                        } catch (_: RejectedExecutionException) {
-                            false
-                        }
-                    },
-                    onScreenshotReady = { scheduleScreenshotCommit(runId) }
-                )
+            null
+        }
+        if (existing != null) return@lifecycle existing
+        // Startup recovery owns stale markers and runs on this manager's serial writer before
+        // readiness is published; never rescan historical evidence on a start/observation path.
+        val runId = "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
+        val directory = File(runsDirectory, runId)
+        check(directory.mkdirs() || directory.isDirectory) { "无法创建运行诊断目录" }
+        val state = ActiveRun(
+            runId = runId,
+            processSessionId = processSessionId,
+            mode = mode.ifBlank { "UNKNOWN" },
+            startedAt = System.currentTimeMillis(),
+            directory = directory,
+            incidentStore = RunIncidentEvidenceStore(
+                directory,
+                RunDiagnosticEventJsonCodec::encode,
+                captureScreenshot = { event ->
+                    incidentScreenshotCapture?.invoke(event)
+                        ?: throw RunIncidentEvidenceStore.ScreenshotUnavailable(
+                            if (incidentScreenshotCapture == null) "NO_ANDROID_CAPTURE_PROVIDER" else "CAPTURE_CALLBACK_EMPTY"
+                        )
+                },
+                submitScreenshot = { task ->
+                    try {
+                        screenshotWorker.execute(task)
+                        true
+                    } catch (_: RejectedExecutionException) {
+                        false
+                    }
+                },
+                onScreenshotReady = { scheduleScreenshotCommit(runId) }
             )
+        )
+        // Keep filesystem marker I/O outside the manager monitor. The process run gate remains
+        // closed until this transaction returns, so no business observation can consume this run.
+        writeMarker(
+            JSONObject()
+                .put("schemaVersion", 1)
+                .put("active", true)
+                .put("runId", runId)
+                .put("mode", state.mode)
+                .put("startedAtEpochMs", state.startedAt)
+                .put("processPid", Process.myPid())
+                .put("processName", if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else appContext.packageName)
+                .put("directory", runId)
+        )
+        synchronized(this) {
+            check(activeRun == null && !finalizationPending) { "诊断运行状态在启动事务期间发生变化" }
             activeRun = state
-            writeMarker(
-                JSONObject()
-                    .put("schemaVersion", 1)
-                    .put("active", true)
-                    .put("runId", runId)
-                    .put("mode", state.mode)
-                    .put("startedAtEpochMs", state.startedAt)
-                    .put("processPid", Process.myPid())
-                    .put("processName", if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else appContext.packageName)
-                    .put("directory", runId)
-            )
             recordInternal(
                 state,
                 RunDiagnosticEvent(
@@ -373,8 +455,8 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                 ),
                 allowDedup = false
             )
-            runId
         }
+        runId
     }
 
     /** Records a redacted free-text log as a structured diagnostic event. */
@@ -1179,31 +1261,41 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
         )
     }
 
-    @Synchronized
     fun finishRun(result: String = "STOPPED", reason: String? = null) {
-        val state = activeRun ?: return
-        if (state.finishRequested) {
-            if (result != "STOPPED") state.finishResult = result
-            if (!reason.isNullOrBlank()) state.finishReason = reason
-            // The owning service calls this after runtime cleanup; cancel the fallback timer so
-            // the report cannot seal before the runtime/archive cleanup has appended its evidence.
-            if (!state.immediateFinalizationScheduled) {
-                state.immediateFinalizationScheduled = true
-                state.fallbackFinishFuture?.cancel(false)
-                state.fallbackFinishFuture = null
-                finishScheduler.execute { finalizeRequestedRun(state) }
+        finishRunForState(expectedState = null, result = result, reason = reason)
+    }
+
+    private fun finishRunForState(
+        expectedState: ActiveRun?,
+        result: String = "STOPPED",
+        reason: String? = null
+    ) = synchronized(runLifecycleLock) lifecycle@{
+        synchronized(this) state@{
+            val state = activeRun ?: return@state
+            if (expectedState != null && state !== expectedState) return@state
+            if (state.finishRequested) {
+                if (result != "STOPPED") state.finishResult = result
+                if (!reason.isNullOrBlank()) state.finishReason = reason
+                // The owning service calls this after runtime cleanup; cancel the fallback timer so
+                // the report cannot seal before the runtime/archive cleanup has appended its evidence.
+                if (!state.immediateFinalizationScheduled) {
+                    state.immediateFinalizationScheduled = true
+                    state.fallbackFinishFuture?.cancel(false)
+                    state.fallbackFinishFuture = null
+                    finishScheduler.execute { finalizeRequestedRun(state) }
+                }
+                return@state
             }
-            return
+            state.finishRequested = true
+            state.finishResult = result
+            state.finishReason = reason
+            // Fallback for cases where the AccessibilityService is unavailable to receive refresh.
+            state.fallbackFinishFuture = finishScheduler.schedule(
+                { finalizeRequestedRun(state) },
+                15_000,
+                TimeUnit.MILLISECONDS
+            )
         }
-        state.finishRequested = true
-        state.finishResult = result
-        state.finishReason = reason
-        // Fallback for cases where the AccessibilityService is unavailable to receive refresh.
-        state.fallbackFinishFuture = finishScheduler.schedule(
-            { finalizeRequestedRun(state) },
-            15_000,
-            TimeUnit.MILLISECONDS
-        )
     }
 
     private fun finalizeRequestedRun(state: ActiveRun) {
@@ -1357,10 +1449,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
     }
 
     /** Idempotent recovery: an active marker from a previous process becomes an interrupted run. */
-    @Synchronized
     fun recoverPreviousRunIfNeeded(): Boolean {
         // A live in-process owner is never a previous-process interruption.
-        if (activeRun != null || finalizingRun != null) return false
+        val canRecover = synchronized(this) { activeRun == null && finalizingRun == null }
+        if (!canRecover) return false
         if (!markerFile.isFile) return false
         val marker = runCatching { JSONObject(markerFile.readText(Charsets.UTF_8)) }.getOrNull() ?: return false
         if (!marker.optBoolean("active", false)) return false

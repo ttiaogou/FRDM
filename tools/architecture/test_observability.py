@@ -178,6 +178,42 @@ class TypedDiagnosticIngressTest(unittest.TestCase):
         self.assertIn("onDiagnostic = { message -> emitDiagnostic(message, requestId) }", ocr)
 
 
+class AsynchronousSampleArchiveBoundaryTest(unittest.TestCase):
+    def test_node_tree_queue_is_bounded_detached_run_scoped_and_sealed_after_admitted_writes(self):
+        store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt")
+        adapter = read("app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt")
+        node_store = read("app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleNodeTreeStore.kt")
+        self.assertIn("ArrayBlockingQueue(65)", store)
+        self.assertIn("Thread(runnable, \"Freedom-MomoSampleWriter\")", store)
+        self.assertIn("MAX_SAMPLE_NODE_TREE_SAMPLES", store)
+        self.assertIn("snapshot.detachedForSampleWrite()", store)
+        self.assertIn("sampleRunGeneration == generationAtAdmission", store)
+        self.assertIn("admittedRunDirectory = runDirectoryAtAdmission", store)
+        self.assertIn("NODE_TREE_ASYNC_ADMISSION_REJECTED", store)
+        self.assertIn("NODE_TREE_ASYNC_WRITE_FAILED", store)
+        self.assertIn("NODE_TREE_STALE_RUN_CALLBACK", store)
+        self.assertIn("NODE_TREE_QUEUE_REJECTED", store)
+        enqueue = store.split("fun recordNodeTree(\n", 1)[1].split("@Synchronized\n    fun blockSessionIdentityKey", 1)[0]
+        self.assertIn("archiveWriter.execute", enqueue)
+        self.assertNotIn("已写入本次采集归档", adapter)
+        self.assertIn("队列受理不代表文件已提交", adapter)
+        finish = store.split("fun finishRunAsync(", 1)[1].split("private fun appendEventTimelineRecord", 1)[0]
+        self.assertLess(finish.index("runAcceptingRecords = false"), finish.index("archiveWriter.execute"))
+        self.assertIn("generationAtClose", finish)
+        self.assertIn("admissionAlreadyChecked = true", store)
+        self.assertIn("snapshot", node_store)
+
+    def test_ai_runtime_keeps_sample_archive_success_as_business_start_gate(self):
+        runtime = read("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt")
+        adapter = read("app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt")
+        prepare = runtime.split("fun preparePageSelectedStartup(taskId: String)", 1)[1].split("fun scheduleInitialObservation()", 1)[0]
+        self.assertIn("return sessionRunStarted || sampleStartPending", prepare)
+        self.assertIn("completeInitialObservation(selectedTaskId, directory)", runtime)
+        self.assertIn("sessionRunStarted = sampleCaptureActive", runtime)
+        self.assertIn("if (!runtime().preparePageSelectedStartup(taskId)) return false", adapter)
+        self.assertIn("保持运行授权并等待新鲜入口复查", runtime)
+
+
 class RetiredNodeZipEntryTest(unittest.TestCase):
     def test_retired_zip_has_no_production_reference(self):
         retired = re.compile(r"\b(?:launchNodeDumpExport|exportNodeDumpArchive|pendingNodeDumpExportFile|REQUEST_EXPORT_NODE_DUMP)\b|LatestAccessibilityNodeDump\s*\.\s*createArchive\s*\(|Freedom-Node-Dump-|导出最近节点预览 ZIP")
