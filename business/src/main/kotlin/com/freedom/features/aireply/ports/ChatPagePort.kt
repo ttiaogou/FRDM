@@ -176,6 +176,15 @@ interface ChatPagePort {
      */
     fun isReceivedGreetingsNavigationAwaitingPageEvidence(snapshot: ChatPageSnapshot): Boolean = false
 
+    /** Current, actually dispatched greeting-row visit can recheck the destination's identity
+     * through the existing identity-only child transaction. This grants neither OCR admission
+     * nor UI authority; the task-owned step must revalidate it. */
+    fun isReceivedGreetingsDetailIdentityRecheckReady(snapshot: ChatPageSnapshot): Boolean = false
+
+    /** Read-only exact-visit proof of a successfully returned destination identity child.
+     * Used only with the existing independent DETAIL_READY and business admission gates. */
+    fun isReceivedGreetingsDetailIdentityRecheckVerified(snapshot: ChatPageSnapshot): Boolean = false
+
     /** Read-only, current-window evidence of an existing unverified row visit requiring isolation.
      * It grants neither OCR admission nor UI authority; the original adapter step revalidates both. */
     fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean = false

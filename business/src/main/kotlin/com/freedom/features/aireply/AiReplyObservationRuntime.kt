@@ -2167,14 +2167,20 @@ class AiReplyObservationRuntime(
                 receivedGreetingsTaskActive &&
                 ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
-                previous != null && previous.packageName == targetPackage() &&
-                (previous.pageKind == ChatPageKind.NON_CHAT ||
-                    (previous.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
-                        receivedGreetingsTaskFlow.greetingChatBinding == null &&
-                        hasOffscreenGreetingChatLocators(previous) &&
-                        previous.conversationIdentityKey() == inspection.conversationIdentityKey())) &&
                 inspection.packageName == targetPackage() &&
                 inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                ((previous != null && previous.packageName == targetPackage() &&
+                    (previous.pageKind == ChatPageKind.NON_CHAT ||
+                        (previous.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+                            receivedGreetingsTaskFlow.greetingChatBinding == null &&
+                            hasOffscreenGreetingChatLocators(previous) &&
+                            previous.conversationIdentityKey() == inspection.conversationIdentityKey()))) ||
+                    // A destination identity child returns to a new page generation. Its
+                    // exact visit/return evidence, not the previous cached snapshot, proves
+                    // this transition still belongs to the original greeting.
+                    (receivedGreetingsTaskFlow.greetingChatBinding == null &&
+                        runCatching { chatPagePort.isReceivedGreetingsDetailIdentityRecheckVerified(inspection) }
+                            .getOrDefault(false))) &&
                 inspectGreetingChatAdmission(inspection, requireDetailReady = true) is GreetingChatAdmission.Ready
         // A region refresh may clear the previous snapshot's node locators without
         // leaving the chat. Use the existing binding and fresh identity/window/lease
@@ -2183,9 +2189,9 @@ class AiReplyObservationRuntime(
             activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 greetingBindingRejectReason(inspection) == null
-        // A structurally confirmed chat with unverified click-source evidence belongs to
-        // the original greeting's isolation transaction, not to the OCR/binding path.
-        val unverifiedGreetingDetailReturnTransition =
+        // A structurally confirmed, unbound chat can belong to the current greeting's
+        // identity-only recheck or its isolation step, never automatically to OCR/binding.
+        val unboundGreetingDetailNavigation =
             activeTaskId == RECEIVED_GREETINGS_TASK_ID && sessionRunStarted &&
                 receivedGreetingsTaskActive && ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
                 !recoveryContext.pending && !awaitingNormalInboxAfterGreetingsReturn &&
@@ -2193,10 +2199,14 @@ class AiReplyObservationRuntime(
                 receivedGreetingsTaskFlow.greetingChatBinding == null &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
                 inspection.packageName == targetPackage() &&
-                inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
-                runCatching { chatPagePort.isReceivedGreetingsUnverifiedDetailReturnReady(inspection) }.getOrDefault(false)
+                inspection.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE
+        val greetingDetailIdentityRecheckTransition = unboundGreetingDetailNavigation &&
+            runCatching { chatPagePort.isReceivedGreetingsDetailIdentityRecheckReady(inspection) }.getOrDefault(false)
+        val unverifiedGreetingDetailReturnTransition = unboundGreetingDetailNavigation &&
+            !greetingDetailIdentityRecheckTransition &&
+            runCatching { chatPagePort.isReceivedGreetingsUnverifiedDetailReturnReady(inspection) }.getOrDefault(false)
         val receivedGreetingsWorkflowTransition =
-            unverifiedGreetingDetailReturnTransition || receivedGreetingsEntryCardTransition ||
+            greetingDetailIdentityRecheckTransition || unverifiedGreetingDetailReturnTransition || receivedGreetingsEntryCardTransition ||
                 receivedGreetingsIdentityProfileTransition ||
                 receivedGreetingsChatDetailTransition ||
                 activeReceivedGreetingsChatDetail
@@ -3048,12 +3058,17 @@ class AiReplyObservationRuntime(
         }
 
         if (sessionRunStarted && receivedGreetingsTaskActive && !verifiedGreetingsInboxReturn) {
-            if (unverifiedGreetingDetailReturnTransition) {
-                if (!ensureAndroidRecoveryReady(inspection, "GREETING_UNVERIFIED_DETAIL_RETURN")) return
-                // Only the existing adapter transaction may act. Do not enter message
-                // reads, bind a conversation, start a draft, or mark a row completed here.
+            if (greetingDetailIdentityRecheckTransition || unverifiedGreetingDetailReturnTransition) {
+                val stage = if (greetingDetailIdentityRecheckTransition) "GREETING_DETAIL_IDENTITY_RECHECK"
+                    else "GREETING_UNVERIFIED_DETAIL_RETURN"
+                if (!ensureAndroidRecoveryReady(inspection, stage)) return
+                // Only the existing task-owned adapter transaction may act. The identity
+                // child or isolation step cannot bind a conversation, read messages, start
+                // a draft, write a send receipt or advance the original row.
                 receivedGreetingsTaskFlow.performInitialIdleStep()
-                onLog("收到招呼业务导航[UNVERIFIED_DETAIL_ISOLATION]：保留原用户行与租约；执行现有安全回退步骤，不进入OCR")
+                onLog(if (greetingDetailIdentityRecheckTransition)
+                    "收到招呼业务导航[DETAIL_IDENTITY_RECHECK]：保留原用户行与租约；独立采集当前聊天平台身份，不进入OCR"
+                else "收到招呼业务导航[UNVERIFIED_DETAIL_ISOLATION]：保留原用户行与租约；执行现有安全回退步骤，不进入OCR")
                 scheduleFullInspectionAfter(RECEIVED_GREETINGS_NAVIGATION_RECHECK_DELAY_MS)
                 return
             }

@@ -163,6 +163,7 @@ internal enum class InboxIdentityCaptureStage {
  */
 internal sealed interface InboxIdentityAnchor {
     val displayName: String
+    val taskId: String get() = "AI_REPLY_PRIVATE_MESSAGES"
     fun opaqueKey(): String
     fun matches(candidate: ChatListCandidateSnapshot): Boolean = false
 }
@@ -171,10 +172,12 @@ internal data class ObservedDetailIdentityAnchor(
     override val displayName: String,
     val sourceWindow: WindowRef,
     val runGeneration: Long,
-    val visitToken: String
+    val visitToken: String,
+    override val taskId: String = "AI_REPLY_PRIVATE_MESSAGES"
 ) : InboxIdentityAnchor {
     override fun opaqueKey(): String = listOf(
-        "OBSERVED_DETAIL", sourceWindow.packageName, sourceWindow.windowId,
+        if (taskId == "AI_REPLY_RECEIVED_GREETINGS") "GREETING_DETAIL" else "OBSERVED_DETAIL",
+        sourceWindow.packageName, sourceWindow.windowId,
         sourceWindow.generation, runGeneration, visitToken
     ).joinToString("|").let(::sha256IdentityAnchor)
 
@@ -423,7 +426,7 @@ internal class MomoInboxIdentityCaptureState(
                 displayName = pending.anchor.displayName,
                 platformUserId = pending.platformUserId,
                 anchorKey = anchorKey,
-                taskId = "AI_REPLY_PRIVATE_MESSAGES",
+                taskId = pending.anchor.taskId,
                 onLog = onLog
             )
         } else null

@@ -530,6 +530,92 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun missingGreetingClickSourceRequiresCompletedDispatchAndIndependentDestinationIdentity() {
+        val missing = ActionTargetEvidence.MISSING
+        val conflict = ActionTargetEvidence.CONFLICT
+        val verified = ActionTargetEvidence.VERIFIED
+        fun admits(source: ActionTargetEvidence = missing, visit: Boolean = true,
+            dispatched: Boolean = true, completed: Boolean = true, original: Boolean = true,
+            header: Boolean = true, windowCurrent: Boolean = true,
+            recheckRequired: Boolean = true, independent: Boolean = true
+        ): Boolean {
+            val visitEvidence = MomoSayHiRowClickHitPolicy.mayAcceptVisitEvidence(
+                source, visit, dispatched, completed, original, recheckRequired, independent
+            )
+            return MomoSayHiRowClickHitPolicy.mayAdmitChatDestination(visitEvidence, header, windowCurrent)
+        }
+        assertTrue(admits())
+        assertFalse(admits(independent = false))
+        assertFalse(admits(completed = false))
+        assertFalse(admits(dispatched = false))
+        assertFalse(admits(visit = false))
+        assertFalse(admits(original = false))
+        assertFalse(admits(header = false))
+        assertFalse(admits(windowCurrent = false))
+        assertFalse(admits(source = conflict))
+        // A late source event cannot override an already-required but failed identity recheck.
+        assertFalse(admits(source = verified, independent = false))
+        // The accepted-source normal lane remains intact. No extra profile visit.
+        assertTrue(admits(source = verified, recheckRequired = false, independent = false))
+        assertFalse(admits(source = verified, recheckRequired = false, header = false))
+        assertFalse(admits(source = missing, recheckRequired = false, independent = false))
+        assertFalse(MomoSayHiRowClickHitPolicy.mayAccept(false, missing))
+    }
+
+    @Test
+    fun greetingDestinationIdentityChildUsesExactVisitAndOriginalReturnReceipt() {
+        val contacts = mutableMapOf<String, ContactProfile>()
+        var nextId = 0
+        val repository = object : ConversationRepository {
+            override fun findContactsByIdentityKeyHash(identityKeyHash: String): List<ContactProfile> =
+                contacts.values.filter { it.identityKeyHash == identityKeyHash }
+            override fun upsertContact(profile: ContactProfile) { contacts[profile.contactId] = profile }
+            override fun persistMessages(contactId: String, conversationId: String, identityConfidence: String,
+                capturedAtMillis: Long, messages: List<ConversationMessageInput>): MessageStoreResult =
+                error("identity-only child must not persist messages")
+        }
+        val state = MomoInboxIdentityCaptureState(ContactIdentityManager(repository) { "test-${++nextId}" })
+        val original = requireNotNull(state.resolveCapturedProfileIdentity(
+            "original", "same name", "platform-a", "row", "AI_REPLY_RECEIVED_GREETINGS", {}
+        )?.contactId)
+        val source = window.copy(activityClass = "ChatActivity")
+        val anchor = ObservedDetailIdentityAnchor("same name", source, 1L, "row-dispatch", "AI_REPLY_RECEIVED_GREETINGS")
+        val privateAnchor = anchor.copy(taskId = "AI_REPLY_PRIVATE_MESSAGES")
+        assertFalse(anchor.opaqueKey() == privateAnchor.opaqueKey())
+        val foreign = anchor.copy(visitToken = "other-dispatch")
+        fun begin(platformId: String): PendingInboxIdentityCapture {
+            val pending = PendingInboxIdentityCapture(anchor, InboxIdentityCaptureStage.WAITING_LIST_RETURN, 0L, 6000L)
+            pending.profileEntryVerified = true
+            pending.profileReadCompleted = true
+            pending.platformUserId = platformId
+            assertNull(state.registerCapture(anchor.opaqueKey(), pending) {})
+            return pending
+        }
+        val verified = MomoIdentityVerificationResult.IDENTITY_VERIFIED
+        val pending = begin("platform-a")
+        assertTrue(state.hasObservedCapture(anchor.opaqueKey()))
+        assertFalse(state.hasObservedCapture(foreign.opaqueKey()))
+        assertEquals(verified, state.completePendingInboxIdentityBinding(pending, true, {}, returnedToOriginalChat = true))
+        assertFalse(state.hasObservedReturn(foreign.opaqueKey()))
+        assertFalse(state.hasObservedReturn(privateAnchor.opaqueKey()))
+        val outcome = state.observeContactIdentityCapture(anchor, { error("must consume current outcome") }, {})
+        assertEquals(original, outcome.verifiedIdentity?.contactId)
+        assertTrue(state.consumeObservedReturn(anchor.opaqueKey()))
+        assertFalse(state.consumeObservedReturn(anchor.opaqueKey()))
+        state.cancelObservedCapture(anchor.opaqueKey())
+        val different = begin("platform-b")
+        assertEquals(verified, state.completePendingInboxIdentityBinding(different, true, {}, returnedToOriginalChat = true))
+        val otherId = state.observeContactIdentityCapture(anchor, { error("must consume current outcome") }, {}).verifiedIdentity?.contactId
+        assertEquals(MomoIdentityVerificationResult.IDENTITY_CONFLICT,
+            MomoSayHiIdentityFingerprintPolicy.classifyRecoveredContact(original, otherId, verified))
+        state.cancelObservedCapture(anchor.opaqueKey())
+        val retired = begin("platform-a")
+        state.cancelObservedCapture(anchor.opaqueKey())
+        assertNull(state.completePendingInboxIdentityBinding(retired, true, {}, returnedToOriginalChat = true))
+        assertFalse(state.hasObservedReturn(anchor.opaqueKey()))
+    }
+
+    @Test
     fun profileReadAndResolverResultsDistinguishMissingFromExplicitConflict() {
         val verified = ContactRowIdentity("snapshot", "row", "contact", ContactIdentityConfidence.PLATFORM_ID_VERIFIED)
         val missing = MomoSayHiPlatformIdentityReadout(null, MomoSayHiPlatformIdentityStatus.MISSING, 0, "missing")

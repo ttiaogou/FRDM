@@ -347,3 +347,10 @@
 - 修复契约：内容行键仍用于精确快照和账本；同名仅为新只读头像采集候选，重新验证平台身份与原 ID 一致才允许现有安全点击/去重链。可见目标缺失或不完整，复用现有列表滑动；局部耗尽后使用原覆盖回访义务继续遍历，不伪造发送、计数、已处理行或新建不存在的旧键延期记录。
 - 组件回归（现有 G-PRIVATE/G-GREETINGS 身份支持入口）：`MomoIdentityProfileRecoveryTest.greetingProfileReturnFindsChangedRowByNicknameButRequiresFreshPlatformId`、`MomoIdentityProfileRecoveryTest.greetingProfileReturnLocalExhaustionPreservesCoverageWithoutFalseProgress`。覆盖位移、距离/预览变化、同名歧义、不可读昵称、不同/缺失身份、持久化失败与覆盖债务；不是 Android 真机端到端回放。
 - 交付状态：设备复测 NOT_RUN；构建与回归以该修复提交的 Actions 结果为准。点击来源缺失和 OCR 准入故障另批施工。
+
+## 2026-12-05：G-GREETINGS 点击来源缺失后的目标身份续接（GREETING-DETAIL-RETURN-02）
+
+- 基线：`8cc61d1606348205edc9bccb0f32059c10091ae7`，Freedom CI 47528083544 已通过。脱敏证据 SHA-256：`8d9af79ae92dabe433ebe30ee6bcd46b14f28e6073f59da1afd2caa47ca6ccd7`、`73387523225229e347586cfdce94e2e5482a52601deafb2f4a0c3db1a4e4ea04`、`8184a35fab5e462f3853a2446db10d79751f40772034596b9d0f71e77abb7929`。三次失败均为实际点击、来源缺失、超时、当前聊天指纹通过而 BACK；其中两组另有正常发送收据。
+- 修复契约：真实点击来源仍分 VERIFIED/MISSING/CONFLICT；不伪造反馈。不缺证据的正常路径不增加资料页访问；缺失来源且真实派发、手势完成、原平台身份与当前聊天标题/窗口/租约一致时，复用现有聊天详情头像及资料页返回事务，重新读取当前聊天联系人 ID。只有同一子事务的原聊天返回凭证和平台 ID 一致才独立确认目标、进入现有 OCR/绑定/发送确认/返回闭环。明确冲突、不同 ID、过期访问、未派发、错误返回及无法确认的子事务不授权 OCR 或发送。原反馈超时不延长；现有隔离路径及双快照返回仍保留。
+- 组件回归：`MomoIdentityProfileRecoveryTest.missingGreetingClickSourceRequiresCompletedDispatchAndIndependentDestinationIdentity`、`MomoIdentityProfileRecoveryTest.greetingDestinationIdentityChildUsesExactVisitAndOriginalReturnReceipt`，归 G-GREETINGS 身份/恢复支撑入口；保留原点击来源、错误控件、手势及返回收据断言。组件回归不是 Android 真机端到端回放。
+- 构建及测试结果以本次提交 Actions 为准；设备复测 NOT_RUN。真机仍需验证资料页返回同一窗口 ID、头像目标可用、反馈缺失路径能读消息/产生草稿/正常发送并返回、明确冲突不回复；第三批 OCR 视觉内容准入未改。

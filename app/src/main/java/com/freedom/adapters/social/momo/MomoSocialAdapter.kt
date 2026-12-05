@@ -400,6 +400,15 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiRowTapFeedbackState: SayHiRowTapFeedbackState =
         SayHiRowTapFeedbackState.NOT_DISPATCHED
     @Volatile private var sayHiRowTapHitReason: String = ""
+    // Visit-local destination evidence, not a new profile/gesture state owner.
+    private data class GreetingDetailIdentityProof(val actionId: String, val contactId: String, val window: WindowRef)
+    @Volatile private var sayHiRowTapCompleted = false
+    @Volatile private var sayHiDetailIdentityRecheckAttempted = false
+    @Volatile private var sayHiDetailIdentityChildStartedAtUptimeMs = 0L
+    @Volatile private var pendingGreetingDetailIdentityAnchor: ObservedDetailIdentityAnchor? = null
+    @Volatile private var sayHiDetailIdentityProof: GreetingDetailIdentityProof? = null
+    @Volatile private var sayHiDetailIdentityRecheckFailure: MomoIdentityVerificationResult? = null
+    @Volatile private var sayHiUnverifiedDetailReturnReason = "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL"
     @Volatile private var sayHiUnverifiedBackAttempted: Boolean = false
     @Volatile private var sayHiUnverifiedBackAttemptActivity: String = ""
     /** True only when we safely backed out of a fingerprint-confirmed detail whose tap event never arrived. */
@@ -1478,6 +1487,8 @@ internal class MomoSocialAdapter(
                 return true
             }
             SayHiReadOnlyStage.WAITING_DETAIL -> {
+                // The shared identity owner must settle the child before another action.
+                if (pendingGreetingDetailIdentityAnchor != null) return true
                 if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.WAITING &&
                     pendingSayHiRowTapSubmittedAtUptimeMs > 0L &&
                     SystemClock.uptimeMillis() - pendingSayHiRowTapSubmittedAtUptimeMs >=
@@ -1503,22 +1514,19 @@ internal class MomoSocialAdapter(
                         "CLICKED_UNEXPECTED_CONTROL:$sayHiRowTapHitReason"
                     )
                 }
-                val chatDetailFingerprintConfirmed = inspectCurrentChatDetailFingerprint() != null
-                if (chatDetailFingerprintConfirmed) {
-                    val fingerprintConfirmed = sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.VERIFIED
-                    if (fingerprintConfirmed) return true
-                    val detailWaitElapsedMs =
-                        (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs).coerceAtLeast(0L)
-                    if (detailWaitElapsedMs < SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS) return true
-                    if (unverifiedGreetingDetailIsolationNeeded()) {
-                        return returnFromUnverifiedSayHiDetailNavigation(
-                            currentActivity, "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL"
-                        )
+                val chatDetail = inspectCurrentChatDetailFingerprint()
+                if (chatDetail != null) {
+                    if (greetingDetailNavigationVerified(chatDetail)) return true
+                    if (canStartGreetingDetailIdentityRecheck(chatDetail)) {
+                        return startGreetingDetailIdentityRecheck(chatDetail)
                     }
-                    onLog(
-                        "收到招呼详情页指纹确认暂未满足：Activity 虽为 ChatActivity，但点击来源或页面指纹尚未全部确认；" +
-                            "不执行 OCR；安全回退未获准时保留当前事务并请求新快照复核"
-                    )
+                    if (unverifiedGreetingDetailIsolationNeeded(chatDetail)) {
+                        val reason = sayHiDetailIdentityRecheckFailure?.let { "DESTINATION_${it.name}" }
+                            ?: if (!greetingDetailHeaderMatches(chatDetail)) "DESTINATION_CHAT_HEADER_MISMATCH"
+                            else "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL"
+                        return returnFromUnverifiedSayHiDetailNavigation(currentActivity, reason)
+                    }
+                    onLog("收到招呼详情导航：当前聊天已确认；尚缺独立身份或有效派发证据，保留事务，只读复核")
                     return true
                 }
                 if (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY) {
@@ -1577,10 +1585,10 @@ internal class MomoSocialAdapter(
                     }
                     if (sayHiUnverifiedDetailReturnPending) {
                         sayHiSelectedGreeting?.let {
-                            deferSayHiRow(it.rowKey, "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL")
+                            deferSayHiRow(it.rowKey, sayHiUnverifiedDetailReturnReason)
                         }
                         sayHiUnverifiedDetailReturnPending = false
-                        onLog("收到招呼单用户隔离：点击来源未核验，仅延期原行；不标记已发送")
+                        onLog("收到招呼单用户隔离：目标证据未确认，仅延期原行；不标记已发送")
                     }
                     onLog(
                         "收到招呼详情页返回确认：当前窗口和列表结构指纹" +
@@ -3169,6 +3177,7 @@ internal class MomoSocialAdapter(
                 )
                 return true
             }
+        retireGreetingDetailIdentityRecheck()
         sayHiReadOnlyStage = SayHiReadOnlyStage.ROW_TAP_PENDING
         sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
         sayHiNonSearchGestureInFlight = true
@@ -3219,12 +3228,13 @@ internal class MomoSocialAdapter(
                     if (!receipt.claimResult(result)) return
                     sayHiNonSearchGestureInFlight = false
                     if (result.status == GestureExecutionStatus.COMPLETED) {
+                        sayHiRowTapCompleted = true
                         sayHiReadOnlyStage = SayHiReadOnlyStage.WAITING_DETAIL
                         sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
                         if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.REJECTED) {
                             onLog("收到招呼点击后核验失败：TYPE_VIEW_CLICKED 未命中会话行安全区域；reason=$sayHiRowTapHitReason；禁止 OCR，转入安全回退判定")
                         } else {
-                            onLog("收到招呼详情导航：用户行安全区域手势已完成；等待行级点击事件核验和目标聊天页验证后才允许读取")
+                            onLog("收到招呼详情导航：用户行安全区域手势已完成；验证目标聊天，来源反馈缺失时独立复核平台身份后才允许读取")
                         }
                     } else if (result.status == GestureExecutionStatus.DEFERRED && pendingSayHiRowTapSubmittedAtUptimeMs == 0L) {
                         resetSayHiRowTapTransaction()
@@ -3384,6 +3394,7 @@ internal class MomoSocialAdapter(
         MomoSayHiAvatarTargetPolicy.contains(outer, inner)
 
     private fun clearSayHiRowTapEvidence() {
+        retireGreetingDetailIdentityRecheck()
         sayHiUnverifiedDetailReturnPending = false
         pendingSayHiRowTapVisitCurrent = null
         pendingSayHiRowTapTarget = null
@@ -3397,6 +3408,7 @@ internal class MomoSocialAdapter(
     }
 
     private fun resetSayHiRowTapTransaction() {
+        retireGreetingDetailIdentityRecheck()
         pendingSayHiRowTapVisitCurrent = null
         pendingSayHiRowTapTarget = null
         pendingSayHiRowTapSubmittedAtUptimeMs = 0L
@@ -3516,6 +3528,10 @@ internal class MomoSocialAdapter(
         if (pendingSayHiRowTapSubmittedAtUptimeMs <= 0L ||
             event.eventTimeMillis < pendingSayHiRowTapSubmittedAtUptimeMs
         ) return
+        // Child avatar/profile clicks cannot become feedback for the earlier row action.
+        // A genuinely late parent event keeps its original pre-child event timestamp.
+        val childStarted = sayHiDetailIdentityChildStartedAtUptimeMs
+        if (childStarted > 0L && event.eventTimeMillis >= childStarted) return
         if (pendingSayHiRowTapVisitCurrent?.invoke() != true ||
             !MomoSayHiRowClickHitPolicy.matchesDispatchWindow(pendingSayHiRowTapWindowId, event.windowId)
         ) return
@@ -4340,19 +4356,199 @@ internal class MomoSocialAdapter(
         resetSayHiDetailBackReturnTracking()
     }
 
-    private fun unverifiedGreetingDetailIsolationNeeded(): Boolean {
-        if (sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
-            sayHiSelectedGreeting == null || pendingSayHiRowTapGestureCommandId == null ||
-            pendingSayHiRowTapTarget == null || pendingSayHiRowTapWindowId < 0
+    private fun greetingRowClickSourceEvidence(): ActionTargetEvidence = when (sayHiRowTapFeedbackState) {
+        SayHiRowTapFeedbackState.VERIFIED -> ActionTargetEvidence.VERIFIED
+        SayHiRowTapFeedbackState.REJECTED -> ActionTargetEvidence.CONFLICT
+        else -> ActionTargetEvidence.MISSING
+    }
+
+    private fun greetingRowVisitCurrent(): Boolean =
+        sayHiReadOnlyStage == SayHiReadOnlyStage.WAITING_DETAIL &&
+            pendingSayHiRowTapVisitCurrent?.invoke() == true &&
+            pendingSayHiRowTapGestureCommandId != null && pendingSayHiRowTapTarget != null &&
+            pendingSayHiRowTapWindowId >= 0
+
+    private fun greetingOriginalVerifiedContactId(): String? =
+        sayHiSelectedContactIdentity?.takeIf {
+            sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.CONFIRMED &&
+                it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+        }?.contactId?.takeIf(String::isNotBlank)
+
+    private fun greetingDetailHeaderMatches(detail: Pair<WindowRef, MomoChatPageInspection>): Boolean =
+        ChatSessionManagementPolicy.matchChatHeader(sayHiSelectedGreeting?.displayName,
+            detail.second.chatTitleText) != null && accessibilityGateway.isWindowCurrent(detail.first)
+
+    /** Visit proof is separate from the source event. Persistence consumes the already
+     * confirmed business send; every new binding additionally needs fresh destination proof. */
+    private fun greetingDetailVisitEvidenceVerified(): Boolean {
+        val contactId = greetingOriginalVerifiedContactId()
+        val proof = sayHiDetailIdentityProof
+        if (pendingGreetingDetailIdentityAnchor != null || sayHiDetailIdentityRecheckFailure != null) return false
+        return MomoSayHiRowClickHitPolicy.mayAcceptVisitEvidence(
+            source = greetingRowClickSourceEvidence(),
+            visitCurrent = greetingRowVisitCurrent(),
+            actuallyDispatched = pendingSayHiRowTapSubmittedAtUptimeMs > 0L,
+            gestureCompleted = sayHiRowTapCompleted,
+            originalIdentityVerified = contactId != null,
+            identityRecheckRequired = proof != null,
+            independentIdentityVerified = proof != null && proof.actionId == pendingSayHiRowTapGestureCommandId &&
+                proof.contactId == contactId
+        )
+    }
+
+    private fun greetingDetailNavigationVerified(detail: Pair<WindowRef, MomoChatPageInspection>): Boolean {
+        val proof = sayHiDetailIdentityProof
+        return MomoSayHiRowClickHitPolicy.mayAdmitChatDestination(
+            visitEvidenceVerified = greetingDetailVisitEvidenceVerified(),
+            destinationHeaderVerified = greetingDetailHeaderMatches(detail),
+            destinationWindowVerified = proof == null || sameMomoWindowGeneration(proof.window, detail.first)
+        )
+    }
+
+    private fun canStartGreetingDetailIdentityRecheck(detail: Pair<WindowRef, MomoChatPageInspection>): Boolean {
+        if (!greetingRowVisitCurrent() || !sayHiRowTapCompleted || sayHiGestureInFlight ||
+            greetingRowClickSourceEvidence() != ActionTargetEvidence.MISSING ||
+            pendingSayHiRowTapSubmittedAtUptimeMs <= 0L ||
+            SystemClock.uptimeMillis() - pendingSayHiRowTapSubmittedAtUptimeMs < SAYHI_CLICK_EVENT_SETTLE_MS ||
+            greetingOriginalVerifiedContactId() == null || !greetingDetailHeaderMatches(detail) ||
+            pendingGreetingDetailIdentityAnchor != null || sayHiDetailIdentityProof != null ||
+            sayHiDetailIdentityRecheckFailure != null || sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
         ) return false
-        val source = when (sayHiRowTapFeedbackState) {
-            SayHiRowTapFeedbackState.VERIFIED -> ActionTargetEvidence.VERIFIED
-            SayHiRowTapFeedbackState.REJECTED -> ActionTargetEvidence.CONFLICT
-            else -> ActionTargetEvidence.MISSING
+        // A first stable observation at the deadline gets one attempt; failures do not
+        // extend the old deadline. A dispatched profile child has its existing timeouts.
+        val elapsed = System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs
+        return sayHiReadOnlyStageStartedAtMs > 0L && elapsed >= 0L &&
+            (!sayHiDetailIdentityRecheckAttempted || elapsed < SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS)
+    }
+
+    /** Use the existing chat-avatar/profile/BACK transaction under the greeting lease.
+     * No task handoff, message reading, or parallel profile state machine. */
+    private fun startGreetingDetailIdentityRecheck(detail: Pair<WindowRef, MomoChatPageInspection>): Boolean {
+        if (!canStartGreetingDetailIdentityRecheck(detail)) return true
+        sayHiDetailIdentityRecheckAttempted = true
+        val lease = captureOcrTaskLease() ?: return true
+        if (lease.taskId != "AI_REPLY_RECEIVED_GREETINGS" || !isAiReplyUiOperationOwned() ||
+            !isBoundAiReplyUiOperationOwned(lease)
+        ) return true
+        val selected = sayHiSelectedGreeting ?: return true
+        val actionId = pendingSayHiRowTapGestureCommandId ?: return true
+        val anchor = ObservedDetailIdentityAnchor(
+            displayName = selected.displayName, sourceWindow = detail.first,
+            runGeneration = lease.runGeneration, visitToken = "greeting-destination:$actionId",
+            taskId = "AI_REPLY_RECEIVED_GREETINGS"
+        )
+        if (sayHiDetailIdentityChildStartedAtUptimeMs == 0L) {
+            sayHiDetailIdentityChildStartedAtUptimeMs = SystemClock.uptimeMillis()
         }
+        pendingGreetingDetailIdentityAnchor = anchor
+        val request = requestContactIdentityCapture(anchor)
+        if (!sessionComponents.inboxIdentity.hasObservedCapture(anchor.opaqueKey())) {
+            if (pendingGreetingDetailIdentityAnchor === anchor) pendingGreetingDetailIdentityAnchor = null
+            recordGreetingDetailIdentityRecheck(detail.first, "RETRYABLE", "PROFILE_CAPTURE_${request.name}")
+        } else {
+            recordGreetingDetailIdentityRecheck(detail.first, "IN_PROGRESS", "RECAPTURE_DESTINATION_PLATFORM_ID")
+        }
+        return true
+    }
+
+    /** Consume the shared capture's exact visit return receipt and identity result. */
+    private fun finishGreetingDetailIdentityRecheck() {
+        val anchor = pendingGreetingDetailIdentityAnchor ?: return
+        val owner = sessionComponents.inboxIdentity
+        val key = anchor.opaqueKey()
+        if (owner.hasObservedCapture(key)) return
+        val returned = owner.hasObservedReturn(key)
+        val outcome = if (returned) owner.observeContactIdentityCapture(
+            anchor, { ContactIdentityCaptureRequestResult.RETRY_LATER }, onLog
+        ) else null
+        val returnConsumed = returned && owner.consumeObservedReturn(key)
+        owner.cancelObservedCapture(key)
+        if (pendingGreetingDetailIdentityAnchor !== anchor) return
+        pendingGreetingDetailIdentityAnchor = null
+        if (!greetingRowVisitCurrent()) return
+        val detail = inspectCurrentChatDetailFingerprint()
+        val originalId = greetingOriginalVerifiedContactId()
+        val observedId = outcome?.verifiedIdentity?.takeIf {
+            it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED
+        }?.contactId?.takeIf(String::isNotBlank)
+        val originalChatReturned = returnConsumed && detail != null &&
+            detail.first.windowId == anchor.sourceWindow.windowId && greetingDetailHeaderMatches(detail)
+        val verification = when {
+            greetingRowClickSourceEvidence() == ActionTargetEvidence.CONFLICT ||
+                outcome?.failureReason == MomoIdentityVerificationResult.IDENTITY_CONFLICT.name ->
+                MomoIdentityVerificationResult.IDENTITY_CONFLICT
+            originalId != null && observedId != null && originalId != observedId ->
+                MomoIdentityVerificationResult.IDENTITY_CONFLICT
+            originalChatReturned && originalId != null && originalId == observedId ->
+                MomoIdentityVerificationResult.IDENTITY_VERIFIED
+            else -> MomoIdentityVerificationResult.IDENTITY_RETRYABLE
+        }
+        if (verification == MomoIdentityVerificationResult.IDENTITY_VERIFIED) {
+            val actionId = pendingSayHiRowTapGestureCommandId ?: return
+            val verifiedDetail = requireNotNull(detail)
+            sayHiDetailIdentityProof = GreetingDetailIdentityProof(
+                actionId, requireNotNull(originalId), verifiedDetail.first
+            )
+            recordGreetingDetailIdentityRecheck(verifiedDetail.first, verification.name, "DESTINATION_PLATFORM_ID_AND_RETURN_VERIFIED")
+        } else {
+            sayHiDetailIdentityRecheckFailure = verification
+            recordGreetingDetailIdentityRecheck(detail?.first, verification.name, "DESTINATION_ID_OR_RETURN_UNVERIFIED")
+        }
+    }
+
+    private fun greetingIdentityChildCurrent(anchor: InboxIdentityAnchor): Boolean =
+        anchor.taskId != "AI_REPLY_RECEIVED_GREETINGS" ||
+            (pendingGreetingDetailIdentityAnchor === anchor && greetingRowVisitCurrent())
+
+    private fun retireGreetingDetailIdentityRecheck() {
+        pendingGreetingDetailIdentityAnchor?.let {
+            sessionComponents.inboxIdentity.cancelObservedCapture(it.opaqueKey())
+        }
+        pendingGreetingDetailIdentityAnchor = null
+        sayHiDetailIdentityProof = null
+        sayHiDetailIdentityRecheckFailure = null
+        sayHiDetailIdentityRecheckAttempted = false
+        sayHiDetailIdentityChildStartedAtUptimeMs = 0L
+        sayHiRowTapCompleted = false
+        sayHiUnverifiedDetailReturnReason = "CLICK_FEEDBACK_UNVERIFIED_AFTER_DETAIL"
+    }
+
+    private fun recordGreetingDetailIdentityRecheck(window: WindowRef?, result: String, reason: String) {
+        val anchorHash = sayHiSelectedGreeting?.rowKey?.take(12).orEmpty()
+        onLog("GREETING_DETAIL_IDENTITY_RECHECK result=$result;reason=$reason;anchorHash=$anchorHash;" +
+            "sourceFeedback=${greetingRowClickSourceEvidence().name};businessCompletion=false")
+        runCatching {
+            diagnostics.recordInput(RunDiagnosticInput(
+                eventType = "GREETING_DETAIL_IDENTITY_RECHECK", category = RunLogCategory.TASK,
+                level = if (result == MomoIdentityVerificationResult.IDENTITY_VERIFIED.name || result == "IN_PROGRESS")
+                    RunLogLevel.INFO else RunLogLevel.WARN,
+                component = "MomoSocialAdapter", taskId = "AI_REPLY_RECEIVED_GREETINGS",
+                actionId = pendingSayHiRowTapGestureCommandId,
+                requestGeneration = captureOcrTaskLease()?.runGeneration,
+                windowId = window?.windowId, pageGeneration = window?.generation,
+                packageName = window?.packageName, activityClass = window?.activityClass,
+                previousState = "WAITING_DETAIL", currentState = "WAITING_DETAIL",
+                reason = reason, result = result,
+                message = "anchorHash=$anchorHash;sourceFeedback=${greetingRowClickSourceEvidence().name};businessCompletion=false"
+            ))
+        }
+    }
+
+    private fun unverifiedGreetingDetailIsolationNeeded(
+        detail: Pair<WindowRef, MomoChatPageInspection>? = inspectCurrentChatDetailFingerprint()
+    ): Boolean {
+        if (detail == null || sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
+            sayHiSelectedGreeting == null || pendingSayHiRowTapGestureCommandId == null ||
+            pendingSayHiRowTapTarget == null || pendingSayHiRowTapWindowId < 0 ||
+            pendingGreetingDetailIdentityAnchor != null || greetingDetailNavigationVerified(detail)
+        ) return false
+        if (greetingRowClickSourceEvidence() == ActionTargetEvidence.CONFLICT ||
+            sayHiDetailIdentityRecheckFailure != null || !greetingDetailHeaderMatches(detail)
+        ) return true
+        if (canStartGreetingDetailIdentityRecheck(detail)) return false
         val elapsed = (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs).coerceAtLeast(0L)
         return NavigationTransactionPolicy.shouldIsolateUnverifiedDestination(
-            source, destinationConfirmed = true,
+            ActionTargetEvidence.MISSING, destinationConfirmed = true,
             observationDeadlineReached = sayHiReadOnlyStageStartedAtMs > 0L &&
                 elapsed >= SAYHI_ROW_DETAIL_VERIFY_TIMEOUT_MS
         )
@@ -4367,7 +4563,7 @@ internal class MomoSocialAdapter(
         if (isReceivedGreetingsListStructureVisible()) return false
         val detail = inspectCurrentChatDetailFingerprint()
         if (detail != null) {
-            if (!unverifiedGreetingDetailIsolationNeeded() || sayHiGestureInFlight ||
+            if (!unverifiedGreetingDetailIsolationNeeded(detail) || sayHiGestureInFlight ||
                 sayHiUnverifiedBackAttempted
             ) return true
             var pendingWindow: WindowRef? = null
@@ -4380,6 +4576,7 @@ internal class MomoSocialAdapter(
                 val sourceWindow = checkNotNull(pendingWindow)
                 sayHiUnverifiedBackAttempted = true
                 sayHiUnverifiedDetailReturnPending = true
+                sayHiUnverifiedDetailReturnReason = reason
                 beginSayHiDetailBackPending(sourceWindow)
             }
             onLog("收到招呼单用户隔离[BACK_EVIDENCE]：fact=${receipt.fact}；reason=${receipt.reason}；" +
@@ -4414,18 +4611,17 @@ internal class MomoSocialAdapter(
     override fun receivedGreetingsCurrentDisplayName(): String? =
         sayHiSelectedGreeting?.displayName?.takeIf(String::isNotBlank)
 
-    override fun receivedGreetingsCurrentContactIdentity(): ContactRowIdentity? =
-        sayHiSelectedContactIdentity?.takeIf { it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED }
+    override fun receivedGreetingsCurrentContactIdentity(): ContactRowIdentity? {
+        if (sayHiReadOnlyStage == SayHiReadOnlyStage.WAITING_DETAIL && !greetingDetailVisitEvidenceVerified()) return null
+        return sayHiSelectedContactIdentity?.takeIf { it.confidence == ContactIdentityConfidence.PLATFORM_ID_VERIFIED }
+    }
 
     override fun receivedGreetingsCurrentRowKeyHash(): String? = sayHiSelectedGreeting?.rowKey
 
     override fun receivedGreetingsCurrentIdentityStatus(): String? = sayHiSelectedIdentityStatus.name
 
     override fun persistReceivedGreetingConfirmedSend(confirmationId: String): Boolean {
-        if (confirmationId.isBlank() ||
-            sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
-            sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.VERIFIED
-        ) return false
+        if (confirmationId.isBlank() || !greetingDetailVisitEvidenceVerified()) return false
         val selected = sayHiSelectedGreeting ?: return false
         val verifiedId = selectedContactId()?.takeIf {
             sayHiSelectedIdentityStatus == MomoSayHiPlatformIdentityStatus.CONFIRMED &&
@@ -4450,12 +4646,11 @@ internal class MomoSocialAdapter(
         completeReceivedGreetingDetailInspectionInternal(success, "DETAIL_SAMPLE_ARCHIVE_FAILED")
 
     override fun completeReceivedGreetingNoSendDetailInspection(): Boolean {
-        if (sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
-            sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.VERIFIED ||
-            sayHiSelectedGreeting == null
-        ) return false
+        if (!greetingDetailVisitEvidenceVerified() || sayHiSelectedGreeting == null) return false
         val confirmedDetail = inspectCurrentChatDetailFingerprint()
-        if (confirmedDetail == null || sayHiGestureInFlight) return false
+        if (confirmedDetail == null || sayHiGestureInFlight ||
+            !greetingDetailNavigationVerified(confirmedDetail)
+        ) return false
         var dispatchedBackWindow: WindowRef? = null
         val receipt = requestChatActivityBack(
             reason = "收到招呼合法模型无发送终态后返回列表",
@@ -4491,6 +4686,7 @@ internal class MomoSocialAdapter(
         val priorSend = runCatching { sayHiSendReturnJournal.findByRow(selected.rowKey) }.getOrNull()
         if (priorSend?.phase == ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED) return false
         deferSayHiRow(selected.rowKey, "MANUAL_RETURN_BEFORE_SEND_CONFIRMATION")
+        retireGreetingDetailIdentityRecheck()
         sayHiReadOnlyStage = SayHiReadOnlyStage.IDLE
         sayHiRowTapFeedbackState = SayHiRowTapFeedbackState.NOT_DISPATCHED
         pendingSayHiRowTapVisitCurrent = null
@@ -4503,9 +4699,7 @@ internal class MomoSocialAdapter(
     private fun completeReceivedGreetingDetailInspectionInternal(
         success: Boolean, failureReason: String
     ): Boolean {
-        if (sayHiReadOnlyStage != SayHiReadOnlyStage.WAITING_DETAIL ||
-            sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.VERIFIED
-        ) return false
+        if (!greetingDetailVisitEvidenceVerified()) return false
         val selected = sayHiSelectedGreeting ?: return false
         if (success) {
             val contactHash = selectedContactId()
@@ -4519,8 +4713,8 @@ internal class MomoSocialAdapter(
             }
         }
         val confirmedDetail = inspectCurrentChatDetailFingerprint()
-        if (confirmedDetail == null || sayHiGestureInFlight) {
-            onLog("收到招呼详情采集完成回退准入拒绝：当前活动窗口未通过统一聊天详情页指纹或仍有手势执行")
+        if (confirmedDetail == null || sayHiGestureInFlight || !greetingDetailNavigationVerified(confirmedDetail)) {
+            onLog("收到招呼详情采集完成回退准入拒绝：当前活动窗口或原身份复核未通过，或仍有手势执行")
             return false
         }
         var dispatchedBackWindow: WindowRef? = null
@@ -4553,12 +4747,12 @@ internal class MomoSocialAdapter(
     }
 
     override fun hasPendingReceivedGreetingsIdentityNavigation(): Boolean =
-        sayHiSelectedGreeting != null && sayHiReadOnlyStage in setOf(
+        sayHiSelectedGreeting != null && (sayHiReadOnlyStage in setOf(
             SayHiReadOnlyStage.AVATAR_TAP_PENDING,
             SayHiReadOnlyStage.WAITING_PROFILE,
             SayHiReadOnlyStage.PROFILE_SCROLL_PENDING,
             SayHiReadOnlyStage.PROFILE_BACK_PENDING
-        )
+        ) || (pendingGreetingDetailIdentityAnchor != null && greetingRowVisitCurrent()))
 
     override fun isReceivedGreetingsIdentityProfileNavigationActive(snapshot: ChatPageSnapshot): Boolean {
         if (snapshot.packageName != targetPackage ||
@@ -4663,18 +4857,40 @@ internal class MomoSocialAdapter(
         return elapsedMs >= 0L && elapsedMs < timeoutMs
     }
 
-    /** Read-only proof that an existing unverified row visit needs the safe isolation step.
-     * This does not bind the chat, authorize OCR, or acquire any UI write authority. */
-    override fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean {
+    /** Both local navigation decisions are read-only projections of the same live window. */
+    private fun greetingDetailObservationMatches(snapshot: ChatPageSnapshot, current: WindowRef): Boolean {
         if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
-            snapshot.windowGeneration <= 0L || !unverifiedGreetingDetailIsolationNeeded()
-        ) return false
-        val current = inspectCurrentChatDetailFingerprint()?.first ?: return false
-        if (current.generation != snapshot.windowGeneration ||
+            snapshot.windowGeneration <= 0L || current.generation != snapshot.windowGeneration ||
             current.activityClass != snapshot.activityClass
         ) return false
         val windows = listOfNotNull(snapshot.messageListTarget?.window, snapshot.inputFieldTarget?.window)
         return windows.all { sameMomoWindowGeneration(it, current) }
+    }
+
+    override fun isReceivedGreetingsDetailIdentityRecheckReady(snapshot: ChatPageSnapshot): Boolean {
+        if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.windowGeneration <= 0L
+        ) return false
+        val detail = inspectCurrentChatDetailFingerprint() ?: return false
+        return greetingDetailObservationMatches(snapshot, detail.first) && canStartGreetingDetailIdentityRecheck(detail)
+    }
+
+    override fun isReceivedGreetingsDetailIdentityRecheckVerified(snapshot: ChatPageSnapshot): Boolean {
+        // The profile return changes the observed page generation. Only this exact
+        // successfully rechecked visit may establish the original greeting route again.
+        if (sayHiDetailIdentityProof == null || snapshot.packageName != targetPackage ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE || snapshot.windowGeneration <= 0L
+        ) return false
+        val detail = inspectCurrentChatDetailFingerprint() ?: return false
+        return greetingDetailObservationMatches(snapshot, detail.first) && greetingDetailNavigationVerified(detail)
+    }
+
+    override fun isReceivedGreetingsUnverifiedDetailReturnReady(snapshot: ChatPageSnapshot): Boolean {
+        if (snapshot.packageName != targetPackage || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            snapshot.windowGeneration <= 0L
+        ) return false
+        val detail = inspectCurrentChatDetailFingerprint() ?: return false
+        return greetingDetailObservationMatches(snapshot, detail.first) && unverifiedGreetingDetailIsolationNeeded(detail)
     }
 
     override fun isReceivedGreetingsDetailReturnNavigationActive(source: ChatPageSnapshot): Boolean {
@@ -4710,11 +4926,8 @@ internal class MomoSocialAdapter(
         if (sayHiReadOnlyStage == SayHiReadOnlyStage.WAITING_DETAIL &&
             sayHiRowTapFeedbackState != SayHiRowTapFeedbackState.REJECTED
         ) {
-            // A verified row tap identifies the navigation source; the shared structural
-            // fingerprint independently identifies the destination before read-only OCR unlocks.
-            if (sayHiRowTapFeedbackState == SayHiRowTapFeedbackState.VERIFIED &&
-                inspectCurrentChatDetailFingerprint() != null
-            ) {
+            val detail = inspectCurrentChatDetailFingerprint()
+            if (detail != null && greetingDetailNavigationVerified(detail)) {
                 return ReceivedGreetingsTraversalStatus.DETAIL_READY
             }
         }
@@ -6647,6 +6860,8 @@ internal class MomoSocialAdapter(
             observedOcrPageTree.set(emptyList())
             return unknownChatPageSnapshot(activityClass())
         }
+        // Publish only after the shared child has settled and verified its original return.
+        finishGreetingDetailIdentityRecheck()
         val currentActivity = activityClass()
         if (sayHiNavigationFlowController.shouldUseDedicatedReceivedListInspector(
                 isReceivedListSurface = isReceivedGreetingsListStructureVisible()
@@ -7031,8 +7246,11 @@ internal class MomoSocialAdapter(
 
         if (anchor is ObservedDetailIdentityAnchor) {
             val current = inspectCurrentChatDetailFingerprint(anchor.displayName)
-            if (current == null || current.first != anchor.sourceWindow ||
-                extractChatPeerName(current.second.chatTitleText) != normalizeIdentityDisplayName(anchor.displayName)
+            val headerMatches = if (anchor.taskId == "AI_REPLY_RECEIVED_GREETINGS") {
+                ChatSessionManagementPolicy.matchChatHeader(anchor.displayName, current?.second?.chatTitleText) != null
+            } else extractChatPeerName(current?.second?.chatTitleText) == normalizeIdentityDisplayName(anchor.displayName)
+            if (current == null || current.first != anchor.sourceWindow || !headerMatches ||
+                !greetingIdentityChildCurrent(anchor)
             ) return ContactIdentityCaptureRequestResult.RETRY_LATER
         }
 
@@ -7120,9 +7338,9 @@ internal class MomoSocialAdapter(
         )
         executeIdentityGesture(request, isCurrent = {
             sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
-                pending.stage == InboxIdentityCaptureStage.AVATAR_TAP_PENDING
+                pending.stage == InboxIdentityCaptureStage.AVATAR_TAP_PENDING && greetingIdentityChildCurrent(pending.anchor)
         }) { outcome, reason, dispatched, deferred ->
-            recordIdentityAvatarResult("AI_REPLY_PRIVATE_MESSAGES", request, outcome, reason, dispatched)
+            recordIdentityAvatarResult(pending.anchor.taskId, request, outcome, reason, dispatched)
             val status = when (outcome) {
                 ProfileScrollOutcome.COMPLETED -> GestureExecutionStatus.COMPLETED
                 ProfileScrollOutcome.UNKNOWN -> GestureExecutionStatus.FAILED
@@ -7218,6 +7436,10 @@ internal class MomoSocialAdapter(
     /** Returns true while the profile-navigation transaction owns the current foreground page. */
     private fun inspectPendingInboxIdentityCapture(): Boolean {
         val pending = sessionComponents.inboxIdentity.pendingInboxIdentityCapture ?: return false
+        if (!greetingIdentityChildCurrent(pending.anchor)) {
+            sessionComponents.inboxIdentity.cancelObservedCapture(pending.anchor.opaqueKey())
+            return false
+        }
         val currentActivity = activityClass()
         val ageMs = System.currentTimeMillis() - pending.lastTransitionAtMs
 
@@ -7262,7 +7484,10 @@ internal class MomoSocialAdapter(
                     )
                     return true
                 }
-                if (currentActivity == MomoAppDescriptor.MAIN_ACTIVITY_CLASS) {
+                if (currentActivity == MomoAppDescriptor.MAIN_ACTIVITY_CLASS ||
+                    (pending.anchor.taskId == "AI_REPLY_RECEIVED_GREETINGS" &&
+                        inspectCurrentChatDetailFingerprint() != null)
+                ) {
                     sessionComponents.inboxIdentity.releaseAvatarCaptureAfterProfileMiss(
                         pending,
                         MomoAvatarClickFailureReason.AVATAR_GESTURE_COMPLETED_BUT_PROFILE_NOT_OPENED,
@@ -7279,7 +7504,7 @@ internal class MomoSocialAdapter(
                     val retired = pending.retireProfileScroll(System.currentTimeMillis()) ?: return true
                     pending.lastTransitionAtMs = System.currentTimeMillis()
                     runCatching { gesturePolicy.cancelActive(retired.requestId, "profile_scroll_callback_timeout") }
-                    recordIdentityProfileScrollResult("AI_REPLY_PRIVATE_MESSAGES", retired.requestId,
+                    recordIdentityProfileScrollResult(pending.anchor.taskId, retired.requestId,
                         ProfileScrollOutcome.UNKNOWN, "CALLBACK_TIMEOUT", windowId = retired.window.windowId)
                     return true
                 }
@@ -7401,9 +7626,11 @@ internal class MomoSocialAdapter(
                 val originalDetailWindow = detailAnchor == null ||
                     (restoredEvidence?.first?.packageName == detailAnchor.sourceWindow.packageName &&
                         restoredEvidence?.first?.windowId == detailAnchor.sourceWindow.windowId)
-                val restored = restoredChat != null && originalDetailWindow &&
-                    restoredTitle.isNotBlank() && anchorTitle.isNotBlank() &&
-                    restoredTitle == anchorTitle
+                val restoredHeader = if (pending.anchor.taskId == "AI_REPLY_RECEIVED_GREETINGS") {
+                    ChatSessionManagementPolicy.matchChatHeader(pending.anchor.displayName,
+                        restoredChat?.chatTitleText) != null
+                } else restoredTitle.isNotBlank() && anchorTitle.isNotBlank() && restoredTitle == anchorTitle
+                val restored = restoredChat != null && originalDetailWindow && restoredHeader
                 if (restored) {
                     if (!pending.profileReadCompleted) {
                         onLog("AI 身份回接[REQUEST_NOT_PRODUCED]：result=NOT_PRODUCED；reason=PROFILE_READ_NOT_COMPLETED")
@@ -7428,7 +7655,7 @@ internal class MomoSocialAdapter(
                         "资料页读取结束且独立确认返回原聊天详情；identity=${verification.name}",
                         onLog
                     )
-                    recordIdentityProfileReturn("AI_REPLY_PRIVATE_MESSAGES", pending.anchor.opaqueKey(),
+                    recordIdentityProfileReturn(pending.anchor.taskId, pending.anchor.opaqueKey(),
                         requireNotNull(restoredEvidence).first, verification, "ORIGINAL_CHAT_VERIFIED",
                         when (verification) {
                             MomoIdentityVerificationResult.IDENTITY_VERIFIED -> "VERIFY_BUSINESS_HANDOFF"
@@ -7440,7 +7667,7 @@ internal class MomoSocialAdapter(
                             "reason=ORIGINAL_CHAT_FINGERPRINT_AND_TITLE_VERIFIED；" +
                             "profileIdRead=${!pending.platformUserId.isNullOrBlank()}；不记录原始用户ID"
                     )
-                    onLog("AI 联系人身份采集：已返回并确认原私人聊天详情页；identity=${verification.name}；导航收据不等于已验证身份或回复完成")
+                    onLog("AI 联系人身份采集：已返回并确认原聊天详情页；task=${pending.anchor.taskId}；identity=${verification.name}；导航收据不等于已验证身份或回复完成")
                     return false
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
@@ -7476,7 +7703,9 @@ internal class MomoSocialAdapter(
     }
 
     private fun submitInboxIdentityProfileBack(pending: PendingInboxIdentityCapture): SayHiProfileBackInspection? {
-        if (sessionComponents.inboxIdentity.pendingInboxIdentityCapture !== pending) return null
+        if (sessionComponents.inboxIdentity.pendingInboxIdentityCapture !== pending ||
+            !greetingIdentityChildCurrent(pending.anchor)
+        ) return null
         val back = submitVerifiedProfileBackNavigation(
             targetActivityClass = MomoAppDescriptor.CHAT_DETAIL_ACTIVITY_CLASS,
             capture = pending
@@ -7529,12 +7758,12 @@ internal class MomoSocialAdapter(
         if (!pending.reserveProfileScroll(request.id, tree.window, SystemClock.uptimeMillis())) return true
         pending.lastTransitionAtMs = System.currentTimeMillis()
         executeIdentityProfileScroll(
-            taskId = "AI_REPLY_PRIVATE_MESSAGES",
+            taskId = pending.anchor.taskId,
             request = request,
             capture = pending,
             isVisitCurrent = {
                 sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
-                    pending.stage == InboxIdentityCaptureStage.WAITING_PROFILE
+                    pending.stage == InboxIdentityCaptureStage.WAITING_PROFILE && greetingIdentityChildCurrent(pending.anchor)
             }
         ) {
             pending.lastTransitionAtMs = System.currentTimeMillis()
