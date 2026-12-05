@@ -3895,7 +3895,10 @@ class AiModelFailureDiagnosticsTest {
                 override fun save(personalization: AiReplyPersonalization) = Unit
             }, inputPort = object : ChatDraftInputPort {
                 override fun writeDraft(target: ChatDraftInputTarget, expectedText: String, text: String): ChatDraftInputResult = error("must not write")
-                override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult = error("must not verify")
+                override fun verifyDraft(target: ChatDraftInputTarget, text: String): ChatDraftInputResult {
+                    assertEquals("Only the fresh empty composer check is expected before the model call", "", text)
+                    return ChatDraftInputResult(ChatDraftInputStatus.VERIFIED)
+                }
             }, scheduler = object : TaskScheduler {
                 override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = error("must not schedule input")
             }, isAiReplyActive = { true }, onLog = { logs.add(it) },

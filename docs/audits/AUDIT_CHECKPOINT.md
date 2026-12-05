@@ -9,12 +9,12 @@
 
 ## PSC-B 回复账本工作包检查点
 
-- 仓库：`ttiaogou/FRDM`；授权分支：`PP-DEV`；阶段起点 HEAD：`45e9ffff136f87682e6aab1c48026e7bb302b012`。本轮 `git fetch origin PP-DEV` 后本地 HEAD 与 `origin/PP-DEV` 一致；工作区变更仅为下列七个 PSC-B 相关既有文件。
+- 仓库：`ttiaogou/FRDM`；授权分支：`PP-DEV`；阶段起点 HEAD：`45e9ffff136f87682e6aab1c48026e7bb302b012`。PSC-B 首次提交的 parent 为该 SHA；截至本检查点，本地与远端已有 `1d9a31a24362fed8dfb4c14d4c69548a63f14d1d`，当前工作区仅有待提交的测试与治理纠正差异。
 - 已实施：既有两个 Repository 增加批量段队列及 compare/write/readback 路径；相同写入跳过；Coordinator 的请求账本认领、分段队列建立、发送前 SENDING 证据和重置清理移到既有后台 executor，回调复核代次、租约和新鲜 composer。发送证据读回失败不会派发手势；旧段队列冲突拒绝且不部分写入。
 - 同步边界保留：`confirmSendTransaction` 必须在返回最终确认 ID 前持久化段 SENT 与整任务 SENT，Runtime 随后才计数/返回；将其改成异步需要改动既有同步观察结果契约及其页面/租约续接链。本轮不在存储确认未获验证时推进计数，余下恢复读、收据和终态确认的同步仓储事务已识别，需在现有契约内继续证明可移出调用线程；不宣称全路径无同步 I/O。精确 SENT 和异步准入的测试证明见代码测试。账本绝对容量/安全淘汰期限没有合同，按 PSC-B DEFERRED 保留。
-- 已验证：最终代码 `gradle :business:test` 全部 1048 项 PASS；`gradle :app:testDebugUnitTest --tests com.freedom.data.database.ReplyLedgerPersistenceTest` 28 项 PASS；三项 PSC-B 适用架构测试 123 项 PASS；全量架构测试 298 项 PASS；`verify_boundaries.py` PASS；Freedom `:app:assembleDebug` PASS；`git diff --check` PASS。OCR plugin APK 构建在 `:ocr-plugin:prepareBundledOcrModels` 因环境代理 HTTP 403 下载失败。CI 尚未触发。
-- 实际 diff：`AiReplyDraftCoordinator.kt`、`ReplyTaskRepository.kt`、`ReplySegmentTask.kt`、`LocalReplyTaskRepository.kt`、`LocalReplySegmentTaskRepository.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`ReplyLedgerPersistenceTest.kt`；新增/删除 0。尚未提交。
-- 下一步：完成双 APK 可执行构建记录，更新 BP-001/002、BP-003、BP-007 及本检查点；最后复核 diff 与 PP-DEV HEAD 后一次原子提交并推送，读取真实 CI。CI SUCCESS 前不得进入 PSC-C。
+- 已验证：`gradle :business:test` 全部 1048 项 PASS；`ReplyLedgerPersistenceTest` 28 项 PASS；三项 PSC-B 适用架构测试 123 项 PASS；全量架构测试 298 项 PASS；`verify_boundaries.py` PASS；Freedom `:app:assembleDebug` PASS。首轮 CI `47491686638` 的架构门禁、Freedom APK、OCR APK 均 PASS，模块测试 job FAIL；Actions 日志/附件下载被代理以 HTTP 403 阻断，故无法直接确认其全部失败项。本地复跑同一模块测试命令时复现 `AiModelFailureDiagnosticsTest.coordinatorLogsCorrelatedTechnicalFailureAndNeverAttemptsInput`：旧夹具未为新增空输入框复核提供 VERIFIED 结果；现已修正夹具并单测 PASS。随后本地所有可运行模块测试（不含需要外部 OCR 模型下载的 `:ocr-plugin:testDebugUnitTest`）PASS；`verify_gesture_behavior_results.py` PASS，`verify_business_results.py` 因 OCR 插件保护测试未运行而 BLOCKED。当地 `:ocr-plugin:prepareBundledOcrModels` 同样被代理 HTTP 403 阻断，不能把该保护门禁记作通过。Correction CI 尚待提交后运行。
+- PSC-B 首次提交实际文件：`AiReplyDraftCoordinator.kt`、`ReplyTaskRepository.kt`、`ReplySegmentTask.kt`、`LocalReplyTaskRepository.kt`、`LocalReplySegmentTaskRepository.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`ReplyLedgerPersistenceTest.kt`、`AUDIT_REGISTER.md`、本检查点；第二次仅纠正测试 fixture 和同步治理事实。当前 correction diff：`RunDiagnosticsStabilityTest.kt`、`AUDIT_REGISTER.md`、本检查点；新增/删除 0。首次提交 `1d9a31a24362fed8dfb4c14d4c69548a63f14d1d` 已推送，correction 尚未提交。
+- 下一步：复核此最小测试夹具修正、全量测试结果和治理 diff；在 PP-DEV 原子提交并推送 correction，等待新的完整 CI。CI SUCCESS 前不得进入 PSC-C。
 
 ## PDC-E 补充纠正：权威状态所有权封闭
 
