@@ -280,13 +280,20 @@ class AndroidBrowseWorkflowReturnTest {
         verifyWorkflowReturn(openImageCard = true, expireImageBudget = true)
     }
 
+    @Test
+    fun unverifiedCommentOverlayBlocksUnderlyingPagingAndBack() {
+        verifyWorkflowReturn(openImageCard = true, obstruction = ImageCommentOverlay.OPEN)
+        verifyWorkflowReturn(openImageCard = true, expireImageBudget = true, obstruction = ImageCommentOverlay.UNKNOWN)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
         rejectFirstRescan: Boolean = false,
         scrollText: Boolean = false,
         textChanges: Boolean = true,
-        expireImageBudget: Boolean = false
+        expireImageBudget: Boolean = false,
+        obstruction: ImageCommentOverlay? = null
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -305,6 +312,7 @@ class AndroidBrowseWorkflowReturnTest {
         var scrollPlans = 0
         var cardSelections = 0
         var imageIndex = 1
+        var overlayState = ImageCommentOverlay.CLOSED
         var readingClock = 0L
         var secondTextScreen = false
         val scheduledDelays = mutableListOf<Long>()
@@ -365,7 +373,7 @@ class AndroidBrowseWorkflowReturnTest {
                             ImageSequencePosition(imageIndex, 2), detail.fingerprint, imageWindow, viewport
                         ),
                         BrowseContentCount.Known(2), BrowseContentCount.Unknown.MISSING,
-                        ImageCommentOverlay.CLOSED, null, null, false, null
+                        overlayState, null, null, false, null
                     ) else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
                         canContinue = scrollText && !secondTextScreen, endVisible = secondTextScreen,
@@ -540,6 +548,16 @@ class AndroidBrowseWorkflowReturnTest {
         assertTrue(actions.isEmpty())
         step()
         assertEquals(AccountBrowsePhase.DETAIL_DWELL, workflow.phase)
+        if (obstruction != null) {
+            overlayState = obstruction
+            if (expireImageBudget) readingClock += 45_000L
+            step()
+            assertTrue(actions.isEmpty())
+            assertTrue(requests.none { it.intent is GestureIntent.ImagePagingSwipe || it.intent is GestureIntent.VerticalSwipe })
+            assertEquals(0, requireNotNull(runtime.session.imagePagingProgress).confirmedSwipes)
+            assertFalse(runtime.canExecuteAutomaticStep())
+            return
+        }
         if (openImageCard && expireImageBudget) {
             assertTrue(scheduledDelays.last() in 1_500L..3_000L)
             readingClock += 45_000L

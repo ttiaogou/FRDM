@@ -2768,6 +2768,17 @@ internal class AndroidAccountBrowseWorkflow(
         if (request == null) BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
         else socialBrowsePort.readBrowseContent(request)
 
+    /** Content evidence can veto writes; the existing gesture and BACK gates still authorize them. */
+    private fun hasUnobstructedImageReading(page: BrowsePageEvidence): Boolean {
+        val request = imageReadingRequest(page)
+        return when (val evidence = readImageContent(request)) {
+            BrowseContentEvidence.Unsupported -> true
+            is BrowseContentEvidence.Image -> evidence.request == request &&
+                evidence.overlay == ImageCommentOverlay.CLOSED
+            else -> false
+        }
+    }
+
     private fun readImagePosition(page: BrowsePageEvidence): ImageIndexReadResult =
         runCatching { socialBrowsePort.readImageIndex(page.fingerprint) }
             .getOrElse { ImageIndexReadResult.Unavailable(ImageIndexUnavailableReason.NODE_READ_FAILED) }
@@ -2966,6 +2977,15 @@ internal class AndroidAccountBrowseWorkflow(
             val readingDelay = accountBrowseRuntime.imageReadingDelayMs(identity.fingerprint)
             if (readingDelay > 0) {
                 scheduleAccountBrowseStep(readingDelay)
+                return
+            }
+            val imagePage = socialBrowsePort.inspectPage()
+            if (resumeFeedReturnIfConfirmed(imagePage)) return
+            if (imagePage.pageKind != BrowsePageKind.IMAGE_VIEWER || imagePage.confidence < 80 ||
+                imagePage.fingerprint != identity.fingerprint || isRetainedObstructionEvidence(imagePage.reason) ||
+                !hasUnobstructedImageReading(imagePage)
+            ) {
+                awaitContentPageEvidence(imagePage, "评论浮窗未证明关闭；不翻页、不执行详情 BACK")
                 return
             }
             if (accountBrowseRuntime.endImagePagingOnBudget(identity.fingerprint)) {
