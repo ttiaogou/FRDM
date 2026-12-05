@@ -2970,7 +2970,7 @@ class RunDiagnosticsStabilityTest {
         assertTrue(policy.hasOwnedPageFaultIngressEvidence(scoped))
         assertEquals(com.freedom.core.logging.RunIncidentKind.CONTINUOUS_FAILURE,
             com.freedom.core.logging.RunIncidentClassificationPolicy.classify(scoped).kind)
-        val directory = temporary.newFolder("browse-admission")
+        val directory = temporary.newFolder("browse-admission", "run")
         val captureCalls = mutableListOf<Long>()
         val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
             captureScreenshot = { captureCalls.add(it.sequence); byteArrayOf(1, 2, 3) },
@@ -3017,7 +3017,9 @@ class RunDiagnosticsStabilityTest {
             "incidents/incident-3/node_tree_status.json").readText()).getString("reason"))
         assertEquals(1L, store.stats.resolved)
         if (faultResult == "CONTINUATION_FAILED") {
-            RunIncidentAiExport.writeSealedRun(directory, "run", 100L, 200L, "ACCOUNT_BROWSE", "STOPPED")
+            File(directory, "events.jsonl").writeText(
+                listOf(scoped, terminal, bad).joinToString("\n", transform = RunDiagnosticEventJsonCodec::encode) + "\n")
+            RunIncidentAiExport.writeSealedRun(directory, directory.name, 100L, 200L, "ACCOUNT_BROWSE", "STOPPED")
             val sealed = JSONObject(File(directory, "incidents/incident-1/evidence.json").readText())
             assertEquals("CAPTURED", sealed.getJSONObject("screenshot").getString("status"))
             assertTrue(File(directory, "ai_evidence/manifest.json").isFile)
