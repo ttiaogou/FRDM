@@ -171,12 +171,12 @@
 | 关联事项 | 本批实现与剩余缺口 | 状态 |
 |---|---|---|
 | BP-001/002 | OWN-24；严格解析、全量迁移、原子替换和 UNKNOWN 保护保留。PSC-B 新增段队列单快照批量提交、compare/write/readback 与精确幂等重试不重写；100/1,000/10,000 合成段集按加解密调用和文件长度验证，回复账本持久化测试 28 项 PASS、全 business 测试 1048 项 PASS。PSC-B CI 尚待；Android Keystore、设备文件系统及断电验证未执行；历史账本无安全淘汰合同，容量绝对有界 DEFERRED | VERIFY_PENDING |
-| BP-003 / AIOBS-010 | 整任务和分段账本独立密钥域及 AES-GCM 加密，原字段/文件名、发送去重语义保留；PSC-B JVM 回复账本持久化测试 28 项 PASS（迁移/严格解析/写入失败/批处理/读回）。Android 实际密钥、升级/降级、残留临时文件及其他 OCR/导出隐私未验；PSC-B CI 尚待 | VERIFY_PENDING |
+| BP-003 / AIOBS-010 | 整任务和分段账本独立密钥域及 AES-GCM 加密，原字段/文件名、发送去重语义保留；PSC-B JVM 回复账本持久化测试 28 项 PASS。PSC-E 源码复核：模型配置解密/格式错误抛失败且保留原密文；conversation store 使用 Android Keystore AES-GCM，缺 key 解密 fail-closed；样本及 OCR 复核数据落在 app-specific owner，普通日志仍脱敏。PSC-E Gradle/CI 尚待；Android 密钥丢失/轮换、升级降级与设备文件系统 NOT_RUN | VERIFY_PENDING |
 | BP-004/009 / R09G-G06 | 主机/插件共享尺寸字节限额、FD 有界读写、串行解码、标注及图像传输所有权保护；CI 46740518728 架构门禁、主程序/插件构建及 OcrProtectionTest 5/5 通过。Android FD/解码、原生资源释放及实际性能未验；5项 JVM 测试不冒充平台输入行为证明 | VERIFY_PENDING |
-| BP-005 | Host 发现/绑定/回调/唤醒/复用及 Installer 发布前签名校验已实现；CI 46740518728 的两 APK 签名检查和 OcrProtectionTest 5/5 通过（含签名集合反例）。开发签名跨构建批次持久化、安装/绑定正负向及签名轮换真机未验 | VERIFY_PENDING |
+| BP-005 | Host 发现/绑定/回调/唤醒/复用及 Installer 发布前签名校验已实现；PSC-E 复核 `OcrPluginHost` 对组件权限、包版本、host/plugin 签名及 Binder 后签名；插件 exported service 由 signature 级 BIND_OCR_PLUGIN 保护，协议及两侧 AIDL 未改。父提交 CI 46740518728 两 APK 签名检查和 OcrProtectionTest 5/5 PASS；PSC-E 完整 CI 待验。设备安装/绑定正负向及签名轮换 NOT_RUN | VERIFY_PENDING |
 | BP-006/012 / AIOBS-004/005 | 5秒触发准入、窗口代次复核、截图缺失/写入失败/封存迟到原因已实现；CI 46740518728 R11 与 RunDiagnosticsStabilityTest 5/5 通过，截图忙碌、完成、封存后迟到及拒绝已具组件证据。故障现场实际匹配及平台回调时效未验 | VERIFY_PENDING |
-| BP-007/010/011 / AIOBS-002/006 | PSC-A（`45e9ffff136f87682e6aab1c48026e7bb302b012`，CI 47486887263 SUCCESS）：A1 检查 SharedPreferences `commit()` 返回；启动提交失败不开放派发；失败 stop 关闭本进程门、继续清理并返回非耐久。同步 stop 保留、完全异步化 DEFERRED；异常退出后旧磁盘授权可能恢复的风险未解决。PSC-B：`1d9a31a24362fed8dfb4c14d4c69548a63f14d1d` + fixture correction `174b53d08529a7dd6405909e374d9afb67b40861`；CI 47492514010 SUCCESS（架构、模块/回归、双 APK 均成功）。同步最终发送确认保留；账本绝对容量/安全淘汰 DEFERRED。PSC-C（`82fce686c07c132bacfc88bce242584bd1bceb35`，CI 47493549710 SUCCESS；架构、全模块/回归、双 APK jobs 成功）：marker 写入改为真实原子替换结果；活动/结束/恢复 marker 发布失败不报告成功；恢复区分缺失、读取错误、格式/版本/字段无效并保留原件；必要恢复产物失败时保留活动 marker。定向 `RunDiagnosticsStabilityTest`、`ReplyLedgerPersistenceTest`、`RunSessionLifecycleProtectionTest` PASS；真实 marker replace 故障注入未执行；本地 OCR 模型下载受代理 403 阻断但 CI 成功。PSC-D 当前实施中：Handler `postDelayed=false` 显式拒绝，browse/debouncer/read/activity-recovery owners 清除临时句柄/代次并沿既有生命周期重注册；D1 定向测试、全量架构 301 项、边界检测、core/business/app 全测及 Freedom APK PASS，完整 CI/OCR APK 待验。本地 OCR plugin JVM 测试受模型下载代理 403 阻断。设备线程成本及 stop 失败后进程重启授权风险仍未解决。BP-010 容量实测未完成；BP-011 原 writer 证据不替代样本 archive 验收 | VERIFY_PENDING |
-| BP-008 / AIOBS-007/010 | OcrReviewStore 256 MiB/8192节点准入、原子更新、超限拒绝且旧证据保留；CI 46740518728 OcrProtectionTest 5/5 通过（签名与4项存储组件场景）。设备外部存储原子移动、历史超限和吞吐/保留周期仍待验，不自动删除旧样本 | VERIFY_PENDING |
+| BP-007/010/011 / AIOBS-002/006 | PSC-A（`45e9ffff136f87682e6aab1c48026e7bb302b012`，CI 47486887263 SUCCESS）：启动 SharedPreferences 耐久提交失败不开放派发；stop 提交失败关闭本进程门、继续撤权/清理并返回非耐久。同步 stop 保留，完全异步化 DEFERRED；异常退出后旧磁盘授权可能恢复的风险未解决。PSC-B：`1d9a31a24362fed8dfb4c14d4c69548a63f14d1d` + fixture correction `174b53d08529a7dd6405909e374d9afb67b40861`，CI 47492514010 SUCCESS；同步最终发送确认保留，账本绝对容量/安全淘汰 DEFERRED。PSC-C `82fce686c07c132bacfc88bce242584bd1bceb35` / CI 47493549710 SUCCESS：marker 原子替换真实返回、恢复分类明确且失败保留原件。PSC-D `12605f29b4edf2bfe4f345073c8696416f36195f` / CI 47495173065 SUCCESS：调度拒绝显式传播，现有 owner 清理并沿原生命周期重注册。设备线程成本及 stop 失败后进程重启授权风险仍未解决；BP-010 容量实测未完成；BP-011 原 writer 证据不替代样本 archive 验收 | VERIFY_PENDING |
+| BP-008 / AIOBS-007/010 | `OcrReviewStore` 256 MiB/8192节点准入、无符号链接遍历、原子更新；超限拒绝且旧证据保留，失败新建条目仅清理本次目录。父 CI 46740518728 有 OcrProtectionTest 组件证据；PSC-E 源码复核无缺口。PSC-E 本地 Gradle 8.9 因 Android plugin 无法解析而未进入任务执行，本机无 Android SDK；完整 CI 待验。设备外部存储原子移动、历史超限及吞吐/保留周期仍 NOT_RUN，不自动删除旧样本 | VERIFY_PENDING |
 | BP-013 / R10-003 | 节点采集缺失原因与精确触发序列关联，封存 node_tree_status.json，AI 导出区分有效关联与缺失；CI 46740518728 RunDiagnosticsStabilityTest 5/5（含缺失状态）与架构门禁通过。真实窗口/节点权限及各种故障路径完整性未验 | VERIFY_PENDING |
 
 ## 独立未结事项与待核证据
@@ -188,7 +188,7 @@
 | L09-B | 原入口点击 REJECTED 后旧导航被接管；已实施新鲜目标复核及恢复，底层拒绝原因未唯一确认 | VERIFY_PENDING | 核对真机入口点击、代次及续接；历史台账原 L09-B 补证 |
 | FULL-08 | 原台账保留发送成功证据边界为独立任务 | OPEN | 审计发送确认、收据及计数；不以本轮测试迁移证明覆盖 |
 | FULL-09 | 原台账保留生产完整链路组合回归为独立任务 | CANDIDATE | 对照现行三黄金闭环的实际生产路径及覆盖，确认剩余缺口 |
-| GOV-TEST-A08 | 数据与通信安全分类已登记，无独立架构测试文件；网络、证书、密钥、IPC等尚未完整审计 | CANDIDATE | 按12/15分片核查现有保护及独立缺口，未经授权不建空文件 |
+| GOV-TEST-A08 | PSC-E 按固定范围完成数据/网络/插件/导出源码复核：AI transport HTTPS/禁重定向/有界响应/安全错误字段，插件签名权限与宿主签名复核，app-specific 样本与 OCR 复核目录，综合导出读回校验；未发现需要新增独立检测文件或生产修复的实现缺口。完整模块回归及双 APK 仍待 PSC-E CI；Keystore/SAF/跨 APK 设备互操作 NOT_RUN | VERIFY_PENDING | 等待 PSC-E 完整 CI；设备证据由真机环境补验，不扩展协议或权限 |
 | GOV-DOC-LINKS | 9个历史测试路径已恢复为固定提交链接；现行等效测试映射仍未逐项复核 | OPEN | 核对现行/历史保护映射，不凭文件名认定等效；历史证据见职责表及原台账 |
 | GOV-DOC-HISTORY | 历史检查点 528a4c7 曾无法按 UTF-8 读取；已从父提交恢复，损坏版本独有内容及根因未确证 | CANDIDATE | 有需要时对照历史 Git 对象；不将恢复宣称为独有记录完整性证明 |
 

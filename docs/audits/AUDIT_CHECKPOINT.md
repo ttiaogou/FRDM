@@ -5,7 +5,7 @@
 - 仓库：`ttiaogou/FRDM`；分支：`PP-DEV`；PSC-A 完成提交/当前 PSC-B 起点：`45e9ffff136f87682e6aab1c48026e7bb302b012`，远端 CI `47486887263` SUCCESS。A 阶段生产及治理文件仅以该提交事实为准；旧检查点中的 `01861bad...`、未提交 diff 及“尚无 Gradle”描述已过期。
 - A1：实际检查 SharedPreferences `commit()` 结果；启动耐久提交失败不放行，停止失败不派发并继续撤权/清理；停止提交仍同步，完全异步化 DEFERRED。异常退出后旧磁盘授权可能在进程恢复时重新采用的风险仍未解决。
 - A2/A3：复用现有 RunDiagnosticsManager 和 Momo 样本 store writer；维持 run/代次隔离与原授权门禁。对应的生产差异及规范证据见 PSC-A 提交和当时 CI。
-- 当前阶段状态：PSC-A COMPLETE；PSC-B 已完成（修正 CI 47492514010 SUCCESS）；PSC-C 已完成（CI 47493549710 SUCCESS）；PSC-D 进行中。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
+- 当前阶段状态：PSC-A/B/C/D COMPLETE；PSC-D 提交 `12605f29b4edf2bfe4f345073c8696416f36195f` 的 CI [47495173065](https://github.com/ttiaogou/FRDM/actions/runs/47495173065) SUCCESS。当前施工 PSC-E；E 的源码审计完成，治理记录待提交。全量架构测试 301 项及 `verify_boundaries.py` PASS。Gradle 8.9 测试任务已尝试，但在构建配置阶段因无法解析 `com.android.application:8.7.3` 插件而停止；当前机器也未发现 Android SDK，未执行模块测试/构建，须由本次提交的完整 CI 验证。设备线程成本、长时压力、stop 失败后进程重启恢复风险仍未验/未解决，不能标作已修复。
 
 ## PSC-B 回复账本工作包检查点
 
@@ -47,9 +47,18 @@
 
 ## PSC-D 调度拒绝工作包检查点
 
-- 阶段起点 HEAD：`82fce686c07c132bacfc88bce242584bd1bceb35`（PSC-C 已通过对应 CI）。目前工作区为 D 阶段未提交差异，下一次写入前仍需核验远端未推进及预期文件白名单。
+- 阶段起点 HEAD：`82fce686c07c132bacfc88bce242584bd1bceb35`（PSC-C 已通过对应 CI）。D 阶段提交 `12605f29b4edf2bfe4f345073c8696416f36195f`，parent 为阶段起点；CI [47495173065](https://github.com/ttiaogou/FRDM/actions/runs/47495173065) SUCCESS。
 - D1 已实施：`HandlerTaskScheduler` 检查 `Handler.postDelayed` 返回值并抛 `RejectedExecutionException`；`AccountBrowseScheduler` 拒绝时清 pending/token/trace/句柄；`EventAssistedDebouncer` 清 burst 窗口；monitor preview 在替换前清旧句柄；`ChatMessageReadCoordinator` timeout 或异步交付调度拒绝时递增读取代次、关闭在途门、清待处理快照、废弃 OCR 复用并走现有失败回调。RecoveryScheduler 的 plan 保留原 durable 只读观察语义：拒绝后不伪造 task handle，后续服务恢复沿原入口重新注册。
 - 已有测试文件补拒绝重试状态（AccountBrowseSchedulerTest、EventAssistedDebouncerTest、ChatMessageReadCoordinatorTest）；现有架构 guard 增加拒绝语义/清理顺序检查与负向注入。
 - 已验证：`test_lifecycle_recovery`、`test_observability`、全量 architecture 301 项 PASS；`verify_boundaries.py` PASS；`core:test`、`business:test`、`app:testDebugUnitTest` 与 Freedom `:app:assembleDebug` PASS；D1 相关 `AndroidForegroundActivityRecoveryCoordinatorTest`、`AccountBrowseSchedulerTest`、`ChatMessageReadCoordinatorTest`、`EventAssistedDebouncerTest` 和 marker/recovery 测试 PASS。架构 guard 的旧锚点迁移后，现行正例与清理分支负向注入 PASS。OCR plugin JVM 测试被 `prepareBundledOcrModels` 的代理 HTTP 403 阻断，CI 必须覆盖。
 - 其余 owner 审计裁决：Momo OCR 单 worker 由 process-wide batch gate 限制单在途，timeout winner 和 worker exit 分别管理结果/资源；plugin onDestroy 递增 lifecycle generation 并使用原 lifecycle release scope；screenshot capture 对 Handler 拒绝路径释放 bitmap/throttle/visibility lease。MainActivity 导出继续由既有 picker/事务/worker 生命周期处理，AccountBrowse 保留原 Back 确认后推进；未发现足够证据支持改动这些 owner。Android Binder/native/FD、Activity 实际销毁和 browse 真机回调未验，保留为 NOT_RUN，不宣称平台修复。
-- 尚未提交：15 个既有文件 diff，新增/删除 0。下一步对当前 PP-DEV 远端和完整 diff 做提交前核验；若再发现直接的可复现生命周期缺口继续修复，之后运行适用门禁和双 APK CI。
+- D 阶段修改已提交并由上述 CI 完整验证，新增/删除 0；设备 Binder/native/FD、Activity 实际销毁和浏览真机回调仍 NOT_RUN。
+
+## PSC-E 数据、通信、隐私与插件安全
+
+- 阶段起点 HEAD：`12605f29b4edf2bfe4f345073c8696416f36195f`；仓库 `ttiaogou/FRDM`、分支 `PP-DEV`，origin URL 正确，本地/远端 HEAD 一致，阶段开始时工作区干净。PSC-D CI [47495173065](https://github.com/ttiaogou/FRDM/actions/runs/47495173065) SUCCESS；复用其完整模块与双 APK 证据作为前置。
+- 样本/OCR 数据：`MomoChatSessionSampleStore.rootDirectory` 位于 app-specific `Documents/FreedomSamples`（外部目录不可用时回退 app files）；读写由现有 `runAcceptingRecords`/run directory 门控。`persistChatBatch` 保留完整正文和必要 OCR 样本仅供显式采集归档；`recordRuntimeLog` 经 `RunLogBudgetPolicy` 脱敏、限长及字节预算。`OcrReviewStore` 使用 app-specific `Documents/FreedomOcrReview`，容量核验不跟随符号链接，限额为 256 MiB/8192节点；原子替换、失败清理只作用于本次新建条目，容量拒绝保留旧证据。样本和 OCR 复核分别由既有归档/用户 UI 导出或清理。
+- 网络/凭据：`AiHttpTransportSupport` 只接受 HTTPS，关闭重定向，采用配置超时、固定长度请求和有界响应，并在 `finally` 断开连接；provider 错误只保留白名单 code/type/param，不保留自由文本。普通 `AI_CONTEXT_EGRESS` 日志只记录请求计数/hash/阶段等，system prompt、header、URL、API key 和响应正文不进入普通日志；脱敏 conversation 只进入原有、绑定原 runId 且受容量约束的诊断/样本 sink。加密配置解密/格式错误向调用方抛失败并保留原密文；conversation store 使用专用 Android Keystore AES-GCM，解密缺 key 时不会创建替代 key。没有改变传输、密钥或持久化契约。
+- IPC/导出：主机继续验证插件组件权限、包版本、宿主/插件签名及连接后签名；插件 exported service 受签名级 `BIND_OCR_PLUGIN` 权限保护，AIDL/Manifest 未改。唯一综合导出仍由现有 MainActivity picker 和 SessionSampleArchiveManager 承担；已有用户隐私提示、待处理 ZIP 身份/hash、写入后读回校验，验证失败不清理来源数据。未发现本阶段可证明的生产缺口，候选裁决 RETAIN；未新增/删除文件。
+- 验证：全量架构 unittest 301 项与 `verify_boundaries.py` PASS。模块测试尝试未能越过 Gradle 配置：使用官方 Gradle 8.9 时，`com.android.application:8.7.3` 无法从配置仓库解析；本地 Android SDK 不存在，因此 app/business/ocr-plugin Gradle 测试和 APK 构建均 NOT_RUN，而非测试失败。由 PSC-E 提交关联的完整 CI 验证全部模块测试及两份 APK。Android Keystore、SAF、跨 APK 安装/签名轮换及设备外部文件系统 NOT_RUN。当前 diff 仅既有治理台账/检查点，提交前仍需复核远端 HEAD 与完整 diff。
+- 阶段状态：CI_PENDING；本地提交：NONE。CI 成功后，F 阶段可复用本次源码/测试映射（仅当相关文件和依赖无变化），按 PSC-F 清单继续。
