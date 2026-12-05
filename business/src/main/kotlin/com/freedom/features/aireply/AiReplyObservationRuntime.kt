@@ -5261,8 +5261,14 @@ class AiReplyObservationRuntime(
         // before assigning the exclusive UI-operation lease. Legacy adapters without that
         // workflow retain the existing private-message startup contract.
         privateMessagesTaskController.beginRun(currentRunGeneration())
-        val supportsReceivedGreetingsStartup = selectedTaskId != null ||
-            (receivedGreetingsTaskFlow.supportsWorkflow() && pageSelectedStartup)
+        // Decide both startup obligations at the existing page-selected boundary.
+        // The legacy entry retains its cursor initialization; only the page-selected
+        // runtime may resume the full interrupted private traversal.
+        val (supportsReceivedGreetingsStartup, restoreInterruptedPrivateCursor) = if (pageSelectedStartup) {
+            (selectedTaskId != null || receivedGreetingsTaskFlow.supportsWorkflow()) to resumeInterruptedRun
+        } else {
+            (selectedTaskId != null) to false
+        }
         startupReadinessCoordinator.resetState(sessionStarted = sessionRunStarted)
         resetPairWake()
         taskOwnership.resetPairedRun()
@@ -5317,7 +5323,7 @@ class AiReplyObservationRuntime(
                 // cursor separately from its durable proof. Keep that compatibility entry
                 // on the same checkpoint identity; production page-selected reconnects
                 // retain the complete interrupted cursor.
-                if (pageSelectedStartup) privateMessagesTraversalTaskExecutor.restore(checkpoint)
+                if (restoreInterruptedPrivateCursor) privateMessagesTraversalTaskExecutor.restore(checkpoint)
                 else privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
                 verificationCheckpoint = checkpoint
                 reason = "SERVICE_RECONNECT_CHECKPOINT"
