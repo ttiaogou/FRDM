@@ -193,6 +193,15 @@ class MomoDynamicDetailFingerprintPolicyTest {
         assertTrue(rich.canContinue)
         assertFalse(rich.endVisible)
 
+        val likes = node(listOf(0, 2, 2), "TextView", rect(1120, 1150), "6", "like_count")
+        fun withCounter(counter: MomoPageInspector.ContentNode) =
+            MomoPageInspector.parseBrowseContent(request, display, common + comments + counter, true)
+                as BrowseContentEvidence.Detail
+        assertEquals(withCounter(likes).contentSignature, withCounter(likes.copy(text = "7")).contentSignature)
+        val loading = node(listOf(0, 3), "ProgressBar", rect(1300, 1360))
+        assertEquals(BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING),
+            MomoPageInspector.parseBrowseContent(request, display, common + comments + loading, true))
+
         val finished = MomoPageInspector.parseBrowseContent(request, display, common + comments +
             node(listOf(0, 3), "TextView", rect(1300, 1360), "没有更多评论了"), true)
             as BrowseContentEvidence.Detail
@@ -429,6 +438,11 @@ class AndroidBrowseWorkflowReturnTest {
         }
     }
 
+    @Test
+    fun unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd() {
+        verifyWorkflowReturn(openImageCard = false, textEvidenceFailure = BrowseContentUnavailable.CHILD_UNAVAILABLE)
+    }
+
     private fun verifyWorkflowReturn(
         openImageCard: Boolean,
         deferredTaps: Int = 0,
@@ -445,7 +459,8 @@ class AndroidBrowseWorkflowReturnTest {
         bottomNoMotion: Boolean = false,
         readImageComments: Boolean = false,
         unconfirmedCommentOpen: Boolean = false,
-        imageEvidenceFailure: BrowseContentUnavailable? = null
+        imageEvidenceFailure: BrowseContentUnavailable? = null,
+        textEvidenceFailure: BrowseContentUnavailable? = null
     ) {
         val pkg = "com.immomo.momo"
         val detail = BrowsePageEvidence(pkg,
@@ -552,7 +567,9 @@ class AndroidBrowseWorkflowReturnTest {
                         if (readImageComments && overlayState == ImageCommentOverlay.OPEN) "comment-screen-$commentScreen" else null,
                         overlayVisibleCommentNodes = if (readImageComments) 5 else 0,
                         overlayEndVisible = readImageComments && commentScreen == commentScreens - 1
-                    ) else BrowseContentEvidence.Detail(
+                    ) else if (textEvidenceFailure != null) {
+                        BrowseContentEvidence.Unknown(textEvidenceFailure)
+                    } else BrowseContentEvidence.Detail(
                         request, viewport, 49, 41, BrowseContentCount.Known(51),
                         canContinue = scrollText && textScreen < textScreens - 1,
                         endVisible = textScreen == textScreens - 1,
@@ -825,7 +842,9 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(actions.isEmpty())
         } else {
             step() // Read current content and wait according to the initial score.
-            assertTrue(scheduledDelays.last() in 6_000L..10_000L)
+            if (textEvidenceFailure != null) step() // One bounded retry before safe fallback.
+
+            assertTrue(scheduledDelays.last() in if (textEvidenceFailure == null) 6_000L..10_000L else 2_000L..4_000L)
             assertTrue(requests.isEmpty())
             assertTrue(actions.isEmpty())
             if (scrollText) {
@@ -887,6 +906,11 @@ class AndroidBrowseWorkflowReturnTest {
             assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_OPEN_CONFIRMED" })
             assertTrue(diagnostics.any { it.result == "IMAGE_COMMENT_CLOSED" && it.reason == "ORIGINAL_IMAGE_RESTORED" })
         } else step()
+        if (textEvidenceFailure != null) {
+            assertTrue(diagnostics.any { it.result == "DETAIL_READING_WAIT" && it.reason == textEvidenceFailure.name })
+            assertTrue(diagnostics.any { it.reason == "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN" })
+            assertFalse(diagnostics.any { it.reason == "CONTENT_END_CONFIRMED" || it.reason == "STABLE_CONTENT_END" })
+        }
         val expectedBacks = List(if (readImageComments) 2 else 1) { GlobalAccessibilityAction.BACK }
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(expectedBacks, actions)

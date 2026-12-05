@@ -246,13 +246,13 @@ class AccountBrowseRuntime(
         val pending = progress.pending
         if (pending != null && pending.verifyBy == null) return DetailReadingStep.Wait(retryMs)
         if (pending == null && progress.hasReadScreen && !progress.allowScroll)
-            return finish("READING_COMPLETE_OR_SAFE_STOP")
+            return finish(progress.stopReason ?: "NO_FRESH_SCROLL_EVIDENCE")
 
         val request = currentWindow?.let {
             BrowseContentRequest(progress.pageKind, fingerprint, it, progress.run, progress.visit)
         }
-        val content = request?.let(read).let { it as? BrowseContentEvidence.Detail }
-            ?.takeIf { it.request == request }
+        val sample = request?.let(read)
+        val content = (sample as? BrowseContentEvidence.Detail)?.takeIf { it.request == request }
 
         fun readScreen(allowScroll: Boolean): DetailReadingStep {
             val tier = DetailReadingTier.from(content)
@@ -260,10 +260,16 @@ class AccountBrowseRuntime(
             save(progress.copy(
                 wait = wait,
                 hasReadScreen = true,
-                allowScroll = allowScroll
+                allowScroll = allowScroll,
+                stopReason = when {
+                    allowScroll -> null
+                    content == null -> "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN"
+                    content.endVisible -> "CONTENT_END_CONFIRMED"
+                    else -> "NO_FRESH_SCROLL_EVIDENCE"
+                }
             ))
             val quality = when {
-                content == null -> "UNAVAILABLE"
+                content == null -> (sample as? BrowseContentEvidence.Unknown)?.reason?.name ?: "UNAVAILABLE"
                 content.commentCount is BrowseContentCount.Unknown -> "PARTIAL"
                 else -> "CONFIRMED"
             }

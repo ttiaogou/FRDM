@@ -2784,8 +2784,13 @@ internal class AndroidAccountBrowseWorkflow(
     private fun hasUnobstructedImageReading(page: BrowsePageEvidence): Boolean {
         val request = imageReadingRequest(page)
         if (request == null || socialBrowsePort.inspectPopup() != null) return false
-        val evidence = readImageContent(request) as? BrowseContentEvidence.Image
-        return evidence?.let { it.request != request || it.overlay == ImageCommentOverlay.OPEN } != true
+        return when (val evidence = readImageContent(request)) {
+            is BrowseContentEvidence.Image -> evidence.request == request &&
+                evidence.overlay != ImageCommentOverlay.OPEN
+            is BrowseContentEvidence.Unknown -> evidence.reason != BrowseContentUnavailable.INDEPENDENT_DIALOG &&
+                evidence.reason != BrowseContentUnavailable.WINDOW_CHANGED
+            else -> true
+        }
     }
 
     /** A transaction-owned sheet does not grant global READY or override popup checks. */

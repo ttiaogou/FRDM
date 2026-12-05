@@ -1081,12 +1081,13 @@ internal class MomoSocialAdapter(
             return BrowseContentEvidence.Unsupported
         }
         val windowChanged = BrowseContentEvidence.Unknown(BrowseContentUnavailable.WINDOW_CHANGED)
-        return runCatching {
+        val evidence = runCatching {
             rootAccess.withActiveTargetRoot { root, window ->
-                if (window != request.window || !accessibilityGateway.isWindowCurrent(window) ||
-                    observedDialogWindowIdFor(window) != null
-                ) {
+                if (window != request.window || !accessibilityGateway.isWindowCurrent(window)) {
                     return@withActiveTargetRoot windowChanged
+                }
+                if (observedDialogWindowIdFor(window) != null) {
+                    return@withActiveTargetRoot BrowseContentEvidence.Unknown(BrowseContentUnavailable.INDEPENDENT_DIALOG)
                 }
                 val inspector = browseComponents.pageInspector
                 val fingerprint = if (request.pageKind == BrowsePageKind.IMAGE_VIEWER) {
@@ -1106,11 +1107,28 @@ internal class MomoSocialAdapter(
                     )
                 }
                 val evidence = inspector.readBrowseContent(root, request)
-                if (accessibilityGateway.isWindowCurrent(window) && observedDialogWindowIdFor(window) == null) {
-                    evidence
-                } else windowChanged
+                when {
+                    !accessibilityGateway.isWindowCurrent(window) -> windowChanged
+                    observedDialogWindowIdFor(window) != null ->
+                        BrowseContentEvidence.Unknown(BrowseContentUnavailable.INDEPENDENT_DIALOG)
+                    else -> evidence
+                }
             } ?: windowChanged
         }.getOrElse { BrowseContentEvidence.Unknown(BrowseContentUnavailable.NODE_READ_FAILED) }
+        if (evidence is BrowseContentEvidence.Unknown) runCatching {
+            val trace = "browse-reading:${request.runGeneration}:${request.visitId}"
+            diagnostics.recordInput(RunDiagnosticInput(
+                eventType = "BUSINESS_OBSERVATION_LIFECYCLE", level = RunLogLevel.INFO,
+                category = RunLogCategory.COLLECTION, component = "MomoSocialAdapter",
+                message = "Optional browse content unavailable", taskId = "ACCOUNT_BROWSE",
+                traceId = trace, requestId = trace, requestGeneration = request.runGeneration,
+                windowId = request.window.windowId, windowGeneration = request.window.generation,
+                packageName = request.window.packageName, activityClass = request.window.activityClass,
+                result = "BROWSE_CONTENT_UNAVAILABLE", reason = evidence.reason.name,
+                inputOriginEvidence = "page=${request.pageKind};visited=${evidence.visitedNodes};elapsedMs=${evidence.elapsedMs}"
+            ))
+        }
+        return evidence
     }
 
     override fun inspectDetail(expectedFingerprint: String): DetailEvidence =

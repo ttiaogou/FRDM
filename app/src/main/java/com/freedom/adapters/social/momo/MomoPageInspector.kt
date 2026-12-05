@@ -73,7 +73,10 @@ internal class MomoPageInspector(
         val bounds: Rect
     )
 
-    private data class PageNodeScan(val nodes: List<PageNodeFact>, val truncated: Boolean)
+    private data class PageNodeScan(
+        val nodes: List<PageNodeFact>, val truncated: Boolean,
+        val failure: BrowseContentUnavailable?, val visitedNodes: Int, val elapsedMs: Long
+    )
 
     /** One bounded snapshot-local walk. Facts contain no live Android node handles. */
     private fun scanPageFacts(
@@ -88,22 +91,32 @@ internal class MomoPageInspector(
         val queue = ArrayDeque<Triple<AccessibilityNodeInfo, List<Int>, List<String>>>()
         queue.add(Triple(AccessibilityNodeInfo.obtain(root), emptyList(), emptyList()))
         val facts = ArrayList<PageNodeFact>()
-        val deadline = scanDeadlineNanos()
+        val started = System.nanoTime()
+        // Content observation owns its limits. Fingerprint configuration remains unchanged.
+        val maxNodes = if (contentRequest == null) config.pageFingerprintMaxNodes else CONTENT_MAX_NODES
+        val maxDepth = if (contentRequest == null) config.maxNodeScanDepth else CONTENT_MAX_DEPTH
+        val deadline = if (contentRequest == null) scanDeadlineNanos() else started + CONTENT_MAX_DURATION_NS
+        var failure: BrowseContentUnavailable? = null
         var visited = 0
         var truncated = false
         try {
-            while (queue.isNotEmpty() && visited < config.pageFingerprintMaxNodes &&
+            while (queue.isNotEmpty() && visited < maxNodes &&
                 System.nanoTime() < deadline
             ) {
                 val (node, path, ancestors) = queue.removeFirst()
                 visited++
                 try {
-                    if (contentRequest != null &&
-                        (node.windowId != contentRequest.window.windowId ||
-                            node.packageName?.toString() != contentRequest.window.packageName)
-                    ) {
-                        truncated = true
-                        break
+                    if (contentRequest != null) {
+                        val nodeFailure = when {
+                            node.windowId != contentRequest.window.windowId -> BrowseContentUnavailable.WINDOW_CHANGED
+                            node.packageName?.toString() != contentRequest.window.packageName -> BrowseContentUnavailable.FOREIGN_NODE
+                            else -> null
+                        }
+                        if (nodeFailure != null) {
+                            failure = failure ?: nodeFailure
+                            truncated = true
+                            break
+                        }
                     }
                     val rawId = read("") { node.viewIdResourceName.orEmpty() }
                     val contentId = contentRequest?.let { request ->
@@ -138,15 +151,20 @@ internal class MomoPageInspector(
                         bounds.width() >= context.resources.displayMetrics.widthPixels * 0.88f &&
                         bounds.height() >= context.resources.displayMetrics.heightPixels * 0.55f &&
                         bounds.top < context.resources.displayMetrics.heightPixels * 0.22f
-                    if (path.size >= config.maxNodeScanDepth && childCount > 0) truncated = true
-                    else if (!isDynamicFeedList) {
+                    if (path.size >= maxDepth && childCount > 0) {
+                        truncated = true
+                        failure = failure ?: BrowseContentUnavailable.DEPTH_LIMIT
+                    } else if (!isDynamicFeedList) {
                         // The detail's first RecyclerView child contains the post/action row in
                         // the observed layout. Later children are volatile comments and payload;
                         // do not traverse them for page identity.
                         val childRange = if (isDynamicDetailList) 0 until minOf(childCount, 1) else 0 until childCount
                         for (i in childRange) {
-                            if (System.nanoTime() >= deadline || visited + queue.size >= config.pageFingerprintMaxNodes) {
+                            val timeExhausted = System.nanoTime() >= deadline
+                            if (timeExhausted || visited + queue.size >= maxNodes) {
                                 truncated = true
+                                failure = failure ?: if (timeExhausted) BrowseContentUnavailable.TIME_LIMIT
+                                    else BrowseContentUnavailable.NODE_LIMIT
                                 break
                             }
                             val child = if (contentRequest != null) {
@@ -154,6 +172,7 @@ internal class MomoPageInspector(
                             } else runCatching { node.getChild(i) }.getOrNull()
                             if (child == null) {
                                 if (contentRequest == null) continue
+                                failure = failure ?: BrowseContentUnavailable.CHILD_UNAVAILABLE
                                 truncated = true
                                 break
                             }
@@ -164,13 +183,24 @@ internal class MomoPageInspector(
                     runCatching { node.recycle() }
                 }
             }
+        } catch (failureFromPlatform: RuntimeException) {
+            if (contentRequest == null) throw failureFromPlatform
+            failure = failure ?: BrowseContentUnavailable.NODE_READ_FAILED
+            truncated = true
         } finally {
-            if (queue.isNotEmpty() || System.nanoTime() >= deadline || visited >= config.pageFingerprintMaxNodes) {
+            if (queue.isNotEmpty() || System.nanoTime() >= deadline || visited >= maxNodes) {
                 truncated = true
             }
             while (queue.isNotEmpty()) runCatching { queue.removeFirst().first.recycle() }
         }
-        return PageNodeScan(facts, truncated)
+        if (truncated && failure == null) {
+            failure = when {
+                System.nanoTime() >= deadline -> BrowseContentUnavailable.TIME_LIMIT
+                visited >= maxNodes -> BrowseContentUnavailable.NODE_LIMIT
+                else -> BrowseContentUnavailable.SCAN_INCOMPLETE
+            }
+        }
+        return PageNodeScan(facts, truncated, failure, visited, (System.nanoTime() - started) / 1_000_000L)
     }
 
     private fun PageNodeFact.isInside(id: String): Boolean = ancestors.any { it == id }
@@ -987,8 +1017,9 @@ internal class MomoPageInspector(
     /** An independent, complete read. The default fingerprint scan keeps its original pruning. */
     fun readBrowseContent(root: AccessibilityNodeInfo, request: BrowseContentRequest): BrowseContentEvidence {
         val scan = scanPageFacts(root, contentRequest = request)
+        scan.failure?.let { return BrowseContentEvidence.Unknown(it, scan.visitedNodes, scan.elapsedMs) }
         val metrics = context.resources.displayMetrics
-        return parseBrowseContent(
+        val evidence = parseBrowseContent(
             request,
             ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels),
             scan.nodes.map {
@@ -1000,6 +1031,9 @@ internal class MomoPageInspector(
             },
             complete = !scan.truncated
         )
+        return if (evidence is BrowseContentEvidence.Unknown)
+            evidence.copy(visitedNodes = scan.visitedNodes, elapsedMs = scan.elapsedMs)
+        else evidence
     }
 
     internal data class ContentNode(
@@ -1017,7 +1051,12 @@ internal class MomoPageInspector(
     }
 
     companion object {
+        private const val CONTENT_MAX_NODES = 500
+        private const val CONTENT_MAX_DEPTH = 32
+        private const val CONTENT_MAX_DURATION_NS = 350_000_000L
+
         private val decimalCount = Regex("[0-9]+")
+        private val volatileContentLabel = Regex("[0-9]+|刚刚|[0-9]+(?:秒|分钟|小时|天)前")
         private val commentTitle = Regex("全部评论(?:[(]([0-9]+)[)]|（([0-9]+)）)")
 
         internal fun parseBrowseContent(
@@ -1063,6 +1102,9 @@ internal class MomoPageInspector(
             if (viewport.isEmpty) return BrowseContentEvidence.Unknown(BrowseContentUnavailable.UNSAFE_VIEWPORT)
 
             val inList = visible.filter { it.below(list) && it.bounds.intersection(viewport) != null }
+            if (inList.any { it.kind == "ProgressBar" || it.text == "正在加载评论" }) {
+                return BrowseContentEvidence.Unknown(BrowseContentUnavailable.CONTENT_LOADING)
+            }
             val rows = inList.filter { it.path.size == list.path.size + 1 }.sortedBy { it.path.last() }
             fun ContentNode.row(): ContentNode? = rows.singleOrNull { it.path == path || below(it) }
             val titles = inList.filter { it.text.startsWith("全部评论") && it.row() != null }
@@ -1256,8 +1298,13 @@ internal class MomoPageInspector(
             val digest = MessageDigest.getInstance("SHA-256")
             digest.update("${request.runGeneration}/${request.visitId}/${request.window.generation}".toByteArray())
             nodes.forEach { node ->
+                val label = node.text.take(256)
+                if (node.id.contains("like", ignoreCase = true) ||
+                    node.id.contains("time", ignoreCase = true) ||
+                    node.id != "tv_comment_content" && volatileContentLabel.matches(label)
+                ) return@forEach
                 digest.update(0.toByte())
-                digest.update("${node.kind}/${node.id}/${node.bounds}/${node.text.take(256)}".toByteArray())
+                digest.update("${node.kind}/${node.id}/${node.bounds}/$label".toByteArray())
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }

@@ -152,7 +152,8 @@ data class BrowseContentRequest(
 )
 
 enum class BrowseContentUnavailable {
-    WINDOW_CHANGED, IDENTITY_UNCONFIRMED, SCAN_INCOMPLETE, NODE_READ_FAILED,
+    WINDOW_CHANGED, INDEPENDENT_DIALOG, IDENTITY_UNCONFIRMED, SCAN_INCOMPLETE, NODE_READ_FAILED,
+    FOREIGN_NODE, CHILD_UNAVAILABLE, NODE_LIMIT, TIME_LIMIT, DEPTH_LIMIT, CONTENT_LOADING,
     STRUCTURE_UNCONFIRMED, UNSAFE_VIEWPORT
 }
 
@@ -169,7 +170,11 @@ enum class ImageCommentOverlay { OPEN, CLOSED, UNKNOWN }
 /** A complete scan may still contain missing or ambiguous individual metrics. */
 sealed interface BrowseContentEvidence {
     data object Unsupported : BrowseContentEvidence
-    data class Unknown(val reason: BrowseContentUnavailable) : BrowseContentEvidence
+    data class Unknown(
+        val reason: BrowseContentUnavailable,
+        val visitedNodes: Int? = null,
+        val elapsedMs: Long? = null
+    ) : BrowseContentEvidence
 
     data class Detail(
         val request: BrowseContentRequest,

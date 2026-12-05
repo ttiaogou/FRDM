@@ -79,6 +79,7 @@ data class DetailReadingProgress(
     val pending: PendingDetailScroll? = null,
     val deferredOnce: Boolean = false,
     val finished: Boolean = false,
+    val stopReason: String? = null,
     val pageKind: BrowsePageKind = BrowsePageKind.DETAIL
 )
 
