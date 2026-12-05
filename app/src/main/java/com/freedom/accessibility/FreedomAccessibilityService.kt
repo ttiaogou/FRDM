@@ -238,6 +238,7 @@ class FreedomAccessibilityService : AccessibilityService() {
             lastAppliedSubscriptionSignature = signature
 
             when (activeMode) {
+                RunMode.NEARBY_BROWSE -> addLog("无障碍订阅：附近浏览；沿用目标应用及全局触摸边界")
                 RunMode.ACCOUNT_BROWSE -> addLog(
                     "无障碍订阅：自动浏览；保留系统触摸开始/结束事件的 Android 兼容例外（packageNames=null）；" +
                         "回调入口先按目标包名过滤普通应用事件，非目标事件不读取 source、不进入归一化"

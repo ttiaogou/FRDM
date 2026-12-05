@@ -1,5 +1,10 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## NB-A 附近业务入口与只读准备
+
+- 基线 `f8eec6fd1d77f108362f493ba9309b51dedd9f18`，基线 CI [47562393636](https://github.com/ttiaogou/FRDM/actions/runs/47562393636) SUCCESS。附近以独立 mode/task 进入原路由、观察、租约及写权链。
+- 新增 `NearbyBrowseRuntime.kt` 与 `NearbyBrowseModeRuntimeAdapter.kt`。本阶段只建立生命周期、正向结构及只读观察，附近生产动作尚未接入。OWN-04/05/06/07 权威保持原归属。提交 CI 待回读，设备 NOT_RUN。
+
 ## 动态浏览子业务职责与丰富度采集 · DB-D
 
 - 返工提交 `4f1a6275ce898bc73ec42b94063146ab562d781c` 的 CI [47561756402](https://github.com/ttiaogou/FRDM/actions/runs/47561756402) FAILURE：架构及两 APK 构建通过，模块测试仅 `lateHeatOpensCommentsWithoutRestartingImageVisit` 失败（首图停留断言）。夹具初始 2 图、2 赞、评论数未知，评分约 7.30 属 LOW；后续评论数 129 才使热度为 MEDIUM。原测试以是否最终阅读评论推断初始 MEDIUM 停留，造成重叠区间之外的合法 LOW 样本失败。仅修正原测试按初始证据断言精确评级和停留区间，新增同 visit 评级不重建、迟到热度决策关联断言；不改变生产算法、随机节律、安全或原业务闭环。纠正提交 CI PENDING，设备 NOT_RUN。

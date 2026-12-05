@@ -111,7 +111,7 @@ internal class AndroidAccessibilityEventPipeline(
                 "全局触摸链路[PIPELINE_ROUTED]：事件=${eventForRouting.type}；" +
                     "路由=GLOBAL_TOUCH；模式=$runMode；eventTime=${eventForRouting.eventTimeMillis}"
             )
-            if (runMode == RunMode.ACCOUNT_BROWSE) {
+            if (runMode == RunMode.ACCOUNT_BROWSE || runMode == RunMode.NEARBY_BROWSE) {
                 val originDecision = inputOriginClassifier.classify(
                     event = eventForRouting,
                     currentActivityClass = currentActivityClass(),

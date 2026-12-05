@@ -1,5 +1,6 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.nearbybrowse.NearbyPage
 import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -84,10 +85,12 @@ internal class MomoPageInspector(
         root: AccessibilityNodeInfo,
         pruneDynamicContentLists: Boolean = false,
         pruneDynamicDetailPayload: Boolean = false,
-        contentRequest: BrowseContentRequest? = null
+        contentRequest: BrowseContentRequest? = null,
+        nearbyWindow: com.freedom.core.accessibility.api.WindowRef? = null
     ): PageNodeScan {
+        val strictWindow = contentRequest?.window ?: nearbyWindow
         fun <T> read(fallback: T, operation: () -> T): T =
-            if (contentRequest != null) operation() else runCatching(operation).getOrDefault(fallback)
+            if (strictWindow != null) operation() else runCatching(operation).getOrDefault(fallback)
 
         val queue = ArrayDeque<Triple<AccessibilityNodeInfo, List<Int>, List<String>>>()
         queue.add(Triple(AccessibilityNodeInfo.obtain(root), emptyList(), emptyList()))
@@ -107,12 +110,12 @@ internal class MomoPageInspector(
                 val (node, path, ancestors) = queue.removeFirst()
                 visited++
                 try {
-                    if (contentRequest != null) {
+                    if (strictWindow != null) {
                         val nodeFailure = when {
-                            node.windowId != contentRequest.window.windowId && path.isEmpty() ->
+                            node.windowId != strictWindow.windowId && path.isEmpty() ->
                                 BrowseContentUnavailable.WINDOW_CHANGED
-                            node.windowId != contentRequest.window.windowId ||
-                                node.packageName?.toString() != contentRequest.window.packageName ->
+                            node.windowId != strictWindow.windowId ||
+                                node.packageName?.toString() != strictWindow.packageName ->
                                 BrowseContentUnavailable.FOREIGN_NODE
                             else -> null
                         }
@@ -126,22 +129,23 @@ internal class MomoPageInspector(
                         }
                     }
                     val rawId = read("") { node.viewIdResourceName.orEmpty() }
-                    val contentId = contentRequest?.let { request ->
-                        rawId.takeIf { it.startsWith("${request.window.packageName}:id/") }
+                    val contentId = strictWindow?.let { window ->
+                        rawId.takeIf { it.startsWith("${window.packageName}:id/") }
                             ?.substringAfterLast('/').orEmpty()
                     }
                     val id = contentId ?: rawId.substringAfterLast('/').substringAfterLast(':')
                     val className = runCatching { node.className?.toString().orEmpty().substringAfterLast('.') }
                         .getOrDefault("")
                     val bounds = Rect()
-                    if (contentRequest != null) node.getBoundsInScreen(bounds)
+                    if (strictWindow != null) node.getBoundsInScreen(bounds)
                     else runCatching { node.getBoundsInScreen(bounds) }
                     facts += PageNodeFact(
                         path = path,
                         ancestors = ancestors,
                         id = id,
                         className = className,
-                        text = read("") { node.text?.toString()?.trim().orEmpty() },
+                        text = if (nearbyWindow == null || id in NEARBY_TEXT_IDS)
+                            read("") { node.text?.toString()?.trim().orEmpty() } else "",
                         visible = read(false) { node.isVisibleToUser } &&
                             bounds.width() > 0 && bounds.height() > 0,
                         selected = runCatching { node.isSelected || node.isChecked }.getOrDefault(false),
@@ -155,6 +159,7 @@ internal class MomoPageInspector(
                         id in setOf("comment_layout", "list_view_feed_comment") &&
                         !facts.last().visible && bounds.isEmpty
                     ) continue
+                    if (nearbyWindow != null && !facts.last().visible && path.isNotEmpty()) continue
                     val childCount = read(0) { node.childCount }
                     val isDynamicFeedList = pruneDynamicContentLists && className == "RecyclerView" &&
                         ancestors.contains("pagertabcontent") && bounds.width() >=
@@ -180,11 +185,11 @@ internal class MomoPageInspector(
                                     else BrowseContentUnavailable.NODE_LIMIT
                                 break
                             }
-                            val child = if (contentRequest != null) {
+                            val child = if (strictWindow != null) {
                                 node.getChild(i)
                             } else runCatching { node.getChild(i) }.getOrNull()
                             if (child == null) {
-                                if (contentRequest == null) continue
+                                if (strictWindow == null) continue
                                 failure = failure ?: BrowseContentUnavailable.CHILD_UNAVAILABLE
                                 truncated = true
                                 continue
@@ -193,7 +198,7 @@ internal class MomoPageInspector(
                         }
                     }
                 } catch (failureFromPlatform: RuntimeException) {
-                    if (contentRequest == null) throw failureFromPlatform
+                    if (strictWindow == null) throw failureFromPlatform
                     failure = failure ?: BrowseContentUnavailable.NODE_READ_FAILED
                     truncated = true
                     if (path.isEmpty()) break
@@ -1155,6 +1160,30 @@ internal class MomoPageInspector(
         else evidence
     }
 
+    fun inspectNearbyPage(root: AccessibilityNodeInfo,
+                          window: com.freedom.core.accessibility.api.WindowRef): NearbyPage? {
+        val scan = scanPageFacts(root, nearbyWindow = window)
+        if (scan.truncated || scan.failure != null) return null
+        val metrics = context.resources.displayMetrics
+        return projectNearbyPage(
+            ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels),
+            scan.nodes.map {
+                NearbyNode(it.path, it.id, it.className, it.text,
+                    ScreenRect(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom),
+                    it.visible, it.selected, it.clickable)
+            }
+        )
+    }
+
+    internal data class NearbyNode(
+        val path: List<Int>, val id: String, val kind: String, val label: String,
+        val bounds: ScreenRect, val visible: Boolean = true, val selected: Boolean = false,
+        val clickable: Boolean = false
+    ) {
+        fun below(other: NearbyNode) = path.size > other.path.size && path.take(other.path.size) == other.path
+        fun childOf(other: NearbyNode) = path.size == other.path.size + 1 && below(other)
+    }
+
     internal data class ContentNode(
         val path: List<Int>,
         val id: String,
@@ -1173,6 +1202,77 @@ internal class MomoPageInspector(
         private const val CONTENT_MAX_NODES = 500
         private const val CONTENT_MAX_DEPTH = 32
         private const val CONTENT_MAX_DURATION_NS = 350_000_000L
+
+        private val NEARBY_TEXT_IDS = setOf("tab_title", "tv_tab_title", "loading_more_text")
+        private val nearbyDynamicCount = Regex("动态\\s*([0-9]+)")
+
+        internal fun projectNearbyPage(display: ScreenRect, nodes: List<NearbyNode>): NearbyPage? {
+            val visible = nodes.filter { it.visible && it.bounds.intersection(display) != null }
+            if (visible.any { it.id in setOf("bg_click_intercept_view", "knock_web_mk_container") }) return null
+            fun descendants(node: NearbyNode) = visible.filter { it.below(node) }
+            val home = visible.singleOrNull { it.id == "home_page_layout" }
+            if (home != null) {
+                val homeNodes = descendants(home)
+                val appBar = homeNodes.singleOrNull { it.id == "appbar_id" } ?: return null
+                val tabs = descendants(appBar).singleOrNull { it.id == "tablayout_id" } ?: return null
+                val active = descendants(tabs).singleOrNull { it.id == "tab_title" && it.label == "附近" }
+                    ?: return null
+                if (!active.selected && homeNodes.none { it.selected && it.kind.endsWith("Tab") && active.below(it) }) return null
+                val pager = homeNodes.singleOrNull { it.id == "pagertabcontent" } ?: return null
+                val list = descendants(pager).singleOrNull { candidate ->
+                    candidate.kind == "RecyclerView" &&
+                        homeNodes.any { it.id == "view_root" && it.below(pager) && candidate.below(it) }
+                } ?: return null
+                val viewport = list.bounds.intersection(pager.bounds)?.intersection(display) ?: return null
+                val targets = descendants(list).filter { it.childOf(list) && it.kind == "FrameLayout" && it.clickable }
+                    .mapNotNull { row ->
+                        val shell = descendants(row).singleOrNull {
+                            it.childOf(row) && it.kind == "ViewGroup" && it.clickable
+                        } ?: return@mapNotNull null
+                        val info = descendants(shell).firstOrNull { base ->
+                            base.childOf(shell) && base.kind == "FrameLayout" &&
+                                descendants(base).any { it.kind == "ImageView" }
+                        } ?: return@mapNotNull null
+                        val textGroup = descendants(info).singleOrNull { group ->
+                            group.childOf(info) && group.kind == "ViewGroup" &&
+                                descendants(group).count { it.kind == "TextView" } >= 2 &&
+                                descendants(group).none { it.kind == "ImageView" }
+                        } ?: return@mapNotNull null
+                        val candidate = textGroup.bounds.intersection(row.bounds)?.intersection(viewport)
+                            ?: return@mapNotNull null
+                        candidate.takeUnless { area ->
+                            visible.any { it.clickable && it != row && it != shell &&
+                                !textGroup.below(it) && it.bounds.intersection(area) != null }
+                        }
+                    }
+                return NearbyPage.ListPage(viewport, targets)
+            }
+            val appBar = visible.singleOrNull { it.id == "appbar_layout" } ?: return null
+            val tabs = descendants(appBar).singleOrNull { it.id == "tabs" } ?: return null
+            val labels = descendants(tabs).filter { it.id == "tv_tab_title" && it.label.startsWith("动态") }
+            if (labels.size > 1) return null
+            val label = labels.singleOrNull()
+            val tab = label?.let { title ->
+                descendants(tabs).filter { it.kind.endsWith("Tab") && title.below(it) && it.clickable }
+                    .singleOrNull() ?: return null
+            }
+            val count = label?.let { nearbyDynamicCount.matchEntire(it.label)?.groupValues?.get(1)?.toIntOrNull() }
+            val selected = label?.selected == true || tab?.selected == true
+            if (!selected) {
+                if (label == null && visible.none { it.id == "personal_root_image" }) return null
+                return NearbyPage.Profile(count, tab?.bounds?.intersection(display), false)
+            }
+            val list = visible.singleOrNull {
+                it.kind == "RecyclerView" && !it.below(appBar) && it.bounds.top >= tabs.bounds.bottom
+            } ?: return null
+            val viewport = list.bounds.intersection(display) ?: return null
+            val atBottom = descendants(list).count { footer ->
+                footer.id == "loading_more_text" && footer.kind == "TextView" && footer.label == "已加载全部" &&
+                    descendants(list).any { it.childOf(list) && it.kind == "LinearLayout" && footer.childOf(it) } &&
+                    footer.bounds.intersection(viewport) != null
+            } == 1
+            return NearbyPage.Dynamic(viewport, atBottom)
+        }
 
         private val decimalCount = Regex("[0-9]+")
         private val commentTitle = Regex("全部评论(?:[(]([0-9]+)[)]|（([0-9]+)）)")

@@ -2524,6 +2524,7 @@
       "unchangedTextAfterScrollNeverReplaysTheGestureOrPrematurelyReturns"
     ],
     "MomoDynamicDetailFingerprintPolicyTest": [
+      "nearbyProjectionRequiresSelectedListRealUserAndExactVisibleFooter",
       "productionProjectionCarriesCurrentWindowOnlyForPositiveObservation",
       "imageContentDistinguishesUnknownCountsAndOverlayObstruction",
       "textContentCountsOnlyClippedBodyAndIdentifiedCommentRows",

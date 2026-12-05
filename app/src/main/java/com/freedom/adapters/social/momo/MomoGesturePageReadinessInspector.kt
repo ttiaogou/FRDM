@@ -33,7 +33,8 @@ internal class MomoGesturePageReadinessInspector(
         albumPermit: MomoAlbumGesturePermit? = null,
         observedOwnedChildPage: Boolean = false,
         allowLocationReturn: Boolean = false,
-        ownedBrowseCommentSheet: Boolean = false
+        ownedBrowseCommentSheet: Boolean = false,
+        nearbyTargetConfirmed: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -189,6 +190,10 @@ internal class MomoGesturePageReadinessInspector(
         }
 
         return when (mode) {
+            RunMode.NEARBY_BROWSE -> TargetAppPageReadiness(
+                nearbyTargetConfirmed, if (nearbyTargetConfirmed) "附近目标结构已确认" else "附近目标尚未确认",
+                retryable = !nearbyTargetConfirmed
+            )
             RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity)
             RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity, allowLocationReturn)
         }

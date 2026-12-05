@@ -95,8 +95,13 @@ def authority_violations(sources):
             r"::\s*dispatch(?:TargetApplicationEvent|GlobalTouchEvent|ActivityTransition)\b", source
         ):
             issues.append("event dispatch callable-reference bypass: " + path)
-    if len(re.findall(r"\btaskCoordinator\s*=\s*root\.taskCoordinator\b",
-                      sources.get(COMPOSITION, ""))) != 5:
+    composition = sources.get(COMPOSITION, "")
+    shared = r"\btaskCoordinator\s*=\s*root\.taskCoordinator\b"
+    nearby = re.search(r"private val nearbyBrowseRuntimeAdapter[\s\S]*?(?=\n    val runSessionCoordinator)", composition)
+    if nearby is None or len(re.findall(shared, nearby.group())) != 1:
+        issues.append("nearby runtime must use shared root task coordinator")
+    original = composition[:nearby.start()] + composition[nearby.end():] if nearby else composition
+    if len(re.findall(shared, original)) != 5:
         issues.append("five consumers must use shared root task coordinator")
     session = sources.get(SESSION, "")
     if len(re.findall(r"\bpageRuntime\s*=(?!=)", session)) != 2:

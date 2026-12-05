@@ -29,6 +29,8 @@ import com.freedom.adapters.android.gestures.MomoGesturePolicySettingsProvider
 import com.freedom.adapters.android.gestures.AndroidGestureCalibrationPresentationAdapter
 import com.freedom.adapters.android.gestures.AndroidGestureCalibrationHost
 import com.freedom.adapters.runtime.android.AccountBrowseModeRuntimeAdapter
+import com.freedom.adapters.runtime.android.NearbyBrowseModeRuntimeAdapter
+import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
 import com.freedom.adapters.runtime.android.AiReplyModeRuntimeAdapter
 import com.freedom.adapters.runtime.android.HandlerTaskScheduler
 import com.freedom.adapters.social.momo.MomoAppDescriptor
@@ -132,6 +134,10 @@ internal fun PageObservationCoordinator.registerEntryPageRoutes(targetPackage: (
     registerFingerprintRoute(PageFingerprintRoute("ENTRY:ACCOUNT_BROWSE") {
         it.packageName == targetPackage() &&
             it.semanticPage == "DYNAMIC_FEED" && !it.adapterFingerprint.isNullOrBlank()
+    })
+    registerFingerprintRoute(PageFingerprintRoute("ENTRY:NEARBY_BROWSE") {
+        it.packageName == targetPackage() && it.semanticPage == "NEARBY_LIST" &&
+            it.adapterFingerprint?.contains("|page=NEARBY_LIST|") == true
     })
 }
 
@@ -402,6 +408,7 @@ internal class AccessibilityServiceDependencies internal constructor(
                                 "ENTRY:AI_REPLY_PRIVATE_MESSAGES" -> "AI_REPLY_PRIVATE_MESSAGES"
                                 "ENTRY:AI_REPLY_RECEIVED_GREETINGS" -> "AI_REPLY_RECEIVED_GREETINGS"
                                 "ENTRY:ACCOUNT_BROWSE" -> "ACCOUNT_BROWSE"
+                                "ENTRY:NEARBY_BROWSE" -> "NEARBY_BROWSE"
                                 else -> null
                             }
                         }
@@ -411,8 +418,12 @@ internal class AccessibilityServiceDependencies internal constructor(
                             if (aiReplyObservationRuntime.isPrivateFollowUpActive()) {
                                 aiReplyObservationRuntime.onPrivateFollowUpTopLevelObserved()
                             }
-                            val mode = if (targetTask == "ACCOUNT_BROWSE") RunMode.ACCOUNT_BROWSE
-                                else RunMode.AI_REPLY
+                            val mode = when (targetTask) {
+                                "ACCOUNT_BROWSE" -> RunMode.ACCOUNT_BROWSE
+                                "NEARBY_BROWSE" -> RunMode.NEARBY_BROWSE
+                                "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> RunMode.AI_REPLY
+                                else -> return@runCatching false
+                            }
                             val verifiedGreetingNavigation =
                                 targetTask == "AI_REPLY_PRIVATE_MESSAGES" &&
                                 currentTaskId == "AI_REPLY_RECEIVED_GREETINGS" &&
@@ -1185,11 +1196,22 @@ internal class AccessibilityServiceDependencies internal constructor(
             onLog = addLog
         )
     }
+    private val nearbyBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {
+        NearbyBrowseModeRuntimeAdapter(
+            runtime = NearbyBrowseRuntime(momoSocialAdapter::observeNearbyPage),
+            observation = pageObservationCoordinator,
+            taskCoordinator = root.taskCoordinator,
+            currentRunGeneration = root.runGenerationClock::current,
+            onLog = addLog
+        )
+    }
+
     val runSessionCoordinator: RunSessionCoordinator by lazy(LazyThreadSafetyMode.NONE) {
         RunSessionCoordinator(
             state = monitorRepository,
             runtimes = mapOf(
                 RunMode.ACCOUNT_BROWSE to accountBrowseRuntimeAdapter,
+                RunMode.NEARBY_BROWSE to nearbyBrowseRuntimeAdapter,
                 RunMode.AI_REPLY to AiReplyModeRuntimeAdapter(
                     runtime = { aiReplyObservationRuntime },
                     currentRunGeneration = root.runGenerationClock::current,

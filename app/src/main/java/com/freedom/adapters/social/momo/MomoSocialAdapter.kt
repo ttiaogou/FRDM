@@ -1,5 +1,7 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.nearbybrowse.NearbyObservation
+import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.gesture.api.GestureApi
 import com.freedom.adapters.social.momo.MomoChatPageContract.unknownChatPageSnapshot
 import com.freedom.adapters.social.momo.MomoChatPageContract.receivedGreetingsListChatPagePlaceholder
@@ -445,6 +447,15 @@ internal class MomoSocialAdapter(
         mode: RunMode,
         commandId: String? = null
     ): TargetAppPageReadiness {
+        if (mode == RunMode.NEARBY_BROWSE) {
+            val window = accessibilityGateway.currentGestureWindow()
+            val confirmed = window != null && window.packageName == targetPackage &&
+                window.activityClass == currentActivity && window.windowId == root.windowId &&
+                inspectTopLevelSurfaceEvidence(root, window)?.let { it.matches == 1 && it.nearby != null } == true
+            return pageInspectionComponents.gestureReadinessInspector.inspect(
+                root, currentActivity, mode, nearbyTargetConfirmed = confirmed
+            )
+        }
         // A visible comment sheet is never a generic image action target. A bound
         // action must match the owner's pending scroll or completed visit's detail return.
         inspectBrowseCommentReadiness(root, currentActivity, mode, commandId, observation = false)?.let { return it }
@@ -540,10 +551,11 @@ internal class MomoSocialAdapter(
     private data class TopLevelSurfaceEvidence(
         val greetings: Boolean,
         val dynamicSignature: String?,
-        val chat: MomoChatPageInspection?
+        val chat: MomoChatPageInspection?,
+        val nearby: NearbyPage.ListPage?
     ) {
         val privateList: Boolean get() = chat?.pageType == MomoChatPageType.CHAT_LIST
-        val matches: Int get() = listOf(greetings, dynamicSignature != null, privateList).count { it }
+        val matches: Int get() = listOf(greetings, dynamicSignature != null, privateList, nearby != null).count { it }
     }
 
     /** Shared read-only scan of one live window; never enters the global task router. */
@@ -562,14 +574,24 @@ internal class MomoSocialAdapter(
             targetPackage = targetPackage,
             activityClass = window.activityClass
         )
+        val nearby = browseComponents.pageInspector.inspectNearbyPage(root, window) as? NearbyPage.ListPage
         if (!accessibilityGateway.isWindowCurrent(window)) return null
-        return TopLevelSurfaceEvidence(greetings, dynamicSignature, chat)
+        return TopLevelSurfaceEvidence(greetings, dynamicSignature, chat, nearby)
     }
 
     /**
      * Entry observation reuses the existing inspectors on one live target root. No identity
      * transaction, navigation, business checkpoint, gesture or task lease is touched here.
      */
+    internal fun observeNearbyPage(): NearbyObservation? =
+        rootAccess.withActiveTargetRoot { root, window ->
+            if (window.packageName != targetPackage || window.windowId < 0 ||
+                observedDialogWindowIdFor(window) != null || !accessibilityGateway.isWindowCurrent(window)
+            ) return@withActiveTargetRoot null
+            val page = browseComponents.pageInspector.inspectNearbyPage(root, window) ?: return@withActiveTargetRoot null
+            NearbyObservation(window, page).takeIf { accessibilityGateway.isWindowCurrent(window) }
+        }
+
     internal fun inspectUnifiedEntryPage(currentTaskId: String?): Pair<PageFingerprint, Boolean>? =
         rootAccess.withActiveTargetRoot { root, window ->
             val evidence = inspectTopLevelSurfaceEvidence(root, window) ?: return@withActiveTargetRoot null
@@ -586,6 +608,10 @@ internal class MomoSocialAdapter(
                 dynamic != null -> PageFingerprint(
                     targetPackage, window.activityClass, BrowsePageKind.DYNAMIC_FEED.name,
                     MomoWindowPageFingerprint.create(window, targetPackage, BrowsePageKind.DYNAMIC_FEED.name, dynamic)
+                )
+                evidence.nearby != null -> PageFingerprint(
+                    targetPackage, window.activityClass, "NEARBY_LIST",
+                    MomoWindowPageFingerprint.create(window, targetPackage, "NEARBY_LIST", "selected_tab_pager_list")
                 )
                 else -> PageFingerprint(targetPackage, window.activityClass, ChatPageKind.CHAT_LIST.name, null)
             }

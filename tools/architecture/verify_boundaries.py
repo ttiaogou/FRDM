@@ -1043,6 +1043,7 @@ RUNTIME_COMPONENT_CEILINGS = {
     _APP_RUNTIME + "RunSessionCoordinator.kt": "RunGenerationClock RunSessionCoordinator",
     _MODE_ADAPTER + "AccountBrowseModeRuntimeAdapter.kt": "AccountBrowseModeRuntimeAdapter",
     _MODE_ADAPTER + "AiReplyModeRuntimeAdapter.kt": "AiReplyModeRuntimeAdapter",
+    _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt": "NearbyBrowseModeRuntimeAdapter",
     _MODE_ADAPTER + "HandlerTaskScheduler.kt": "HandlerTaskScheduler",
 }
 
@@ -1076,6 +1077,7 @@ RUNTIME_DEBT_REFERENCE_CEILINGS = {
     _MODE_ADAPTER + "AiReplyModeRuntimeAdapter.kt": {
         "PageRuntimeSessionState": 2,
     },
+    _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt": {"registerChannel": 1},
     _BROWSE_WORKFLOW: {"registerChannel": 1, "pageSelectedStartup": 1},
     # P3 replaces the removed publisher-presence startup test with the existing
     # pageSelectedStartup flag. One additional use of the same flag, no new state.
@@ -1236,6 +1238,8 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
     ai_rel = "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt"
     browse_rel = "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt"
 
+    nearby_rel = _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt"
+
     required = {
         root_rel: (
             r"\bgenerationClock\s*=\s*root\.runGenerationClock\b",
@@ -1265,6 +1269,12 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
             r"\bprivate\s+val\s+delegate\s*=\s*TaskExecutionController\s*\(",
             r"\bcoordinator\s*=\s*coordinator\b",
         ),
+        nearby_rel: (
+            r"\bTaskExecutionController\s*\(\s*taskCoordinator\s*,\s*currentRunGeneration",
+            r"\bexecution\.beginRun\s*\(\s*generation\s*\)",
+            r"\bexecution\.claim\s*\(\s*taskId",
+            r"\bexecution\.release\s*\(\s*NEARBY_BROWSE_TASK",
+        ),
         browse_rel: (
             r"\bprivate\s+val\s+taskExecutionController\s*=\s*TaskExecutionController\s*\(",
             r"\bcoordinator\s*=\s*taskCoordinator\b",
@@ -1280,14 +1290,19 @@ def unified_task_lifecycle_violations(code_by_path: dict[str, str]) -> list[str]
                 issues.append(f"P3 task lifecycle unified wiring missing: {rel}: {pattern}")
 
     root = code_by_path.get(root_rel, "")
-    if len(re.findall(r"\btaskCoordinator\s*=\s*root\.taskCoordinator\b", root)) != 5:
+    shared_coordinator = r"\btaskCoordinator\s*=\s*root\.taskCoordinator\b"
+    nearby = re.search(r"private val nearbyBrowseRuntimeAdapter[\s\S]*?(?=\n    val runSessionCoordinator)", root)
+    if nearby is None or len(re.findall(shared_coordinator, nearby.group())) != 1:
+        issues.append("P3/P4 nearby runtime must share root.taskCoordinator")
+    original_root = root[:nearby.start()] + root[nearby.end():] if nearby else root
+    if len(re.findall(shared_coordinator, original_root)) != 5:
         issues.append("P3/P4 all five production consumers (gesture, AI, Browse, session, authorization) must share root.taskCoordinator")
 
     production = {
         rel: code for rel, code in code_by_path.items()
         if "/src/main/" in rel and rel.endswith(".kt")
     }
-    approved_execution_owners = {ai_rel: 1, browse_rel: 1}
+    approved_execution_owners = {ai_rel: 1, browse_rel: 1, nearby_rel: 1}
     execution_owners = {}
     for rel, code in production.items():
         if "TaskExecutionController" in code:

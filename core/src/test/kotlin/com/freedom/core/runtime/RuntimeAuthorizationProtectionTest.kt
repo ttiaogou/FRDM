@@ -362,6 +362,25 @@ class UiOperationOwnershipCoordinatorTest {
 
 class UiWriteAuthorizationTest {
     @Test
+    fun nearbyRequiresExactReadyRouteAndOnlyGenericScopes() {
+        val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val lease = requireNotNull(tasks.tryAcquire("NEARBY_BROWSE", 4L))
+        var route = PageRuntimeSessionState(4L, lease.taskId, RunMode.NEARBY_BROWSE,
+            PageRuntimeLifecycle.STARTING, 1L)
+        val gate = UiWriteAuthorization(tasks, { 4L }, { RunMode.NEARBY_BROWSE }, { route })
+        assertFalse(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+        route = route.copy(lifecycle = PageRuntimeLifecycle.READY)
+        assertEquals(setOf(UiWriteScope.AUTONOMOUS_GESTURE, UiWriteScope.GLOBAL_NAVIGATION),
+            UiWriteScope.entries.filter(gate::permits).toSet())
+        route = route.copy(taskId = "ACCOUNT_BROWSE")
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        route = route.copy(taskId = lease.taskId, runGeneration = 5L)
+        assertFalse(gate.permits(UiWriteScope.AUTONOMOUS_GESTURE))
+        tasks.release(lease)
+        assertNull(gate.withBoundAuthorizedWrite(UiWriteScope.AUTONOMOUS_GESTURE, lease) { true })
+    }
+
+    @Test
     fun pageRouteMustBeReadyAndMatchExactTaskEvenWithinSameMode() {
         val tasks = TaskCoordinator(UiOperationOwnershipCoordinator())
         val generation = 41L

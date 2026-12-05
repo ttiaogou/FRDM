@@ -71,6 +71,7 @@ class UiWriteAuthorization(
     }
 
     private fun accepts(scope: UiWriteScope, mode: RunMode?, taskId: String): Boolean {
+        val nearby = mode == RunMode.NEARBY_BROWSE && taskId == "NEARBY_BROWSE"
         val browse = mode == RunMode.ACCOUNT_BROWSE && taskId == ACCOUNT_BROWSE
         val privateMessages = mode == RunMode.AI_REPLY && taskId == AI_PRIVATE
         val greetings = mode == RunMode.AI_REPLY && taskId == AI_GREETINGS
@@ -82,7 +83,7 @@ class UiWriteAuthorization(
             UiWriteScope.VERIFIED_GREETING_COMPOSER -> greetings
             UiWriteScope.VERIFIED_AI_BACK -> privateMessages || greetings
             UiWriteScope.GLOBAL_NAVIGATION, UiWriteScope.AUTONOMOUS_GESTURE ->
-                browse || privateMessages || greetings
+                browse || privateMessages || greetings || nearby
         }
     }
 

@@ -1931,6 +1931,11 @@ class PageRecoveryHandoffTest {
         })
         val pkg = "com.immomo.momo"
         router.registerEntryPageRoutes { pkg }
+        val nearby = PageFingerprint(pkg, "", "NEARBY_LIST", "momo|page=NEARBY_LIST|nearby")
+        assertEquals("ENTRY:NEARBY_BROWSE", router.matchFingerprint(nearby))
+        assertNull(router.matchFingerprint(nearby.copy(adapterFingerprint = "momo|page=DYNAMIC_FEED|nearby")))
+        assertNull(router.matchFingerprint(nearby.copy(packageName = "foreign")))
+        assertNull(router.matchFingerprint(nearby.copy(semanticPage = "UNKNOWN")))
         val inbox = PageFingerprint(pkg, "", MomoChatPageClassifier.classify(signals).name)
         val browse = PageFingerprint(pkg, "", "DYNAMIC_FEED", "momo-dynamic-feed-v2")
         val pages = listOf(

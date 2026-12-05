@@ -1,5 +1,6 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.core.accessibility.api.*
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.accessibility.events.AccessibilityEventType
@@ -57,6 +58,66 @@ import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ChatSessionManagementPolicy
 
 class MomoDynamicDetailFingerprintPolicyTest {
+    @Test
+    fun nearbyProjectionRequiresSelectedListRealUserAndExactVisibleFooter() {
+        fun node(path: List<Int>, id: String = "", kind: String = "FrameLayout",
+                 bounds: ScreenRect = ScreenRect(0, 0, 720, 1600), label: String = "",
+                 selected: Boolean = false, clickable: Boolean = false, visible: Boolean = true) =
+            MomoPageInspector.NearbyNode(path, id, kind, label, bounds, visible, selected, clickable)
+        val display = ScreenRect(0, 0, 720, 1600)
+        val userArea = ScreenRect(180, 300, 510, 400)
+        val list = listOf(
+            node(emptyList(), "home_page_layout"),
+            node(listOf(0), "appbar_id"),
+            node(listOf(0, 0), "tablayout_id"),
+            node(listOf(0, 0, 0), "tab_title", "TextView", ScreenRect(0, 0, 100, 80), "附近", selected = true),
+            node(listOf(1), "pagertabcontent"),
+            node(listOf(1, 0), "view_root"),
+            node(listOf(1, 0, 0), kind = "RecyclerView", bounds = ScreenRect(0, 100, 720, 1500)),
+            node(listOf(1, 0, 1), kind = "RecyclerView", visible = false),
+            node(listOf(1, 0, 0, 1), bounds = ScreenRect(0, 700, 720, 900), clickable = true)
+        )
+        val row = listOf(1, 0, 0, 0)
+        val shell = row + 0
+        val base = shell + 0
+        val users = listOf(
+            node(row, bounds = ScreenRect(0, 240, 720, 600), clickable = true),
+            node(shell, kind = "ViewGroup", bounds = ScreenRect(0, 240, 720, 600), clickable = true),
+            node(base),
+            node(base + 0, kind = "ImageView", bounds = ScreenRect(0, 300, 150, 400)),
+            node(base + 1, kind = "ViewGroup", bounds = userArea),
+            node(base + listOf(1, 0), kind = "TextView", bounds = userArea),
+            node(base + listOf(1, 1), kind = "TextView", bounds = userArea)
+        )
+        for (extra in listOf(emptyList(), listOf(node(shell + 1, kind = "ImageView",
+            bounds = ScreenRect(30, 450, 300, 590), clickable = true)), listOf(node(base + listOf(0, 0),
+            bounds = ScreenRect(0, 300, 120, 380), clickable = true)))) {
+            val page = MomoPageInspector.projectNearbyPage(display, list + users + extra) as NearbyPage.ListPage
+            assertEquals(listOf(userArea), page.userTargets)
+        }
+        assertNull(MomoPageInspector.projectNearbyPage(display, list + users +
+            node(listOf(8), "bg_click_intercept_view")))
+        val tabBounds = ScreenRect(0, 80, 240, 190)
+        val profile = listOf(
+            node(emptyList()), node(listOf(0), "appbar_layout"),
+            node(listOf(0, 0), "tabs", bounds = tabBounds),
+            node(listOf(0, 0, 0), kind = "ActionBarTab", bounds = tabBounds, clickable = true),
+            node(listOf(0, 0, 0, 0), "tv_tab_title", "TextView", tabBounds, "动态21")
+        )
+        assertEquals(NearbyPage.Profile(21, tabBounds, false),
+            MomoPageInspector.projectNearbyPage(display, profile))
+        val contentBounds = ScreenRect(0, 200, 720, 1400)
+        val dynamic = profile.dropLast(1) + profile.last().copy(label = "动态18", selected = true) +
+            node(listOf(1), kind = "RecyclerView", bounds = contentBounds) +
+            node(listOf(1, 0), kind = "LinearLayout", bounds = ScreenRect(0, 1300, 720, 1380))
+        val footer = node(listOf(1, 0, 0), "loading_more_text", "TextView", ScreenRect(0, 1300, 720, 1380), "已加载全部")
+        assertEquals(NearbyPage.Dynamic(contentBounds, true), MomoPageInspector.projectNearbyPage(display, dynamic + footer))
+        assertEquals(NearbyPage.Dynamic(contentBounds, false),
+            MomoPageInspector.projectNearbyPage(display, dynamic + footer.copy(visible = false)))
+        assertEquals(NearbyPage.Dynamic(contentBounds, false),
+            MomoPageInspector.projectNearbyPage(display, dynamic + footer.copy(path = listOf(2))))
+    }
+
     @Test
     fun productionProjectionCarriesCurrentWindowOnlyForPositiveObservation() {
         val window = WindowRef("com.immomo.momo", "ContentActivity", 12L, 35)
