@@ -31,6 +31,7 @@ sealed interface RecoveryTransactionEvent {
     enum class Source {
         SERVICE_RECONNECT,
         PROCESS_RESTART,
+        NEW_RUN_MEMORY,
         PAGE_OBSERVATION
     }
 }

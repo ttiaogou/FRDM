@@ -11,20 +11,28 @@ internal class AiReplyModeRuntimeAdapter(
     private val runtime: () -> AiReplyObservationRuntime,
     private val onLog: (String) -> Unit = {},
     private val onReadinessStarting: (RunMode, String) -> Unit = { _, _ -> },
-    private val onReadinessInvalidated: (String) -> Unit = {}
+    private val onReadinessInvalidated: (String) -> Unit = {},
+    private val currentRunGeneration: () -> Long
 ) : ModeRuntimePort {
     override val mode: RunMode = RunMode.AI_REPLY
 
-    private var awaitingServiceReconnect = false
+    // RunSessionCoordinator advances the generation before notifying a service
+    // boundary. Only that replacement generation may resume the interrupted run.
+    private var reconnectGeneration: Long? = null
+    private var awaitingServiceReconnect: Boolean
+        get() = reconnectGeneration == currentRunGeneration()
+        set(value) { reconnectGeneration = if (value) currentRunGeneration() else null }
 
     override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
+        val resumeInterruptedRun = awaitingServiceReconnect
         if (!retry) {
             onReadinessStarting(mode, "AI Reply 页面运行时启动；等待目标应用正式就绪")
-            awaitingServiceReconnect = false
-            runtime().reset("开始新页面运行前清理")
+            if (!resumeInterruptedRun) awaitingServiceReconnect = false
+            runtime().reset("开始新页面运行前清理", preservePendingRecovery = resumeInterruptedRun)
         }
         // Configuration/consent and archive admission remain mandatory.
-        if (!runtime().preparePageSelectedStartup(taskId)) return false
+        if (!runtime().preparePageSelectedStartup(taskId, resumeInterruptedRun)) return false
+        awaitingServiceReconnect = false
         runtime().requestPageRouteObservation()
         return true
     }
@@ -54,22 +62,20 @@ internal class AiReplyModeRuntimeAdapter(
 
     override fun onRunStopped(reason: String) {
         onReadinessInvalidated("AI Reply 已停止：$reason")
+        awaitingServiceReconnect = false
         val activeRuntime = runtime()
         try {
-            activeRuntime.reset("运行停止：$reason")
+            activeRuntime.reset("运行停止：$reason", preservePendingRecovery = false)
         } finally {
             activeRuntime.clearRecoverySchedulesAfterRunStop()
         }
     }
 
     override fun onAccessibilityServiceConnected() {
-        if (awaitingServiceReconnect) {
-            // 在重新绑定持久化调度之前，先重建本次运行所需的恢复门禁。
-            // 否则后续 scheduleInitialObservation() 可能清除刚刚重新绑定的验证证据。
-            awaitingServiceReconnect = false
-            onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
-            runtime().scheduleInitialObservation()
-        }
+        if (!awaitingServiceReconnect) return
+        awaitingServiceReconnect = false
+        onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
+        runtime().scheduleInitialObservation()
         val messageCheckpointLoaded = runCatching {
             runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()
         }.getOrDefault(false)

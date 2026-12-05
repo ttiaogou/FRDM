@@ -46,6 +46,8 @@ interface RecoveryCheckpointRepository {
 enum class RecoveryCheckpointRestoreSource {
     SERVICE_RECONNECT,
     PROCESS_RESTART,
+    /** New-run business memory needs fresh page proof, not an old recovery schedule. */
+    NEW_RUN_MEMORY,
     /** An active task saved a checkpoint after a fresh page-route change or UNKNOWN. */
     PAGE_OBSERVATION
 }

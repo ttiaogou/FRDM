@@ -581,16 +581,15 @@ class AiReplyObservationRuntime(
         sharedPageObservationCoordinator.registerRecoveryAdapter(chatDetailRecoveryRoute)
         // Creating the classifier must not activate an unrelated task or recovery lane.
         if (!pageSelectedStartup) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+            messageListCheckpointForUnified = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
             messageListCheckpointRestored = true
-            messageListCheckpointForUnified = checkpoint
-            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
+            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY
             recoveryContext.request(
                 PRIVATE_MESSAGES_TASK_ID,
-                "PROCESS_RESTART_CHECKPOINT",
+                "NEW_RUN_MEMORY_CHECKPOINT",
                 recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
                 currentRunGeneration().coerceAtLeast(0L),
-                durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
+                newRunMemoryCheckpointId(checkpoint),
                 0L
             )
             recoveryContext.markCheckpointLoaded()
@@ -599,15 +598,15 @@ class AiReplyObservationRuntime(
                     taskId = PRIVATE_MESSAGES_TASK_ID,
                     routeId = recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
                     runGeneration = currentRunGeneration().coerceAtLeast(0L),
-                    checkpointId = durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
+                    checkpointId = newRunMemoryCheckpointId(checkpoint),
                     observationGeneration = 0L,
-                    unknownReason = "PROCESS_RESTART_CHECKPOINT"
+                    unknownReason = "NEW_RUN_MEMORY_CHECKPOINT"
                 )
             )
             recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.PROCESS_RESTART)
+                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.NEW_RUN_MEMORY)
             )
-            onLog("消息列表进程恢复：已读取持久化检查点；等待页面结构重新确认后继续")
+            onLog("消息列表历史记忆：已加载新运行记忆；等待页面结构重新确认，不恢复旧遍历故障")
         }
     }
     private var sessionManagerState: SessionManagerState
@@ -5127,16 +5126,20 @@ class AiReplyObservationRuntime(
         return true
     }
 
+    private fun newRunMemoryCheckpointId(checkpoint: PrivateMessagesTraversalCheckpoint): String =
+        "$PRIVATE_MESSAGES_TASK_ID:NEW_RUN_MEMORY:${currentRunGeneration()}:${checkpoint.savedAtEpochMs}"
+
     /** Return true only after the selected AI business runtime has really initialized. */
-    fun preparePageSelectedStartup(taskId: String): Boolean {
+    fun preparePageSelectedStartup(taskId: String, resumeInterruptedRun: Boolean = false): Boolean {
         require(taskId == PRIVATE_MESSAGES_TASK_ID || taskId == RECEIVED_GREETINGS_TASK_ID)
-        if (!sessionRunStarted) scheduleInitialObservation(taskId)
+        if (!sessionRunStarted) scheduleInitialObservation(taskId, resumeInterruptedRun)
         return sessionRunStarted || sampleStartPending
     }
 
-    fun scheduleInitialObservation() = scheduleInitialObservation(null)
+    /** Existing unselected service-reconnect entry; page-selected fresh starts use preparePageSelectedStartup. */
+    fun scheduleInitialObservation() = scheduleInitialObservation(null, true)
 
-    private fun scheduleInitialObservation(selectedTaskId: String?) {
+    private fun scheduleInitialObservation(selectedTaskId: String?, resumeInterruptedRun: Boolean) {
         if (sampleStartPending) return
         pageSelectedPrivateStartupVerificationPending = false
         pageRecoveryVerificationGate.reset(PRIVATE_STARTUP_DETAIL_OWNERSHIP_GATE)
@@ -5178,7 +5181,7 @@ class AiReplyObservationRuntime(
                     }
                 } else {
                     sampleStartPending = false
-                    completeInitialObservation(selectedTaskId, directory)
+                    completeInitialObservation(selectedTaskId, directory, resumeInterruptedRun)
                 }
             }
             if (Thread.currentThread() === callbackThread) {
@@ -5196,7 +5199,7 @@ class AiReplyObservationRuntime(
         return
     }
 
-    private fun completeInitialObservation(selectedTaskId: String?, directory: String?) {
+    private fun completeInitialObservation(selectedTaskId: String?, directory: String?, resumeInterruptedRun: Boolean) {
         sampleCaptureActive = !directory.isNullOrBlank()
         sampleCaptureDirectory = directory?.takeIf(String::isNotBlank)
         sessionRunStarted = sampleCaptureActive
@@ -5294,23 +5297,34 @@ class AiReplyObservationRuntime(
             privateMessagesCheckpointRepository?.load()?.let(privateMessagesTraversalTaskExecutor::restoreForNewRun)
         }
         if (selectedTaskId == null || selectedTaskId == PRIVATE_MESSAGES_TASK_ID) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
-            onLog("PRIVATE_HISTORY NEW_RUN_MEMORY_LOADED;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=false;next=READ_BOUNDARY")
-            messageListCheckpointRestored = true
-            messageListCheckpointForUnified = checkpoint
-            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
-            if (!recoveryContext.pending) {
-                activateRecoveryIdentity(
-                    PRIVATE_MESSAGES_TASK_ID,
-                    "SERVICE_RECONNECT_CHECKPOINT",
-                    durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "SERVICE_RECONNECT_CHECKPOINT")
-                )
-                recoveryContext.markCheckpointLoaded()
+            val reason: String
+            val source: RecoveryTransactionEvent.Source
+            val checkpointId: String
+            val verificationCheckpoint: PrivateMessagesTraversalCheckpoint
+            if (resumeInterruptedRun) {
+                privateMessagesTraversalTaskExecutor.restore(checkpoint)
+                verificationCheckpoint = checkpoint
+                reason = "SERVICE_RECONNECT_CHECKPOINT"
+                source = RecoveryTransactionEvent.Source.SERVICE_RECONNECT
+                checkpointId = durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, reason)
+                messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
+                onLog("PRIVATE_HISTORY SERVICE_RECONNECT;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=true;next=CHECKPOINT_VERIFY")
+            } else {
+                verificationCheckpoint = privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
+                reason = "NEW_RUN_MEMORY_CHECKPOINT"
+                source = RecoveryTransactionEvent.Source.NEW_RUN_MEMORY
+                checkpointId = newRunMemoryCheckpointId(checkpoint)
+                messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.NEW_RUN_MEMORY
+                onLog("PRIVATE_HISTORY NEW_RUN_MEMORY_LOADED;unfinished=${checkpoint.unfinishedSessions.size};traversalRestored=false;next=READ_BOUNDARY;namedPending=${verificationCheckpoint.unresolvedIncompleteUnreadKeys.size};oldViewportAuthority=false")
             }
-            recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.SERVICE_RECONNECT)
-            )
-            onLog("消息列表任务恢复：已重新装载检查点；等待连续两次消息列表结构快照确认")
+            messageListCheckpointRestored = true
+            messageListCheckpointForUnified = verificationCheckpoint
+            if (!recoveryContext.pending) {
+                activateRecoveryIdentity(PRIVATE_MESSAGES_TASK_ID, reason, checkpointId)
+                recoveryContext.markCheckpointLoaded()
+                recoveryTransaction.dispatch(RecoveryTransactionEvent.CheckpointLoaded(source))
+            }
+            onLog("消息列表任务检查点：source=${source.name}；等待连续两次消息列表结构快照确认")
         }
         if (selectedTaskId != null && recoveryContext.pending) {
             // Do not let the optional greeting startup probe intercept the selected
