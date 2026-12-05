@@ -365,6 +365,10 @@ internal class MomoSocialAdapter(
     private val sayHiDetailBackRetryGate = MomoCompletionBackRetryGate(SAYHI_DETAIL_BACK_TIMEOUT_MS)
     private val sayHiRestoredReturnConfirmation = MomoSayHiListReturnConfirmationPolicy()
     private val sayHiSendReturnJournal = ReceivedGreetingsSendReturnJournal(receivedGreetingsSendReturnRepository)
+    /** Page-transaction markers remain with the adapter's navigation/observation orchestration. */
+    @Volatile private var sayHiDeferredSafeEvidenceOnlyWait = false
+    private var sayHiFilterSettingsUnavailableLogged = false
+    private var sayHiPendingVerifiedReturnRow: String? = null
     @Volatile private var sayHiPendingNoSendReturnRow: String? = null
 
     @Synchronized
@@ -1547,7 +1551,7 @@ internal class MomoSocialAdapter(
                 val nowUptimeMs = SystemClock.uptimeMillis()
                 val listWindowIdentity = receivedGreetingsListWindowIdentity()
                 if (sayHiDetailBackReturnConfirmation.observe(listWindowIdentity, nowUptimeMs)) {
-                    val pendingRow = sayHiTraversalState.sayHiPendingVerifiedReturnRow
+                    val pendingRow = sayHiPendingVerifiedReturnRow
                     if (pendingRow != null) {
                         val proof = runCatching { sayHiSendReturnJournal.findByRow(pendingRow) }.getOrNull()
                         if (proof == null || !runCatching {
@@ -1563,7 +1567,7 @@ internal class MomoSocialAdapter(
                         sayHiTraversalState.markProcessedContactHash(proof.contactIdHash)
                         clearSayHiRowDeferral(proof.rowKeyHash)
                         recordSayHiVerifiedReturnReceipt(proof.sendConfirmationHash)
-                        sayHiTraversalState.sayHiPendingVerifiedReturnRow = null
+                        sayHiPendingVerifiedReturnRow = null
                         onLog("GREETING_RETURN_VERIFIED：已通过原列表双快照，独立持久化返回事实并推进游标")
                     }
                     val noSendRow = sayHiPendingNoSendReturnRow
@@ -2728,7 +2732,7 @@ internal class MomoSocialAdapter(
             // A configuration read failure is not evidence that the scan is complete.
             return exhaustedProbePending || settings == null
         }
-        sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = false
+        sayHiDeferredSafeEvidenceOnlyWait = false
         val key = MomoSayHiIdentityFingerprintPolicy.rowKey(candidate)
         if (inspection.listRows.count { MomoSayHiIdentityFingerprintPolicy.rowKey(it) == key } != 1) {
             deferSayHiRow(key, "ROW_NOT_SAFELY_ACTIONABLE")
@@ -2766,13 +2770,13 @@ internal class MomoSocialAdapter(
     private fun readSayHiFilterSettings(): ConversationFilterSettings? {
         val settings = runCatching { conversationFilterSettings() }.getOrNull()
         if (settings == null) {
-            if (!sayHiTraversalState.sayHiFilterSettingsUnavailableLogged) {
-                sayHiTraversalState.sayHiFilterSettingsUnavailableLogged = true
+            if (!sayHiFilterSettingsUnavailableLogged) {
+                sayHiFilterSettingsUnavailableLogged = true
                 onLog("CONVERSATION_FILTER_SETTINGS_UNAVAILABLE nextAction=WAIT_FOR_SETTINGS")
             }
             return null
         }
-        sayHiTraversalState.sayHiFilterSettingsUnavailableLogged = false
+        sayHiFilterSettingsUnavailableLogged = false
         sayHiTraversalState.updateFilterSettings(settings)
         return settings
     }
@@ -3354,7 +3358,7 @@ internal class MomoSocialAdapter(
                     verificationScheduled = true
                 }
                 MomoSayHiTraversalState.SafeEvidenceRecovery.REARMED -> {
-                    sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = false
+                    sayHiDeferredSafeEvidenceOnlyWait = false
                     onLog("GREETING_DEFERRED_RECOVERY_REARMED：行身份、窗口及变更后的安全区域已双快照确认；恢复有限点击预算，不计入成功")
                     verificationScheduled = true
                 }
@@ -4421,7 +4425,7 @@ internal class MomoSocialAdapter(
             if (success) {
                 // A possible dispatch does not prove navigation completed.
                 // The source row stays unprocessed until the list double snapshot succeeds.
-                sayHiTraversalState.sayHiPendingVerifiedReturnRow = selected.rowKey
+                sayHiPendingVerifiedReturnRow = selected.rowKey
             } else {
                 // A safe BACK only closes the detail page; it never proves a reply was sent.
                 // Retain the existing deferral behavior for incomplete transactions.
@@ -4583,7 +4587,7 @@ internal class MomoSocialAdapter(
     }
 
     override fun isReceivedGreetingsWaitingForSafeTargetEvidence(): Boolean =
-        sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait && sayHiTraversalState.hasExhaustedSafeTargetRows &&
+        sayHiDeferredSafeEvidenceOnlyWait && sayHiTraversalState.hasExhaustedSafeTargetRows &&
             !sayHiTraversalState.hasRetryableDeferredRows() &&
             sayHiReadOnlyStage == SayHiReadOnlyStage.IDLE
 
@@ -4670,7 +4674,7 @@ internal class MomoSocialAdapter(
             // prerequisites for a safe return. An unfinished individual transaction is.
             if (!sayHiNavigationFlowController.isReceivedListConfirmed() ||
                 sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE ||
-                sayHiSelectedGreeting != null || sayHiTraversalState.sayHiPendingVerifiedReturnRow != null ||
+                sayHiSelectedGreeting != null || sayHiPendingVerifiedReturnRow != null ||
                 sayHiPendingNoSendReturnRow != null ||
                 sayHiNavigationFlowController.receivedGreetingsEntryTapPending || sayHiNavigationFlowController.sayHiCardListTapPending ||
                 sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
@@ -4771,7 +4775,7 @@ internal class MomoSocialAdapter(
         resetReceivedGreetingsEntrySearch()
         resetSayHiListSnapshotState()
         clearSayHiSelectedGreeting()
-        sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = false
+        sayHiDeferredSafeEvidenceOnlyWait = false
         sayHiStableCandidateKey = ""
         sayHiStableCandidateTarget = null
         sayHiStableCandidateWindow = null
@@ -5349,7 +5353,7 @@ internal class MomoSocialAdapter(
                     onLog("收到招呼自主浏览暂未完成：已确认当前 listview 不可滚动，但仍有 ${sayHiTraversalState.deferredRowCount} 个用户待恢复；保留断点并等待回访，不报告完成")
                     scheduleSayHiListSnapshotInspection(2_000L, "DEFERRED_ROWS_WAIT_FOR_FRESH_LIST", retry = false)
                 } else {
-                    sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = true
+                    sayHiDeferredSafeEvidenceOnlyWait = true
                     onLog("收到招呼安全点击已耗尽[READ_ONLY_WAIT]：${sayHiTraversalState.deferredRowCount} 个用户等待新的稳定安全区域证据；不直接重试点击、不报告完成")
                     scheduleSayHiListSnapshotInspection(
                         delayMs = 30_000L,
@@ -5375,7 +5379,7 @@ internal class MomoSocialAdapter(
         }
         if (sayHiAutonomousBrowseController.isFinished() && sayHiTraversalState.hasDeferredRows) {
             if (!hasRetryableSayHiDeferredRows()) {
-                sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = true
+                sayHiDeferredSafeEvidenceOnlyWait = true
                 onLog("收到招呼安全点击已耗尽[READ_ONLY_WAIT]：保留延期行和失败证据；30秒后观察页面变化，不直接清空失败次数")
                 scheduleSayHiListSnapshotInspection(
                     delayMs = 30_000L,
@@ -5420,7 +5424,7 @@ internal class MomoSocialAdapter(
         }
         val now = System.currentTimeMillis()
         if (!sayHiAutonomousBrowseController.isFinished() || hasRetryableSayHiDeferredRows()) {
-            sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = false
+            sayHiDeferredSafeEvidenceOnlyWait = false
         }
         if (!sayHiAutonomousBrowseController.shouldScroll(signature, now, list.scrollable)) {
             if (sayHiAutonomousBrowseController.isFinished()) {
@@ -7605,14 +7609,14 @@ internal class MomoSocialAdapter(
         resetSayHiRowTapTransaction()
         sayHiRestoredReturnConfirmation.reset()
         sayHiTraversalState.resetFilterSkips()
-        sayHiTraversalState.sayHiFilterSettingsUnavailableLogged = false
+        sayHiFilterSettingsUnavailableLogged = false
 
         sayHiNonSearchGestureInFlight = false
-        sayHiTraversalState.sayHiDeferredSafeEvidenceOnlyWait = false
+        sayHiDeferredSafeEvidenceOnlyWait = false
         sayHiStableCandidateKey = ""
         sayHiStableCandidateTarget = null
         sayHiStableCandidateWindow = null
-        sayHiTraversalState.sayHiPendingVerifiedReturnRow = null
+        sayHiPendingVerifiedReturnRow = null
         sayHiPendingNoSendReturnRow = null
         synchronized(this) {
             sayHiTraversalState.clearRunReturnReceipts()

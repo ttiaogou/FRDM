@@ -314,6 +314,33 @@ def platform_ownership_violations(sources):
     return issues
 
 
+GREETING_TRANSIENT_STATE = {
+    "sayHiDeferredSafeEvidenceOnlyWait": "@Volatile private var sayHiDeferredSafeEvidenceOnlyWait = false",
+    "sayHiFilterSettingsUnavailableLogged": "private var sayHiFilterSettingsUnavailableLogged = false",
+    "sayHiPendingVerifiedReturnRow": "private var sayHiPendingVerifiedReturnRow: String? = null",
+}
+
+
+def greeting_transient_state_violations(sources):
+    adapter_path = MOMO + "MomoSocialAdapter.kt"
+    ledger_path = MOMO + "MomoSayHiTraversalState.kt"
+    adapter = sources.get(adapter_path, "")
+    ledger = sources.get(ledger_path, "")
+    issues = []
+    if not adapter:
+        issues.append("Missing MomoSocialAdapter workflow state owner")
+    if not ledger:
+        issues.append("Missing MomoSayHiTraversalState traversal ledger")
+    for name, declaration in GREETING_TRANSIENT_STATE.items():
+        if adapter.count(declaration) != 1:
+            issues.append("MomoSocialAdapter must own " + name)
+        if re.search(r"\bsayHiTraversalState\s*\.\s*" + re.escape(name) + r"\b", adapter):
+            issues.append("Momo traversal ledger must not own transient " + name)
+        if re.search(r"\b(?:var|val)\s+" + re.escape(name) + r"\b", ledger):
+            issues.append("MomoSayHiTraversalState contains transient " + name)
+    return issues
+
+
 class PlatformComponentOwnershipTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -345,6 +372,22 @@ class PlatformComponentOwnershipTest(unittest.TestCase):
                 changed = dict(self.sources)
                 del changed[path]
                 self.assertTrue(platform_ownership_violations(changed))
+
+    def test_greeting_page_transaction_markers_stay_with_adapter(self):
+        state_path = MOMO + "MomoSayHiTraversalState.kt"
+        sources = dict(self.sources)
+        sources[state_path] = (ROOT / state_path).read_text(encoding="utf-8")
+        self.assertEqual([], greeting_transient_state_violations(sources))
+
+        changed = dict(sources)
+        changed[state_path] += "\nprivate var sayHiPendingVerifiedReturnRow: String? = null\n"
+        self.assertTrue(greeting_transient_state_violations(changed))
+
+        changed = dict(sources)
+        changed[MOMO + "MomoSocialAdapter.kt"] = changed[MOMO + "MomoSocialAdapter.kt"].replace(
+            GREETING_TRANSIENT_STATE["sayHiPendingVerifiedReturnRow"], ""
+        )
+        self.assertTrue(greeting_transient_state_violations(changed))
 
 AI = "business/src/main/kotlin/com/freedom/features/aireply/"
 RUNTIME = AI + "AiReplyObservationRuntime.kt"

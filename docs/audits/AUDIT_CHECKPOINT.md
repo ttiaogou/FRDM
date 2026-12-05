@@ -1,5 +1,15 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-F 平台适配、浏览及 UI 事务职责归位
+
+- 阶段基线：`e6bbe0750a6e7e1062d73c4d2406b11e5d71b0cf`；施工前确认 `origin` 为 `https://github.com/ttiaogou/FRDM.git`、当前及远端分支均为 `PP-DEV`、工作区干净；唯一范围为 PDC-F。
+- F1 审计：`MomoSocialAdapter` 复用已有平台与事务组件；节点/窗口采集、操作授权复核、手势派发及回调编排保留在平台 Adapter。正常返回与恢复返回的两个 `MomoSayHiListReturnConfirmationPolicy` 实例及其使用点分别保留。发现 `sayHiDeferredSafeEvidenceOnlyWait`、`sayHiFilterSettingsUnavailableLogged`、`sayHiPendingVerifiedReturnRow` 三项 Adapter 直接读写的运行期观察/页面事务状态错误放在遍历账本类；本阶段从 `MomoSayHiTraversalState` 移回 `MomoSocialAdapter` 私有字段，不改变读写条件、默认值、清理点或返回事务顺序。身份解析、图片发送、拦截及 OCR 语义不改。
+- F2 审计：`AccountBrowseRuntime` 内部唯一执行状态机 phase 转换并持久化检查点；`AndroidAccountBrowseWorkflow.phase` 是转发代理并维护动态页等待平台时间戳。图片位置通过 `SocialBrowsePort` 读取，Runtime 生成/持有翻页计划与进度，Workflow 仅执行现有手势并观察新证据。`AccountBrowseNavigationExecutor`、`ScrollExecutor`、`PopupExecutor`、`RecoveryExecutor` 保持执行器职责，未发现需迁移的业务状态。
+- F3 审计：`MainActivity` 保持唯一导出入口，以及 SAF picker、URI/ContentResolver、Activity 生命周期、异步 Worker/UI 回调所有权；`SessionSampleArchiveManager` 保持 archive prepare/bundle/pending/write/readback/hash/cleanup 文件事务。现有 `test_observability.py` A09 对活动回调及回读/清理顺序实施保护；没有证据支持移动 Android URI 事务或另建导出入口。有效 `onActivityResult` 保留。
+- F4 审计：`RunDiagnosticsManager` 仍为统一诊断入口；rolling、incident、history、AI export 和样本 archive 各自保留留存/冻结/历史/投影/归档职责，`AppCompositionRoot` 负责依赖组装、`RunSessionCoordinator` 负责全局页面路由。`MomoChatSampleNodeTreeStore` 写出 JSON/TEXT/XML 三种格式并由同一归档目录整体打包；未发现足以退役格式或改变同步写入方式的全量消费者及性能证据，AIOBS-001/002 及设备/长时性能事项保持原状态。
+- 有限裁决：OWN-10 对三个瞬态标记 `RELOCATE` 到 Adapter，遍历账本与持久化不变；OWN-11、OWN-23、OWN-30/31/32 的现有合法边界 `RETAIN`。R10-001/002/003、AIOBS-001/002/003/004/005/006/007/008/009/010/011/012 及相关设备/容量缺口不由此阶段关闭。未新增或删除文件；涉及职责表事实更新、原有生产源与现有 A02 检测。
+- 验证：`:app:testDebugUnitTest --tests com.freedom.adapters.social.momo.MomoReceivedGreetingsProtectionTest` 通过；新增 `PlatformComponentOwnershipTest.test_greeting_page_transaction_markers_stay_with_adapter` 通过；完整架构 unittest 293/293 通过；`tools/architecture/verify_boundaries.py --root . --show-advisories` 通过；`:app:assembleDebug` 本地成功。联合构建 `:app:assembleDebug :ocr-plugin:assembleDebug` 在 `:ocr-plugin:prepareBundledOcrModels` 因环境代理 HTTP 403 失败；未绕过模型校验，完整 CI 的 OCR APK job 待核验。真机、SAF 实际回读及长时性能 NOT_RUN，不能以静态职责审计替代。
+
 ## PDC-E 私聊与招呼业务职责归位
 
 - 阶段基线：`5bfcc616dd5087c76eb62d661b47ab6b07c93140`；施工前确认 `origin` 为 `https://github.com/ttiaogou/FRDM.git`、当前及远端分支均为 `PP-DEV`、工作区干净。范围仅为 PDC-E，本阶段不授权进入 PDC-F。

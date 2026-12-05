@@ -6,11 +6,11 @@ import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
 /**
- * Sole owner of the received-greetings traversal ledger: processed identities, deferred rows,
+ * Owner of the received-greetings traversal ledger: processed identities, deferred rows,
  * bounded retry counters, and its privacy-preserving checkpoint.
  *
  * 本类集中管理收到招呼列表的遍历状态与断点；不持有 Android 对象，也不保存联系人显示名或消息正文。
- * Adapter 负责页面证据和动作编排，本类是遍历状态的唯一写入者。
+ * Adapter 负责页面证据和动作编排；仅通过本类操作遍历账本，不把瞬态页面事务状态放在账本中。
  */
 internal class MomoSayHiTraversalState(
     private val checkpointStore: MomoSayHiTraversalCheckpointStore,
@@ -18,10 +18,6 @@ internal class MomoSayHiTraversalState(
     private val maxRetryBackoffStage: Int = DEFAULT_MAX_RETRY_BACKOFF_STAGE,
     private val safeTargetFailureReasonPrefix: String = DEFAULT_SAFE_TARGET_FAILURE_REASON_PREFIX
 ) {
-    /** Business-visible read-only wait; never a permission to click or mark a row complete. */
-    @Volatile var sayHiDeferredSafeEvidenceOnlyWait = false
-    var sayHiFilterSettingsUnavailableLogged = false
-    var sayHiPendingVerifiedReturnRow: String? = null
     // Only sends admitted in this run earn scheduling credit; restored historical sends
     // still repair their durable journal but never increment a new run's quota.
     private val sayHiRunSendReceipts = LinkedHashSet<String>()
