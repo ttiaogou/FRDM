@@ -18,7 +18,9 @@ internal class RunIncidentHistoryStore(
     companion object {
         const val DIRECTORY = "incident_history"
         const val MAX_RUNS = 20
-        const val MAX_BYTES = 16L * 1024 * 1024
+        // A single full run may contain 128 MiB of nodes plus screenshots and incident metadata.
+        // Keep fault history independent of the unchanged normal-run rolling budget.
+        const val MAX_BYTES = 512L * 1024L * 1024L
         const val RETENTION_MARKER = "incident_retention.json"
 
         private fun safeId(id: String) = id.matches(Regex("[A-Za-z0-9._-]{1,120}")) && id != "." && id != ".."
@@ -53,9 +55,12 @@ internal class RunIncidentHistoryStore(
                         copy.isFile && source.length() == copy.length() && sameContent(source, copy)
                     } && (contextHashes.isEmpty() ||
                         matchingContextRows(File(destination, "ai_context_diagnostics.jsonl"), contextHashes) == contextRows)
-            if (target.exists()) return@runCatching matchesCopy(target)
+            if (target.exists()) return@runCatching size(target) <= maxBytes && matchesCopy(target)
             check(!pending.exists() || pending.deleteRecursively())
             val required = sourceFiles.sumOf(File::length) + contextRows.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() + 1L }
+            // Never publish a copy that would be ineligible for retention on its own.
+            // The caller must keep the primary source when admission fails.
+            check(required <= maxBytes) { "INCIDENT_HISTORY_SINGLE_RUN_OVER_BUDGET" }
             check(required <= root.usableSpace) { "INCIDENT_HISTORY_COPY_SPACE_UNAVAILABLE" }
             check(pending.mkdirs())
             try {
@@ -80,6 +85,7 @@ internal class RunIncidentHistoryStore(
                 )
                 writeManifest(pending)
                 check(matchesCopy(pending))
+                check(size(pending) <= maxBytes) { "INCIDENT_HISTORY_SINGLE_RUN_OVER_BUDGET" }
                 Files.move(pending.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 true
             } finally {

@@ -1689,7 +1689,8 @@ internal class RunIncidentEvidenceStore(
         // but let small independent fault trees use the available bytes instead of slots.
         internal const val MAX_PAGE_EVIDENCE_BYTES = 8L * 1024L * 1024L
         internal const val MAX_RUN_PAGE_EVIDENCE_BYTES = 128L * 1024L * 1024L
-        internal const val MAX_CONTEXT_PAGE_EVIDENCE_BYTES = 96L * 1024L * 1024L
+        // Reserve at least 96 MiB of the run's node budget from context-only evidence.
+        internal const val MAX_CONTEXT_PAGE_EVIDENCE_BYTES = 32L * 1024L * 1024L
         private const val TIMELINE = "timeline.jsonl"
         private const val CAPTURE = "capture.json"
         private const val END = "capture_end.json"
@@ -1703,11 +1704,12 @@ internal class RunIncidentEvidenceStore(
         private const val MAX_NEARBY_AFTER_BYTES = 8 * 1024
         private const val MAX_OPEN = 8
         private const val MAX_OPEN_WARNINGS = 4
-        private const val MAX_WARNING_CAPTURES = 16
-        private const val MAX_CONTEXT_WARNING_CAPTURES = MAX_WARNING_CAPTURES - 4
-        private const val MAX_UNCORRELATED_WARNINGS = MAX_WARNING_CAPTURES - 4
+        // Keep low-value warning admission unchanged; reserve capacity for independent exact faults.
+        private const val MAX_WARNING_CAPTURES = RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES - 16
+        private const val MAX_CONTEXT_WARNING_CAPTURES = 12
+        private const val MAX_UNCORRELATED_WARNINGS = 12
         private const val MAX_OPEN_UNCORRELATED_WARNINGS = MAX_OPEN_WARNINGS - 1
-        private const val MAX_NON_FATAL_CAPTURES = 28
+        private const val MAX_NON_FATAL_CAPTURES = RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES - 4
         private const val SCREENSHOT = "screenshot.png"
         private const val SCREENSHOT_STATUS = "screenshot_status.json"
         private const val SOURCE_SCREENSHOT = "last_known_screenshot.png"

@@ -1657,13 +1657,15 @@ class RunDiagnosticsStabilityTest {
     @Test fun incidentHistoryBudgetProtectsCurrentAndReportsEvictionImpact() {
         val history = temporary.newFolder("protected-history")
         val sources = temporary.newFolder("protected-sources")
+        // Seed already-retained histories under a valid budget, then simulate a tighter budget.
+        val admission = RunIncidentHistoryStore(history)
         val store = RunIncidentHistoryStore(history, maxRuns = 1, maxBytes = 1L)
         for (id in listOf("current", "resolved", "unresolved")) {
             val run = File(sources, id).apply { mkdirs() }
             val incident = File(run, "incidents/incident-1").apply { mkdirs() }
             File(incident, "transaction.json").writeText(
                 JSONObject().put("state", if (id == "unresolved") "OPEN" else "RESOLVED").toString())
-            assertTrue(store.preserve(run) { File(it, "diagnostic_manifest.json").writeText("{}") })
+            assertTrue(admission.preserve(run) { File(it, "diagnostic_manifest.json").writeText("{}") })
         }
         val removedBytes = listOf("resolved", "unresolved").sumOf { id ->
             File(history, id).walkTopDown().filter(File::isFile).sumOf(File::length)
@@ -1678,6 +1680,74 @@ class RunDiagnosticsStabilityTest {
         assertTrue(report.overBudget)
         assertTrue(File(history, "current/incidents/incident-1/transaction.json").isFile)
         assertTrue(File(sources, "resolved/incidents/incident-1/transaction.json").isFile)
+    }
+
+    @Test fun faultHistoryAdmitsLargeRunAndRefusesOversizedCopyBeforeSourceCanBeRemoved() {
+        val history = temporary.newFolder("large-fault-history")
+        val source = temporary.newFolder("large-fault-source", "run")
+        val incident = File(source, "incidents/incident-1").apply { mkdirs() }
+        File(incident, "transaction.json").writeText("""{"state":"UNRESOLVED"}""")
+        val nodes = File(source, "incidents/page_nodes").apply { mkdirs() }
+        // Three individually bounded files exceed the previous 16 MiB history ceiling.
+        val original = (1..3).map { index ->
+            File(nodes, "page-$index.json").apply {
+                java.io.RandomAccessFile(this, "rw").use { it.setLength(6L * 1024L * 1024L) }
+            }
+        }
+        val tight = RunIncidentHistoryStore(history, maxBytes = 16L * 1024L * 1024L)
+        fun manifest(dir: File) { File(dir, "diagnostic_manifest.json").writeText("{}") }
+        assertFalse(tight.preserve(source, ::manifest))
+        assertFalse(File(history, "run").exists())
+        assertTrue(original.all { it.isFile })
+        val store = RunIncidentHistoryStore(history)
+        assertTrue(store.preserve(source, ::manifest))
+        assertEquals(0, store.prune())
+        val copies = RunIncidentEvidenceStore.pageEvidenceFiles(File(history, "run"))
+        assertEquals(original.size, copies.size)
+        original.zip(copies).forEach { (a, b) ->
+            assertEquals(a.length(), b.length())
+            assertEquals(RunIncidentEvidenceStore.digestFile(a), RunIncidentEvidenceStore.digestFile(b))
+        }
+        assertTrue(RunIncidentHistoryStore.MAX_BYTES >=
+            RunIncidentEvidenceStore.MAX_RUN_PAGE_EVIDENCE_BYTES + 32L * 1024L * 1024L)
+    }
+
+    @Test fun independentFaultCapacityExceedsOldIncidentAndWarningLimitsWithoutGrowingContext() {
+        val dir = temporary.newFolder("fault-budget-priority")
+        val store = RunIncidentEvidenceStore(dir, RunDiagnosticEventJsonCodec::encode)
+        for (i in 1L..40L) {
+            store.observe(fault(i).copy(level = RunLogLevel.WARN, eventType = "RETRYABLE"), emptyList())
+        }
+        assertEquals(12L, store.stats.captured)
+        assertEquals(28L, store.stats.rejected)
+        val window = WindowRef("example", "ExampleActivity", 2L, 1)
+        val node = AccessibilityNodeSnapshot(
+            path = NodePath(emptyList()), className = "ExampleView", viewId = "example:id/root",
+            text = null, contentDescription = null, bounds = ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        for (i in 41L..140L) {
+            val event = fault(i).copy(level = RunLogLevel.WARN, eventType = "UNKNOWN_PAGE",
+                reason = "UNKNOWN_PAGE")
+            store.observe(event, emptyList())
+            val snapshot = AccessibilityTreeSnapshot(window, listOf(node), 1, false,
+                capturedAtEpochMs = event.timestampEpochMs, windowId = 1, textCapture = NodeTextCapture.NONE)
+            assertTrue("independent fault $i", store.recordPageEvidence("task", 1L, "UNKNOWN_PAGE", snapshot, i))
+        }
+        assertEquals(112L, store.stats.captured)
+        assertEquals(100L, store.stats.pageEvidenceCount)
+        assertEquals(100, RunIncidentEvidenceStore.pageEvidenceFiles(dir).size)
+        val first = RunIncidentEvidenceStore.pageEvidenceFiles(dir).first().readBytes()
+        // The high-priority warning budget is bounded; fatal capacity is still reserved.
+        store.observe(fault(141L).copy(level = RunLogLevel.WARN, eventType = "UNKNOWN_PAGE",
+            reason = "UNKNOWN_PAGE"), emptyList())
+        assertEquals(112L, store.stats.captured)
+        store.observe(fault(142L), emptyList())
+        assertEquals(113L, store.stats.captured)
+        assertArrayEquals(first, RunIncidentEvidenceStore.pageEvidenceFiles(dir).first().readBytes())
+        assertTrue(store.stats.pageEvidenceBytes <= RunIncidentEvidenceStore.MAX_RUN_PAGE_EVIDENCE_BYTES)
+        store.finish()
     }
 
     @Test fun abandonedExportCacheCleanupKeepsCurrentAndUnknownFiles() {

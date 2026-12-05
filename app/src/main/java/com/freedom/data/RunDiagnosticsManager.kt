@@ -681,7 +681,7 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
 
     private fun rememberNodeMissing(state: ActiveRun, sequence: Long, reason: String) {
         if (!Regex("[A-Za-z0-9_.:-]{1,100}").matches(reason)) return
-        if (state.nodeMissingReasons.size >= 64 && sequence !in state.nodeMissingReasons) {
+        if (state.nodeMissingReasons.size >= 2 * RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES && sequence !in state.nodeMissingReasons) {
             state.nodeMissingReasons.remove(state.nodeMissingReasons.keys.first())
         }
         state.nodeMissingReasons[sequence] = reason
@@ -1917,6 +1917,10 @@ class RunDiagnosticsManager private constructor(context: Context) : RunDiagnosti
                     .put("diagnosticHistoryRuns", HISTORY_LIMIT)
                     .put("incidentHistoryBytes", RunIncidentHistoryStore.MAX_BYTES)
                     .put("incidentHistoryRuns", RunIncidentHistoryStore.MAX_RUNS)
+                    .put("incidentCaptureLimit", RunLogBudgetPolicy.MAX_INCIDENT_CAPTURES)
+                    .put("incidentNodeRunBytes", RunIncidentEvidenceStore.MAX_RUN_PAGE_EVIDENCE_BYTES)
+                    .put("incidentNodeContextBytes", RunIncidentEvidenceStore.MAX_CONTEXT_PAGE_EVIDENCE_BYTES)
+                    .put("incidentNodeSingleBytes", RunIncidentEvidenceStore.MAX_PAGE_EVIDENCE_BYTES)
                     .put("eventBytes", RunLogBudgetPolicy.MAX_RUN_EVENT_BYTES + RunLogBudgetPolicy.MAX_CRITICAL_EVENT_EXTRA_BYTES)
                     .put("aiContextBytes", AI_CONTEXT_RUN_LIMIT)
                     .put("ocrTestBytes", MAX_OCR_TEST_TOTAL_BYTES)
