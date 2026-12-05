@@ -72,7 +72,7 @@ internal class AiReplyModeRuntimeAdapter(
         if (awaitingServiceReconnect != currentRunGeneration()) return
         awaitingServiceReconnect = null
         onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
-        runtime().scheduleInitialObservationAfterServiceReconnect()
+        runtime().scheduleInitialObservation()
         val messageCheckpointLoaded = runCatching {
             runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()
         }.getOrDefault(false)

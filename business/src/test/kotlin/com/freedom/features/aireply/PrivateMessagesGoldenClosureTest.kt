@@ -523,7 +523,9 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(executor.observeIncompleteUnreadEvidence(freshViewport))
         // No selection or false READ while the named anomaly remains unresolved.
         assertNull(executor.evaluateListSnapshot(oldViewport, false, 2).nextCandidate)
-        val repaired = snapshot(original.copy(unreadStatus = ChatUnreadStatus.READ)).copy(windowGeneration = 1L)
+        val repairedRow = candidate(0, "old unknown row", ChatUnreadStatus.READ)
+        assertEquals(originalKey, key(repairedRow))
+        val repaired = snapshot(repairedRow).copy(windowGeneration = 1L)
         assertFalse(executor.observeIncompleteUnreadEvidence(repaired))
 
         val live = PrivateMessagesTraversalTaskExecutor().apply { restore(named.copy(unresolvedIncompleteUnreadKeys = emptySet())) }

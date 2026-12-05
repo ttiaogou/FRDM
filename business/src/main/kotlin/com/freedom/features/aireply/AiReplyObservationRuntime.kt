@@ -5105,9 +5105,9 @@ class AiReplyObservationRuntime(
         return sessionRunStarted
     }
 
-    fun scheduleInitialObservation() = scheduleInitialObservation(null, false)
-
-    fun scheduleInitialObservationAfterServiceReconnect() = scheduleInitialObservation(null, true)
+    /** Existing unselected service-reconnect entry. The adapter validates the interrupted
+     * run generation before calling; fresh page-selected starts use preparePageSelectedStartup. */
+    fun scheduleInitialObservation() = scheduleInitialObservation(null, true)
 
     private fun scheduleInitialObservation(selectedTaskId: String?, resumeInterruptedRun: Boolean) {
         pageSelectedPrivateStartupVerificationPending = false
