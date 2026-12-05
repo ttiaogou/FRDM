@@ -5,6 +5,9 @@ import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
 
 import com.freedom.features.accountbrowse.ports.BrowseContentRequest
+import com.freedom.features.accountbrowse.ports.BrowseContentUnavailable
+import com.freedom.features.accountbrowse.ports.ImageCommentOverlay
+import com.freedom.core.accessibility.api.ScreenRect
 
 import com.freedom.core.logging.RunDiagnosticInput
 import com.freedom.features.accountbrowse.ports.FeedCardAdmissionStage
@@ -102,12 +105,165 @@ class BrowseGoldenClosureTest {
     fun readsObjectPagesImagesConfirmsReturnAndContinuesNextObject() {
         verifyBrowseRuntimeDispatchAndComponentContracts()
         verifyInterruptedImageAndFinalWriteRecovery()
+        verifyAdaptiveContentRetryAndProof()
+        verifyLateImageRequestBinding()
         verifySilentExternalWindowRecovery()
         verifyDeferredAttemptRefundExactlyOnce()
         verifyDynamicContentReturnAfterObstruction()
         verifyUnattributedInteractionKeepsRecoveryEvidence()
         verifyLocationRecoveryRequiresLiveCardNavigation()
         verifyContinuousCardAdmissionDiagnostics()
+    }
+
+    /** Independent failed/partial reads must not count as reading motion or a content boundary. */
+    private fun verifyAdaptiveContentRetryAndProof() {
+        var now = 1000L
+        val diagnostics = mutableListOf<RunDiagnosticInput>()
+        val runtime = adaptiveReadingFixture({ now }, diagnostics)
+        val window = WindowRef("pkg", "DetailActivity", 7L, 21)
+        val viewport = ScreenRect(0, 200, 720, 1400)
+        val fingerprint = "detail-window"
+        runtime.session.detailFingerprint = fingerprint
+        runtime.beginDetailReading(fingerprint)
+        var partial = true
+        var signature = "screen-1"
+        var reads = 0
+        fun read(request: BrowseContentRequest): BrowseContentEvidence.Detail {
+            reads++
+            return BrowseContentEvidence.Detail(
+                request, viewport, 49, 41, BrowseContentCount.Unknown.MISSING,
+                canContinue = !partial, endVisible = false, contentSignature = signature,
+                incompleteReason = if (partial) BrowseContentUnavailable.TIME_LIMIT else null
+            )
+        }
+        fun step() = runtime.advanceDetailReading(fingerprint, window, 100L, ::read)
+        fun waitFor(step: DetailReadingStep): Long = (step as DetailReadingStep.Wait).delayMs
+        fun dispatch(step: DetailReadingStep, id: String, motion: Boolean) {
+            val content = (step as DetailReadingStep.Scroll).content
+            assertTrue(runtime.startDetailScroll(id, content))
+            runtime.noteDetailScrollDispatch(id, now)
+            if (motion) runtime.observeDetailScrollPosition(AccessibilityEventEnvelope(
+                type = AccessibilityEventType.VIEW_SCROLLED, packageName = "pkg",
+                className = "RecyclerView", contentChanges = emptySet(), eventTimeMillis = now,
+                eventText = emptyList(), contentDescription = null,
+                source = AccessibilitySourceSnapshot("RecyclerView", "", null, null, viewport,
+                    clickable = false, longClickable = false, scrollable = true, editable = false),
+                windowId = window.windowId, pageGeneration = window.generation
+            ))
+            runtime.settleDetailScroll(id, deferred = false, completed = true, touchOverlap = false, verifyMs = 500L)
+        }
+
+        // A partial initial scan receives one fresh bounded retry, not a premature return.
+        assertEquals(100L, waitFor(step()))
+        assertEquals(1, reads)
+        assertTrue(diagnostics.any { it.result == "DETAIL_CONTENT_RETRY" && it.reason == "TIME_LIMIT" })
+        partial = false
+        now += 100L
+        now += waitFor(step())
+        assertEquals(2, reads)
+        dispatch(step(), "detail-scroll-1", motion = true)
+        signature = "partial-different"
+        partial = true
+        assertEquals(100L, waitFor(step()))
+        assertEquals(1, diagnostics.count { it.result == "DETAIL_READING_WAIT" })
+        assertFalse(diagnostics.any { it.result == "DETAIL_READING_ENDED" })
+
+        // A complete new screen, not the previous truncated signature, confirms exactly one swipe.
+        now += 100L
+        signature = "screen-2"
+        partial = false
+        now += waitFor(step())
+        assertTrue(diagnostics.last { it.result == "DETAIL_READING_WAIT" }
+            .inputOriginEvidence.orEmpty().contains("confirmed=1"))
+        partial = true
+        assertEquals(100L, waitFor(step())) // next screen has its own bounded retry
+        now += 100L
+        partial = false
+        dispatch(step(), "detail-scroll-2", motion = false)
+        partial = true
+        assertEquals(100L, waitFor(step()))
+        now += 100L
+        assertEquals(100L, waitFor(step()))
+        now += 500L
+        assertEquals(DetailReadingStep.Return, step())
+        val ended = diagnostics.single { it.result == "DETAIL_READING_ENDED" }
+        assertEquals("ACTION_UNVERIFIED", ended.reason)
+        assertTrue(ended.inputOriginEvidence.orEmpty().contains("confirmed=1"))
+        assertFalse(diagnostics.any { it.reason == "CONTENT_END_CONFIRMED" || it.reason == "STABLE_CONTENT_END" })
+
+        // Exhausting the bounded retry still uses partial richness for dwell, with no motion claim.
+        runtime.beginDetailReading(fingerprint)
+        val before = reads
+        now += waitFor(step())
+        val dwell = waitFor(step())
+        assertTrue(dwell in 4_000L..7_000L) // 49 + 0.6*41 = 73.6, MODERATE
+        now += dwell
+        assertEquals(DetailReadingStep.Return, step())
+        assertEquals(before + 2, reads)
+        assertEquals("NO_FRESH_SCROLL_EVIDENCE", diagnostics.last { it.result == "DETAIL_READING_ENDED" }.reason)
+    }
+
+    private fun verifyLateImageRequestBinding() {
+        var now = 1000L
+        val diagnostics = mutableListOf<RunDiagnosticInput>()
+        val runtime = adaptiveReadingFixture({ now }, diagnostics)
+        val window = WindowRef("pkg", "ImageActivity", 7L, 21)
+        val fingerprint = "image-window"
+        val viewport = ScreenRect(0, 0, 720, 1600)
+        val page = BrowsePageEvidence("pkg", "ImageActivity", BrowsePageKind.IMAGE_VIEWER,
+            fingerprint, 100, "verified", windowId = window.windowId, observedWindow = window)
+        runtime.session.detailFingerprint = fingerprint
+        runtime.initializeImagePaging(page, {
+            ImageIndexReadResult.Confirmed(ImageSequencePosition(1, 2), fingerprint, window, viewport)
+        }, 100L, {}, BrowseContentEvidence.Unknown(BrowseContentUnavailable.OBSERVED_WINDOW_MISSING), null)
+        val initial = requireNotNull(runtime.session.imagePagingProgress)
+        assertEquals(1, requireNotNull(initial.plan).swipeCount)
+        runtime.markImagePagingVerified(initial.copy(awaitingVerification = true), 2000L)
+        val confirmed = requireNotNull(runtime.session.imagePagingProgress)
+        assertTrue(confirmed.finished)
+        assertEquals(1, confirmed.confirmedSwipes)
+        val originalTrace = diagnostics.single { it.result == "IMAGE_READING_STARTED" }.traceId
+        val foreignRequest = runtime.imageContentRequest("different-image-window", window.copy(windowId = 22))
+        val request = runtime.imageContentRequest(fingerprint, window)
+        assertEquals(request, runtime.imageContentRequest(fingerprint, window))
+        assertTrue(foreignRequest.visitId != request.visitId)
+        assertEquals(confirmed, runtime.session.imagePagingProgress)
+        assertEquals(originalTrace, diagnostics.single { it.result == "IMAGE_CONTENT_REQUEST_BOUND" }.traceId)
+        val image = BrowseContentEvidence.Image(
+            request, ImageIndexReadResult.Confirmed(ImageSequencePosition(2, 2), fingerprint, window, viewport),
+            BrowseContentCount.Known(50), BrowseContentCount.Known(129), ImageCommentOverlay.CLOSED,
+            null, ScreenRect(420, 1400, 510, 1490), false, null
+        )
+        assertFalse(runtime.beginImageCommentOpen(image.copy(request = foreignRequest), "foreign", 100L))
+        assertTrue(runtime.beginImageCommentOpen(image, "comment-open", 100L))
+        assertEquals(request, requireNotNull(runtime.imageCommentProgress()).request)
+        assertEquals(confirmed, runtime.session.imagePagingProgress)
+        assertEquals(1, diagnostics.count { it.result == "IMAGE_READING_STARTED" })
+    }
+
+    private fun adaptiveReadingFixture(clock: () -> Long, diagnostics: MutableList<RunDiagnosticInput>): AccountBrowseRuntime {
+        val noAction: () -> Unit = { error("Unexpected phase action") }
+        return AccountBrowseRuntime(
+            scheduler = object : TaskScheduler {
+                override fun schedule(delayMillis: Long, task: () -> Unit): ScheduledTask = ScheduledTask {}
+            },
+            canScheduleStep = { true }, isSessionEnabled = { true }, isTouchActive = { false },
+            targetPackage = { "pkg" }, onResetSession = {},
+            actions = AccountBrowseRuntime.Actions(
+                waitForDynamicTab = noAction, verifyNavigationAction = noAction,
+                refreshDynamicFeed = noAction, verifyDynamicFeedRefresh = noAction,
+                waitForFeedStable = noAction, runFirstSwipeCountdown = noAction,
+                performFeedScroll = noAction, verifyInitialSwipe = noAction,
+                openVisibleFeedCard = noAction, checkDetailPageLoaded = noAction,
+                returnFromDetailPage = noAction, waitForImageBrowserReturn = noAction,
+                waitForDetailRestabilize = noAction, checkFeedListReturned = noAction
+            ), currentRunGeneration = { 7L }, readingClockMs = clock,
+            onDiagnosticLog = { diagnostics.add(it) }, readingRandom = Random(7)
+        ).also {
+            it.session.sourceFingerprint = "source-feed"
+            it.session.sourceSnapshot = "source-position"
+            it.transitionTo(AccountBrowsePhase.DETAIL_DWELL)
+        }
     }
 
     private fun verifyContinuousCardAdmissionDiagnostics() {
@@ -809,11 +965,24 @@ class BrowseGoldenClosureTest {
 
         // An identical index in a different image window is not proof of the original media.
         runtime.observeRecoveryPage(unknown)
-        val other = original.copy(fingerprint = "different-image-window", windowId = 22)
+        val other = original.copy(fingerprint = "different-image-window", windowId = 22,
+            observedWindow = WindowRef("pkg", "ImageActivity", 2L, 22))
+        runtime.session.sourceSnapshot = "original-position"
         assertFalse(runtime.observeDetailFingerprintReadOnly(other, true, 100L, 2000L))
-        assertTrue(runtime.observeDetailFingerprintReadOnly(other, true, 100L, 2000L))
         assertEquals(first, runtime.session.imagePagingProgress)
+        assertEquals(original.fingerprint, runtime.session.detailFingerprint)
+        assertFalse(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        assertTrue(runtime.observeDetailFingerprintReadOnly(other, true, 100L, 2000L))
         assertEquals(first, first.resumeVerificationAfterRecovery(other.fingerprint, 2100L))
+        assertNull(runtime.session.imagePagingProgress)
+        assertEquals(other.fingerprint, runtime.session.detailFingerprint)
+        assertEquals("source-feed", runtime.session.sourceFingerprint)
+        assertEquals("original-position", runtime.session.sourceSnapshot)
+        assertEquals(AccountBrowsePhase.DETAIL_DWELL, runtime.phase)
+        assertTrue(diagnostics.any { it.result == "OLD_CHILD_RETIRED" })
+        assertTrue(gate.permits(UiWriteScope.GLOBAL_NAVIGATION))
+        runtime.performStep()
+        assertEquals(2, actions)
 
         // A genuine feed return still needs the existing position verifier.
         runtime.observeRecoveryPage(unknown)

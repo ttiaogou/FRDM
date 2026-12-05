@@ -65,7 +65,8 @@ data class ImageReadingProgress(
     val tier: ImageReadingTier,
     val wait: BrowseReadingWait = BrowseReadingWait(),
     val visitId: Long = request?.visitId ?: 0L,
-    val comment: ImageCommentReadingProgress? = null
+    val comment: ImageCommentReadingProgress? = null,
+    val runGeneration: Long? = request?.runGeneration
 ) {
     fun remainingAt(now: Long): Long = wait.remainingAt(now)
 

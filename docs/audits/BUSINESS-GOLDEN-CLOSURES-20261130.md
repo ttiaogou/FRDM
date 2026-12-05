@@ -282,13 +282,13 @@
 | V02 | `projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow`、`projectedSameWindowSingleImageReadsWithoutGestureWindow`、A04 只读与写权边界 |
 | V03 | `projectedDetailWithUnknownCommentCountReadsAndScrollsWithoutGestureWindow`、`anonymousDetailCommentsRemainReadableWhenTitleScrollsAway` |
 | V04 | `textContentCountsOnlyClippedBodyAndIdentifiedCommentRows`、`imageContentDistinguishesUnknownCountsAndOverlayObstruction` |
-| V05 | `unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd`、普通详情解析的加载及跨窗口负例 |
-| V06 | `lateHeatOpensCommentsWithoutRestartingImageVisit`、`lowHeatWithKnownCommentsDoesNotOpenCommentSheet`、`longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex` |
+| V05 | `unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd`、普通详情解析的加载及跨窗口负例；B03 `verifyAdaptiveContentRetryAndProof`：有界补采、部分评分、完整新屏验证、部分样本不得证明底部 |
+| V06 | `lateHeatOpensCommentsWithoutRestartingImageVisit`、`lowHeatWithKnownCommentsDoesNotOpenCommentSheet`、`longImageVisitStillRequiresPlannedSwipeAndVerifiedIndex`；B03 `verifyLateImageRequestBinding`：补齐同 visit 请求、不重建计划、保留已确认游标、拒绝错配请求 |
 | V07 | `ownedImageCommentsScrollToEndThenUseSingleDetailBack` |
 | V08 | `structurallyOwnedLoadingSheetReturnsWithoutFakingReadingCompletion`、`unconfirmedCommentOpeningNeverAdoptsOrClosesSheet`、评论回调及错误命令范围断言 |
 | V09 | `overlayDuringImageVerificationCannotCountOrReplayThePendingSwipe`、`commentOverlayAppearingAtFinalActionCheckBlocksSwipeAndBack`、`commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval` |
 | V10 | B03 主入口的动态内容恢复与视频分支、`productionProjectionCarriesCurrentWindowOnlyForPositiveObservation`、A04 媒体父详情保护 |
 | V11 | B03 错误目标与租约负例、A04 真实独立窗口与弹窗扫描断言、动作回调窗口当前性退化 |
-| V12 | `commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval`、B03 中断后验证及 A06 检查点隔离 |
+| V12 | `commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval`、B03 `verifyInterruptedImageAndFinalWriteRecovery`：同指纹续接保持原进度，新指纹经双样本确认后退役旧子业务且保留原列表检查点；A06 检查点隔离 |
 | V13 | `detailReturnRequiresFreshMatchingFeedBeforeNextScroll`、A06 原位置双样本及重复 Back 退化 |
 | V14 | 两项无手势窗口组合回归及 `unavailableTextEvidenceSafelyReturnsWithoutClaimingContentEnd`、`commentObstructionRecoveryPreservesTheOriginalImageVisitAndInterval` 中的质量、原因和访问关联断言 |

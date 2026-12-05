@@ -255,6 +255,8 @@ class AccountBrowseRuntime(
         val sample = request?.let(read)
             ?: BrowseContentEvidence.Unknown(BrowseContentUnavailable.OBSERVED_WINDOW_MISSING)
         val content = (sample as? BrowseContentEvidence.Detail)?.takeIf { it.request == request }
+        // Partial nodes may determine reading time, never prove movement, end, or a safe scroll.
+        val completeContent = content?.takeIf { it.incompleteReason == null }
 
         fun readScreen(allowScroll: Boolean): DetailReadingStep {
             val tier = DetailReadingTier.from(content)
@@ -266,7 +268,7 @@ class AccountBrowseRuntime(
                 stopReason = when {
                     allowScroll -> null
                     content == null -> "CONTENT_EVIDENCE_UNAVAILABLE_SAFE_RETURN"
-                    content.endVisible -> "CONTENT_END_CONFIRMED"
+                    completeContent?.endVisible == true -> "CONTENT_END_CONFIRMED"
                     else -> "NO_FRESH_SCROLL_EVIDENCE"
                 }
             ))
@@ -286,52 +288,55 @@ class AccountBrowseRuntime(
         }
         if (pending != null) {
             if (pending.mayVerify && pending.positionObserved && now <= requireNotNull(pending.verifyBy) &&
-                content != null && content.request == pending.content.request &&
-                content.contentSignature != pending.content.contentSignature
+                completeContent != null && pending.content.incompleteReason == null &&
+                completeContent.request == pending.content.request &&
+                completeContent.contentSignature != pending.content.contentSignature
             ) {
                 progress = progress.copy(
                     pending = null, verifiedSwipes = progress.verifiedSwipes + 1,
-                    noProgressProbes = 0, deferredOnce = false
+                    noProgressProbes = 0, deferredOnce = false, initialRetry = false
                 )
-                return readScreen(content.canContinue && !pending.stopAfterVerification)
+                return readScreen(completeContent.canContinue && !pending.stopAfterVerification)
             }
             // A completed, actually dispatched probe with fresh same-window evidence
             // can establish a content boundary, but a failed command or missing snapshot cannot.
             val sameContent = pending.mayVerify && !pending.stopAfterVerification &&
-                pending.dispatchedAtUptime != null && content != null &&
-                content.request == pending.content.request &&
-                content.contentSignature == pending.content.contentSignature
+                pending.dispatchedAtUptime != null && completeContent != null &&
+                pending.content.incompleteReason == null && completeContent.request == pending.content.request &&
+                completeContent.contentSignature == pending.content.contentSignature
             val unchanged = if (sameContent) (pending.unchangedSamples + 1).coerceAtMost(2) else 0
-            if (sameContent && content != null && content.endVisible) {
+            if (sameContent && completeContent?.endVisible == true) {
                 return finish("CONTENT_END_CONFIRMED")
             }
             if (now < requireNotNull(pending.verifyBy) && currentWindow == pending.content.request.window) {
                 save(progress.copy(pending = pending.copy(unchangedSamples = unchanged)))
                 return DetailReadingStep.Wait(retryMs)
             }
-            if (sameContent && unchanged >= 2 && !pending.positionObserved && content != null) {
+            if (sameContent && unchanged >= 2 && !pending.positionObserved && completeContent != null) {
                 if (progress.noProgressProbes >= 1) return finish("STABLE_CONTENT_END")
                 // The previous command is terminal and its fresh snapshots stayed
                 // unchanged. Permit one independent, freshly scoped bottom probe.
                 // Never replay an unknown or failed command.
-                if (content.canContinue) {
+                if (completeContent.canContinue) {
                     save(progress.copy(pending = null, noProgressProbes = 1, deferredOnce = false))
-                    return DetailReadingStep.Scroll(content)
+                    return DetailReadingStep.Scroll(completeContent)
                 }
                 return finish("NO_FRESH_SCROLL_EVIDENCE")
             }
             return finish(if (currentWindow != pending.content.request.window) "WINDOW_CHANGED" else "ACTION_UNVERIFIED")
         }
-        if (!progress.hasReadScreen) {
-            if ((content == null || content.incompleteReason == BrowseContentUnavailable.CONTENT_LOADING) &&
-                !progress.initialRetry
-            ) {
-                save(progress.copy(initialRetry = true))
-                return DetailReadingStep.Wait(retryMs)
-            }
-            return readScreen(content?.canContinue == true)
+        // One bounded fresh read per screen, including partial scans and missing safe viewport.
+        // Pending commands use only their existing verification deadline, never this retry.
+        if (completeContent == null && !progress.initialRetry) {
+            save(progress.copy(initialRetry = true))
+            recordAdaptiveReading("DETAIL_CONTENT_RETRY",
+                content?.incompleteReason?.name ?: (sample as? BrowseContentEvidence.Unknown)?.reason?.name ?: "UNAVAILABLE",
+                progress.visit, request, "attempt=1;hasReadScreen=${progress.hasReadScreen}")
+            return DetailReadingStep.Wait(retryMs)
         }
-        return if (content?.canContinue == true) DetailReadingStep.Scroll(content) else finish("NO_FRESH_SCROLL_EVIDENCE")
+        if (!progress.hasReadScreen) return readScreen(completeContent?.canContinue == true)
+        return if (completeContent?.canContinue == true) DetailReadingStep.Scroll(completeContent)
+            else finish("NO_FRESH_SCROLL_EVIDENCE")
     }
 
     /** A terminal receipt alone cannot advance the reading cursor. */
@@ -341,7 +346,8 @@ class AccountBrowseRuntime(
             phase != AccountBrowsePhase.DETAIL_DWELL ||
             content.request.runGeneration != currentRunGeneration() ||
             progress.visit != content.request.visitId || progress.fingerprint != content.request.fingerprint ||
-            progress.pageKind != content.request.pageKind
+            progress.pageKind != content.request.pageKind || content.incompleteReason != null ||
+            !content.canContinue || content.viewport.isEmpty
         ) return false
         sessionStateOwner.update { it.copy(detailReading = progress.copy(pending = PendingDetailScroll(requestId, content))) }
         return true
@@ -597,9 +603,27 @@ class AccountBrowseRuntime(
         val reading = sessionStateOwner.snapshot().imageReading
         val run = currentRunGeneration()
         // A replaced window may be inspected for obstruction, but never inherits the old paging cursor.
-        return reading?.request?.takeIf {
+        reading?.request?.takeIf {
             it.fingerprint == fingerprint && it.window == window && it.runGeneration == run
-        } ?: BrowseContentRequest(BrowsePageKind.IMAGE_VIEWER, fingerprint, window, run, nextReadingVisitId())
+        }?.let { return it }
+        if (reading != null && reading.request == null && reading.runGeneration == run &&
+            reading.fingerprint == fingerprint && session.detailFingerprint == fingerprint &&
+            session.imagePagingProgress?.fingerprint == fingerprint &&
+            window.packageName == targetPackage() && window.windowId >= 0 &&
+            phase == AccountBrowsePhase.DETAIL_DWELL && canExecuteAutomaticStep()
+        ) {
+            // The caller supplied the fresh observed window. Fill only the missing request
+            // in the existing visit, preserving its plan, dwell and confirmed cursor.
+            val request = BrowseContentRequest(BrowsePageKind.IMAGE_VIEWER, fingerprint, window, run, reading.visitId)
+            sessionStateOwner.update { snapshot ->
+                if (snapshot.imageReading == reading) snapshot.copy(imageReading = reading.copy(request = request))
+                else snapshot
+            }
+            recordAdaptiveReading("IMAGE_CONTENT_REQUEST_BOUND", "MISSING_INITIAL_REQUEST", reading.visitId,
+                request, "reuseVisit=true;replan=false")
+            return request
+        }
+        return BrowseContentRequest(BrowsePageKind.IMAGE_VIEWER, fingerprint, window, run, nextReadingVisitId())
     }
 
     fun imageReadingDelayMs(fingerprint: String): Long {
@@ -646,7 +670,8 @@ class AccountBrowseRuntime(
         val readingNow = readingClockMs()
         val reading = if (content == null) null
         else ImageReadingProgress(page.fingerprint, contentRequest, tier,
-            visitId = contentRequest?.visitId ?: nextReadingVisitId()
+            visitId = contentRequest?.visitId ?: nextReadingVisitId(),
+            runGeneration = currentRunGeneration()
         ).readNext(readingNow, readingRandom)
         val plan = if (reading == null) {
             evidence?.let { ImageBrowsePlanningPolicy.plan(it.position) }
@@ -1135,6 +1160,26 @@ class AccountBrowseRuntime(
             if (recovered) {
                 recoveryOutcomeEvidence = transaction
                 preparedRecoveryGeneration = null
+                // Only the existing recovery's two positive samples can replace the old
+                // detail binding. A changed fingerprint is not proof of the old child or
+                // its pending actions: retire that child, keep the parent list checkpoint,
+                // then use the ordinary guarded detail-return path, without replay.
+                if (confirmed && page.pageKind.isDynamicContent && phase == AccountBrowsePhase.DETAIL_DWELL &&
+                    session.detailFingerprint.isNotBlank() && session.detailFingerprint != page.fingerprint
+                ) {
+                    recordBrowseRecovery(transaction, phase.name, page.pageKind.name,
+                        "VERIFIED_DETAIL_BINDING_CHANGED", "OLD_CHILD_RETIRED")
+                    sessionStateOwner.update { it.copy(
+                        detailFingerprint = page.fingerprint,
+                        detailActivityClass = page.activityClass,
+                        detailReading = null,
+                        imageReading = null,
+                        imagePagingProgress = null,
+                        cardEntryEvidence = null
+                    ) }
+                    onLog("BROWSE_DETAIL_RECOVERY_REBOUND oldChildRetired=true;replay=false")
+                    return@also
+                }
                 // A temporary obstruction is not an image verification opportunity.
                 // Once the original window earns both fresh samples, reacquire the
                 // index within the existing timeout. Do not count or replay a swipe.
