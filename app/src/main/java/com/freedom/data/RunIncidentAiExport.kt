@@ -252,7 +252,7 @@ internal object RunIncidentAiExport {
                         .put("capturedAtEpochMs", doc.optJSONObject("evidence")?.optLong("capturedAtEpochMs"))
                         .put("captureDelayMs", doc.optJSONObject("evidence")?.opt("captureDelayMs") ?: JSONObject.NULL)
                         .put("nodeEvidenceLevels", doc.optJSONObject("evidence")?.optJSONArray("levels") ?: JSONObject().put("status", "LEGACY"))
-                        .put("truncated", doc.optJSONObject("manifest")?.opt("truncated") ?: JSONObject.NULL)
+                        .put("truncated", doc.optJSONObject("manifest")?.opt("dumpTruncated") ?: JSONObject.NULL)
                         .put("exportedNodeCount", doc.optJSONObject("manifest")?.opt("exportedNodeCount") ?: JSONObject.NULL)
                         .put("observationId", doc.optJSONObject("evidence")?.opt("observationId") ?: JSONObject.NULL)
                         .put("observationIdSource", doc.optJSONObject("evidence")?.optString("observationIdSource") ?: "MISSING")
