@@ -233,12 +233,17 @@ internal class ChatMessageReadCoordinator(
         }
         val old = stableVisualReadFailure
         val same = old != null && old.visit == draftVisitToken && old.key == key
-        if (same && old != null && (old.observationId == batch.effectiveObservationBatchId ||
+        if (old != null && old.visit == draftVisitToken &&
+            (old.observationId == batch.effectiveObservationBatchId ||
                 batch.capturedAtMillis <= old.capturedAtMillis)) return false
-        val count = if (same && old != null) (old.count + 1).coerceAtMost(2) else 1
+        // Keep the existing two-observation pure-media contract. Unreadable OCR
+        // requires the initial read and both existing quick rechecks, all fresh.
+        val required = if (admission.recoveryAction ==
+            VisibleDraftContext.RecoveryAction.VERIFY_STABLE_UNREADABLE_OCR) 3 else 2
+        val count = if (same && old != null) (old.count + 1).coerceAtMost(required) else 1
         stableVisualReadFailure = StableVisualReadFailure(draftVisitToken, key,
             batch.effectiveObservationBatchId, batch.capturedAtMillis, count)
-        return count >= 2
+        return count >= required
     }
 
     fun invalidateMessageReadTransaction() {

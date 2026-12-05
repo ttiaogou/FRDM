@@ -14,18 +14,19 @@ internal object AiSafeConversationText {
     fun legacy(content: String?): String? {
         if (content.isNullOrBlank()) return null
         if (OcrUncertaintyMarkers.all.any(content::contains)) return null
+        val recognized = OcrTextProjection.normalizeRecognizedTextSymbols(content)
         val clean = StringBuilder()
         var offset = 0
-        while (offset < content.length) {
-            val cp = content.codePointAt(offset)
+        while (offset < recognized.length) {
+            val cp = recognized.codePointAt(offset)
             val next = offset + Character.charCount(cp)
-            val keycapEnd = keycapEnd(content, cp, next)
+            val keycapEnd = keycapEnd(recognized, cp, next)
             if (keycapEnd != null) {
                 offset = keycapEnd
                 continue
             }
             if (isEmojiBase(cp)) {
-                offset = consumeEmoji(content, next) ?: return null
+                offset = consumeEmoji(recognized, next) ?: return null
                 continue
             }
             // Stray emoji joiners/variants cannot be explained without source evidence.

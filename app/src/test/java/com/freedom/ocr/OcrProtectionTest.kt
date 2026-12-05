@@ -317,6 +317,49 @@ class OcrProtectionTest {
             MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, reconciled.tokens))
     }
 
+    @Test fun ocrRegionalRecognitionPreservesTextBearingGlyphWithoutRequiringWholeLineEquality() {
+        val line = OcrVisualRect(8, 10, 90, 60)
+        val region = OcrVisualRect(10, 15, 46, 55)
+        val reconciled = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+            listOf(OcrVisualLine("月嘛", line, emptyList())), listOf(region))
+        assertNull(MomoOcrTextProjector.extract(reconciled.text, reconciled.tokens))
+        val proof = com.freedom.features.aireply.domain.message.OcrRegionalTextEvidence(
+            99, 75, 0.94f,
+            com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence(
+                com.freedom.features.aireply.domain.message.OcrContentRect(0, 0, 48, 75),
+                com.freedom.features.aireply.domain.message.OcrContentRect(10, 15, 46, 55), "月", 0.95f),
+            com.freedom.features.aireply.domain.message.OcrIsolatedTextEvidence(
+                com.freedom.features.aireply.domain.message.OcrContentRect(48, 0, 99, 75),
+                com.freedom.features.aireply.domain.message.OcrContentRect(52, 15, 88, 55), "吗", 0.96f))
+        fun withProof(p: com.freedom.features.aireply.domain.message.OcrRegionalTextEvidence) =
+            reconciled.tokens.map { token ->
+                if (token.kind == com.freedom.features.aireply.domain.message.OcrContentKind.PLACEHOLDER)
+                    token.copy(regionalTextEvidence = p) else token
+            }
+        val verified = withProof(proof)
+        val projection = requireNotNull(MomoOcrTextProjector.extract(reconciled.text, verified))
+        assertEquals("月吗", projection.text)
+        assertEquals(OcrTextProjectionStatus.PARTIAL, projection.status)
+        assertEquals(ChatMessageType.TEXT,
+            MomoChatMessageTextEvidencePolicy.classifyOcrBody(reconciled.text, verified))
+        assertEquals(MessageContentQuality.AMBIGUOUS,
+            com.freedom.adapters.social.momo.MomoOcrQualityPolicy.classify(reconciled.text))
+        for (bad in listOf(proof.copy(wholeLineConfidence = 0.79f),
+            proof.copy(visualRead = proof.visualRead.copy(confidence = 0.79f)),
+            proof.copy(plainRead = proof.plainRead.copy(confidence = 0.79f)),
+            proof.copy(visualRead = proof.visualRead.copy(recognizedText = "日")),
+            proof.copy(plainRead = proof.plainRead.copy(recognizedBounds =
+                com.freedom.features.aireply.domain.message.OcrContentRect(42, 15, 88, 55))))) {
+            assertNull(MomoOcrTextProjector.extract(reconciled.text, withProof(bad)))
+        }
+        val explicit = MomoOcrVisualSymbolGuard.reconcileWithTokens(
+            listOf(OcrVisualLine("🏠🈷️吗", line, emptyList())), emptyList())
+        assertEquals("🏠🈷️吗", explicit.text)
+        assertEquals("月吗", MomoOcrTextProjector.extract(explicit.text, explicit.tokens)?.text)
+        assertEquals("VS無", com.freedom.features.aireply.domain.message.OcrTextProjection
+            .normalizeRecognizedTextSymbols("🆚🈚️"))
+    }
+
     @Test fun absentSurfaceOrInkEvidenceNeverGrantsTheNormalization() {
         val width = 96
         val height = 59

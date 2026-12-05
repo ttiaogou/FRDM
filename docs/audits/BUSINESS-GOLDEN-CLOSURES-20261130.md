@@ -247,3 +247,19 @@
 - 构建及测试结果以本次提交 Actions 为准；设备复测 NOT_RUN。真机仍需验证资料页返回同一窗口 ID、头像目标可用、反馈缺失路径能读消息/产生草稿/正常发送并返回、明确冲突不回复；第三批 OCR 视觉内容准入未改。
 - PP-DEV 增量同步第二批：基线 `f38ce509f71c7ad93ffc58f03c13ae6c1372aa75`，CI 47546551330 SUCCESS；PP 来源 `8cc61d1606348205edc9bccb0f32059c10091ae7` / `c36adf0c39a31cabb662c71743d6ed68182bee06`，来源 CI 47528083544 / 47530627915 SUCCESS。保留 DEV 已私有化的身份状态访问与原测试、异步归档及第一批恢复修复；既有组件回归加入四项场景及证据映射。未修改页面指纹、手势参数、持久化 schema 或架构检测。目标分支 CI PENDING；设备 NOT_RUN；未运行独立退化注入。
 - 第二批 CI 47547452484：Groups 2–3 SUCCESS，Group 1 两项失败（A03 旧直接 return 行点击调用定位、A04 旧内联唯一行匹配及窗口重绑定位）。接续仅维护原两项结构检测：A03 保留过滤/去重顺序、拒绝终态与恢复例外，定位实际唯一派发调用；A04 保留页面确认→唯一精确行→平台身份→最新目标→窗口重绑→派发的原顺序，新增同名候选仅头像复核、不准直接派发聊天行、同 ID 比较、候选窗口和最终重绑约束。未改生产代码、检测上限、旧行为断言或规范。目标 CI PENDING，真机 NOT_RUN。
+- 接续 CI 47547926379 SUCCESS；第二批自动化验收通过，设备 NOT_RUN。
+
+## 2026-12-05：G-GREETINGS / G-PRIVATE OCR 区域识别职责冲突（GREETING-OCR-REGION-03A）
+
+- 基线：`c36adf0c39a31cabb662c71743d6ed68182bee06`，第二批 CI 47530627915 已通过。设备故障样本存在混合文字/视觉图形、分离后二次 OCR 已返回一行但被原文字/置信度合并条件拒绝；现场裁剪由用户确认为文字型 Unicode 图形与文字组合。实际两次文字/置信度分项证据缺失，不能断定当次拒绝具体条件。
+- 修复契约：现有色彩检测仅定位候选区域，不能自行解释图形。原始混合 OCR 保留；有界复用相同 OCR 通道独立读取无色文字及彩色边缘，验证空间、现有 0.80 置信度和混合 OCR 对边缘字符的佐证，按几何顺序构造投影，不要求独立文字完全等于旧混合结果。原有无色文字精确匹配路径、未知图形防误识别、窗口/方向/消息/发送门禁均保留。已明确识别的 Unicode 封闭文字符号依据确定的字符语义还原，普通图形不作为文字猜测。
+- 自动化：`OcrProtectionTest.ocrRegionalRecognitionPreservesTextBearingGlyphWithoutRequiringWholeLineEquality`，`PrivateMessagesGoldenClosureTest` 中共享 `verifyRecognizedTextBearingGlyphProjectionAtModelBoundary`，覆盖分离后文字不一致、低置信度、区域不符、投影篡改、方向未知、普通图形和确切 Unicode 字符；保留原有未知视觉文字误识别回归。两个回复业务共享该生产路径。
+- 范围与缺口：现有 OCR 接口只支持行级文本和框，不提供完整表情分类/字符坐标；本批仅对原单行边缘可安全分离形态增加区域证据，复杂中间/多行混排仍需后续审计；不能证明真实插件识别特定图形的置信度。真机 NOT_RUN；异常延期恢复见下节；目标分支 CI 以提交后执行结果为准。
+
+## 2026-12-05：OCR 内容失败防活锁（GREETING-OCR-REGION-03B）
+
+- 基线 `4380d09d835443cbf38bfe60296814d8cc31cb9c`，Freedom CI 47534183932 通过。沿用 03A 识别规则及故障来源；未确认的混合 OCR 内容不可当成纯媒体、可信文字或正常无回复。
+- 现有 OCR producer 对已完成内容读取分类，提供短期裁剪 SHA-256 与具体失败类别；不记录原文、摘要不输出哈希。插件异常、忙碌、失效、取消无该证据。未通过文字投影的结果不进入识别复用。
+- 现有共享消息读取协调器按同 visit、同窗口、完整有效尾部、明确来向与同一裁剪、失败类别独立计数，三次新观测后才允许原有预发送延期；变化、普通 UNKNOWN 或暂态读取清空连续性。私聊保存原未完成检查点后才 Back；招呼沿原行延期及返回门禁；无模型请求、无收据、无计数。下一轮按原有未完成任务/延期规则重访。
+- 回归：共享 `verifyUnreadableOcrRequiresThreeFreshExactCrops`；私聊 `verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(unreadableMixed = true)`；招呼 `verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(unreadableMixed = true)`。保留裸 UNKNOWN 与真实 OCR_FAILED 不提前返回断言。现有统一消息读取故障入口记录首次现场证据及后续独立失败；实际截图/节点树、返回及后续轮次真机复核 NOT_RUN。CI PENDING。
+- PP-DEV 增量同步第三批：基线 `0bd0775423f4b82474b86f0a99d7b5a0d7e1c260`，CI 47547926379 SUCCESS；来源 PP `4380d09d835443cbf38bfe60296814d8cc31cb9c`、`9f99e156836766e7b1ae922d8a7c6148239fe258`、`b267641018f288e461f3bd294ba8322c4461705f`（末次来源 CI 47536433646 / 47536433618 SUCCESS）。保留 DEV 的请求级日志回调、统一诊断来源及资源释放/缓存准入边界；共享黄金入口使用 DEV 现有调度夹具，私聊 unreadableMixed 场景归现有 verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount。原测试和安全断言保留，组件回归证据映射更新。未改指纹、手势、默认配置、插件接口、独立观测出口及架构检测规则。目标 CI PENDING；真机与独立退化执行 NOT_RUN。

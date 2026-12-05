@@ -22,6 +22,47 @@ data class OcrTextProjection(
         const val MIN_ISOLATED_TEXT_CONFIDENCE = 0.80f
         private const val ISOLATION_GAP_PX = 2
 
+        /** Exact recognized Unicode text-bearing enclosed characters, never inferred from pixels.
+         * Use standard compatibility decomposition, and the standardized enclosed letter labels
+         * that lack a compatibility decomposition. Ordinary pictograms remain unchanged here. */
+        fun normalizeRecognizedTextSymbols(value: String): String = buildString(value.length) {
+            var i = 0
+            while (i < value.length) {
+                val cp = value.codePointAt(i)
+                i += Character.charCount(cp)
+                val label = when (cp) {
+                    0x1F170 -> "A"
+                    0x1F171 -> "B"
+                    0x1F17E -> "O"
+                    0x1F17F -> "P"
+                    0x1F18E -> "AB"
+                    in 0x1F191..0x1F19A -> listOf("CL", "COOL", "FREE", "ID", "NEW",
+                        "NG", "OK", "SOS", "UP", "VS")[cp - 0x1F191]
+                    in 0x1F100..0x1F2FF -> {
+                        val raw = String(Character.toChars(cp))
+                        java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+                            .takeIf { it != raw && it.isNotEmpty() &&
+                                it.codePoints().allMatch { point -> Character.isLetterOrDigit(point) } }
+                    }
+                    else -> null
+                }
+                if (label == null) appendCodePoint(cp)
+                else {
+                    append(label)
+                    if (i < value.length && value.codePointAt(i) in 0xFE0E..0xFE0F) i++
+                }
+            }
+        }
+
+        /** The complementary crop retains the entire visual region, not just a colored pixel.
+         * Its recognized glyph must later be independently geometrically verified. */
+        fun visualRegionCropBounds(line: OcrContentRect, region: OcrContentRect,
+            width: Int, height: Int): OcrContentRect? {
+            val plain = isolatedCropBounds(line, region, width, height) ?: return null
+            return if (plain.left > 0) OcrContentRect(0, 0, plain.left, height)
+                else OcrContentRect(plain.right, 0, width, height)
+        }
+
         /** Only an edge region is eligible. Middle/overlapping symbols must not split sentences. */
         fun isolatedCropBounds(
             line: OcrContentRect,
@@ -80,7 +121,7 @@ data class OcrTextProjection(
             val grouped = marker.visualRegions.isNotEmpty()
             // The producer inserts a literal separator after the marker. When OCR also
             // renders leading emoji, that separator is its own TEXT token, not message text.
-            val separator = if (grouped && parts.size == 4 && parts.first() === marker) {
+            val separator = if (parts.size == 4 && parts.first() === marker) {
                 parts[1].takeIf { it.kind == OcrContentKind.TEXT && it.text == " " }
             } else null
             val content = parts.filterNot { it === separator }
@@ -144,6 +185,57 @@ data class OcrTextProjection(
                 else proof.cropBounds.right <= region.left - ISOLATION_GAP_PX
         }
 
+        /**
+         * A second OCR of the colored edge and a separate clean-side OCR are the content
+         * authority. The first mixed read only corroborates the edge label, not the clean
+         * side's entire string. Color itself neither invents nor erases recognized text.
+         * Missing, overlapping, low-confidence or uncorroborated colored reads stay blocked.
+         */
+        private fun regionalText(
+            parts: List<OcrContentToken>, canonicalize: (String) -> String,
+            verifiedLineText: (String) -> String?
+        ): String? {
+            val candidate = isolatedTextCandidate(parts) ?: return null
+            val marker = parts.single { it.kind == OcrContentKind.PLACEHOLDER }
+            val proof = marker.regionalTextEvidence ?: return null
+            if (parts.any { it !== marker && it.regionalTextEvidence != null } ||
+                candidate.isolatedTextEvidence != null ||
+                proof.wholeLineConfidence !in MIN_ISOLATED_TEXT_CONFIDENCE..1f
+            ) return null
+            val line = candidate.lineBounds ?: return null
+            val region = marker.symbolBounds ?: return null
+            val plainCrop = isolatedCropBounds(line, region, proof.cropWidth, proof.cropHeight) ?: return null
+            val visualCrop = visualRegionCropBounds(line, region, proof.cropWidth, proof.cropHeight) ?: return null
+            fun validRead(read: OcrIsolatedTextEvidence, expected: OcrContentRect): Boolean =
+                read.cropBounds == expected && read.recognizedBounds.valid() &&
+                    read.confidence in MIN_ISOLATED_TEXT_CONFIDENCE..1f &&
+                    expected.contains(read.recognizedBounds) && line.overlapsVertically(read.recognizedBounds) &&
+                    read.recognizedBounds.left >= line.left - 4 && read.recognizedBounds.right <= line.right + 4 &&
+                    read.recognizedBounds.top >= line.top - 4 && read.recognizedBounds.bottom <= line.bottom + 4
+            val visual = proof.visualRead
+            val plain = proof.plainRead
+            if (!validRead(visual, visualCrop) || !validRead(plain, plainCrop) ||
+                !region.overlapsVertically(visual.recognizedBounds) ||
+                visual.recognizedBounds.left < region.left - 4 || visual.recognizedBounds.right > region.right + 4 ||
+                visual.recognizedBounds.right <= region.left || visual.recognizedBounds.left >= region.right
+            ) return null
+            val leading = plainCrop.left > 0
+            val initial = canonicalize(normalizeRecognizedTextSymbols(
+                parts.filterNot { it === marker }.joinToString("") { it.text }.trim()))
+            val visualLabel = canonicalize(normalizeRecognizedTextSymbols(visual.recognizedText.trim()))
+            if (visualLabel.isBlank() || (if (leading) !initial.startsWith(visualLabel)
+                    else !initial.endsWith(visualLabel))) return null
+            val plainText = verifiedLineText(normalizeRecognizedTextSymbols(plain.recognizedText.trim())) ?: return null
+            val visualText = verifiedLineText(visualLabel) ?: run {
+                // Only an explicitly recognized emoji from the initial OCR and the visual
+                // crop may be omitted. A colored region alone does not classify a pictogram.
+                val emoji = parts.singleOrNull { it.kind == OcrContentKind.EMOJI } ?: return null
+                if (visualLabel != canonicalize(emoji.text.trim())) return null
+                ""
+            }
+            return verifiedLineText(if (leading) visualText + plainText else plainText + visualText)
+        }
+
         private fun OcrContentRect.valid() = left >= 0 && top >= 0 && right > left && bottom > top
         private fun OcrContentRect.contains(other: OcrContentRect) =
             left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom
@@ -175,11 +267,17 @@ data class OcrTextProjection(
             val textLines = ArrayList<String>()
             var omittedEmoji = false
             for ((index, parts) in groups) {
+                // A producer-declared content failure is only deferral evidence, never
+                // independent text evidence or an alternative route to AI input.
+                if (parts.any { it.unreadableVisualEvidence != null }) {
+                    excluded += index
+                    continue
+                }
                 val bounds = parts.first().lineBounds
                 val supported = bounds != null && bounds.right > bounds.left && bounds.bottom > bounds.top &&
                     parts.all { token ->
                         token.lineBounds == bounds && token.isolatedTextEvidence == null &&
-                            token.visualRegions.isEmpty() && when (token.kind) {
+                            token.regionalTextEvidence == null && token.visualRegions.isEmpty() && when (token.kind) {
                             OcrContentKind.TEXT ->
                                 token.status == OcrTokenStatus.RECOGNIZED &&
                                     token.source == OcrTokenSource.OCR_LINE &&
@@ -191,19 +289,37 @@ data class OcrTextProjection(
                             OcrContentKind.PLACEHOLDER -> false
                         }
                     }
-                val originalText = parts.filter { it.kind == OcrContentKind.TEXT }
-                    .joinToString("") { it.text }.trim()
-                // A raw ambiguous line remains ambiguous. Only a separate, geometrically
-                // isolated matching OCR observation can provide its text projection.
-                val isolated = !supported && hasIndependentTextEvidence(parts, canonicalize)
-                val clean = if (supported || isolated) verifiedLineText(originalText) else null
+                val originalText = parts.mapNotNull { part ->
+                    when (part.kind) {
+                        OcrContentKind.TEXT -> normalizeRecognizedTextSymbols(part.text)
+                        OcrContentKind.EMOJI -> normalizeRecognizedTextSymbols(part.text)
+                            .takeIf { it != part.text && it.codePoints().allMatch { cp ->
+                                Character.isLetterOrDigit(cp)
+                            } }
+                        else -> null
+                    }
+                }.joinToString("").trim()
+                val hasRegional = parts.any { it.regionalTextEvidence != null }
+                val regional = if (hasRegional) regionalText(parts, canonicalize, verifiedLineText) else null
+                // Legacy independent proof still requires exact matching and unchanged
+                // geometry. Regional proof is a separate, stricter two-crop evidence path.
+                val isolated = !supported && !hasRegional && hasIndependentTextEvidence(parts, canonicalize)
+                val isolatedText = parts.filter { it.kind == OcrContentKind.TEXT }
+                    .joinToString("") { normalizeRecognizedTextSymbols(it.text) }.trim()
+                // The legacy plain-side proof does not establish the colored symbol's
+                // semantics, even if the first read happened to contain a Unicode label.
+                val clean = regional ?: when {
+                    supported -> verifiedLineText(originalText)
+                    isolated -> verifiedLineText(isolatedText)
+                    else -> null
+                }
                 if (clean == null) {
                     excluded += index
                     continue
                 }
                 included += index
                 textLines += clean
-                if (isolated || parts.any { it.kind == OcrContentKind.EMOJI }) omittedEmoji = true
+                if (isolated || regional != null || parts.any { it.kind == OcrContentKind.EMOJI }) omittedEmoji = true
             }
             if (included.isEmpty()) return null
             return OcrTextProjection(

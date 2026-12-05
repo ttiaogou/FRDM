@@ -359,8 +359,21 @@ internal object MomoOcrVisualSymbolGuard {
             return if (end < text.length && text.codePointAt(end) == 0x20E3) end + 1 - offset else 0
         }
         if (!isLikelyEmojiCodePoint(first) && first !in 0x2300..0x23FF) return 0
+        fun textBearing(cp: Int): Boolean {
+            if (cp !in 0x1F100..0x1F2FF) return false
+            val raw = String(Character.toChars(cp))
+            return OcrTextProjection.normalizeRecognizedTextSymbols(raw) != raw
+        }
+        val firstTextBearing = textBearing(first)
         while (end < text.length) {
             val next = text.codePointAt(end)
+            // Exact OCR-emitted enclosed characters are independent of adjacent pictograms.
+            // Keep the raw characters, but do not merge them into one opaque emoji span.
+            if (next != 0xFE0F && next != 0xFE0E && next != 0x200D &&
+                next !in 0x1F3FB..0x1F3FF &&
+                (isLikelyEmojiCodePoint(next) || next in 0x2300..0x23FF) &&
+                textBearing(next) != firstTextBearing
+            ) break
             if (next != 0xFE0F && next != 0xFE0E && next != 0x200D &&
                 next !in 0x1F3FB..0x1F3FF &&
                 !isLikelyEmojiCodePoint(next) && next !in 0x2300..0x23FF

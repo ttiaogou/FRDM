@@ -90,6 +90,7 @@ class ReceivedGreetingsGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyGreetingPositiveOcrBeforeTailDecision()
         GoldenRuntimeFailureInjections.verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn()
         GoldenRuntimeFailureInjections.verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(confirmedVisual = true)
+        GoldenRuntimeFailureInjections.verifyGreetingUnknownPayloadRecoversWithoutPrematureReturn(unreadableMixed = true)
         GoldenRuntimeFailureInjections.verifyGreetingEntryRouteRetryWakesAfterReady()
         GoldenRuntimeFailureInjections.verifySilentGreetingIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyGreetingDetailSilentRecoveryRetainsVisit()
