@@ -518,6 +518,9 @@
       "windowOrGenerationChangeRestartsConfirmation"
     ],
     "BrowseGoldenClosureTest": [
+      "nearbyRandomVisitAndReturnClosure",
+      "nearbyThresholdAndFooterAreExact",
+      "nearbyWriteAndReturnRemainBoundToCurrentRound",
       "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",
       "allPositionsStayWithinSequenceAndSeededPlansAreRepeatable",
       "cancellationCancelsOnlyTheActiveTaskAndIgnoresLateCallbacks",

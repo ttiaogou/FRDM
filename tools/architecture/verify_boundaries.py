@@ -1077,7 +1077,7 @@ RUNTIME_DEBT_REFERENCE_CEILINGS = {
     _MODE_ADAPTER + "AiReplyModeRuntimeAdapter.kt": {
         "PageRuntimeSessionState": 2,
     },
-    _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt": {"registerChannel": 1},
+    _MODE_ADAPTER + "NearbyBrowseModeRuntimeAdapter.kt": {"registerChannel": 1, "EntryPageObservationRetry": 2},
     _BROWSE_WORKFLOW: {"registerChannel": 1, "pageSelectedStartup": 1},
     # P3 replaces the removed publisher-presence startup test with the existing
     # pageSelectedStartup flag. One additional use of the same flag, no new state.

@@ -1,5 +1,12 @@
 package com.freedom.features.accountbrowse
 
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.events.SelfNavigationTransition
+import com.freedom.features.nearbybrowse.NearbyAction
+import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
+import com.freedom.features.nearbybrowse.NearbyObservation
+import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
@@ -76,6 +83,145 @@ private class ManualTaskScheduler : TaskScheduler {
 
 /** The single primary business entry for the browse/detail/return closure. */
 class BrowseGoldenClosureTest {
+    @Test
+    fun nearbyRandomVisitAndReturnClosure() {
+        val f = NearbyFixture()
+        val first = f.step(NearbyActionKind.LIST_SCROLL)
+        f.noAction()
+        assertTrue(f.settle(first))
+        assertFalse(f.settle(first))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        assertEquals(f.users[Random(17).nextInt(f.users.size)], tap.bounds)
+        f.noAction()
+        f.attachProfile(tap, 21)
+        assertTrue(f.settle(tap))
+        val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+        assertTrue(f.settle(tab))
+        repeat(12) {
+            f.dynamic(false)
+            assertTrue(f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL)))
+        }
+        f.dynamic(true)
+        val back = f.step(NearbyActionKind.BACK)
+        assertTrue(f.settle(back, ActionDispatchFact.PLATFORM_ACCEPTED))
+        f.noAction()
+        f.list()
+        f.noAction()
+        assertEquals(NearbyActionKind.LIST_SCROLL, f.step(NearbyActionKind.LIST_SCROLL).kind)
+        assertEquals(1, f.actions.count { it.kind == NearbyActionKind.USER_TAP })
+
+        val empty = NearbyFixture()
+        empty.settle(empty.step(NearbyActionKind.LIST_SCROLL))
+        empty.list(emptyList())
+        empty.noAction()
+        empty.step(NearbyActionKind.LIST_SCROLL)
+    }
+
+    @Test
+    fun nearbyThresholdAndFooterAreExact() {
+        for (count in listOf(null, 0, 4, 5, 6, 21)) {
+            val f = NearbyFixture()
+            f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+            val tap = f.step(NearbyActionKind.USER_TAP)
+            f.settle(tap)
+            f.page = null
+            f.noAction()
+            f.attachProfile(tap, count)
+            f.noAction(ready = false)
+            val decision = f.step(if ((count ?: 0) > 5) NearbyActionKind.DYNAMIC_TAB else NearbyActionKind.BACK)
+            assertEquals(f.child, decision.window)
+            if ((count ?: 0) > 5) {
+                f.settle(decision)
+                f.dynamic(false)
+                f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL))
+                f.dynamic(true)
+                f.step(NearbyActionKind.BACK)
+            } else {
+                assertTrue(f.actions.none { it.kind == NearbyActionKind.DYNAMIC_TAB })
+            }
+        }
+    }
+
+    @Test
+    fun nearbyWriteAndReturnRemainBoundToCurrentRound() {
+        val f = NearbyFixture()
+        val initial = f.step(NearbyActionKind.LIST_SCROLL)
+        f.noAction()
+        f.settle(initial, ActionDispatchFact.UNKNOWN)
+        f.noAction()
+        assertTrue(initial.id != f.step(NearbyActionKind.LIST_SCROLL).id)
+        val newScroll = f.actions.last()
+        f.settle(newScroll)
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.settle(tap)
+        f.noAction() // A still-visible source does not issue another click while navigation is settling.
+        f.page = NearbyObservation(f.child, NearbyPage.Profile(4, f.viewport, false))
+        f.noAction() // Same package and a real tab cannot inherit a different window on their own.
+        f.attachProfile(tap, 4)
+        assertTrue(f.runtime.ownsChild(requireNotNull(f.page)))
+        val back = f.step(NearbyActionKind.BACK)
+        f.settle(back, ActionDispatchFact.UNKNOWN)
+        repeat(3) { f.noAction() }
+        f.page = null
+        f.noAction()
+        f.list()
+        f.noAction()
+        val stale = f.step(NearbyActionKind.LIST_SCROLL)
+        f.runtime.stop()
+        assertFalse(f.settle(stale))
+        f.noAction()
+        f.generation++
+        f.runtime.start(f.generation)
+        assertFalse(f.settle(stale))
+        val fresh = f.step(NearbyActionKind.LIST_SCROLL)
+        assertEquals(fresh, f.runtime.interrupt())
+        assertFalse(f.settle(fresh))
+        f.noAction(ready = false)
+        assertTrue(f.actions.none { it.kind == NearbyActionKind.DYNAMIC_TAB })
+    }
+
+    private class NearbyFixture {
+        val viewport = ScreenRect(0, 100, 700, 1400)
+        val users = listOf(ScreenRect(120, 200, 420, 310), ScreenRect(150, 400, 460, 510))
+        private val source = WindowRef("com.immomo.momo", "Main", 1L, 13)
+        val child = source.copy(activityClass = "Profile", generation = 2L, windowId = 14)
+        var generation = 8L
+        var page: NearbyObservation? = NearbyObservation(source, NearbyPage.ListPage(viewport, users))
+        val runtime = NearbyBrowseRuntime({ page }, { 100L }, Random(17))
+        val actions = mutableListOf<NearbyAction>()
+        init { runtime.start(generation) }
+
+        fun list(targets: List<ScreenRect> = users) {
+            page = NearbyObservation(source, NearbyPage.ListPage(viewport, targets))
+        }
+
+        fun attachProfile(tap: NearbyAction, count: Int?) {
+            runtime.attachNavigation(SelfNavigationTransition(tap.id, source.generation, child.activityClass,
+                child.generation, child.windowId, 100L))
+            page = NearbyObservation(child, NearbyPage.Profile(count, viewport, false))
+        }
+
+        fun dynamic(bottom: Boolean) {
+            page = NearbyObservation(child, NearbyPage.Dynamic(viewport, bottom))
+        }
+
+        fun step(kind: NearbyActionKind): NearbyAction {
+            val before = actions.size
+            runtime.observe(generation, true, actions::add)
+            assertEquals(before + 1, actions.size)
+            return actions.last().also { assertEquals(kind, it.kind) }
+        }
+
+        fun noAction(ready: Boolean = true) {
+            val before = actions.size
+            runtime.observe(generation, ready, actions::add)
+            assertEquals(before, actions.size)
+        }
+
+        fun settle(action: NearbyAction, fact: ActionDispatchFact = ActionDispatchFact.COMPLETED) =
+            runtime.settle(action, fact)
+    }
+
     @Test
     fun target_mismatch_is_not_authorized_for_dynamic_recovery() {
         val recovery = DynamicPageRecovery(

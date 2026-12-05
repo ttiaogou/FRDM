@@ -1259,7 +1259,7 @@ internal class MomoPageInspector(
             val count = label?.let { nearbyDynamicCount.matchEntire(it.label)?.groupValues?.get(1)?.toIntOrNull() }
             val selected = label?.selected == true || tab?.selected == true
             if (!selected) {
-                if (label == null && visible.none { it.id == "personal_root_image" }) return null
+                if (count == null && visible.none { it.id == "personal_root_image" }) return null
                 return NearbyPage.Profile(count, tab?.bounds?.intersection(display), false)
             }
             val list = visible.singleOrNull {

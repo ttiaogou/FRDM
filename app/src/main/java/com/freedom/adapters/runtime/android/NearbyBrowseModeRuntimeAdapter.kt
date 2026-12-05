@@ -1,5 +1,26 @@
 package com.freedom.adapters.runtime.android
 
+import com.freedom.application.runtime.EntryPageObservationRetry
+import com.freedom.core.accessibility.api.AccessibilityGateway
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.accessibility.api.GestureFeedbackIntent
+import com.freedom.core.accessibility.api.GestureSubmission
+import com.freedom.core.accessibility.api.GlobalAccessibilityAction
+import com.freedom.core.accessibility.api.NavigationTransactionPolicy
+import com.freedom.core.accessibility.events.AccessibilityEventType
+import com.freedom.core.accessibility.events.SelfNavigationTransition
+import com.freedom.core.accessibility.gesture.GestureExecutionListener
+import com.freedom.core.accessibility.gesture.GestureExecutionResult
+import com.freedom.core.accessibility.gesture.GestureIntent
+import com.freedom.core.accessibility.gesture.GestureIntentRequest
+import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
+import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
+import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
+import com.freedom.features.nearbybrowse.NearbyAction
+import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.nearbybrowse.NearbyBrowsePort
+import com.freedom.features.nearbybrowse.NearbyObservation
+import com.freedom.gesture.api.GestureApi
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.runtime.ModeRuntimePort
 import com.freedom.core.runtime.PageObservationCoordinator
@@ -11,15 +32,98 @@ import com.freedom.features.nearbybrowse.NEARBY_BROWSE_TASK
 import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
 
 internal class NearbyBrowseModeRuntimeAdapter(
-    private val runtime: NearbyBrowseRuntime,
+    private val port: NearbyBrowsePort,
+    gateway: () -> AccessibilityGateway,
+    gestures: () -> GestureApi,
+    private val swipeDurationMs: () -> Long,
+    private val isReady: () -> Boolean,
+    private val isTouchActive: () -> Boolean,
+    private val nowMs: () -> Long,
     private val observation: PageObservationCoordinator,
     taskCoordinator: TaskCoordinator,
     private val currentRunGeneration: () -> Long,
     private val onLog: (String) -> Unit
 ) : ModeRuntimePort {
+    private val accessibilityGateway by lazy(LazyThreadSafetyMode.NONE, gateway)
+    private val gestures by lazy(LazyThreadSafetyMode.NONE, gestures)
     override val mode = RunMode.NEARBY_BROWSE
     private val execution = TaskExecutionController(taskCoordinator, currentRunGeneration, onLog)
     private var subscription: PageObservationSubscription? = null
+    private val runtime = NearbyBrowseRuntime(port, nowMs)
+    private val retryObservation = EntryPageObservationRetry(
+        observation::scheduleReadOnlyObservation, currentRunGeneration,
+        { execution.owns(NEARBY_BROWSE_TASK) }, { subscription?.requestSnapshot() }
+    )
+
+    private fun canWrite() = execution.owns(NEARBY_BROWSE_TASK) && isReady() && !isTouchActive()
+
+    fun ownsChild(snapshot: NearbyObservation) =
+        execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() && runtime.ownsChild(snapshot)
+
+    fun permitsCommand(snapshot: NearbyObservation, commandId: String): Boolean =
+        runtime.pendingAction()?.let {
+            it.id == commandId && it.run == currentRunGeneration() && canWrite() && it.matches(snapshot)
+        } == true
+
+    fun attachNavigation(transition: SelfNavigationTransition) {
+        if (execution.owns(NEARBY_BROWSE_TASK)) runtime.attachNavigation(transition)
+    }
+
+    fun isGestureBusy() = runtime.pendingAction() != null
+
+    private fun dispatch(action: NearbyAction) {
+        fun current() = action.run == currentRunGeneration() && execution.owns(NEARBY_BROWSE_TASK) &&
+            runtime.pendingAction() == action
+        fun finish(fact: ActionDispatchFact) {
+            if (!current() || !runtime.settle(action, fact)) return
+            if (fact == ActionDispatchFact.NOT_DISPATCHED) retryObservation.update(true)
+            else subscription?.requestSnapshot()
+        }
+        if (!canWrite() || !accessibilityGateway.isWindowCurrent(action.window)) {
+            finish(ActionDispatchFact.NOT_DISPATCHED)
+            return
+        }
+        if (action.kind == NearbyActionKind.BACK) {
+            finish(NavigationTransactionPolicy.submitBack {
+                accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK, action.window, action.id)
+            }.fact)
+            return
+        }
+        val bounds = action.bounds
+        val context = gestures.captureContext(action.window, accessibilityGateway.displayMetrics().toGestureCoordinateContext())
+        if (bounds == null || bounds.isEmpty || context == null) {
+            finish(ActionDispatchFact.NOT_DISPATCHED)
+            return
+        }
+        val intent = when (action.kind) {
+            NearbyActionKind.USER_TAP -> GestureIntent.Tap(bounds, bounds, 90L,
+                feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
+            NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
+                feedbackIntent = GestureFeedbackIntent.NAVIGATION_TAB)
+            else -> {
+                val duration = swipeDurationMs()
+                if (duration <= 0L) {
+                    finish(ActionDispatchFact.NOT_DISPATCHED)
+                    return
+                }
+                GestureIntent.VerticalSwipe(bounds, VerticalSwipeDirection.UP, duration)
+            }
+        }
+        val receipt = GestureTerminalReceipt(action.id, ::current)
+        val request = GestureIntentRequest(action.id, intent, "附近浏览", context)
+        val submission = runCatching {
+            gestures.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && canWrite() && accessibilityGateway.isWindowCurrent(action.window) &&
+                        port.observe()?.let(action::matches) == true
+
+                override fun onResult(result: GestureExecutionResult) {
+                    if (receipt.claimResult(result)) finish(result.dispatchFact)
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (receipt.claimSubmission(submission)) finish(submission.dispatchFact)
+    }
 
     override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
         if (taskId != NEARBY_BROWSE_TASK) return false
@@ -33,7 +137,11 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 quietPeriodMs = 250L,
                 maxWaitMs = 1_200L,
                 onObservationRequested = {
-                    if (generation == currentRunGeneration()) runtime.observe(generation)
+                    if (generation == currentRunGeneration() && execution.owns(NEARBY_BROWSE_TASK)) {
+                        val advanced = runtime.observe(generation, canWrite(), ::dispatch)
+                        retryObservation.update(!advanced, keepObserving = true)
+                        if (advanced && runtime.pendingAction() == null) retryObservation.update(true)
+                    }
                 }
             )
         }
@@ -52,7 +160,10 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override fun onRunStopped(reason: String) {
         subscription?.close()
         subscription = null
+        retryObservation.cancel()
+        val action = runtime.pendingAction()
         runtime.stop()
+        action?.let { gestures.cancelActive(it.id, reason) }
         execution.release(NEARBY_BROWSE_TASK, reason)
     }
 
@@ -61,5 +172,12 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override fun onAccessibilityServiceInterrupted(reason: String) = onRunStopped(reason)
     override fun onServiceDestroyed() = onRunStopped("附近无障碍服务销毁")
     override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
+    override fun onGlobalTouchEvent(event: AccessibilityEventEnvelope) {
+        if (event.inputOriginDecision?.shouldYieldAutomation == false) return
+        if (event.type == AccessibilityEventType.TOUCH_INTERACTION_START) {
+            runtime.interrupt()?.let { gestures.cancelActive(it.id, "附近用户接管") }
+        }
+        subscription?.requestSnapshot()
+    }
     override fun onExternalRefresh() { subscription?.requestSnapshot() }
 }

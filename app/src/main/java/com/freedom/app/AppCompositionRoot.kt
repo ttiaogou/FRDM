@@ -30,7 +30,6 @@ import com.freedom.adapters.android.gestures.AndroidGestureCalibrationPresentati
 import com.freedom.adapters.android.gestures.AndroidGestureCalibrationHost
 import com.freedom.adapters.runtime.android.AccountBrowseModeRuntimeAdapter
 import com.freedom.adapters.runtime.android.NearbyBrowseModeRuntimeAdapter
-import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
 import com.freedom.adapters.runtime.android.AiReplyModeRuntimeAdapter
 import com.freedom.adapters.runtime.android.HandlerTaskScheduler
 import com.freedom.adapters.social.momo.MomoAppDescriptor
@@ -822,6 +821,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             },
             captureOcrTaskLease = { root.taskCoordinator.currentLease() },
             isBrowseLocationRecoveryWindow = { windowId -> accountBrowseWorkflow.isLocationRecoveryWindow(windowId) },
+            nearbyChildOwner = { nearbyBrowseRuntimeAdapter.ownsChild(it) },
+            nearbyCommandOwner = { snapshot, command -> nearbyBrowseRuntimeAdapter.permitsCommand(snapshot, command) },
             browseCommentScope = { commandId, observation ->
                 accountBrowseWorkflow.imageCommentReadinessScope(commandId, observation)
             },
@@ -1198,7 +1199,13 @@ internal class AccessibilityServiceDependencies internal constructor(
     }
     private val nearbyBrowseRuntimeAdapter by lazy(LazyThreadSafetyMode.NONE) {
         NearbyBrowseModeRuntimeAdapter(
-            runtime = NearbyBrowseRuntime(momoSocialAdapter::observeNearbyPage),
+            port = { momoSocialAdapter.observeNearbyPage() },
+            gateway = { accessibilityGateway },
+            gestures = { gesturePolicy },
+            swipeDurationMs = { momoSocialAdapter.loadFeedGestureProfile().durationMillis },
+            isReady = { runSessionCoordinator.isRuntimeReady(RunMode.NEARBY_BROWSE) },
+            isTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
+            nowMs = SystemClock::uptimeMillis,
             observation = pageObservationCoordinator,
             taskCoordinator = root.taskCoordinator,
             currentRunGeneration = root.runGenerationClock::current,
@@ -1265,6 +1272,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                         else aiReplyObservationRuntime.onUnmatchedNavigationObserved(notification.activityClass)
                     } else if (runSessionCoordinator.isRuntimeObserving(RunMode.ACCOUNT_BROWSE)) {
                         notification.attachedSelfNavigation?.let(accountBrowseWorkflow::onSelfNavigationAttached)
+                    } else if (runSessionCoordinator.isRuntimeObserving(RunMode.NEARBY_BROWSE)) {
+                        notification.attachedSelfNavigation?.let(nearbyBrowseRuntimeAdapter::attachNavigation)
                     }
                 }
             }
@@ -1346,7 +1355,9 @@ internal class AccessibilityServiceDependencies internal constructor(
     val gestureCalibrationController by lazy(LazyThreadSafetyMode.NONE) {
         com.freedom.accessibility.gesture.GestureCalibrationController(
             host = gestureCalibrationHost,
-            isBrowseGestureBusy = { accountBrowseRuntimeAdapter.isGestureBusyForCalibration() },
+            isBrowseGestureBusy = {
+                accountBrowseRuntimeAdapter.isGestureBusyForCalibration() || nearbyBrowseRuntimeAdapter.isGestureBusy()
+            },
             onLog = addLog
         )
     }

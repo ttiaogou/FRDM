@@ -1,9 +1,14 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## NB-B 附近随机访问闭环
+
+- 附近每轮先上滑并等待真实终态，再从同源可见用户区域随机选择一次。资料读取及尾部判断沿原入口，新动作绑定运行、窗口、实际目标及统一写权。正常结束只请求一次主 Back，直到原附近列表正向确认。
+- 原 B03 文件补组合闭环、阈值和旧回调/错误目的地保护，并登记执行证据。阶段 CI 待回读。设备 NOT_RUN，单次 Back 的真实目标仍待证。
+
 ## NB-A 附近业务入口与只读准备
 
 - 基线 `f8eec6fd1d77f108362f493ba9309b51dedd9f18`，基线 CI [47562393636](https://github.com/ttiaogou/FRDM/actions/runs/47562393636) SUCCESS。附近以独立 mode/task 进入原路由、观察、租约及写权链。
-- 新增 `NearbyBrowseRuntime.kt` 与 `NearbyBrowseModeRuntimeAdapter.kt`。本阶段只建立生命周期、正向结构及只读观察，附近生产动作尚未接入。OWN-04/05/06/07 权威保持原归属。提交 CI 待回读，设备 NOT_RUN。
+- 新增 `NearbyBrowseRuntime.kt` 与 `NearbyBrowseModeRuntimeAdapter.kt`。本阶段只建立生命周期、正向结构及只读观察，附近生产动作尚未接入。OWN-04/05/06/07 权威保持原归属。提交 `709851fa8e4d635bb6bfd9daa47d7a8567c00b4b` 完整 CI [47565503597](https://github.com/ttiaogou/FRDM/actions/runs/47565503597) SUCCESS，设备 NOT_RUN。
 
 ## 动态浏览子业务职责与丰富度采集 · DB-D
 

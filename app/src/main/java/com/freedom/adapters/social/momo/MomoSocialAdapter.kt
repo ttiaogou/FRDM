@@ -142,6 +142,8 @@ internal class MomoSocialAdapter(
     private val isBoundAiReplyUiOperationOwned: (com.freedom.core.runtime.TaskLease?) -> Boolean = { true },
     private val captureOcrTaskLease: () -> com.freedom.core.runtime.TaskLease? = { null },
     private val isBrowseLocationRecoveryWindow: (Int) -> Boolean = { false },
+    private val nearbyChildOwner: (NearbyObservation) -> Boolean = { false },
+    private val nearbyCommandOwner: (NearbyObservation, String) -> Boolean = { _, _ -> false },
     private val browseCommentScope: (String?, Boolean) -> ImageCommentReadinessScope? = { _, _ -> null },
     private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
@@ -449,9 +451,11 @@ internal class MomoSocialAdapter(
     ): TargetAppPageReadiness {
         if (mode == RunMode.NEARBY_BROWSE) {
             val window = accessibilityGateway.currentGestureWindow()
-            val confirmed = window != null && window.packageName == targetPackage &&
-                window.activityClass == currentActivity && window.windowId == root.windowId &&
-                inspectTopLevelSurfaceEvidence(root, window)?.let { it.matches == 1 && it.nearby != null } == true
+            val snapshot = window?.takeIf {
+                it.packageName == targetPackage && it.activityClass == currentActivity && it.windowId == root.windowId
+            }?.let { observeNearbyRoot(root, it) }
+            val confirmed = snapshot != null && if (commandId != null) nearbyCommandOwner(snapshot, commandId)
+                else snapshot.page is NearbyPage.ListPage || nearbyChildOwner(snapshot)
             return pageInspectionComponents.gestureReadinessInspector.inspect(
                 root, currentActivity, mode, nearbyTargetConfirmed = confirmed
             )
@@ -552,10 +556,10 @@ internal class MomoSocialAdapter(
         val greetings: Boolean,
         val dynamicSignature: String?,
         val chat: MomoChatPageInspection?,
-        val nearby: NearbyPage.ListPage?
+        val nearby: NearbyPage?
     ) {
         val privateList: Boolean get() = chat?.pageType == MomoChatPageType.CHAT_LIST
-        val matches: Int get() = listOf(greetings, dynamicSignature != null, privateList, nearby != null).count { it }
+        val matches: Int get() = listOf(greetings, dynamicSignature != null, privateList, nearby is NearbyPage.ListPage).count { it }
     }
 
     /** Shared read-only scan of one live window; never enters the global task router. */
@@ -574,7 +578,7 @@ internal class MomoSocialAdapter(
             targetPackage = targetPackage,
             activityClass = window.activityClass
         )
-        val nearby = browseComponents.pageInspector.inspectNearbyPage(root, window) as? NearbyPage.ListPage
+        val nearby = browseComponents.pageInspector.inspectNearbyPage(root, window)
         if (!accessibilityGateway.isWindowCurrent(window)) return null
         return TopLevelSurfaceEvidence(greetings, dynamicSignature, chat, nearby)
     }
@@ -584,13 +588,17 @@ internal class MomoSocialAdapter(
      * transaction, navigation, business checkpoint, gesture or task lease is touched here.
      */
     internal fun observeNearbyPage(): NearbyObservation? =
-        rootAccess.withActiveTargetRoot { root, window ->
-            if (window.packageName != targetPackage || window.windowId < 0 ||
-                observedDialogWindowIdFor(window) != null || !accessibilityGateway.isWindowCurrent(window)
-            ) return@withActiveTargetRoot null
-            val page = browseComponents.pageInspector.inspectNearbyPage(root, window) ?: return@withActiveTargetRoot null
-            NearbyObservation(window, page).takeIf { accessibilityGateway.isWindowCurrent(window) }
-        }
+        rootAccess.withActiveTargetRoot(::observeNearbyRoot)
+
+    private fun observeNearbyRoot(root: AccessibilityNodeInfo, window: WindowRef): NearbyObservation? {
+        if (observedDialogWindowIdFor(window) != null) return null
+        val evidence = inspectTopLevelSurfaceEvidence(root, window) ?: return null
+        val page = evidence.nearby ?: return null
+        val expectedMatches = if (page is NearbyPage.ListPage) 1 else 0
+        if (evidence.matches != expectedMatches || evidence.chat?.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE)
+            return null
+        return NearbyObservation(window, page).takeIf { accessibilityGateway.isWindowCurrent(window) }
+    }
 
     internal fun inspectUnifiedEntryPage(currentTaskId: String?): Pair<PageFingerprint, Boolean>? =
         rootAccess.withActiveTargetRoot { root, window ->
@@ -609,7 +617,7 @@ internal class MomoSocialAdapter(
                     targetPackage, window.activityClass, BrowsePageKind.DYNAMIC_FEED.name,
                     MomoWindowPageFingerprint.create(window, targetPackage, BrowsePageKind.DYNAMIC_FEED.name, dynamic)
                 )
-                evidence.nearby != null -> PageFingerprint(
+                evidence.nearby is NearbyPage.ListPage -> PageFingerprint(
                     targetPackage, window.activityClass, "NEARBY_LIST",
                     MomoWindowPageFingerprint.create(window, targetPackage, "NEARBY_LIST", "selected_tab_pager_list")
                 )
@@ -620,6 +628,11 @@ internal class MomoSocialAdapter(
             // using the same fresh root and existing structural evidence.
             val ownedNestedPage = if (matches == 0 && currentTaskId != null && chat != null) {
                 val verified = when (currentTaskId) {
+                    "NEARBY_BROWSE" -> evidence.nearby?.let {
+                        chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+                            observedDialogWindowIdFor(window) == null &&
+                            nearbyChildOwner(NearbyObservation(window, it))
+                    } == true
                     "ACCOUNT_BROWSE" ->
                         chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
                             (inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE, window)?.ready
