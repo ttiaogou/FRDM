@@ -6378,6 +6378,61 @@ internal class MomoSocialAdapter(
     )
 
     /** Only the actual foreground window, never a visible-window fallback. */
+    /** The caller retains source-page ownership and independently verifies the destination. */
+    internal fun findPageReturnTarget(
+        source: MomoNavigationController.ReturnSource,
+        window: WindowRef
+    ): MomoNavigationController.ReturnTarget? {
+        val slot = when (source) {
+            MomoNavigationController.ReturnSource.DETAIL, MomoNavigationController.ReturnSource.LOCATION ->
+                rootAccess.withActiveTargetRoot { root, actual ->
+                    if (actual != window) return@withActiveTargetRoot null
+                    if (source == MomoNavigationController.ReturnSource.DETAIL)
+                        browseComponents.pageInspector.inspectDetailReturnSlot(root)
+                    else browseComponents.pageInspector.inspectLocationReturnSlot(root)
+                } ?: return null
+            else -> null
+        }
+        val tree = freshMediaSnapshot(window) ?: return null
+        val metrics = accessibilityGateway.displayMetrics()
+        val display = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        return MomoNavigationController.returnTarget(tree, source, display, slot)
+            ?.takeIf { accessibilityGateway.isWindowCurrent(window) }
+    }
+
+    /** The shared gesture queue owns scheduling, final authorization and visualization. */
+    internal fun submitPageReturn(
+        target: MomoNavigationController.ReturnTarget,
+        commandId: String,
+        ownerCurrent: () -> Boolean,
+        onResult: (ActionDispatchFact) -> Unit
+    ): GestureSubmission {
+        val receipt = GestureTerminalReceipt(commandId, ownerCurrent)
+        fun reject(): GestureSubmission {
+            val result = GestureSubmission.DEFERRED_NOT_READY
+            if (receipt.claimSubmission(result)) onResult(result.dispatchFact)
+            return result
+        }
+        if (!ownerCurrent() || !accessibilityGateway.isWindowCurrent(target.window)) return reject()
+        val metrics = accessibilityGateway.displayMetrics()
+        val context = gesturePolicy.captureContext(target.window, metrics.toGestureCoordinateContext()) ?: return reject()
+        val request = GestureIntentRequest(commandId, GestureIntent.Tap(target.bounds, target.bounds,
+            90L, feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY),
+            "返回 ${target.source.name}", context)
+        val submission = runCatching {
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && findPageReturnTarget(target.source, target.window) == target
+
+                override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
+                    if (receipt.claimResult(result)) onResult(result.dispatchFact)
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (receipt.claimSubmission(submission)) onResult(submission.dispatchFact)
+        return submission
+    }
+
     private fun freshMediaSnapshot(expectedWindow: WindowRef? = null): AccessibilityTreeSnapshot? {
         val window = accessibilityGateway.currentGestureWindow() ?: return null
         if (window.packageName != targetPackage || window.windowId < 0 ||

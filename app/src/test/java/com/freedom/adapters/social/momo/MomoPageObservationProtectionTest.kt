@@ -114,6 +114,39 @@ class MomoPageIdentityMemoryTest {
 }
 
 class MomoWindowPageFingerprintTest {
+    @Test
+    fun imageReturnTargetRequiresUniqueLiveCloseInsideItsHeader() {
+        val window = com.freedom.core.accessibility.api.WindowRef("com.immomo.momo", "Image", 7L, 12)
+        val screen = com.freedom.core.accessibility.api.ScreenRect(0, 0, 720, 1600)
+        val close = com.freedom.core.accessibility.api.ScreenRect(20, 60, 100, 150)
+        fun node(path: List<Int>, kind: String, id: String, bounds: com.freedom.core.accessibility.api.ScreenRect,
+                 clickable: Boolean = false) = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(path), className = kind,
+            viewId = "${window.packageName}:id/$id", text = null, contentDescription = null,
+            bounds = bounds, visible = true, enabled = true, checkable = false, checked = false,
+            clickable = clickable, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = window.packageName, windowId = window.windowId
+        )
+        val nodes = listOf(
+            node(emptyList(), "android.widget.FrameLayout", "root", screen),
+            node(listOf(0), "android.widget.FrameLayout", "include_feed_top", screen.copy(bottom = 200)),
+            node(listOf(0, 0), "android.widget.ImageView", "include_feed_img_close", close, true),
+            node(listOf(0, 1), "android.widget.TextView", "include_feed_tv_index", close.copy(left = 200, right = 300))
+        )
+        val tree = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(window, nodes, nodes.size, false)
+        val source = MomoNavigationController.ReturnSource.IMAGE
+        assertEquals(MomoNavigationController.ReturnTarget(source, window, close),
+            MomoNavigationController.returnTarget(tree, source, screen))
+        for (bad in listOf(
+            tree.copy(truncated = true),
+            tree.copy(nodes = nodes + nodes[2].copy(path = com.freedom.core.accessibility.api.NodePath(listOf(0, 2)))),
+            tree.copy(nodes = nodes.map { if (it == nodes[2]) it.copy(enabled = false) else it }),
+            tree.copy(nodes = nodes.map { if (it == nodes[2]) it.copy(windowId = 13) else it }),
+            tree.copy(nodes = nodes.map { if (it == nodes[1]) it.copy(viewId = "") else it })
+        )) assertNull(MomoNavigationController.returnTarget(bad, source, screen))
+        assertNull(MomoNavigationController.returnTarget(tree, MomoNavigationController.ReturnSource.PROFILE, screen))
+    }
+
     @Test fun activityClassIsDiagnosticAndNotPartOfPageIdentity() {
         val first = WindowRef("com.immomo.momo", "com.immomo.momo.FirstActivity", 7L, 21)
         val second = WindowRef("com.immomo.momo", "com.immomo.momo.SecondActivity", 7L, 21)

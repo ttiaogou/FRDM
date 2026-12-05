@@ -1,5 +1,10 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-A 公共返回组件定位与手势事实
+
+- 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
+- 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
+
 ## NB-F01～F03 附近正向识别与自动恢复返工
 
 - 基线 `dcb212e3270b215ff88674f2a4043683be8ab1c9`，基线 CI [47567409967](https://github.com/ttiaogou/FRDM/actions/runs/47567409967) SUCCESS。

@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import com.freedom.core.accessibility.api.ScreenRect
+import com.freedom.core.accessibility.api.AccessibilityTreeSnapshot
+import com.freedom.core.accessibility.api.WindowRef
 import java.util.ArrayDeque
 
 /**
@@ -136,7 +138,88 @@ internal class MomoNavigationController(
         }
     }
 
+    enum class ReturnSource { CHAT, PROFILE, GREETINGS, IMAGE, DETAIL, VIDEO, LOCATION, INTERCEPTION }
+
+    data class ReturnTarget(val source: ReturnSource, val window: WindowRef, val bounds: ScreenRect)
+
     companion object {
+        /** Caller supplies a verified source page and a fresh, complete snapshot of its window. */
+        internal fun returnTarget(
+            snapshot: AccessibilityTreeSnapshot,
+            source: ReturnSource,
+            display: ScreenRect,
+            detailSlot: ScreenRect? = null
+        ): ReturnTarget? {
+            val window = snapshot.window
+            if (window.packageName != MomoAppDescriptor.PACKAGE_NAME || window.windowId < 0 ||
+                snapshot.windowId != window.windowId || snapshot.truncated || snapshot.walkTruncated ||
+                snapshot.depthTruncated || snapshot.timeBudgetExceeded || snapshot.stopReason != null
+            ) return null
+            val nodes = snapshot.nodes.filter { it.packageName == window.packageName && it.windowId == window.windowId }
+            val byPath = nodes.associateBy { it.path.childIndices }
+            if (byPath.size != nodes.size) return null
+            val root = byPath[emptyList()]?.bounds ?: return null
+            fun contains(outer: ScreenRect, inner: ScreenRect) =
+                !inner.isEmpty && outer.left <= inner.left && outer.top <= inner.top &&
+                    outer.right >= inner.right && outer.bottom >= inner.bottom
+            fun leftHeader(bounds: ScreenRect) =
+                bounds.right <= root.left + root.width / 3 && bounds.bottom <= root.top + root.height / 5
+            val prefix = "${window.packageName}:id/"
+            val found = nodes.singleOrNull { node ->
+                val path = node.path.childIndices
+                val parent = byPath[path.dropLast(1)]
+                val grandparent = byPath[path.dropLast(2)]
+                val greatGrandparent = byPath[path.dropLast(3)]
+                if (path.isEmpty() || parent == null || !node.visible || !node.enabled || !node.clickable ||
+                    !parent.visible || !parent.enabled || !contains(parent.bounds, node.bounds) ||
+                    !contains(root, node.bounds) || !contains(display, node.bounds)
+                ) return@singleOrNull false
+                val image = node.className == "android.widget.ImageView"
+                val button = node.className == "android.widget.ImageButton"
+                fun siblings() = nodes.filter {
+                    it !== node && it.visible && it.path.childIndices.dropLast(1) == parent.path.childIndices
+                }
+                when (source) {
+                    ReturnSource.CHAT -> button && leftHeader(node.bounds) &&
+                        parent.viewId == MomoChatPageContract.CHAT_TOOLBAR_VIEW_ID &&
+                        (1 until path.size).any { byPath[path.take(it)]?.viewId == prefix + "appbar_id" }
+                    ReturnSource.PROFILE -> image && node.viewId == prefix + "iv_back" &&
+                        parent.viewId == prefix + "rl_toolbar" && grandparent?.viewId == prefix + "toolbar_id" &&
+                        greatGrandparent?.viewId == prefix + "collapsingToolbarLayout"
+                    ReturnSource.GREETINGS -> button && node.viewId.isBlank() && leftHeader(node.bounds) &&
+                        parent.viewId == prefix + "toolbar_id" && grandparent?.viewId == prefix + "appbar_id" &&
+                        siblings().let { items ->
+                            items.any { it.text?.trim()?.matches(Regex("收到的招呼(?:\\s*[(（][0-9]+[+]?[)）])?")) == true } &&
+                                items.any { it.viewId == prefix + "ic_toolbar_all_unread" } &&
+                                items.any { it.viewId == prefix + "ic_toolbar_all_harass" }
+                        }
+                    ReturnSource.IMAGE -> image && node.viewId == prefix + "include_feed_img_close" &&
+                        parent.viewId == prefix + "include_feed_top" && parent.className == "android.widget.FrameLayout" &&
+                        siblings().any { it.viewId == prefix + "include_feed_tv_index" }
+                    ReturnSource.DETAIL -> image && node.viewId.isBlank() && node.bounds == detailSlot &&
+                        parent.className.endsWith(".ViewGroup") && grandparent?.className == "android.widget.FrameLayout"
+                    ReturnSource.VIDEO -> image && node.viewId.isBlank() && leftHeader(node.bounds) &&
+                        parent.className.endsWith(".ViewGroup") && siblings().let { items ->
+                            val tabs = items.singleOrNull { it.className == "android.widget.FrameLayout" &&
+                                it.bounds.left >= node.bounds.right && nodes.filter { tab ->
+                                    tab.visible && tab.viewId == prefix + "tab_title_lua" &&
+                                        tab.path.childIndices.take(it.path.childIndices.size) == it.path.childIndices
+                                }.mapNotNull { tab -> tab.text }.toSet().containsAll(setOf("关注", "广场"))
+                            }
+                            tabs != null && items.any { it.bounds.left >= tabs.bounds.right &&
+                                nodes.any { buttonNode ->
+                                    buttonNode.visible && buttonNode.viewId in setOf(prefix + "root_btn", prefix + "img_publish_state") &&
+                                        buttonNode.path.childIndices.take(it.path.childIndices.size) == it.path.childIndices
+                                }
+                            }
+                        }
+                    ReturnSource.LOCATION -> image && node.bounds == detailSlot
+                    ReturnSource.INTERCEPTION -> button && node.viewId.isBlank() && leftHeader(node.bounds)
+                }
+            } ?: return null
+            return ReturnTarget(source, window, found.bounds)
+        }
+
         /** Pure geometry and structure gate for the observed bottom-navigation target. */
         internal fun isVerifiedHomeTarget(
             exactHomeId: Boolean, sameWindow: Boolean, homeFrame: Boolean,

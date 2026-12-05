@@ -299,19 +299,26 @@ internal class MomoPageInspector(
 
     /** The observed location page has a distinct title/header and a place-information first row.
      * This is a recovery-only page, not a normal post or a general feed route. */
-    fun hasLocationFeedFingerprint(root: AccessibilityNodeInfo): Boolean {
-        if (root.packageName?.toString() != config.targetPackage) return false
+    fun hasLocationFeedFingerprint(root: AccessibilityNodeInfo): Boolean = inspectLocationEvidence(root) != null
+
+    fun inspectLocationReturnSlot(root: AccessibilityNodeInfo): ScreenRect? =
+        inspectLocationEvidence(root)?.returnSlot
+
+    private data class LocationEvidence(val returnSlot: ScreenRect?)
+
+    private fun inspectLocationEvidence(root: AccessibilityNodeInfo): LocationEvidence? {
+        if (root.packageName?.toString() != config.targetPackage) return null
         val scan = scanPageFacts(root, pruneDynamicDetailPayload = true)
-        if (scan.truncated) return false
+        if (scan.truncated) return null
         val nodes = scan.nodes.filter { it.visible }
         val width = context.resources.displayMetrics.widthPixels
         val height = context.resources.displayMetrics.heightPixels
-        if (width <= 0 || height <= 0) return false
+        if (width <= 0 || height <= 0) return null
         fun children(node: PageNodeFact) = nodes.filter {
             it.path.size == node.path.size + 1 && it.path.isDescendantOf(node.path)
         }
         val title = nodes.singleOrNull { it.className == "TextView" && it.text.trim() == "地点动态" &&
-            it.bounds.top < height * .10f && !it.clickable } ?: return false
+            it.bounds.top < height * .10f && !it.clickable } ?: return null
         val header = nodes.singleOrNull { group ->
             group.className == "ViewGroup" && group.bounds.width() >= width * .90f &&
                 children(group).let { items ->
@@ -323,24 +330,24 @@ internal class MomoPageInspector(
                         rightAction = items.any { it.className == "ImageView" && it.clickable && it.bounds.left >= title.bounds.right }
                     )
                 }
-        } ?: return false
+        } ?: return null
         val headerFrame = nodes.singleOrNull { it.className == "FrameLayout" &&
-            children(it).contains(header) && it.bounds.width() >= width * .90f } ?: return false
+            children(it).contains(header) && it.bounds.width() >= width * .90f } ?: return null
         val content = nodes.singleOrNull { it.className == "ViewGroup" &&
             it.path.dropLast(1) == headerFrame.path.dropLast(1) &&
             kotlin.math.abs(it.bounds.top - headerFrame.bounds.bottom) <= height * .03f
-        } ?: return false
+        } ?: return null
         val list = children(content).singleOrNull { it.className == "RecyclerView" &&
             it.bounds.width() >= width * .88f && it.bounds.height() >= height * .55f
-        } ?: return false
+        } ?: return null
         val place = children(list).singleOrNull { it.path.last() == 0 &&
             it.className == "FrameLayout" && it.clickable && it.bounds.width() >= width * .88f
-        } ?: return false
-        val section = children(place).singleOrNull { it.className == "ViewGroup" } ?: return false
+        } ?: return null
+        val section = children(place).singleOrNull { it.className == "ViewGroup" } ?: return null
         val info = children(section).singleOrNull { it.path.last() == 0 && it.className == "FrameLayout" }
-            ?: return false
+            ?: return null
         // Place title/address row and directional icon are distinct from an author header.
-        return children(info).any { it.className == "ImageView" } &&
+        val confirmed = children(info).any { it.className == "ImageView" } &&
             children(info).any { group ->
                 group.className == "ViewGroup" && children(group).any { it.className == "TextView" && !it.clickable } &&
                     children(group).any { address ->
@@ -349,6 +356,15 @@ internal class MomoPageInspector(
                             children(address).any { it.className == "TextView" && !it.clickable }
                     }
             }
+        if (!confirmed) return null
+        val returnSlots = children(header).filter {
+            it.className == "ImageView" && it.clickable && it.bounds.right <= title.bounds.left
+        }
+        // Keep the page fingerprint independent of whether the return slot is unique.
+        return LocationEvidence(
+            returnSlots.singleOrNull()?.bounds?.let { ScreenRect(it.left, it.top, it.right, it.bottom) }
+        )
+
     }
 
     private data class DynamicDetailAnchors(
@@ -360,7 +376,8 @@ internal class MomoPageInspector(
         val headerControlsShareShell: Boolean,
         val commentActionOutsideContentList: Boolean,
         val matchedPath: String?,
-        val signature: String
+        val signature: String,
+        val returnSlot: ScreenRect?
     ) {
         val complete: Boolean get() = matchedPath != null
     }
@@ -524,7 +541,10 @@ internal class MomoPageInspector(
             headerControlsShareShell = headerControlsShareShell,
             commentActionOutsideContentList = commentActionOutsideContentList,
             matchedPath = matchedPath,
-            signature = signature
+            signature = signature,
+            returnSlot = backEntries.singleOrNull {
+                alternateHeader != null && alternateShellConfirmed && it.isDescendantOf(alternateHeader)
+            }?.bounds?.let { ScreenRect(it.left, it.top, it.right, it.bottom) }
         ) to false
     }
 
@@ -998,6 +1018,9 @@ internal class MomoPageInspector(
     }
 
     /** Structure-based dynamic content identity; an Activity alone never confirms a page. */
+    fun inspectDetailReturnSlot(root: AccessibilityNodeInfo): ScreenRect? =
+        inspectDynamicDetailAnchors(root).first?.returnSlot
+
     fun inspectCurrentDynamicDetailIdentity(
         root: AccessibilityNodeInfo,
         currentActivity: String = ""
