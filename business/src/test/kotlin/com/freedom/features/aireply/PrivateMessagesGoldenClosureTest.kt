@@ -329,30 +329,28 @@ class PrivateMessagesGoldenClosureTest {
         assertTrue(owner.privateQuotaReturnReady)
         assertEquals("private-a", owner.pendingPrivateQuotaReceipt)
         assertEquals("contact-a", owner.pendingPrivateQuotaParticipantKey)
-        val privateQuota = owner.privateSliceQuota
-        val greetingsQuota = owner.greetingSliceQuota
-        assertTrue(privateQuota.record("private-a", "contact-a"))
-        assertFalse(privateQuota.record("private-a", "contact-b"))
-        assertFalse(privateQuota.record("private-b", "contact-a"))
-        assertTrue(privateQuota.record("private-c", "contact-b"))
-        assertTrue(privateQuota.reached)
-        assertEquals(2, privateQuota.completed)
-        assertEquals(0, greetingsQuota.completed)
-        privateQuota.finishSlice()
-        assertTrue(greetingsQuota.record("greeting-a", "contact-g"))
-        assertTrue(greetingsQuota.record("greeting-b", "contact-h"))
-        assertTrue(greetingsQuota.reached)
-        greetingsQuota.finishSlice()
-        assertFalse(privateQuota.record("private-a", "contact-a"))
-        assertFalse(greetingsQuota.record("greeting-a", "contact-g"))
-        assertTrue(privateQuota.record("private-d", "contact-a"))
-        assertTrue(privateQuota.record("private-e", "contact-b"))
-        assertTrue(privateQuota.reached)
+        assertTrue(owner.recordPrivateSliceReceipt("private-a", "contact-a"))
+        assertFalse(owner.recordPrivateSliceReceipt("private-a", "contact-b"))
+        assertFalse(owner.recordPrivateSliceReceipt("private-b", "contact-a"))
+        assertTrue(owner.recordPrivateSliceReceipt("private-c", "contact-b"))
+        assertTrue(owner.privateSliceReached)
+        assertEquals(2, owner.privateSliceCompleted)
+        assertEquals(0, owner.greetingSliceCompleted)
+        assertEquals(2, owner.completePrivateHandoff(AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY))
+        assertTrue(owner.recordGreetingSliceReceipt("greeting-a"))
+        assertTrue(owner.recordGreetingSliceReceipt("greeting-b"))
+        assertTrue(owner.greetingSliceReached)
+        assertEquals(2, owner.finishGreetingSliceTransfer())
+        assertFalse(owner.recordPrivateSliceReceipt("private-a", "contact-a"))
+        assertFalse(owner.recordGreetingSliceReceipt("greeting-a"))
+        assertTrue(owner.recordPrivateSliceReceipt("private-d", "contact-a"))
+        assertTrue(owner.recordPrivateSliceReceipt("private-e", "contact-b"))
+        assertTrue(owner.privateSliceReached)
         owner.resetPairedRun()
-        assertEquals(0, privateQuota.completed)
-        assertEquals(0, greetingsQuota.completed)
+        assertEquals(0, owner.privateSliceCompleted)
+        assertEquals(0, owner.greetingSliceCompleted)
         assertNull(owner.pendingPrivateQuotaReceipt)
-        assertTrue(privateQuota.record("private-a", "contact-a"))
+        assertTrue(owner.recordPrivateSliceReceipt("private-a", "contact-a"))
     }
 
     @Test
@@ -442,7 +440,7 @@ class PrivateMessagesGoldenClosureTest {
             initialUnreadGateSwipeCompleted = true
             lockedUnreadSessionKeys += setOf(key(completed), key(next))
             attemptedSessionKeys += key(completed)
-            checkpointLastSuccessfulTaskId = confirmedReceipt
+            prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = confirmedReceipt, observedVisit = true, currentSessionKey = null)
             recordVerifiedViewport(snapshot)
         }
         val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(executor.checkpoint()) }
@@ -639,7 +637,7 @@ class PrivateMessagesGoldenClosureTest {
             lockedUnreadSetFinalized = true
             attemptedSessionKeys += key(unread)
             lockedUnreadSessionKeys += key(unread)
-            checkpointLastSuccessfulTaskId = "durable-receipt"
+            prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = "durable-receipt", observedVisit = true, currentSessionKey = null)
             recordVerifiedViewport(top)
         }.checkpoint().copy(unfinishedSessions = listOf(entry))
 
@@ -2855,7 +2853,7 @@ internal object GoldenRuntimeFailureInjections {
                 normalInboxHadUnread = true
                 lockedUnreadSessionKeys += setOf(completedKey, nextKey)
                 if (!confirmedReturnPending) attemptedSessionKeys += completedKey
-                checkpointLastSuccessfulTaskId = "prior-confirmed-receipt"
+                prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = "prior-confirmed-receipt", observedVisit = true, currentSessionKey = null)
                 recordVerifiedViewport(inbox)
             }.checkpoint().let {
                 if (confirmedReturnPending) it.copy(unfinishedSessions = listOf(originalVisit)) else it
@@ -3118,7 +3116,7 @@ internal object GoldenRuntimeFailureInjections {
                 isAccessible = true
             }.get(runtime) as PrivateMessagesTraversalTaskExecutor
             executor.recordVerifiedViewport(fresh)
-            executor.checkpointLastSuccessfulTaskId = "confirmed-send"
+            executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-send", observedVisit = true, currentSessionKey = null)
             val before = executor.attemptedSessionKeys.toSet()
             val schedule = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "schedulePairedContinuation", AiReplyTaskYieldReason::class.java,
@@ -4831,7 +4829,7 @@ internal object GoldenRuntimeFailureInjections {
             val executor = fixture.runtime.javaClass.getDeclaredField("privateMessagesTraversalTaskExecutor")
                 .apply { isAccessible = true }.get(fixture.runtime) as PrivateMessagesTraversalTaskExecutor
             executor.lockedUnreadSessionKeys += "retained-offscreen"
-            executor.checkpointNextCursorKey = "retained-offscreen"
+            executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = "retained-offscreen")
             fun credit(receipt: String, participant: String): Boolean {
                 owner.retainPrivateQuotaReceipt(receipt, participant)
                 owner.markPrivateQuotaReturnReady(receipt)
@@ -4848,21 +4846,21 @@ internal object GoldenRuntimeFailureInjections {
             // receipt, then the second successful reply. Neither observation nor a
             // duplicate receipt can use the remaining user quota.
             port.greetingVerifiedReturnReceipts = listOf("greeting-a")
-            runUntil(fixture.scheduler, 40) { owner.greetingSliceQuota.completed >= 1 }
+            runUntil(fixture.scheduler, 40) { owner.greetingSliceCompleted >= 1 }
             assertTrue(fixture.logs.any { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2") })
-            assertEquals(1, owner.greetingSliceQuota.completed)
+            assertEquals(1, owner.greetingSliceCompleted)
             assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
             assertEquals(0, port.receivedGreetingsPriorityReturns)
             val idleStepsBefore = port.receivedGreetingsIdleSteps
             runUntilShortestDelay(fixture.scheduler, 40) { port.receivedGreetingsIdleSteps > idleStepsBefore }
-            assertEquals(1, owner.greetingSliceQuota.completed)
+            assertEquals(1, owner.greetingSliceCompleted)
             assertEquals(0, port.receivedGreetingsPriorityReturns)
             port.greetingVerifiedReturnReceipts = listOf("greeting-a", "greeting-b")
             runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
             assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
             assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
-            assertEquals(0, owner.greetingSliceQuota.completed)
-            assertEquals(0, owner.privateSliceQuota.completed)
+            assertEquals(0, owner.greetingSliceCompleted)
+            assertEquals(0, owner.privateSliceCompleted)
             assertEquals(setOf("retained-offscreen"), executor.lockedUnreadSessionKeys)
             assertEquals("retained-offscreen", executor.checkpointNextCursorKey)
             // PP distinguishes a verified normal handoff from exceptional recovery.
@@ -4875,7 +4873,7 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(fixture.logs.any { it.contains("RECOVERY_EXECUTION_READY") })
             assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
             assertFalse(credit("private-a", "a"))
-            assertEquals(0, owner.privateSliceQuota.completed)
+            assertEquals(0, owner.privateSliceCompleted)
             assertFalse(credit("private-c", "c"))
             assertTrue(credit("private-d", "d"))
             assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())

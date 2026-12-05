@@ -164,17 +164,16 @@ class ReceivedGreetingsGoldenClosureTest {
         assertFalse(journal.confirmVerifiedReturn("greeting-row-1", "different-contact"))
         assertEquals(ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED,
             journal.findByRow("greeting-row-1")?.phase)
-        assertEquals(0, ownership.greetingSliceQuota.completed)
+        assertEquals(0, ownership.greetingSliceCompleted)
         assertTrue(journal.confirmVerifiedReturn("greeting-row-1", "contact-1"))
         assertEquals(ReceivedGreetingsSendReturnPhase.RETURN_VERIFIED,
             journal.findByRow("greeting-row-1")?.phase)
         port.status = ReceivedGreetingsTraversalStatus.COMPLETE
 
-        val quota = ownership.greetingSliceQuota
         val confirmed = requireNotNull(journal.findByRow("greeting-row-1"))
-        assertTrue(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
-        assertFalse(quota.record(confirmed.sendConfirmationHash, confirmed.rowKeyHash))
-        assertEquals(1, quota.completed)
+        assertTrue(ownership.recordGreetingSliceReceipt(confirmed.sendConfirmationHash))
+        assertFalse(ownership.recordGreetingSliceReceipt(confirmed.sendConfirmationHash))
+        assertEquals(1, ownership.greetingSliceCompleted)
         assertTrue(flow.requestSafeHandoffReturn(AiReplyTaskYieldReason.SAFE_SESSION_BOUNDARY))
         assertTrue(flow.releaseOwnership("greetings slice complete"))
         assertTrue(privateTask.claimOwnership("return to private"))

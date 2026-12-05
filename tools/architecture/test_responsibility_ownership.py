@@ -134,8 +134,8 @@ EDGES = {
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt": [
     "private val delegate = TaskExecutionController(",
-    "val privateSliceQuota = AiReplyTaskSliceQuota()",
-    "val greetingSliceQuota = AiReplyTaskSliceQuota()"
+    "private val privateSliceQuota = AiReplyTaskSliceQuota()",
+    "private val greetingSliceQuota = AiReplyTaskSliceQuota()"
   ],
   "business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt": [
     "private val transactions = LinkedHashMap<LaneKey, TransactionSnapshot>()"
@@ -773,6 +773,44 @@ def lifecycle_violations(runtime, adapter):
         issues.append("mode adapter entry disconnected")
     return issues
 
+def task_state_encapsulation_violations(sources):
+    ownership_path = AI + "AiReplyTaskOwnership.kt"
+    traversal_path = AI + "PrivateMessagesTraversalTaskExecutor.kt"
+    ownership = sources.get(ownership_path, "")
+    traversal = sources.get(traversal_path, "")
+    issues = []
+    for field in ("privateSliceQuota", "greetingSliceQuota"):
+        if not re.search(r"\bprivate\s+val\s+" + field + r"\s*=\s*AiReplyTaskSliceQuota\s*\(\s*\)", ownership):
+            issues.append("quota object is not private: " + field)
+    for field, type_name, default in (
+        ("checkpointRunGeneration", "Long", "0L"),
+        ("checkpointLastSuccessfulTaskId", "String?", "null"),
+        ("checkpointNextCursorKey", "String?", "null"),
+        ("checkpointTraversalDirection", "String", '"BOTTOM_TO_TOP"'),
+    ):
+        declaration = (
+            r"\bvar\s+" + field + r"\s*:\s*" + re.escape(type_name) +
+            r"\s*=\s*" + re.escape(default) + r"\s*\n\s*private\s+set\b"
+        )
+        if not re.search(declaration, traversal):
+            issues.append("checkpoint field is missing private setter: " + field)
+
+    for path, source in sources.items():
+        code = mask_kotlin_non_code(source)
+        if path != ownership_path:
+            for field in ("privateSliceQuota", "greetingSliceQuota"):
+                if re.search(r"\b" + field + r"\b", code):
+                    issues.append(path + ": external quota object access " + field)
+        if path != traversal_path:
+            for field in (
+                "checkpointRunGeneration", "checkpointLastSuccessfulTaskId",
+                "checkpointNextCursorKey", "checkpointTraversalDirection",
+            ):
+                if re.search(r"\b" + field + r"\s*=", code):
+                    issues.append(path + ": external checkpoint write " + field)
+    return issues
+
+
 class CrossOwnerStateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -823,6 +861,37 @@ class CrossOwnerStateTest(unittest.TestCase):
                       "activeRuntime.clearRecoverySchedulesAfterRunStop()"):
             self.assertIn(token, self.adapter)
             self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter.replace(token, "Unit")), token)
+
+    def test_quota_objects_and_private_checkpoint_writes_are_encapsulated(self):
+        ownership_path = AI + "AiReplyTaskOwnership.kt"
+        traversal_path = AI + "PrivateMessagesTraversalTaskExecutor.kt"
+        sources = {
+            path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+            for root in (ROOT / "business/src", ROOT / "app/src")
+            for path in root.rglob("*.kt")
+        }
+        self.assertEqual([], task_state_encapsulation_violations(sources))
+
+        changed = dict(sources)
+        changed[ownership_path] = changed[ownership_path].replace(
+            "private val privateSliceQuota =", "val privateSliceQuota =", 1
+        )
+        self.assertTrue(task_state_encapsulation_violations(changed))
+
+        changed = dict(sources)
+        changed[traversal_path] = changed[traversal_path].replace(
+            "var checkpointRunGeneration: Long = 0L\n        private set",
+            "var checkpointRunGeneration: Long = 0L", 1
+        )
+        self.assertTrue(task_state_encapsulation_violations(changed))
+
+        changed = dict(sources)
+        changed[AI + "AiReplyObservationRuntime.kt"] += "\nexecutor.checkpointNextCursorKey = null\n"
+        self.assertTrue(task_state_encapsulation_violations(changed))
+
+        changed = dict(sources)
+        changed[AI + "AiReplyObservationRuntime.kt"] += "\ntaskOwnership.privateSliceQuota.resetRun()\n"
+        self.assertTrue(task_state_encapsulation_violations(changed))
 
 class ResponsibilityOwnershipVerifierTest(unittest.TestCase):
     @classmethod

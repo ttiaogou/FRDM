@@ -939,7 +939,7 @@ class AiReplyObservationRuntimeTest {
         executor.phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
         executor.attemptedSessionKeys += "processed"
         executor.lockedUnreadSessionKeys += "offscreen-pending"
-        executor.checkpointLastSuccessfulTaskId = "receipt"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "receipt", observedVisit = true, currentSessionKey = null)
         executor.beginScanContinuityRecovery()
         val handle = fixture.runtime.javaClass.getDeclaredMethod(
             "handleSessionListPage", ChatPageSnapshot::class.java
@@ -1231,31 +1231,31 @@ class AiReplyObservationRuntimeTest {
         owner.retainPrivateQuotaReceipt("a", "contact-a")
         owner.markPrivateQuotaReturnReady("wrong")
         assertFalse(privateQuotaBoundary(fixture))
-        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(0, owner.privateSliceCompleted)
         owner.markPrivateQuotaReturnReady("a")
         owner.retainPrivateQuotaReceipt("a", "contact-a")
         owner.retainPrivateQuotaReceipt("unrelated", "contact-c")
         assertEquals("a", owner.pendingPrivateQuotaReceipt)
         assertTrue(owner.privateQuotaReturnReady)
         assertFalse(privateQuotaBoundary(fixture))
-        assertEquals(1, owner.privateSliceQuota.completed)
+        assertEquals(1, owner.privateSliceCompleted)
         owner.retainPrivateQuotaReceipt("a-again", "contact-a")
         owner.markPrivateQuotaReturnReady("a-again")
         assertFalse(privateQuotaBoundary(fixture))
-        assertEquals(1, owner.privateSliceQuota.completed)
+        assertEquals(1, owner.privateSliceCompleted)
 
         allowSave = false
         owner.retainPrivateQuotaReceipt("b", "contact-b")
         owner.markPrivateQuotaReturnReady("b")
         assertTrue(privateQuotaBoundary(fixture))
-        assertEquals(2, owner.privateSliceQuota.completed)
+        assertEquals(2, owner.privateSliceCompleted)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(0, fixture.port.receivedGreetingsNavigationTaskStarts)
         assertTrue(fixture.logs.any { it.contains("PRIVATE_CHECKPOINT_NOT_SAVED") })
         allowSave = true
         assertTrue(privateQuotaBoundary(fixture))
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
-        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(0, owner.privateSliceCompleted)
         assertEquals(1, fixture.port.receivedGreetingsNavigationTaskStarts)
         assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
     }
@@ -1267,19 +1267,19 @@ class AiReplyObservationRuntimeTest {
         cancelFixtureStartupObservation(fixture)
         fixture.port.receivedGreetingsWorkflowEnabled = true
         val owner = pairedOwner(fixture)
-        assertTrue(owner.privateSliceQuota.record("a"))
+        assertTrue(owner.recordPrivateSliceReceipt("a"))
         owner.retainPrivateQuotaReceipt("b", "contact-b")
         owner.markPrivateQuotaReturnReady("b")
         assertTrue(privateQuotaBoundary(fixture))
         invokeSafeSessionBoundaryHandoff(fixture)
-        assertEquals(1, owner.privateSliceQuota.completed)
+        assertEquals(1, owner.privateSliceCompleted)
         assertEquals("b", owner.pendingPrivateQuotaReceipt)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(0, fixture.port.receivedGreetingsNavigationTaskStarts)
         pendingControl = false
         assertTrue(privateQuotaBoundary(fixture))
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
-        assertEquals(0, owner.privateSliceQuota.completed)
+        assertEquals(0, owner.privateSliceCompleted)
         assertEquals(1, fixture.port.receivedGreetingsNavigationTaskStarts)
     }
 
@@ -1300,14 +1300,14 @@ class AiReplyObservationRuntimeTest {
             pageKind = ChatPageKind.NON_CHAT, hasChatTab = false, chatListCandidates = emptyList()
         )
         port.greetingVerifiedReturnReceipts = listOf("greeting-first")
-        runUntil(fixture.scheduler, 40) { owner.greetingSliceQuota.completed >= 1 }
+        runUntil(fixture.scheduler, 40) { owner.greetingSliceCompleted >= 1 }
         assertTrue(fixture.logs.any { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS;completed=1/2") })
-        assertEquals(1, owner.greetingSliceQuota.completed)
+        assertEquals(1, owner.greetingSliceCompleted)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(0, port.receivedGreetingsPriorityReturns)
         port.greetingVerifiedReturnReceipts = listOf("greeting-first", "greeting-second")
         runUntilLog(fixture.scheduler, fixture.logs, "PAIRED_QUOTA[YIELD] task=GREETINGS")
-        assertEquals(2, owner.greetingSliceQuota.completed)
+        assertEquals(2, owner.greetingSliceCompleted)
         assertEquals(ReceivedGreetingsTraversalStatus.SCANNING, port.receivedGreetingsTraversalStatusValue)
         assertEquals(2, fixture.logs.count { it.contains("PAIRED_QUOTA[COUNT] task=GREETINGS") })
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
@@ -1324,10 +1324,10 @@ class AiReplyObservationRuntimeTest {
         assertEquals("First inbox sample cannot authorize adapter return confirmation",
             attemptsBeforeInboxProof, port.greetingReturnConfirmationAttempts)
         assertEquals(0, port.receivedGreetingsConfirmedReturns)
-        assertEquals(2, owner.greetingSliceQuota.completed)
+        assertEquals(2, owner.greetingSliceCompleted)
         runUntil(fixture.scheduler, 40) { fixture.ownership.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
         assertTrue(fixture.logs.any { it.contains("跨任务交接[PRIVATE_LEASE_TRANSFERRED]") })
-        assertEquals(0, owner.greetingSliceQuota.completed)
+        assertEquals(0, owner.greetingSliceCompleted)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsPriorityReturns)
         assertEquals(1, port.receivedGreetingsConfirmedReturns)
@@ -1376,7 +1376,7 @@ class AiReplyObservationRuntimeTest {
         val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "offscreen-pending"
         executor.attemptedSessionKeys += "done"
-        executor.checkpointNextCursorKey = "offscreen-pending"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = "offscreen-pending")
         invokeSafeSessionBoundaryHandoff(fixture)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         val flow = fixture.runtime.javaClass.getDeclaredField("receivedGreetingsTaskFlow")
@@ -1424,7 +1424,7 @@ class AiReplyObservationRuntimeTest {
         val executor = privateVisitOwner(fixture.runtime)
         executor.lockedUnreadSessionKeys += "offscreen-pending"
         executor.attemptedSessionKeys += "done"
-        executor.checkpointNextCursorKey = "offscreen-pending"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = "offscreen-pending")
         invokeSafeSessionBoundaryHandoff(fixture)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", fixture.ownership.activeTaskId())
         assertEquals(1, port.receivedGreetingsNavigationTaskStarts)
@@ -4183,7 +4183,7 @@ class AiReplyObservationRuntimeTest {
             .get(runtime) as AiReplyTaskOwnership
         assertEquals("verified-send-receipt", quotaOwner.pendingPrivateQuotaReceipt)
         assertTrue(quotaOwner.privateQuotaReturnReady)
-        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertEquals(0, quotaOwner.privateSliceCompleted)
         assertFalse(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         // A real BACK followed by independently recovered inbox evidence must count
         // the observed visit once without inventing an unread row or replaying the send.
@@ -4199,7 +4199,7 @@ class AiReplyObservationRuntimeTest {
                 unreadStatus = ChatUnreadStatus.READ, windowGeneration = 3L)), windowGeneration = 3L
         )
         runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }
-        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertEquals(0, quotaOwner.privateSliceCompleted)
         runtime.onUnmatchedNavigationObserved(port.page.activityClass)
         val inspect = runtime.javaClass.getDeclaredMethod("runFullInspection").apply { isAccessible = true }
         repeat(8) {
@@ -4207,19 +4207,19 @@ class AiReplyObservationRuntimeTest {
         }
         assertTrue(logs.any { it.contains("AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]") })
         assertTrue(logs.any { it.contains("AI 启动导航[INBOX_ALREADY_VISIBLE]") })
-        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertEquals(0, quotaOwner.privateSliceCompleted)
         assertTrue(quotaOwner.privateQuotaReturnReady)
         // Full page inspection is not the startup owner's scheduled stability sample.
         // Execute the real remaining two scheduled samples; never fake workAreaConfirmed.
         runUntilLog(scheduler, logs, "AI 启动导航[STABILITY_SAMPLE]")
-        assertEquals(0, quotaOwner.privateSliceQuota.completed)
+        assertEquals(0, quotaOwner.privateSliceCompleted)
         runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
-        runUntil(scheduler, 40) { quotaOwner.privateSliceQuota.completed >= 1 }
+        runUntil(scheduler, 40) { quotaOwner.privateSliceCompleted >= 1 }
         assertTrue(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertTrue(logs.indexOfFirst { it.contains("AI 启动导航[CONFIRMED]") } <
             logs.indexOfFirst { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals("Verified inbox must settle the observed reply; recent logs=${logs.takeLast(30)}",
-            1, quotaOwner.privateSliceQuota.completed)
+            1, quotaOwner.privateSliceCompleted)
         assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
         assertEquals(1, draftCalls)
         assertNull(quotaOwner.pendingPrivateQuotaReceipt)
@@ -4445,7 +4445,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(listOf(true), actions)
             assertEquals("verified-send-receipt", quota.pendingPrivateQuotaReceipt)
             assertFalse(quota.privateQuotaReturnReady)
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
             assertEquals(0, port.navigateBackCalls)
             assertEquals(1, ledgerRepo.loadAll().single().confirmedTextCount)
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
@@ -4464,7 +4464,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(lease, tasks.currentLease())
             assertEquals(1, draftCalls)
             assertEquals(0, port.navigateBackCalls)
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
             assertFalse(quota.privateQuotaReturnReady)
 
             val original = port.page
@@ -4472,7 +4472,7 @@ class AiReplyObservationRuntimeTest {
             result = true
             runUntilLog(scheduler, logs, "PRIVATE_FOLLOW_UP RETURN_NOT_CONFIRMED")
             assertEquals(0, port.navigateBackCalls)
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
             assertEquals(com.freedom.features.aireply.domain.contact.ContactPendingRecoveryAction.ENABLE_INTERCEPTION,
                 ledgerRepo.loadAll().single().pendingRecoveryAction)
             port.page = original
@@ -4486,7 +4486,7 @@ class AiReplyObservationRuntimeTest {
              assertEquals(before.unfinishedSessions, requireNotNull(saved).unfinishedSessions)
             assertEquals(before.nextCursorKey, saved?.nextCursorKey)
             assertTrue(quota.privateQuotaReturnReady)
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
 
             port.provideMessageTabPositionEvidence = true
             port.pageAfterBack = ChatPageSnapshot(
@@ -4500,18 +4500,18 @@ class AiReplyObservationRuntimeTest {
                     unreadStatus = ChatUnreadStatus.READ, windowGeneration = 3L)), windowGeneration = 3L
             )
             runUntilShortestDelay(scheduler, 80) { port.navigateBackCalls == 1 }
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
             runtime.onUnmatchedNavigationObserved(port.page.activityClass)
             val inspect = runtime.javaClass.getDeclaredMethod("runFullInspection").apply { isAccessible = true }
             repeat(8) {
                 if (logs.none { it.contains("AI 启动导航[INBOX_ALREADY_VISIBLE]") }) inspect.invoke(runtime)
             }
             assertTrue(logs.any { it.contains("AI 私聊发送返回[INBOX_RECOVERY_VERIFIED]") })
-            assertEquals(0, quota.privateSliceQuota.completed)
+            assertEquals(0, quota.privateSliceCompleted)
             runUntilLog(scheduler, logs, "AI 启动导航[CONFIRMED]")
-            runUntil(scheduler, 40) { quota.privateSliceQuota.completed >= 1 }
+            runUntil(scheduler, 40) { quota.privateSliceCompleted >= 1 }
             assertTrue(logs.any { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
-            assertEquals(1, quota.privateSliceQuota.completed)
+            assertEquals(1, quota.privateSliceCompleted)
             assertEquals(1, logs.count { it.contains("PAIRED_QUOTA[COUNT] task=PRIVATE") })
             assertEquals(1, draftCalls)
             assertEquals(1, port.navigateBackCalls)

@@ -2999,7 +2999,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
     fun completionReceiptIsVisitLocalAndClearsOnlyWhenConfirmationRetires() {
         val executor = PrivateMessagesTraversalTaskExecutor()
         executor.currentSessionKey = "session"
-        executor.checkpointLastSuccessfulTaskId = "durable-prior-receipt"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "durable-prior-receipt", observedVisit = true, currentSessionKey = null)
         executor.currentSessionSendConfirmed = true
         executor.retainPrivateCompletionReceipt("confirmed-send")
         assertEquals("confirmed-send", executor.confirmedPrivateCompletionReceipt)
@@ -3014,10 +3014,12 @@ class PrivateMessagesTraversalTaskExecutorTest {
     @Test
     fun confirmedSendCheckpointTransitionPreservesObservedVisitCursor() {
         val executor = PrivateMessagesTraversalTaskExecutor()
-        executor.checkpointRunGeneration = 4L
-        executor.checkpointLastSuccessfulTaskId = "prior-receipt"
-        executor.checkpointNextCursorKey = "prior-cursor"
-        executor.checkpointTraversalDirection = "TOP_TO_BOTTOM"
+        executor.restore(executor.checkpoint().copy(
+            runGeneration = 4L,
+            lastSuccessfulTaskId = "prior-receipt",
+            nextCursorKey = "prior-cursor",
+            traversalDirection = "TOP_TO_BOTTOM"
+        ))
 
         executor.prepareConfirmedSendReturnCheckpoint(
             runGeneration = 5L,
@@ -3895,9 +3897,9 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.ambiguousSessionIdentityKeys += "run-blocked"
         executor.pendingBoundaryConfirmationKeys = listOf("old-boundary")
         executor.capturedSessionListFingerprints += "prior-round-viewport"
-        executor.checkpointLastSuccessfulTaskId = "verified-send"
-        executor.checkpointRunGeneration = 7L
-        executor.checkpointNextCursorKey = "old-cursor"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "verified-send", observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = 7L, sendConfirmationId = null, observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = "old-cursor")
 
         executor.renewExhaustedPrivateSelection()
 
@@ -3929,9 +3931,9 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.lockedUnreadSessionKeys += setOf(key(a), key(b))
         executor.capturedSessionListFingerprints += "old-snapshot-capture"
         executor.lastStableSessionListVisibleKeys = staleViewport
-        executor.checkpointRunGeneration = 42L
-        executor.checkpointLastSuccessfulTaskId = "confirmed-a-or-b-receipt"
-        executor.checkpointNextCursorKey = key(b)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = 42L, sendConfirmationId = null, observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-a-or-b-receipt", observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = key(b))
 
         // A verified return from greetings is still the SAME round; old gesture
         // and boundary samples, unlike business progress, are never reusable.
@@ -3989,7 +3991,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.attemptedSessionKeys += "previously-attempted"
         executor.lockedUnreadSessionKeys += "previously-frozen"
         executor.capturedSessionListFingerprints += "previous-viewport"
-        executor.checkpointLastSuccessfulTaskId = "previous-confirmed-send"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "previous-confirmed-send", observedVisit = true, currentSessionKey = null)
         executor.normalInboxUnreadStateUnknown = true
         executor.unresolvedUnknownUnreadKeys += "unresolved"
 
@@ -4050,7 +4052,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
     @Test
     fun timedPollingCheckpointDoesNotRestoreObsoleteFullScanAndUnknownBlocksCompletion() {
         val executor = PrivateMessagesTraversalTaskExecutor()
-        executor.checkpointLastSuccessfulTaskId = "confirmed-send-prior-round"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-send-prior-round", observedVisit = true, currentSessionKey = null)
         executor.renewExhaustedPrivateSelection()
         executor.atTop = true
         val read = candidate(0, "Read only here", ChatUnreadStatus.READ)
@@ -4261,7 +4263,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.attemptedSessionKeys += key(healthy)
         executor.lockedUnreadSessionKeys += key(healthy)
         executor.ambiguousSessionIdentityKeys += key(candidate(2, "Collision", ChatUnreadStatus.READ))
-        executor.checkpointLastSuccessfulTaskId = "confirmed-receipt"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-receipt", observedVisit = true, currentSessionKey = null)
         assertTrue(executor.observeIncompleteUnreadEvidence(page))
         val before = executor.checkpoint()
         assertFalse(executor.canBeginIncompleteUnreadRelocation(page.copy(chatListExtractionTruncated = true)))
@@ -4376,8 +4378,8 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.initialUnreadGateSwipeCompleted = true
         executor.phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
         executor.lockedUnreadSetFinalized = true
-        executor.checkpointRunGeneration = 17L
-        executor.checkpointLastSuccessfulTaskId = "confirmed-prior-send"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = 17L, sendConfirmationId = null, observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-prior-send", observedVisit = true, currentSessionKey = null)
         executor.attemptedSessionKeys += key(processedA)
         executor.lockedUnreadSessionKeys += key(processedA)
         executor.ambiguousSessionIdentityKeys += blockedIdentity
@@ -4448,7 +4450,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.lockedUnreadSetFinalized = true
         executor.attemptedSessionKeys += key(original)
         executor.lockedUnreadSessionKeys += key(original)
-        executor.checkpointLastSuccessfulTaskId = "confirmed-send-unchanged"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-send-unchanged", observedVisit = true, currentSessionKey = null)
         executor.rememberRecoveryAnchor(original)
         executor.lastStableSessionListVisibleKeys = executor.visibleSessionKeys(snapshot(original))
         executor.beginSession(original, key(original), "obsolete-window")
@@ -4521,7 +4523,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.rememberRecoveryAnchor(done)
         executor.attemptedSessionKeys += key(done)
         executor.lockedUnreadSessionKeys += setOf(key(done), key(pending))
-        executor.checkpointLastSuccessfulTaskId = "confirmed-send"
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "confirmed-send", observedVisit = true, currentSessionKey = null)
         val oldKeys = executor.lastStableSessionListVisibleKeys
         val jumped = snapshot(unseen)
         val invalid = executor.evaluateListSnapshot(jumped, false, 2, allowExpectedSessionReturnViewportChange = true)
@@ -4558,8 +4560,8 @@ class PrivateMessagesTraversalTaskExecutorTest {
         executor.attemptedSessionKeys += key(processed)
         executor.lockedUnreadSessionKeys += setOf(key(processed), key(nowReadBefore), key(missing))
         executor.recordVerifiedViewport(snapshot(processed, nowReadBefore))
-        executor.checkpointLastSuccessfulTaskId = "receipt"
-        executor.checkpointNextCursorKey = key(missing)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = "receipt", observedVisit = true, currentSessionKey = null)
+        executor.prepareConfirmedSendReturnCheckpoint(runGeneration = executor.checkpointRunGeneration, sendConfirmationId = executor.checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = key(missing))
         executor.observeIncompleteUnreadEvidence(snapshot(damaged))
         executor.beginScanContinuityRecovery()
         val saved = executor.checkpoint()
@@ -5323,7 +5325,7 @@ class PrivateMessagesTraversalTaskExecutorTest {
             initialInboxPositionCheckCompleted = false
             lockedUnreadSessionKeys += setOf(key(alreadySent), key(next))
             attemptedSessionKeys += key(alreadySent)
-            checkpointLastSuccessfulTaskId = "confirmed-prior-send"
+            prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = "confirmed-prior-send", observedVisit = true, currentSessionKey = null)
             recordVerifiedViewport(current)
         }
         val restored = PrivateMessagesTraversalTaskExecutor().apply { restore(original.checkpoint()) }
@@ -5578,7 +5580,7 @@ class PrivateMessagesCheckpointRecoveryTest {
         val executor = PrivateMessagesTraversalTaskExecutor().apply {
             attemptedSessionKeys += "already-attempted"
             lockedUnreadSessionKeys += "original-unread"
-            checkpointNextCursorKey = "original-cursor"
+            prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = checkpointLastSuccessfulTaskId, observedVisit = false, currentSessionKey = "original-cursor")
             phase = SessionListTraversalPhase.SCANNING_BOTTOM_TO_TOP
         }
         val page = observedDetail()
@@ -5751,7 +5753,7 @@ class PrivateMessagesUnreadBoundaryCoverageTest {
             initialUnreadGateSwipeCompleted = true
             atTop = true
             attemptedSessionKeys += "prior-attempt"
-            checkpointLastSuccessfulTaskId = "prior-confirmed-receipt"
+            prepareConfirmedSendReturnCheckpoint(runGeneration = checkpointRunGeneration, sendConfirmationId = "prior-confirmed-receipt", observedVisit = true, currentSessionKey = null)
             recordVerifiedViewport(top)
         }
         val saved = original.checkpoint()

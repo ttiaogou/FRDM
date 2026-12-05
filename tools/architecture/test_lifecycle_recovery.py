@@ -74,7 +74,11 @@ REQUIRED = {
   "business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt": [
     "resumeSessionKey = checkpoint.resumeSessionKey",
     "checkpointNextCursorKey = checkpoint.nextCursorKey",
-    "checkpointTraversalDirection = checkpoint.traversalDirection"
+    "checkpointTraversalDirection = checkpoint.traversalDirection",
+    "var checkpointRunGeneration: Long = 0L\n        private set",
+    "var checkpointLastSuccessfulTaskId: String? = null\n        private set",
+    "var checkpointNextCursorKey: String? = null\n        private set",
+    "var checkpointTraversalDirection: String = \"BOTTOM_TO_TOP\"\n        private set"
   ],
   "business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt": [
     "observationGeneration <= lastObservationGeneration",

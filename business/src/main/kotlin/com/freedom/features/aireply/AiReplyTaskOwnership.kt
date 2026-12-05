@@ -57,8 +57,8 @@ internal class AiReplyTaskOwnership(
     // Task-local yield and pair wake are independent facts.
     var privateToGreetingsHandoff: AiReplyTaskYieldReason? = null
         private set
-    val privateSliceQuota = AiReplyTaskSliceQuota()
-    val greetingSliceQuota = AiReplyTaskSliceQuota()
+    private val privateSliceQuota = AiReplyTaskSliceQuota()
+    private val greetingSliceQuota = AiReplyTaskSliceQuota()
     val privateSliceCompleted: Int get() = privateSliceQuota.completed
     val privateSliceReached: Boolean get() = privateSliceQuota.reached
     val greetingSliceCompleted: Int get() = greetingSliceQuota.completed

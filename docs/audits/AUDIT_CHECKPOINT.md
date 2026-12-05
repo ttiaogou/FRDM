@@ -1,5 +1,15 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## PDC-E 补充纠正：权威状态所有权封闭
+
+- 阶段基线：`78631e9d41fa6d490a462d12bbfb6d9b8f26249c`；核验仓库 `ttiaogou/FRDM`、分支 `PP-DEV`、origin 与远端 HEAD 一致、工作区干净。仅处理 E-R01/E-R02，不重开 PDC-E 其他工作。
+- E-R01：`AiReplyTaskOwnership` 将两个 `AiReplyTaskSliceQuota` 实例收为私有状态。生产调用者原本只通过 owner 记账/切片/重置事务，状态读取改用既有完成数/达到阈值只读投影；现有业务测试不再直接取得或修改 quota 对象。
+- E-R02：`PrivateMessagesTraversalTaskExecutor` 的四个检查点字段保留公开只读属性、setter 改为 private；executor 内既有 `prepareConfirmedSendReturnCheckpoint` 和 `restore` 继续唯一写入。Runtime 保留读取权，测试夹具通过实际确认发送事务或现有 checkpoint restore 建立状态，不新增生产 setter。
+- 保护：在现有 A02 职责归属测试中扩展配额对象可见性、四字段 private setter 及跨文件写入扫描，并注入外部 quota reset/检查点赋值退化确认检测失败。业务测试继续覆盖收据去重、配额阈值、交接、检查点生成/恢复及历史遍历。
+- 涉及范围：两个既有生产 owner、三份既有业务测试、两个既有架构测试、OWN-09/OWN-12 职责记录与本检查点。无新增/删除文件，无持久化格式或流程变化。
+- 验证状态：在完成所有相关业务回归、架构检测、退化注入、完整 PP-DEV CI 前不得验收本补充施工。真机行为无变化；不扩展 PDC-H 设备任务。
+- 提交：NONE；下一步完成相关 Gradle 黄金闭环和全量架构测试，复核 diff 后一次提交并等待 CI。
+
 ## PDC-H 全专项汇总验收
 
 - 仓库：`ttiaogou/FRDM`；授权分支：`PP-DEV`。H 阶段基线 `513c06812fa2fe1ca8be16211cd09b1a0669725e`（PDC-G）；核验时本地/远端均为该 SHA、工作区干净。只核验 PDC-A 至 G 的既有施工，不重开专项审计。

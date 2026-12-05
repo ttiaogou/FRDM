@@ -208,9 +208,13 @@ internal data class CurrentSessionBinding(
 
 internal class PrivateMessagesTraversalTaskExecutor {
     var checkpointRunGeneration: Long = 0L
+        private set
     var checkpointLastSuccessfulTaskId: String? = null
+        private set
     var checkpointNextCursorKey: String? = null
+        private set
     var checkpointTraversalDirection: String = "BOTTOM_TO_TOP"
+        private set
 
     /**
      * Records the confirmed-send cursor facts owned by this traversal. The caller
