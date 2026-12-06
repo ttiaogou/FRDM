@@ -280,6 +280,25 @@
 - `MomoChatUiTextFilter.isNonMessageUiText` (`app/.../MomoChatUiTextFilter.kt:10–14`) 使用归一化后exact set，含“通过敲敲向你打招呼”；`MomoChatMessageTextEvidencePolicy.isNonMessageUiText` (`:213–220`) 同类归一化但词表不同，采用equals/startsWith/contains宽匹配。生产reader `MomoChatMessageReader.kt:811` 对非已确认正文才将两者OR合并拒绝，正式 `bodyOwnershipConfirmed` 文本保留；Reader另在`613/629`按正式正文/结构调用精确description/structural规则，不应误把宽匹配用于已确认正文。通用domain parser `ChatMessageParser` 的时间、元数据和系统文案过滤也不等价，且受bodyOwnershipConfirmed条件保护。
 - P2只可共用归一化实现、按明确调用点保留exact与宽匹配及各自词表，迁移后逐项保留“关注/图片/发送”孤立控件正例过滤，正式正文包含这些词不误删，敲敲/系统通知不送模型、OCR未确认文本/UNKNOWN slot仍不伪造等现有断言。测试 `MomoIdentityProfileRecoveryTest` 中UI exact predicate，`MomoPrivateFollowUpRecoveryTest`、message reader/黄金闭环保护均需回读。当前不删入口、不将contains规则扩展到正式正文。
 
+### P0/B9 接续增量：B36 OCR兼容Binder的当前生产合同（2026-12-06）
+
+- `app/src/main/java/com/freedom/ocr/PluginManager.kt:41–105` 仍以旧 `IOcrPluginService` 接口通过显式component及 `com.freedom.ocr.action.BIND_OCR_PLUGIN` 绑定独立插件；`ocr-plugin/.../OcrPluginService.kt:140–220` 为旧AIDL实现 `legacyBinder`，`onBind` 仅AutoJS专用 `ACTION_OCR` 请求返回另一个binder，否则返回legacy binder。manifest实际导出服务并受 signature `BIND_OCR_PLUGIN` 权限限制 (`ocr-plugin/src/main/AndroidManifest.xml:25–35`)，两APK保持匹配的AIDL合同和架构冻结SHA；这是本仓当前真实生产caller，不能因名称“legacy”或外部SDK调用不明删除。
+- P5结论目前为KEEP；若将来实现客户端迁移，仍需明确版本支持/原安装版本回连及主机/插件同步发布合同、保留签名权限、协议校验、资源回收与OEM bind正负证据，并依据正式升级授权再裁决。OCR算法、模型/FD/native预算不受B36任何清理影响。
+
+### P0/B9 接续增量：B29 页面结构与媒体Activity指纹（2026-12-06）
+
+- `MomoSayHiPageContract.classify` (`MomoSayHiProfile.kt:68–94`) 对GREETING_PROFILE_CARD仍要求观察到的 `NewSayHiCardActivity` 辅助提示及其精确 `rv_card_content`/`close_container` anchor；招呼主列表反而只在 `receivedGreetingsListFingerprintConfirmed` 后接受，与Activity无关。P3不能把旧活动名约束扩成所有资料卡业务准入，也不能仅看content/close控件绕过其它稳定列表、窗口和动作校验；若未捕获卡片布局需变更page identity合同，应列作需新结构证据的边界，不伪造fingerprint。
+- `MomoDynamicDetailFingerprintPolicy.videoMatchedPath` (`MomoPageInspector.kt:1031` producer；`MomoDynamicDetailFingerprintPolicy.kt:166–175` policy) 除完整窗口扫描、无Momo首页冲突、全屏媒体与成对top tabs或top publish入口外，还要求精确 `FEED_VIDEO_VIEWER_ACTIVITY_CLASS`。该Activity条件当前是媒体页分支识别的一部分，不是普通写lease。P4若要移除它，会改变已知页面fingerprint；须证明仅结构事实足以唯一识别、旧错Activity/首页/不完整树负例仍拒绝，并不新增第三套page recognizer。当前按范围留为P4证据门槛；如必须改变既定平台/指纹合同则单列BLOCKED，不能在P0直接移除。
+
+### P0/B9 接续增量：B13 收到招呼资料卡“列表”入口（2026-12-06）
+
+- 生产序列 `MomoSocialAdapter.kt:2390,2506` 先取一次结构目标，再新鲜双采样；`inspectSayHiCardListTapTarget` (`:2495–2520`) 负责目标包/精确CARD_ACTIVITY、同window/windowId、window-current和屏幕指标。`MomoSayHiCardListTapPolicy.evaluate` (`MomoSayHiCardListTapPolicy.kt:23–82`) 再检查同一快照唯一visible `close_container`、可点击有效矩形、页面上方区域和唯一精确“列表”子标签；另由`hasStableTargetPosition`对两份新树的window/time/路径/矩形确认。gesture前又重验窗口/快照年龄、captureContext与`markCardListTapSubmitted`。因此局部`evaluate`的CARD_ACTIVITY判定可在P2与适配器唯一页面身份owner等效后移除，但必须将错Activity测试迁到实际target inspector；不能删除唯一“列表”安全目标、完整树、双样本位置、window current或派发前新鲜复核。`MomoSayHiTapReadinessPolicy`用于不同的招呼头像/整行点击目标几何，不是此卡片入口的重复实现，保留。
+
+### P0/B9 接续增量：B42 样本封存与崩溃恢复共享底层边界（2026-12-06）
+
+- 唯一正常生产封存链为 `MomoChatSampleArchiveDataStore.packageVerifiedArchive` (`app/.../MomoChatSampleArchiveDataStore.kt:73–78`) → `MomoChatSampleArchivePackager.packageVerifiedArchive`，为已结束采集目录写manifest、验证目录、检查空间、直接打包最终ZIP、验证并在失败时删除临时目标。启动时恢复链由同store的 `recoverPendingRuns` (`:83–91`) → `SessionSampleArchiveRecovery.recoverPendingRuns/sealInterruptedDirectory`；用进程token owner marker区别活动采集，补写PROCESS_INTERRUPTED证据、同步run日志、再写manifest，ZIP写到recovery临时文件、验证后备份旧目标、原子替换/复验、失败回滚；仅验证成功后清源目录及marker。`SessionSampleArchiveIntegrity`是两个方向共用的真实manifest/SHA/path-safe verifier。
+- 两个封存函数有重复的 `ZipOutputStream` 逐文件walk/copy；交易包装、final name与失败删除、恢复metadata、backup/atomic move/rollback/source cleanup不是同一生命周期，绝不能合并成一个业务流程或共享状态机。P5可考虑提取极小无状态底层ZIP writer，所有不同temp/final路径与状态步骤仍由既有owner控制；如无法保证源文件快照/路径安全/写入失败后原目录完整无损，则KEEP重复片段更安全。测试 `RunDiagnosticsStabilityTest.kt:4653–4869`覆盖manifest tamper、恢复、重复启动、活动owner、不清源、崩溃点、回滚和实际ZIP回读，迁移不删这些保护。
+
 ### P0/B9 接续增量：B02/B03 普通搜索与已绑定会话证据边界（2026-12-06）
 
 - `AiReplyPageEvidence.chatLocatorWindow` 要求 `messageListTarget` 与 `inputFieldTarget` 同 package/windowId/generation (`AiReplyPageEvidence.kt:101–105`)，`collectChatWindowEvidence/windowSessionKey/chatSurfaceKey` 随之依赖消息列表与输入框目标及conversation identity (`:108–166`)。反向生产调用不是普通搜索专用：`AiReplyObservationRuntime.kt` 多处绑定、消息窗口回执、OCR/历史检索、回复/发送、拒绝及恢复检查都消费window/session或surface key（实际行点包括 `1223,1252–1291,1713,2152,2438,4123–4124,4327–4343,5695–5836,6130–6131,6311,6554–6574,6732–6766,6840–6847,11038–11143`）；`PrivateMessagesTraversalTaskExecutor.kt:201–209,664–676`也把surface key作为当前会话一致性指纹。不可删除或全局放宽共用键，否则会冲掉绑定/回执/身份边界。
