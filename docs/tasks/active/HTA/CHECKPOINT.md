@@ -9,4 +9,14 @@
 - **下一步 P0/B9**：阅读 [EXECUTION-PLAN.md](EXECUTION-PLAN.md)、[AUDIT-REGISTER.md](AUDIT-REGISTER.md)、[SOURCE-COVERAGE.txt](SOURCE-COVERAGE.txt)，依计划完成实际 HEAD 增量复核、全仓反向引用和最终裁决；达到退出条件后连续 P1—P6。
 - 继承远端 STG 已实际完成事项，按最新源码、测试、任务书与治理记录核对，不重复施工；原审计报告记录的是历史事实，不是新 HEAD 已验证事实。
 - 未进行本次 HTA 生产施工、构建或测试；原历史 CI 仅适用于对应 SHA，不能作为当前验收。
+
+## P0/B9 增量核验（IN_PROGRESS，2026-12-06）
+
+- 开工复核：`origin` 为 `https://github.com/ttiaogou/FRDM.git`；本地/远端 `PP-DEV` 均为 `d81fe086b2905d9fa3077a86ff40ff077b5f0d7f`，tree `1ad280d2b0afa9e2dc5ab3cb09cf41fb918d2aa6`，工作区干净。该 SHA 相对固定 B 审计基线 `30616947bb73f702b29b846e86dbda107c700cdb` 的差异为 34 个施工/规范文档文件；未发现生产源码、测试、构建或 CI 文件变化，故这些固定基线源码结论可作为候选证据继续复用，仍须对当前调用链逐项核对。
+- 当前正式规范：本 HEAD 的 AGENTS.md、00—15 分片、ARCHITECTURE、持续治理规则、业务回归保护及治理四件套已读取。00/02/04 与 ARCHITECTURE 在当前分支已更新；以其现行内容为准，历史快照不作为权威。施工文档列明的四份规则修订不再是未入库前置阻塞。
+- 当前树覆盖复核：对 `git ls-files` 的 app/business/core/gesture/ocr-plugin/ocr-plugin-api 生产 `src/main` 下 Kotlin/AIDL/XML 逐条比对 `SOURCE-COVERAGE.txt`，结果 463 条唯一路径全部匹配当前树（436 Kotlin、6 AIDL、21 XML，无遗漏或陈旧路径）。这是文件清单一致性复核，不等同语义调用链完成。原清单路径长度按每行分隔符计为 37,355 字符；历史 FNV-1a32 `b818240c` 对应原审计树，不重算覆盖表身份。
+- 当前 SHA CI：Freedom CI `47657028610` SUCCESS；实际 job 中架构/动作安全、全部六个 Gradle 测试任务、业务/手势结果门禁、Freedom 与 OCR 插件 APK 构建及配置的签名检查均成功；CodeQL 与发布 job 按 workflow 条件 SKIPPED。该 CI 仅验证 `d81fe086`，不代表后续变更或真机通过。
+- 本地基线：`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` 307 tests PASS。检测器列出的 advisory 及候选不能视作缺陷或删除授权。Gradle 本地任务尚未执行。
+- B9 尚未退出：249 个 FULL_TEXT 项的调用链、213 个 PARTIAL 项的正文/必要调用链、B-01—51 逐项实际生产/测试/外部合同引用映射仍待完成。不得据此开始宣称 P0 完成或提交 P1 的授权边界变更。当前尚无 HTA 生产源码修改、旧符号退役或业务测试结果。
+- 下一步：基于固定清单与当前树增量完成 51 项符号引用索引、关键新旧入口/注册/测试引用及每文件实质处置；达到 B9 退出标准后才准入 P1。命令证据：`git diff --name-status 30616947bb73f702b29b846e86dbda107c700cdb..HEAD`、`git ls-files`、`gh run view 47657028610 --repo ttiaogou/FRDM --json status,conclusion,jobs`、上述两个本地 Python 命令。
 - 本文件为专项滚动接续入口，不替代 docs/audits 下治理四件套；实际施工时按现行治理规则更新权威台账，避免另立长期平行账本。
