@@ -305,6 +305,18 @@
 - B02最终目的地限定为P2中普通搜索/观察阶段对composer/titling完整证据的额外业务阻断；应以父访问归属、当前消息列表实际window及局部搜索读取授权开展安全观察，且不得建立可发送/可绑定windowSessionKey。确认联系人/标题、现行窗口代次、OCR批次、草稿及发送仍消费严格完整绑定。具体所有搜索入口和旧局部拒绝条件需在P2逐调用迁移，当前保留共用identity/key实现。
 - B03 `inspectGreetingChatAdmission` 先检查Run/task/lease/recovery、已绑定source row hash和verified platform ID、规范标题、共享window evidence (`AiReplyObservationRuntime.kt:1077–1129`)，`greetingBindingRejectReason`再要求同一不可变binding对象、visit/run generation并重做当前页面/窗口/租约观测 (`:1134–1155`)；它实际供OCR/回复/发送异步回调多处消费，不是重复启动主业务准入。迁移时仅避免把普通导航/搜索锁在发送绑定门禁内；已建立招呼binding后所有回调继续校验同一联系人/行/window/visit/run，未确认ID或错窗不得计数、导入模型或发送。无源码变更。
 
+- 本地/远端 PP-DEV 均为 `8690ca07dda88a7a3f69a9729946d00467161db7`，工作区仅有本检查点增量；该 SHA 的 Freedom CI `47665173202` 已 SUCCESS（CodeQL/发布条件性跳过）。下方 B21/B10 仅为只读调用链裁决，无源码施工。
+
+### P0/B9 接续增量：B21 观察已进入私聊页的身份来源窗（2026-12-06）
+
+- `ObservedPrivateChatIdentityTarget.sourceWindow()` (`ChatSessionManagementPort.kt:70–85`) 当前要求同代次 `messageListTarget.window == inputFieldTarget.window`，并要求CHAT_DETAIL、包名/visit/run、conversation identity、有效window key和完整树；现有实际生产建立/读取/搜索/异步return caller位于 `AiReplyObservationRuntime.kt:4171–4220,4327–4369,4450–4509,6713–6737,9837–9845`及 `PrivateMessagesTraversalTaskExecutor`。P2可移除身份采集阶段不需要的 `inputFieldTarget` 完整性前置，只用真实当前消息列表window和独立会话身份、当前任务run/visit；它不能产生发送绑定，仍需满足身份采集目标确为同一chat/detail且完整有效树。
+- 严格 `windowSessionKey/chatSurfaceKey` 仍由后续正式绑定、OCR/历史窗口和发送回执大量消费（见B02），不能为修复ID观察而全局放宽。错window、冷启动无主租约、未选中visit、不同conversation/代次、测试中损坏或不完整树必须仍拒绝；真实ID只来自当前已选来源row的avatar/显式平台ID能力，并须保持不采集身份等值展示名作为ID。当前只是调用证明。
+
+### P0/B9 接续增量：B10 共享资料访问与Nearby自治执行边界（2026-12-06）
+
+- 当前production只有一个资料ID读取执行器 `MomoSocialAdapter.advanceIdentityProfileCapture` (`MomoSocialAdapter.kt:3978,4082+`)，由已选招呼或私聊访次传入各自stage guard、window/task身份和消息来源；它读取新鲜完整当前树、返回未验证/唯一平台ID或显式失败，从不复用先前树、viewport或ID。Nearby运行事务统一在业务层 `PersonalDynamicVisit`，适配器 `ProfileCapture.PersonalVisit`仅持有一个pending command slot和原task lease，并在 `plan`中委托其页面/动作决定 (`MomoSocialAdapterComponents.kt:240–295`; `NearbyBrowseRuntime.kt:115–...`)；Android `submitPersonalVisitAction`只向原gesture通道派发并返回 `ActionDispatchFact`，owner随后验证真实目的页/返回 (`MomoSocialAdapter.kt:698–735`及`:4712–4735`)。此为共享采集实现与自治执行层之间的明确生产接线，不是可新增新的profile engine。
+- `PersonalVisit.owns` 仍要求原lease相等、当前 profile 未选中/动态页来自同visit；window变化只接受同package/id、原Activity非空且精确同Activity、generation前进并且还未处于PROFILE的有限过渡 (`MomoSocialAdapterComponents.kt:261–278`)。这些旧判断与一次Activity变化时是否同一visit需基于真实状态/child window回执，不能在P0概括删掉。P3按私聊/招呼“身份ID”与附近“只动态不采ID”业务分别保留；附近图片/视频未知动态数不伪造count，错误窗口/已停止/撤权与未知返回仍失败安全。
+
 ### P0/B9 接续增量：B34 事件来源诊断与触摸保护事实（2026-12-06）
 
 - `AccountBrowseInteractionEventClassifier` 在 `business/.../AccountBrowseInteractionEventClassifier.kt:30–139` 消费现有 `event.inputOriginDecision` 的精确已派发actionId证据，但 `isProgrammaticInteractionEvent`也读 `programmaticActionLabel` 子串与时间窗口；`AccountBrowseInteractionEvidenceClassifier` 对自由文本 `lastGlobalTouchEventOrigin` 中“Freedom 自动滑动期间”判断是否为独立触摸，并用 `lastProgrammaticScrollLabel` 生成诊断。生产构造在`AndroidAccountBrowseWorkflow.kt:253–254`，事件、Activity转换及read-only观察链分处 `:3308,3455–3463`和classifier；测试集中在`BrowseGoldenClosureTest` 以及 `AndroidPageObservationProtectionTest.kt:100+`。
