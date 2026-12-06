@@ -433,3 +433,30 @@
 
 - `MomoGesturePolicySettingsProvider` (`app/src/main/java/com/freedom/adapters/android/gestures/MomoGesturePolicySettingsProvider.kt:17–78`) 在`AppCompositionRoot.kt:792+`作为现存唯一`GestureRuntime` settings provider接线。它只提供用户保存的curve/frequency及已裁定motion/pause/pre-dispatch参数，不生成坐标或gesture path；默认频率通过`GestureTuning.currentFrequencyHz`加载并按现存最大ratio夹紧。P1不得修改这组默认参数、时间节律、几何、采样/校准数据或算法；只迁移业务owner之外的准入检查。
 - `GestureDynamicsPolicyTest`及`GestureRuntimeProtectionTest`的既有profile/分布/serial-dispatch测试覆盖动量配置、延迟期间保留队列槽与撤权；该文件没有单独provider fixture，应用CI会编译组装真实接线。保持实际公共runtime和唯一provider，不添加第二settings或gesture API。
+
+### P0/B9 AI回复个性化持久化/消费合同全文核验（2026-12-06）
+
+- `AiReplyPersonalization` / repository interface (`business/.../ai/AiReplyPersonalization.kt:1–122`)由`AiReplyDraftCoordinator`消费；`PersonalizationScreen`维护用户设置，`AppCompositionRoot.kt:175–176`唯一production实现`AiReplyPersonalizationStore`。风格enum产生供应商无关自然语言提示；自定义说明限制500字符并清理控制字符，仅作为低优先级表达偏好且明确不得覆盖事实、安全与任务要求。持久层枚举遇到未知名回默认，兼容旧`CONCISE`长度映射至SHORT；不含供应商API credentials。
+- `AiReplyDecisionAndDraftProtectionTest`覆盖默认/归一、长度限制、提示生成和决策链；`AiReplyPersonalizationStore`没有独立preferences migration test，现记录adapter测试证据缺口，保持旧配置兼容而不删除。该项属B-50 user settings/upgrades，跟会话过滤参数分开，KEEP独立职责。
+
+- 检查点 `7771061a5368fbc6a6e9135c4f3c689b9ffa78ad` 的Freedom CI `47666622598` SUCCESS：架构/动作安全/资源、全Gradle测试和结果门禁、Freedom/OCR debug APK与适用签名均成功；CodeQL/发布条件性SKIPPED。
+
+### P0/B9 Activity只读恢复coordinator全文/调用链核验（2026-12-06）
+
+- `AndroidForegroundActivityRecoveryCoordinator`全文(`app/src/main/java/com/freedom/adapters/accessibility/android/AndroidForegroundActivityRecoveryCoordinator.kt:10–111`)由`AppCompositionRoot.kt:525–550`注入TaskScheduler、runRequested、当前Activity、只读evidence reader与明确验窗回调，不注入gesture/UI navigation capability。仅当run requested且Activity空时启动；window transition清空样本；两次独立同`ActivityReadOnlyEvidence`样本相隔350ms后，owner还需重新检查实时 package/window/generation 并让tracker接受；pending错误仅read-only 5秒重试，停止/窗口变更通过epoch使旧callback失效，调度拒绝后可重新arm。
+- `AndroidServiceLifecycleProtectionTest.AndroidForegroundActivityRecoveryCoordinatorTest`覆盖同窗两样本、调度器拒绝后重开、window身份变化清样本、平台window state复核/精确generation、不足Usage权限绝不恢复和read-only backoff、disconnect/run stop旧callback无效、transition重新采样。保留故障Activity证据回收，不将其当普通访问启动/授权机制；不要求已合法页面必须先恢复Activity才可观察。
+
+### P0/B9 window Activity线索tracker及真实事件回收边界全文核验（2026-12-06）
+
+- `AndroidWindowContextTracker.kt`全文(`app/src/main/java/com/freedom/adapters/accessibility/android/AndroidWindowContextTracker.kt:23–148`)由`AppCompositionRoot`单例注入：窗口Activity event可确认同window/gen线索；普通观察root跨generation允许保留已观察Activity，但recovered-readonly Activity只允许原generation；错误/缺window身份从不授权root。回到原平台window要以同window event候选通过独立双样本coordinator验证，且限制最近两个真实确认平台窗，异常中断discard。`dialog.h`只作独立实时window遮挡线索并保持到Activity transition/实时window核实，不是profile Activity/有效期授权。
+- `AndroidPageObservationProtectionTest.AndroidWindowContextTrackerTest`覆盖window/generation隔离、event优先、回原窗明确复核、只存真实事件、清失效候选、缺window ID和独立dialog生命周期；`AndroidServiceLifecycleProtectionTest`另外贯通真实恢复coordinator。此线索不能转作正常页面准入、写权限或跨Activity继承；HTA P1须保留真实窗口代次隔离。
+
+### P0/B9 Android Activity证据读取器全文/只读边界核验（2026-12-06）
+
+- `AndroidUsageActivityEvidenceReader`全文(`app/src/main/java/com/freedom/adapters/accessibility/android/AndroidUsageActivityEvidenceReader.kt:18–204`)由`AppCompositionRoot`作为activity recovery coordinator唯一source注入。优先只重验原始平台事件候选，需当前 active target APPLICATION window及generation前后不变、target包一致、候选不变；否则在Android Q+要求显式Usage Access，解析30分钟生命周期事件并封顶6000项，PAUSED/STOPPED/后来其他应用都会撤销早期Resume。active target window需同时与`rootInActiveWindow`及service.windows中的同ID、active/focused APPLICATION root包一致；所有root/window在finally recycle。任何许可/服务/数据缺失、溢出、窗口变化都返回Pending，不从树推断Activity。
+- `AndroidServiceLifecycleProtectionTest.ActivityUsageEvidenceResolverTest`覆盖正常Resume、pause/其他应用失效、后续目标Resume恢复、非Activity widget拒绝、缺失/过期不猜测；coordinator tests覆盖未给出证据时永不接受。系统Usage Access/真实平台窗口转场本次未真机执行，设备项为NOT_RUN。
+
+### P0/B9 Android事件格式化与来源边界全文核验（2026-12-06）
+
+- `AccessibilityEventFormatter.kt`全文件是Android type名称映射、已复制`AccessibilitySourceSnapshot`的坐标与能力展示、以及友好事件说明；唯一content/description只取首个非空且最多100字符。它由pipeline/forwarder显示/转发、AndroidAccountBrowseWorkflow记录全局事件和AccountBrowse适配器诊断显示使用，不能作为安全动作坐标或真实输入来源。sourceDetails明确控件bounds不是手指坐标。
+- `AndroidPageObservationProtectionTest.AccessibilityEventFormatterTest`验证来源缺失、viewId和控件能力/坐标，保留边界说明；B-34中的动作事实必须消费结构化`inputOriginDecision`与touch flags，而不要从此人类可读摘要分类。该格式化显示职责KEEP，全文和五个caller复核完成。
