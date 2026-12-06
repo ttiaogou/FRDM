@@ -456,17 +456,16 @@ internal class AccessibilityServiceDependencies internal constructor(
                             session == runSessionCoordinator.currentPageRuntimeSession())
                             "PAGE_ROUTE_UNCLASSIFIED" else null
                         if (session.taskId == "NEARBY_BROWSE") {
-                            val live = runSessionCoordinator.currentPageRuntimeSession()
                             val exact = nearbyObservationWindow?.takeIf {
                                 accessibilityGateway.isWindowCurrent(it)
                             }
-                            if (live != null && live.taskId == session.taskId && live.runGeneration == generation) {
-                                val unknown = !recognized && !ownedNestedPage &&
-                                    live.lifecycle == com.freedom.core.runtime.PageRuntimeLifecycle.UNCLASSIFIED
-                                if (unknown || (recognized || ownedNestedPage) &&
-                                    live.lifecycle == com.freedom.core.runtime.PageRuntimeLifecycle.READY) {
+                            val routeStatus = runSessionCoordinator.pageRouteDiagnosticStatus(session.taskId, generation)
+                            if (routeStatus != null) {
+                                val (revision, unknown) = routeStatus
+                                if (unknown && !recognized && !ownedNestedPage ||
+                                    !unknown && (recognized || ownedNestedPage)) {
                                     nearbyBrowseRuntimeAdapter.recordRouteObservation(generation,
-                                        live.routeRevision, unknown, exact)
+                                        revision, unknown, exact)
                                 }
                                 // Nearby takes only an actual admitted trigger, never an
                                 // unlinked snapshot just because the route is unknown.

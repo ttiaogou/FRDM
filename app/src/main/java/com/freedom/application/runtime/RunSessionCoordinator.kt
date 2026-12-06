@@ -278,7 +278,7 @@ class RunSessionCoordinator(
         val current = pageRuntime ?: return false
         if (current.lifecycle == PageRuntimeLifecycle.STOPPING) return false
         if (ownedPageVerified) {
-            if (current.lifecycle == PageRuntimeLifecycle.UNCLASSIFIED) {
+            if (isCurrentPageUnclassified()) {
                 val pending = current.copy(lifecycle = PageRuntimeLifecycle.STARTING)
                 publishPageRuntime(pending)
                 tryCompletePageStart(pending)
@@ -287,12 +287,30 @@ class RunSessionCoordinator(
                 // Keep the existing recheck alive until READY and notification delivery.
                 tryCompletePageStart(current)
             }
-        } else if (current.lifecycle != PageRuntimeLifecycle.UNCLASSIFIED) {
+        } else if (!isCurrentPageUnclassified()) {
             logPageLifecycle(unclassifiedPage(current), "UNKNOWN_WRITE_HOLD：页面归属未确认；仅保留观察")
         } else {
             return true
         }
         return false
+    }
+
+    private fun isCurrentPageUnclassified(): Boolean =
+        pageRuntime?.lifecycle == PageRuntimeLifecycle.UNCLASSIFIED
+
+    /** Diagnostic projection only. The lifecycle owner determines held/ready status;
+     * callers cannot infer authority from this result. Null means no reportable route. */
+    @Synchronized
+    internal fun pageRouteDiagnosticStatus(taskId: String, generation: Long): Pair<Long, Boolean>? {
+        val current = pageRuntime ?: return null
+        if (generation != runGeneration || current.runGeneration != generation ||
+            current.taskId != taskId || !isPageObservationAllowed() || pageTransitionInProgress
+        ) return null
+        return when {
+            isCurrentPageUnclassified() -> current.routeRevision to true
+            currentWriteRoute() == current -> current.routeRevision to false
+            else -> null
+        }
     }
 
     private fun unclassifiedPage(current: PageRuntimeSessionState): PageRuntimeSessionState {

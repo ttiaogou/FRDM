@@ -47,6 +47,12 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
+## NB-R4 CI 返工：诊断归属收敛
+
+- 基线 `6c2da9f3c1afba8474ca523a9ca704ce7b166d10`，[47616716135](https://github.com/ttiaogou/FRDM/actions/runs/47616716135) Group 1 307 项中 4 项失败，Groups 2–3 SUCCESS；Group 4 未运行。根因是组合根重复生命周期判断（4 > 2）及附近适配器新增 RouteFault 声明。
+- 原 RunSessionCoordinator 输出只读路由诊断结果，复用既有 UNCLASSIFIED 判定及 currentWriteRoute，组合根仅转发已确认状态；附近适配器仅保留最后一次诊断 trace/窗口去重键，不新增运行时状态类型。不改任何架构门禁、测试阈值或业务算法。
+- 原生命周期测试补证首次未知、恢复、错误任务/代次拒绝；原 R4 取证路径及决策证据保留。新 CI_PENDING，真机 NOT_RUN；R5 待施工。
+
 ## NB-R4 附近故障现场及决策证据
 
 - 基线 `61efc91086695ef2bd2712d538763d1a1676e638`，R3 CI [47615235842](https://github.com/ttiaogou/FRDM/actions/runs/47615235842) SUCCESS。

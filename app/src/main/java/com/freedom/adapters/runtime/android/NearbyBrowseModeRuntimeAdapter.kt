@@ -53,9 +53,8 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override val mode = RunMode.NEARBY_BROWSE
     private val execution = TaskExecutionController(taskCoordinator, currentRunGeneration, onLog)
     private var subscription: PageObservationSubscription? = null
-    // Bounded diagnostic-only route episode; never grants page ownership.
-    private data class RouteFault(val generation: Long, val revision: Long, val window: WindowRef?)
-    private var routeFault: RouteFault? = null
+    // Last emitted diagnostic trace/window only; no independent lifecycle state.
+    private var lastRouteFault: Pair<String, WindowRef?>? = null
     private val runtime = NearbyBrowseRuntime(port, nowMs, onDiagnostic = onDiagnostic)
     private val retryObservation = EntryPageObservationRetry(
         observation::scheduleReadOnlyObservation, currentRunGeneration,
@@ -84,13 +83,13 @@ internal class NearbyBrowseModeRuntimeAdapter(
     /** Called only after the original route owner reconciles a live observation. */
     fun recordRouteObservation(generation: Long, revision: Long, unknown: Boolean, window: WindowRef?) {
         if (generation != currentRunGeneration() || !execution.owns(NEARBY_BROWSE_TASK)) return
-        val previous = routeFault
+        val trace = "nearby-route:$generation:$revision"
         val exactWindow = window?.takeIf(accessibilityGateway::isWindowCurrent)
-        val episode = if (unknown) RouteFault(generation, revision, exactWindow) else
-            previous?.takeIf { it.generation == generation && it.revision == revision } ?: return
-        if (unknown && previous == episode) return
-        if (!unknown && exactWindow == null) return
-        routeFault = if (unknown) episode else null
+        val previous = lastRouteFault
+        val key = trace to exactWindow
+        if (unknown && previous == key) return
+        if (!unknown && (previous?.first != trace || exactWindow == null)) return
+        lastRouteFault = if (unknown) key else null
         runCatching {
             onDiagnostic(RunDiagnosticInput(
                 eventType = if (unknown) "NEARBY_PAGE_ROUTE_UNKNOWN" else "NEARBY_ROUTE_RECOGNIZED",
@@ -98,7 +97,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 category = RunLogCategory.NAVIGATION, component = "NearbyBrowseRuntime",
                 message = if (unknown) "附近路由未确认；保留只读重检" else "附近路由重新确认；非业务完成证明",
                 taskId = NEARBY_BROWSE_TASK, requestGeneration = generation,
-                traceId = "nearby-route:$generation:$revision", actionId = runtime.diagnosticActionId(),
+                traceId = trace, actionId = runtime.diagnosticActionId(),
                 currentState = runtime.diagnostics(), result = if (unknown) "UNKNOWN" else "ROUTE_RECOGNIZED",
                 reason = if (unknown) "PAGE_ROUTE_UNCLASSIFIED" else "FRESH_ROUTE_CONFIRMED",
                 packageName = exactWindow?.packageName, activityClass = exactWindow?.activityClass,
@@ -224,7 +223,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override fun onRunStopped(reason: String) {
         subscription?.close()
         subscription = null
-        routeFault = null
+        lastRouteFault = null
         retryObservation.cancel()
         val action = runtime.pendingAction()
         runtime.stop()
