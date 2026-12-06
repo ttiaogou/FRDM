@@ -2229,7 +2229,7 @@
       "r03e3ObservedUnknownKeepsReadOnlyBackoffAndCompletesWithoutPageRecovery",
       "r03e3UnknownWithChangedLiveChatStillRequestsOriginalPageRecovery",
       "r03e3UserStopCancelsProofOnlyRetry",
-      "r04aSelectedPrivateStartupAdmitsDetailLeaseOnlyAfterTwoFreshSamples",
+      "r04aSelectedPrivateStartupCannotClaimAnUnownedDetailPage",
       "r04bObservedDetailUsesRealWindowIdentityAndSharedMessageAdmissionWithoutSend",
       "r04dCancelledListScrollCanAdmitVerifiedDetailWithoutCompletingListRecovery",
       "r04dLeavingBeforeSecondDetailSampleRebindsOriginalListWithoutIdentityCapture",

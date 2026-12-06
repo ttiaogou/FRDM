@@ -33,15 +33,23 @@
 - 旧符号处置：ModeRuntime连接hook与3个adapter override REMOVED；AI adapter `onLog` 参数/CompositionRoot注入 REMOVED；两个 `reload*CheckpointAfterServiceReconnect` runtime包装方法 REMOVED，必要检查点加载仍由统一页面启动事务执行。无参 `scheduleInitialObservation()` KEEP/PENDING B-08（生产引用已无，测试fixture仍引用）。
 - 远端/CI：上述差异未提交；Android应用测试因隔离SDK许可证未接受未执行。下一步完成全差异复核、提交至PP-DEV、确认远端CI，再继续P1剩余项。
 
-## P1 B-08 选定任务启动入口与探测修复（LOCAL_COMPLETE; COMMIT_PENDING）
+## P1 B-08 选定任务启动入口与探测修复（COMMITTED; CI business evidence gate pending correction）
 
 - 基线 HEAD `f58f7e75b350745c7be13fac488281ca38caacfb`，分支 `PP-DEV`。本批涉及5个生产/测试/结构检测文件，另更新本计划与检查点两份治理文件。
 - 旧链退役：移除 `AiReplyObservationRuntime.scheduleInitialObservation()` 无参入口及其 nullable 私有重载；移除 `pageSelectedStartup` 构造开关、旧 `pageSelectedStartup=false` claim/`ensureMessageWorkArea` 分支及未选任务检查点加载。`AppCompositionRoot` 不再传旧开关。生产启动统一经 `preparePageSelectedStartup` 进入非空 `startSelectedTaskObservation(selectedTaskId, resumeInterruptedRun)`。AI范围内旧符号反查无命中；AccountBrowse同名开关属独立任务，保留。
 - 根因及修复：选定的收到招呼/页面启动分支此前只记录等待首个新鲜页面路由，却没有安排只读页面探测；无参旧启动路径曾掩盖此遗漏。选定入口现在在等待期间安排 `scheduleFullInspection()`，探测不获取租约、不产生写动作。私聊恢复检查点未准入时也安排被动探测，保持 no-run/no-lease/no-action。
 - 测试迁移：既有运行时用例改由明确的page-selected fixture启动；测试已通过父级准入的下游行为时，fixture显式建立父租约并标记初始化完成。冷启动拒绝、恢复、稳定采样、页面身份、窗口和动作安全断言保留。`PrivateMessagesGoldenClosureTest`迁移至已接线入口。架构源码断言同步更新入口名，并继续要求archive admission为业务启动门槛。
-- 本地验证：`:core:test --rerun :business:test --rerun` PASS（Core通过；Business 1,073 tests通过，0 failures/errors）；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311 tests）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条既有advisory）；`git diff --check` PASS。应用单测/APK及真机未验证；新提交CI待运行。
+- 本地验证：`:core:test --rerun :business:test --rerun` PASS（Core通过；Business 1,073 tests通过，0 failures/errors）；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311 tests）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条既有advisory）；`git diff --check` PASS。应用单测/APK和设备结果以本批CI为准。
 - 当前暂存前全差异：7文件，+223/-213行（其中5个生产/测试/架构检测文件以及2个治理文件）；两处生产Kotlin文件合计782,360→780,179字节（-2,181），未新增生产文件。统计以本次Git diff与当前tree为准。
-- 下一步：完整diff与引用复核、远端快进/冲突检查、原子提交并跟踪新SHA完整CI；之后继续P1剩余条目。全仓待核记录与设备验收不在本批核销。
+- 已原子提交并推送：`5e2743ae3c89395b612f1419e4a50e35bb33ca5c`。GitHub CI `47679336249` 的架构/动作安全/资源、Core/Gesture、两APK构建及适用签名均通过；Group 3 `verify_business_results.py` 失败。CI job日志和报告附件均返回403。其后确认B-04业务证据清单仍引用已被授权新契约替代的旧正例，以下一节记录映射纠正。CodeQL及发布任务条件性SKIPPED，设备验证NOT_RUN。
+- 下一步：完成B-04证据映射纠正并等待新SHA完整CI通过，随后继续P1剩余条目。全仓待核记录与设备验收不在本批核销。
+
+## P1 B-04 业务证据清单 CI 对齐修复（LOCAL_COMPLETE; CI_PENDING）
+
+- B-08提交 `5e2743ae3c89395b612f1419e4a50e35bb33ca5c` 的 GitHub CI `47679336249`：架构/动作安全/资源门禁PASS，Core/Gesture门禁PASS；六模块Gradle测试命令PASS，OCR与Freedom APK构建及适用签名检查PASS；业务证据汇总门禁FAIL。CodeQL及发布任务按workflow条件SKIPPED。
+- job日志和Gradle报告附件下载均由GitHub结果存储端返回403，无法获得完整错误清单。当前证据清单仍要求旧B-04正例 `r04aSelectedPrivateStartupAdmitsDetailLeaseOnlyAfterTwoFreshSamples`，而授权后的冷启动安全契约由 `r04aSelectedPrivateStartupCannotClaimAnUnownedDetailPage` 替代。新测试显式验证无父租约时不取得租约、不读消息、不尝试进入工作区、不发送手势，并保留就绪负例与停止撤租断言。唯一旧方法映射已迁至该新负例，未删除测试或弱化准入。
+- 本地完整六任务命令被隔离SDK中缺少已接受许可的 `build-tools;34.0.0` 与 `platforms;android-35` 阻断，未能复现远端完整报告；Core/Business与架构门禁已独立PASS。此修复仍待提交后完整CI确认，不核销CI失败。
+- 本批修改限 `tools/architecture/business_capability_evidence.json` 一条过时方法映射及本检查点。下一步完成JSON/旧名反查、原子提交、重新跟踪完整CI；CI通过后继续P1施工。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
