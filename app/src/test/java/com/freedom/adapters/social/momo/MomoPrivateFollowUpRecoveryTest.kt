@@ -788,18 +788,21 @@ class MomoAlbumDirectoryInspectorTest {
     }
 
     @Test
-    fun freedomNameNotWholeRowIsTheTapTarget() {
+    fun currentFreedomNameTargetDoesNotReuseWholeRowBounds() {
         val name = ScreenRect(40, 35, 95, 55)
         val updated = nodes.map {
             if (it.viewId.endsWith(":id/diretory_name")) it.copy(bounds = name) else it
         }
-        val targetEvidence = MomoAlbumDirectoryInspector.resolveFreedom(snapshot.copy(nodes = updated), target)
+        val targetEvidence = MomoAlbumDirectoryInspector.resolveFreedomName(snapshot.copy(nodes = updated), target)
         org.junit.Assert.assertEquals(name, targetEvidence?.nameBounds)
         org.junit.Assert.assertEquals(1, targetEvidence?.imageCount)
         val duplicate = updated + updated[4].copy(path = NodePath(listOf(0, 0, 0, 2)))
-        org.junit.Assert.assertNull(MomoAlbumDirectoryInspector.resolveFreedom(snapshot.copy(nodes = duplicate), target))
-        org.junit.Assert.assertNull(MomoAlbumDirectoryInspector.resolveFreedom(
-            snapshot.copy(nodes = updated.map { if (it.viewId.endsWith(":id/image_count")) it.copy(text = "0张") else it }), target))
+        org.junit.Assert.assertNull(MomoAlbumDirectoryInspector.resolveFreedomName(snapshot.copy(nodes = duplicate), target))
+        val zeroCount = MomoAlbumDirectoryInspector.resolveFreedomName(
+            snapshot.copy(nodes = updated.map { if (it.viewId.endsWith(":id/image_count")) it.copy(text = "0张") else it }),
+            target
+        )
+        org.junit.Assert.assertEquals(0, zeroCount?.imageCount)
     }
 
     @Test
@@ -1007,33 +1010,32 @@ class MomoDraftInputControllerTest {
 class MomoImageEntryPolicyTest {
     private val pkg = "com.immomo.momo"
     private val entry = MomoImageEntryEvidence(
-        MomoImageEntryPolicy.ENTRY_ID, MomoImageEntryPolicy.PARENT_ID,
+        MomoImageEntryPolicy.ENTRY_ID,
         "android.widget.ImageView", pkg, true, true, true, 10, 20, 40, 50
     )
 
     @Test fun acceptsUniqueValidEntry() {
-        assertEquals(entry, MomoImageEntryPolicy.resolve(pkg, listOf(entry)))
+        assertEquals(entry, MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry)))
     }
 
     @Test fun ownedChatEntryDoesNotRequireFunctionLayout() {
-        val relocated = entry.copy(parentId = "")
-        assertEquals(relocated, MomoImageEntryPolicy.resolveOwned(pkg, listOf(relocated)))
-        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(relocated, relocated)))
-        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(relocated.copy(clickable = false))))
-        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(relocated.copy(packageName = "other"))))
+        assertEquals(entry, MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry)))
+        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry, entry)))
+        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry.copy(clickable = false))))
+        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry.copy(packageName = "other"))))
     }
 
     @Test fun rejectsMissingOrAmbiguousEntry() {
-        assertNull(MomoImageEntryPolicy.resolve(pkg, emptyList()))
-        assertNull(MomoImageEntryPolicy.resolve(pkg, listOf(entry, entry)))
+        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, emptyList()))
+        assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(entry, entry)))
     }
 
-    @Test fun rejectsWrongHierarchyOrUnavailableEntry() {
-        listOf(entry.copy(parentId = "other"), entry.copy(visible = false),
+    @Test fun rejectsWrongPackageOrUnavailableEntry() {
+        listOf(entry.copy(visible = false),
             entry.copy(enabled = false), entry.copy(clickable = false),
             entry.copy(right = entry.left), entry.copy(packageName = "other"),
             entry.copy(className = "android.widget.Button"), entry.copy(viewId = "other")
-        ).forEach { assertNull(MomoImageEntryPolicy.resolve(pkg, listOf(it))) }
+        ).forEach { assertNull(MomoImageEntryPolicy.resolveOwned(pkg, listOf(it))) }
     }
 }
 

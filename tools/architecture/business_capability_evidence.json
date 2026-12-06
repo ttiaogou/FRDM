@@ -1699,7 +1699,7 @@
       "waitsForUnifiedWindowGenerationWithoutRequiringChildActivity",
       "confirmsDropdownFromUniqueListAndDirectoryRow",
       "rejectsTruncationAmbiguityOrDirectoryFromAnotherWindow",
-      "freedomNameNotWholeRowIsTheTapTarget",
+      "currentFreedomNameTargetDoesNotReuseWholeRowBounds",
       "ownedChildFindsUniqueFreedomNameWithoutActivityOrDirectoryFingerprint"
     ],
     "MomoAlbumGesturePermitTest": [
@@ -1723,7 +1723,7 @@
       "acceptsUniqueValidEntry",
       "ownedChatEntryDoesNotRequireFunctionLayout",
       "rejectsMissingOrAmbiguousEntry",
-      "rejectsWrongHierarchyOrUnavailableEntry"
+      "rejectsWrongPackageOrUnavailableEntry"
     ],
     "MomoImageSendEvidenceInspectorTest": [
       "baselineOnlyNeedsOptionalCountNotComposerEmotesOrVisibleTail",
@@ -2422,8 +2422,8 @@
     ],
     "MomoFreedomAlbumInspectorTest": [
       "ownedStepsRequireOnlyCurrentActionTargetNotGridOrOtherControls",
-      "rejectsOtherAlbumsIncompleteTreesAndUnprovenMediaItems",
-      "resolvesOnlyPhotoSelectControlAndExactFinishBounds"
+      "ownedTargetsRejectWrongAlbumIncompleteTreesAndMalformedSelectionCount",
+      "ownedStepsResolveUniqueSelectionAndExactSendTargets"
     ],
     "MomoAlternativeFingerprintPolicyTest": [
       "incompleteRoutesDoNotMatchAndDifferentPagesMustBeEvaluatedSeparately",

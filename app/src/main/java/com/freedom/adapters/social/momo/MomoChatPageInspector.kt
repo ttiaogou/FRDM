@@ -644,7 +644,7 @@ internal class MomoChatPageInspector(
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
                     MomoImageEntryEvidence(
-                        node.viewIdResourceName.orEmpty(), "",
+                        node.viewIdResourceName.orEmpty(),
                         node.className?.toString().orEmpty(), node.packageName?.toString().orEmpty(),
                         node.isVisibleToUser, node.isEnabled, node.isClickable,
                         bounds.left, bounds.top, bounds.right, bounds.bottom
