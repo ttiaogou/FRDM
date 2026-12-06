@@ -31,98 +31,98 @@
     {
       "path": "docs/agent/parts/02-统一入口指纹与自动恢复.md",
       "start_line": 15,
-      "end_line": 42,
-      "sha256": "4732c7edee88adc92aa56dc05d2e7380c1b097e21f3bc3f22bab82876cd614aa",
-      "bytes": 3433
+      "end_line": 47,
+      "sha256": "d42836da1d9d446d1696eaca4d6f2c4d373d36c8f03c9f6fb9963baff356555e",
+      "bytes": 4381
     },
     {
       "path": "docs/agent/parts/03-事件与节点检索.md",
-      "start_line": 43,
-      "end_line": 50,
+      "start_line": 48,
+      "end_line": 55,
       "sha256": "6c249edc3a8a73f67f27b3c18fcfa2d5f0c048fa19a36debe2cd81102b1ca859",
       "bytes": 1430
     },
     {
       "path": "docs/agent/parts/04-手势唯一通道与结果闭环.md",
-      "start_line": 51,
-      "end_line": 55,
-      "sha256": "3a832786b57e775f021f372ddd114b80f278859a8131d98fd9aad8cfcc9b663f",
-      "bytes": 687
+      "start_line": 56,
+      "end_line": 60,
+      "sha256": "e1a964bf6f3d7fb0ee37a514dcf86bad064139b13b92a2dd4bdaa00804dc195e",
+      "bytes": 1025
     },
     {
       "path": "docs/agent/parts/05-点击安全区域.md",
-      "start_line": 56,
-      "end_line": 58,
-      "sha256": "19ef7a5cf196729d46025d9e2856caa039356e74f631dc85f8fd2479faeb0c7e",
-      "bytes": 474
+      "start_line": 61,
+      "end_line": 64,
+      "sha256": "45c9539d5f0cbe7c00e40de0e7c494f2050cb9ebe4bcf571b89dfcff5fb362df",
+      "bytes": 660
     },
     {
       "path": "docs/agent/parts/06-滑动轨迹与起止点.md",
-      "start_line": 59,
-      "end_line": 63,
+      "start_line": 65,
+      "end_line": 69,
       "sha256": "a41ac1a2bd1168102fa40f3a2f27033f3fcff110ed9b2043372ea8810ece3b67",
       "bytes": 816
     },
     {
       "path": "docs/agent/parts/07-时间节律.md",
-      "start_line": 64,
-      "end_line": 69,
+      "start_line": 70,
+      "end_line": 75,
       "sha256": "7da966b3c5879d16e58872727e972286c082ed0ef4a2dff1e4b30af5b782b8f0",
       "bytes": 472
     },
     {
       "path": "docs/agent/parts/08-手势可视化.md",
-      "start_line": 70,
-      "end_line": 74,
-      "sha256": "07e73d18004f1cf4dd56dc61a8bbe2d29bcc7ee1ae36aa2dcad26cd5ef889db7",
-      "bytes": 1227
+      "start_line": 76,
+      "end_line": 81,
+      "sha256": "42a7e6a90ede46c2f0a5971a1447a61e26a90b31f626af1bdd9d04b281b1da98",
+      "bytes": 1706
     },
     {
       "path": "docs/agent/parts/09-输入节奏与发送检查.md",
-      "start_line": 75,
-      "end_line": 83,
+      "start_line": 82,
+      "end_line": 90,
       "sha256": "5ca01abc0e20a785d95bc70061b5e3ba34ef69e60f449e05743b45c84730fdb3",
       "bytes": 1137
     },
     {
       "path": "docs/agent/parts/10-AI回复去重与工程验证.md",
-      "start_line": 84,
-      "end_line": 89,
+      "start_line": 91,
+      "end_line": 96,
       "sha256": "54e2a3fa8aa98196923162687783e6be7bfa29c0a9bff08f4d865859c78c4fda",
       "bytes": 1308
     },
     {
       "path": "docs/agent/parts/11-并发与资源生命周期.md",
-      "start_line": 90,
-      "end_line": 101,
+      "start_line": 97,
+      "end_line": 108,
       "sha256": "ff7169a254397281712ba89a53f246f8adba3d97e658540245147e3d6f24a2cc",
       "bytes": 776
     },
     {
       "path": "docs/agent/parts/12-数据与通信安全.md",
-      "start_line": 102,
-      "end_line": 112,
+      "start_line": 109,
+      "end_line": 119,
       "sha256": "89718260c94e691d8743a3c5a3cd9638cd575fbdc49a92464191fa5cd0f056e6",
       "bytes": 1071
     },
     {
       "path": "docs/agent/parts/13-异常与运行稳定性.md",
-      "start_line": 113,
-      "end_line": 122,
+      "start_line": 120,
+      "end_line": 129,
       "sha256": "48977259fa36ec9d7813b2940f01e6c53e853384f478af30f9583d309cc5ec7f",
       "bytes": 836
     },
     {
       "path": "docs/agent/parts/14-统一观测与故障证据.md",
-      "start_line": 123,
-      "end_line": 142,
+      "start_line": 130,
+      "end_line": 149,
       "sha256": "6efdaf5cb09b61e67201fe3a2a1f4726bbc2727a8e5547cb2618b67c40c96dd1",
       "bytes": 3344
     },
     {
       "path": "docs/agent/parts/15-测试体系与工程验证.md",
-      "start_line": 143,
-      "end_line": 170,
+      "start_line": 150,
+      "end_line": 177,
       "sha256": "c4d1c5091f92bb5964d494cbd7a0a5fc1645089bafe74c6a11d6f4c912255ea1",
       "bytes": 3118
     }
@@ -142,8 +142,8 @@
   "old_root_agents_action": "create new AGENTS.md (baseline commit deleted old root file)",
   "active_manual": {
     "path": "docs/agent/source/Android_无障碍落地开发手册.current.md",
-    "sha256": "44fa3a41a35c52b5d45fceac9b2fa78f19b7ed457bd2a667490575e43fa3529e",
-    "bytes": 22082
+    "sha256": "1f3afacc6a995abee63d1ea54da618db4740dca80da7dd79aae1f80758928a7d",
+    "bytes": 24033
   },
   "approved_changes": [
     "删除媒体消息一概禁止自动回复的片语（保留其它安全边界）",
