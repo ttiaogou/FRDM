@@ -15,9 +15,9 @@ import com.freedom.features.aireply.policy.ConversationFilterSettings
 internal class MomoSayHiTraversalState(
     private val checkpointStore: MomoSayHiTraversalCheckpointStore,
     private val maxRememberedRows: Int = DEFAULT_MAX_REMEMBERED_ROWS,
-    private val maxRetryBackoffStage: Int = DEFAULT_MAX_RETRY_BACKOFF_STAGE,
-    private val safeTargetFailureReasonPrefix: String = DEFAULT_SAFE_TARGET_FAILURE_REASON_PREFIX
+    private val maxRetryBackoffStage: Int = DEFAULT_MAX_RETRY_BACKOFF_STAGE
 ) {
+    enum class DeferralKind { TEMPORARY, SAFE_TARGET_VALIDATION }
     // Only sends admitted in this run earn scheduling credit; restored historical sends
     // still repair their durable journal but never increment a new run's quota.
     private val sayHiRunSendReceipts = LinkedHashSet<String>()
@@ -434,7 +434,8 @@ internal class MomoSayHiTraversalState(
     /** Records the existing bounded retry schedule and checkpoints it before returning. */
     fun deferRow(
         rowKey: String, reason: String, nowEpochMs: Long,
-        failureEvidenceHash: String? = null
+        failureEvidenceHash: String? = null,
+        kind: DeferralKind = DeferralKind.TEMPORARY
     ): DeferralResult {
         filterObservations.remove(rowKey)
         rememberBounded(deferredRowKeys, rowKey)
@@ -442,7 +443,7 @@ internal class MomoSayHiTraversalState(
         retryCounts[rowKey] = attempts
         lastDeferralReasons[rowKey] = reason.take(100)
         recoveryEvidenceCandidates.remove(rowKey)
-        val safeTargetFailure = reason.startsWith(safeTargetFailureReasonPrefix)
+        val safeTargetFailure = kind == DeferralKind.SAFE_TARGET_VALIDATION
         if (safeTargetFailure && failureEvidenceHash?.matches(Regex("[0-9a-f]{64}")) == true) {
             failedSafeTargetEvidenceHashes[rowKey] = failureEvidenceHash
         }
@@ -553,6 +554,5 @@ internal class MomoSayHiTraversalState(
         const val RECOVERED_EVIDENCE_SETTLE_MS = 1_500L
         const val DEFAULT_MAX_REMEMBERED_ROWS = 600
         const val DEFAULT_MAX_RETRY_BACKOFF_STAGE = 4
-        const val DEFAULT_SAFE_TARGET_FAILURE_REASON_PREFIX = "ROW_SAFE_TAP_TARGET_SECOND_VALIDATION_FAILED"
     }
 }

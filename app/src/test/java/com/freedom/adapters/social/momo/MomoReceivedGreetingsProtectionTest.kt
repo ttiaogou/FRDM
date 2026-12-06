@@ -4328,8 +4328,7 @@ class MomoSayHiTraversalStateTest {
     fun deferralUsesTheExistingBoundedBackoffAndPersistsRetryMetadata() {
         val repository = InMemoryRepository()
         val state = MomoSayHiTraversalState(
-            MomoSayHiTraversalCheckpointStore(repository),
-            safeTargetFailureReasonPrefix = "SAFE_TARGET"
+            MomoSayHiTraversalCheckpointStore(repository)
         )
 
         val first = state.deferRow("row-a", "TEMPORARY", nowEpochMs = 10_000L)
@@ -4350,13 +4349,12 @@ class MomoSayHiTraversalStateTest {
     @Test
     fun safeTargetFailuresKeepTheirSeparateFiniteRetryBudget() {
         val state = MomoSayHiTraversalState(
-            MomoSayHiTraversalCheckpointStore(InMemoryRepository()),
-            safeTargetFailureReasonPrefix = "SAFE_TARGET"
+            MomoSayHiTraversalCheckpointStore(InMemoryRepository())
         )
 
-        val first = state.deferRow("row-a", "SAFE_TARGET:BOUNDS_CHANGED", 1_000L)
-        val second = state.deferRow("row-a", "SAFE_TARGET:BOUNDS_CHANGED", 2_000L)
-        val third = state.deferRow("row-a", "SAFE_TARGET:BOUNDS_CHANGED", 3_000L)
+        val first = state.deferRow("row-a", "BOUNDS_CHANGED", 1_000L, kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
+        val second = state.deferRow("row-a", "BOUNDS_CHANGED", 2_000L, kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
+        val third = state.deferRow("row-a", "BOUNDS_CHANGED", 3_000L, kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
 
         assertEquals(1, first.safeTargetFailures)
         assertEquals(2, second.safeTargetFailures)
@@ -4365,6 +4363,28 @@ class MomoSayHiTraversalStateTest {
         assertFalse(second.safeTargetRetryExhausted)
         assertTrue(third.safeTargetRetryExhausted)
         assertFalse(state.shouldRetryDeferredRow("row-a"))
+    }
+
+    @Test
+    fun safeTargetBudgetUsesStructuredDeferralKindInsteadOfDiagnosticText() {
+        val state = MomoSayHiTraversalState(
+            MomoSayHiTraversalCheckpointStore(InMemoryRepository())
+        )
+
+        val diagnosticOnly = state.deferRow(
+            "row-diagnostic", "ROW_SAFE_TAP_TARGET_SECOND_VALIDATION_FAILED:BOUNDS_CHANGED",
+            1_000L
+        )
+        val structured = state.deferRow(
+            "row-structured", "TARGET_REVALIDATION_FAILED",
+            1_000L,
+            kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION
+        )
+
+        assertEquals(0, diagnosticOnly.safeTargetFailures)
+        assertFalse(diagnosticOnly.safeTargetRetryExhausted)
+        assertEquals(1, structured.safeTargetFailures)
+        assertFalse(structured.safeTargetRetryExhausted)
     }
 
     @Test
@@ -4456,19 +4476,19 @@ class MomoSayHiTraversalStateTest {
     fun exhaustedUnsafeRowNeverRetriesUntilChangedSafeEvidenceIsStableTwice() {
         val repository = InMemoryRepository()
         val state = MomoSayHiTraversalState(
-            MomoSayHiTraversalCheckpointStore(repository),
-            safeTargetFailureReasonPrefix = "SAFE_TARGET"
+            MomoSayHiTraversalCheckpointStore(repository)
         )
         val unsafe = "a".repeat(64)
         val recovered = "b".repeat(64)
         repeat(3) { attempt ->
-            state.deferRow("row-unsafe", "SAFE_TARGET:BOUNDS_UNVERIFIED",
-                nowEpochMs = 1_000L + attempt * 1_000L, failureEvidenceHash = unsafe)
+            state.deferRow("row-unsafe", "BOUNDS_UNVERIFIED",
+                nowEpochMs = 1_000L + attempt * 1_000L, failureEvidenceHash = unsafe,
+                kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
         state.deferRow("row-other", "ITEM_NOT_READY", 4_000L)
         val stored = requireNotNull(repository.value?.deferredRows?.get("row-unsafe"))
         assertEquals(3, stored.safeTargetValidationFailures)
-        assertEquals("SAFE_TARGET:BOUNDS_UNVERIFIED", stored.lastDeferralReason)
+        assertEquals("BOUNDS_UNVERIFIED", stored.lastDeferralReason)
         assertEquals(unsafe, stored.failedSafeTargetEvidenceHash)
         assertEquals(33_000L, stored.retryAfterEpochMs)
         assertTrue(state.hasExhaustedSafeTargetRows)
@@ -4504,12 +4524,12 @@ class MomoSayHiTraversalStateTest {
     fun rearmIsAtMostOneFiniteBudgetPerChangedSceneAndSurvivesRestart() {
         val repository = InMemoryRepository()
         val store = MomoSayHiTraversalCheckpointStore(repository)
-        val original = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val original = MomoSayHiTraversalState(store)
         repeat(3) { attempt ->
-            original.deferRow("row-1", "SAFE_TARGET:UNSAFE", 1_000L + attempt * 1_000L,
-                failureEvidenceHash = "a".repeat(64))
+            original.deferRow("row-1", "UNSAFE", 1_000L + attempt * 1_000L,
+                failureEvidenceHash = "a".repeat(64), kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
-        val restarted = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val restarted = MomoSayHiTraversalState(store)
         assertEquals(1, restarted.restore()?.deferredRows)
         assertFalse(restarted.shouldRetryDeferredRow("row-1"))
         assertEquals(MomoSayHiTraversalState.SafeEvidenceRecovery.WAIT_SECOND_SNAPSHOT,
@@ -4524,14 +4544,14 @@ class MomoSayHiTraversalStateTest {
             restarted.observeExhaustedSafeTargetEvidence(
                 "row-1", "b".repeat(64), "window:1", 34_002L, 34_002L))
         repeat(3) { attempt ->
-            restarted.deferRow("row-1", "SAFE_TARGET:UNSAFE", 40_000L + attempt * 1_000L,
-                failureEvidenceHash = "b".repeat(64))
+            restarted.deferRow("row-1", "UNSAFE", 40_000L + attempt * 1_000L,
+                failureEvidenceHash = "b".repeat(64), kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
         assertFalse(restarted.shouldRetryDeferredRow("row-1"))
         assertEquals(MomoSayHiTraversalState.SafeEvidenceRecovery.NOT_READY,
             restarted.observeExhaustedSafeTargetEvidence(
                 "row-1", "b".repeat(64), "window:1", 72_001L, 72_001L))
-        val again = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val again = MomoSayHiTraversalState(store)
         again.restore()
         assertFalse(again.shouldRetryDeferredRow("row-1"))
         assertEquals("b".repeat(64),
@@ -4562,8 +4582,7 @@ class MomoSayHiTraversalStateTest {
             )
         }
         val state = MomoSayHiTraversalState(
-            MomoSayHiTraversalCheckpointStore(repository),
-            safeTargetFailureReasonPrefix = "SAFE_TARGET"
+            MomoSayHiTraversalCheckpointStore(repository)
         )
         state.restore()
         assertEquals(MomoSayHiTraversalState.SafeEvidenceRecovery.BASELINE_RECORDED,
@@ -4585,12 +4604,11 @@ class MomoSayHiTraversalStateTest {
     @Test
     fun invalidOrUnchangedEvidenceNeverRearmsAndProcessedRowsStayClosed() {
         val state = MomoSayHiTraversalState(
-            MomoSayHiTraversalCheckpointStore(InMemoryRepository()),
-            safeTargetFailureReasonPrefix = "SAFE_TARGET"
+            MomoSayHiTraversalCheckpointStore(InMemoryRepository())
         )
         repeat(3) { attempt ->
-            state.deferRow("row-a", "SAFE_TARGET:INVALID", attempt * 1_000L + 1_000L,
-                failureEvidenceHash = "a".repeat(64))
+            state.deferRow("row-a", "INVALID", attempt * 1_000L + 1_000L,
+                failureEvidenceHash = "a".repeat(64), kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
         for (candidate in listOf("", "unhashed", "a".repeat(64))) {
             assertEquals(MomoSayHiTraversalState.SafeEvidenceRecovery.NOT_READY,
@@ -4608,16 +4626,17 @@ class MomoSayHiTraversalStateTest {
     fun mixedDeferredUsersSurviveRestartWithoutPhantomCompletionOrBudgetReset() {
         val repository = InMemoryRepository()
         val store = MomoSayHiTraversalCheckpointStore(repository)
-        val original = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val original = MomoSayHiTraversalState(store)
         original.markProcessedRow("already-confirmed-row")
         original.markProcessedContactHash("confirmed-contact-hash")
         repeat(3) { index ->
-            original.deferRow("exhausted-unsafe", "SAFE_TARGET:UNSAFE_BOUNDS",
-                1_000L + index * 1_000L, failureEvidenceHash = "a".repeat(64))
+            original.deferRow("exhausted-unsafe", "UNSAFE_BOUNDS",
+                1_000L + index * 1_000L, failureEvidenceHash = "a".repeat(64),
+                kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
         original.deferRow("recoverable-user", "DRAFT_MODEL_FAILURE", 4_000L)
 
-        val resumed = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val resumed = MomoSayHiTraversalState(store)
         assertEquals(3, resumed.restore()?.let { it.processedRows + it.deferredRows })
         assertEquals(2, resumed.deferredRowCount)
         assertTrue(resumed.hasDeferredRows)
@@ -4652,7 +4671,7 @@ class MomoSayHiTraversalStateTest {
         assertFalse(resumed.isDeferredRetryDue("exhausted-unsafe", 35_509L))
         assertTrue(resumed.isDeferredRetryDue("exhausted-unsafe", 35_510L))
 
-        val later = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val later = MomoSayHiTraversalState(store)
         later.restore()
         assertTrue(later.isDeferredRow("exhausted-unsafe"))
         assertFalse(later.isProcessedRow("exhausted-unsafe"))
@@ -4663,15 +4682,15 @@ class MomoSayHiTraversalStateTest {
     fun deferredEvidenceRestartNeverInheritsOneSnapshotProofOrOldClickPermission() {
         val repository = InMemoryRepository()
         val store = MomoSayHiTraversalCheckpointStore(repository)
-        val first = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val first = MomoSayHiTraversalState(store)
         repeat(3) { index ->
-            first.deferRow("unsafe", "SAFE_TARGET:BOUNDS_CHANGED", 1_000L + index * 1_000L,
-                failureEvidenceHash = "a".repeat(64))
+            first.deferRow("unsafe", "BOUNDS_CHANGED", 1_000L + index * 1_000L,
+                failureEvidenceHash = "a".repeat(64), kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION)
         }
         assertEquals(MomoSayHiTraversalState.SafeEvidenceRecovery.WAIT_SECOND_SNAPSHOT,
             first.observeExhaustedSafeTargetEvidence(
                 "unsafe", "b".repeat(64), "window:old", 34_000L, 34_000L))
-        val restarted = MomoSayHiTraversalState(store, safeTargetFailureReasonPrefix = "SAFE_TARGET")
+        val restarted = MomoSayHiTraversalState(store)
         restarted.restore()
         assertFalse(restarted.shouldRetryDeferredRow("unsafe"))
         // First snapshot from the prior process is intentionally not a durable proof.

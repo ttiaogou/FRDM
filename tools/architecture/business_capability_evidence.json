@@ -1507,9 +1507,7 @@
       "explicitIdResourceViewIsAcceptedButInvisibleNodeIsIgnored"
     ],
     "MomoSayHiProfileScrollPolicyTest": [
-      "pendingProfileScrollAcceptsFiveAnchorsWithoutDependingOnStaleActivityLabel",
-      "profilePermitStillRequiresExactPendingWindowModeAndAllFiveAnchors",
-      "identitySwipePermitRequiresExactTransactionWindowAndModeWithoutProfileAnchors",
+      "profilePermitRequiresExactIdentityTransactionWindowAndModeWithoutDuplicateAnchors",
       "identityViewportCanUseUniqueVerticalContentWithoutAnyProfileAnchors",
       "identitySwipeUsesNameBandAndStopsAboveAnnotatedLowerBoundary",
       "identitySwipeExcludesEarlierFixedActionAndRejectsInsufficientSpace",
@@ -2010,7 +2008,7 @@
       "newlyConfirmedActivityBindingReleasesOldDeferral"
     ],
     "MomoSayHiP4RegressionTest": [
-      "staleActivityAloneCannotBypassProfileAnchorsOrWindowBoundPermit",
+      "staleActivityAloneCannotBypassExactIdentityTransactionWindowPermit",
       "staleRunCallbackAndResidualReadOnlyStageCannotAuthorizeNextRun"
     ],
     "R05GreetingsStateTest": [

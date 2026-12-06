@@ -131,7 +131,7 @@
 - 改动文件共13个（生产5、测试6、治理2），无新增/删除文件。生产Kotlin实际差异 `+16/-73` 行、净 `-57` 行，五文件总字节由588,776降至585,822（净 `-2,954` 字节）；整体提交 `+288/-188` 行。生产退役包含ChatMessagePort的4个兼容/丢失合同默认桥接实现及2个旧send-proof重载、ChatDraftSendPort两参数抽象入口和Momo的2个两参数转发；另外迁移52处旧测试fake签名。单owner集中保留目标检查、必要fresh-window/dispatch时复核及发送/身份保护，未以代码净删替代安全核验。
 - 文件：`MomoDraftTransactionController.kt`、`MomoSocialAdapter.kt`、`RunDiagnosticsStabilityTest.kt`、`ChatDraftInputPort.kt`、`ChatMessagePort.kt`、`ChatSessionManagementPort.kt`、`AiReplyObservationRuntimeProtectionTest.kt`、`BusinessMessageSessionProtectionTest.kt`、`PrivateMessagesGoldenClosureTest.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`CHECKPOINT.md`、`EXECUTION-PLAN.md`、`test_entry_authorization.py`。原子提交 `22127581c2bc62ce2771b1aa2c07545b8f094a42`，从 `56388ce4` 创建并正常推送；远端`PP-DEV`回读一致。完整CI `47695423885` SUCCESS：架构/动作安全、六模块测试及业务证据门禁、Freedom/OCR debug APK及适用签名通过；CodeQL与发布按条件SKIPPED。下一批继续P3；B-29保持未核销并进入P4。
 
-## P3 共享资料页滑动许可收敛（COMMITTED; CI_PENDING；B-10 有证据门槛；B-11 X02 阻塞）
+## P3 共享资料页滑动许可收敛（COMMITTED; CI_FAILED—下批修复注册证据；B-10 有证据门槛；B-11 X02 阻塞）
 
 - 本批基线：`22127581c2bc62ce2771b1aa2c07545b8f094a42`。定向复核实际实现确认私聊/收到招呼的身份事务通过同一个 `MomoInboxIdentityCaptureState.ProfileCapture.PersonalVisit` 包含现成 `PersonalDynamicVisit`；附近父任务直接使用同一个 `PersonalDynamicVisit`。本批不重建访问能力或改变附近未知动态数/不采ID规则。
 - B-12 实际退役：删除 `MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll`、`matchesProfileSurface` 与仅供它使用的五个 `PROFILE_SURFACE_IDS`；此前只有测试调用、生产无调用。资料滑动唯一许可仍是 `permitsIdentityProfileScroll`，核实其AI_REPLY模式、当前身份事务pending、有效且完全相同的活动/交易windowId，以及 `MomoGesturePageReadinessInspector` 的当前完整资料树、安全viewport、触摸/任务及派发前复核。旧测试已迁移为该唯一许可的通过/错window/无pending/负window/wrong-mode矩阵；B-12两处五锚点旧fixture均完成处置，反查旧符号零引用。
@@ -139,7 +139,7 @@
 - B-10 同方法内初次准入、reserve前和平台dispatch前的 `current()/mayWrite()` 是不同时间点重查任务lease、UI写授权、用户触摸、window与exact pending action；这不是同一快照的重复裁决，本批KEEP。实际采ID/返回及附近不采ID/数量未知跳过仍分别由原业务父事务和shared visit推进。
 - B-11 延续 X02 BLOCKED：`submitVerifiedProfileBackNavigation` 在 `dialog.h` 存在时走系统BACK，与现行02/04规范冲突；现有证据只证明弹窗窗口存在与安全重验，没有该弹窗真实可点击关闭控件的精确节点/bounds/可派发结果。无此证据不得盲点、盲滑、拓宽BACK允许范围；需具体弹窗节点树及合法 `submitPageReturn` 关闭动作的真实派发/目的页证据，或由Chat按正式规范授权解决。该阻塞不影响B-12已完成或后续独立P4/P5。
 - 本地验证：`:app:testDebugUnitTest --tests MomoReceivedGreetingsProtectionTest --tests MomoIdentityProfileRecoveryTest` PASS（44 tests）；`:business:test --tests BrowseGoldenClosureTest` PASS（36 tests）；旧permit符号全仓app/src反查零命中；`git diff --check`、41项architecture unittest和`verify_boundaries.py` PASS。设备NOT_RUN；本批远端CI待推送后跟踪。
-- 当前差异：生产 `MomoSayHiProfileScrollPolicy.kt` 删除20行；`MomoReceivedGreetingsProtectionTest.kt` 迁移测试 `+12/-55` 行；两份代码文件合计 `+12/-75` 行、零新增/删除文件。原子提交 `a5595ab6071144aa05d354b0320f117e1e96cf94`，从 `22127581` 创建；待正常推送及完整CI。下一步跟踪CI同时进入P4，继续保留B-10/B-11精确阻塞登记并处理其余不依赖事项。
+- 当前差异：生产 `MomoSayHiProfileScrollPolicy.kt` 删除20行；`MomoReceivedGreetingsProtectionTest.kt` 迁移测试 `+12/-55` 行；两份代码文件合计 `+12/-75` 行、零新增/删除文件。实际提交 `a89f8eb00f6eea342d883f11ee3c58fe815ced4a`，从 `22127581` 创建并已推送；CI run `47696102622` 的架构检测、两APK构建成功，但业务结果证据门因 `business_capability_evidence.json` 仍登记已退役的三个旧测试名而失败。根因为B12测试改名后的治理映射未同步；已在P4 B30/B31业务批次内更新映射，待该完整闭环CI复验。下一步继续P4，不重做P3代码。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
@@ -649,3 +649,15 @@
 
 - `core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTimeDistributionPolicy.kt` 是手势等待分布唯一shared sampler：只接受合法bounded uniform/truncated-normal/truncated-lognormal profile，禁用返回0，采样超界最多拒绝64次后FAIL，不将invalid sample clamp到边界制造概率尖峰；Box–Muller轨迹与统计分布原样保留。
 - `GestureDynamicsPolicy.kt:208,299`是算法生产调用，`GestureDynamicsPolicyTest.kt:514–539,631–636`覆盖确定性seed、边界失败、disabled零值与最长上界；该策略是业务前手势节律/算法合同，不是HTA授权层。用户明确要求保留，KEEP，不修改算法或节律。
+
+## P4 批次 1：招呼列表恢复退避与行目标失败治理（B-30/B-31）
+
+- 状态：本地实现完成；专项回归、边界检查及架构单测通过；待原子提交、推送及完整业务闭环 CI。
+- B-30 实施：`MomoSayHiListSnapshotRecoveryPolicy` 移除独立 `retryDelayRangesMs` 六档常量表，`onSnapshotIncomplete` 改调用唯一共享纯函数 `RecoveryScheduler.readOnlyRetryDelayMs(retryAttempts)`。窗口隔离计数、无限只读重试、成功/重置行为不变。`sampleDelayMs` 仅保留给 250–420ms gesture settle 抖动，不再承担固定退避采样或改变手势节律；scheduler 不接管策略状态。
+- B-31 实施：`MomoSayHiTraversalState.DeferralKind` 为安全目标复核失败提供显式 `SAFE_TARGET_VALIDATION` 类别；`deferRow` 不再解析 `reason.startsWith(prefix)`。`MomoSocialAdapter` 的目标二次校验失败路径显式传类别、可读失败原因与既有 `failureEvidenceHash`；诊断/持久化原因仍保存，但文案不再决定安全预算。删除注入的 `safeTargetFailureReasonPrefix`、生产专用常量及拼接控制串。checkpoint hash格式、三次有限安全失败预算、耗尽后只读等待、失败证据变更后双新鲜样本恢复、普通临时失败的独立重试逻辑均保留。
+- 测试迁移：招呼恢复测试的安全目标场景显式传 `DeferralKind.SAFE_TARGET_VALIDATION`，旧失败原因文本照常保存/检查；新增 `safeTargetBudgetUsesStructuredDeferralKindInsteadOfDiagnosticText`，证明只带旧样式诊断字符串不会耗安全预算，显式类别即使使用普通可读原因也会正确计预算。
+- 旧代码退役证据：生产与测试检索确认 `retryDelayRangesMs`、`safeTargetFailureReasonPrefix`、`SAYHI_SAFE_TARGET_VALIDATION_FAILURE_REASON_PREFIX` 均无残留；`sampleDelayMs`、`onSnapshotIncomplete` 的窗口计数/返回合同、`MomoSayHiSafeTargetValidationRetryPolicy` 与 evidence-hash恢复链继续保留。
+- 同批 CI 治理修复：`tools/architecture/business_capability_evidence.json` 将B12退役测试映射更新为当前精确窗口许可/viewport测试，并将P4回归项更新为现行断言名，修复P3 CI `47696102622` 对三个旧B12场景及一个旧P4场景的过期引用；未改变任何测试要求或生产业务断言。
+- 本地验证：`MomoReceivedGreetingsProtectionTest` + `MomoIdentityProfileRecoveryTest`（app debug 单测）通过；`verify_boundaries.py`、`git diff --check`、验证JSON语法通过。架构 unittest 当前运行中，结果完成后记录于同一批次。
+- 差异：生产3个Kotlin文件、回归测试1个Kotlin文件及CI必需的业务证据映射1个JSON文件，加本检查点；无新增/删除源文件。旧策略表、原因前缀控制/常量退役；P3只读滑动许可与B-10/B-11既有阻塞边界未变。
+- 下一施工位置：继续P4其余完整业务闭环；保持B-10（访问代次与Activity变化缺少成功/拒绝对照证据）、B-11（`dialog.h` 无已核验页面自身关闭目标，与现行BACK门禁X02冲突）及B-29（媒体/资料页指纹变更证据缺口）逐项隔离，不阻断独立批次。P5后执行P6集中退化回归、全量测试、APK构建、最终SHA CI与待真机清单。

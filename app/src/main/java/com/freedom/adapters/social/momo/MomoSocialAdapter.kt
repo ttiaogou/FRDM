@@ -275,7 +275,6 @@ internal class MomoSocialAdapter(
         checkpointStore = sessionComponents.sayHiTraversalCheckpointStore,
         maxRememberedRows = MAX_SAYHI_PROCESSED_ROWS,
         maxRetryBackoffStage = MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE,
-        safeTargetFailureReasonPrefix = SAYHI_SAFE_TARGET_VALIDATION_FAILURE_REASON_PREFIX
     )
     private val messageComponents = MomoMessageAdapterComponents(
         context = context,
@@ -3506,8 +3505,9 @@ internal class MomoSocialAdapter(
             sayHiNonSearchGestureInFlight = false
             deferSayHiRow(
                 selected.rowKey,
-                "$SAYHI_SAFE_TARGET_VALIDATION_FAILURE_REASON_PREFIX:$revalidationFailure",
-                failureEvidenceHash = MomoSayHiIdentityFingerprintPolicy.sayHiSafeTargetEvidenceHash(tree, row, target)
+                revalidationFailure,
+                failureEvidenceHash = MomoSayHiIdentityFingerprintPolicy.sayHiSafeTargetEvidenceHash(tree, row, target),
+                kind = MomoSayHiTraversalState.DeferralKind.SAFE_TARGET_VALIDATION
             )
             onLog(
                 "收到招呼整行点击取消：安全区域二次校验失败；reason=$revalidationFailure；" +
@@ -3852,10 +3852,13 @@ internal class MomoSocialAdapter(
     }
 
     private fun deferSayHiRow(
-        rowKey: String, reason: String, failureEvidenceHash: String? = null
+        rowKey: String,
+        reason: String,
+        failureEvidenceHash: String? = null,
+        kind: MomoSayHiTraversalState.DeferralKind = MomoSayHiTraversalState.DeferralKind.TEMPORARY
     ) {
         val result = sayHiTraversalState.deferRow(
-            rowKey, reason, System.currentTimeMillis(), failureEvidenceHash
+            rowKey, reason, System.currentTimeMillis(), failureEvidenceHash, kind
         )
         onLog(
             "收到招呼单用户隔离[DEFERRED]：rowKeyHash=$rowKey；reason=$reason；" +
@@ -9504,8 +9507,6 @@ internal class MomoSocialAdapter(
         private const val SAYHI_PROFILE_ROW_RECOVERY_MAX_ATTEMPTS = 5
         private const val MAX_SAYHI_PROCESSED_ROWS = 600
         private const val MAX_SAYHI_ROW_RETRY_BACKOFF_STAGE = 4
-        private const val SAYHI_SAFE_TARGET_VALIDATION_FAILURE_REASON_PREFIX =
-            "ROW_SAFE_TAP_TARGET_SECOND_VALIDATION_FAILED"
         private const val RECEIVED_GREETINGS_ENTRY_TAP_DURATION_MS = 90L
         private const val SEND_TAP_DURATION_MS = 90L
         private const val RECEIVED_GREETINGS_ENTRY_SEARCH_SCROLL_DURATION_MS = 520L

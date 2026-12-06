@@ -1,5 +1,6 @@
 package com.freedom.adapters.social.momo
 
+import com.freedom.features.recovery.RecoveryScheduler
 import kotlin.random.Random
 
 /**
@@ -11,7 +12,6 @@ import kotlin.random.Random
  * both snapshot reads and autonomous list swipes; callers provide monotonic elapsed time.
  */
 internal class MomoSayHiListSnapshotRecoveryPolicy(
-    private val retryDelayRangesMs: List<LongRange> = listOf(500L..500L, 1_000L..1_000L, 2_000L..2_000L, 5_000L..5_000L, 10_000L..10_000L, 30_000L..30_000L),
     private val postGestureSettleRangeMs: LongRange = 250L..420L,
     private val sampleDelayMs: (LongRange) -> Long = { range ->
         if (range.first == range.last) range.first else Random.nextLong(range.first, range.last + 1L)
@@ -35,8 +35,6 @@ internal class MomoSayHiListSnapshotRecoveryPolicy(
     private var retryAttempts = 0
 
     init {
-        require(retryDelayRangesMs.isNotEmpty())
-        require(retryDelayRangesMs.all { it.first >= 0L && it.last >= it.first })
         require(postGestureSettleRangeMs.first >= 0L &&
             postGestureSettleRangeMs.last >= postGestureSettleRangeMs.first)
     }
@@ -109,8 +107,7 @@ internal class MomoSayHiListSnapshotRecoveryPolicy(
             retryAttempts = 0
         }
         retryAttempts += 1
-        val range = retryDelayRangesMs[(retryAttempts - 1).coerceAtMost(retryDelayRangesMs.lastIndex)]
-        val delay = sampleDelayMs(range).coerceIn(range.first, range.last)
+        val delay = RecoveryScheduler.readOnlyRetryDelayMs(retryAttempts)
         return IncompleteSnapshotDecision.Retry(
             attempt = retryAttempts,
             maximumAttempts = Int.MAX_VALUE,
