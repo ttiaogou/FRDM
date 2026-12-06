@@ -79,14 +79,20 @@
 - 此批本地验证：架构 unittest 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。代码提交 `471361d38d9ea4bf0cc628e22a69f776b6ea6a14` 的 Freedom CI `47683316450` 完整SUCCESS：架构/动作安全/资源，六模块测试/手势与业务证据，Freedom/OCR APK与适用签名检查均PASS；CodeQL条件跳过。设备未验证。
 - 本批代码实际差异为2个既有文件，+41/-4行（含测试+24）；没有新增/删除文件。代码提交 SHA 及完整CI见上。
 
-## P2 B-01 普通私聊详情历史搜索与恢复门禁分离（IN_PROGRESS；基线 `471361d38d9ea4bf0cc628e22a69f776b6ea6a14`）
+## P2 B-01 普通私聊详情历史搜索与恢复门禁分离（COMPLETED; CI_PASS；基线 `471361d38d9ea4bf0cc628e22a69f776b6ea6a14`）
 
 - 当前调用区分：保留 `AndroidRecoveryExecutionGate` 的真正 checkpoint/跨route恢复、身份/返回确认、读取延期、不可读视觉返回等调用；仅普通已持有私聊任务的历史搜索 `privateDetailSearchReady` 去掉重复的通用 Android recovery READY 判定。业务侧仍要求当前私聊任务/租约、已选未读候选或已恢复绑定、session/window键、无身份返回/发送/草稿挂起、fresh structure、消息列表安全视口与窗口证据。
 - 对应旧阻断等效迁移至最终执行安全层：唯一 `private-detail-search-` command 在 Momo UI 安全完整、实时包/window、绑定的 `CHAT_DETAIL_CANDIDATE` 都确认后，且仅当 Activity 字段为空时，设置 `transactionChildWindowConfirmed`。Gateway 与原 GestureExecutionCoordinator 仍检查 UI授权、当前run/命令目标、窗口代次、弹层和实际派发；真实恢复 gate 保持 fail closed。`isReadyForWindow` 不转换为可复用写许可。
 - 测试/硬检测迁移：新增 `PrivateDetailSearchReadinessContractTest` 覆盖 exact命令前缀、空Activity、详情页、命令/页面类型负例；保留 `AndroidRecoveryExecutionGateTest.nodeFreeGreetingsPageStillRequiresTrustedActivityAndLiveAndroidReady` 等恢复负例。`test_lifecycle_recovery.py` 已从“普通搜索必须调用恢复gate”迁移为要求精确command、空Activity、实时CHAT_DETAIL及保留恢复gate的检测。
-- 本地验证：B-01相关 architecture tests 3 PASS；全套 architecture 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。Kotlin/app tests及APK需此批CI验证（本环境无Gradle/Android SDK）；设备未验证。
+- 本地验证：B-01相关 architecture tests 3 PASS；全套 architecture 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。GitHub Freedom CI `47684288560` 完整 SUCCESS：架构/动作安全/资源，六模块 Gradle 测试及手势/业务结果门禁、Freedom/OCR APK及适用签名检查均通过；CodeQL、发布按条件SKIPPED。设备未验证。
 - 旧代码处置/范围：普通搜索重复业务恢复READY阻断 `REMOVED`；原恢复授权、发送身份、页面指纹、窗口/触摸/overlay与最终dispatch门禁 `KEEP`。当前变更5个既有文件，暂无新文件。
-- 下一步：复核全部实际diff及B-01 gate剩余生产调用后，原子提交并跟踪CI；通过后进入P2下一批。
+- 已提交并正常推送：`e9be3647ee014174455b93694003510d02630798`；远端 `PP-DEV` 回读一致。下一步按计划继续 P2 B-02/B-03。
+
+## P2 B-02/B-03 定向核验进度（IN_PROGRESS；未核销）
+
+- B-02 当前边界已对照实际生产调用：`MomoChatPageInspector` 仅以完整可见标题、composer、表情控件指纹分类 `CHAT_DETAIL_CANDIDATE`，页面分类早停也依赖三者齐全；`MomoChatMessageReader.readRecentMessages` 又要求 detail 分类、有效标题及精确 canonical message-list target。普通搜索层虽复用该reader的局部消息列表扫描，但不能在这些基础不成立时取得可读消息批次。`collectChatWindowEvidence/windowSessionKey` 同时要求 message+input 同窗及标题；这些严格证据也被绑定、历史、OCR与发送路径使用。
+- B-02 本批尚未修改生产代码或声称通过：目前证据不足以仅在 runtime 放宽 `windowSessionKey` 并满足“composer/title/avatar 暂缺仍可读”的验收，因为底层统一reader和页面分类依赖仍会先拒绝。继续检查当前可复用的同窗已授权访问/详情结构证据及受影响负例；若计划范围内找不到可保持未知页/不完整扫描隔离的已授权结构入口，记录为该子项的安全证据阻塞，其他独立项目继续。
+- B-03 需沿收到招呼的`inspectGreetingChatAdmission`、`greetingBindingRejectReason`调用分类；严格新建/比较身份绑定及发送前ID、行、会话、窗口、代次和回执保持。此项仍未施工/未验证。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
