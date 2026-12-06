@@ -829,7 +829,7 @@ internal class MomoSocialAdapter(
                         // Page structure is not conversation identity. Existing business header,
                         // identity, window and per-operation safety checks are still mandatory.
                         val chatConfirmed = chat.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
-                            chat.hasStableChatDetailFingerprint && !chat.chatTitleText.isNullOrBlank()
+                            chat.hasStableChatDetailFingerprint
                         val cardConfirmed = currentTaskId == "AI_REPLY_RECEIVED_GREETINGS" &&
                             window.activityClass == MomoSayHiPageContract.CARD_ACTIVITY &&
                             pageInspectionComponents.gestureReadinessInspector.hasVisibleViewId(

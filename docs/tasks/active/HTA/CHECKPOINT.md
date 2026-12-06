@@ -95,6 +95,17 @@
 - B-03 定向调用分类完成：`inspectGreetingChatAdmission(requireDetailReady=true)`只用于新绑定，需task/row/verified ID/display header/message+input exact same-window title及current lease，必须KEEP；`greetingBindingRejectReason`当前把这份full admission重复执行于已绑定会话的结构读取、OCR/发送回执和父路由归属。后续拟拆为：父归属/结构读取检查已有binding对象身份、visit/run、task lease、当前消息列表窗口代次及安全扫描；新绑定与所有发送、OCR终态、完成/返回仍调用完整binding比较，不减ID、行、会话目标或回执合同。原目标同窗口短暂缺少标题时只允许已有binding的只读准备，标题变化/错ID、换窗/代次、跨run/visit及未确认发送仍必须拒绝对应业务动作。该实施路线仍需新增对照回归并核验所有调用后才算通过。
 - 当前下一项施工必须先复用已有访问/绑定事实完成B-02局部搜索拆分；不得因B-02的底层完整页面指纹/Reader契约证据不足，伪造已通过或放宽未知页安全分类。其他不依赖该基础的B-03目标引用核查可继续。
 
+## P2 B-02/B-05 搜索证据与唯一指纹投影（LOCAL_COMPLETE；CI_PENDING；B-03仍未核销）
+
+- 本批基线为 `e6813ca8bfbf2e7263842834bf491b2296b7ff4d`，分支 `PP-DEV`。定向复核沿用 STG-F 已核实的四种详情结构：标题+composer、toolbar avatar+canonical message list、canonical message list+editor gallery、layout editor位于gallery且有bottom container并具composer或emotes。现由同一个 `MomoChatDetailFingerprintPolicy` 为信号分类和inspection属性提供单一判定；页面身份不提供联系人身份或发送授权。
+- 根因修复：详情识别此前只承认标题/composer/emotes组合，导致经已授权私聊事务选中的会话在composer暂缺时被当作未知页。Inspector现在采集四条结构路径的精确ID、节点类型、可见性/有效bounds及必要祖先关系；仅在完整扫描且命中一个获准结构组合时提前结束。peer message avatar不能替代toolbar avatar，扫描不完整仍为UNKNOWN。
+- 搜索证据：普通选中未读搜索新增只读 `searchChatWindowEvidence`，由canonical message-list的真实窗口、包名与会话标题形成批次键；fresh page、结果批次、候选任务及窗口代次持续复核。不依赖composer，因此支持composer缺失下的搜索。标题仍须匹配，故标题缺失时拒绝消费消息；此为错会话隔离保护，不报告为已实现的标题缺失搜索。旧 `collectChatWindowEvidence/windowSessionKey`、身份采集与OCR/发送完整绑定未放宽，BACK与未知页门禁未改。
+- B-05重复指纹布尔表达已迁移至唯一策略（两处属性共用同一函数），两种结果保持一致。只为调度归属删除了额外的title非空判断；已绑定联系人身份/私聊跟进、发送、安全回执及返回仍保留各自严格标题比较。
+- 保护测试覆盖四种指纹正例、遮挡/不完整扫描负例、peer-avatar冒充负例；golden closure覆盖无composer可搜索、标题错误/窗口代次变化/批次键不匹配拒绝，并保留完整窗口证据所需composer的负例。更新结构检测以要求搜索路径使用搜索专用证据，不代替运行时安全检测。
+- 实际改动9个既有源码/测试/结构检测文件，另更新本检查点；无新文件。差异 +211/-30 行。6个生产Kotlin文件合计 1,316,856→1,323,404 字节（+6,548）；净增为新增四路精确结构证据与搜索专用窗口证据，旧双重指纹判定已由唯一策略取代；发送/身份严格证据KEEP。B-03调用拆分尚未实施。
+- 本地验证：`python3 -m unittest tools.architecture.test_lifecycle_recovery.RecoveredDetailSearchTest tools.architecture.test_responsibility_ownership -v` PASS（39）；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18项既有advisory）；`git diff --check` PASS。Gradle与Android SDK不可用（无`gradlew`/`gradle`/SDK），所以Kotlin测试、APK及签名未在本地执行，必须由提交后CI验证；设备NOT_RUN。
+- 当前仍未提交。下一步差异复核后对PP-DEV原子提交、远端回读并跟踪完整CI；CI通过后连续实施B-03及其余P2/P3/P4/P5批次。此检查点不把B-03、标题缺失搜索、设备验收或全专项结项核销。
+
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
 > 2026-12-06 用户后续指令将本节状态调整为 **ENDED_AS_INDEPENDENT_STAGE; AUDIT_ITEMS_RETAINED**。本节下方历史证据继续有效；未完成项不核销，仅供对应代码施工前定向使用。

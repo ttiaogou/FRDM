@@ -5644,6 +5644,13 @@ class AiReplyObservationRuntime(
         active: ChatPageSnapshot
     ): Boolean {
         if (batch.status == MessageReadStatus.WINDOW_STALE) return false
+        // Before binding, a selected unread visit may perform only the already authorized
+        // history read/search. Its source row, target window and exact chat header remain
+        // bound; a transient missing composer does not make the message-list window stale.
+        if (sessionRunStarted && !receivedGreetingsTaskActive &&
+            isSelectedUnreadSearchVisit(snapshot) && isSelectedUnreadSearchVisit(active) &&
+            privateDetailSearchReady(snapshot) && privateDetailSearchReady(active)
+        ) return matchesMessageReadSearchWindowEvidence(snapshot, batch, active)
         val expectedWindowSessionKey = windowSessionKey(snapshot)
         if (privateMessagesTraversalTaskExecutor.currentSessionBinding?.observedDetailTarget != null) {
             return observedPrivateDetailVerified(snapshot) && observedPrivateDetailVerified(active) &&
@@ -6442,7 +6449,7 @@ class AiReplyObservationRuntime(
         if (target != null && (chatSessionManagementPort.hasPendingObservedPrivateChatIdentityCapture(target) ||
                 chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target))) return false
         if (batch != null && (!PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(batch) ||
-                batch.windowSessionKey != windowSessionKey(snapshot))) return false
+                batch.windowSessionKey != searchChatWindowSessionKey(snapshot))) return false
         if (!privateDetailSearchReady(snapshot)) {
             schedulePrivateDetailSearchRecheck("PRIVATE_DETAIL_SEARCH_PAGE_NOT_READY")
             return true
@@ -6456,13 +6463,16 @@ class AiReplyObservationRuntime(
         }
         if (!PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(initial)) return false
         val fresh = readPageSnapshot(AiReplyPageReadPurpose.SCROLL_BEFORE)
-        if (fresh == null || !hasSameWindowSession(snapshot, fresh) || !privateDetailSearchReady(fresh)) {
+        if (fresh == null || searchChatWindowSessionKey(snapshot) == null ||
+            searchChatWindowSessionKey(snapshot) != searchChatWindowSessionKey(fresh) ||
+            !privateDetailSearchReady(fresh)
+        ) {
             scheduleFullInspection()
             return true
         }
         // Independent structure-only observation: no OCR, no old row/avatar coordinates.
         val observed = messageReadCoordinator.readFreshStructureForSearch(fresh, ::isPrivateDetailSearchResultCurrent)
-        if (observed == null || observed.windowSessionKey != windowSessionKey(fresh) ||
+        if (observed == null || observed.windowSessionKey != searchChatWindowSessionKey(fresh) ||
             !PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(observed)
         ) {
             scheduleFullInspection()
@@ -6605,6 +6615,7 @@ class AiReplyObservationRuntime(
         if (!unreadableVisualReturnIdle() || receivedGreetingsTaskActive ||
             !canPerformPrivateMessagesUiAction() || !privateDetailSearchEligible(snapshot) ||
             snapshot.packageName != targetPackage() || snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE ||
+            currentSessionHeaderMatchMode(snapshot) == null ||
             isSemanticallyUnconfirmed(snapshot) ||
             chatSessionManagementPort.hasPendingIdentityReturnReinspectionRequest()
         ) return false
@@ -6623,7 +6634,7 @@ class AiReplyObservationRuntime(
                 !chatSessionManagementPort.hasObservedPrivateChatIdentityReturn(target)
         }
         return sessionManagerState == SessionManagerState.READING_SESSION &&
-            currentSessionWindowKey != null && currentSessionWindowKey == windowSessionKey(snapshot) &&
+            currentSessionWindowKey != null && currentSessionWindowKey == searchChatWindowSessionKey(snapshot) &&
             isVerifiedRecoveredPrivateDetail(snapshot)
     }
 
@@ -6643,7 +6654,7 @@ class AiReplyObservationRuntime(
             !chatSessionManagementPort.isSessionIdentityBlocked(selectedKey) &&
             snapshot.packageName == targetPackage() &&
             snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
-            snapshot.messageListTarget?.window != null && windowSessionKey(snapshot) != null
+            snapshot.messageListTarget?.window != null && searchChatWindowSessionKey(snapshot) != null
     }
 
     /**
@@ -6655,8 +6666,7 @@ class AiReplyObservationRuntime(
         snapshot: ChatPageSnapshot, batch: ChatMessageBatch, active: ChatPageSnapshot
     ): Boolean = batch.status != MessageReadStatus.WINDOW_STALE &&
         privateDetailSearchReady(snapshot) && privateDetailSearchReady(active) &&
-        matchesPrivateMessageReadPageEvidence(snapshot, active) &&
-        matchesMessageReadWindowEvidence(snapshot, batch, active, windowSessionKey(snapshot))
+        matchesMessageReadSearchWindowEvidence(snapshot, batch, active)
 
     private fun schedulePrivateDetailSearchRecheck(reason: String) {
         val binding = privateMessagesTraversalTaskExecutor.currentSessionBinding

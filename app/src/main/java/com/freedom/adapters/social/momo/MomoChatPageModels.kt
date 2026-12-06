@@ -45,6 +45,10 @@ internal object MomoChatPageContract {
     const val MESSAGE_LIST_VIEW_ID = MomoAppDescriptor.CHAT_MESSAGE_LIST_VIEW_ID
     const val MESSAGE_LIST_CLASS_NAME = MomoAppDescriptor.CHAT_MESSAGE_LIST_CLASS_NAME
     const val CHAT_TITLE_VIEW_ID = "com.immomo.momo:id/chat_user_name"
+    const val CHAT_TOOLBAR_AVATAR_VIEW_ID = "com.immomo.momo:id/chat_toolbar_avatar"
+    const val CHAT_EDITOR_GALLERY_VIEW_ID = "com.immomo.momo:id/message_editor_gallery"
+    const val CHAT_LAYOUT_EDITOR_VIEW_ID = "com.immomo.momo:id/message_layout_editor_text"
+    const val CHAT_BOTTOM_CONTAINER_VIEW_ID = "com.immomo.momo:id/paper_single_chat_bottom_container"
     const val CHAT_MESSAGE_ROOT_VIEW_ID = "com.immomo.momo:id/message_root"
     const val CHAT_MESSAGE_AVATAR_CONTAINER_VIEW_ID = "com.immomo.momo:id/message_iv_avatar_container"
     const val CHAT_MESSAGE_AVATAR_VIEW_ID = "com.immomo.momo:id/message_iv_userphoto"
@@ -119,8 +123,12 @@ data class MomoChatPageSignals(
     val hasCanonicalMessageList: Boolean = false,
     val hasChatTitleAnchor: Boolean = false,
     val hasPeerMessageAvatarAnchor: Boolean = false,
+    val hasToolbarAvatarAnchor: Boolean = false,
     val hasMessageComposerAnchor: Boolean = false,
     val hasMessageEmotesAnchor: Boolean = false,
+    val hasMessageEditorGallery: Boolean = false,
+    val hasMessageLayoutEditorTextInGallery: Boolean = false,
+    val hasBottomContainer: Boolean = false,
     val hasToolbarBackButton: Boolean = false,
     val hasMessageTopTab: Boolean = false,
     val messageTopTabSelected: Boolean = false,
@@ -130,13 +138,29 @@ data class MomoChatPageSignals(
     val inspectionIncomplete: Boolean = false
 ) {
     val hasStableChatDetailFingerprint: Boolean
-        get() = !inspectionIncomplete && MomoAlternativeFingerprintPolicy.matchesAny(
-            listOf(
-                MomoFingerprintPath("TITLE_COMPOSER_EMOTES", listOf(
-                    hasChatTitleAnchor, hasMessageComposerAnchor, hasMessageEmotesAnchor
-                )),
-            )
+        get() = !inspectionIncomplete && MomoChatDetailFingerprintPolicy.matches(
+            hasChatTitleAnchor, hasToolbarAvatarAnchor, hasMessageComposerAnchor,
+            hasMessageEmotesAnchor, hasCanonicalMessageList, hasMessageEditorGallery,
+            hasMessageLayoutEditorTextInGallery, hasBottomContainer
         )
+}
+
+/** One authoritative projection for the four audited, source-backed chat-detail paths. */
+internal object MomoChatDetailFingerprintPolicy {
+    fun matches(
+        title: Boolean, toolbarAvatar: Boolean, composer: Boolean, emotes: Boolean,
+        messageList: Boolean, editorGallery: Boolean, layoutEditorInGallery: Boolean,
+        bottomContainer: Boolean
+    ): Boolean = MomoAlternativeFingerprintPolicy.matchesAny(
+        listOf(
+            MomoFingerprintPath("TITLE_COMPOSER", listOf(title, composer)),
+            MomoFingerprintPath("AVATAR_MESSAGE_LIST", listOf(toolbarAvatar, messageList)),
+            MomoFingerprintPath("MESSAGE_LIST_EDITOR_GALLERY", listOf(messageList, editorGallery)),
+            MomoFingerprintPath("BOTTOM_EDITOR_INPUT", listOf(
+                layoutEditorInGallery, bottomContainer, composer || emotes
+            ))
+        )
+    )
 }
 
 internal object MomoChatPageClassifier {
@@ -240,8 +264,12 @@ data class MomoChatPageInspection(
     val hasCanonicalMessageList: Boolean = false,
     val hasChatTitleAnchor: Boolean = false,
     val hasPeerMessageAvatarAnchor: Boolean = false,
+    val hasToolbarAvatarAnchor: Boolean = false,
     val hasMessageComposerAnchor: Boolean = false,
     val hasMessageEmotesAnchor: Boolean = false,
+    val hasMessageEditorGallery: Boolean = false,
+    val hasMessageLayoutEditorTextInGallery: Boolean = false,
+    val hasBottomContainer: Boolean = false,
     val hasToolbarBackButton: Boolean = false,
     /** Ephemeral chat header title used only to verify the session opened by the manager. */
     val chatTitleText: String? = null,
@@ -265,12 +293,10 @@ data class MomoChatPageInspection(
         get() = timeBudgetExceeded || depthBudgetExceeded || nodeBudgetExceeded
 
     val hasStableChatDetailFingerprint: Boolean
-        get() = !inspectionIncomplete && MomoAlternativeFingerprintPolicy.matchesAny(
-            listOf(
-                MomoFingerprintPath("TITLE_COMPOSER_EMOTES", listOf(
-                    hasChatTitleAnchor, hasMessageComposerAnchor, hasMessageEmotesAnchor
-                ))
-            )
+        get() = !inspectionIncomplete && MomoChatDetailFingerprintPolicy.matches(
+            hasChatTitleAnchor, hasToolbarAvatarAnchor, hasMessageComposerAnchor,
+            hasMessageEmotesAnchor, hasCanonicalMessageList, hasMessageEditorGallery,
+            hasMessageLayoutEditorTextInGallery, hasBottomContainer
         )
 
     fun stableKey(): String = when (pageType) {

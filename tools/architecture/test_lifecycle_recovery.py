@@ -134,7 +134,7 @@ class RecoveredDetailSearchTest(unittest.TestCase):
                       "observedTaskLeaseCurrent(binding)", "target.runGeneration == currentRunGeneration()",
                       "binding.matches(snapshot, windowSessionKey(snapshot))",
                       "privateDetailSearchReady(active)",
-                      "matchesMessageReadWindowEvidence", "::isPrivateDetailSearchResultCurrent",
+                      "matchesMessageReadSearchWindowEvidence", "::isPrivateDetailSearchResultCurrent",
                       "PrivateDetailMessageSearchPolicy.hasNoVisibleMessage(initial)",
                       "gesturePolicy.execute(request)", "privateDetailSearchAttemptVisit == visit"):
             self.assertIn(token, search)

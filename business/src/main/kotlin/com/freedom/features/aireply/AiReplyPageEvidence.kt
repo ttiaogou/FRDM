@@ -128,6 +128,18 @@ internal fun hasSameWindowSession(first: ChatPageSnapshot, second: ChatPageSnaps
 internal fun windowSessionKey(snapshot: ChatPageSnapshot): String? =
     collectChatWindowEvidence(snapshot)?.windowSessionKey
 
+/** Ordinary history search needs the canonical message area and same session title, but not
+ * the composer locator. This is observation evidence only and never satisfies send binding. */
+internal fun searchChatWindowEvidence(snapshot: ChatPageSnapshot): ChatWindowEvidence? {
+    val window = snapshot.messageListTarget?.window?.takeIf { it.windowId >= 0 } ?: return null
+    if (snapshot.packageName.isBlank() || window.packageName != snapshot.packageName) return null
+    val title = snapshot.conversationIdentityKey() ?: return null
+    return ChatWindowEvidence(window, title)
+}
+
+internal fun searchChatWindowSessionKey(snapshot: ChatPageSnapshot): String? =
+    searchChatWindowEvidence(snapshot)?.windowSessionKey
+
 internal fun isChatDetailForPackage(snapshot: ChatPageSnapshot, expectedPackage: String): Boolean =
     snapshot.packageName == expectedPackage && snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE
 

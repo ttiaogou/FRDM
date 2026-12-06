@@ -73,8 +73,12 @@ internal class MomoChatPageInspector(
         var hasContactAction = false
         var hasChatTitleAnchor = false
         var hasPeerMessageAvatarAnchor = false
+        var hasToolbarAvatarAnchor = false
         var hasMessageComposerAnchor = false
         var hasMessageEmotesAnchor = false
+        var hasMessageEditorGallery = false
+        var hasMessageLayoutEditorTextInGallery = false
+        var hasBottomContainer = false
         var hasToolbarBackButton = false
         var messageListPath: List<Int>? = null
         var messageListClassName: String? = null
@@ -120,9 +124,13 @@ internal class MomoChatPageInspector(
                         hasAncestorId("appbar_id")
                     val isChatFingerprintCandidate = viewId in setOf(
                         MomoChatPageContract.CHAT_TITLE_VIEW_ID,
+                        MomoChatPageContract.CHAT_TOOLBAR_AVATAR_VIEW_ID,
                         MomoChatPageContract.CHAT_MESSAGE_AVATAR_VIEW_ID,
                         MomoChatPageContract.CHAT_COMPOSER_VIEW_ID,
-                        MomoChatPageContract.CHAT_EMOTES_VIEW_ID
+                        MomoChatPageContract.CHAT_EMOTES_VIEW_ID,
+                        MomoChatPageContract.CHAT_EDITOR_GALLERY_VIEW_ID,
+                        MomoChatPageContract.CHAT_LAYOUT_EDITOR_VIEW_ID,
+                        MomoChatPageContract.CHAT_BOTTOM_CONTAINER_VIEW_ID
                     ) || isToolbarBackCandidate
                     val nodeVisible = isChatFingerprintCandidate && safeBoolean { node.isVisibleToUser }
                     val nodeBounds = Rect()
@@ -137,6 +145,11 @@ internal class MomoChatPageInspector(
                     ) {
                         hasChatTitleAnchor = true
                     }
+                    if (
+                        viewId == MomoChatPageContract.CHAT_TOOLBAR_AVATAR_VIEW_ID &&
+                        normalizedClass == "imageview" && nodeVisible && nodeBoundsValid &&
+                        hasAncestorId("chat_toolbar_menu_container")
+                    ) hasToolbarAvatarAnchor = true
                     if (
                         viewId == MomoChatPageContract.CHAT_MESSAGE_AVATAR_VIEW_ID &&
                         className == "android.widget.ImageView" &&
@@ -160,6 +173,17 @@ internal class MomoChatPageInspector(
                     ) {
                         hasMessageEmotesAnchor = true
                     }
+                    if (viewId == MomoChatPageContract.CHAT_EDITOR_GALLERY_VIEW_ID &&
+                        normalizedClass == "linearlayout" && nodeVisible && nodeBoundsValid
+                    ) hasMessageEditorGallery = true
+                    if (viewId == MomoChatPageContract.CHAT_LAYOUT_EDITOR_VIEW_ID &&
+                        normalizedClass == "relativelayout" &&
+                        nodeVisible && nodeBoundsValid &&
+                        hasAncestorId("message_editor_gallery")
+                    ) hasMessageLayoutEditorTextInGallery = true
+                    if (viewId == MomoChatPageContract.CHAT_BOTTOM_CONTAINER_VIEW_ID &&
+                        safeBoolean { node.isVisibleToUser } && nodeBoundsValid
+                    ) hasBottomContainer = true
                     if (isToolbarBackCandidate &&
                         safeBoolean { node.isClickable } && nodeVisible && nodeBoundsValid
                     ) {
@@ -404,10 +428,14 @@ internal class MomoChatPageInspector(
                         )
                     }
 
-                    // These three stable resource IDs are the complete chat-detail contract.
-                    // Message cards, avatars, recycler contents, and Activity names are not
-                    // prerequisites and therefore cannot block this classification.
-                    if (hasChatTitleAnchor && hasMessageComposerAnchor && hasMessageEmotesAnchor) break
+                    // Stop when any complete, audited chat-detail structure route is present.
+                    // A partial tree still cannot classify: the traversal's truncation flags
+                    // remain part of the shared classifier contract.
+                    if (MomoChatDetailFingerprintPolicy.matches(
+                            hasChatTitleAnchor, hasToolbarAvatarAnchor, hasMessageComposerAnchor,
+                            hasMessageEmotesAnchor, messageListPath != null, hasMessageEditorGallery,
+                            hasMessageLayoutEditorTextInGallery, hasBottomContainer
+                        )) break
 
                     if (path.size >= maxInspectionDepth && childCount > 0) {
                         depthBudgetExceeded = true
@@ -488,8 +516,12 @@ internal class MomoChatPageInspector(
             hasCanonicalMessageList = messageListPath != null,
             hasChatTitleAnchor = hasChatTitleAnchor,
             hasPeerMessageAvatarAnchor = hasPeerMessageAvatarAnchor,
+            hasToolbarAvatarAnchor = hasToolbarAvatarAnchor,
             hasMessageComposerAnchor = hasMessageComposerAnchor,
             hasMessageEmotesAnchor = hasMessageEmotesAnchor,
+            hasMessageEditorGallery = hasMessageEditorGallery,
+            hasMessageLayoutEditorTextInGallery = hasMessageLayoutEditorTextInGallery,
+            hasBottomContainer = hasBottomContainer,
             hasToolbarBackButton = hasToolbarBackButton,
             hasMessageTopTab = hasMessageTopTab,
             messageTopTabSelected = messageTopTabSelected,
@@ -515,8 +547,12 @@ internal class MomoChatPageInspector(
             hasCanonicalMessageList = messageListPath != null,
             hasChatTitleAnchor = hasChatTitleAnchor,
             hasPeerMessageAvatarAnchor = hasPeerMessageAvatarAnchor,
+            hasToolbarAvatarAnchor = hasToolbarAvatarAnchor,
             hasMessageComposerAnchor = hasMessageComposerAnchor,
             hasMessageEmotesAnchor = hasMessageEmotesAnchor,
+            hasMessageEditorGallery = hasMessageEditorGallery,
+            hasMessageLayoutEditorTextInGallery = hasMessageLayoutEditorTextInGallery,
+            hasBottomContainer = hasBottomContainer,
             hasToolbarBackButton = hasToolbarBackButton,
             chatTitleText = chatTitleText,
             chatHeaderDiagnostic = chatHeaderDiagnostic,

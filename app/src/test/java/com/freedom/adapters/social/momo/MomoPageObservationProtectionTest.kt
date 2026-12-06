@@ -403,6 +403,64 @@ class MomoChatPageClassifierTest {
     }
 
     @Test
+    fun recognizesEachAuditedIndependentChatDetailStructurePath() {
+        val paths = listOf(
+            // Main A: exact title and editable composer, without requiring emotes.
+            stableDetailSignals().copy(hasMessageEmotesAnchor = false),
+            // Main B: toolbar avatar and canonical message list; top title/composer may be hidden.
+            stableDetailSignals().copy(
+                hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+                hasMessageEmotesAnchor = false, hasToolbarAvatarAnchor = true,
+                hasCanonicalMessageList = true
+            ),
+            // Bottom A: canonical message list and the exact editor gallery in the same root.
+            stableDetailSignals().copy(
+                hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+                hasMessageEmotesAnchor = false, hasCanonicalMessageList = true,
+                hasMessageEditorGallery = true
+            ),
+            // Bottom B: exact editor layout inside gallery, confirmed bottom container,
+            // and a chat-specific composer/emotes anchor; no top identity anchors required.
+            stableDetailSignals().copy(
+                hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+                hasMessageEmotesAnchor = true, hasMessageLayoutEditorTextInGallery = true,
+                hasBottomContainer = true
+            )
+        )
+        paths.forEach { signals ->
+            assertEquals(MomoChatPageType.CHAT_DETAIL_CANDIDATE, MomoChatPageClassifier.classify(signals))
+            assertEquals(MomoChatPageType.UNKNOWN,
+                MomoChatPageClassifier.classify(signals.copy(inspectionIncomplete = true)))
+        }
+    }
+
+    @Test
+    fun bottomChatDetailPathsRequireExactLocalStructureAndRejectPeerAvatarAsToolbarProof() {
+        val bottomA = stableDetailSignals().copy(
+            hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+            hasMessageEmotesAnchor = false, hasCanonicalMessageList = true,
+            hasMessageEditorGallery = true
+        )
+        assertEquals(MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(bottomA.copy(hasMessageEditorGallery = false)))
+        assertEquals(MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(bottomA.copy(hasCanonicalMessageList = false)))
+        val bottomB = stableDetailSignals().copy(
+            hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+            hasMessageEmotesAnchor = true, hasMessageLayoutEditorTextInGallery = true,
+            hasBottomContainer = true
+        )
+        assertEquals(MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(bottomB.copy(hasBottomContainer = false)))
+        assertEquals(MomoChatPageType.NON_CHAT,
+            MomoChatPageClassifier.classify(bottomB.copy(hasMessageEmotesAnchor = false)))
+        assertEquals(MomoChatPageType.NON_CHAT, MomoChatPageClassifier.classify(
+            stableDetailSignals().copy(hasChatTitleAnchor = false, hasMessageComposerAnchor = false,
+                hasMessageEmotesAnchor = false, hasPeerMessageAvatarAnchor = true,
+                hasCanonicalMessageList = true)))
+    }
+
+    @Test
     fun eachStableAnchorIsRequired() {
         val valid = stableDetailSignals()
         assertEquals(
@@ -413,10 +471,8 @@ class MomoChatPageClassifierTest {
             MomoChatPageType.NON_CHAT,
             MomoChatPageClassifier.classify(valid.copy(hasMessageComposerAnchor = false))
         )
-        assertEquals(
-            MomoChatPageType.NON_CHAT,
-            MomoChatPageClassifier.classify(valid.copy(hasMessageEmotesAnchor = false))
-        )
+        assertEquals(MomoChatPageType.CHAT_DETAIL_CANDIDATE,
+            MomoChatPageClassifier.classify(valid.copy(hasMessageEmotesAnchor = false)))
     }
 
 

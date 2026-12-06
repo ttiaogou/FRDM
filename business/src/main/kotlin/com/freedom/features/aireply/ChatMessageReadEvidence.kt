@@ -22,6 +22,26 @@ internal fun matchesMessageReadWindowEvidence(
 ): Boolean = matchesMessageReadBatchWindowEvidence(batch, expectedWindowSessionKey) &&
     hasSameWindowSession(snapshot, active)
 
+/** Read-only history search evidence; unlike send/OCR binding it does not require a composer
+ * locator. Exact page/session keys and the canonical list locator remain required. */
+internal fun matchesMessageReadSearchWindowEvidence(
+    snapshot: ChatPageSnapshot,
+    batch: ChatMessageBatch,
+    active: ChatPageSnapshot
+): Boolean {
+    val expectedKey = searchChatWindowSessionKey(snapshot) ?: return false
+    val activeKey = searchChatWindowSessionKey(active) ?: return false
+    val sourceList = snapshot.messageListTarget ?: return false
+    val activeList = active.messageListTarget ?: return false
+    return snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+        active.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
+        snapshot.packageName == active.packageName &&
+        snapshot.hasSameWindowIdentity(active) &&
+        sourceList.expectedViewId == activeList.expectedViewId &&
+        sourceList.expectedClassName == activeList.expectedClassName &&
+        expectedKey == activeKey && batch.windowSessionKey == expectedKey
+}
+
 internal fun matchesPrivateMessageReadPageEvidence(
     snapshot: ChatPageSnapshot,
     active: ChatPageSnapshot

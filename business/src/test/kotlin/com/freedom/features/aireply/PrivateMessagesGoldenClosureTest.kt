@@ -2486,6 +2486,16 @@ internal object GoldenRuntimeFailureInjections {
             assertFalse(matchesMessageReadBatchWindowEvidence(batch, null))
             assertFalse(matchesMessageReadBatchWindowEvidence(batch.copy(windowSessionKey = "other"), oldKey))
             assertTrue(matchesMessageReadWindowEvidence(base, batch, base, oldKey))
+            // A selected unread history search uses the exact canonical message-list window
+            // and conversation title; a temporarily absent composer is irrelevant to this
+            // read-only path and does not weaken the strict send/session evidence above.
+            assertTrue(matchesMessageReadSearchWindowEvidence(missingComposer, batch, missingComposer))
+            assertFalse(matchesMessageReadSearchWindowEvidence(
+                missingComposer, batch, missingComposer.copy(chatTitleText = "与Different Contact对话")))
+            assertFalse(matchesMessageReadSearchWindowEvidence(
+                missingComposer, batch, missingComposer.copy(windowGeneration = 7L)))
+            assertFalse(matchesMessageReadSearchWindowEvidence(
+                missingComposer, batch.copy(windowSessionKey = "other-window"), missingComposer))
             assertFalse(matchesMessageReadWindowEvidence(base, batch, newGeneration, oldKey))
             assertFalse(matchesMessageReadWindowEvidence(base, batch, otherContact, oldKey))
         }
