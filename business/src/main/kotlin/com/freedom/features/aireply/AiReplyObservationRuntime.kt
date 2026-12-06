@@ -2092,8 +2092,8 @@ class AiReplyObservationRuntime(
             pageObservationCoordinator.lastPageInspection = inspection
             return
         }
-        // A list BACK may first reveal its verified entry-card surface. Only this
-        // transaction-scoped adapter proof can admit that normal intermediate transition.
+        // The production component return goes directly to inbox. Legacy ports
+        // may expose a read-only intermediate proof; it never grants a second action.
         val verifiedGreetingsReturnIntermediate = hasPendingGreetingsReturnIntent() &&
             ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
             !isSendConfirmationPending() && !isConversationDraftPending() &&
@@ -9306,7 +9306,23 @@ class AiReplyObservationRuntime(
             return
         }
         onLog("收到的招呼任务[RETURN_PENDING]：安全返回意图已建立；保留任务及UI操作权；进入自动返回流程")
-        when (val result = receivedGreetingsTaskFlow.returnForPriorityCheck()) {
+        val generation = currentRunGeneration()
+        val actionGeneration = sessionActionGeneration
+        fun ownerCurrent() = generation == currentRunGeneration() && actionGeneration == sessionActionGeneration &&
+            sessionRunStarted && isAiReplyActive() && receivedGreetingsTaskActive &&
+            awaitingNormalInboxAfterGreetingsReturn && ownsTask(RECEIVED_GREETINGS_TASK_ID)
+        fun sourceCurrent() = ownerCurrent() && !recoveryContext.pending && !userInteractionActive &&
+            !isSendConfirmationPending() && !isConversationDraftPending() && !isSendControlRecoveryPending()
+        val result = receivedGreetingsTaskFlow.returnForPriorityCheck(::ownerCurrent, ::sourceCurrent) { terminal ->
+            scheduler.schedule(0L) {
+                if (ownerCurrent()) handleGreetingsReturnResult(terminal)
+            }
+        }
+        handleGreetingsReturnResult(result)
+    }
+
+    private fun handleGreetingsReturnResult(result: ReceivedGreetingsBackResult) {
+        when (result) {
             ReceivedGreetingsBackResult.BACK_SUBMITTED -> {
                 receivedGreetingsTaskFlow.markReturnRequested()
                 onLog("收到的招呼任务[BACK_SUBMITTED]：返回步骤已受理；等待普通消息列表独立确认")

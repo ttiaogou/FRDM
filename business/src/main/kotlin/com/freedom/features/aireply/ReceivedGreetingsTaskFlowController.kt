@@ -188,6 +188,19 @@ internal class ReceivedGreetingsTaskFlowController(
         else -> executor.returnForPriorityCheck()
     }
 
+    fun returnForPriorityCheck(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+        onTerminal: (ReceivedGreetingsBackResult) -> Unit
+    ): ReceivedGreetingsBackResult = when {
+        !lifecycle.ownsTask() || !ownerCurrent() -> ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
+        !lifecycle.awaitingNormalInboxAfterReturn -> ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        lifecycle.inboxConfirmed -> ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
+        else -> executor.returnForPriorityCheck(
+            { lifecycle.awaitingNormalInboxAfterReturn && !lifecycle.inboxConfirmed && ownerCurrent() },
+            sourceCurrent, onTerminal
+        )
+    }
+
     fun isCompletionReturnIntermediate(): Boolean =
         lifecycle.awaitingNormalInboxAfterReturn && lifecycle.returnRequested &&
             executor.isCompletionReturnIntermediate()

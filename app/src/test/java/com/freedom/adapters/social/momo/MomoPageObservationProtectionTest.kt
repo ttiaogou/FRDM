@@ -148,6 +148,56 @@ class MomoWindowPageFingerprintTest {
     }
 
     @Test
+    fun sharedProfileAndGreetingReturnRequireTheirExactHeaderComponents() {
+        val window = WindowRef("com.immomo.momo", "Profile", 9L, 23)
+        val screen = ScreenRect(0, 0, 720, 1600)
+        val header = screen.copy(bottom = 200)
+        val back = ScreenRect(30, 64, 102, 136)
+        fun node(path: List<Int>, kind: String, id: String, bounds: ScreenRect,
+                 clickable: Boolean = false, label: String? = null) = AccessibilityNodeSnapshot(
+            path = NodePath(path), className = kind,
+            viewId = if (id.isEmpty()) "" else "${window.packageName}:id/$id",
+            text = label, contentDescription = null, bounds = bounds, visible = true, enabled = true,
+            checkable = false, checked = false, clickable = clickable, longClickable = false,
+            scrollable = false, editable = false, selected = false, focused = false,
+            childCount = 0, packageName = window.packageName, windowId = window.windowId
+        )
+        val profile = listOf(
+            node(emptyList(), "android.widget.FrameLayout", "root", screen),
+            node(listOf(0), "android.widget.FrameLayout", "collapsingToolbarLayout", header),
+            node(listOf(0, 0), "android.view.ViewGroup", "toolbar_id", header),
+            node(listOf(0, 0, 0), "android.widget.RelativeLayout", "rl_toolbar", header),
+            node(listOf(0, 0, 0, 0), "android.widget.ImageView", "iv_back", back, true)
+        )
+        val greetings = listOf(
+            node(emptyList(), "android.widget.FrameLayout", "root", screen),
+            node(listOf(0), "android.widget.RelativeLayout", "appbar_id", header),
+            node(listOf(0, 0), "android.view.ViewGroup", "toolbar_id", header),
+            node(listOf(0, 0, 0), "android.widget.ImageButton", "", back, true),
+            node(listOf(0, 0, 1), "android.widget.TextView", "", ScreenRect(120, 60, 420, 150),
+                label = "收到的招呼 (99+)"),
+            node(listOf(0, 0, 2), "android.widget.ImageButton", "ic_toolbar_all_unread", ScreenRect(450, 60, 540, 150), true),
+            node(listOf(0, 0, 3), "android.widget.ImageButton", "ic_toolbar_all_harass", ScreenRect(560, 60, 650, 150), true)
+        )
+        fun tree(nodes: List<AccessibilityNodeSnapshot>) = AccessibilityTreeSnapshot(window, nodes, nodes.size, false)
+        val shared = MomoNavigationController.ReturnSource.PROFILE
+        val handoff = MomoNavigationController.ReturnSource.GREETINGS
+        assertEquals(back, MomoNavigationController.returnTarget(tree(profile), shared, screen)?.bounds)
+        assertEquals(back, MomoNavigationController.returnTarget(tree(greetings), handoff, screen)?.bounds)
+        assertNull(MomoNavigationController.returnTarget(tree(profile), handoff, screen))
+        assertNull(MomoNavigationController.returnTarget(tree(greetings), shared, screen))
+        assertNull(MomoNavigationController.returnTarget(tree(greetings.filterNot { it.text?.contains("收到的招呼") == true }), handoff, screen))
+        val card = listOf(
+            node(emptyList(), "android.widget.FrameLayout", "root", screen),
+            node(listOf(0), "android.widget.LinearLayout", "close_container", header, true, "列表"),
+            node(listOf(0, 0), "android.widget.ImageView", "iv_close_top", back)
+        )
+        assertNull(MomoNavigationController.returnTarget(tree(card), handoff, screen))
+        assertNull(MomoNavigationController.returnTarget(tree(profile + profile.last().copy(
+            path = NodePath(listOf(0, 0, 0, 1)))), shared, screen))
+    }
+
+    @Test
     fun interceptionReturnUsesUniqueLiveHeaderButtonRatherThanArbitraryControl() {
         val window = WindowRef("com.immomo.momo", "ChatSettingActivity", 8L, 23)
         val screen = com.freedom.core.accessibility.api.ScreenRect(0, 0, 720, 1600)

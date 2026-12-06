@@ -270,6 +270,16 @@ interface ChatPagePort {
     fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult =
         ReceivedGreetingsBackResult.REJECTED
 
+    /** Immediate result or GESTURE_IN_FLIGHT; asynchronous terminal delivery is
+     * independent of the final inbox observation. Legacy ports can settle inline. */
+    fun returnFromReceivedGreetingsForPriorityCheck(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+        onTerminal: (ReceivedGreetingsBackResult) -> Unit
+    ): ReceivedGreetingsBackResult =
+        if (!ownerCurrent()) ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
+        else if (!sourceCurrent()) ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        else returnFromReceivedGreetingsForPriorityCheck()
+
     /** Read-only proof of the intermediate greeting card reached by a submitted list BACK. */
     fun isReceivedGreetingsCompletionReturnIntermediate(): Boolean = false
 

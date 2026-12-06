@@ -46,7 +46,6 @@ import com.freedom.core.accessibility.gesture.GestureExecutionListener
 import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
 import com.freedom.core.accessibility.gesture.GestureExecutionStatus
 import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
-import com.freedom.core.accessibility.api.GlobalAccessibilityAction
 import com.freedom.core.accessibility.api.NodePath
 import com.freedom.core.accessibility.query.NodeTreeIndex
 import com.freedom.core.accessibility.api.NodeTarget
@@ -353,9 +352,13 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiNonSearchGestureInFlight: Boolean = false
     @Volatile private var sayHiReturnCommandId: String? = null
     private val sayHiGestureInFlight: Boolean
-        get() = sayHiNonSearchGestureInFlight || receivedGreetingsEntrySearchGestureInFlight || greetingProfile.profileBackInFlight
-    private enum class CompletionBackStage { NONE, LIST_SUBMITTED, CARD_SUBMITTED }
+        get() = sayHiNonSearchGestureInFlight || receivedGreetingsEntrySearchGestureInFlight ||
+            greetingProfile.profileBackInFlight || completionBackCommandId != null
+    private enum class CompletionBackStage { NONE, LIST_SUBMITTED }
     @Volatile private var completionBackStage = CompletionBackStage.NONE
+    @Volatile private var completionBackCommandId: String? = null
+    @Volatile private var completionBackLastActionId: String? = null
+    private var completionBackUnexpectedCard: WindowRef? = null
     private val completionBackRetryGate = MomoCompletionBackRetryGate(SAYHI_DETAIL_BACK_TIMEOUT_MS)
     private val receivedGreetingsEntrySearchController = MomoReceivedGreetingsEntrySearchController()
     private val receivedGreetingsEntryPositionMemory = MomoReceivedGreetingsEntryPositionMemory()
@@ -596,8 +599,19 @@ internal class MomoSocialAdapter(
      * Entry observation reuses the existing inspectors on one live target root. No identity
      * transaction, navigation, business checkpoint, gesture or task lease is touched here.
      */
-    internal fun observeNearbyPage(): NearbyObservation? =
-        rootAccess.withActiveTargetRoot(::observeNearbyRoot)
+    internal fun observeNearbyPage(): NearbyObservation? {
+        val observation = rootAccess.withActiveTargetRoot(::observeNearbyRoot) ?: return null
+        val eligibleReturn = when (val page = observation.page) {
+            is NearbyPage.Profile -> !page.selected && (page.count ?: 0) <= 5
+            is NearbyPage.Dynamic -> page.atBottom
+            is NearbyPage.ListPage -> false
+        }
+        val target = if (eligibleReturn)
+            findPageReturnTarget(MomoNavigationController.ReturnSource.PROFILE, observation.window) else null
+        return observation.copy(returnBounds = target?.bounds).takeIf {
+            accessibilityGateway.isWindowCurrent(observation.window)
+        }
+    }
 
     private fun observeNearbyRoot(root: AccessibilityNodeInfo, window: WindowRef): NearbyObservation? {
         if (observedDialogWindowIdFor(window) != null) return null
@@ -1495,8 +1509,7 @@ internal class MomoSocialAdapter(
             return false
         }
 
-        completionBackStage = CompletionBackStage.NONE
-        completionBackRetryGate.reset()
+        resetCompletionBack()
         resetReceivedGreetingsEntrySearch()
         sayHiAutonomousBrowseController.reset()
         sayHiTraversalState.prepareForListReentry()
@@ -1538,8 +1551,7 @@ internal class MomoSocialAdapter(
     }
 
     override fun beginReceivedGreetingsNavigationTask() {
-        completionBackStage = CompletionBackStage.NONE
-        completionBackRetryGate.reset()
+        resetCompletionBack()
         // The run-local inbox position memory survives this task handoff; only the
         // previous navigation sweep is retired. The next live inbox read revalidates it.
         resetReceivedGreetingsEntrySearch()
@@ -5261,108 +5273,133 @@ internal class MomoSocialAdapter(
         }
     }
 
-    /** Source proof is read-only and uses the existing card fingerprint policy. */
-    override fun isReceivedGreetingsCompletionReturnIntermediate(): Boolean {
-        if (completionBackStage == CompletionBackStage.NONE) return false
-        return inspectSayHiCardListTapTarget() is SayHiCardListTapInspection.Ready
-    }
+    /** The card remains an entry surface, never an authorized second return step. */
+    override fun isReceivedGreetingsCompletionReturnIntermediate(): Boolean = false
 
     override fun receivedGreetingsCompletionReturnSourceFingerprint(): String? {
         receivedGreetingsListWindowIdentity()?.let { return it }
-        if (completionBackStage == CompletionBackStage.NONE) return null
-        val card = inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready ?: return null
-        return MomoWindowPageFingerprint.windowIdentity(card.tree.window, targetPackage, "RECEIVED_GREETINGS_CARD")
+        if (completionBackStage == CompletionBackStage.LIST_SUBMITTED) {
+            val card = inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready
+            if (card != null && accessibilityGateway.isWindowCurrent(card.tree.window)) {
+                val window = card.tree.window
+                if (completionBackUnexpectedCard != window) {
+                    completionBackUnexpectedCard = window
+                    onLog("GREETINGS_RETURN_X01：组件返回后出现非预期入口卡片；保留检查点，禁止卡片退出动作")
+                    runCatching {
+                        diagnostics.recordInput(com.freedom.core.logging.RunIncidentEvidencePolicy.attachPageFaultIngressWindow(
+                            RunDiagnosticInput(
+                                eventType = "GREETINGS_RETURN_X01_UNEXPECTED_CARD",
+                                level = RunLogLevel.WARN, category = RunLogCategory.NAVIGATION,
+                                component = "MomoSocialAdapter",
+                                message = "招呼组件返回未达到普通消息列表；卡片只读复核",
+                                taskId = "AI_REPLY_RECEIVED_GREETINGS", actionId = completionBackLastActionId,
+                                requestGeneration = captureOcrTaskLease()?.runGeneration,
+                                reason = "UNEXPECTED_CARD_AFTER_LIST_RETURN", result = "UNKNOWN"
+                            ), window
+                        ))
+                    }
+                }
+            }
+        }
+        return null
     }
 
     override fun invalidateReceivedGreetingsCompletionReturnEvidence() {
         completionBackRetryGate.invalidateSamples()
     }
 
+    private fun resetCompletionBack() {
+        val command = completionBackCommandId
+        completionBackCommandId = null
+        completionBackLastActionId = null
+        completionBackUnexpectedCard = null
+        completionBackStage = CompletionBackStage.NONE
+        completionBackRetryGate.reset()
+        command?.let { runCatching { gesturePolicy.cancelActive(it, "greeting_handoff_retired") } }
+    }
+
     @Synchronized
-    override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
+    override fun returnFromReceivedGreetingsForPriorityCheck(
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onTerminal: (ReceivedGreetingsBackResult) -> Unit
+    ): ReceivedGreetingsBackResult {
         if (sayHiGestureInFlight || receivedGreetingsEntrySearchGestureInFlight) {
-            completionBackRetryGate.invalidateSamples()
-            onLog("收到的招呼任务返回[GESTURE_IN_FLIGHT]：等待已提交手势终态；未提交BACK")
+            if (completionBackCommandId == null) completionBackRetryGate.invalidateSamples()
+            onLog("收到的招呼任务返回[GESTURE_IN_FLIGHT]：等待手势终态；未提交新返回")
             return ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT
         }
-        // Use one current-window structural proof, not a cached activity or old list target.
-        val listWindow = rootAccess.withActiveTargetRoot { root, window ->
+        val generation = sayHiRunGenerationGuard.capture()
+        val lease = captureOcrTaskLease()
+        fun mayWrite() = ownerCurrent() && sourceCurrent() &&
+            sayHiRunGenerationGuard.isCurrent(generation) && isAiReplyUiOperationOwned() &&
+            isBoundAiReplyUiOperationOwned(lease)
+        fun freshListWindow(): WindowRef? = rootAccess.withActiveTargetRoot { root, window ->
             if (window.packageName == targetPackage && window.windowId >= 0 &&
                 accessibilityGateway.isWindowCurrent(window) &&
                 sayHiAccessibilityInspector.hasReceivedGreetingsListFingerprint(root, targetPackage) &&
                 accessibilityGateway.isWindowCurrent(window)
             ) window else null
         }
-        val nextStage: CompletionBackStage
-        val sourceWindow: WindowRef
-        if (listWindow != null) {
-            // Traversal exhaustion and deferred rows are progress evidence, not
-            // prerequisites for a safe return. An unfinished individual transaction is.
-            if (!sayHiNavigationFlowController.isReceivedListConfirmed() ||
-                sayHiReadOnlyStage != SayHiReadOnlyStage.IDLE ||
-                sayHiSelectedGreeting != null || sayHiPendingVerifiedReturnRow != null ||
-                sayHiPendingNoSendReturnRow != null ||
-                sayHiNavigationFlowController.receivedGreetingsEntryTapPending || sayHiNavigationFlowController.sayHiCardListTapPending ||
-                sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null
-            ) return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
-            val noPendingSendReturn = runCatching {
-                receivedGreetingsSendReturnRepository.loadAll().none {
-                    it.phase == ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED
-                }
-            }.getOrDefault(false)
-            if (!noPendingSendReturn) return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
-            // Persist before submitting BACK, including any deferred rows.
-            if (!runCatching { persistSayHiTraversalCheckpoint() }.isSuccess) {
-                onLog("收到的招呼任务返回[CHECKPOINT_NOT_SAVED]：未保存遍历进度；不提交BACK")
-                return ReceivedGreetingsBackResult.REJECTED
-            }
-            nextStage = CompletionBackStage.LIST_SUBMITTED
-            sourceWindow = listWindow
-        } else {
-            // Only the verified entry-card host reached after a list BACK permits a second step.
-            // Never use an arbitrary profile Activity or an Activity hint as authorization.
-            if (completionBackStage == CompletionBackStage.NONE) {
-                return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
-            }
-            val card = inspectSayHiCardListTapTarget() as? SayHiCardListTapInspection.Ready
-                ?: return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
-            nextStage = CompletionBackStage.CARD_SUBMITTED
-            sourceWindow = card.tree.window
-        }
-        if (sourceWindow.packageName != targetPackage || sourceWindow.windowId < 0 ||
-            !accessibilityGateway.isWindowCurrent(sourceWindow)
-        ) {
+        fun idleSource(): Boolean =
+            sayHiNavigationFlowController.isReceivedListConfirmed() &&
+                sayHiReadOnlyStage == SayHiReadOnlyStage.IDLE &&
+                sayHiSelectedGreeting == null && sayHiPendingVerifiedReturnRow == null &&
+                sayHiPendingNoSendReturnRow == null &&
+                !sayHiNavigationFlowController.receivedGreetingsEntryTapPending &&
+                !sayHiNavigationFlowController.sayHiCardListTapPending &&
+                sessionComponents.inboxIdentity.pendingInboxIdentityCapture == null &&
+                runCatching {
+                    receivedGreetingsSendReturnRepository.loadAll().none {
+                        it.phase == ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED
+                    }
+                }.getOrDefault(false)
+        if (!mayWrite() || !idleSource()) return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        val sourceWindow = freshListWindow() ?: run {
+            receivedGreetingsCompletionReturnSourceFingerprint()
             return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
         }
-        if (sayHiGestureInFlight || receivedGreetingsEntrySearchGestureInFlight) {
-            return ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT
-        }
         val sourceKey = MomoWindowPageFingerprint.windowIdentity(
-            sourceWindow, targetPackage, nextStage.name
+            sourceWindow, targetPackage, CompletionBackStage.LIST_SUBMITTED.name
         ) ?: return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
-        // A different verified forward step (list -> card) is not a retry. A replay
-        // of the same step or a return to the list requires the original timeout
-        // and two fresh, spaced observations of that exact source.
-        val forwardCardStep = completionBackStage == CompletionBackStage.LIST_SUBMITTED &&
-            nextStage == CompletionBackStage.CARD_SUBMITTED
-        if (completionBackStage != CompletionBackStage.NONE && !forwardCardStep &&
+        if (completionBackStage != CompletionBackStage.NONE &&
             !completionBackRetryGate.mayRetry(sourceKey, SystemClock.uptimeMillis())
         ) return ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION
-        val receipt = NavigationTransactionPolicy.submitBack {
-            accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK)
-        }
-        onLog("收到招呼返回动作事实：fact=${receipt.fact}；reason=${receipt.reason}")
-        if (!NavigationTransactionPolicy.requiresDestinationVerification(receipt)) {
-            completionBackRetryGate.invalidateSamples()
-            onLog("收到的招呼任务返回[REJECTED]：系统未受理BACK；保留遍历检查点")
+        if (!runCatching { persistSayHiTraversalCheckpoint() }.isSuccess) {
+            onLog("收到的招呼任务返回[CHECKPOINT_NOT_SAVED]：未保存遍历进度；不提交返回")
             return ReceivedGreetingsBackResult.REJECTED
         }
-        completionBackStage = nextStage
-        // Stop old list-recovery callbacks while this return owns navigation.
-        sayHiSnapshotCoordinator.reset()
-        completionBackRetryGate.onSubmitted(SystemClock.uptimeMillis())
-        onLog("收到的招呼任务返回[BACK_SUBMITTED]：stage=$nextStage；保留遍历检查点，等待独立页面确认")
-        return ReceivedGreetingsBackResult.BACK_SUBMITTED
+        val target = findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS, sourceWindow)
+            ?: return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        val id = "greeting-handoff-return-${java.util.UUID.randomUUID()}"
+        completionBackCommandId = id
+        completionBackLastActionId = id
+        fun current() = completionBackCommandId == id && sayHiRunGenerationGuard.isCurrent(generation)
+        val caller = Thread.currentThread()
+        var submitting = true
+        var inlineResult: ReceivedGreetingsBackResult? = null
+        submitPageReturn(target, id, ::current, {
+            current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow
+        }) { fact ->
+            if (!current()) return@submitPageReturn
+            completionBackCommandId = null
+            val result = if (!NavigationTransactionPolicy.requiresDestinationVerification(
+                    GlobalActionEvidence(fact, "GREETINGS_HANDOFF_RETURN")
+                )) {
+                completionBackRetryGate.invalidateSamples()
+                ReceivedGreetingsBackResult.REJECTED
+            } else {
+                completionBackStage = CompletionBackStage.LIST_SUBMITTED
+                sayHiSnapshotCoordinator.reset()
+                completionBackRetryGate.onSubmitted(SystemClock.uptimeMillis())
+                ReceivedGreetingsBackResult.BACK_SUBMITTED
+            }
+            onLog("收到招呼返回动作事实：fact=$fact；result=$result；等待普通消息列表独立确认")
+            if (Thread.currentThread() === caller && submitting) inlineResult = result
+            else if (ownerCurrent()) onTerminal(result)
+        }
+        submitting = false
+        return inlineResult ?: ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT
     }
 
     @Synchronized
@@ -5405,8 +5442,7 @@ internal class MomoSocialAdapter(
         sayHiStableCandidateKey = ""
         sayHiStableCandidateTarget = null
         sayHiStableCandidateWindow = null
-        completionBackStage = CompletionBackStage.NONE
-        completionBackRetryGate.reset()
+        resetCompletionBack()
         onLog("收到的招呼任务返回[INBOX_CONFIRMED]：普通消息列表已复核；preserveTraversal=$preserveTraversal")
         return true
     }
@@ -8277,8 +8313,7 @@ internal class MomoSocialAdapter(
     private fun resetReceivedGreetingsRunState(reason: String) {
         receivedGreetingsEntryPositionMemory.endRun()
         val newGeneration = sayHiRunGenerationGuard.invalidatePreviousRun()
-        completionBackStage = CompletionBackStage.NONE
-        completionBackRetryGate.reset()
+        resetCompletionBack()
         val previousStage = sayHiReadOnlyStage.name
         val previousGestureInFlight = sayHiGestureInFlight
         val previousEntrySearchInFlight = receivedGreetingsEntrySearchGestureInFlight

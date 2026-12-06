@@ -118,6 +118,37 @@ class BrowseGoldenClosureTest {
     }
 
     @Test
+    fun nearbyReturnAdmissionIsNotExecutionOrDestination() {
+        for (count in listOf(4, 21)) {
+            val f = NearbyFixture()
+            f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+            val tap = f.step(NearbyActionKind.USER_TAP)
+            f.settle(tap)
+            f.attachProfile(tap, count)
+            if (count > 5) {
+                f.settle(f.step(NearbyActionKind.DYNAMIC_TAB))
+                f.dynamic(true)
+            }
+            val back = f.step(NearbyActionKind.BACK)
+            val before = f.diagnostics.size
+            assertFalse(f.settle(back, ActionDispatchFact.ADMITTED))
+            assertEquals(back, f.runtime.pendingAction())
+            assertEquals(before, f.diagnostics.size)
+            f.noAction()
+            assertTrue(f.settle(back, ActionDispatchFact.COMPLETED))
+            assertFalse(f.settle(back, ActionDispatchFact.COMPLETED))
+            assertEquals(1, f.diagnostics.count { it.result == "NEARBY_BACK_ADMITTED" })
+            assertEquals(0, f.diagnostics.count { it.result == "NEARBY_RETURN_CONFIRMED" })
+            f.noAction()
+            f.list()
+            f.noAction()
+            assertEquals(1, f.diagnostics.count { it.result == "NEARBY_RETURN_CONFIRMED" })
+            assertEquals(1, f.actions.count { it.kind == NearbyActionKind.BACK })
+            f.step(NearbyActionKind.LIST_SCROLL)
+        }
+    }
+
+    @Test
     fun nearbyThresholdAndFooterAreExact() {
         for (count in listOf(null, 0, 4, 5, 6, 21)) {
             val f = NearbyFixture()
@@ -264,7 +295,8 @@ class BrowseGoldenClosureTest {
         var generation = 8L
         var page: NearbyObservation? = NearbyObservation(source, NearbyPage.ListPage(viewport, users))
         var now = 100L
-        val runtime = NearbyBrowseRuntime({ page }, { now }, Random(17))
+        val diagnostics = mutableListOf<RunDiagnosticInput>()
+        val runtime = NearbyBrowseRuntime({ page }, { now }, Random(17), diagnostics::add)
         val actions = mutableListOf<NearbyAction>()
         init { runtime.start(generation) }
 

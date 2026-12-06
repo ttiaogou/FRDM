@@ -195,6 +195,18 @@ internal class ReceivedGreetingsTaskExecutor(
             .getOrDefault(ReceivedGreetingsBackResult.REJECTED)
     }
 
+    fun returnForPriorityCheck(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+        onTerminal: (ReceivedGreetingsBackResult) -> Unit
+    ): ReceivedGreetingsBackResult {
+        if (!ownsTask() || !ownerCurrent()) return ReceivedGreetingsBackResult.OWNERSHIP_REJECTED
+        return runCatching {
+            pagePort.returnFromReceivedGreetingsForPriorityCheck(
+                { ownsTask() && ownerCurrent() }, sourceCurrent
+            ) { result -> if (ownsTask() && ownerCurrent()) onTerminal(result) }
+        }.getOrDefault(ReceivedGreetingsBackResult.REJECTED)
+    }
+
     fun isCompletionReturnIntermediate(): Boolean =
         runCatching { pagePort.isReceivedGreetingsCompletionReturnIntermediate() }.getOrDefault(false)
 

@@ -16,7 +16,11 @@ sealed interface NearbyPage {
     data class Dynamic(val viewport: ScreenRect, val atBottom: Boolean) : NearbyPage
 }
 
-data class NearbyObservation(val window: WindowRef, val page: NearbyPage)
+data class NearbyObservation(
+    val window: WindowRef, val page: NearbyPage,
+    /** Adapter-resolved component evidence; business eligibility remains independent. */
+    val returnBounds: ScreenRect? = null
+)
 
 fun interface NearbyBrowsePort {
     /** Null denotes an incomplete, conflicting, stale or unavailable observation. */
@@ -257,7 +261,7 @@ class NearbyBrowseRuntime(
     }
 
     fun settle(action: NearbyAction, fact: ActionDispatchFact): Boolean {
-        if (run != action.run || pending != action) return false
+        if (run != action.run || pending != action || fact == ActionDispatchFact.ADMITTED) return false
         pending = null
         if (fact == ActionDispatchFact.NOT_DISPATCHED) return true
         when (action.kind) {
@@ -282,7 +286,7 @@ class NearbyBrowseRuntime(
                 phase = Phase.WAIT_RETURN
                 record(if (action.dynamicBottom) BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM
                     else BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, action)
-                if (fact == ActionDispatchFact.PLATFORM_ACCEPTED)
+                if (fact == ActionDispatchFact.COMPLETED || fact == ActionDispatchFact.PLATFORM_ACCEPTED)
                     record(BusinessCycleBoundary.NEARBY_BACK_ADMITTED, action)
             }
         }

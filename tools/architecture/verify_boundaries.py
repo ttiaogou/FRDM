@@ -2158,12 +2158,22 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
     )
     greeting_return = require_order(
         adapter, "returnFromReceivedGreetingsForPriorityCheck", "sayHiGestureInFlight",
-        "hasReceivedGreetingsListFingerprint(", "persistSayHiTraversalCheckpoint()",
-        "accessibilityGateway.performGlobalAction(",
+        "hasReceivedGreetingsListFingerprint(", "receivedGreetingsSendReturnRepository.loadAll()",
+        "ReceivedGreetingsSendReturnPhase.SEND_CONFIRMED", "if (!mayWrite() || !idleSource())",
+        "completionBackRetryGate.mayRetry(", "persistSayHiTraversalCheckpoint()",
+        "findPageReturnTarget(MomoNavigationController.ReturnSource.GREETINGS", "completionBackCommandId = id",
+        "submitPageReturn(", "current() && mayWrite() && idleSource() && freshListWindow() == sourceWindow",
+        "if (!current()) return@submitPageReturn", "completionBackCommandId = null",
+        "NavigationTransactionPolicy.requiresDestinationVerification(", "completionBackStage = CompletionBackStage.LIST_SUBMITTED",
+        "completionBackRetryGate.onSubmitted(",
     )
-    for token in ("sayHiAutonomousBrowseController.isFinished()", "sayHiTraversalState.hasDeferredRows"):
+    for token in ("sayHiAutonomousBrowseController.isFinished()", "sayHiTraversalState.hasDeferredRows",
+                  "accessibilityGateway.performGlobalAction(", "CARD_SUBMITTED"):
         if token in greeting_return:
             issues.append(f"Paired task handoff must not require full greetings traversal: {token}")
+    require_order(runtime, "requestGreetingsReturn", "ownsTask(RECEIVED_GREETINGS_TASK_ID)",
+                  "isSendConfirmationPending()", "isConversationDraftPending()", "sourceCurrent()",
+                  "receivedGreetingsTaskFlow.returnForPriorityCheck(", "if (ownerCurrent()) handleGreetingsReturnResult(")
     confirmed = require_order(adapter, "confirmReceivedGreetingsCompletionReturn",
                               "inboxConfirmed", "sayHiTraversalState.suspendTraversal(",
                               "sayHiRunGenerationGuard.invalidatePreviousRun()")

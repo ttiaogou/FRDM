@@ -1711,6 +1711,48 @@ class ReceivedGreetingsTaskFlowControllerTest {
     }
 
     @Test
+    fun queuedHandoffRetainsOriginalTaskUntilTerminalAndIndependentInbox() {
+        val port = SharedGreetingsFlowPagePort().apply { deferBackReceipt = true }
+        val flow = createFlow(port)
+        assertTrue(flow.claimOwnership("start"))
+        assertEquals(ReceivedGreetingsTaskFlowController.StartResult.STARTED, flow.beginFromConfirmedList())
+        assertTrue(flow.requestSafeHandoffReturn())
+        var ownerCurrent = true
+        var sourceCurrent = true
+        val results = mutableListOf<ReceivedGreetingsBackResult>()
+        val deliver: (ReceivedGreetingsBackResult) -> Unit = {
+            results.add(it)
+            if (it == ReceivedGreetingsBackResult.BACK_SUBMITTED) flow.markReturnRequested()
+        }
+        assertEquals(ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT,
+            flow.returnForPriorityCheck({ ownerCurrent }, { sourceCurrent }, deliver))
+        assertFalse(flow.returnRequested)
+        assertTrue(flow.ownsTask())
+        assertEquals(0, port.confirmedReturns)
+        assertFalse(flow.finishVerifiedHandoff())
+        val callback = requireNotNull(port.pendingBackReceipt)
+        assertEquals(ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT,
+            flow.returnForPriorityCheck({ ownerCurrent }, { sourceCurrent }, deliver))
+        assertEquals(1, port.backCalls)
+        callback(ReceivedGreetingsBackResult.BACK_SUBMITTED)
+        assertEquals(listOf(ReceivedGreetingsBackResult.BACK_SUBMITTED), results)
+        assertTrue(flow.returnRequested)
+        assertFalse(flow.finishVerifiedHandoff())
+        assertEquals(0, port.confirmedReturns)
+        assertTrue(flow.confirmCompletionReturn())
+        assertEquals(1, port.confirmedReturns)
+        assertTrue(port.preservedTraversal)
+        assertEquals(ReceivedGreetingsBackResult.WAITING_FOR_PAGE_CONFIRMATION,
+            flow.returnForPriorityCheck({ ownerCurrent }, { sourceCurrent }, deliver))
+        assertEquals(1, port.backCalls)
+        assertTrue(flow.finishVerifiedHandoff())
+        ownerCurrent = false
+        sourceCurrent = false
+        callback(ReceivedGreetingsBackResult.BACK_SUBMITTED)
+        assertEquals(1, results.size)
+    }
+
+    @Test
     fun safeHandoffReturnsWhileStillScanningWithoutFakingTraversalCompletion() {
         val port = SharedGreetingsFlowPagePort()
         val flow = createFlow(port)
@@ -1775,6 +1817,8 @@ class ReceivedGreetingsTaskFlowControllerTest {
 }
 
 private class SharedGreetingsFlowPagePort : ChatPagePort {
+    var deferBackReceipt = false
+    var pendingBackReceipt: ((ReceivedGreetingsBackResult) -> Unit)? = null
     var navigationStarts = 0
     var idleSteps = 0
     var currentListStarts = 0
@@ -1795,6 +1839,22 @@ private class SharedGreetingsFlowPagePort : ChatPagePort {
     override fun beginReceivedGreetingsTaskFromCurrentList(): Boolean {
         currentListStarts++
         return currentListStartAccepted
+    }
+    override fun returnFromReceivedGreetingsForPriorityCheck(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+        onTerminal: (ReceivedGreetingsBackResult) -> Unit
+    ): ReceivedGreetingsBackResult {
+        if (!deferBackReceipt) return super<ChatPagePort>.returnFromReceivedGreetingsForPriorityCheck(
+            ownerCurrent, sourceCurrent, onTerminal)
+        if (!ownerCurrent() || !sourceCurrent()) return ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
+        if (pendingBackReceipt == null) {
+            backCalls++
+            pendingBackReceipt = { result ->
+                pendingBackReceipt = null
+                onTerminal(result)
+            }
+        }
+        return ReceivedGreetingsBackResult.GESTURE_IN_FLIGHT
     }
     override fun returnFromReceivedGreetingsForPriorityCheck(): ReceivedGreetingsBackResult {
         backCalls++

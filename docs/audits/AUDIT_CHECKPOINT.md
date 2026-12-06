@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-D 招呼列表交接与附近浏览返回（CI_PENDING）
+
+- 基线 `d7bd8693028e23e409f26491de8b77cb1ff6391e`，URV-C [47605338311](https://github.com/ttiaogou/FRDM/actions/runs/47605338311) SUCCESS，架构、业务及双 APK 构建通过。按 PP-DEV 条件 CodeQL/发布 SKIPPED，真机 NOT_RUN。
+- T03：现有招呼 owner 持有 checkpoint 与返回意图，公共 GREETINGS 组件定位、物理手势、真实终态后更新 LIST_SUBMITTED。删除 CARD_SUBMITTED 及第二次系统返回；卡片继续是进入列表入口，X01 非预期实际出现时只读、原 incident 入口取证，不授予退出动作。普通 inbox 原独立双快照与租约交接保留。
+- T02：附近资料/动态复用 PROFILE iv_back，保留原 count、footer、child owner、WAIT_RETURN 与原理由重检；派发前再次观测当前组件。ADMITTED 不消费 pending；COMPLETED 记录原 NEARBY_BACK_ADMITTED，列表观测仍独立。B02/B03 原入口补排队、终态、交接和返回确认；现有页面测试补 T02/T03 与卡片负例。
+- 工程 CI_PENDING，真机 NOT_RUN；X01 CONDITIONAL_COMPATIBILITY 尚未真机验证，X02 DEFERRED_EVIDENCE 不阻塞已证实范围施工；E 尚未准入。完整验收依实际提交 CI。
+
 ## URV-C 第二轮 CI 返工（CI_PENDING）
 
 - 提交 `cb0c424b0909fcd8f9c307e43e90c27f386ff47f` 的 [CI 47604772971](https://github.com/ttiaogou/FRDM/actions/runs/47604772971) FAILURE；Groups 2–3 全部 SUCCESS，Group 1 为 307 项中 1 项失败，Group 4 未运行。

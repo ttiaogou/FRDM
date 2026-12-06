@@ -5,8 +5,6 @@ import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.ActionDispatchFact
 import com.freedom.core.accessibility.api.GestureFeedbackIntent
 import com.freedom.core.accessibility.api.GestureSubmission
-import com.freedom.core.accessibility.api.GlobalAccessibilityAction
-import com.freedom.core.accessibility.api.NavigationTransactionPolicy
 import com.freedom.core.accessibility.events.AccessibilityEventType
 import com.freedom.core.accessibility.events.SelfNavigationTransition
 import com.freedom.core.accessibility.gesture.GestureExecutionListener
@@ -89,13 +87,9 @@ internal class NearbyBrowseModeRuntimeAdapter(
             finish(ActionDispatchFact.NOT_DISPATCHED)
             return
         }
-        if (action.kind == NearbyActionKind.BACK) {
-            finish(NavigationTransactionPolicy.submitBack {
-                accessibilityGateway.performGlobalAction(GlobalAccessibilityAction.BACK, action.window, action.id)
-            }.fact)
-            return
-        }
-        val bounds = action.bounds
+        val bounds = if (action.kind == NearbyActionKind.BACK) {
+            port.observe()?.takeIf(action::matches)?.returnBounds
+        } else action.bounds
         val context = gestures.captureContext(action.window, accessibilityGateway.displayMetrics().toGestureCoordinateContext())
         if (bounds == null || bounds.isEmpty || context == null) {
             finish(ActionDispatchFact.NOT_DISPATCHED)
@@ -106,6 +100,8 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
             NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
                 feedbackIntent = GestureFeedbackIntent.NAVIGATION_TAB)
+            NearbyActionKind.BACK -> GestureIntent.Tap(bounds, bounds, 90L,
+                feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
             else -> {
                 val duration = swipeDurationMs()
                 if (duration <= 0L) {
@@ -121,7 +117,10 @@ internal class NearbyBrowseModeRuntimeAdapter(
             gestures.execute(request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean =
                     receipt.isPending(commandId) && canWrite() && accessibilityGateway.isWindowCurrent(action.window) &&
-                        port.observe()?.let(action::matches) == true
+                        port.observe()?.let { observed ->
+                            action.matches(observed) &&
+                                (action.kind != NearbyActionKind.BACK || observed.returnBounds == bounds)
+                        } == true
 
                 override fun onResult(result: GestureExecutionResult) {
                     if (receipt.claimResult(result)) finish(result.dispatchFact)
