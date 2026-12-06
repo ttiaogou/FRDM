@@ -108,4 +108,75 @@
 - B-38 `NodeSelector.matches` 实际搜索消费者为 `NodeTreeIndex.kt:249` 与 `NodeLocatorCandidateBuilder.kt:97,213`；诊断消费者 `NodeSelectorExplainer.kt:43` 经 `NodeSelector.criteria()` 收集逐条件 matched/cumulative/near-miss，而 `MomoSayHiAccessibilityInspector.kt:214` 以该结果输出只读诊断。`matches` 是短路布尔路径，`criteria` 是需完整逐条件计数的诊断路径，不是纯重复可直接删一份。测试 `NodeQueryProtectionTest.kt:399–417` 对常见捕获/未捕获文本保护两者等价；仍需覆盖所有字段、anyOf/noneOf、短路/查询预算及诊断统计，P5只能抽取共享逐字段谓词且保留各自遍历/输出合同，不合并diagnostic scan与生产查找。
 - B-42 `MomoChatSampleArchiveDataStore.packageVerifiedArchive` 唯一正常封存生产接线到 `MomoChatSampleArchivePackager.packageVerifiedArchive`；同一DataStore的 `recoverPendingRuns` 到 `SessionSampleArchiveRecovery.recoverPendingRuns` 是异常恢复生产接线。两个 writer 都进行manifest目录校验、磁盘空间检查、递归写ZIP及封存完整性核验，但生命周期不同：正常路径直接发布目标ZIP并失败删除；恢复路径写临时ZIP、备份/原子替换、重验后才删原目录并清owner marker，还处理先前已发布archive与活动run。结论为 P5 复用底层目录写入/校验事实候选，保留各自事务外壳、owner marker、备份/恢复及原始目录清理次序，不删除两个有效入口。现有 `RunDiagnosticsStabilityTest.kt` 的 `SessionSampleArchiveIntegrityTest` 与 `SessionSampleArchiveRecoveryTest` 验证共享manifest/完整性、旧进程、近期unowned、已发布ZIP和恢复清理；正常`packageVerifiedArchive`直接成功闭环覆盖仍须确认。
 - 最新映射提交 `634382912ebd758f88eace05fbadad2a9ebf1e1c` 已推送且远端回读一致；Freedom CI `47660571901` SUCCESS，架构/资源、六个测试任务/结果门禁、两APK及适用签名成功，CodeQL/发布按条件跳过。此CI验证当前提交，不改变P0审计未完成结论。
+- B-43 生产调用路径已读回：`FreedomAccessibilityService.addLog/addDiagnosticLog:329–343` → `MomoSocialAdapter.recordRuntimeLog` → `MomoChatSessionSampleStore.recordRuntimeLog:209`；后者仅在本地sample仍接收记录且 `diagnosticRunId == null` 时追加有界、脱敏JSONL fallback，配对canonical run不会重复入库。需核对所有新建sample是否仍允许无canonical run ID后再裁决删除。JSON/TXT/XML样本节点树有独立导出格式/预算，不因诊断ZIP另含统一树而删除历史证据。
+- B-44 当前 `RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence` 由 `RunIncidentEvidenceStore`关联/复核及 `AppCompositionRoot`截图/节点树现场只读取证消费；规则要求producer声明、真实目标包、window ID、generation相容及具体触发类型允许缺Activity的真实现场证据，consumer仍比对当前窗口/代次并拒绝错窗。单测 `RunDiagnosticsStabilityTest.kt:75–81` 覆盖缺来源、换代次、错action/task和UNKNOWN结果。此为只读取证，不是动作或页面授权；状态为 KEEP/REUSE，不伪造Activity或放宽写权。
+- B-45 `RunIncidentAiExport` 为 `internal object`；`writeSelectedRun`只有定义及3处稳定性测试，没有应用生产caller。`Selection`仍由`writeSealedRun`实现筛选；wrapper另要求非空筛选、同run、已封存源、目的目录位于sealed源外且不存在，再创建不修改canonical index/时间线的外部视图。不能只凭无生产调用删除测试或安全约束；P5先确认该受测内部能力是否保留，如退役wrapper则将正负合同迁移到唯一剩余入口后，再检查Selection功能无独立用户/调用合同。
+- B-41 增量核验：`MonitorStore.addLog`仍在 `MonitorStore.kt:378` 对未类型化历史日志调用 `RunDiagnosticsManager.recordLog`，后者 `RunDiagnosticsManager.kt:466–472` 调用 `RunLogBudgetPolicy.toEvent`；有结构化来源的producer则经 `recordInput/recordTypedInput` (`RunDiagnosticsManager.kt:518–532,617–661`)。所以 `recordLogWithOrigin/toEvent` 仍有生产兼容消费者，不可直接删；P5按producer迁移结构输入后再重查，保留历史schema v1和 `LogTextFormatter` 展示。诊断reason文案不应反向成为新业务控制输入。
+- 最新映射提交 `634382912ebd758f88eace05fbadad2a9ebf1e1c` 已推送且远端回读一致；Freedom CI `47660571901` SUCCESS，架构/资源、六个测试任务/结果门禁、两APK及适用签名成功，CodeQL/发布按条件跳过。此CI验证当前提交，不改变P0审计未完成结论。
+
+### B-01—B-51 当前处置目的地矩阵（P0仍待最终证据闭环）
+
+这里把执行计划 §5 的预裁决与第1—8轮逐项材料转成当前施工目的地；相应基线行号见 `evidence/B1-checkpoint.txt` 至 `B8-checkpoint.txt`，当前标识符位置索引见 `/tmp/hta-p0-b51-map-ascii.tsv`。此表是按当前代码/旧证据建立的工作裁决，不代表任何代码已退役；标“条件”或“阻塞”表示要在指定批次满足先决证据，不能把候选作删除授权。
+
+| 编号 | 目的地 | 当前裁决 | 核销前剩余条件 |
+|---|---|---|---|
+| B-01 | P1/P2 | MOVE | 逐点区分12个恢复gate调用的主准入/正常访问/真正恢复；测试恢复缺证据仍拒绝 |
+| B-02 | P2 | MOVE | 普通搜索与身份/发送绑定分离；核对全部ChatPageSnapshot/窗口消费者 |
+| B-03 | P2 | MOVE | 阅读/绑定/发送/异步回调分层；错ID、换行、跨代与未确认发送负例 |
+| B-04 | P1 | MOVE/REMOVE_DUP | 证明冷启动详情只读，正式入口/手动已授权/恢复三路仍成立 |
+| B-05 | P2 | REMOVE_DUP | 迁移两处真实消费者并保持替代结构主备路径和夹具等效 |
+| B-06 | P1/P4 | MOVE | 所有业务许可逐调用迁移，不删真实命令/媒体目标安全 |
+| B-07 | P1 | MOVE | 归属与触摸暂停分离，保留用户触摸动作拦截 |
+| B-08 | P1 | 条件RETIRE_UNUSED | 清点hook及无参schedule的生产、测试、函数引用；等效迁移fixture |
+| B-09 | P2 | 条件RETIRE_UNUSED | 证明三转发无独立外部/模块合同；保留offscreen locator语义 |
+| B-10 | P3 | KEEP+MOVE | 保留共享PersonalDynamicVisit；采集ID与动态访问来源契约实测等效 |
+| B-11 | P3 | BLOCKED/规则冲突 | X02系统BACK与现行02/04冲突；需真实关闭组件/最终授权，禁止扩例外 |
+| B-12 | P3 | REUSE/条件退役 | `permitsIdentityProfileScroll` 为生产使用；旧pending permit全调用核验后再删 |
+| B-13 | P2 | MOVE | 保留唯一close_container/列表、稳定位置及动作实时授权 |
+| B-14 | P1 | MOVE | 保留真窗口代次/旧坐标失效；不得将窗口变化等同主租约撤销 |
+| B-15 | P1 | 条件RETIRE_UNUSED | 清点override/测试hook与页面选择恢复；停止标记/持久checkpoint负例 |
+| B-16 | P1/P4 | 条件RETIRE_UNUSED | 迁移所有2/3/4/5参实现和fixture；首段实际平台回执不退化 |
+| B-17 | P1 | KEEP/待安全裁决 | 先证明续段撤权与平台释放契约；不改手势算法/轨迹/安全释放 |
+| B-18 | P4 | MOVE/安全边界待核 | 允许仅已授权、真实且安全的弹窗局部关闭；敏感/未知仍拒绝 |
+| B-19 | P4 | MOVE | 区分未派发/未知/真实执行；预算及不可重放回执保护 |
+| B-20 | P4 | MOVE | 迁移所有字符串控制流consumer至结构化事实；未知遮挡不放行 |
+| B-21 | P2 | MOVE | 缺输入区时只允许合法身份观察；身份、会话、窗口负例不变 |
+| B-22 | P1/P2 | REUSE/MOVE | 保留主入口识别和实际需要的语义薄层；陈旧/错窗不可保持 |
+| B-23 | P2/P5 | 条件RETIRE_UNUSED | 按ChatMessagePort/ChatDraftSendPort真实类型核查各重载及全部fixture |
+| B-24 | P4 | MOVE | 结构化区分撤销未派发与已执行取消，不按reason字符串重放 |
+| B-25 | P2 | REMOVE_DUP/MOVE | 等效合并同步前置Activity检查；保留异步/最终派发新鲜目标复核 |
+| B-26 | P1/P3 | KEEP/MOVE待证 | 先证上游所有冷启动/恢复来源的严格fingerprint与task id约束 |
+| B-27 | P4 | 方法级条件退役 | 保留生产selector inspect、目录确认和owned targets；测试等效迁移 |
+| B-28 | P4 | MOVE | 正常业务缺Activity仍须真实新图/基线/追加图片行，UNKNOWN不得成功 |
+| B-29 | P1/P4 | BLOCKED/MOVE待证 | 页面指纹受保护；授权范围外Activity/视频身份改变需独立裁决 |
+| B-30 | P4 | REUSE/REMOVE_DUP | 共享RecoveryScheduler读退避值；保持500–30000ms原序列和settle节律 |
+| B-31 | P4 | MOVE | 安全目标失败改结构化事实，维持3次预算、双样本重启及序列化 |
+| B-32 | P1/P5 | KEEP，重复时复用 | 证实同一checkpoint/observation重复裁决才移除一层；双样本不变 |
+| B-33 | P4 | 条件RETIRE_UNUSED | 除已确认唯一生产调用外查全入口与测试；缺root仍等待重检 |
+| B-34 | P4/P5 | MOVE | 迁移producer消费到结构化真实动作/触摸，保留未知和原日志schema |
+| B-35 | P4/P5 | 条件RETIRE_UNUSED | 核对替代feed snapshot/位置确认和外部合同后才能删接口/DTO |
+| B-36 | P5 | KEEP/BLOCKED | 旧service binder、AIDL及manifest action仍活动；兼容/版本授权未解除 |
+| B-37 | P5 | 方法级条件退役 | 只可清理已证无生产消费者的TaskPolicy成员，不删registry/实际合同 |
+| B-38 | P5 | REUSE/REMOVE_DUP候选 | 共享criterion谓词但保留短路查找、完整诊断计数/预算/输出 |
+| B-39 | P5 | KEEP/REUSE待证 | 各自单窗、多窗、路径、UI展开/隐藏与命中合同先对比 |
+| B-40 | P5 | 条件RETIRE_UNUSED | 只清旧全屏方法/专用状态；保留单节点、交互可视化及层级/快照 |
+| B-41 | P5 | MOVE/KEEP | 逐producer核结构事件；保留历史schema v1、展示formatter与预算 |
+| B-42 | P5 | 复用ZIP写入/验证候选 | 只合并相同目录打包事实，保留正常与crash-recovery事务外壳 |
+| B-43 | P5 | KEEP/条件退役 | 当前service→sample store仅对`diagnosticRunId == null`保留旧样本日志fallback；paired canonical run不重复；证明无unpaired sample合同前KEEP |
+| B-44 | P1/P5 | KEEP/REUSE | window-only证据由root及evidence store消费；缺Activity仅在生产事件身份够强时允许只读取证，其余仍拒绝 |
+| B-45 | P5 | KEEP/条件退役 | 无生产调用但筛选视图保持sealed源不变且有测试；确认无支持合同并迁移验证后再删wrapper |
+| B-46 | P4 | REUSE/MOVE | 共享事实扫描不升格普通探测为安全放行；保留完整性/真实目标 |
+| B-47 | P2/P5 | REMOVE_DUP/REUSE | 共用规范化/词表但保留精确与宽匹配差异和正文安全夹具 |
+| B-48 | P5 | 方法级条件退役 | `reconcileWithTokens`主链保留；选择器整个文件删除单独受限 |
+| B-49 | P5 | 条件RETIRE_UNUSED | 当前UI按包名下载；确认旧包装/常量无外部合同及测试用途 |
+| B-50 | P5 | KEEP | 设置/URI/codec升级迁移及用户数据兼容不能按死代码删除 |
+| B-51 | P5 | KEEP/BLOCKED | 六资源无生产引用但整文件删除需单独授权；保留现存负例与冻结清单 |
+
+- B-43 生产调用路径已读回：`FreedomAccessibilityService.addLog/addDiagnosticLog:329–343` → `MomoSocialAdapter.recordRuntimeLog` → `MomoChatSessionSampleStore.recordRuntimeLog:209`；后者仅在本地sample仍接收记录且 `diagnosticRunId == null` 时追加有界、脱敏JSONL fallback，配对canonical run不会重复入库。需核对所有新建sample是否仍允许无canonical run ID后再裁决删除。JSON/TXT/XML样本节点树有独立导出格式/预算，不因诊断ZIP另含统一树而删除历史证据。
+- B-44 当前 `RunIncidentEvidencePolicy.hasWindowOnlyTriggerEvidence` 由 `RunIncidentEvidenceStore`关联/复核及 `AppCompositionRoot`截图/节点树现场只读取证消费；规则要求producer声明、真实目标包、window ID、generation相容及具体触发类型允许缺Activity的真实现场证据，consumer仍比对当前窗口/代次并拒绝错窗。单测 `RunDiagnosticsStabilityTest.kt:75–81` 覆盖缺来源、换代次、错action/task和UNKNOWN结果。此为只读取证，不是动作或页面授权；状态为 KEEP/REUSE，不伪造Activity或放宽写权。
+- B-45 `RunIncidentAiExport` 为 `internal object`；`writeSelectedRun`只有定义及3处稳定性测试，没有应用生产caller。`Selection`仍由`writeSealedRun`实现筛选；wrapper另要求非空筛选、同run、已封存源、目的目录位于sealed源外且不存在，再创建不修改canonical index/时间线的外部视图。不能只凭无生产调用删除测试或安全约束；P5先确认该受测内部能力是否保留，如退役wrapper则将正负合同迁移到唯一剩余入口后，再检查Selection功能无独立用户/调用合同。
+- B-41 增量核验：`MonitorStore.addLog`仍在 `MonitorStore.kt:378` 对未类型化历史日志调用 `RunDiagnosticsManager.recordLog`，后者 `RunDiagnosticsManager.kt:466–472` 调用 `RunLogBudgetPolicy.toEvent`；有结构化来源的producer则经 `recordInput/recordTypedInput` (`RunDiagnosticsManager.kt:518–532,617–661`)。所以旧字符串入口仍有生产兼容消费者，不可直接删；P5按producer迁移结构输入后再重查，保留历史schema v1和 `LogTextFormatter` 展示。诊断reason文案不应反向成为新业务控制输入。
+- 提交 `6c77ec28c25902cb10d9e696a5f8c668c11c8bc1` 的 CI `47661061705` SUCCESS：架构/资源、完整Gradle测试/结果门禁、两APK及适用签名成功；CodeQL/发布条件跳过。没有生产代码改动或真机验证。
+
+最终P0裁决尚未完成：上述矩阵仍有多项引用/合同/测试条件未闭合，故“条件退役”不等于准许越过保护范围删除。
 - 本文件为专项滚动接续入口，不替代 docs/audits 下治理四件套；实际施工时按现行治理规则更新权威台账，避免另立长期平行账本。
