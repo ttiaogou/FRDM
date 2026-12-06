@@ -31,6 +31,17 @@
 
 ## P0/B9 全仓候选符号反查增量（IN_PROGRESS，2026-12-06）
 
+### P0/B9 文件补充核验：观测与校准展示（核验树 `a281722e70559f7cb6313e34c94d719bf6272426`）
+
+| 文件 | 当前处置 | 调用、测试与职责证据 | 边界/剩余项 |
+|---|---|---|---|
+| `app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventFormatter.kt` | REVIEWED / KEEP / REUSE | `AndroidAccessibilityEventForwarder` 使用 `rawEventName`；`AndroidAccessibilityEventPipeline` 使用事件名、友好描述及源节点格式；`AndroidAccountBrowseWorkflow` 与 `AccountBrowseModeRuntimeAdapter` 共用 `sourceDetails`。`AndroidPageObservationProtectionTest.kt` 覆盖系统未提供坐标、节点 bounds/能力和“bounds 不是手指坐标”；`tools/architecture/test_observability.py` 明确要求 Workflow 和 Runtime Adapter 复用同一格式器。 | 仅为不可变源证据和事件展示格式；不能用格式化文本作页面准入、命中坐标或实际触摸证据。没有可替代的重复 formatter 证据，保留。 |
+| `app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt` | REVIEWED / KEEP / REUSE | `AppCompositionRoot` 唯一构造并接入控制器；`FreedomAccessibilityService` 注册开始校准 action，`GestureCalibrationUiController` 是受控 UI 发起者，`GestureCalibrationPresentationPort` 定义 action 合同。控制器复核 Freedom 包、校准区域 bounds、运行上下文与忙状态，只调用共享 Gesture Host/API 并消费平台终态；`test_gesture_safety.py` 保护不依赖 Service、不直接构造 `GestureDescription`。 | 这是 Freedom 内部设备校准事务，有独立的校准区域和完成广播，不属于业务任务准入；其 GestureTuning 参数和用户校准契约保持不动。 |
+| `app/src/main/java/com/freedom/adapters/accessibility/android/InspectorSearchBarView.kt` | REVIEWED / REUSE | 唯一 UI 类分别被 `NodeHierarchyOverlay`、`NodeBoundsHighlightOverlay` 实例化；两者接收 query/regex/attribute 回调并自行维护搜索投影。`test_page_observation.py` 检查同一组件复用、两处接线和页面检查限制。 | 该类只持有搜索控件局部输入/选择状态，不拥有节点遍历、选择结果或页面授权；不另复制同类搜索栏。 |
+| `app/src/main/java/com/freedom/adapters/accessibility/android/FloatingRunLogWindow.kt` | BLOCKED（整文件退役范围） | 当前生产源码没有引用；`tools/architecture/test_lifecycle_recovery.py` 与 `test_observability.py` 均明确断言该窗口不可从主 `MonitorOverlay` 到达。文件仍含独立 overlay 生命周期/轮询实现，不能把“当前无调用”当作整文件删除授权。 | 按执行计划 §2，整文件删除需单独授权；本轮不改、不伪称已退役。候选仅记录，未来若获授权须核查 Manifest/反射/外部入口并迁移适用生命周期负例后整体删除。 |
+
+本批仅补充 P0 审计记录；没有生产源码、测试、构建配置或规范变更。上表仅核销这四个文件的全文及直接引用范围，不减少全仓 PARTIAL/FULL_TEXT 计数，也不关闭任何 B 编号或 STG 对象。
+
 - 接续核验：本地 `PP-DEV`、`origin/PP-DEV` 与 GitHub 远端分支均为 `26cefa0ab848cf75d49cbd1865e2e57a03991559`；工作区在本次检查前干净。该检查点提交的 CI `47659379623` 已 SUCCESS：架构/资源检查、完整 Gradle 测试及结果门禁、Freedom/OCR 两 APK 构建及适用签名检查成功；CodeQL/发布按 workflow 条件跳过。此 CI 不证明未施工的 HTA 行为或真机结果。
 - 早期候选提取使用 Unicode `\b`，会漏掉直接邻接中文的源码标识符，原 `/tmp/hta-p0-b-symbol-locations.tsv` 的60/57计数已废弃、不用于裁决。改用 ASCII 标识符边界重扫执行计划 §5，生成 `/tmp/hta-p0-b51-map-ascii.tsv`：51项均有对应记录，124个候选词在当前跟踪树逐条定位。候选含部分通用类型名称，不等同124项不同旧实现；该索引可导航定义、生产/测试及部分构建引用，含注释和类型词法命中，须逐项回读真实调用上下文。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
 - 索引已具体确认若干候选并与实际接线核对：`SocialBrowsePort.inspectFeedReturn` 只有接口 `business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt:257` 与 override `app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt:1508` 两个代码引用；目前仍须完整核对替代调用链和外部合同后才可退役。`TaskPolicy` 实际生产消费点在 `AiReplyDraftCoordinator`，两个策略和 registry 仍在生产接线；条目中拟退役成员不得外推成删除整个策略体系。`AndroidGestureDispatcher` 由 `AndroidAccessibilityGateway` 建立为实际平台实现，`GestureExecutionCoordinator` 是队列/租约事实消费方，不能只用 Runtime 测试代替平台段验证。B-08/B-15 的 adapter hook、实际 `RunSessionCoordinator` 服务连接路由及“不调用 adapter connected hook”的保护断言已在上文逐项记录。
