@@ -37,7 +37,7 @@ internal object RunIncidentAiExport {
                 (incidentId == null || incidentId == incident)
     }
 
-    /** The default invocation produces a view for this sealed run only. */
+    /** The default invocation produces the canonical view; filtered views require a fresh external directory. */
     fun writeSealedRun(
         directory: File, runId: String, startedAt: Long, finishedAt: Long,
         mode: String, result: String, selection: Selection = Selection(),
@@ -46,6 +46,21 @@ internal object RunIncidentAiExport {
         require(directory.isDirectory && directory.name == runId)
         val output = outputDirectory
         val canonical = selection == Selection() && output == File(directory, "ai_evidence")
+        if (!canonical) {
+            require(selection != Selection()) { "A filtered export must specify at least one filter" }
+            require(selection.runId == null || selection.runId == runId) {
+                "Selection cannot leave the source run"
+            }
+            check(File(directory, "diagnostic_manifest.json").isFile) {
+                "Only a sealed run can be selectively indexed"
+            }
+            val source = directory.canonicalFile
+            val destination = output.canonicalFile
+            require(destination != source && !destination.path.startsWith(source.path + File.separator)) {
+                "Selection output must stay outside the sealed source"
+            }
+            require(!destination.exists()) { "Selection output already exists" }
+        }
         // Relative paths always point at the same immutable source run, including
         // independently exported filtered views outside the sealed source tree.
         val sourcePrefix = output.toPath().toAbsolutePath().normalize()
@@ -765,34 +780,6 @@ not capture completeness. A reference-only callback is not an attached image.
             .put("unparseableTimelineRows", parseFailures)
             .put("selection", selectionJson(selection))
             .put("files", files), "manifest", runId).toString())
-    }
-
-    /**
-     * The original sealed AI index is immutable to any selection request.
-     * A bounded sibling view retains relative references to the one source run.
-     */
-    fun writeSelectedRun(
-        directory: File, runId: String, startedAt: Long, finishedAt: Long,
-        mode: String, result: String, selection: Selection, destination: File
-    ): File {
-        require(selection != Selection()) { "A filtered export must specify at least one filter" }
-        require(selection.runId == null || selection.runId == runId) {
-            "Selection cannot leave the source run"
-        }
-        check(File(directory, "diagnostic_manifest.json").isFile) {
-            "Only a sealed run can be selectively indexed"
-        }
-        // A filtered view must never modify an already sealed run (including
-        // its manifest hashes). The caller owns an external temporary directory.
-        val source = directory.canonicalFile
-        val output = destination.canonicalFile
-        require(output != source && !output.path.startsWith(source.path + File.separator)) {
-            "Selection output must stay outside the sealed source"
-        }
-        require(!output.exists()) { "Selection output already exists" }
-        writeSealedRun(directory, runId, startedAt, finishedAt, mode, result,
-            selection = selection, outputDirectory = output)
-        return output
     }
 
     /** Only attach actual OCR/screenshot producer callbacks, never proximity guesses. */

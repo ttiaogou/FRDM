@@ -5052,8 +5052,9 @@ class D02RIncidentExportTest {
         // The canonical AI index is not itself the diagnostic seal. Preserve the
         // existing selected-export guard and provide the same seal fixture as writeRun.
         File(dir, "diagnostic_manifest.json").writeText("""{"schemaVersion":1}""")
-        val selected = RunIncidentAiExport.writeSelectedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED",
-            RunIncidentAiExport.Selection(incidentId = "incident-1"), File(folder.root, "late-selection"))
+        val selected = File(folder.root, "late-selection")
+        RunIncidentAiExport.writeSealedRun(dir, dir.name, 40_000L, 120_000L, "AI", "STOPPED",
+            selection = RunIncidentAiExport.Selection(incidentId = "incident-1"), outputDirectory = selected)
         val pointers = File(selected, "timeline.jsonl").readLines().map { JSONObject(it).getLong("sequence") }
         assertEquals(listOf(1L, 3L), pointers)
         val index = JSONObject(File(selected, "incident_index.jsonl").readLines().single())
@@ -5078,9 +5079,9 @@ class D02RIncidentExportTest {
         val canonical = File(dir, "incidents/incident-2/incident.json").readText()
         val originalIndex = File(dir, "ai_evidence/incident_index.jsonl").readText()
         val selection = RunIncidentAiExport.Selection(incidentId = "incident-2", taskId = "private")
-        val filtered = RunIncidentAiExport.writeSelectedRun(
-            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection,
-            File(folder.root, "selected-view"))
+        val filtered = File(folder.root, "selected-view")
+        RunIncidentAiExport.writeSealedRun(
+            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection, filtered)
         assertTrue(filtered.isDirectory)
         assertFalse(filtered.canonicalPath.startsWith(dir.canonicalPath + File.separator))
         assertTrue(File(filtered, "incident_index.jsonl").readText()
@@ -5113,10 +5114,9 @@ class D02RIncidentExportTest {
             runId = dir.name, sinceEpochMs = 1_200L, untilEpochMs = 1_200L,
             taskId = "private", incidentId = incident.name
         )
-        val filtered = RunIncidentAiExport.writeSelectedRun(
-            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection,
-            File(folder.root, "combined-selection")
-        )
+        val filtered = File(folder.root, "combined-selection")
+        RunIncidentAiExport.writeSealedRun(
+            dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED", selection, filtered)
         val selectedIncident = JSONObject(File(filtered, "incident_index.jsonl").readLines().single())
         val selectedEvent = JSONObject(File(filtered, "timeline.jsonl").readLines().single())
         assertEquals(incident.name, selectedIncident.getString("incidentId"))
@@ -5125,6 +5125,40 @@ class D02RIncidentExportTest {
             File(filtered, selectedEvent.getString("sourcePath")).canonicalFile)
         assertEquals(sealedFiles, dir.walkTopDown().filter(File::isFile)
             .associate { it.relativeTo(dir).path to it.readBytes().toList() })
+    }
+
+    @Test fun filteredViewEntryRetainsAllSourceAndDestinationGuards() {
+        val dir = writeRun(folder.root)
+        val selection = RunIncidentAiExport.Selection(incidentId = "incident-2")
+        val before = dir.walkTopDown().filter(File::isFile)
+            .associate { it.relativeTo(dir).path to it.readBytes().toList() }
+
+        assertFalse(runCatching {
+            RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED",
+                selection = RunIncidentAiExport.Selection(), outputDirectory = File(folder.root, "empty-selection"))
+        }.isSuccess)
+        assertFalse(runCatching {
+            RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED",
+                selection = selection.copy(runId = "other-run"), outputDirectory = File(folder.root, "wrong-run"))
+        }.isSuccess)
+        assertFalse(runCatching {
+            RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED",
+                selection = selection, outputDirectory = File(dir, "nested-selection"))
+        }.isSuccess)
+        assertFalse(runCatching {
+            RunIncidentAiExport.writeSealedRun(dir, dir.name, 1_000L, 1_900L, "AI", "STOPPED",
+                selection = selection, outputDirectory = folder.newFolder("existing-selection"))
+        }.isSuccess)
+        assertEquals(before, dir.walkTopDown().filter(File::isFile)
+            .associate { it.relativeTo(dir).path to it.readBytes().toList() })
+
+        val unsealedRoot = folder.newFolder("unsealed-root")
+        val unsealed = writeRun(unsealedRoot)
+        assertTrue(File(unsealed, "diagnostic_manifest.json").delete())
+        assertFalse(runCatching {
+            RunIncidentAiExport.writeSealedRun(unsealed, unsealed.name, 1_000L, 1_900L, "AI", "STOPPED",
+                selection = selection, outputDirectory = File(folder.root, "unsealed-selection"))
+        }.isSuccess)
     }
 
     @Test fun evidenceExportRejectsWrongBatchAndPreservesActionIdentity() {

@@ -755,7 +755,7 @@
 
 ## P5 批次 3：共享节点选择字段谓词、保留双执行合同（B-38）
 
-- 状态：已提交并推送 `7a8c9a5f75725bad21380141993191c62d4be872`；`:core:test`及边界检测通过，提交SHA对应完整CI待确认。
+- 状态：已提交并推送 `7a8c9a5f75725bad21380141993191c62d4be872`；`:core:test`及边界检测通过，其CI run `47703589512`因B-42后续提交触发并发取消；B-42后代CI覆盖本批，结果待定。
 - 定向核查：生产短路查找由`NodeTreeIndex`、`NodeLocatorCandidateBuilder`消费；完整逐字段matched/cumulative/near-miss诊断由`NodeSelectorExplainer`消费，经`criteria()`生成。二者遍历、预算、输出与短路/统计语义有意不同，未合并诊断与查询执行器。
 - 共享与保护：在既有`NodeSelector`中将所有原子字段比较收敛为单一内联谓词，`matches`仍以原字段顺序`&&`短路；`criteria()`保留原字段标签、顺序、完整逐条件计数和anyOf/noneOf诊断。内联谓词避免增加逐节点函数调用和匹配期对象分配，不改变selector规范、查询预算或结果顺序。
 - 测试：新增表驱动合同覆盖所有字段（含新增平台属性、bounds/depth/childCount）以及anyOf/noneOf，逐项比较生产短路路径和诊断谓词结果；既有未捕获/读取失败字段负例、anyOf/noneOf、预算和步骤统计保护保留。`:core:test`通过，`verify_boundaries.py`和`git diff --check`通过。
@@ -764,9 +764,18 @@
 
 ## P5 批次 4：共享归档ZIP写入底层事实，保留封存与恢复事务（B-42）
 
-- 状态：正常封存及恢复目标测试通过，待本批原子提交及对应CI。
+- 状态：已提交并推送 `645e9e750d45922d8e9db1b33ee2253c214d5be5`；正常封存及恢复目标测试通过，Freedom CI run `47703660582`正在运行。
 - 定向核查：正常`MomoChatSampleArchivePackager.packageVerifiedArchive`和恢复`SessionSampleArchiveRecovery.sealInterruptedDirectory`存在重复逐文件ZipOutputStream遍历/写入及完整性回读；分别由DataStore正常结束路径和启动恢复路径消费。两者生命周期不同，不能合并业务封装。
 - 迁移：将唯一ZIP目录遍历/写入事实放入既有`SessionSampleArchiveIntegrity.writeDirectoryZip`。两个owner仍分别负责manifest创建/验证、空间预算、目标/临时ZIP清理、恢复标记/事件、临时ZIP回读、损坏旧档备份、原子替换与rollback、最终回读、源目录及owner marker删除。校验失败或恢复异常时源目录保留合同未变。
 - 测试：新增正常`MomoChatSampleArchivePackager`闭环，验证最终ZIP嵌入清单可读回且源目录保留；完整性和恢复样本测试改用共享ZIP writer，篡改负例仍由独立构造损坏ZIP验证。现有中断恢复、活动owner、近期unowned、损坏档备份/回滚、最终校验及失败不清源断言保留。`:app:testDebugUnitTest --tests SessionSampleArchiveIntegrityTest --tests SessionSampleArchiveRecoveryTest`通过，`git diff --check`通过。
 - 差异：4个既有文件`+55/-47`行，无新增文件；删除两处重复ZipOutputStream遍历，新增一个共享无状态writer和正常路径回读测试，没有共享任何生命周期状态。
 - 下一位置：继续P5任务策略剩余无权威归属的候选裁决与诊断/事件条目，然后进入P6集中退化、全量回归、APK构建、最终SHA CI及真机待验清单。
+
+## P5 批次 5：将筛选导出限制迁入唯一封存导出入口（B-45）
+
+- 状态：定向正负回归通过，待本批原子提交及CI。
+- 定向核查：`RunIncidentAiExport`为internal object；`writeSelectedRun`仅有3处稳定性测试caller，没有生产或公开外部调用。唯一生产导出owner `writeSealedRun`已含Selection筛选能力。筛选导出原有source封存、run边界和external output限制属于安全合同，必须迁入剩余入口后才能移除wrapper。
+- 迁移与退役：`writeSealedRun`对canonical默认输出保留既有常规封存路径；任意筛选或自定义目录必须具有非空Selection、只选源run、sealed diagnostic manifest、输出目录在封存源外且目标尚不存在。移除旧`writeSelectedRun` wrapper，无引入第二导出器；`Selection`匹配和单一导出实现保留。
+- 测试：3处wrapper正例迁移到唯一`writeSealedRun`并继续验证筛选指针、canonical incident/timeline/文件bytes不变、外置引用准确；新增guard负例覆盖空筛选、跨run、unsealed source、源内输出、已存在目标。`:app:testDebugUnitTest --tests D02RIncidentExportTest --tests RunIncidentAiExportSelectionTest`通过，`git diff --check`通过。
+- 差异：2个既有文件，`+59/-38`行，无新增文件；移除旧wrapper及重复校验实现，唯一入口承担原安全合同。
+- 下一位置：继续P5 B-37、B-41/B-43/B-44及其他可合法收敛项；随后P6集中退化、完整回归、APK构建、最终SHA CI与真机验收清单。
