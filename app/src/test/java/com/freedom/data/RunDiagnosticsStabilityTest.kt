@@ -3802,18 +3802,48 @@ class RunEventRollingStoreTest {
         steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM)
             BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED else it }.forEach { emit(it, nearby, 6L) }
         assertNotNull(slot(nearby))
-        for ((index, ending) in listOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED,
-            BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END).withIndex()) {
-            val generation = 7L + index
-            emit(BusinessCycleBoundary.MAIN_READY, nearby, generation)
-            val sampled = steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM) ending else it }
-                .map { fact(it, nearby, generation).also { row -> write(row) } }
-            assertTrue(RunEventRollingStore.confirmedCycleRows(sampled))
-            assertFalse(RunEventRollingStore.confirmedCycleRows(sampled.filterNot { it.result == ending.name }))
-            assertTrue(requireNotNull(slot(nearby)).readText().contains(ending.name))
-        }
         RunEventRollingStore.seal(directory) { JSONObject(it).getLong("sequence") }
         assertTrue(RunEventRollingStore.sources(directory).single().readText().contains("NEARBY_RETURN_CONFIRMED"))
+
+        // The original capacity-pressure scenario intentionally fills the protected
+        // slots. Verify the new exit facts in an independent store with exactly
+        // the same limits and record sizes, not by weakening the capacity guard.
+        val sampledDirectory = temp.newFolder()
+        val sampledStore = RunEventRollingStore(sampledDirectory, normalLimit = 32_000L, segmentLimit = 4_000L)
+        val sampledProjection = RunBusinessCycleEvidence()
+        fun sampledFact(step: BusinessCycleBoundary, generation: Long): RunDiagnosticEvent {
+            val owner = if (step == BusinessCycleBoundary.MAIN_READY) "RunSessionCoordinator" else "NearbyBrowseRuntime"
+            val event = requireNotNull(sampledProjection.observe(step.input(nearby, nearby, generation, owner, "proof")))
+                .toEvent("sampled-run", ++sequence, sequence, sequence)
+            sampledProjection.noteBoundaryEvent(event)
+            return event
+        }
+        fun writeSampled(row: RunDiagnosticEvent): RunEventRollingStore.AppendResult {
+            val raw = RunDiagnosticEventJsonCodec.encode(row)
+            val padded = RunDiagnosticEventJsonCodec.encode(row.copy(message = row.message + "x".repeat((1440 - raw.length).coerceAtLeast(0))))
+            val result = sampledStore.append(lane, padded, row)
+            assertEquals(RunEventRollingStore.Status.WRITTEN, result.status)
+            assertTrue(RunEventRollingStore.sources(sampledDirectory).filter { it.name.startsWith("normal-") }
+                .sumOf { it.length() } <= 32_000L)
+            return result
+        }
+        for ((index, ending) in listOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END).withIndex()) {
+            val generation = 1L + index
+            writeSampled(sampledFact(BusinessCycleBoundary.MAIN_READY, generation))
+            val sampled = steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM) ending else it }
+                .map { sampledFact(it, generation) }
+            val results = sampled.map(::writeSampled)
+            assertTrue(RunEventRollingStore.confirmedCycleRows(sampled))
+            assertFalse(RunEventRollingStore.confirmedCycleRows(sampled.filterNot { it.result == ending.name }))
+            assertEquals(nearby, results.last().publishedMainTask)
+            assertEquals(if (index == 0) 0L else 5L, results.last().replacedCycleRecords)
+            val published = RunEventRollingStore.sources(sampledDirectory)
+                .single { it.name == "normal-latest-$nearby.jsonl" }
+            assertTrue(published.readText().contains(ending.name))
+            assertFalse(published.readText().contains(BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM.name))
+            assertTrue(requireNotNull(sampledStore.publishedCycle(sampled.last())).rows.any { it.result == ending.name })
+        }
     }
 
     @Test fun normalCapacityEvictsOldestChunksAndContinuesWithoutTouchingProtectedLanes() {
