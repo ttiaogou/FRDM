@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：STG-A 已登记阶段检查点；STG-B 起待施工；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-B1 资料页共同投影与 ID 准入已实施（CI 待验）；STG-B2 导航归属衔接未完成；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -126,7 +126,7 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 | 阶段 | 当前状态 | 证据/变更/验证 |
 |---|---|---|
 | A | 阶段台账已登记；实现待后续阶段 | 本轮固定 HEAD e520d120e3632ddcebc65efe9f700002fd1976ee；36对象定向裁决见 §6.1；G07 RETAIN、G11 OPEN；没有生产/测试改动，不核销 |
-| B | 待施工 | 资料页共同结构及独立 ID 门禁 |
+| B | 部分实施（B1）；B2 未完成 | B1：统一资料结构/ID 准入，新增原 B03 适配测试；G11 尚需导航关联与真实 Activity/命令绑定证明的完整方案，不能核销；CI/设备待验 |
 | C | 待施工 | ID 流程共用 |
 | D | 待施工 | 迁移个人动态 |
 | E | 待施工 | 三入口实际接入 |
@@ -184,6 +184,13 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 
 每阶段完成后更新同一表，记录真实文件/方法、裁决、验证状态、下一阶段，不反复重审已核验项。中断从最后未完成处续接，先核实 HEAD 和工作区，不重复提交。允许继续无依赖工作，任何 BLOCKED 项不得伪标完成；若用户授权或安全规范冲突，不擅改规范。
 最终交付：基线和最终 SHA、实际修改/新增文件和原因、ST-G01…11 每项修复路径及证据、36 对象裁决覆盖、唯一实现调用图和旧入口无引用证据、KEEP 的安全门禁清单、测试/退化/构建/CI/真机逐项结果及未验证、已知风险、治理记录。核销以真实证据为准，不以施工表打勾代替。独立阶段原子提交并在 H 综合验收；提交后从 PP-DEV 实际 HEAD 重新读取变更文件，核对完整 UTF-8 和 diff、无意外变更。若 CI 在提交后才运行，报告实际状态，不声称通过。
+
+
+### 6.2 STG-B1 实施检查点（基线 `f5de6873181e07a04e030e7afbfbff26cf3e40a3`）
+- `MomoPageInspector.projectPersonalProfile` 为唯一资料结构投影；附近入口和私聊/招呼的已采集树共用，根/容器/标签栏与资料专属背景或返回工具栏形成结构证据。动态数解析保持原语义；标签无数字或缺失可产生 count=null，实际目标仍须实时定位。原动态列表投影、抽样、滑动、返回与手势/租约规则未改。
+- `MomoSocialAdapter.hasCurrentPersonalProfileStructure/isIdentityProfileActionWindow` 用共享证据替代 Activity 或 ID parser 自证。两条采集流程在使用 ID 解析结果前确认共享资料结构；最终派发、源页排斥、当前窗口/租约和回执不变。统一入口已有同次 profile 投影时直接消费，不再另取树。ID 执行流程合并仍归 C。
+- `MomoBrowsePageEvidenceProtectionTest` 原附近投影夹具补真实资料层级（原断言保留）；新增三布局、裸“动态”、无标题、背景隐藏备用结构、缺根/缺证据/错 pager、截断及动态已选的正负样本。未增加测试文件。基线 CI [47629829285](https://github.com/ttiaogou/FRDM/actions/runs/47629829285) SUCCESS；当前阶段完整 CI、Gradle/真机待验，本地环境无仓库网络/Android Gradle。
+- **B2/G11 尚未修复**：除 InputOriginClassifier 首 ticket 被 dialog.h 锁定、NearbyBrowseRuntime.matchesAttachedEntry 拒绝真实窗口外，进一步证实 `core/runtime/TargetAppReadiness.kt` 的 evaluate 在 NEARBY_BROWSE 下对空 Activity 一律 STARTING，`isReadyForWindow` 也要求非空 Activity；现有 exact-command 子窗口例外仅 AI_REPLY。故仅修 ticket 或扩大结构指纹均不足以解决实测空 Activity。B2 必须在原导航因果、页面所有权、授权链内补证，若不能取得真实 Activity，须论证原命令绑定证据可等效保护（不得把结构猜成 Activity、不得凭同包放行、不得放宽全局门禁）；复核 FreedomAccessibilityService 的 WINDOW_STATE_CHANGED 关联及真实窗口观测、外部触摸/代次、现有 dialog.h 安全路径。没有完成前不得声称返回故障修复或开始下一完整阶段；G07 RETAIN。B1 是独立提交点，不代表 B 完成。
 
 ## 7. Codex 工作入口（直接使用）
 

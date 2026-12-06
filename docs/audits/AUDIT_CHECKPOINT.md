@@ -1,5 +1,9 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-B1 共同资料页投影（CI_PENDING；B2未完成）
+- 基线 `f5de6873181e07a04e030e7afbfbff26cf3e40a3`，CI 47629829285 SUCCESS；本轮 B1 共享结构、两条 ID 采集准入、同次根投影复用，原 B03 适配测试补真实夹具与正负例。原手势/租约/动态数量阈值不变；详见 [STG §6.2](../tasks/active/FRDM-STG-subtransaction-governance.md)。
+- G11 不返回事故仍 OPEN：真实窗口 Activity 空时 TargetAppReadinessController.evaluate/isReadyForWindow 仍阻断附近模式；B2 须完成导航因果与统一命令绑定的等效安全证明。不能仅改窗口匹配或伪造 Activity。未核销。当前 CI/设备待验；下一步继续 B2。
+
 ## STG-A 接手、准入裁决与最新故障（实现未开始）
 - 仓库 ttiaogou/FRDM / PP-DEV；接手基线 `e520d120e3632ddcebc65efe9f700002fd1976ee`（仅原 STG 文档提交，未见 Codex A/B/C 生产提交）。[专项施工任务与36对象处置表](../tasks/active/FRDM-STG-subtransaction-governance.md) §6.1 是当前阶段检查点。
 - G07 用户裁决保持未知/无数字/0–5 直接返回；新增 G11 对应现有 NB-DEVICE-001 中间窗口误关联事故。已复核原 ZIP seq328/329、349–352 与 InputOriginClassifier、NearbyBrowseRuntime、AppCompositionRoot、统一写权调用链。B 优先修复归属衔接及资料共同投影。禁止放宽最终授权。

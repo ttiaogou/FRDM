@@ -183,8 +183,14 @@ class MomoDynamicDetailFingerprintPolicyTest {
             node(listOf(8), "bg_click_intercept_view")))
         val tabBounds = ScreenRect(0, 80, 240, 190)
         val profile = listOf(
-            node(emptyList()), node(listOf(0), "appbar_layout"),
-            node(listOf(0, 0), "tabs", bounds = tabBounds),
+            node(emptyList(), "root_layout", "ViewGroup"),
+            node(listOf(0), "appbar_layout", "LinearLayout"),
+            node(listOf(0, 1), "collapsingToolbarLayout", "FrameLayout"),
+            node(listOf(0, 1, 0), "toolbar_id", "ViewGroup"),
+            node(listOf(0, 1, 0, 0), "rl_toolbar", "RelativeLayout"),
+            node(listOf(0, 1, 0, 0, 0), "iv_back", "ImageView"),
+            node(listOf(2), "pagertabcontent", "ViewPager"),
+            node(listOf(0, 0), "tabs", "HorizontalScrollView", bounds = tabBounds),
             node(listOf(0, 0, 0), kind = "ActionBarTab", bounds = tabBounds, clickable = true),
             node(listOf(0, 0, 0, 0), "tv_tab_title", "TextView", tabBounds, "动态21")
         )
@@ -230,6 +236,74 @@ class MomoDynamicDetailFingerprintPolicyTest {
         val missingIndex = MomoPageInspector.projectNearbyPage(display,
             personal.map { if (it.path == post.path) it.copy(rowIndex = null) else it }) as NearbyPage.Dynamic
         assertEquals(false, missingIndex.progress?.complete)
+    }
+
+    @Test
+    fun personalProfileProjectionSharesStructureWithoutActivityIdentityOrDynamicCount() {
+        val display = ScreenRect(0, 0, 720, 1600)
+        val window = WindowRef("com.immomo.momo", "", 19L, 791)
+        fun node(path: List<Int>, id: String, kind: String, bounds: ScreenRect = display,
+                 label: String = "", selected: Boolean = false, clickable: Boolean = false) =
+            MomoPageInspector.NearbyNode(path, id, kind, label, bounds, true, selected, clickable)
+        // Common anonymous hierarchy from the three real profile layouts.
+        // The two header heights are intentionally different; no user payload is required.
+        for ((height, text, count) in listOf(
+            Triple(846, "动态1", 1), Triple(965, "动态39", 39),
+            Triple(965, "动态54", 54), Triple(965, "动态", null)
+        )) {
+            val tabBounds = ScreenRect(360, height, 720, height + 100)
+            val body = ScreenRect(0, height + 100, 720, 1600)
+            val nodes = listOf(
+                node(listOf(0), "personal_root_image", "ImageView"),
+                node(listOf(1), "root_layout", "ViewGroup"),
+                node(listOf(1, 0), "appbar_layout", "LinearLayout"),
+                node(listOf(1, 0, 0), "collapsingToolbarLayout", "FrameLayout"),
+                node(listOf(1, 0, 0, 0), "toolbar_id", "ViewGroup"),
+                node(listOf(1, 0, 0, 0, 0), "rl_toolbar", "RelativeLayout"),
+                node(listOf(1, 0, 0, 0, 0, 0), "iv_back", "ImageView", ScreenRect(30, 64, 102, 136)),
+                node(listOf(1, 0, 1), "tabs", "HorizontalScrollView", ScreenRect(0, height, 720, height + 100)),
+                node(listOf(1, 0, 1, 0), "", "ActionBarTab", tabBounds, clickable = true),
+                node(listOf(1, 0, 1, 0, 0), "tv_tab_title", "TextView", tabBounds, text),
+                node(listOf(1, 1), "pagertabcontent", "ViewPager", body)
+            )
+            fun tree(input: List<MomoPageInspector.NearbyNode>, truncated: Boolean = false) =
+                AccessibilityTreeSnapshot(window, input.map {
+                    AccessibilityNodeSnapshot(
+                        path = NodePath(it.path), className = it.kind,
+                        viewId = if (it.id.isEmpty()) "" else "com.immomo.momo:id/" + it.id,
+                        text = it.label, contentDescription = null, bounds = it.bounds,
+                        visible = it.visible, enabled = true, checkable = false, checked = false,
+                        clickable = it.clickable, longClickable = false, scrollable = false,
+                        editable = false, selected = it.selected, focused = false, childCount = 0,
+                        packageName = window.packageName, windowId = window.windowId
+                    )
+                }, input.size, truncated)
+            val expected = NearbyPage.Profile(count, tabBounds, false)
+            assertEquals(expected, MomoPageInspector.projectNearbyPage(display, nodes))
+            assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes)))
+            assertEquals(expected, MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+                it.id == "personal_root_image"
+            })))
+            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes, truncated = true)))
+            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+                it.id == "root_layout"
+            })))
+            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.filterNot {
+                it.id == "personal_root_image" || it.id == "iv_back"
+            })))
+            val missingLabel = nodes.filterNot { it.id == "tv_tab_title" }
+            assertEquals(NearbyPage.Profile(null, null, false),
+                MomoPageInspector.projectNearbyPage(display, missingLabel))
+            assertEquals(NearbyPage.Profile(null, null, false),
+                MomoPageInspector.projectIdentityProfile(display, tree(missingLabel)))
+            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(nodes.map {
+                if (it.id == "tv_tab_title") it.copy(selected = true) else it
+            })))
+            val wrongPager = nodes.map {
+                if (it.id == "pagertabcontent") it.copy(path = listOf(3)) else it
+            }
+            assertNull(MomoPageInspector.projectIdentityProfile(display, tree(wrongPager)))
+        }
     }
 
     @Test

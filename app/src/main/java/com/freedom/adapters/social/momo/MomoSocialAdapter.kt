@@ -744,7 +744,9 @@ internal class MomoSocialAdapter(
                                 (chat.pageType == MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
                                     originalPrivateFollowUpChat(privateFollowUp) &&
                                     chat.chatTitleText == privateFollowUp.target.expectedChatTitle)
-                        } else chatConfirmed || cardConfirmed || (profileTransaction && isSayHiProfileSurfacePresent())
+                        } else chatConfirmed || cardConfirmed || (profileTransaction &&
+                            chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
+                            (evidence.nearby as? NearbyPage.Profile)?.selected == false)
                     }
                     else -> false
                 }
@@ -3916,8 +3918,8 @@ internal class MomoSocialAdapter(
             return returnFromSayHiIdentityProfile(true)
         }
 
-        // Read ID evidence directly. Only reject a known source page or stale window;
-        // optional profile presentation nodes are never identity prerequisites.
+        // Parse ephemeral evidence, but consume it only after confirming the shared profile layout.
+        // The optional identity field is not a page prerequisite.
         val readout = MomoSayHiPlatformIdentityParser.parse(tree.nodes)
         if (isReceivedGreetingsListConfirmed()) {
             if (ageMs >= SAYHI_PROFILE_PAGE_TIMEOUT_MS) {
@@ -3930,7 +3932,7 @@ internal class MomoSocialAdapter(
         ) return true
         // An unknown scroll result must be reconciled on the actual fresh profile,
         // not treated as either a completed swipe or permission for another swipe.
-        if (greetingProfile.profileScrollOutcomeUnknown && !isIdentityProfileActionWindow(tree)) return true
+        if (!hasCurrentPersonalProfileStructure(tree)) return true
         // Reuse only the already acquired identity snapshot. Keep the first-screen evidence
         // across the existing one allowed ID swipe; later available fields may fill gaps.
         // None of these optional fields can authorize a profile, ID or navigation action.
@@ -4104,13 +4106,19 @@ internal class MomoSocialAdapter(
      * This is action safety, not a prerequisite for extracting an ID.
      */
     private fun isIdentityProfileActionWindow(tree: AccessibilityTreeSnapshot): Boolean {
+        if (!hasCurrentPersonalProfileStructure(tree)) return false
+        if (isReceivedGreetingsListConfirmed() || inspectCurrentChatDetailFingerprint() != null) return false
+        return accessibilityGateway.isWindowCurrent(tree.window)
+    }
+
+    private fun hasCurrentPersonalProfileStructure(tree: AccessibilityTreeSnapshot): Boolean {
         if (tree.truncated || tree.window.packageName != targetPackage ||
             tree.window.windowId < 0 || !accessibilityGateway.isWindowCurrent(tree.window)
         ) return false
-        if (isReceivedGreetingsListConfirmed() || inspectCurrentChatDetailFingerprint() != null) return false
-        val evidence = tree.window.activityClass == MomoSayHiPageContract.PROFILE_ACTIVITY ||
-            MomoSayHiPlatformIdentityParser.parse(tree.nodes).status == MomoSayHiPlatformIdentityStatus.CONFIRMED
-        return evidence && accessibilityGateway.isWindowCurrent(tree.window)
+        val metrics = accessibilityGateway.displayMetrics()
+        val display = ScreenRect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        return MomoPageInspector.projectIdentityProfile(display, tree) != null &&
+            accessibilityGateway.isWindowCurrent(tree.window)
     }
 
     private fun isSayHiProfileSurfacePresent(): Boolean {
@@ -5132,7 +5140,7 @@ internal class MomoSocialAdapter(
             snapshot.pageKind != ChatPageKind.NON_CHAT ||
             !hasPendingReceivedGreetingsIdentityNavigation()
         ) return false
-        // Fresh target-window evidence; optional profile presentation nodes are not required.
+        // Fresh shared profile structure; no ID or nickname required.
         return isSayHiProfileSurfacePresent()
     }
 
@@ -7983,7 +7991,7 @@ internal class MomoSocialAdapter(
                         return true
                     }
                     if (!accessibilityGateway.isWindowCurrent(tree.window)) return true
-                    if (pending.profileScrollOutcomeUnknown && !isIdentityProfileActionWindow(tree)) return true
+                    if (!hasCurrentPersonalProfileStructure(tree)) return true
                     val readDecision = pending.decideRead(readout)
                     pending.platformUserId = readout.value.takeIf {
                         readDecision == MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID
