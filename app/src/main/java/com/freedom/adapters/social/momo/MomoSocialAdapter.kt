@@ -113,6 +113,18 @@ import com.freedom.features.aireply.policy.ConversationFilterResult
 import com.freedom.features.aireply.policy.ConversationFilterSettings
 
 /**
+ * Parent ownership survives a temporarily unclassified child surface only while the same
+ * AccountBrowse task is current and no competing top-level business or private chat is observed.
+ * This preserves a read-only route hold; every write still uses independent live readiness.
+ */
+internal fun retainsAccountBrowseOwnershipForUnclassifiedPage(
+    currentTaskId: String?,
+    recognizedTopLevelMatches: Int,
+    chatPageType: MomoChatPageType?
+): Boolean = currentTaskId == "ACCOUNT_BROWSE" && recognizedTopLevelMatches == 0 &&
+    chatPageType != null && chatPageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE
+
+/**
  * Android-side Momo adapter. It owns app-specific inspectors and controllers and exposes
  * platform-neutral evidence and short-lived locators through SocialBrowsePort / ChatPagePort.
  * Raw Android nodes stay inside this adapter and are never exposed to the browse workflow.
@@ -798,10 +810,11 @@ internal class MomoSocialAdapter(
                 val verified = when (currentTaskId) {
                     "NEARBY_BROWSE" -> nearbyObservationFromEvidence(root, window, evidence)
                         ?.let(nearbyChildOwner) == true
-                    "ACCOUNT_BROWSE" ->
-                        chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
-                            (inspectObservedBrowseCommentReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE, window)?.ready
-                                ?: inspectGesturePageReadiness(root, window.activityClass, RunMode.ACCOUNT_BROWSE).ready)
+                    "ACCOUNT_BROWSE" -> retainsAccountBrowseOwnershipForUnclassifiedPage(
+                        currentTaskId = currentTaskId,
+                        recognizedTopLevelMatches = matches,
+                        chatPageType = chat.pageType
+                    )
                     "AI_REPLY_PRIVATE_MESSAGES", "AI_REPLY_RECEIVED_GREETINGS" -> {
                         val profileTransaction = if (currentTaskId == "AI_REPLY_PRIVATE_MESSAGES") {
                             sessionComponents.inboxIdentity.pendingInboxIdentityCapture != null

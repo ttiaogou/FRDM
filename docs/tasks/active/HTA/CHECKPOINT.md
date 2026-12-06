@@ -60,14 +60,24 @@
 - 实际提交差异：8文件，+74/-76行；含3个生产Kotlin文件、1个runtime测试、2个架构检测/结构测试和2个治理记录文件。生产Kotlin合计77,433→74,993字节（-2,440），未新增生产文件。旧代码退役清单：`GestureExecutionPort` 2/3/4参数入口及3/4参数默认转发REMOVED；Gateway/Android dispatcher各3个兼容重载REMOVED；唯一5参数入口与平台dispatcher保留。无手势算法、release逻辑或生产安全门禁删除。
 - 下一步：继续P1剩余B-14/B-22/B-26/B-32等适用项；本批设备验收不核销。
 
-## P2 B-47 共享文本归一化（IN_PROGRESS；基线 `3a924abb2599decc64787a334d1d7ade1ec61b97`）
+## P2 B-47 共享文本归一化（COMMITTED; CI_PASS；基线 `3a924abb2599decc64787a334d1d7ade1ec61b97`）
 
 - 已定向核验 B-47 生产调用：`MomoChatMessageReader.kt:811` 对 `MomoChatUiTextFilter` 精确标签匹配和 `MomoChatMessageTextEvidencePolicy` 宽泛证据匹配使用 OR；formal body 安全分支在 `MomoChatMessageTextEvidencePolicy.kt:190`。二者有意保留不同匹配语义，不把 Reader 双路或 contains 升格为正文通用过滤。
 - 本批修改：两处原各自构造相同归一化正则，现共用 `MomoChatUiTextFilter.normalizeUiText`；重复词表由正文证据策略引用权威公共词表。精确 Filter 的额外“通过敲敲向你打招呼”保留为独立精确词项，不污染宽泛词表。测试新增归一化一致性、exact/broad差异、敲敲标签差异及 formal body“发送/图片”正文保护。
 - 旧代码处置：重复正则与重复 common词表 `REMOVED`；两种匹配模式、Reader双消费和正式正文保护 `KEEP`（分别承担 UI 精确标签清理与宽泛结构噪声分类）。无需新增生产文件；Reader 第811行未改。
 - 本地验证：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS。`git diff --check` PASS。Kotlin定向测试及 Gradle app tests 未运行：仓库无 `gradlew`，环境未安装 `gradle` 且 `ANDROID_HOME/ANDROID_SDK_ROOT` 未配置。单独运行 `verify_business_results.py` 因不存在本地Gradle结果XML而按门禁设计报告未执行 suites；这不是测试通过证据。提交后的CI负责完整六模块测试及APK构建。
 - 变更统计（代码部分、提交前）：2个生产Kotlin文件与1个既有测试文件，+34/-12行；未新增/删除文件。生产变更仅在 Momo adapter 内共享一个归一化实现和 common词集，没有跨模块职责变化。
-- 下一步：完成本批 diff/编码回读，原子提交到 PP-DEV，正常推送并等待此SHA完整CI；随后连续进入 P2剩余B-01/02/03/05/09/13/21/23/25/29及其必要闭环。
+- 已提交并正常推送：`0242338530083ce9cffdac0f32b1d6db569fff05`；远端分支回读一致。Freedom CI `47682524852` 完整SUCCESS：Group 1 architecture/action safety/resources、六模块Gradle tests与Gesture/Business结果门禁、Freedom/OCR APK及适用签名检查均PASS；CodeQL及发布按workflow条件SKIPPED。此CI不代表设备验收。
+- 下一步：提交并验证 P1 A-03 的当前代码修复；之后继续P2剩余B-01/02/03/05/09/13/21/23/25/29及其必要闭环。
+
+## P1 A-03 页面归属与动作就绪解耦（IN_PROGRESS；基线 `0242338530083ce9cffdac0f32b1d6db569fff05`）
+
+- 根因复核：`MomoSocialAdapter.inspectUnifiedEntryPage` 对 ACCOUNT_BROWSE 未分类子页把 `inspectObservedBrowseCommentReadiness(...).ready` / `inspectGesturePageReadiness(...).ready` 作为 `ownedNestedPage`，再交给 `RunSessionCoordinator.reconcileUnclassifiedPage`。暂态遮挡/不完整动作安全检查因此会否定当前父任务归属。改为仅按当前任务仍是 ACCOUNT_BROWSE、没有识别到冲突顶层业务入口、且当前 live 页面不是私聊详情来保留 route ownership/read-only hold；`inspectUnifiedEntryPage` 仍只从目标包活动窗口取证，其他主入口识别/切换路径不变。
+- 动作安全保留：此结论只维护父路由生命周期，不生成 UI 写 token。`AndroidAccessibilityGateway.evaluateCurrentReadiness` 的当前包/Activity/窗口/页面/弹层检查、TaskCoordinator租约、`UiWriteAuthorization`、命令目标与最终派发新鲜复核均未改。A-02 的 AccountBrowse详情无Activity通路仍仅能由已绑定命令、当前完整详情结构身份与同一窗口确认给出 `transactionChildWindowConfirmed`；普通观察/过期窗口仍拒绝写入。
+- 定向保留项：B-14 Service窗口转换须保持代次失效/旧坐标及手势清理顺序；B-22 chat list 稳定化要求同Activity、同window generation和当次tab/list/viewport锚点，负例保护存在；B-26 greetings fingerprint 唯一生产者 `MomoSocialAdapter.receivedGreetingsListWindowIdentity` 需当前目标包、有效精确窗口和收到招呼列表结构指纹，Registry再按 `allowedTaskIds` 限定，跨模式/无指纹负例已有 `UnifiedRecoveryRouteRegistrationTest`；B-32 `RecoveryContext.observeTarget` 用于跨route/run/checkpoint恢复目标双样本，和页面局部稳定采样不是同一权威事实，现有 `BusinessRecoveryProtectionTest` 覆盖不同route、变更fingerprint、失效与verified checkpoint交接。上述均KEEP/REUSE，不作无证据删除。
+- 新增保护测试位于 `MomoPageObservationProtectionTest.AccountBrowseNestedPageOwnershipTest`，验证同父任务下的UNKNOWN/NON_CHAT且无顶层冲突保持归属；已识别顶层、私聊详情、其他任务或缺少页面事实均不保持。其与 `RunSessionLifecycleProtectionTest.unknownEntryRevokesWriteTokenButRetainsRuntimeAndRequiresFreshOwnedPageProof` 共同覆盖只读 hold/重新授权路径。
+- 此批本地验证：架构 unittest 311 PASS；`verify_boundaries.py` PASS；`git diff --check` PASS。app Kotlin测试不可本地运行（未安装Gradle/Android SDK），该代码提交后的完整CI及设备结果待验。
+- 本批实际差异为2个既有文件，+41/-4行（含测试+24）；没有新增/删除文件。待提交到PP-DEV并跑完整CI。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

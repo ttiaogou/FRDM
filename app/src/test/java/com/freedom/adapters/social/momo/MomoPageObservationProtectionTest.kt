@@ -545,3 +545,27 @@ class MomoChatPageClassifierTest {
         )
     }
 }
+
+class AccountBrowseNestedPageOwnershipTest {
+    @Test
+    fun temporaryActionReadinessDoesNotRevokeCurrentParentForUnclassifiedChild() {
+        assertTrue(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.UNKNOWN
+        ))
+        assertTrue(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.NON_CHAT
+        ))
+        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 1, chatPageType = MomoChatPageType.UNKNOWN
+        ))
+        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.CHAT_DETAIL_CANDIDATE
+        ))
+        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "AI_REPLY_PRIVATE_MESSAGES", recognizedTopLevelMatches = 0, chatPageType = MomoChatPageType.NON_CHAT
+        ))
+        assertFalse(retainsAccountBrowseOwnershipForUnclassifiedPage(
+            "ACCOUNT_BROWSE", recognizedTopLevelMatches = 0, null
+        ))
+    }
+}
