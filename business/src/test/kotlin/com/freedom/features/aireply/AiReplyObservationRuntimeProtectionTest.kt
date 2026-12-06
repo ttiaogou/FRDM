@@ -279,7 +279,6 @@ class AiReplyObservationRuntimeTest {
                 taskCoordinator = tasks, currentRunGeneration = { 9L },
                 privateMessagesCheckpointRepository = privateRepo,
                 receivedGreetingsCheckpointRepository = greetingRepo,
-                pageSelectedStartup = true
             )
             assertEquals(0, privateLoads)
             assertEquals(0, greetingLoads)
@@ -327,7 +326,6 @@ class AiReplyObservationRuntimeTest {
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 5L },
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
         val flow = activateGreetingTestFlow(runtime)
@@ -432,7 +430,6 @@ class AiReplyObservationRuntimeTest {
     @Test
     fun confirmedGreetingsArrivalEventCannotStarvePendingCheckpointVerification() {
         val scheduler = SharedRuntimeTestScheduler()
-        val logs = ArrayList<String>()
         val port = FakeChatPort().apply {
             sessionRunEnabled = true
             receivedGreetingsWorkflowEnabled = true
@@ -468,6 +465,7 @@ class AiReplyObservationRuntimeTest {
             override fun clear() = error("must retain the original checkpoint")
         }
         val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val logs = ArrayList<String>()
         val runtime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -484,7 +482,6 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = ownership,
             currentRunGeneration = { 12L },
             receivedGreetingsCheckpointRepository = repository,
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
         assertTrue(runtime.isReceivedGreetingsRecoveryPending())
@@ -573,7 +570,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 7L },
             privateMessagesCheckpointRepository = repo
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNextWithDelay(0L)
         assertTrue(logs.any { it.contains("ANDROID_READINESS_PENDING") && it.contains("STARTING") })
         assertFalse(logs.any { it.contains("RECOVERY_VERIFIED") })
@@ -625,7 +622,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = repo
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.persistCheckpointBeforeServiceInterruption("SERVICE_INTERRUPTED")
         runtime.persistCheckpointBeforeServiceInterruption("SERVICE_DISCONNECTED")
         assertEquals(1, saveCount)
@@ -669,7 +666,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = repo
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.persistTaskProgressBeforeExit("PAGE_SWITCH", serviceBoundary = false)
         assertEquals(1, saveCount)
         assertTrue(logs.any { it.contains("PAGE_PAUSE_CHECKPOINT_SAVED") })
@@ -730,7 +727,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 6L },
             privateMessagesCheckpointRepository = checkpointRepo
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
         assertTrue(scheduler.pendingCount() > 0)
         failDiagnostics = true
@@ -749,7 +746,7 @@ class AiReplyObservationRuntimeTest {
         assertEquals(1, archiveAttempts)
         assertNull(ownership.currentLease())
         failDiagnostics = false
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
     }
 
@@ -832,7 +829,7 @@ class AiReplyObservationRuntimeTest {
             isSendControlRecoveryPending = sendControlRecoveryPending,
             foregroundQuietRemainingMs = foregroundQuietRemainingMs
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
         return PreScrollPageRecoveryFixture(
             scheduler, runtime, port, listPage, logs, ownership, { saved }, { gestures }
@@ -2160,7 +2157,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 7L },
             privateMessagesCheckpointRepository = repository
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         // P5: a task slot may already be reserved, but a matching self-navigation
         // attribution must not turn that reservation into permission to execute.
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
@@ -2286,7 +2283,7 @@ class AiReplyObservationRuntimeTest {
     fun pendingPrivateCheckpointTransfersOnlyAfterIndependentGreetingsEvidenceAndKeepsPrimaryRecovery() {
         val fixture = crossTaskRecoveryFixture()
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) = fixture
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
         val originalRecovery = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")
         assertTrue(originalRecovery != null)
@@ -2315,7 +2312,7 @@ class AiReplyObservationRuntimeTest {
     fun greetingObservationRetryDoesNotAdvanceSuspendedPrivateRecovery() {
         val (runtime, scheduler, _, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture()
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
@@ -2345,7 +2342,7 @@ class AiReplyObservationRuntimeTest {
     fun ordinaryArrivalEventDuringPrivateRecoveryUsesExistingVerifiedHandoff() {
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture()
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         val originalRecoveryId = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId
         assertTrue(originalRecoveryId != null)
 
@@ -2371,7 +2368,7 @@ class AiReplyObservationRuntimeTest {
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture()
         port.beginCurrentListResult = false
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         val originalRecoveryId = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId
 
         scheduler.runNextWithDelay(0L)
@@ -2409,7 +2406,7 @@ class AiReplyObservationRuntimeTest {
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture()
         port.beginCurrentListResult = false
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         val originalRecoveryId = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")?.checkpointId
         assertTrue(originalRecoveryId != null)
         fun assertOriginalPrivateRecoveryRetained() {
@@ -2458,7 +2455,7 @@ class AiReplyObservationRuntimeTest {
     fun adapterAdmissionBlockKeepsPrivateLeaseAndRetriesOnlyAfterReadOnlyWait() {
         val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
             crossTaskRecoveryFixture(adapterConfirmation = false)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
         assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
@@ -2486,7 +2483,7 @@ class AiReplyObservationRuntimeTest {
         ).forEach { (arrival, adapterConfirmed) ->
             val (runtime, scheduler, port, ownership, manager, repository, original, logs) =
                 crossTaskRecoveryFixture(arrival, adapterConfirmed)
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             scheduler.runNextWithDelay(0L)
             scheduler.runNextWithDelay(350L)
             assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
@@ -2507,7 +2504,7 @@ class AiReplyObservationRuntimeTest {
             assertEquals(0, port.receivedGreetingsConfirmedReturns)
             assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
         }
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime, resumeInterruptedRun = true)
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
         assertEquals("AI_REPLY_RECEIVED_GREETINGS", ownership.activeTaskId())
@@ -2627,7 +2624,7 @@ class AiReplyObservationRuntimeTest {
             windowGeneration = 12L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         val pending = manager.snapshot("AI_REPLY_PRIVATE_MESSAGES")
         assertTrue(pending != null)
         scheduler.runNextWithDelay(0L)
@@ -2700,7 +2697,7 @@ class AiReplyObservationRuntimeTest {
         )
         // Mimic a stale positive route fingerprint: the independent list recognizer still
         // denies the page, so even two repeated observations may not transfer UI ownership.
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNextWithDelay(0L)
         scheduler.runNextWithDelay(350L)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
@@ -2761,7 +2758,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 5L }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", taskCoordinator.activeTaskId())
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.UNKNOWN))
         scheduler.runNextWithDelay(300L)
@@ -2850,7 +2847,7 @@ class AiReplyObservationRuntimeTest {
             }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.UNKNOWN))
         scheduler.runNextWithDelay(300L)
         assertEquals(0, port.receivedGreetingsCurrentListStartAttempts)
@@ -3002,7 +2999,7 @@ class AiReplyObservationRuntimeTest {
             isConversationDraftPending = { draftPending }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
         scheduler.runNextWithDelay(300L)
         scheduler.runNextWithDelay(350L)
@@ -3293,7 +3290,7 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = owner,
             currentRunGeneration = { 5L }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
         scheduler.runNextWithDelay(300L)
         scheduler.runNextWithDelay(350L)
@@ -3407,7 +3404,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(
             eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.PHYSICAL_USER)
                 .copy(signals = setOf(AccessibilityUiSignal.CHAT_NAVIGATION))
@@ -3478,7 +3475,6 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
 
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
@@ -3503,7 +3499,7 @@ class AiReplyObservationRuntimeTest {
 
     @Test
     fun confirmedGreetingsListWaitsForFreshAndroidReadyBeforeFirstTraversal() {
-        for (pageSelected in listOf(false, true)) {
+        for (pageSelected in listOf(true)) {
             val scheduler = SharedRuntimeTestScheduler()
             val port = FakeChatPort().apply {
                 sessionRunEnabled = true
@@ -3559,17 +3555,10 @@ class AiReplyObservationRuntimeTest {
                 regionRefreshDebounceMs = 500L,
                 taskCoordinator = tasks,
                 currentRunGeneration = { 1L },
-                pageSelectedStartup = pageSelected
             )
 
-            if (pageSelected) {
-                assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
-                runtime.requestPageRouteObservation()
-            } else {
-                runtime.scheduleInitialObservation()
-                assertEquals("AI_REPLY_PRIVATE_MESSAGES", tasks.activeTaskId())
-                runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.UNKNOWN))
-            }
+            assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS"))
+            runtime.requestPageRouteObservation()
             scheduler.runNextWithDelay(300L)
 
             assertFirstTraversalStillBlocked("ANDROID_STARTING")
@@ -3637,7 +3626,7 @@ class AiReplyObservationRuntimeTest {
                 chooseRandomInt = { minimum, _ -> minimum }
             )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
             runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, origin))
             scheduler.runNextWithDelay(300L)
 
@@ -3683,7 +3672,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.UNKNOWN))
         scheduler.runNextWithDelay(300L)
 
@@ -3732,7 +3721,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_CLICKED, InputOrigin.UNKNOWN))
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.SELF_INJECTED))
         runtime.schedule(eventWithOrigin(AccessibilityEventType.WINDOW_CONTENT_CHANGED, InputOrigin.UNKNOWN))
@@ -3796,6 +3785,7 @@ class AiReplyObservationRuntimeTest {
             manualGreetingsArrivalStatus = ReceivedGreetingsPageArrivalStatus.INTERMEDIATE_PAGE
         }
         val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val routeLogs = ArrayList<String>()
         val runtime = AiReplyObservationRuntime(
             scheduler = scheduler,
             sharedPageObservationCoordinator = PageObservationCoordinator(scheduler),
@@ -3805,7 +3795,7 @@ class AiReplyObservationRuntimeTest {
             gesturePolicy = NoOpGestureApi,
             targetPackage = { "com.immomo.momo" },
             isAiReplyActive = { true },
-            onLog = {},
+            onLog = routeLogs::add,
             inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
@@ -3813,7 +3803,8 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 5L }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
+        markPrivateStartupReadyForDownstreamFixture(runtime)
         runtime.schedule(event(AccessibilityEventType.VIEW_CLICKED))
         scheduler.runNextWithDelay(300L)
         assertNull(ownership.activeTaskId())
@@ -3828,9 +3819,12 @@ class AiReplyObservationRuntimeTest {
         // independently confirm that the transition has ended.
         port.manualGreetingsArrivalStatus = ReceivedGreetingsPageArrivalStatus.NOT_TARGET
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
-        scheduler.runNextWithDelay(300L)
+        var attempts = 0
+        while (ownership.activeTaskId() == null && attempts++ < 10 && scheduler.pendingCount() > 0) {
+            scheduler.runNextShortestDelay()
+        }
 
-        assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
+        assertEquals("expected fresh inbox lease; logs=${routeLogs.takeLast(20)}", "AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
     }
 
     @Test
@@ -3861,7 +3855,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 5L }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runtime.schedule(event(AccessibilityEventType.VIEW_CLICKED))
         scheduler.runNextWithDelay(300L)
 
@@ -3918,7 +3912,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 60) {
             submittedCommands.any {
                 (it.intent as? GestureIntent.VerticalSwipe)?.direction == VerticalSwipeDirection.UP
@@ -3972,7 +3966,6 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
 
         // Selecting the parent task does not authorize a cold-start child page.
@@ -4038,10 +4031,9 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
-        acquireAuthorizedPrivateParent(runtime)
+        startPrivateRunFixture(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         val target = requireNotNull(port.observedDetailTarget)
@@ -4152,10 +4144,9 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
-        acquireAuthorizedPrivateParent(runtime)
+        startPrivateRunFixture(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -4432,10 +4423,9 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
-        acquireAuthorizedPrivateParent(runtime)
+        startPrivateRunFixture(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -4790,10 +4780,9 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
-        acquireAuthorizedPrivateParent(runtime)
+        startPrivateRunFixture(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -4927,7 +4916,6 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L,
             taskCoordinator = tasks, currentRunGeneration = { 1L },
-            pageSelectedStartup = true
         )
 
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
@@ -5007,7 +4995,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_STATE_UNKNOWN]")
 
         val directions = submittedCommands.mapNotNull {
@@ -5070,7 +5058,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_BOUNDARY_CONFIRMED]")
 
         val directions = submittedCommands.mapNotNull {
@@ -5160,7 +5148,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertTrue(logs.any { it.contains("AI 启动导航[RETRY]") })
         assertEquals("Activity 尚未就绪时不得暂停，也不得提交手势", 0, gestures.size)
 
@@ -5511,7 +5499,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 40) { pendingGestureListener != null }
 
         assertEquals(10, port.sessionSwipeViewportResolutions)
@@ -5669,7 +5657,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "当前列表暂未提取到会话行")
         assertEquals(500L, scheduler.nextDelay())
 
@@ -5737,7 +5725,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntil(scheduler, 12) { executed?.kind == GestureKind.TAP } // Fresh row check submits the tap.
 
@@ -5804,7 +5792,7 @@ class AiReplyObservationRuntimeTest {
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             if (verified) {
                 runUntil(scheduler, 80) { commands.any { it.kind == GestureKind.TAP } }
                 assertEquals(1, port.verifiedListMetadataSamples)
@@ -5869,7 +5857,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 160) { logs.any { it.contains("NO_NAVIGATION_RECOVERY") } }
         val traversal = AiReplyObservationRuntime::class.java.getDeclaredField(
             "privateMessagesTraversalTaskExecutor"
@@ -5949,7 +5937,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { logs.any { it.contains("UNVERIFIED_TAP_ROLLBACK") && it.contains("GESTURE_TAP_CANCELLED") } }
         val traversal = AiReplyObservationRuntime::class.java.getDeclaredField(
             "privateMessagesTraversalTaskExecutor"
@@ -6016,7 +6004,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 350) {
             logs.any { it.contains("NO_NAVIGATION_RECOVERY") && it.contains("attempt=2") }
         }
@@ -6074,7 +6062,7 @@ class AiReplyObservationRuntimeTest {
                 regionRefreshDebounceMs = 500L
             )
 
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
             runUntil(scheduler, 40) { port.sessionTapResolutions > 0 }
             if (eventFirst) {
@@ -6142,7 +6130,7 @@ class AiReplyObservationRuntimeTest {
                 )
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) {
             logs.any { it.contains("AI 会话绑定：已建立来源行/聊天窗口/聊天表面绑定") }
         }
@@ -6276,7 +6264,7 @@ class AiReplyObservationRuntimeTest {
                         "l10d-original-private-send" else null)
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) {
             logs.any { it.contains("AI 会话绑定：已建立来源行/聊天窗口/聊天表面绑定") }
         }
@@ -6448,7 +6436,7 @@ class AiReplyObservationRuntimeTest {
                 true
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) {
             logs.any { it.contains("AI 联系人身份采集中") }
         }
@@ -6615,7 +6603,7 @@ class AiReplyObservationRuntimeTest {
                 true
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) {
             logs.any { it.contains("AI 联系人身份采集中") }
         }
@@ -6793,7 +6781,7 @@ class AiReplyObservationRuntimeTest {
                 onLog = logs::add, fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
                 onDraftConversationObserved = { _, _, _, _ -> draftCalls++; true }
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntilShortestDelay(scheduler, 240) { searches.isNotEmpty() }
             assertEquals(1, searches.size)
             assertEquals(viewport, (searches.single().intent as GestureIntent.VerticalSwipe).viewport)
@@ -6934,7 +6922,7 @@ class AiReplyObservationRuntimeTest {
                 true
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) {
             logs.any { it.contains("AI 联系人身份采集中") }
         }
@@ -7092,7 +7080,7 @@ class AiReplyObservationRuntimeTest {
                 true
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { logs.any { it.contains("AI 联系人身份采集中") } }
 
         port.pendingIdentityReturnReinspection = true
@@ -7222,7 +7210,7 @@ class AiReplyObservationRuntimeTest {
                     true
                 }
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
             fun expectedOutcomeReached(): Boolean = if (mode == "UNSAFE_FRESH_PAGE") {
                 logs.any { it.contains("CURRENT_TARGET_NOT_CONFIRMED") }
@@ -7305,7 +7293,7 @@ class AiReplyObservationRuntimeTest {
                 true
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntilLog(scheduler, logs, "AI 联系人身份采集中")
         assertEquals(0, draftCalls)
@@ -7396,7 +7384,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 60) { port.messageReads == 1 }
 
         assertEquals(2, bottomSwipes) // Search only until the stable read-only viewport is confirmed.
@@ -7485,7 +7473,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "延迟边界复核发现列表发生迟到变化")
 
         assertTrue(bottomSwipes >= 2)
@@ -7556,7 +7544,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "边界候选缺少完整可见行证据或稳定窗口身份")
 
         assertTrue(logs.any { it.contains("向下搜索无进展计数=2") })
@@ -7629,7 +7617,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "边界候选缺少完整可见行证据或稳定窗口身份")
 
         assertTrue(logs.any { it.contains("向下搜索无进展计数=2") })
@@ -7704,7 +7692,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI 会话管理已暂停：延迟边界复核未能确认同一会话列表页面")
 
         assertTrue(logs.any { it.contains("PAUSED_CHECKPOINT_SAVED") &&
@@ -7770,7 +7758,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 60) { port.messageReads == 1 }
 
         assertEquals(1, commands.count { it.kind == GestureKind.TAP })
@@ -7827,7 +7815,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntil(scheduler, 40) { port.headerValidationDiagnostics > 0 }
         assertTrue(logs.any { it.contains("聊天页顶部名称校验未通过") })
@@ -7936,7 +7924,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntil(scheduler, 80) { port.messageReads == 1 }
         assertEquals(1, failedParkingSaves)
@@ -8019,7 +8007,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_STATE_UNKNOWN]")
 
         assertTrue(sequence.indexOf("CURRENT_POSITION_CHECK") >= 0)
@@ -8073,7 +8061,8 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
+        markPrivateStartupReadyForDownstreamFixture(runtime)
         runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
         assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
 
@@ -9152,7 +9141,8 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
+        markPrivateStartupReadyForDownstreamFixture(runtime)
         runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
         assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         val idleStepsAfterEntryTap = port.receivedGreetingsIdleSteps
@@ -9381,7 +9371,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
         assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         port.page = profileCard
@@ -9442,11 +9432,13 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
+        markPrivateStartupReadyForDownstreamFixture(runtime)
         runUntil(scheduler, 40) { port.receivedGreetingsIdleSteps > 0 }
         assertTrue(logs.any { it.contains("AI Reply：切换收到的招呼自动回复任务") })
         port.page = nonChat
-        scheduler.runNext()
+        runtime.schedule(event(AccessibilityEventType.WINDOW_CONTENT_CHANGED))
+        scheduler.runNextWithDelay(300L)
         assertTrue(logs.any { it.contains("依次采集头像身份、绑定聊天、读取本次消息；回复完成需独立发送确认") })
         assertTrue(scheduler.hasPendingDelay(1_300L))
 
@@ -9585,7 +9577,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_STATE_UNKNOWN]")
 
         assertTrue(logs.any { it.contains("AI Reply 启动准入[UNREAD_STATE_UNKNOWN]") && it.contains("当前已确认列表视口") })
@@ -9647,7 +9639,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 40) { actions.any { it == GestureKind.TAP } }
         assertTrue(logs.any { it.contains("AI 会话管理：已提交会话行点击") })
 
@@ -9711,7 +9703,7 @@ class AiReplyObservationRuntimeTest {
             chooseRandomInt = { minimum, _ -> minimum }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 40) { submittedTaps.isNotEmpty() }
         assertEquals(1, submittedTaps.size)
         assertTrue(logs.any { it.contains("AI 会话管理：已提交会话行点击") })
@@ -9771,7 +9763,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntil(scheduler, 40) { port.headerValidationDiagnostics > 0 }
         assertTrue(logs.any { it.contains("聊天页顶部名称校验未通过") })
@@ -9853,7 +9845,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntilLog(scheduler, logs, "AI Reply 启动准入[UNREAD_LOCKING]")
         runUntil(scheduler, 40) { port.sessionTapResolutions > 0 }
         scheduler.runNextWithDelay(0L) // Drain the accepted gesture's completion callback before the window event.
@@ -9880,7 +9872,7 @@ class AiReplyObservationRuntimeTest {
         val port = FakeChatPort()
         val runtime = runtime(scheduler, port)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
 
         assertEquals(1, scheduler.pendingCount())
         assertEquals(300L, scheduler.nextDelay())
@@ -9893,7 +9885,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { page = chatDetailSnapshot() }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         runtime.schedule(event(AccessibilityEventType.VIEW_TEXT_CHANGED))
@@ -9950,7 +9942,7 @@ class AiReplyObservationRuntimeTest {
             )
         }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         // A contact row may expose no chat-specific ViewId or visible text. 2.1
@@ -9996,7 +9988,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         val diagnostic = logs.first { it.contains("AI 模式页面结构识别") }
@@ -10026,7 +10018,7 @@ class AiReplyObservationRuntimeTest {
             regionResult = ChatRegionSnapshot(true, 0, 0, 0, 0, false)
         }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         runtime.schedule(eventWithOrigin(AccessibilityEventType.VIEW_SCROLLED, InputOrigin.SELF_INJECTED))
         scheduler.runNext()
@@ -10062,7 +10054,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         assertEquals(0, port.fullInspections)
@@ -10091,7 +10083,8 @@ class AiReplyObservationRuntimeTest {
             onMessagesObserved = observed::add
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
+        assertTrue("startup observation missing: " + runtime.pendingObservationDiagnostics(), scheduler.pendingCount() > 0)
         scheduler.runNext()
 
         assertEquals(1, port.messageReads)
@@ -10109,7 +10102,7 @@ class AiReplyObservationRuntimeTest {
         val observed = ArrayList<ChatMessageBatch>()
         val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         assertTrue(observed.isEmpty())
 
@@ -10131,7 +10124,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = deferredMessageReadRuntime(scheduler, port, observed, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         assertEquals(1, port.asyncReadRequests)
         assertTrue(scheduler.hasPendingDelay(65_000L))
@@ -10158,7 +10151,7 @@ class AiReplyObservationRuntimeTest {
         val observed = ArrayList<ChatMessageBatch>()
         val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         port.page = port.page.copy(
             pageKind = ChatPageKind.NON_CHAT,
@@ -10183,7 +10176,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = deferredMessageReadRuntime(scheduler, port, observed, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         port.page = chatDetailSnapshot(windowGeneration = 2L)
         port.completeRead()
@@ -10201,7 +10194,7 @@ class AiReplyObservationRuntimeTest {
         val observed = ArrayList<ChatMessageBatch>()
         val runtime = deferredMessageReadRuntime(scheduler, port, observed)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
         port.page = chatDetailSnapshot(windowGeneration = 2L)
@@ -10216,7 +10209,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply { page = chatDetailSnapshot() }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         assertEquals(1, port.messageReads)
 
@@ -10258,7 +10251,7 @@ class AiReplyObservationRuntimeTest {
         }
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         scheduler.runNext()
         scheduler.runNext()
@@ -10278,7 +10271,7 @@ class AiReplyObservationRuntimeTest {
         }
         val runtime = runtime(scheduler, port)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         assertEquals(1, port.messageReads)
@@ -10294,7 +10287,7 @@ class AiReplyObservationRuntimeTest {
         }
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         assertEquals(1, port.fullInspections)
         assertTrue(logs.any { it.contains("消息读取失败") })
@@ -10312,7 +10305,7 @@ class AiReplyObservationRuntimeTest {
         }
         val runtime = runtime(scheduler, port)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         assertEquals(1, port.messageReads)
@@ -10334,7 +10327,7 @@ class AiReplyObservationRuntimeTest {
             messageReadStatuses = listOf(MessageReadStatus.MESSAGE_LIST_UNAVAILABLE)
         }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         port.page = chatDetailSnapshot().copy(
@@ -10361,7 +10354,7 @@ class AiReplyObservationRuntimeTest {
             )
         }
         val runtime = runtime(scheduler, port)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         runtime.schedule(event(AccessibilityEventType.VIEW_TEXT_CHANGED))
@@ -10384,7 +10377,7 @@ class AiReplyObservationRuntimeTest {
         }
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
         scheduler.runNext()
         scheduler.runNext()
@@ -10402,7 +10395,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         val ocrLogs = logs.filter { it.contains("OCR 识别结果[临时人工校验/仅本地]") }
@@ -10427,7 +10420,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         val ocrLogs = logs.filter { it.contains("OCR 识别结果[临时人工校验/仅本地]") }
@@ -10447,7 +10440,7 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         assertTrue(logs.none { it.contains("OCR 识别结果[临时人工校验/仅本地]") })
@@ -10479,7 +10472,7 @@ class AiReplyObservationRuntimeTest {
             onMessagesObserved = { observed = it }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         scheduler.runNext()
 
         assertTrue(observed != null)
@@ -10518,7 +10511,7 @@ class AiReplyObservationRuntimeTest {
             currentRunGeneration = { 5L }
         )
 
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
         events.forEach(runtime::schedule)
         runtime.schedule(event(AccessibilityEventType.WINDOW_CONTENT_CHANGED))
@@ -10612,7 +10605,7 @@ class AiReplyObservationRuntimeTest {
             privateMessagesCheckpointRepository = repo,
             recoveryTransactionManager = recoveryManager
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 60) { request?.intent is GestureIntent.VerticalSwipe && listener != null }
         return CapturedScrollRecoveryFixture(
             scheduler, runtime, logs, requireNotNull(request), requireNotNull(listener),
@@ -10738,12 +10731,43 @@ class AiReplyObservationRuntimeTest {
         assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
     }
 
-    /** Detail lifecycle fixtures that start after a parent route already admitted the task. */
-    private fun acquireAuthorizedPrivateParent(runtime: AiReplyObservationRuntime) {
-        val claim = AiReplyObservationRuntime::class.java.getDeclaredMethod(
-            "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
-        ).apply { isAccessible = true }
-        assertTrue(claim.invoke(runtime, "AI_REPLY_PRIVATE_MESSAGES", "test fixture: parent route admitted", false) as Boolean)
+    /** Existing private-task lifecycle fixtures start after the parent route admitted the task. */
+    private fun startPrivateRunFixture(
+        runtime: AiReplyObservationRuntime,
+        resumeInterruptedRun: Boolean = false
+    ) {
+        // Select the same production entry used by the connected mode. The fake archive's
+        // configured result decides whether this is an active run or passive observation.
+        val runStarted = runtime.preparePageSelectedStartup(
+            "AI_REPLY_PRIVATE_MESSAGES", resumeInterruptedRun = resumeInterruptedRun
+        )
+        if (!runStarted) return
+        // Most business closure tests start after the selected parent transaction has
+        // been admitted. This fixture adds only that parent lease; recovery contexts still
+        // gate every operation, and cold-detail protection tests use the production entry
+        // directly without the fixture.
+        val taskOwnership = AiReplyObservationRuntime::class.java.getDeclaredField("taskOwnership")
+            .apply { isAccessible = true }.get(runtime)
+        val activeTaskId = taskOwnership.javaClass.getDeclaredMethod("activeTaskId")
+            .apply { isAccessible = true }.invoke(taskOwnership)
+        if (activeTaskId == null) {
+            val claimed = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(
+                runtime, "AI_REPLY_PRIVATE_MESSAGES", "test fixture: admitted selected private parent", false
+            ) as Boolean
+            assertTrue("test fixture must establish its explicit parent lease", claimed)
+        }
+    }
+
+    /** These downstream route tests begin after the selected parent completed startup. */
+    private fun markPrivateStartupReadyForDownstreamFixture(runtime: AiReplyObservationRuntime) {
+        val getter = AiReplyObservationRuntime::class.java.getDeclaredMethod("getStartupReadinessCoordinator")
+            .apply { isAccessible = true }
+        val coordinator = getter.invoke(runtime)
+        coordinator.javaClass.getDeclaredMethod("markInitializationComplete", String::class.java)
+            .apply { isAccessible = true }
+            .invoke(coordinator, "test fixture: selected parent startup already verified")
     }
 
     private fun runUntilShortestDelay(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
@@ -10807,10 +10831,9 @@ class AiReplyObservationRuntimeTest {
             observedPrivateJournalAdmitted = { _, _, _, _ -> true },
             onDraftConversationObserved = { _, _, _, _ -> drafts++; true },
             fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L,
-            taskCoordinator = tasks, currentRunGeneration = { 1L }, pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
-        acquireAuthorizedPrivateParent(runtime)
+        startPrivateRunFixture(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -10871,7 +10894,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
         assertEquals(0, port.navigateBackCalls)
         assertEquals(0, port.persistedChatSamples)
@@ -10932,7 +10955,7 @@ class AiReplyObservationRuntimeTest {
                 draftPending
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { logs.any { it.contains("MESSAGE_TAIL_STRUCTURE_RECHECK") } }
         val reads = port.messageReads
         runUntil(scheduler, 160) { port.messageReads > reads }
@@ -11003,7 +11026,7 @@ class AiReplyObservationRuntimeTest {
                 emptyComposerVerified
             }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
         assertTrue(logs.any { it.contains("聊天样本已保存") })
         assertEquals(1, draftCalls)
@@ -11092,7 +11115,7 @@ class AiReplyObservationRuntimeTest {
             fullInspectionDebounceMs = 300L,
             regionRefreshDebounceMs = 500L
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 130) { logs.any { it.contains("OCR_READ_NOT_CONFIRMED") } }
         assertEquals(3, port.messageReads)
         assertEquals(0, port.persistedChatSamples)
@@ -11152,7 +11175,7 @@ class AiReplyObservationRuntimeTest {
                 regionRefreshDebounceMs = 500L,
                 onDraftConversationObserved = { _, _, _, _ -> true }
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 180) {
                 logs.any { it.contains("CHAT_SAMPLE_CALL_NO_INDEX") }
             }
@@ -11238,7 +11261,7 @@ class AiReplyObservationRuntimeTest {
                 regionRefreshDebounceMs = 500L,
                 onDraftConversationObserved = { _, _, _, _ -> true }
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
             assertTrue(logs.any { it.contains("聊天样本已保存") })
             val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
@@ -11300,7 +11323,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L,
             onDraftConversationObserved = { _, _, _, _ -> true }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 180) { port.persistedChatSamples > 0 && port.lastPersistedBatch != null }
         assertTrue(logs.any { it.contains("聊天样本已保存") })
         val handler = AiReplyObservationRuntime::class.java.getDeclaredMethod(
@@ -11359,7 +11382,7 @@ class AiReplyObservationRuntimeTest {
             regionRefreshDebounceMs = 500L,
             isConversationDraftPending = { replyStillUnconfirmed }
         )
-        runtime.scheduleInitialObservation()
+        startPrivateRunFixture(runtime)
         runUntil(scheduler, 130) {
             logs.any { it.contains("聊天样本已保存") } && scheduler.hasPendingDelay(1_500L)
         }

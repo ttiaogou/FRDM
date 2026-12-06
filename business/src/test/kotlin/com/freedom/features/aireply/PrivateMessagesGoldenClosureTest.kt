@@ -2988,7 +2988,6 @@ internal object GoldenRuntimeFailureInjections {
                 privateSettledVisitReceiptMatches = { visit, receipt ->
                     confirmedReturnPending && visit == originalVisit && receipt == "prior-confirmed-receipt"
                 },
-                pageSelectedStartup = true,
                 onStartupPageFault = startupFaults::add,
                 targetPackage = { "com.immomo.momo" }, isAiReplyActive = { true }, onLog = logs::add,
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
@@ -3190,7 +3189,7 @@ internal object GoldenRuntimeFailureInjections {
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             assertEquals(PrivateMessagesTaskController.TASK_ID, tasks.currentLease()?.taskId)
             AiReplyObservationRuntime::class.java.getDeclaredField("sessionRunStarted").apply {
                 isAccessible = true
@@ -4328,7 +4327,7 @@ internal object GoldenRuntimeFailureInjections {
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 180) { port.identityCaptureRequests > 0 }
             val task = PrivateMessagesTaskController.TASK_ID
             val lease = requireNotNull(tasks.currentLease())
@@ -4542,7 +4541,7 @@ internal object GoldenRuntimeFailureInjections {
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             if (unreadableMixed) {
                 if (asyncReturn) {
                     runUntil(scheduler, 220) { port.pendingPrivateReturn != null }
@@ -4802,7 +4801,7 @@ internal object GoldenRuntimeFailureInjections {
                 isSendControlRecoveryPending = sendControlRecoveryPending,
                 foregroundQuietRemainingMs = foregroundQuietRemainingMs
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             assertEquals("AI_REPLY_PRIVATE_MESSAGES", ownership.activeTaskId())
             return PreScrollPageRecoveryFixture(
                 scheduler, runtime, port, listPage, logs, ownership, { saved }, { gestures }
@@ -4927,7 +4926,7 @@ internal object GoldenRuntimeFailureInjections {
                 privateMessagesCheckpointRepository = repo,
                 recoveryTransactionManager = recoveryManager
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 60) { request?.intent is GestureIntent.VerticalSwipe && listener != null }
             return CapturedScrollRecoveryFixture(
                 scheduler, runtime, logs, requireNotNull(request), requireNotNull(listener),
@@ -5812,6 +5811,18 @@ internal object GoldenRuntimeFailureInjections {
                 "requestUnifiedPauseAndCheckpoint", String::class.java, String::class.java
             ).apply { isAccessible = true }.invoke(runtime, taskId, reason) as Boolean
 
+        private fun startPrivateRunFixture(runtime: AiReplyObservationRuntime) {
+            if (!runtime.preparePageSelectedStartup(
+                    PrivateMessagesTaskController.TASK_ID, resumeInterruptedRun = true
+                )) return
+            runtime.requestPageRouteObservation()
+            assertTrue(runtime.javaClass.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(
+                runtime, PrivateMessagesTaskController.TASK_ID, "fixture: parent route admitted", false
+            ) as Boolean)
+        }
+
         private fun observeRecovery(runtime: AiReplyObservationRuntime) {
             AiReplyObservationRuntime::class.java.getDeclaredMethod("runFullInspection")
                 .apply { isAccessible = true }.invoke(runtime)
@@ -5995,7 +6006,7 @@ internal object GoldenRuntimeFailureInjections {
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             val task = PrivateMessagesTaskController.TASK_ID
             assertEquals(task, tasks.currentLease()?.taskId)
             val gate = recoveryWriteGate(runtime, tasks, task)
@@ -6269,7 +6280,7 @@ internal object GoldenRuntimeFailureInjections {
                 inspectAndroidRecoveryReadiness = ::testAndroidRecoveryReadiness,
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 180) { port.identityCaptureRequests > 0 }
             val task = PrivateMessagesTaskController.TASK_ID
             val lease = requireNotNull(tasks.currentLease())
@@ -6432,7 +6443,7 @@ internal object GoldenRuntimeFailureInjections {
                 fullInspectionDebounceMs = 300L,
                 regionRefreshDebounceMs = 500L
             )
-            runtime.scheduleInitialObservation()
+            startPrivateRunFixture(runtime)
             runUntil(scheduler, 180) { logs.any { it.contains("READ_ONLY_RECHECK_SCHEDULED") } }
             assertEquals(0, port.navigateBackCalls)
             assertEquals(0, port.persistedChatSamples)

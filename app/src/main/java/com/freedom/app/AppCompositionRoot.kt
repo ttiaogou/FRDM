@@ -1141,7 +1141,6 @@ internal class AccessibilityServiceDependencies internal constructor(
             onPageTaskOwnershipConfirmed = { lease, verifiedHandoff ->
                 runSessionCoordinator.admitBusinessPageTaskOwnership(lease, verifiedHandoff)
             },
-            pageSelectedStartup = true,
             onPageTaskAdmissionRolledBack = { failedLease ->
                 runSessionCoordinator.rollbackBusinessPageTaskOwnership(failedLease)
             },

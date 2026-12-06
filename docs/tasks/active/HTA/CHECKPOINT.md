@@ -8,7 +8,7 @@
 - HTA-A COMPLETE；Chat 的 HTA-B 八轮全仓审计已完成。历史固定清单仍记载 249 个 FULL_TEXT 调用链待核、213 个 PARTIAL 未读范围待补、1 项完整核销；这些是历史未完成记录，不在本次标记为 REVIEWED/CLOSED。
 - **当前施工准入：P1 已由用户授权直接开始。** 独立 P0/B9 补审阶段和全仓退出门槛已结束；原审计证据、索引、覆盖表、51项记录及已取得的补充核查全部保留。余项核验下沉至对应 P1—P6 施工条目，须在相关代码修改/退役前定向完成。不得继续纯审计检查点提交或以审计未完成阻挡无依赖施工。
 - 继承远端 STG 已实际完成事项，按最新源码、测试、任务书与治理记录核对，不重复施工；原审计报告记录的是历史事实，不是新 HEAD 已验证事实。
-- 当前已推送基线为 `origin/PP-DEV`=`4519493089c7473dd07f1dc41837146cfe670046`；本地 HEAD `9f4954b7aca548ae4eb91923b104f25004329b1b` 是其安全后代但尚未推送。该本地提交对应 CI `47669996805` FAILED（架构边界与两APK成功，行动安全/业务闭环组失败）；后续修复须在新树重新跑 CI，不复用失败状态。
+- 当前施工树：分支 `PP-DEV`，HEAD `f58f7e75b350745c7be13fac488281ca38caacfb`；其父提交包含本地 P1 前批。B-08续作仍在工作区、尚未提交。远端跟踪引用此前滞后于实际GitHub CI，提交前须重新核对远端目标分支及提交关系。旧CI `47669996805`失败属于更早提交，不能替代新树验证。
 
 ## P1 当前代码批次（IN_PROGRESS；基线 `4519493089c7473dd07f1dc41837146cfe670046`）
 
@@ -32,6 +32,16 @@
 - 变更统计（含测试与治理，不含生成物）：14个现有文件，+87/-158行。净减对应旧接口、3个adapter override、AI connected hook/无效log注入及两个runtime重连转发实际删除；对应行为迁入唯一页面启动入口，相关安全用例仍在。6个生产Kotlin文件合计814,869→808,429字节（-6,440）；未新增生产文件。
 - 旧符号处置：ModeRuntime连接hook与3个adapter override REMOVED；AI adapter `onLog` 参数/CompositionRoot注入 REMOVED；两个 `reload*CheckpointAfterServiceReconnect` runtime包装方法 REMOVED，必要检查点加载仍由统一页面启动事务执行。无参 `scheduleInitialObservation()` KEEP/PENDING B-08（生产引用已无，测试fixture仍引用）。
 - 远端/CI：上述差异未提交；Android应用测试因隔离SDK许可证未接受未执行。下一步完成全差异复核、提交至PP-DEV、确认远端CI，再继续P1剩余项。
+
+## P1 B-08 选定任务启动入口与探测修复（LOCAL_COMPLETE; COMMIT_PENDING）
+
+- 基线 HEAD `f58f7e75b350745c7be13fac488281ca38caacfb`，分支 `PP-DEV`。本批涉及5个生产/测试/结构检测文件，另更新本计划与检查点两份治理文件。
+- 旧链退役：移除 `AiReplyObservationRuntime.scheduleInitialObservation()` 无参入口及其 nullable 私有重载；移除 `pageSelectedStartup` 构造开关、旧 `pageSelectedStartup=false` claim/`ensureMessageWorkArea` 分支及未选任务检查点加载。`AppCompositionRoot` 不再传旧开关。生产启动统一经 `preparePageSelectedStartup` 进入非空 `startSelectedTaskObservation(selectedTaskId, resumeInterruptedRun)`。AI范围内旧符号反查无命中；AccountBrowse同名开关属独立任务，保留。
+- 根因及修复：选定的收到招呼/页面启动分支此前只记录等待首个新鲜页面路由，却没有安排只读页面探测；无参旧启动路径曾掩盖此遗漏。选定入口现在在等待期间安排 `scheduleFullInspection()`，探测不获取租约、不产生写动作。私聊恢复检查点未准入时也安排被动探测，保持 no-run/no-lease/no-action。
+- 测试迁移：既有运行时用例改由明确的page-selected fixture启动；测试已通过父级准入的下游行为时，fixture显式建立父租约并标记初始化完成。冷启动拒绝、恢复、稳定采样、页面身份、窗口和动作安全断言保留。`PrivateMessagesGoldenClosureTest`迁移至已接线入口。架构源码断言同步更新入口名，并继续要求archive admission为业务启动门槛。
+- 本地验证：`:core:test --rerun :business:test --rerun` PASS（Core通过；Business 1,073 tests通过，0 failures/errors）；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311 tests）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条既有advisory）；`git diff --check` PASS。应用单测/APK及真机未验证；新提交CI待运行。
+- 当前暂存前全差异：7文件，+223/-213行（其中5个生产/测试/架构检测文件以及2个治理文件）；两处生产Kotlin文件合计782,360→780,179字节（-2,181），未新增生产文件。统计以本次Git diff与当前tree为准。
+- 下一步：完整diff与引用复核、远端快进/冲突检查、原子提交并跟踪新SHA完整CI；之后继续P1剩余条目。全仓待核记录与设备验收不在本批核销。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

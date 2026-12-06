@@ -176,8 +176,6 @@ class AiReplyObservationRuntime(
     private val recoveryTransactionManager: UnifiedRecoveryTransactionManager? = null,
     /** Reports the exact verified capability; the route coordinator never acquires it for us. */
     private val onPageTaskOwnershipConfirmed: (com.freedom.core.runtime.TaskLease, Boolean) -> Boolean = { _, _ -> true },
-    /** Service composition selects the startup task before any durable checkpoint is activated. */
-    private val pageSelectedStartup: Boolean = false,
     /** Report a synchronous failed business admission after releasing its exact lease. */
     private val onPageTaskAdmissionRolledBack: (com.freedom.core.runtime.TaskLease) -> Unit = {},
     /** Read-only hint from the existing Android foreground clock, not a write permit. */
@@ -582,35 +580,7 @@ class AiReplyObservationRuntime(
         sharedPageObservationCoordinator.registerRecoveryAdapter(receivedGreetingsRecoveryRoute)
         sharedPageObservationCoordinator.registerRecoveryAdapter(chatDetailRecoveryRoute)
         // Creating the classifier must not activate an unrelated task or recovery lane.
-        if (!pageSelectedStartup) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
-            privateMessagesTraversalTaskExecutor.restoreForNewRun(checkpoint)
-            messageListCheckpointRestored = true
-            messageListCheckpointForUnified = checkpoint
-            messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.PROCESS_RESTART
-            recoveryContext.request(
-                PRIVATE_MESSAGES_TASK_ID,
-                "PROCESS_RESTART_CHECKPOINT",
-                recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
-                currentRunGeneration().coerceAtLeast(0L),
-                durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
-                0L
-            )
-            recoveryContext.markCheckpointLoaded()
-            recoveryTransaction.activate(
-                RecoveryEventIdentity(
-                    taskId = PRIVATE_MESSAGES_TASK_ID,
-                    routeId = recoveryRouteIdForTask(PRIVATE_MESSAGES_TASK_ID) ?: "unknown-route",
-                    runGeneration = currentRunGeneration().coerceAtLeast(0L),
-                    checkpointId = durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "PROCESS_RESTART_CHECKPOINT"),
-                    observationGeneration = 0L,
-                    unknownReason = "PROCESS_RESTART_CHECKPOINT"
-                )
-            )
-            recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.PROCESS_RESTART)
-            )
-            onLog("消息列表进程恢复：已读取持久化检查点；等待页面结构重新确认后继续")
-        }
+
     }
     private var sessionManagerState: SessionManagerState
         get() = privateMessagesTraversalTaskExecutor.executionState
@@ -5201,14 +5171,11 @@ class AiReplyObservationRuntime(
     /** Return true only after the selected AI business runtime has really initialized. */
     fun preparePageSelectedStartup(taskId: String, resumeInterruptedRun: Boolean = false): Boolean {
         require(taskId == PRIVATE_MESSAGES_TASK_ID || taskId == RECEIVED_GREETINGS_TASK_ID)
-        if (!sessionRunStarted) scheduleInitialObservation(taskId, resumeInterruptedRun)
+        if (!sessionRunStarted) startSelectedTaskObservation(taskId, resumeInterruptedRun)
         return sessionRunStarted || sampleStartPending
     }
 
-    /** Existing unselected service-reconnect entry; page-selected fresh starts use preparePageSelectedStartup. */
-    fun scheduleInitialObservation() = scheduleInitialObservation(null, true)
-
-    private fun scheduleInitialObservation(selectedTaskId: String?, resumeInterruptedRun: Boolean) {
+    private fun startSelectedTaskObservation(selectedTaskId: String, resumeInterruptedRun: Boolean) {
         if (sampleStartPending) return
         pageSelectedPrivateStartupVerificationPending = false
         pageRecoveryVerificationGate.reset(PRIVATE_STARTUP_DETAIL_OWNERSHIP_GATE)
@@ -5268,21 +5235,22 @@ class AiReplyObservationRuntime(
         return
     }
 
-    private fun completeInitialObservation(selectedTaskId: String?, directory: String?, resumeInterruptedRun: Boolean) {
+    private fun completeInitialObservation(selectedTaskId: String, directory: String?, resumeInterruptedRun: Boolean) {
         sampleCaptureActive = !directory.isNullOrBlank()
         sampleCaptureDirectory = directory?.takeIf(String::isNotBlank)
         sessionRunStarted = sampleCaptureActive
-        if (selectedTaskId != null && !sessionRunStarted) {
+        if (!sessionRunStarted) {
             sessionManagerState = SessionManagerState.PAUSED
             onLog("AI 页面运行时[PREPARATION_PENDING]：样本目录暂不可用；保持运行授权并等待新鲜入口复查")
+            // A failed archive admission cannot start work, but passive page identity
+            // observation remains useful for the next explicit selected-run attempt.
+            scheduleFullInspection()
             return
         }
-        if (selectedTaskId != null) {
-            receivedGreetingsOwnershipRecheckPending = false
-            receivedGreetingsProbeOrdinaryInboxConfirmed = false
-            receivedGreetingsProbePrivateRouteWon = false
-            onLog("AI 页面启动[SELECTED_TASK]：task=$selectedTaskId；仅激活当前任务检查点")
-        }
+        receivedGreetingsOwnershipRecheckPending = false
+        receivedGreetingsProbeOrdinaryInboxConfirmed = false
+        receivedGreetingsProbePrivateRouteWon = false
+        onLog("AI 页面启动[SELECTED_TASK]：task=$selectedTaskId；仅激活当前任务检查点")
         // Rehydrate the adapter's durable greetings view before checking for a saved
         // checkpoint. The removed mode reconnect hook used to do this before run
         // startup; selected greetings and service reconnect now share this owner.
@@ -5291,7 +5259,7 @@ class AiReplyObservationRuntime(
         }
         val selectedGreetingsRecord = if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID && sessionRunStarted)
             receivedGreetingsCheckpointRepository?.load() else null
-        if (sessionRunStarted && (selectedTaskId == null || selectedTaskId == RECEIVED_GREETINGS_TASK_ID) &&
+        if (sessionRunStarted && selectedTaskId == RECEIVED_GREETINGS_TASK_ID &&
             (chatPagePort.hasRestorableReceivedGreetingsCheckpoint() || selectedGreetingsRecord != null)
         ) {
             val greetingsRecord = selectedGreetingsRecord ?: receivedGreetingsCheckpointRepository?.load()
@@ -5317,27 +5285,22 @@ class AiReplyObservationRuntime(
                     "不因断点存在而执行盲目导航"
             )
         }
-        // Adapters that support Received Greetings must identify the visible business page
-        // before assigning the exclusive UI-operation lease. Legacy adapters without that
-        // workflow retain the existing private-message startup contract.
+        // The selected business runtime must identify the visible page before assigning
+        // the exclusive UI-operation lease.
         privateMessagesTaskController.beginRun(currentRunGeneration())
-        // Decide both startup obligations at the existing page-selected boundary.
-        // The legacy entry retains its cursor initialization; only the page-selected
-        // runtime may resume the full interrupted private traversal.
-        val (supportsReceivedGreetingsStartup, restoreInterruptedPrivateCursor) = if (pageSelectedStartup) {
-            (selectedTaskId != null || receivedGreetingsTaskFlow.supportsWorkflow()) to resumeInterruptedRun
-        } else {
-            (selectedTaskId != null) to false
-        }
+        // Resume only the selected task's durable cursor; page admission still comes
+        // from a fresh route observation below.
+        val supportsReceivedGreetingsStartup = selectedTaskId == RECEIVED_GREETINGS_TASK_ID ||
+            receivedGreetingsTaskFlow.supportsWorkflow()
+        val restoreInterruptedPrivateCursor = resumeInterruptedRun
         startupReadinessCoordinator.resetState(sessionStarted = sessionRunStarted)
         resetPairWake()
         taskOwnership.resetPairedRun()
         receivedGreetingsTaskFlow.reset()
-        // Keep the existing lease lifecycle for compatibility, but do not perform any UI action
-        // until the first fresh page event has classified the visible business route.
+        // Do not perform UI actions until a fresh page event classifies the selected route.
         receivedGreetingsPageProbePending = sessionRunStarted && supportsReceivedGreetingsStartup
         if (sessionRunStarted && !supportsReceivedGreetingsStartup &&
-            !claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID, "启动私人消息任务")
+            !claimTaskOwnership(PRIVATE_MESSAGES_TASK_ID, "启动已选择的私人消息主任务")
         ) {
             sessionRunStarted = false
             onLog("AI Reply 启动暂停：私人消息任务未取得唯一 UI 操作权；不会执行自动滚动或打开会话")
@@ -5373,7 +5336,7 @@ class AiReplyObservationRuntime(
             // Greeting-first startup loads private memory without arming a competing lease.
             privateMessagesCheckpointRepository?.load()?.let(privateMessagesTraversalTaskExecutor::restoreForNewRun)
         }
-        if (selectedTaskId == null || selectedTaskId == PRIVATE_MESSAGES_TASK_ID) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
+        if (selectedTaskId == PRIVATE_MESSAGES_TASK_ID) privateMessagesCheckpointRepository?.load()?.let { checkpoint ->
             val reason: String
             val source: RecoveryTransactionEvent.Source
             val checkpointId: String
@@ -5408,7 +5371,7 @@ class AiReplyObservationRuntime(
             }
             onLog("消息列表任务检查点：source=${source.name}；等待连续两次消息列表结构快照确认")
         }
-        if (selectedTaskId != null && recoveryContext.pending) {
+        if (recoveryContext.pending) {
             // Do not let the optional greeting startup probe intercept the selected
             // task's durable checkpoint verification before its first sample.
             receivedGreetingsPageProbePending = false
@@ -5438,6 +5401,10 @@ class AiReplyObservationRuntime(
                         "AI Reply 启动页面探针：等待首个新鲜页面事件确认任务归属；" +
                             "收到的招呼页面优先转交收到招呼任务，普通消息列表保持私人消息租约"
                     )
+                    // Page-selected startup owns the first read-only route probe. The old
+                    // no-arg entry happened to schedule one after this branch; keep that
+                    // observation on the selected-task path without granting a lease here.
+                    scheduleFullInspection()
                 } else if (chatPagePort.supportsVerifiedMessageWorkAreaNavigation()) {
                     startupReadinessCoordinator.beginVerification()
                 } else {
@@ -8974,7 +8941,7 @@ class AiReplyObservationRuntime(
         )
         if (start != ReceivedGreetingsTaskFlowController.StartResult.STARTED) {
             onLog("GREETING_LIST_ADMISSION_REJECTED reason=${start.name}；未启用列表遍历")
-            if (pageSelectedStartup && evidence !is ConfirmedGreetingsListEvidence.CrossTaskRecoveryVerified) {
+            if (evidence !is ConfirmedGreetingsListEvidence.CrossTaskRecoveryVerified) {
                 receivedGreetingsPageProbePending = true
                 scheduleFullInspectionAfter(RecoveryScheduler.readOnlyRetryDelayMs(1))
             }
