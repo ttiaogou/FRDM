@@ -8,7 +8,7 @@
 - HTA-A COMPLETE；Chat 的 HTA-B 八轮全仓审计已完成。历史固定清单仍记载 249 个 FULL_TEXT 调用链待核、213 个 PARTIAL 未读范围待补、1 项完整核销；这些是历史未完成记录，不在本次标记为 REVIEWED/CLOSED。
 - **当前施工准入：P1 已由用户授权直接开始。** 独立 P0/B9 补审阶段和全仓退出门槛已结束；原审计证据、索引、覆盖表、51项记录及已取得的补充核查全部保留。余项核验下沉至对应 P1—P6 施工条目，须在相关代码修改/退役前定向完成。不得继续纯审计检查点提交或以审计未完成阻挡无依赖施工。
 - 继承远端 STG 已实际完成事项，按最新源码、测试、任务书与治理记录核对，不重复施工；原审计报告记录的是历史事实，不是新 HEAD 已验证事实。
-- 当前施工树：分支 `PP-DEV`，上一个已验证基线 `e787e29a94cf597d042598b145628ff8cd574de4`；本地P1 B-16续作含下方源码和测试差异，尚待提交。GitHub CI `47680102688` 对该基线完整PASS；远端跟踪引用提交前重新核验。
+- 当前施工树：分支 `PP-DEV`，HEAD `0841270cfe5624acb103ce6e6b63125eb926a916`，工作区仅待更新本检查点。GitHub CI `47681077995` 对当前HEAD完整PASS；远端跟踪引用下批提交前重新核验。
 
 ## P1 当前代码批次（IN_PROGRESS；基线 `4519493089c7473dd07f1dc41837146cfe670046`）
 
@@ -51,14 +51,14 @@
 - 本地完整六任务命令被隔离SDK中缺少已接受许可的 `build-tools;34.0.0` 与 `platforms;android-35` 阻断，未能复现远端完整报告；Core/Business与架构门禁已独立PASS。此修复仍待提交后完整CI确认，不核销CI失败。
 - 修复提交 `e787e29a94cf597d042598b145628ff8cd574de4` 的 Freedom CI `47680102688` 完整PASS：架构/动作安全/资源、六模块测试与手势/业务结果门禁、Freedom/OCR APK及适用签名检查成功；CodeQL、发布任务按条件SKIPPED。该提交CI确认上述映射迁移有效，随后自动继续P1。
 
-## P1/P4 B-16 唯一受控手势派发SPI（LOCAL_COMPLETE; CI_PENDING）
+## P1/P4 B-16 唯一受控手势派发SPI（COMMITTED; CI_PASS; DEVICE_NOT_RUN）
 
 - 基线HEAD `e787e29a94cf597d042598b145628ff8cd574de4`，分支`PP-DEV`。前置B-08/B-04完整CI `47680102688` PASS。
 - 旧链退役：删除 `GestureExecutionPort` 2/3/4参数默认降级和“`ACCEPTED`即调用`onPlatformDispatch`”推断。保留唯一5参数抽象派发合同（spec、listener、commandId、canDispatch、onPlatformDispatch）；Android Gateway 与 AndroidGestureDispatcher 仅实现/转发此完整合同。所有运行时测试dispatcher fixtures均迁移到五参数并明确守住guard及真实派发回执边界。生产/测试反查未见旧重载实现。
 - 安全合同：队列接纳不被当作实际派发；command ID不再经默认重载丢失；平台调用仍由 `AndroidGestureDispatcher` 唯一持有。未修改路径/分段/轨迹、时间、坐标及 `releaseContinuedPointer` 物理释放算法。新增架构硬检测更新为Gateway单一受控dispatcher调用，安全模块边界保持。
-- 验证：`:gesture-core:test --rerun :gesture-runtime:test --rerun` PASS；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条advisory）；`git diff --check` PASS。完整CI待本批提交后。`gesture-android`没有JUnit source set，真实系统分段、拒绝后释放与物理回执仍需设备验收，当前NOT_RUN。
-- 暂存前差异统计：8文件，+71/-74行；含3个生产Kotlin文件、1个runtime测试、2个架构检测/结构测试和2个治理记录文件。生产Kotlin合计77,433→74,993字节（-2,440），未新增生产文件。旧代码退役清单：`GestureExecutionPort` 2/3/4参数入口及3/4参数默认转发REMOVED；Gateway/Android dispatcher各3个兼容重载REMOVED；唯一5参数入口与平台dispatcher保留。无手势算法、release逻辑或生产安全门禁删除。
-- 下一步：复核全diff与远端快进、原子提交、跟踪新SHA完整CI；P1剩余B-14/B-22/B-26/B-32等项不在本批核销。
+- 验证：`:gesture-core:test --rerun :gesture-runtime:test --rerun` PASS；`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条advisory）；`git diff --check` PASS。提交 `0841270cfe5624acb103ce6e6b63125eb926a916` 的 Freedom CI `47681077995` 完整PASS：架构/动作安全/资源、六模块测试与手势/业务门禁、Freedom/OCR APK与适用签名均通过；CodeQL/发布按条件SKIPPED。`gesture-android`没有JUnit source set，真实系统分段、拒绝后释放与物理回执仍需设备验收，当前NOT_RUN。
+- 实际提交差异：8文件，+74/-76行；含3个生产Kotlin文件、1个runtime测试、2个架构检测/结构测试和2个治理记录文件。生产Kotlin合计77,433→74,993字节（-2,440），未新增生产文件。旧代码退役清单：`GestureExecutionPort` 2/3/4参数入口及3/4参数默认转发REMOVED；Gateway/Android dispatcher各3个兼容重载REMOVED；唯一5参数入口与平台dispatcher保留。无手势算法、release逻辑或生产安全门禁删除。
+- 下一步：继续P1剩余B-14/B-22/B-26/B-32等适用项；本批设备验收不核销。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
