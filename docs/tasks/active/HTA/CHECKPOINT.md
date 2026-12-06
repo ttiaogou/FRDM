@@ -28,4 +28,12 @@
 - 本次 checkpoint 提交 `79ab2a133e4eec9080b5702526bfd00f99e99a3d` 的 Freedom CI `47658456735` 已 SUCCESS：架构、六个既有测试任务、两 APK 及适用签名检查成功，CodeQL/发布按条件跳过。远端 PP-DEV 已包含该 SHA；该 CI 不验证下述尚未实施的 HTA 代码。
 - B9 尚未退出：249 个 FULL_TEXT 项的调用链、213 个 PARTIAL 项的正文/必要调用链、B-01—51 逐项实际生产/测试/外部合同引用映射仍待完成。不得据此开始宣称 P0 完成或提交 P1 的授权边界变更。当前尚无 HTA 生产源码修改、旧符号退役或业务测试结果。
 - 下一步：基于固定清单与当前树增量完成 51 项符号引用索引、关键新旧入口/注册/测试引用及每文件实质处置；达到 B9 退出标准后才准入 P1。命令证据：`git diff --name-status 30616947bb73f702b29b846e86dbda107c700cdb..HEAD`、`git ls-files`、`gh run view 47657028610 --repo ttiaogou/FRDM --json status,conclusion,jobs`、上述两个本地 Python 命令。
+
+## P0/B9 全仓候选符号反查增量（IN_PROGRESS，2026-12-06）
+
+- 接续核验：本地 `PP-DEV`、`origin/PP-DEV` 与 GitHub 远端分支均为 `26cefa0ab848cf75d49cbd1865e2e57a03991559`；工作区在本次检查前干净。该检查点提交的 CI `47659379623` 已 SUCCESS：架构/资源检查、完整 Gradle 测试及结果门禁、Freedom/OCR 两 APK 构建及适用签名检查成功；CodeQL/发布按 workflow 条件跳过。此 CI 不证明未施工的 HTA 行为或真机结果。
+- 按执行计划 §5 从 51 项条目提取了 60 个代码标识候选，在当前所有 Git 跟踪 Kotlin/Java/AIDL/XML/KTS/Gradle 文件中建立一次性词法反查表（临时证据 `/tmp/hta-p0-b-symbol-locations.tsv` 与 `/tmp/hta-p0-plan-identifiers.txt`，未纳入仓库）。57 个候选有源码引用。此索引可定位定义、生产/测试及部分构建引用，包含注释/类型等词法命中；必须逐个回读真实声明和调用上下文，不能把零命中或文本计数当作无引用证明。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
+- 索引已具体确认若干候选并与实际接线核对：`SocialBrowsePort.inspectFeedReturn` 只有接口 `business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt:257` 与 override `app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt:1508` 两个代码引用；目前仍须完整核对替代调用链和外部合同后才可退役。`TaskPolicy` 实际生产消费点在 `AiReplyDraftCoordinator`，两个策略和 registry 仍在生产接线；条目中拟退役成员不得外推成删除整个策略体系。`AndroidGestureDispatcher` 由 `AndroidAccessibilityGateway` 建立为实际平台实现，`GestureExecutionCoordinator` 是队列/租约事实消费方，不能只用 Runtime 测试代替平台段验证。B-08/B-15 的 adapter hook、实际 `RunSessionCoordinator` 服务连接路由及“不调用 adapter connected hook”的保护断言已在上文逐项记录。
+- B-23 的接口和真实生产消费者复核仍按实际接口类型处理：消息阶段接口由 `ChatMessageReadCoordinator` 消费；三参数发送确认回调由 `AiReplyDraftCoordinator` → `ChatDraftSendPort` 消费，不能按执行计划中的旧名误删 `ChatDraftInputPort`。B-27 旧方法虽有测试使用，仍需在等效迁移并保留错误窗口/重复项/截断树/选择数/目标新鲜性保护后再处置。B-36/B-50 继续保留IPC/数据兼容边界；B-48 选择器整文件和 B-51 每个 drawable 都受单独整文件删除门禁，当前未删除。
+- 本轮没有生产、测试、构建或规范修改；没有删除符号、没有改变任何门禁。P0 仍未达退出条件：463 个文件中 249 个 FULL_TEXT 项仍缺必要调用/职责闭环、213 个 PARTIAL 项仍缺全文或必要引用、51 项的每条旧符号与所有 caller/替代宿主/兼容合同/正负证据尚未全部组成可核销闭环。不得开始 P1。下一步按同一树索引的符号调用图及逐文件清单分组回读剩余生产/测试/注册调用链，逐项补齐具体处置和证据，再核验 P0 退出门槛。
 - 本文件为专项滚动接续入口，不替代 docs/audits 下治理四件套；实际施工时按现行治理规则更新权威台账，避免另立长期平行账本。
