@@ -4933,7 +4933,6 @@ class RunSessionCoordinatorFailureDiagnosticsTest {
             return true
         }
         override fun onRunStopped(reason: String) { stopCalled = true }
-        override fun onAccessibilityServiceConnected() = Unit
         override fun onAccessibilityServiceDisconnected() = Unit
         override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         override fun onGlobalTouchEvent(event: AccessibilityEventEnvelope) = Unit

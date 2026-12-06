@@ -169,7 +169,6 @@ class RunSessionCoordinatorTest {
         var externalRefreshCalls = 0
         override fun onRunStarted(taskId: String, retry: Boolean): Boolean { calls += "start"; return true }
         override fun onRunStopped(reason: String) { calls += "stop:$reason" }
-        override fun onAccessibilityServiceConnected() { calls += "connected" }
         override fun onAccessibilityServiceDisconnected() { calls += "disconnected" }
         override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) { calls += "target" }
         override fun onGlobalTouchEvent(event: AccessibilityEventEnvelope) { calls += "global:${event.type}" }
@@ -225,7 +224,6 @@ class RunSessionCoordinatorTest {
             fun runtime(runtimeMode: RunMode) = object : ModeRuntimePort {
                 override val mode = runtimeMode
                 override fun onRunStopped(reason: String) = error("switch is not user stop")
-                override fun onAccessibilityServiceConnected() = Unit
                 override fun onAccessibilityServiceDisconnected() = error("page switch is not service loss")
                 override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
                     trace += "start:$taskId"
@@ -299,7 +297,6 @@ class RunSessionCoordinatorTest {
         val ai = object : ModeRuntimePort {
             override val mode = RunMode.AI_REPLY
             override fun onRunStopped(reason: String) = error("not a user stop")
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
             override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
@@ -392,7 +389,6 @@ class RunSessionCoordinatorTest {
         val ai = object : ModeRuntimePort {
             override val mode = RunMode.AI_REPLY
             override fun onRunStopped(reason: String) = Unit
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
             override fun onRunStarted(taskId: String, retry: Boolean): Boolean {
@@ -522,7 +518,6 @@ class RunSessionCoordinatorTest {
                 assertNull(coordinator.activeMode())
                 trace += "ai:suspend"
             }
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }
@@ -535,7 +530,6 @@ class RunSessionCoordinatorTest {
                 return true
             }
             override fun onRunStopped(reason: String) = Unit
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }
@@ -579,7 +573,6 @@ class RunSessionCoordinatorTest {
                 assertNull(tasks.currentLease())
                 trace += "disconnect"
             }
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }
         coordinator = RunSessionCoordinator(state, mapOf(ai.mode to ai), RuntimeLogSink { },
@@ -627,7 +620,6 @@ class RunSessionCoordinatorTest {
                 cleanupAttempts++
                 if (failCleanup) error("cleanup failed")
             }
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }
@@ -688,7 +680,6 @@ class RunSessionCoordinatorTest {
                 cleanupAttempts++
                 if (failCleanup) error("safety cleanup failed")
             }
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }
@@ -871,7 +862,6 @@ class RunSessionCoordinatorTest {
             override val mode = RunMode.AI_REPLY
             override fun onRunStarted(taskId: String, retry: Boolean) = true
             override fun onRunStopped(reason: String) = error("not a user stop")
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = error("duplicate disconnect cleanup")
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
             override fun onServiceDestroyed() {
@@ -1342,7 +1332,6 @@ class RunSessionCoordinatorTest {
         coordinator.onAccessibilityServiceConnected()
 
         assertEquals(1, browse.calls.count { it == "start" })
-        assertEquals(0, browse.calls.count { it == "connected" })
         assertEquals(1, browse.calls.count { it == "disconnected" })
         assertTrue(ended >= 1)
         assertNull(coordinator.currentWriteRoute())
@@ -2025,7 +2014,6 @@ class PageRecoveryHandoffTest {
         }
 
         override fun onRunStopped(reason: String) { stops++ }
-        override fun onAccessibilityServiceConnected() = Unit
         override fun onAccessibilityServiceDisconnected() = Unit
         override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
     }

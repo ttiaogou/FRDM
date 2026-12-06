@@ -8,7 +8,7 @@
 - HTA-A COMPLETE；Chat 的 HTA-B 八轮全仓审计已完成。历史固定清单仍记载 249 个 FULL_TEXT 调用链待核、213 个 PARTIAL 未读范围待补、1 项完整核销；这些是历史未完成记录，不在本次标记为 REVIEWED/CLOSED。
 - **当前施工准入：P1 已由用户授权直接开始。** 独立 P0/B9 补审阶段和全仓退出门槛已结束；原审计证据、索引、覆盖表、51项记录及已取得的补充核查全部保留。余项核验下沉至对应 P1—P6 施工条目，须在相关代码修改/退役前定向完成。不得继续纯审计检查点提交或以审计未完成阻挡无依赖施工。
 - 继承远端 STG 已实际完成事项，按最新源码、测试、任务书与治理记录核对，不重复施工；原审计报告记录的是历史事实，不是新 HEAD 已验证事实。
-- 当前最新已提交基线：本地/远端 `PP-DEV`=`4519493089c7473dd07f1dc41837146cfe670046`；该 SHA 的 CI `47668035759` SUCCESS，验证的是文档提交，不能作为当前源码变更验收。当前工作区含 P1 实际实现和测试改动，详见下方最新批次。
+- 当前已推送基线为 `origin/PP-DEV`=`4519493089c7473dd07f1dc41837146cfe670046`；本地 HEAD `9f4954b7aca548ae4eb91923b104f25004329b1b` 是其安全后代但尚未推送。该本地提交对应 CI `47669996805` FAILED（架构边界与两APK成功，行动安全/业务闭环组失败）；后续修复须在新树重新跑 CI，不复用失败状态。
 
 ## P1 当前代码批次（IN_PROGRESS；基线 `4519493089c7473dd07f1dc41837146cfe670046`）
 
@@ -17,10 +17,21 @@
   - B-06：只在 AccountBrowse 当前动态详情结构身份确认、命令绑定检查入口及完整弹窗/独立窗口安全检查通过时，允许将无 Activity 的子窗口标记为本次事务子窗；普通观察、主列表、未知/错包/遮挡仍不能取得该标记。`TargetAppReadinessSnapshot.isReadyForWindow` 继续要求精确 Activity/window/generation，不授予可复用写权。
   - B-07：`NearbyBrowseModeRuntimeAdapter.ownsChild/ownsRecoveryWindow` 不再把用户触摸并入路由归属判断；`canWrite`、queued action fresh-window check、触摸中断及后续动作门禁保持原样。
   - B-17：Android 连续手势每个空间移动段前重新执行原 `canDispatch`；撤权时仍按原零距离1ms `releaseContinuedPointer` 收起既有指针，再拒绝新增空间段。未改路径几何、采样、时间参数或平台派发入口。
-- 本地已运行：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` → 310 tests PASS；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` → ARCHITECTURE CHECK PASSED（18 advisory）。定向手势/生命周期用例 → 97 tests PASS。业务/Core Gradle回归待当前环境的 CI；本环境没有 `gradle` 命令或仓库 wrapper，`./gradlew ...` 以 exit 127 失败，因此不声称 Kotlin/Gradle 已通过。真机续段派发仍 P6 NOT_RUN。
+- 首批检查点曾记 Gradle 待CI；该状态现由后续实际复测覆盖，详见本地续作批次。
 - 本批旧代码状态：B-04 已移除两个“无父租约即可成为 eligible”授权来源（`pageSelectedPrivateStartupVerificationPending`、`historicalManualDetail`；其余恢复/历史状态用于原上下文保持仍保留），B-07 已退役归属判断中的两个触摸否决；B-17 旧的仅首段检查分支已被每空间段同等/更强检查替换。没有删除整文件、接口、默认配置或手势算法。
-- 远端 SHA / CI：待验证、待提交。工作区差异需经完整diff和差异检查后才可提交；当前批次仍有待处理的回归/编译验证。
-- 未核销/待后续：B-08/B-15 服务hook及启动旧链、B-16 旧重载及fixture迁移、B-22/B-26/B-32其他恢复职责与调用边界；B-11 X02 保持既有授权冲突登记；设备验证NOT_RUN。全局249 FULL_TEXT/213 PARTIAL 仍为历史待核记录，不计入已审。
+- 首批代码在本地 `9f4954b7`；其CI失败由后续本地根因修复覆盖，远端新CI仍待提交后验证。
+- 未核销/待后续：B-08 无参启动旧链、B-16 旧重载及fixture迁移、B-22/B-26/B-32其他恢复职责与调用边界；B-11 X02 保持既有授权冲突登记；设备验证NOT_RUN。全局249 FULL_TEXT/213 PARTIAL 仍为历史待核记录，不计入已审。
+
+## P1 本地续作批次（B-04/B-15 根因修复；待原子提交）
+
+- 基线 HEAD `9f4954b7aca548ae4eb91923b104f25004329b1b`；分支 `PP-DEV`。本地工作区只含本批及相应测试/检查点变更，未触及其它分支。
+- B-04：仅父事务仍持有私聊租约或持久恢复交接有效时接纳子页。移除启动未完成状态对详情页的误判，并保留真正冷启动无租约页只读拒绝。现有父租约不再额外依赖列表初始化状态；子页问题不反向撤销主事务。负例仍验证无租约、不读、不发送、不手势；授权详情夹具通过运行时 `claimTaskOwnership` 建立父租约。
+- B-15：删除 `ModeRuntimePort.onAccessibilityServiceConnected`、AI/Account/Nearby adapter对应重连hook，以及AI两个旧重连包装方法。实际恢复继续由 `RunSessionCoordinator → onRunStarted → AiReplyModeRuntimeAdapter.preparePageSelectedStartup(taskId,resumeInterruptedRun)` 统一接管；招呼页面先重载适配器持久视图，再读取检查点并按既有双快照/恢复事务验证。断开持久化、run generation、STOP、回执与租约边界保留。AccountBrowse 仍在运行启动路径恢复工作流。`AiReplyObservationRuntime.scheduleInitialObservation()`无参入口仍仅有测试fixture引用，属于B-08待裁决旧链，本批未标记退役。
+- 根因修复：CI `47669996805` 测试组失败报告不可下载（GitHub返回Forbidden）；本地重现并修复详情测试夹具未由运行时租约控制器建立父租约的问题；同时将招呼持久重载放在统一已选任务启动中，确保检查点读取先于恢复判断。原安全断言与真实冷启动负例均保留。
+- 实测：`gradle :core:test --rerun :business:test --rerun` SUCCESS（业务报告 1,073 tests、0 failures；Core成功）。`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311 tests）。`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS（18条既有advisory）。`git diff --check` PASS。`:app:testDebugUnitTest` 被隔离 Android SDK 缺少 `build-tools;34.0.0` / `platforms;android-35` 且许可证未接受阻断；不计通过。真机NOT_RUN。
+- 变更统计（含测试与治理，不含生成物）：14个现有文件，+87/-158行。净减对应旧接口、3个adapter override、AI connected hook/无效log注入及两个runtime重连转发实际删除；对应行为迁入唯一页面启动入口，相关安全用例仍在。6个生产Kotlin文件合计814,869→808,429字节（-6,440）；未新增生产文件。
+- 旧符号处置：ModeRuntime连接hook与3个adapter override REMOVED；AI adapter `onLog` 参数/CompositionRoot注入 REMOVED；两个 `reload*CheckpointAfterServiceReconnect` runtime包装方法 REMOVED，必要检查点加载仍由统一页面启动事务执行。无参 `scheduleInitialObservation()` KEEP/PENDING B-08（生产引用已无，测试fixture仍引用）。
+- 远端/CI：上述差异未提交；Android应用测试因隔离SDK许可证未接受未执行。下一步完成全差异复核、提交至PP-DEV、确认远端CI，再继续P1剩余项。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

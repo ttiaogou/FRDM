@@ -51,7 +51,6 @@ class R09cPageWriteAuthorityTest {
             override fun onRunStopped(reason: String) = Unit
             override fun saveProgressBeforeExit(reason: String, serviceBoundary: Boolean) = onSave()
             override fun onRunPaused(reason: String) = onPause()
-            override fun onAccessibilityServiceConnected() = Unit
             override fun onAccessibilityServiceDisconnected() = Unit
             override fun onTargetApplicationEvent(event: AccessibilityEventEnvelope) = Unit
         }

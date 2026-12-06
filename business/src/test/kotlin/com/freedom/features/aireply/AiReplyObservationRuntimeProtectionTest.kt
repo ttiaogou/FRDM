@@ -401,10 +401,9 @@ class AiReplyObservationRuntimeTest {
             isSendConfirmationPending = { pendingSend },
             onDraftRuntimeReset = { retiredDrafts++; pendingSend = false }
         )
-        runtime.scheduleInitialObservation()
+        assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_RECEIVED_GREETINGS", resumeInterruptedRun = true))
         // The existing Momo adapter may report an unconfirmed page at the reconnect moment;
         // the new durable checkpoint path must still enter read-only verification.
-        assertFalse(runtime.reloadReceivedGreetingsCheckpointAfterServiceReconnect())
         // An outstanding send may still exist while recovery samples are collected.
         // Do not retire that chat on the first sample, or grant a write route early.
         pendingSend = true
@@ -4042,6 +4041,7 @@ class AiReplyObservationRuntimeTest {
             pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+        acquireAuthorizedPrivateParent(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         val target = requireNotNull(port.observedDetailTarget)
@@ -4155,6 +4155,7 @@ class AiReplyObservationRuntimeTest {
             pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+        acquireAuthorizedPrivateParent(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -4434,6 +4435,7 @@ class AiReplyObservationRuntimeTest {
             pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+        acquireAuthorizedPrivateParent(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -4791,6 +4793,7 @@ class AiReplyObservationRuntimeTest {
             pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+        acquireAuthorizedPrivateParent(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(
@@ -10735,6 +10738,14 @@ class AiReplyObservationRuntimeTest {
         assertTrue("Expected log marker not reached: $marker; recent logs=${logs.takeLast(12)}", logs.any { it.contains(marker) })
     }
 
+    /** Detail lifecycle fixtures that start after a parent route already admitted the task. */
+    private fun acquireAuthorizedPrivateParent(runtime: AiReplyObservationRuntime) {
+        val claim = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+            "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        assertTrue(claim.invoke(runtime, "AI_REPLY_PRIVATE_MESSAGES", "test fixture: parent route admitted", false) as Boolean)
+    }
+
     private fun runUntilShortestDelay(scheduler: SharedRuntimeTestScheduler, maxSteps: Int, condition: () -> Boolean) {
         var steps = 0
         while (!condition() && steps < maxSteps && scheduler.pendingCount() > 0) {
@@ -10799,6 +10810,7 @@ class AiReplyObservationRuntimeTest {
             taskCoordinator = tasks, currentRunGeneration = { 1L }, pageSelectedStartup = true
         )
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
+        acquireAuthorizedPrivateParent(runtime)
         runtime.requestPageRouteObservation()
         runUntilShortestDelay(scheduler, 30) { port.observedDetailTarget != null }
         port.observedDetailOutcome = ContactIdentityCaptureOutcome.completed(ContactRowIdentity(

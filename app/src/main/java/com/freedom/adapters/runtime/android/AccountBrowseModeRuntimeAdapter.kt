@@ -83,17 +83,6 @@ internal class AccountBrowseModeRuntimeAdapter(
         }
     }
 
-    override fun onAccessibilityServiceConnected() {
-        if (awaitingServiceReconnect) {
-            taskExecutionController.beginRun(currentRunGeneration())
-            if (!ensureTaskOwnership("无障碍服务重连")) return
-            awaitingServiceReconnect = false
-            onReadinessStarting(mode, "AccountBrowse 服务重连；重新等待目标应用正式就绪")
-            workflow().restoreRecoveryAfterServiceReconnect()
-            workflow().startIfIdle()
-        }
-    }
-
     override fun onAccessibilityServiceDisconnected() {
         onReadinessInvalidated("无障碍服务断开；目标应用就绪状态失效")
         awaitingServiceReconnect = true

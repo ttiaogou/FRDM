@@ -3948,6 +3948,11 @@ internal object GoldenRuntimeFailureInjections {
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
             assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(runtime.javaClass.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(
+                runtime, PrivateMessagesTaskController.TASK_ID, "fixture: parent route admitted", false
+            ) as Boolean)
             var original = port.page
             observeRecovery(runtime)
             observeRecovery(runtime)
@@ -5745,6 +5750,12 @@ internal object GoldenRuntimeFailureInjections {
                 regionRefreshDebounceMs = 500L
             )
             assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            val claimParent = runtime.javaClass.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+            assertTrue(claimParent.invoke(
+                runtime, PrivateMessagesTaskController.TASK_ID, "fixture: parent route admitted", false
+            ) as Boolean)
             val gate = AiReplyObservationRuntime::class.java.getDeclaredMethod(
                 "handlePrivateStartupDetailOwnership",
                 ObservationResult::class.java, ChatPageSnapshot::class.java, String::class.java
@@ -5770,7 +5781,7 @@ internal object GoldenRuntimeFailureInjections {
                 assertTrue(gate.invoke(runtime, semantics.classify(fresh, null, fresh.packageName), fresh, route) as Boolean)
             }
             fun assertNotAdmitted() {
-                assertNull(coordinator.currentLease())
+                assertEquals(PrivateMessagesTaskController.TASK_ID, coordinator.activeTaskId())
                 assertTrue(logs.none { it.contains("OBSERVED_PRIVATE_CHAT_BOUND") })
                 assertEquals(0, port.messageReads)
                 assertEquals(0, port.navigateBackCalls)
@@ -6017,6 +6028,11 @@ internal object GoldenRuntimeFailureInjections {
                 fullInspectionDebounceMs = 300L, regionRefreshDebounceMs = 500L
             )
             assertTrue(runtime.preparePageSelectedStartup(PrivateMessagesTaskController.TASK_ID))
+            assertTrue(runtime.javaClass.getDeclaredMethod(
+                "claimTaskOwnership", String::class.java, String::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(
+                runtime, PrivateMessagesTaskController.TASK_ID, "fixture: parent route admitted", false
+            ) as Boolean)
             var original = port.page
             observeRecovery(runtime)
             observeRecovery(runtime)

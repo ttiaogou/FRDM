@@ -193,7 +193,6 @@ internal class NearbyBrowseModeRuntimeAdapter(
         execution.release(NEARBY_BROWSE_TASK, reason)
     }
 
-    override fun onAccessibilityServiceConnected() = Unit
     override fun onAccessibilityServiceDisconnected() = onRunStopped("附近无障碍服务断开")
     override fun onAccessibilityServiceInterrupted(reason: String) = onRunStopped(reason)
     override fun onServiceDestroyed() = onRunStopped("附近无障碍服务销毁")

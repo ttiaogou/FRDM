@@ -1254,7 +1254,6 @@ internal class AccessibilityServiceDependencies internal constructor(
                 RunMode.AI_REPLY to AiReplyModeRuntimeAdapter(
                     runtime = { aiReplyObservationRuntime },
                     currentRunGeneration = root.runGenerationClock::current,
-                    onLog = addLog,
                     onReadinessStarting = { mode, reason ->
                         targetAppReadinessController.markStarting(mode, reason, SystemClock.uptimeMillis())
                     },

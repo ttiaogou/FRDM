@@ -661,11 +661,6 @@ RUNTIME_ORDER = {
   ]
 }
 ADAPTER_ORDER = {
-  "onAccessibilityServiceConnected": [
-    "runtime().scheduleInitialObservation()",
-    "runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()",
-    "runtime().reloadReceivedGreetingsCheckpointAfterServiceReconnect()"
-  ],
   "onAccessibilityServiceDisconnected": [
     "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DISCONNECTED\")",
     "activeRuntime.reset("
@@ -856,8 +851,7 @@ class CrossOwnerStateTest(unittest.TestCase):
             self.assertIn(token, self.sources[STATE_RUNTIME])
             # Replacing every occurrence avoids accepting another branch's unrelated call.
             self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME].replace(token, "Unit"), self.adapter), token)
-        for token in ("runtime().scheduleInitialObservation()",
-                      "activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DISCONNECTED\")",
+        for token in ("activeRuntime.persistCheckpointBeforeServiceInterruption(\"SERVICE_DISCONNECTED\")",
                       "activeRuntime.clearRecoverySchedulesAfterRunStop()"):
             self.assertIn(token, self.adapter)
             self.assertTrue(lifecycle_violations(self.sources[STATE_RUNTIME], self.adapter.replace(token, "Unit")), token)

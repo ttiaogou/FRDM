@@ -9,7 +9,6 @@ import com.freedom.features.aireply.AiReplyObservationRuntime
 /** 通过应用运行时契约封装 AI 页面观察能力。 */
 internal class AiReplyModeRuntimeAdapter(
     private val runtime: () -> AiReplyObservationRuntime,
-    private val onLog: (String) -> Unit = {},
     private val onReadinessStarting: (RunMode, String) -> Unit = { _, _ -> },
     private val onReadinessInvalidated: (String) -> Unit = {},
     private val currentRunGeneration: () -> Long
@@ -69,33 +68,6 @@ internal class AiReplyModeRuntimeAdapter(
         } finally {
             activeRuntime.clearRecoverySchedulesAfterRunStop()
         }
-    }
-
-    override fun onAccessibilityServiceConnected() {
-        if (!awaitingServiceReconnect) return
-        awaitingServiceReconnect = false
-        onReadinessStarting(mode, "AI Reply 服务重连；重新等待目标应用正式就绪")
-        runtime().scheduleInitialObservation()
-        val messageCheckpointLoaded = runCatching {
-            runtime().reloadPrivateMessagesCheckpointAfterServiceReconnect()
-        }.getOrDefault(false)
-        onLog(
-            if (messageCheckpointLoaded) {
-                "消息列表服务重连：检查点已读取；当前列表结构仍需统一页面双快照确认"
-            } else {
-                "消息列表服务重连：检查点已尝试读取；当前列表结构未确认，等待后续页面事件复核"
-            }
-        )
-        val checkpointPageVerified = runCatching {
-            runtime().reloadReceivedGreetingsCheckpointAfterServiceReconnect()
-        }.getOrDefault(false)
-        onLog(
-            if (checkpointPageVerified) {
-                "收到招呼服务重连：断点已读取且当前页面指纹已确认；继续等待运行时协调"
-            } else {
-                "收到招呼服务重连：断点已尝试读取；当前页面未确认，保持只读等待并由后续页面事件复核"
-            }
-        )
     }
 
     override fun onAccessibilityServiceDisconnected() {

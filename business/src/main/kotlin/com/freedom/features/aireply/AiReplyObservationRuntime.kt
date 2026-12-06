@@ -4082,10 +4082,8 @@ class AiReplyObservationRuntime(
     ): Boolean {
         val gate = PRIVATE_STARTUP_DETAIL_OWNERSHIP_GATE
         val observedDetailSupported = chatSessionManagementPort.supportsObservedPrivateChatIdentityCapture()
-        val alreadyOwnedIdleList = observedDetailSupported && ownsTask(PRIVATE_MESSAGES_TASK_ID) &&
-            (!startupReadinessCoordinator.initializationPending ||
-                startupReadinessCoordinator.workAreaConfirmed) && sessionTransitionTask == null &&
-            sessionManagerState in setOf(
+        val alreadyOwnedParentTask = observedDetailSupported && ownsTask(PRIVATE_MESSAGES_TASK_ID) &&
+            sessionTransitionTask == null && sessionManagerState in setOf(
                 SessionManagerState.WAITING_FOR_SESSION_LIST,
                 SessionManagerState.POSITIONING_SESSION_LIST_AT_BOTTOM,
                 SessionManagerState.SCANNING_SESSION_LIST_BOTTOM_TO_TOP
@@ -4102,7 +4100,7 @@ class AiReplyObservationRuntime(
         // Startup selection or an unfinished historical row cannot by itself claim
         // the parent task from an arbitrary detail page. Only the existing live lease
         // or an independently verified durable recovery handoff may own this child.
-        val eligible = (pendingListRecovery || alreadyOwnedIdleList) &&
+        val eligible = (pendingListRecovery || alreadyOwnedParentTask) &&
             sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive &&
             !receivedGreetingsOwnershipRecheckPending && !awaitingNormalInboxAfterGreetingsReturn &&
             (pendingListRecovery || (!recoveryContext.pending && !pageRecoveryVerificationGate.messageListRecoveryVerificationPending)) &&
@@ -5285,15 +5283,17 @@ class AiReplyObservationRuntime(
             receivedGreetingsProbePrivateRouteWon = false
             onLog("AI 页面启动[SELECTED_TASK]：task=$selectedTaskId；仅激活当前任务检查点")
         }
+        // Rehydrate the adapter's durable greetings view before checking for a saved
+        // checkpoint. The removed mode reconnect hook used to do this before run
+        // startup; selected greetings and service reconnect now share this owner.
+        if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID) {
+            chatPagePort.reloadReceivedGreetingsCheckpointAfterServiceReconnect()
+        }
         val selectedGreetingsRecord = if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID && sessionRunStarted)
             receivedGreetingsCheckpointRepository?.load() else null
         if (sessionRunStarted && (selectedTaskId == null || selectedTaskId == RECEIVED_GREETINGS_TASK_ID) &&
             (chatPagePort.hasRestorableReceivedGreetingsCheckpoint() || selectedGreetingsRecord != null)
         ) {
-            if (selectedTaskId == RECEIVED_GREETINGS_TASK_ID) {
-                // Rehydrate adapter evidence only for the selected greetings task.
-                chatPagePort.reloadReceivedGreetingsCheckpointAfterServiceReconnect()
-            }
             val greetingsRecord = selectedGreetingsRecord ?: receivedGreetingsCheckpointRepository?.load()
             if (!recoveryContext.pending && greetingsRecord != null) {
                 receivedGreetingsCheckpointForUnified = greetingsRecord
@@ -5458,85 +5458,6 @@ class AiReplyObservationRuntime(
                 scheduleFullInspection()
             }
         }
-    }
-
-    /** Re-reads the durable greetings checkpoint; current-page confirmation is still pending. */
-    fun reloadReceivedGreetingsCheckpointAfterServiceReconnect(): Boolean = runCatching {
-        val pageVerified = chatPagePort.reloadReceivedGreetingsCheckpointAfterServiceReconnect()
-        val checkpoint = receivedGreetingsCheckpointRepository?.load()
-        if (checkpoint != null && (!recoveryContext.pending ||
-                recoveryContext.sourceTaskId == RECEIVED_GREETINGS_TASK_ID)
-        ) {
-            // A service reconnect must rebind an old greetings recovery transaction to the
-            // current run generation, without overriding another task's pending transaction.
-            receivedGreetingsCheckpointVerifier.reset()
-            receivedGreetingsCheckpointForUnified = checkpoint
-            receivedGreetingsCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
-            activateRecoveryIdentity(
-                RECEIVED_GREETINGS_TASK_ID,
-                "SERVICE_RECONNECT_CHECKPOINT",
-                durableRecoveryCheckpointId(RECEIVED_GREETINGS_TASK_ID, checkpoint?.savedAtEpochMs, "SERVICE_RECONNECT_CHECKPOINT")
-            )
-            recoveryContext.markCheckpointLoaded()
-            recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.SERVICE_RECONNECT)
-            )
-            scheduleFullInspectionAfter(0L)
-        } else if (pageVerified && !recoveryContext.pending) {
-            // Legacy fixture without a readable business repository retains its old behavior.
-            activateRecoveryIdentity(
-                RECEIVED_GREETINGS_TASK_ID,
-                "SERVICE_RECONNECT_CHECKPOINT",
-                durableRecoveryCheckpointId(RECEIVED_GREETINGS_TASK_ID, checkpoint?.savedAtEpochMs, "SERVICE_RECONNECT_CHECKPOINT")
-            )
-            recoveryContext.markCheckpointLoaded()
-            recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.SERVICE_RECONNECT)
-            )
-        }
-        pageVerified
-    }.getOrDefault(false)
-
-    /** Reloads the message-list checkpoint and accepts it only with a fresh list-page check. */
-    fun reloadPrivateMessagesCheckpointAfterServiceReconnect(): Boolean {
-        val checkpoint = privateMessagesCheckpointRepository?.load() ?: return false
-        val retained = messageListCheckpointForUnified
-        if (recoveryContext.pending && recoveryContext.sourceTaskId == PRIVATE_MESSAGES_TASK_ID &&
-            recoveryContext.routeId == messageListRecoveryRoute.routeId && retained != null
-        ) {
-            // Do not let a duplicate reconnect overwrite a pending business cursor,
-            // checkpoint identity or the active retry deadline with a newer save.
-            if (retained.savedAtEpochMs != checkpoint.savedAtEpochMs) {
-                onLog("消息列表服务重连[CHECKPOINT_MISMATCH]：保留原待恢复检查点，不覆盖运行中的事务")
-                return false
-            }
-            messageListCheckpointVerifier.deferOwnership()
-            recoveryContext.invalidateFingerprint()
-            onLog("消息列表服务重连[TRANSACTION_REUSED]：原检查点身份及退避计划保留；重新验证页面")
-            scheduleFullInspectionAfter(0L)
-            return true
-        }
-        privateMessagesTraversalTaskExecutor.restore(checkpoint)
-        messageListCheckpointVerifier.reset()
-        messageListCheckpointRestored = true
-        messageListCheckpointForUnified = checkpoint
-        messageListCheckpointRestoreSource = RecoveryCheckpointRestoreSource.SERVICE_RECONNECT
-        if (!recoveryContext.pending) {
-            activateRecoveryIdentity(
-                PRIVATE_MESSAGES_TASK_ID,
-                "SERVICE_RECONNECT_CHECKPOINT",
-                durableRecoveryCheckpointId(PRIVATE_MESSAGES_TASK_ID, checkpoint.savedAtEpochMs, "SERVICE_RECONNECT_CHECKPOINT")
-            )
-            recoveryContext.markCheckpointLoaded()
-            recoveryTransaction.dispatch(
-                RecoveryTransactionEvent.CheckpointLoaded(RecoveryTransactionEvent.Source.SERVICE_RECONNECT)
-            )
-        }
-        onLog(
-            "消息列表服务重连：已重新读取检查点；交由统一页面路由进行双快照复核"
-        )
-        scheduleFullInspectionAfter(0L)
-        return true
     }
 
     /** Schedules bounded page or known-region inspection from a normalized, redacted event. */

@@ -1470,3 +1470,34 @@ class NearbyOwnershipAndTouchBoundaryTest(unittest.TestCase):
         self.assertIn("private fun canWrite() = execution.owns(NEARBY_BROWSE_TASK) && isReady() && !isTouchActive()", source)
         self.assertIn("if (!canWrite() || !accessibilityGateway.isWindowCurrent(action.window))", source)
         self.assertIn("current() && canWrite() && accessibilityGateway.isWindowCurrent(action.window)", source)
+
+
+class ModeRuntimeReconnectOwnershipTest(unittest.TestCase):
+    def test_run_session_is_the_only_service_connect_entry_and_page_restart_keeps_recovery(self):
+        root = (ROOT / "app/src/main/java/com/freedom/app/AppCompositionRoot.kt").read_text(encoding="utf-8")
+        coordinator = (ROOT / "app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt").read_text(encoding="utf-8")
+        port = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/ModeRuntimePort.kt").read_text(encoding="utf-8")
+        adapters = [
+            ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt",
+            ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt",
+            ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/NearbyBrowseModeRuntimeAdapter.kt",
+        ]
+        self.assertIn("override fun connectRuntime() = runSessionCoordinator.onAccessibilityServiceConnected()", root)
+        self.assertNotIn("fun onAccessibilityServiceConnected()", port)
+        self.assertIn("fun onAccessibilityServiceDisconnected()", port)
+        for path in adapters:
+            self.assertNotIn("override fun onAccessibilityServiceConnected()", path.read_text(encoding="utf-8"))
+        connect = coordinator.split("fun onAccessibilityServiceConnected()", 1)[1].split(
+            "fun onAccessibilityServiceDisconnected()", 1
+        )[0]
+        self.assertIn("synchronizeRunRequest()", connect)
+        self.assertIn("onObserveCurrentPage.invoke()", connect)
+        self.assertNotIn("onAccessibilityServiceConnected()", connect)
+        disconnect = coordinator.split("fun onAccessibilityServiceDisconnected()", 1)[1].split(
+            "fun routePageTask(", 1
+        )[0]
+        self.assertIn("it.onAccessibilityServiceDisconnected()", disconnect)
+        ai = adapters[0].read_text(encoding="utf-8")
+        account = adapters[1].read_text(encoding="utf-8")
+        self.assertIn("runtime().preparePageSelectedStartup(taskId, resumeInterruptedRun)", ai)
+        self.assertIn("workflow().restoreRecoveryAfterServiceReconnect()", account)

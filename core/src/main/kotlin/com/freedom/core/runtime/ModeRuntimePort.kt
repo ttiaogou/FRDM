@@ -28,7 +28,6 @@ interface ModeRuntimePort {
     /** Normal page exit: cancel transient work, preserve durable progress, do not simulate service loss. */
     fun onRunPaused(reason: String) = onRunStopped(reason)
 
-    fun onAccessibilityServiceConnected()
     fun onAccessibilityServiceDisconnected()
     fun onTargetApplicationEvent(event: AccessibilityEventEnvelope)
     fun onGlobalTouchEvent(event: AccessibilityEventEnvelope) = Unit
