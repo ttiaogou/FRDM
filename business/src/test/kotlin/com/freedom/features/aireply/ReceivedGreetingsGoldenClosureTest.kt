@@ -82,6 +82,7 @@ class ReceivedGreetingsGoldenClosureTest {
         AiReplyObservationRuntimeTest()
             .pairedQuotaGreetingsTwoVerifiedReceiptsReturnWithoutTraversalExhaustion()
         GoldenRuntimeFailureInjections.verifyGreetingPersistenceFailureBlocksReturn()
+        GoldenRuntimeFailureInjections.verifyGreetingQueuedReturnDoesNotConsumeSendOrReplay()
         GoldenRuntimeFailureInjections.verifyOwnedGreetingIdentityNavigationRetainsOriginalVisit()
         GoldenRuntimeFailureInjections.verifyGreetingDetailRecoveryRetainsVisit()
         GoldenRuntimeFailureInjections.verifyDraftChunkRecovery(ReceivedGreetingsTaskController.TASK_ID)

@@ -154,9 +154,27 @@ internal class ReceivedGreetingsTaskExecutor(
             .getOrDefault(false)
 
     /** Keeps the current greeting unprocessed; only the adapter may safely submit BACK. */
+    fun deferAfterModelFailure(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownsTask() || !ownerCurrent()) return false
+        return runCatching {
+            pagePort.deferReceivedGreetingAfterModelFailure({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+        }.getOrDefault(false)
+    }
+
     fun deferAfterModelFailure(): Boolean {
         if (!ownsTask()) return false
         return runCatching { pagePort.deferReceivedGreetingAfterModelFailure() }.getOrDefault(false)
+    }
+
+    fun deferAfterUnreadableContent(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownsTask() || !ownerCurrent()) return false
+        return runCatching {
+            pagePort.deferReceivedGreetingAfterUnreadableContent({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+        }.getOrDefault(false)
     }
 
     fun deferAfterUnreadableContent(): Boolean {
@@ -186,10 +204,28 @@ internal class ReceivedGreetingsTaskExecutor(
     }
 
     /** Completing detail inspection can navigate back to the greetings list, so it is lease-gated. */
+    fun completeDetailInspection(
+        success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownsTask() || !ownerCurrent()) return false
+        return runCatching {
+            pagePort.completeReceivedGreetingDetailInspection(success, { ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+        }.getOrDefault(false)
+    }
+
     fun completeDetailInspection(success: Boolean): Boolean {
         if (!ownsTask()) return false
         return runCatching { pagePort.completeReceivedGreetingDetailInspection(success) }
             .getOrDefault(false)
+    }
+
+    fun completeNoSendDetailInspection(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownsTask() || !ownerCurrent()) return false
+        return runCatching {
+            pagePort.completeReceivedGreetingNoSendDetailInspection({ ownsTask() && ownerCurrent() }, sourceCurrent, onResult)
+        }.getOrDefault(false)
     }
 
     fun completeNoSendDetailInspection(): Boolean {

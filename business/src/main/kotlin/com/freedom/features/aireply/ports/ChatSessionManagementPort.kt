@@ -239,6 +239,22 @@ interface ChatSessionManagementPort {
     /** True when this run has quarantined a name-only key after duplicate or visual-conflict evidence. */
     fun isSessionIdentityBlocked(sessionKey: String): Boolean = false
 
-    /** Uses Android's global Back action; it does not tap a coordinate or operate chat controls. */
+    /** Legacy synchronous contract for existing port implementations. */
     fun navigateBackToSessionList(): GlobalActionEvidence
+
+    /** Report terminal execution facts, not queue admission or destination success.
+     * The original owner must remain current through the callback and recheck the destination. */
+    fun navigateBackToSessionList(
+        commandId: String,
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onResult: (GlobalActionEvidence) -> Unit
+    ) {
+        if (!ownerCurrent()) return
+        if (!sourceCurrent()) {
+            onResult(com.freedom.core.accessibility.api.NavigationTransactionPolicy.notDispatched("RETURN_SOURCE_REVOKED"))
+            return
+        }
+        onResult(com.freedom.core.accessibility.api.NavigationTransactionPolicy.submitBack { navigateBackToSessionList() })
+    }
 }

@@ -147,6 +147,37 @@ class MomoWindowPageFingerprintTest {
         assertNull(MomoNavigationController.returnTarget(tree, MomoNavigationController.ReturnSource.PROFILE, screen))
     }
 
+    @Test
+    fun interceptionReturnUsesUniqueLiveHeaderButtonRatherThanArbitraryControl() {
+        val window = WindowRef("com.immomo.momo", "ChatSettingActivity", 8L, 23)
+        val screen = com.freedom.core.accessibility.api.ScreenRect(0, 0, 720, 1600)
+        val back = com.freedom.core.accessibility.api.ScreenRect(20, 60, 100, 150)
+        fun node(path: List<Int>, kind: String, id: String, bounds: com.freedom.core.accessibility.api.ScreenRect,
+                 clickable: Boolean = false) = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(path), className = kind,
+            viewId = id, text = null, contentDescription = null, bounds = bounds,
+            visible = true, enabled = true, checkable = false, checked = false, clickable = clickable,
+            longClickable = false, scrollable = false, editable = false, selected = false, focused = false,
+            childCount = 0, packageName = window.packageName, windowId = window.windowId
+        )
+        val nodes = listOf(
+            node(emptyList(), "android.widget.FrameLayout", "root", screen),
+            node(listOf(0), "android.view.ViewGroup", "header", screen.copy(bottom = 200)),
+            node(listOf(0, 0), "android.widget.ImageButton", "", back, true)
+        )
+        val tree = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(window, nodes, nodes.size, false)
+        val source = MomoNavigationController.ReturnSource.INTERCEPTION
+        assertEquals(MomoNavigationController.ReturnTarget(source, window, back),
+            MomoNavigationController.returnTarget(tree, source, screen))
+        for (bad in listOf(
+            tree.copy(truncated = true),
+            tree.copy(nodes = nodes + nodes[2].copy(path = com.freedom.core.accessibility.api.NodePath(listOf(0, 1)))),
+            tree.copy(nodes = nodes.map { if (it == nodes[2]) it.copy(enabled = false) else it }),
+            tree.copy(nodes = nodes.map { if (it == nodes[2]) it.copy(windowId = 24) else it }),
+            tree.copy(nodes = nodes.map { if (it == nodes[2]) it.copy(viewId = "other_action") else it })
+        )) assertNull(MomoNavigationController.returnTarget(bad, source, screen))
+    }
+
     @Test fun activityClassIsDiagnosticAndNotPartOfPageIdentity() {
         val first = WindowRef("com.immomo.momo", "com.immomo.momo.FirstActivity", 7L, 21)
         val second = WindowRef("com.immomo.momo", "com.immomo.momo.SecondActivity", 7L, 21)

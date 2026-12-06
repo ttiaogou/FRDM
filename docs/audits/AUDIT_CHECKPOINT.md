@@ -1,5 +1,11 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-C 工程验证检查点（CI_PENDING）
+
+- 基线 `37218e67fb49b5648c5b90bffcd52f8f537d0cbb`，URV-B CI [47573360773](https://github.com/ttiaogou/FRDM/actions/runs/47573360773) SUCCESS。
+- 候选代码：T01 私聊三处返回及招呼详情 completion/no-send/defer/隔离/重试迁移；T02 资料页公共定位与原 owner 的异步终态，真实 dialog.h 保留 X02；T08 拦截设置公共定位。新增预约/旧回调保护断言在已有测试中。
+- B01 原入口增加排队事实不推进、终态仅消费一次且列表确认独立的异步回归；B02 原入口增加已确认发送持久化后异步返回去重回归。旧同步夹具合同保留。工程验证由实际提交对应的 GitHub Actions 执行；当前 CI_PENDING，独立退化未执行，真机 NOT_RUN。URV-D/E 未推进。
+
 ## URV-B 动态返回组件化
 
 - 续接基线 b16e1b5320e08e557f16103b196ca5b0035ab8db，URV-A 完整 CI 47572151435 SUCCESS。

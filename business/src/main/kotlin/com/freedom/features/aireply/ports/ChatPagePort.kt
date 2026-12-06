@@ -210,8 +210,28 @@ interface ChatPagePort {
     /** Requests a safe BACK after confirmed sending; list return must be independently verified. */
     fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean = false
 
+    /** Returns whether an attempt is pending; onResult reports only terminal execution evidence. */
+    fun completeReceivedGreetingDetailInspection(
+        success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownerCurrent() || !sourceCurrent()) return false
+        val result = completeReceivedGreetingDetailInspection(success)
+        onResult(result)
+        return result
+    }
+
     /** Safe detail return for a verified model no-send terminal; never creates a send receipt. */
     fun completeReceivedGreetingNoSendDetailInspection(): Boolean = false
+
+    /** Returns whether an attempt is pending; onResult reports only terminal execution evidence. */
+    fun completeReceivedGreetingNoSendDetailInspection(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownerCurrent() || !sourceCurrent()) return false
+        val result = completeReceivedGreetingNoSendDetailInspection()
+        onResult(result)
+        return result
+    }
 
     /**
      * Defers a verified, unsent greeting after a model-only failure. Must revalidate
@@ -220,8 +240,28 @@ interface ChatPagePort {
      */
     fun deferReceivedGreetingAfterModelFailure(): Boolean = false
 
+    /** Returns whether an attempt is pending; onResult reports only terminal execution evidence. */
+    fun deferReceivedGreetingAfterModelFailure(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownerCurrent() || !sourceCurrent()) return false
+        val result = deferReceivedGreetingAfterModelFailure()
+        onResult(result)
+        return result
+    }
+
     /** Stable unreadable visual content; retains the original row without a send receipt. */
     fun deferReceivedGreetingAfterUnreadableContent(): Boolean = false
+
+    /** Returns whether an attempt is pending; onResult reports only terminal execution evidence. */
+    fun deferReceivedGreetingAfterUnreadableContent(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean {
+        if (!ownerCurrent() || !sourceCurrent()) return false
+        val result = deferReceivedGreetingAfterUnreadableContent()
+        onResult(result)
+        return result
+    }
 
     /** Records a manually returned, still-unconfirmed greeting row and releases detail state. */
     fun deferReceivedGreetingAfterManualReturn(): Boolean = false

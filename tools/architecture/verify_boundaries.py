@@ -2248,7 +2248,11 @@ def paired_ai_task_boundary_violations(code_by_path: dict[str, str]) -> list[str
                          "isPrivateFollowUpActive()", "pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())",
                          "isPrivateFollowUpActive()", "pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())",
                          "readPageSnapshot(AiReplyPageReadPurpose.RETURN_NAVIGATION_VERIFY)",
-                         "chatSessionManagementPort.navigateBackToSessionList()")
+                         "submitPrivateReturn")
+    require_order(runtime, "submitPrivateReturn",
+                  "activeSessionGestureRequestId = id", "fun sourceCurrent()",
+                  "canPerformPrivateMessagesUiAction()", "isSendConfirmationPending()",
+                  "chatSessionManagementPort.navigateBackToSessionList(")
     # The second check must actually veto the delayed dispatch, rather than merely
     # logging that a child is still active. The behavioral tests cover timer races.
     if back.count("pendingPrivateFollowUpEnabled(verifiedPrivateLedgerContactKey())") < 2:

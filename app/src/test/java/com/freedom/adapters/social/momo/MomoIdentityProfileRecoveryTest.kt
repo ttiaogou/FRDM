@@ -564,6 +564,30 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun profileReturnReservationNeverConsumesAttemptOrAcceptsOldVisitCallback() {
+        val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
+        val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        for (capture in listOf(privateCapture, greetingCapture)) {
+            assertTrue(capture.reserveProfileBack("first"))
+            assertTrue(capture.profileBackInFlight)
+            assertFalse(capture.reserveProfileBack("duplicate"))
+            assertFalse(capture.reserveProfileScroll("scroll-while-returning", window, 1000L))
+            assertEquals(0, capture.backAttempts)
+            assertFalse(capture.finishProfileBack("foreign"))
+            assertTrue(capture.finishProfileBack("first"))
+            assertFalse(capture.finishProfileBack("first"))
+            assertEquals(0, capture.backAttempts)
+            assertTrue(capture.reserveProfileBack("retired"))
+            capture.resetProfileCapture()
+            assertTrue(capture.reserveProfileBack("new-visit"))
+            assertFalse(capture.finishProfileBack("retired"))
+            assertTrue(capture.isProfileBackCurrent("new-visit"))
+            assertTrue(capture.finishProfileBack("new-visit"))
+            assertFalse(capture.profileBackInFlight)
+        }
+    }
+
+    @Test
     fun sharedResolverNeverPromotesMissingIdAndBothAvatarSourcesRequireIndependentProfileProof() {
         var lookupCalls = 0
         var failResolve = true

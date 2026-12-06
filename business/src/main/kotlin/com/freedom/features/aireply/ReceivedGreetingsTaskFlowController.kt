@@ -201,13 +201,29 @@ internal class ReceivedGreetingsTaskFlowController(
         return true
     }
 
+    fun completeDetailInspection(
+        success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean = executor.completeDetailInspection(success, ownerCurrent, sourceCurrent, onResult)
+
     fun completeDetailInspection(success: Boolean): Boolean =
         executor.completeDetailInspection(success)
+
+    fun completeNoSendDetailInspection(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean = executor.completeNoSendDetailInspection(ownerCurrent, sourceCurrent, onResult)
 
     fun completeNoSendDetailInspection(): Boolean =
         executor.completeNoSendDetailInspection()
 
+    fun deferAfterModelFailure(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean = executor.deferAfterModelFailure(ownerCurrent, sourceCurrent, onResult)
+
     fun deferAfterModelFailure(): Boolean = executor.deferAfterModelFailure()
+
+    fun deferAfterUnreadableContent(
+        ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean, onResult: (Boolean) -> Unit
+    ): Boolean = executor.deferAfterUnreadableContent(ownerCurrent, sourceCurrent, onResult)
 
     fun deferAfterUnreadableContent(): Boolean =
         lifecycle.isActive && lifecycle.ownsTask() && executor.deferAfterUnreadableContent()

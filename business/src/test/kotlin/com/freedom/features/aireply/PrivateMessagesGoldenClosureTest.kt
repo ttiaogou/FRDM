@@ -402,6 +402,8 @@ class PrivateMessagesGoldenClosureTest {
         GoldenRuntimeFailureInjections.verifyPrivateOcrFailureDoesNotReturnOrCount()
         GoldenRuntimeFailureInjections.verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(unknownContent = true)
         GoldenRuntimeFailureInjections.verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(unreadableMixed = true)
+        GoldenRuntimeFailureInjections.verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(
+            unreadableMixed = true, asyncReturn = true)
         GoldenRuntimeFailureInjections.verifyVerifiedGreetingInboxReturnCanTransferPrivateLease()
         GoldenRuntimeFailureInjections.verifySharedChatWindowAndIdentityEvidence()
         GoldenRuntimeFailureInjections.verifySharedSendEvidenceProjectionAndStateClassification()
@@ -4457,7 +4459,8 @@ internal object GoldenRuntimeFailureInjections {
 
         fun verifyPrivateOcrExternalInterferenceDoesNotReturnOrCount(
             externalInterference: Boolean = false, stopDuringRecovery: Boolean = false,
-            unknownContent: Boolean = false, unreadableMixed: Boolean = false
+            unknownContent: Boolean = false, unreadableMixed: Boolean = false,
+            asyncReturn: Boolean = false
         ) {
             val scheduler = SharedRuntimeTestScheduler()
             var observing = true
@@ -4493,6 +4496,7 @@ internal object GoldenRuntimeFailureInjections {
                         unreadableOcrObservation(requireNotNull(windowSessionKey(current)), messageReads.toLong())
                     }
                     pageAfterBack = inbox
+                    deferPrivateReturnReceipt = asyncReturn
                 } else if (unknownContent) {
                     detailSearchBatchOverride = { current ->
                         visualPayloadObservation(requireNotNull(windowSessionKey(current)),
@@ -4535,6 +4539,31 @@ internal object GoldenRuntimeFailureInjections {
             )
             runtime.scheduleInitialObservation()
             if (unreadableMixed) {
+                if (asyncReturn) {
+                    runUntil(scheduler, 220) { port.pendingPrivateReturn != null }
+                    val deliver = requireNotNull(port.pendingPrivateReturn)
+                    assertEquals(0, port.navigateBackCalls)
+                    assertEquals(ChatPageKind.CHAT_DETAIL_CANDIDATE, port.page.pageKind)
+                    assertTrue(logs.none { it.contains("AI 私聊初次返回证据") })
+                    assertTrue(logs.none { it.contains("LIST_RETURN_VERIFIED") })
+                    // An admission fact is not terminal; the current owner must wait.
+                    deliver(GlobalActionEvidence(ActionDispatchFact.ADMITTED, "TEST_QUEUE_ONLY"))
+                    scheduler.drainImmediateTasks()
+                    assertEquals(0, port.navigateBackCalls)
+                    assertTrue(logs.none { it.contains("AI 私聊初次返回证据") })
+                    deliver(GlobalActionEvidence(ActionDispatchFact.COMPLETED, "TEST_GESTURE_TERMINAL"))
+                    scheduler.drainImmediateTasks()
+                    assertEquals(1, logs.count { it.contains("AI 私聊初次返回证据") })
+                    assertTrue(logs.none { it.contains("LIST_RETURN_VERIFIED") })
+                    deliver(GlobalActionEvidence(ActionDispatchFact.COMPLETED, "TEST_DUPLICATE"))
+                    scheduler.drainImmediateTasks()
+                    assertEquals(1, logs.count { it.contains("AI 私聊初次返回证据") })
+                    // Destination remains a separate observable fact, never a callback side effect.
+                    port.page = inbox
+                    assertTrue(recoveredDraftTargets.isEmpty())
+                    assertTrue(logs.none { it.contains("AI 发送成功记录") })
+                    return
+                }
                 runUntil(scheduler, 220) { port.navigateBackCalls > 0 }
                 assertTrue(logs.any { it.contains("PRIVATE_READ_DEFERRED") && it.contains("OCR_TEXT_CONFLICT") })
                 assertTrue(readDiagnostics.any { it.eventType == "AI_MESSAGE_READ_BLOCKED" &&
@@ -6403,6 +6432,41 @@ internal object GoldenRuntimeFailureInjections {
             assertTrue(logs.none { it.contains("AI 发送成功记录") })
         }
 
+        fun verifyGreetingQueuedReturnDoesNotConsumeSendOrReplay() {
+            val scheduler = SharedRuntimeTestScheduler()
+            val logs = ArrayList<String>()
+            val port = greetingDraftTestPort().apply { deferGreetingReturnReceipt = true }
+            var outcome = com.freedom.features.aireply.ai.SendConfirmationResult.NOT_PENDING
+            var consumed = 0
+            val runtime = greetingRuntimeFixture(
+                scheduler, port, logs, greetingDraft = { true },
+                sendConfirmation = { outcome },
+                consumeSendId = { consumed++; "confirmed-send-id" }
+            )
+            val flow = activateGreetingTestFlow(runtime)
+            readGreetingTestMessages(runtime, port.page)
+            runUntil(scheduler, 50) { port.persistedChatSamples == 1 }
+            outcome = com.freedom.features.aireply.ai.SendConfirmationResult.CONFIRMED
+            val batch = requireNotNull(port.lastPersistedBatch)
+            handleGreetingTestBatch(runtime, batch, port.page)
+            val deliver = requireNotNull(port.pendingGreetingReturn)
+            assertEquals(1, port.greetingReturnAdmissions)
+            assertEquals(1, port.greetingSendJournalWrites)
+            assertEquals(1, consumed)
+            assertTrue(flow.confirmedGreetingSend != null)
+            assertTrue(logs.none { it.contains("GREETING_RETURN_BACK_ACCEPTED") })
+            handleGreetingTestBatch(runtime, batch, port.page)
+            assertEquals(1, port.greetingReturnAdmissions)
+            assertEquals(1, port.greetingSendJournalWrites)
+            deliver(true)
+            scheduler.drainImmediateTasks()
+            assertEquals(1, logs.count { it.contains("GREETING_RETURN_BACK_ACCEPTED") })
+            deliver(true)
+            scheduler.drainImmediateTasks()
+            assertEquals(1, logs.count { it.contains("GREETING_RETURN_BACK_ACCEPTED") })
+            assertEquals(1, port.greetingReturnAdmissions)
+        }
+
         fun verifyGreetingPersistenceFailureBlocksReturn() {
             val scheduler = SharedRuntimeTestScheduler()
             val logs = ArrayList<String>()
@@ -6574,6 +6638,11 @@ internal object GoldenRuntimeFailureInjections {
             var lastExpectedSessionCandidate: ChatListCandidateSnapshot? = null
             var pageAfterBack: ChatPageSnapshot? = null
             var navigateBackCalls: Int = 0
+            var deferPrivateReturnReceipt = false
+            var pendingPrivateReturn: ((GlobalActionEvidence) -> Unit)? = null
+            var deferGreetingReturnReceipt = false
+            var pendingGreetingReturn: ((Boolean) -> Unit)? = null
+            var greetingReturnAdmissions = 0
             var rejectBackAttempts = 0
             var backNoOpAttempts = 0
             var receivedGreetingsWorkflowEnabled: Boolean = false
@@ -6695,6 +6764,20 @@ internal object GoldenRuntimeFailureInjections {
                 lastHeaderValidationDiagnostic = snapshot.chatHeaderDiagnostic
                 lastExpectedSessionCandidate = expectedCandidate
             }
+            override fun navigateBackToSessionList(
+                commandId: String, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+                onResult: (GlobalActionEvidence) -> Unit
+            ) {
+                if (!deferPrivateReturnReceipt) {
+                    super<ChatSessionManagementPort>.navigateBackToSessionList(commandId, ownerCurrent, sourceCurrent, onResult)
+                    return
+                }
+                if (!ownerCurrent() || !sourceCurrent()) {
+                    onResult(GlobalActionEvidence(ActionDispatchFact.NOT_DISPATCHED, "TEST_SOURCE_REVOKED"))
+                    return
+                }
+                pendingPrivateReturn = onResult
+            }
             override fun navigateBackToSessionList(): GlobalActionEvidence {
                 navigateBackCalls++
                 if (navigateBackCalls <= rejectBackAttempts)
@@ -6774,6 +6857,17 @@ internal object GoldenRuntimeFailureInjections {
             override fun deferReceivedGreetingAfterModelFailure(): Boolean {
                 greetingModelFailureDeferralCalls++
                 return greetingModelFailureDeferralAccepted && greetingDetailReturnAccepted
+            }
+            override fun completeReceivedGreetingDetailInspection(
+                success: Boolean, ownerCurrent: () -> Boolean, sourceCurrent: () -> Boolean,
+                onResult: (Boolean) -> Unit
+            ): Boolean {
+                if (!deferGreetingReturnReceipt) return super<ChatPagePort>.completeReceivedGreetingDetailInspection(
+                    success, ownerCurrent, sourceCurrent, onResult)
+                if (!ownerCurrent() || !sourceCurrent()) return false
+                greetingReturnAdmissions++
+                pendingGreetingReturn = onResult
+                return true
             }
             override fun completeReceivedGreetingDetailInspection(success: Boolean): Boolean {
                 greetingDetailCompletionCalls++

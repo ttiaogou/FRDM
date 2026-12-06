@@ -239,6 +239,25 @@ internal class MomoInboxIdentityCaptureState(
         @Volatile var profileReadCompleted = false
         @Volatile var profileReadAttempts = 0
         @Volatile var avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
+        @Volatile private var activeBackCommandId: String? = null
+        val profileBackInFlight: Boolean get() = activeBackCommandId != null
+
+        @Synchronized
+        fun reserveProfileBack(commandId: String): Boolean {
+            if (commandId.isBlank() || activeBackCommandId != null || profileScrollInFlight) return false
+            activeBackCommandId = commandId
+            return true
+        }
+
+        fun isProfileBackCurrent(commandId: String): Boolean = activeBackCommandId == commandId
+
+        @Synchronized
+        fun finishProfileBack(commandId: String): Boolean {
+            if (!isProfileBackCurrent(commandId)) return false
+            activeBackCommandId = null
+            return true
+        }
+
         @Volatile private var activeScroll: ScrollToken? = null
         @Volatile private var scrollOutcome: ProfileScrollOutcome? = null
         @Volatile var profileScrollSettledAtMs: Long = 0L
@@ -271,7 +290,7 @@ internal class MomoInboxIdentityCaptureState(
 
         @Synchronized
         fun mayAttemptProfileScroll(window: WindowRef, nowUptimeMs: Long): Boolean =
-            !profileReadCompleted && !profileScrollInFlight && !profileScrollAttempted &&
+            !profileReadCompleted && !profileBackInFlight && !profileScrollInFlight && !profileScrollAttempted &&
                 !profileScrollOutcomeUnknown && profileDeferredRetryGate.mayAttempt(window, nowUptimeMs)
 
         /** Reserve only the newly constructed command identity, never a node or coordinate. */
@@ -332,6 +351,7 @@ internal class MomoInboxIdentityCaptureState(
             profileReadCompleted = false
             profileReadAttempts = 0
             avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
+            activeBackCommandId = null
             activeScroll = null
             scrollOutcome = null
             profileScrollSettledAtMs = 0L
