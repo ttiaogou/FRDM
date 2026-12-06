@@ -307,6 +307,8 @@
 
 - 本地/远端 PP-DEV 均为 `8690ca07dda88a7a3f69a9729946d00467161db7`，工作区仅有本检查点增量；该 SHA 的 Freedom CI `47665173202` 已 SUCCESS（CodeQL/发布条件性跳过）。下方 B21/B10 仅为只读调用链裁决，无源码施工。
 
+- P0检查点提交 `4a3bca225c672b3f1f83b5ea6416ebcb9041e5b2` 的 Freedom CI `47665713764` SUCCESS：架构/动作安全/资源门禁、完整Gradle测试与结果检查、OCR及Freedom debug APK构建和适用签名检查均成功；CodeQL及APK发布条件性SKIPPED。该CI只验证提交`4a3bca22`，不证明本次未提交的后续审计记录之外的HTA行为或真机。
+
 ### P0/B9 接续增量：B21 观察已进入私聊页的身份来源窗（2026-12-06）
 
 - `ObservedPrivateChatIdentityTarget.sourceWindow()` (`ChatSessionManagementPort.kt:70–85`) 当前要求同代次 `messageListTarget.window == inputFieldTarget.window`，并要求CHAT_DETAIL、包名/visit/run、conversation identity、有效window key和完整树；现有实际生产建立/读取/搜索/异步return caller位于 `AiReplyObservationRuntime.kt:4171–4220,4327–4369,4450–4509,6713–6737,9837–9845`及 `PrivateMessagesTraversalTaskExecutor`。P2可移除身份采集阶段不需要的 `inputFieldTarget` 完整性前置，只用真实当前消息列表window和独立会话身份、当前任务run/visit；它不能产生发送绑定，仍需满足身份采集目标确为同一chat/detail且完整有效树。
@@ -343,3 +345,28 @@
 - `DetectionEngine` (`ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt:25–88`) 以唯一定义同时暴露Bitmap入口和Mat入口：Paddle SDK的`OCREngine.runWithOwnedMat`传入逐图片`detMaxSideLimit`到`:105`，然后由该Mat overload调用`DetPreprocessor`→`ORTSessionManager.runDetection`→原`DBPostProcessor`。结果携带shape和分阶段耗时供`OCREngineResult`/service diagnostics。全模块未见直接测试构造DetectionEngine，覆盖目前来自`OcrPluginRuntimeProtectionTest`对单图跨检测/识别总deadline和尺寸limit、`OcrEngine`流水线；算法及两个入口职责不同，不合并/不退役。
 - `ModelConfig.parse` (`ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt:10–94`) 唯一生产caller为`OCREngine`构建时`:44`读识别模型字典。它只接受绝对普通文件或asset，统一换行，要求`PostProcess`下有`character_dict`，拒绝空字典并按YAML单/双引号规则解析、补空格字符；错误统一包装`OCRError.ConfigParseFailed`。全仓无其专属单测命中；上线风险为模型配置解析合同应在插件模型完整性测试中持续保护，当前处置KEEP、记录测试覆盖缺口，不以未发现单测为退役证据。
 - 这两文件从既有PARTIAL转为已全文核验，调用图引用检索：`rg -n 'ModelConfig\.parse|DetectionEngine\(|detMaxSideLimit' ocr-plugin/src --glob '*.kt'`；没有发现旁路实现或HTA业务授权职责。P0未完成项仍保持开放，本次未做源码或测试变更。
+
+
+### P0/B9 私聊正文结构与OCR坐标裁切全文/调用链增量（2026-12-06）
+
+- `MomoChatTextContainerPolicy` (`app/src/main/java/com/freedom/adapters/social/momo/MomoChatTextContainerPolicy.kt:6–69`) 当前由`MomoChatMessageReader.kt:533,702,720,735`及`MomoChatRowCandidatePolicy.kt:107,112`生产消费，判定消息必须在message_root/message_content_layout及正式容器支路；资源ID缺失时，只接受唯一message_root下正确左右方向层级、唯一不可交互TextView叶子和完整单链树。`MomoIdentityProfileRecoveryTest.MomoChatTextContainerPolicyTest`、`OcrProtectionTest`与`MomoPrivateFollowUpRecoveryTest`覆盖正式正文、卡片标题/控制、消息树损坏和负例。B47归一/词表共享须维持该结构正向准入和正文不得被宽contains规则误滤；此组件有独立职责，KEEP。
+- `MomoOcrCropGeometry` (`.../MomoOcrCropGeometry.kt:9–76`) 唯一生产caller为`MomoChatMessageOcrProcessor.kt:577`，把确认后的body/bubble bounds经root屏幕边界裁切、8px padding、尺寸缩放/bitmap边界clamp成安全crop；无效尺寸、空边界、空交集和小于8px区域返回null。`OcrProtectionTest`对坐标映射和crop范围有单测。它不判定身份或消息准入，不与截图获取合并，KEEP原有坐标和裁切算法。
+- 全文读取并按`rg -n 'MomoChatTextContainerPolicy|MomoOcrCropGeometry' app/src/main app/src/test --glob '*.kt'`回查生产与测试引用。此处不更改B47处置或任何OCR证据断言，不扩张至图片内容算法。
+
+### P0/B9 私聊OCR结果语义与筛选证据读取全文/调用链增量（2026-12-06）
+
+- `MomoChatOcrResult` (`app/src/main/java/com/freedom/adapters/social/momo/MomoChatOcrResult.kt:8–85`) 是processor `MomoChatMessageOcrProcessor.kt:172+`到`MomoChatMessageReader.applyOcrResults(:275+)`的短生命周期传输DTO：保留 legacy chinese/latin归档字段以兼容PP-OCRv5样本、独立P0质量/Token/P2投影、批次ID及失败/取消/失效/退避/正常空结果不同分类；`hostBatchTimeout`标记所有目标失败并要求新鲜截图重试，`toString`对OCR正文与中英文映射脱敏。`OcrProtectionTest`的`MomoChatOcrResult`用例覆盖EMPTY与FAILED分离、取消、失效、BUSY和宿主超时。KEEP当前结果合同，不混并三种证据层。
+- `MomoConversationFilterEvidenceParser` (`app/src/main/java/com/freedom/adapters/social/momo/MomoConversationFilterEvidenceParser.kt:11–100`) 生产caller为`MomoSayHiAccessibilityInspector.kt:651`完整列表行和`MomoSocialAdapter.kt:3995`已获授权资料访次；它读取可见唯一资源节点，仅从已验证的profile容器内匹配距离+活动组合、三类相对时间以及badge同级图标数字推导年龄，冲突/多值/树截断/错包均回UNKNOWN/空证据；不会获取页面、保存原始文本、改变身份指纹或取得页面准入权。`MomoIdentityProfileRecoveryTest.MomoConversationFilterEvidenceParserTest`覆盖冲突距离、未知格式/溢出、唯一徽章结构、资料页完整性。KEEP既有用户过滤输入，未知不自动排除/放行。
+- 全文与生产/测试引用已分别用`rg -n 'MomoChatOcrResult|MomoChatOcrDisposition|hostBatchTimeout' app/src/main app/src/test`及`rg -n 'MomoConversationFilterEvidenceParser' app/src/main app/src/test`核对；无退役候选或共享架构新入口。当前审阅增量只补证据，未运行测试、未改任何业务代码。P0仍开放。
+
+### P0/B9 用户启动参数与偏好持久化增量核验（2026-12-06）
+
+- `TaskLaunchParameters` (`app/src/main/java/com/freedom/application/TaskLaunchParameters.kt:8–43`) 经`ConfigurationHome`编辑、`AppCompositionRoot` repository注入；`AppCompositionRoot.kt:834,1166–1174`按运行任务读取会话过滤/文字与图片发送阈值/图片资源URI。该模型承载用户参数、图片发送依赖校验及有序导入去重，不做准入授权；`RunSessionLifecycleProtectionTest.TaskLaunchParametersTest`覆盖默认0值、筛选映射、threshold依赖、URI保序/去重和原值不可变。KEEP用户可配置合同。
+- `TaskLaunchParametersStore` (`app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt:9–81`) 是唯一生产repository实现，经`AppCompositionRoot.kt:160–161`建立。`read/write`规范化数值；新ordered-JSON资源列表优先，旧StringSet做一次稳定排序回退；旧reply/image limit键作为缺省迁移；旧online-only只初始化新默认且不再启用，obsolete development authorization两个key只删除不读/不重新arm。`test_responsibility_ownership.py:1162`锁定弃用在线标志处理，未发现偏好层端到端迁移fixture（需作为测试覆盖限制留项），不得据此删旧读取兼容。B-50 KEEP。
+- 用`rg -n 'TaskLaunchParameters|TaskLaunchParametersStore|freedom_task_launch_parameters|reply_limit|image_pre_reply_limit|online_only' app/src/main app/src/test tools/architecture`核对调用与旧键。P0当前仅添加证据，未重写持久层/规范、未把旧偏好标记为已删除。
+
+### P0/B9 相册目录与相册内执行target全文调用链补充（2026-12-06）
+
+- `MomoAlbumDirectoryInspector`全文确认目录window增代次、完整tree唯一列表/目录行/数量的`isConfirmed`仍由`MomoImageSendTransactionController.kt:156`实际生产消费；新进入目录的轻量`resolveFreedomName`/`isNewDirectoryWindow`用于`MomoSocialAdapter.kt:6901–6927,7304`，只返回当前窗口里唯一Freedom名称位置和可选数量，随后adapter仍将目标限制到名称矩形。旧`resolveFreedom`只有`MomoPrivateFollowUpRecoveryTest.kt:794,798–799`，要求完整目录list、全层级唯一名称、正数数量并验证几何containment；它不能替代新轻量生产入口。`MomoAlbumDirectoryInspectorTest`覆盖新window、错包/同窗/截断/重复list/跨窗/重复目标、零数拒绝和Activity缺失下只读目标。
+- `MomoFreedomAlbumInspector`全文确认生产只使用`ownedSelectionTarget/ownedUnselectedTarget/ownedSendTarget` (`MomoSocialAdapter.kt:6946–6968,7294,7299`; `MomoImageSendTransactionController.kt:160,240–242,261`)，需要同包、非截断EPHEMERAL的Freedom标题，选择按钮唯一可见可点；重试要求同树发送数为0；发送需要当前发送按钮数恰为1。全页`inspect`/`selectionCount`目前只有`MomoIdentityProfileRecoveryTest.kt:3828–3844`直接测试引用，重扫整屏/相册网格，并与局部步骤target存在重复；P4迁移必须先将完整网格、重复selector、错页、截断和选择数保护转移到现有owned调用者测试，再方法级删除，不能删除Inspector文件或owned职责。
+- 查询命令：`rg -n 'MomoAlbumDirectoryInspector|MomoFreedomAlbumInspector' app/src/main app/src/test --glob '*.kt'`。本次为B-27调用裁决和两个部分文件全文核验，不退役方法、不修改选择或发送门禁；测试中旧接口仍在，故当前处置为KEEP到P4等效迁移，不伪报REMOVED。
