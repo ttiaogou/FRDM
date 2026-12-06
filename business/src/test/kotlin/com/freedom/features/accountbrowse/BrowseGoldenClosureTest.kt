@@ -4214,6 +4214,18 @@ class AccountBrowseSessionStateOwnerTest {
         assertEquals(false, reset.touchActive)
         assertEquals(true, reset.overlayPassthroughActive)
     }
+
+    @Test
+    fun unknownPopupOutcomeIsRetainedUntilPopupStateChangesOrSessionReset() {
+        val owner = AccountBrowseSessionStateOwner()
+        owner.port.lastPopupSignature = "popup-a"
+        owner.port.popupActionAttempts = 1
+        owner.port.popupOutcomeUnknown = true
+
+        assertEquals(true, owner.snapshot().popupOutcomeUnknown)
+        owner.port.reset()
+        assertEquals(false, owner.snapshot().popupOutcomeUnknown)
+    }
 }
 
 class DynamicPageRecoveryTest {

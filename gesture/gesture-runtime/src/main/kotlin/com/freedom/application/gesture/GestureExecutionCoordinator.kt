@@ -362,7 +362,10 @@ internal class GestureExecutionCoordinator(
             )
             deliverTerminalVisual(execution, GestureExecutionStatus.CANCELLED, reason)
             release(execution)
-            notify(execution.listener, GestureExecutionResult(command.id, GestureExecutionStatus.CANCELLED, reason))
+            notify(execution.listener, GestureExecutionResult(
+                command.id, GestureExecutionStatus.CANCELLED, reason,
+                dispatchFact = com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED
+            ))
             return GestureSubmission.REJECTED
         }
         if (dispatchAttempt == null) {
@@ -474,7 +477,8 @@ internal class GestureExecutionCoordinator(
         }
         release(execution)
         notify(execution.listener, GestureExecutionResult(
-            execution.command.id, GestureExecutionStatus.CANCELLED, reason
+            execution.command.id, GestureExecutionStatus.CANCELLED, reason,
+            dispatchFact = com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED
         ))
     }
 
@@ -524,7 +528,8 @@ internal class GestureExecutionCoordinator(
             val terminalReason = "cancelled_while_queued:${reason.ifBlank { "preempted_by_user" }}"
             diagnostic(queued, "排队手势已取消：id=${queued.command.id}；reason=$terminalReason")
             notify(queued.listener, GestureExecutionResult(
-                queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason
+                queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason,
+                dispatchFact = com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED
             ))
             return true
         }
@@ -591,7 +596,8 @@ internal class GestureExecutionCoordinator(
                 "submittedPageGeneration=${queued.pageGeneration};currentPageGeneration=$newPageGeneration"
             diagnostic(queued, "页面代次变化：已清理过期排队手势；id=${queued.command.id}；$terminalReason")
             notify(queued.listener, GestureExecutionResult(
-                queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason
+                queued.command.id, GestureExecutionStatus.CANCELLED, terminalReason,
+                dispatchFact = com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED
             ))
         }
 

@@ -25,10 +25,10 @@ enum class GestureExecutionStatus(val dispatchFact: ActionDispatchFact) {
 data class GestureExecutionResult(
     val commandId: String,
     val status: GestureExecutionStatus,
-    val reason: String = ""
-) {
-    val dispatchFact: ActionDispatchFact get() = status.dispatchFact
-}
+    val reason: String = "",
+    /** Explicit coordinator evidence may refine a cancelled status when dispatch never began. */
+    val dispatchFact: ActionDispatchFact = status.dispatchFact
+)
 
 /** Allows one terminal delivery for the exact command while its business visit is current. */
 class GestureTerminalReceipt(private val commandId: String, private val isCurrent: () -> Boolean) {

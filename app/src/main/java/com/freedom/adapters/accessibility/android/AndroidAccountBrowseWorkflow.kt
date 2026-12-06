@@ -656,6 +656,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.popupNextAttemptAt = 0L
                 accountBrowseSession.popupActionAttempts = 0
                 accountBrowseSession.popupExhaustedLogged = false
+                accountBrowseSession.popupOutcomeUnknown = false
                 accountBrowseSession.lastPopupSignature = ""
                 addLog("弹窗关闭已验证：重新扫描后未发现原弹窗；继续当前页面导航/浏览步骤")
                 return false
@@ -677,6 +678,7 @@ internal class AndroidAccountBrowseWorkflow(
                 accountBrowseSession.lastPopupSignature = ""
                 accountBrowseSession.popupActionAttempts = 0
                 accountBrowseSession.popupExhaustedLogged = false
+                accountBrowseSession.popupOutcomeUnknown = false
                 accountBrowseSession.popupNextAttemptAt = 0L
             }
             return false
@@ -687,7 +689,13 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.lastPopupSignature = popup.signature
             accountBrowseSession.popupActionAttempts = 0
             accountBrowseSession.popupExhaustedLogged = false
+            accountBrowseSession.popupOutcomeUnknown = false
             accountBrowseSession.popupNextAttemptAt = 0L
+        }
+
+        if (accountBrowseSession.popupOutcomeUnknown) {
+            scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+            return true
         }
 
         val popupDecision = popupExecutor.decide(
@@ -730,28 +738,64 @@ internal class AndroidAccountBrowseWorkflow(
             is AccountBrowsePopupExecutor.Decision.CoordinateTap -> Unit
         }
         val hasSafeDismissMethod = popupDecision is AccountBrowsePopupExecutor.Decision.SystemDismiss
-        val closeBounds = (popupDecision as? AccountBrowsePopupExecutor.Decision.CoordinateTap)?.preferredBounds
-        val closeTargetBounds = (popupDecision as? AccountBrowsePopupExecutor.Decision.CoordinateTap)?.targetBounds
+        var closeBounds = (popupDecision as? AccountBrowsePopupExecutor.Decision.CoordinateTap)?.preferredBounds
+        var closeTargetBounds = (popupDecision as? AccountBrowsePopupExecutor.Decision.CoordinateTap)?.targetBounds
         var actionDescription = "没有可确认的安全关闭控件"
-        var dismissed = false
         if (hasSafeDismissMethod) {
             actionDescription = "系统弹窗 ACTION_DISMISS"
-            dismissed = runCatching {
+            val dismissResult = runCatching {
                 accessibilityGateway.performNodeAction(
                     NodeActionRequest((popupDecision as AccountBrowsePopupExecutor.Decision.SystemDismiss).target, NodeAction.DISMISS)
-                ).performed
-            }.getOrDefault(false)
-        }
-
-        if (dismissed) {
-            accountBrowseSession.popupActionAttempts++
-            accountBrowseSession.popupDismissPending = true
-            accountBrowseSession.popupDismissDeadlineAt = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
-            accountBrowseSession.programmaticActionLabel = "Freedom ACTION_DISMISS 弹窗关闭"
-            accountBrowseSession.ignoreManualEventsUntil = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
-            addLog("识别到可安全关闭的陌陌弹窗：${popup.description}；采用系统语义 ACTION_DISMISS（非屏幕点击）；等待重新扫描验证关闭结果")
-            scheduleAccountBrowseStep(POPUP_VERIFY_POLL_MS)
-            return true
+                )
+            }.getOrElse {
+                com.freedom.core.accessibility.api.ActionResult(
+                    accepted = false, performed = false, reason = "dismiss_result_unknown",
+                    dispatchFact = ActionDispatchFact.UNKNOWN
+                )
+            }
+            when (dismissResult.dispatchFact) {
+                ActionDispatchFact.NOT_DISPATCHED -> {
+                    // A semantic close that did not reach the platform may fall back only to
+                    // the same independently revalidated physical close target.
+                    val freshPopup = socialBrowsePort.inspectPopup()
+                    val sameSafeTarget = freshPopup != null && !freshPopup.critical &&
+                        freshPopup.signature == popup.signature &&
+                        popup.targetWindow != null && freshPopup.targetWindow == popup.targetWindow &&
+                        freshPopup.closeBounds != null && freshPopup.closeBounds == popup.closeBounds &&
+                        freshPopup.closeTargetBounds != null &&
+                        freshPopup.closeTargetBounds == popup.closeTargetBounds
+                    if (!sameSafeTarget) {
+                        addLog("弹窗语义关闭在平台调用前被拒绝，且未能复验同一关闭控件；不消耗执行次数，保持等待")
+                        accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
+                        scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+                        return true
+                    }
+                    closeBounds = freshPopup?.closeBounds
+                    closeTargetBounds = freshPopup?.closeTargetBounds
+                    actionDescription = "平台前拒绝后复验的明确关闭控件（${popup.description}）"
+                }
+                ActionDispatchFact.PLATFORM_ACCEPTED,
+                ActionDispatchFact.COMPLETED -> {
+                    accountBrowseSession.popupActionAttempts++
+                    accountBrowseSession.popupDismissPending = true
+                    accountBrowseSession.popupDismissDeadlineAt = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
+                    accountBrowseSession.programmaticActionLabel = "Freedom ACTION_DISMISS 弹窗关闭"
+                    accountBrowseSession.ignoreManualEventsUntil = now + POPUP_DISMISS_VERIFY_TIMEOUT_MS
+                    addLog("识别到可安全关闭的陌陌弹窗：${popup.description}；系统语义 ACTION_DISMISS 已接受，等待重新扫描验证关闭结果")
+                    scheduleAccountBrowseStep(POPUP_VERIFY_POLL_MS)
+                    return true
+                }
+                ActionDispatchFact.UNKNOWN,
+                ActionDispatchFact.ADMITTED,
+                ActionDispatchFact.PLATFORM_ATTEMPTED -> {
+                    accountBrowseSession.popupActionAttempts++
+                    accountBrowseSession.popupOutcomeUnknown = true
+                    accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
+                    addLog("弹窗 ACTION_DISMISS 的平台结果未知；禁止重放或改用坐标回退，先等待只读页面重检")
+                    scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
+                    return true
+                }
+            }
         }
 
         if (closeBounds != null && closeTargetBounds != null) {
@@ -763,7 +807,6 @@ internal class AndroidAccountBrowseWorkflow(
                 expectedWindow = popup.targetWindow
             )
             if (tap == null) {
-                accountBrowseSession.popupActionAttempts++
                 accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
                 addLog("弹窗识别：${popup.description}；关闭控件边界无效或坐标越界，拒绝执行节点级点击")
                 scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
@@ -790,18 +833,19 @@ internal class AndroidAccountBrowseWorkflow(
                     activeBrowseGestureRequestId = null
                     accountBrowseSession.gestureInFlight = false
                     if (!isMonitoringRunning()) return@execute
-                    if (result.status == GestureExecutionStatus.DEFERRED) {
+                    if (result.dispatchFact == ActionDispatchFact.NOT_DISPATCHED) {
                         deferBeforeDispatch()
-                    } else if (result.status == GestureExecutionStatus.COMPLETED) {
+                    } else if (result.dispatchFact == ActionDispatchFact.COMPLETED ||
+                        result.dispatchFact == ActionDispatchFact.PLATFORM_ACCEPTED
+                    ) {
                         accountBrowseSession.popupDismissPending = true
                         accountBrowseSession.popupDismissDeadlineAt = System.currentTimeMillis() + POPUP_DISMISS_VERIFY_TIMEOUT_MS
                         addLog("弹窗关闭坐标手势已完成；目标边界=${(tap.request.intent as GestureIntent.Tap).targetBounds.toShortString()}；等待重新扫描验证关闭结果")
                         scheduleAccountBrowseStep(POPUP_VERIFY_POLL_MS)
                     } else {
+                        accountBrowseSession.popupOutcomeUnknown = true
                         accountBrowseSession.popupNextAttemptAt = System.currentTimeMillis() + POPUP_RETRY_DELAY_MS
-                        val interruptedByTouch = accountBrowseSession.touchStartedDuringGesture ||
-                            accountBrowseSession.touchEndedDuringGesture || accountBrowseSession.touchActive
-                        addLog("弹窗关闭坐标手势未完成（${result.status}）；不假定弹窗已关闭，${if (interruptedByTouch) "等待用户接管" else "稍后重新识别"}")
+                        addLog("弹窗关闭坐标手势结果未知（${result.status}）；不重放动作，等待只读页面重检")
                         scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
                     }
                 }
@@ -815,8 +859,9 @@ internal class AndroidAccountBrowseWorkflow(
                 deferBeforeDispatch()
             } else if (submission != GestureSubmission.ACCEPTED) {
                 accountBrowseSession.gestureInFlight = false
+                accountBrowseSession.popupOutcomeUnknown = true
                 accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS
-                addLog("弹窗关闭坐标手势未被接受；没有执行不可见的节点级点击")
+                addLog("弹窗关闭坐标手势提交结果未知；不重放动作，等待只读页面重检")
                 scheduleAccountBrowseStep(POPUP_BLOCKED_RECHECK_MS)
             } else {
                 addLog("已提交陌陌弹窗关闭坐标点击；最终坐标由统一策略编译并可视化；等待系统完成回调")
@@ -824,8 +869,7 @@ internal class AndroidAccountBrowseWorkflow(
             return true
         }
 
-        accountBrowseSession.popupActionAttempts++
-        if (isNewPopup || accountBrowseSession.popupActionAttempts == 1) {
+        if (isNewPopup || accountBrowseSession.popupActionAttempts == 0) {
             addLog("弹窗识别：${popup.description}；关闭操作未成功（${actionDescription}）；不使用屏幕外部点击或盲目返回")
         }
         accountBrowseSession.popupNextAttemptAt = now + POPUP_RETRY_DELAY_MS

@@ -7474,8 +7474,11 @@ internal class MomoSocialAdapter(
                     }
                 }, boundsOf = { it },
                 admissionStatus = { result ->
-                    val status = MomoInterceptionRecoveryPolicy.admissionStatus(result)
-                    if (status != result.status) onLog("PRIVATE_INTERCEPTION PRE_DISPATCH_CANCELLED action=$action;dispatch=NOT_DISPATCHED")
+                    val status = if (result.dispatchFact == ActionDispatchFact.NOT_DISPATCHED)
+                        GestureExecutionStatus.DEFERRED else result.status
+                    if (result.dispatchFact == ActionDispatchFact.NOT_DISPATCHED &&
+                        result.status != GestureExecutionStatus.DEFERRED
+                    ) onLog("PRIVATE_INTERCEPTION PRE_DISPATCH_CANCELLED action=$action;dispatch=NOT_DISPATCHED")
                     status
                 },
                 onGestureResult = callback

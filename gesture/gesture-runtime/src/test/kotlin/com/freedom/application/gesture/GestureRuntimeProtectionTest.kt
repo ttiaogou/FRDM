@@ -456,6 +456,10 @@ class GestureRuntimeProtectionTest {
             pageGeneration = 13L
             coordinator.onPageTransition(13L, "queue_page_changed")
             assertEquals(GestureExecutionStatus.CANCELLED, queuedResult?.status)
+            assertEquals(
+                com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED,
+                queuedResult?.dispatchFact
+            )
             assertTrue(queuedResult?.reason.orEmpty().contains("queued_command_invalidated"))
             assertEquals(1, dispatcher.callbacks.size)
     
@@ -602,6 +606,7 @@ class GestureRuntimeProtectionTest {
             // first valid command for the new page is dispatched from FIFO.
             oldPlatformCallback?.onResult(GestureCompletion.COMPLETED)
             assertEquals(GestureExecutionStatus.CANCELLED, result?.status)
+            assertEquals(com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, result?.dispatchFact)
             assertTrue(result?.reason.orEmpty().contains("test_page_changed"))
             assertTrue(result?.reason.orEmpty().contains("platform_result=COMPLETED"))
             assertEquals(2, dispatcher.callbacks.size)
@@ -1663,6 +1668,10 @@ class GestureExecutionCoordinatorTest {
         )
         assertEquals(listOf("show", "cancelled"), events)
         assertEquals(GestureExecutionStatus.CANCELLED, result?.status)
+        assertEquals(
+            com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED,
+            result?.dispatchFact
+        )
     }
 
     @Test

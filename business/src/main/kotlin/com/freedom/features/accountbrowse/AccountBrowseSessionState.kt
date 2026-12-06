@@ -92,6 +92,7 @@ interface AccountBrowseSessionStatePort {
     var popupNextAttemptAt: Long
     var popupActionAttempts: Int
     var popupExhaustedLogged: Boolean
+    var popupOutcomeUnknown: Boolean
     fun refundUndispatchedAttempt(attempt: BrowseAttempt)
     fun reset()
 }
@@ -169,7 +170,8 @@ data class AccountBrowseSessionSnapshot(
     val popupDismissDeadlineAt: Long = 0L,
     val popupNextAttemptAt: Long = 0L,
     val popupActionAttempts: Int = 0,
-    val popupExhaustedLogged: Boolean = false
+    val popupExhaustedLogged: Boolean = false,
+    val popupOutcomeUnknown: Boolean = false
 )
 
 /**
@@ -393,6 +395,9 @@ internal class AccountBrowseSessionStateOwner {
         override var popupExhaustedLogged: Boolean
             get() = snapshot().popupExhaustedLogged
             set(value) = update { it.copy(popupExhaustedLogged = value) }
+        override var popupOutcomeUnknown: Boolean
+            get() = snapshot().popupOutcomeUnknown
+            set(value) = update { it.copy(popupOutcomeUnknown = value) }
 
         override fun refundUndispatchedAttempt(attempt: BrowseAttempt) = update { state ->
             when (attempt) {
@@ -444,6 +449,7 @@ internal class AccountBrowseSessionStateOwner {
             popupNextAttemptAt = 0L,
             popupActionAttempts = 0,
             popupExhaustedLogged = false,
+            popupOutcomeUnknown = false,
             touchActive = false,
             touchStartedDuringGesture = false,
             touchEndedDuringGesture = false,

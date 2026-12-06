@@ -441,14 +441,17 @@ internal class AndroidAccessibilityGateway(
 
     override fun performNodeAction(request: NodeActionRequest): ActionResult {
         if (!uiWriteAuthorization.permits(UiWriteScope.BROWSE_NODE_ACTION)) {
-            return ActionResult(accepted = false, performed = false, reason = "ui_operation_lease_missing")
+            return ActionResult(accepted = false, performed = false, reason = "ui_operation_lease_missing",
+                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
         }
         val readinessFailure = inspectAutonomousDispatchReadiness()
         if (readinessFailure != null) {
-            return ActionResult(accepted = false, performed = false, reason = "app_not_ready:$readinessFailure")
+            return ActionResult(accepted = false, performed = false, reason = "app_not_ready:$readinessFailure",
+                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
         }
         if (!isWindowCurrent(request.target.window)) {
-            return ActionResult(accepted = false, performed = false, reason = "window_stale")
+            return ActionResult(accepted = false, performed = false, reason = "window_stale",
+                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
         }
 
         val relocationEnabled = request.target.identityFingerprint != null &&
@@ -461,7 +464,8 @@ internal class AndroidAccessibilityGateway(
                     maxNodes = NODE_TARGET_RESOLUTION_MAX_NODES,
                     textCapture = NodeTextCapture.EPHEMERAL
                 )
-            ) ?: return ActionResult(false, false, "target_snapshot_unavailable")
+            ) ?: return ActionResult(false, false, "target_snapshot_unavailable",
+                dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
         } else null
         val resolvedPath = if (resolutionSnapshot != null) {
             val resolution = NodeTargetResolver.resolve(request.target, resolutionSnapshot)
@@ -469,17 +473,20 @@ internal class AndroidAccessibilityGateway(
                 return ActionResult(
                     accepted = false,
                     performed = false,
-                    reason = "target_${resolution.status.name.lowercase()}"
+                    reason = "target_${resolution.status.name.lowercase()}",
+                    dispatchFact = ActionDispatchFact.NOT_DISPATCHED
                 )
             }
             resolution.resolvedPath
-                ?: return ActionResult(false, false, "target_resolution_missing_path")
+                ?: return ActionResult(false, false, "target_resolution_missing_path",
+                    dispatchFact = ActionDispatchFact.NOT_DISPATCHED)
         } else {
             request.target.path
         }
 
         // Reacquire the live root and verify the same window generation and fingerprint again.
         // This closes the gap between snapshot resolution and the actual semantic action.
+        var platformActionAttempted = false
         val performed = withActiveTargetRoot { root, window ->
             if (!sameWindowIdentity(window, request.target.window) ||
                 (resolutionSnapshot != null && !sameWindowIdentity(window, resolutionSnapshot.window))
@@ -505,6 +512,7 @@ internal class AndroidAccessibilityGateway(
                     return@withActiveTargetRoot false
                 }
                 uiWriteAuthorization.withAuthorizedWrite(UiWriteScope.BROWSE_NODE_ACTION) {
+                    platformActionAttempted = true
                     runCatching { performSemanticNodeAction(target, request.action, request.textArgument) }
                         .getOrDefault(false)
                 } ?: false
@@ -515,7 +523,12 @@ internal class AndroidAccessibilityGateway(
         return ActionResult(
             accepted = performed,
             performed = performed,
-            reason = if (performed) "performed" else "target_unavailable_or_rejected"
+            reason = if (performed) "performed" else "target_unavailable_or_rejected",
+            dispatchFact = when {
+                performed -> ActionDispatchFact.PLATFORM_ACCEPTED
+                platformActionAttempted -> ActionDispatchFact.UNKNOWN
+                else -> ActionDispatchFact.NOT_DISPATCHED
+            }
         )
     }
 

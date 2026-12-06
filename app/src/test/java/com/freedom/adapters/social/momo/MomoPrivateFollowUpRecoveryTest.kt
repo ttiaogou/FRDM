@@ -239,9 +239,11 @@ class MomoPrivateFollowUpRecoveryTest {
         val stale = requireNotNull(callback)
         val cancellation = com.freedom.core.accessibility.gesture.GestureExecutionResult(
             "back", GestureExecutionStatus.CANCELLED,
-            "accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26")
-        assertEquals(GestureExecutionStatus.DEFERRED, MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
-        stale(MomoInterceptionRecoveryPolicy.admissionStatus(cancellation))
+            "page transition before platform dispatch",
+            dispatchFact = com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED
+        )
+        assertEquals(com.freedom.core.accessibility.api.ActionDispatchFact.NOT_DISPATCHED, cancellation.dispatchFact)
+        stale(GestureExecutionStatus.DEFERRED)
         assertEquals(PrivateFollowUpStage.INTERCEPTION_BACK, child.stage)
         assertTrue(f.controller.onPageRouteReady())
         assertTrue(child.interceptionState.switchVerifiedOn)
@@ -267,15 +269,15 @@ class MomoPrivateFollowUpRecoveryTest {
         val cancel = com.freedom.core.accessibility.gesture.GestureExecutionResult(
             "back", GestureExecutionStatus.CANCELLED,
             "cancellation_requested=accessibility_window_or_activity_transition;submittedPageGeneration=25;currentPageGeneration=26;platform_result=CANCELLED;platform_reason=android_gesture_cancelled")
-        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
-        assertEquals(GestureExecutionStatus.CANCELLED, MomoInterceptionRecoveryPolicy.admissionStatus(cancel.copy(reason = "android_gesture_cancelled")))
+        assertEquals(com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, cancel.dispatchFact)
+        assertEquals(com.freedom.core.accessibility.api.ActionDispatchFact.UNKNOWN, cancel.copy(reason = "page change").dispatchFact)
         var callback: ((GestureExecutionStatus) -> Unit)? = null
         f.controller.submitPrivateFollowUpStep(child, PrivateFollowUpStage.INTERCEPTION_RETURN) {
             callback = it
             GestureSubmission.ACCEPTED
         }
         assertFalse(f.controller.onPageRouteReady()) // Still in flight.
-        requireNotNull(callback)(MomoInterceptionRecoveryPolicy.admissionStatus(cancel))
+        requireNotNull(callback)(cancel.status)
         assertTrue(child.interceptionState.interceptionRetryNotBefore > f.now)
         assertFalse(f.controller.onPageRouteReady())
         assertTrue(f.anomalies.contains("UNKNOWN_INTERCEPTION_READY_RESULT_RECHECK_REQUIRED"))

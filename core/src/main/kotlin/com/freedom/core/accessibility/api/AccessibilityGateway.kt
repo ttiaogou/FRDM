@@ -298,7 +298,10 @@ data class NodeActionRequest(
 data class ActionResult(
     val accepted: Boolean,
     val performed: Boolean,
-    val reason: String = ""
+    val reason: String = "",
+    /** Authoritative platform-entry fact; legacy callers default conservatively to UNKNOWN. */
+    val dispatchFact: ActionDispatchFact = if (performed)
+        ActionDispatchFact.PLATFORM_ACCEPTED else ActionDispatchFact.UNKNOWN
 )
 
 enum class GlobalAccessibilityAction {
