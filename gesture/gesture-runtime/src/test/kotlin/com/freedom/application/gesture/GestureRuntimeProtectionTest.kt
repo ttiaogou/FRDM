@@ -107,9 +107,14 @@ private class FakeDispatcher(private val events: MutableList<String>) :
 
     override fun dispatchGesture(
         spec: GestureSpec,
-        listener: GestureResultListener
+        listener: GestureResultListener,
+        commandId: String?,
+        canDispatch: () -> Boolean,
+        onPlatformDispatch: () -> Unit
     ): GestureSubmission {
+        if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
         events += "dispatch"
+        onPlatformDispatch()
         callbacks += listener
         return GestureSubmission.ACCEPTED
     }
@@ -464,10 +469,18 @@ class GestureRuntimeProtectionTest {
             val callbacks = mutableListOf<GestureResultListener>()
             var dispatchCount = 0
             val dispatcher = object : GestureExecutionPort {
-                override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+                override fun dispatchGesture(
+                    spec: GestureSpec,
+                    listener: GestureResultListener,
+                    commandId: String?,
+                    canDispatch: () -> Boolean,
+                    onPlatformDispatch: () -> Unit
+                ): GestureSubmission {
+                    if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
                     dispatchCount++
                     events += "dispatch$dispatchCount"
                     if (dispatchCount == 2) return GestureSubmission.DEFERRED_NOT_READY
+                    onPlatformDispatch()
                     callbacks += listener
                     return GestureSubmission.ACCEPTED
                 }
@@ -1004,9 +1017,6 @@ class GestureExecutionCoordinatorTest {
         val events = mutableListOf<String>()
         val callbacks = mutableListOf<GestureResultListener>()
         val dispatcher = object : GestureExecutionPort {
-            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission =
-                error("The guarded platform boundary must be used")
-
             override fun dispatchGesture(
                 spec: GestureSpec,
                 listener: GestureResultListener,
@@ -1056,10 +1066,18 @@ class GestureExecutionCoordinatorTest {
         var dispatchCount = 0
         var callback: GestureResultListener? = null
         val dispatcher = object : GestureExecutionPort {
-            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+            override fun dispatchGesture(
+                spec: GestureSpec,
+                listener: GestureResultListener,
+                commandId: String?,
+                canDispatch: () -> Boolean,
+                onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
                 dispatchCount++
                 events += "dispatch$dispatchCount"
                 return if (dispatchCount == 1) GestureSubmission.DEFERRED_NOT_READY else {
+                    onPlatformDispatch()
                     callback = listener
                     GestureSubmission.ACCEPTED
                 }
@@ -1092,10 +1110,18 @@ class GestureExecutionCoordinatorTest {
         var dispatchCount = 0
         var retryCallback: GestureResultListener? = null
         val dispatcher = object : GestureExecutionPort {
-            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+            override fun dispatchGesture(
+                spec: GestureSpec,
+                listener: GestureResultListener,
+                commandId: String?,
+                canDispatch: () -> Boolean,
+                onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
                 dispatchCount++
                 events += "dispatch$dispatchCount"
                 return if (dispatchCount == 1) GestureSubmission.DEFERRED_NOT_READY else {
+                    onPlatformDispatch()
                     retryCallback = listener
                     GestureSubmission.ACCEPTED
                 }
@@ -1139,13 +1165,21 @@ class GestureExecutionCoordinatorTest {
         var dispatchCount = 0
         var activeCallback: GestureResultListener? = null
         val dispatcher = object : GestureExecutionPort {
-            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+            override fun dispatchGesture(
+                spec: GestureSpec,
+                listener: GestureResultListener,
+                commandId: String?,
+                canDispatch: () -> Boolean,
+                onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
                 dispatchCount++
                 events += "dispatch$dispatchCount"
                 if (dispatchCount == 1) {
                     assertTrue(coordinator.cancelActive("deferred-cancel", "manual_touch"))
                     return GestureSubmission.DEFERRED_NOT_READY
                 }
+                onPlatformDispatch()
                 activeCallback = listener
                 return GestureSubmission.ACCEPTED
             }
@@ -2742,8 +2776,16 @@ class R02GestureDispatchTraceTest {
         val shown = mutableListOf<GestureCommand>()
         val outcomes = mutableListOf<String>()
         val dispatcher = object : GestureExecutionPort {
-            override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission {
+            override fun dispatchGesture(
+                spec: GestureSpec,
+                listener: GestureResultListener,
+                commandId: String?,
+                canDispatch: () -> Boolean,
+                onPlatformDispatch: () -> Unit
+            ): GestureSubmission {
+                if (!canDispatch()) return GestureSubmission.DEFERRED_NOT_READY
                 requests += spec
+                onPlatformDispatch()
                 callbacks += listener
                 effects += "dispatch"
                 return GestureSubmission.ACCEPTED

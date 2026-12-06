@@ -46,7 +46,7 @@ B-12｜P3｜条件RETIRE_UNUSED/REUSE：MomoSayHiProfileScrollPolicy.permitsPend
 B-13｜P2｜MOVE：MomoSayHiCardListTapPolicy、readiness及adapter归属重复Activity/结构与稳定位置裁决 → 唯一真实卡片结构与统一实时点击安全；仅移除重复准入，KEEP必要稳定/位置。验：正常卡片到招呼列表、未知/不稳定目标不点；不恢复CARD_SUBMITTED返卡旁路。
 B-14｜P1｜MOVE：FreedomAccessibilityService窗口变化触发TargetAppReadiness.invalidate后重新业务准入 → 原主任务归属连续、旧窗/坐标/命令失效及新鲜动作安全；不删真实窗口代次事件和Activity只读恢复。验：详情/图片正常切换，真实离开、错窗及旧命令拒绝。
 B-15｜P1｜条件RETIRE_UNUSED：ModeRuntimePort.onAccessibilityServiceConnected旧hook及AiReply/AccountBrowse/Nearby adapter override、专属重连claim与无参启动 → RunSessionCoordinator.onAccessibilityServiceConnected实际页面选择链；同B08去旧接线，不删真实服务回调。验：主入口重连、持久检查点、停止标记、冷启动子页。
-B-16｜P1/P4｜条件RETIRE_UNUSED：GestureExecutionPort旧2/3/4参默认重载（ACCEPTED推断/丢commandId）→ 当前5参Gateway/AndroidGestureDispatcher实际平台回执链；迁移生产与fixture后删默认降级。验：队列接纳≠派发，首段拒绝、未知回调、真实取消、已执行前缀。
+B-16｜P1/P4｜实施状态：LOCAL_COMPLETE，CI_PENDING。已删除GestureExecutionPort旧2/3/4参默认降级和ACCEPTED派发推断；生产Gateway/AndroidGestureDispatcher及所有Runtime fixtures迁至唯一完整5参数派发合同，保留命令身份/guard/实际回执。Core/Gesture Runtime与架构验证PASS；真实Android分段及pointer release需设备验收。批次证据及退役列表见CHECKPOINT.md“P1/P4 B-16”。验：队列接纳≠派发，首段拒绝、未知回调、真实取消、已执行前缀；设备未验证不得核销。
 B-17｜P1｜安全风险待核：AndroidGestureDispatcher.dispatchSegment后续段不走首次canDispatch，结合Coordinator取消/drain → 现有执行权与取消边界，按原契约限制撤权后新增空间动作，保留releaseContinuedPointer安全释放；不得改轨迹/算法或把后续段当新业务。验：用户STOP/换窗/旧租约与正常连续动作、真实回执，先验证既有保护再改。
 B-18｜P4｜MOVE：Gateway/Dispatcher普通READY对已验证非敏感弹窗关闭可能自锁 → 原安全处置局部动作及统一授权，保留真实遮挡、敏感保护，ACTION_DISMISS与04冲突需裁决；不设通用豁免。验：具体合法关闭真实消失后恢复；敏感/未知/错窗/撤权拒绝。
 B-19｜P4｜MOVE：AndroidAccountBrowseWorkflow弹窗仅消费ActionResult.performed并耗尽次数、SystemDismiss候选丢失 → 现有ActionDispatchFact/权威回执与真实关闭验证；退役布尔猜测/未派发计次。验：前置拒绝不耗真实尝试；UNKNOWN不重放；真实失败原预算；物理回退仅已证明未派发且目标仍安全。

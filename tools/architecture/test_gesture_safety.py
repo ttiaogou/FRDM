@@ -463,7 +463,10 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
             "intersectScreenRects(preferred, clickable, displayBounds) == null", "preferredBounds = preferred", "targetBounds = clickable"))
         self.assertIn("GestureGeometryPolicy.createTapCommands(point, targetRegion, random)", self.source(self._runtime + "GestureCommandCompiler.kt"))
         gateway = self.source(self._app + "adapters/accessibility/android/AndroidAccessibilityGateway.kt")
-        self.assertIn("gestureDispatcher.dispatchGesture(spec, listener)", gateway)
+        self.assertIn(
+            "gestureDispatcher.dispatchGesture(spec, listener, commandId, canDispatch, onPlatformDispatch)",
+            gateway,
+        )
         self.assertNotIn("service.dispatchGesture(", gateway)
         self.assertEqual(1, len(re.findall(r"\.performAction\(", gateway)))
         self.assertEqual([self._android + "AndroidGestureDispatcher.kt"], [p for p in files if "service.dispatchGesture(" in self.source(p)])

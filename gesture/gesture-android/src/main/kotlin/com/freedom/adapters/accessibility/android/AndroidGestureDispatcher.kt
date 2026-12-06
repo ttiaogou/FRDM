@@ -42,22 +42,6 @@ class AndroidGestureDispatcher(
     private val windowGeneration: Long
         get() = currentWindowGeneration()
 
-    override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission =
-        dispatchGesture(spec, listener) {}
-
-    override fun dispatchGesture(
-        spec: GestureSpec,
-        listener: GestureResultListener,
-        onPlatformDispatch: () -> Unit
-    ): GestureSubmission = dispatchGesture(spec, listener, { true }, onPlatformDispatch)
-
-    override fun dispatchGesture(
-        spec: GestureSpec,
-        listener: GestureResultListener,
-        canDispatch: () -> Boolean,
-        onPlatformDispatch: () -> Unit
-    ): GestureSubmission = dispatchGesture(spec, listener, null, canDispatch, onPlatformDispatch)
-
     override fun dispatchGesture(
         spec: GestureSpec,
         listener: GestureResultListener,

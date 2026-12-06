@@ -1650,7 +1650,8 @@ def android_ui_mutation_bypass_violations(code_by_path: dict[str, str]) -> list[
     approved_calls = {
         (gateway, "node", "performAction"): 1,
         (gateway, "service", "performGlobalAction"): 2,
-        (gateway, "gestureDispatcher", "dispatchGesture"): 2,
+        # One exact 5-argument call preserves command identity, live guard, and platform receipt.
+        (gateway, "gestureDispatcher", "dispatchGesture"): 1,
         (coordinator, "dispatcher", "dispatchGesture"): 1,
         (dispatcher, "service", "dispatchGesture"): 3,
     }

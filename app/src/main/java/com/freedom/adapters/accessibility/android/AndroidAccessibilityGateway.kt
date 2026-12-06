@@ -650,23 +650,6 @@ internal class AndroidAccessibilityGateway(
             ?: GestureSubmission.DEFERRED_NOT_READY
     }
 
-    override fun dispatchGesture(spec: GestureSpec, listener: GestureResultListener): GestureSubmission =
-        authorizedGestureDispatch(spec) { gestureDispatcher.dispatchGesture(spec, listener) }
-
-    override fun dispatchGesture(
-        spec: GestureSpec,
-        listener: GestureResultListener,
-        onPlatformDispatch: () -> Unit
-    ): GestureSubmission =
-        dispatchGesture(spec, listener, { true }, onPlatformDispatch)
-
-    override fun dispatchGesture(
-        spec: GestureSpec,
-        listener: GestureResultListener,
-        canDispatch: () -> Boolean,
-        onPlatformDispatch: () -> Unit
-    ): GestureSubmission = dispatchGesture(spec, listener, null, canDispatch, onPlatformDispatch)
-
     override fun dispatchGesture(
         spec: GestureSpec,
         listener: GestureResultListener,
