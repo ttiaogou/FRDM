@@ -1264,6 +1264,31 @@ class MomoPopupCandidatePolicyTest {
     private val cardActivity = MomoSayHiPageContract.CARD_ACTIVITY
 
     @Test
+    fun ordinaryAndSafetyInspectionSharePopupGeometryCueAndCloseFacts() {
+        assertTrue(MomoPopupCandidatePolicy.isDialogLikeClassName("android.app.AlertDialog"))
+        assertTrue(MomoPopupCandidatePolicy.isDialogLikeClassName("android.widget.PopupWindow"))
+        assertFalse(MomoPopupCandidatePolicy.isDialogLikeClassName("android.widget.FrameLayout"))
+        assertTrue(MomoPopupCandidatePolicy.isCenteredOverlay(100, 400, 700, 1200, 800, 1600))
+        assertFalse(MomoPopupCandidatePolicy.isCenteredOverlay(5, 20, 300, 200, 800, 1600))
+        assertEquals(100, MomoPopupCandidatePolicy.structuralCandidateScore(true, true, true))
+        assertEquals(90, MomoPopupCandidatePolicy.structuralCandidateScore(false, true, true))
+        assertEquals(20, MomoPopupCandidatePolicy.structuralCandidateScore(false, false, true))
+        assertTrue(MomoPopupCandidatePolicy.hasCriticalCue(listOf("确认是否删除该账户")))
+        assertTrue(MomoPopupCandidatePolicy.hasAdvertisingCue(listOf("推广下载")))
+        assertTrue(MomoPopupCandidatePolicy.hasPopupContentCue(listOf("系统提示")))
+        assertTrue(MomoPopupCandidatePolicy.isSafeCloseControl("关闭", ""))
+        assertFalse(MomoPopupCandidatePolicy.isSafeCloseControl("允许", "com.immomo.momo:id/close"))
+        assertEquals(0, MomoPopupCandidatePolicy.candidateScore(
+            activityClass = cardActivity,
+            insideExpectedSayHiCardDeck = true,
+            viewId = "com.immomo.momo:id/slideStackView",
+            dismissable = false,
+            dialogClass = false,
+            centeredOverlay = true
+        ))
+    }
+
+    @Test
     fun recognizesOnlyTheProfileCardSlideStackAsExpectedDeck() {
         assertTrue(
             MomoPopupCandidatePolicy.isInsideExpectedSayHiCardDeck(

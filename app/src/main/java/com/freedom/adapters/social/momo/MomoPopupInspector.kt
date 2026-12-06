@@ -78,25 +78,16 @@ internal class MomoPopupInspector(
                 try {
                     if (node.isVisibleToUser) {
                         val className = node.className?.toString().orEmpty()
-                        val simpleClass = className.substringAfterLast('.')
                         val bounds = Rect()
                         runCatching { node.getBoundsInScreen(bounds) }
                         val dismissable = runCatching { node.isDismissable }.getOrDefault(false)
-                        val dialogClass = simpleClass.contains("Dialog", ignoreCase = true) ||
-                            simpleClass.contains("Popup", ignoreCase = true) ||
-                            simpleClass.contains("BottomSheet", ignoreCase = true)
-                        val centeredOverlay = bounds.width() >= (screenWidth * 0.55f).toInt() &&
-                            bounds.width() < (screenWidth * 0.99f).toInt() &&
-                            bounds.height() >= (screenHeight * 0.16f).toInt() &&
-                            bounds.height() < (screenHeight * 0.88f).toInt() &&
-                            kotlin.math.abs(bounds.centerX() - screenWidth / 2) <= (screenWidth * 0.20f).toInt() &&
-                            bounds.centerY() in (screenHeight * 0.20f).toInt()..(screenHeight * 0.82f).toInt()
-                        val score = when {
-                            dismissable -> 100
-                            dialogClass -> 90
-                            centeredOverlay -> 20
-                            else -> 0
-                        }
+                        val dialogClass = MomoPopupCandidatePolicy.isDialogLikeClassName(className)
+                        val centeredOverlay = MomoPopupCandidatePolicy.isCenteredOverlay(
+                            bounds.left, bounds.top, bounds.right, bounds.bottom, screenWidth, screenHeight
+                        )
+                        val score = MomoPopupCandidatePolicy.structuralCandidateScore(
+                            dismissable, dialogClass, centeredOverlay
+                        )
                         if (score > 0 && candidates.size < 12) {
                             candidates.add(AccessibilityNodeInfo.obtain(node) to score)
                         }
@@ -161,12 +152,8 @@ internal class MomoPopupInspector(
             }
             val closeInspection = closeSearch.inspection
             val closeTarget = closeInspection?.target
-            val popupCue = texts.any { text ->
-                POPUP_CONTENT_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-            }
-            val advertising = texts.any { text ->
-                ADVERTISING_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-            }
+            val popupCue = MomoPopupCandidatePolicy.hasPopupContentCue(texts)
+            val advertising = MomoPopupCandidatePolicy.hasAdvertisingCue(texts)
             val hasModalSemantics = score >= 90
             if (!hasModalSemantics && (!popupCue || closeTarget == null)) {
                 // Candidate containers are recycled together in recycleCandidates(); avoid
@@ -175,9 +162,7 @@ internal class MomoPopupInspector(
                 continue
             }
 
-            val critical = texts.any { text ->
-                POPUP_CRITICAL_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-            }
+            val critical = MomoPopupCandidatePolicy.hasCriticalCue(texts)
             val dismissable = runCatching { container.isDismissable }.getOrDefault(false)
             val bounds = Rect()
             runCatching { container.getBoundsInScreen(bounds) }
@@ -275,13 +260,7 @@ internal class MomoPopupInspector(
                             .getOrDefault("")
                         val viewId = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("")
                         val label = sequenceOf(text, description).firstOrNull { it.isNotBlank() }.orEmpty()
-                        val safeLabel = POPUP_SAFE_CLOSE_LABELS.any { label.equals(it, ignoreCase = true) }
-                        val safeId = viewId.substringAfterLast('/').let { id ->
-                            id.contains("close", ignoreCase = true) || id.contains("dismiss", ignoreCase = true) ||
-                                id.contains("cancel", ignoreCase = true)
-                        }
-                        val dangerousLabel = POPUP_CRITICAL_CUES.any { label.contains(it, ignoreCase = true) }
-                        if ((safeLabel || safeId) && !dangerousLabel) {
+                        if (MomoPopupCandidatePolicy.isSafeCloseControl(label, viewId)) {
                             val bounds = Rect()
                             runCatching { node.getBoundsInScreen(bounds) }
                             val target = findClickableAncestor(node, bounds)
@@ -409,19 +388,10 @@ internal class MomoPopupInspector(
                             }
                         }
 
-                        val simpleClass = className.substringAfterLast('.')
-                        val dialogClass = simpleClass.contains("Dialog", ignoreCase = true) ||
-                            simpleClass.contains("Popup", ignoreCase = true) ||
-                            simpleClass.contains("BottomSheet", ignoreCase = true)
-                        val centeredOverlay = bounds.width() >= (screenWidth * 0.55f).toInt() &&
-                            bounds.width() < (screenWidth * 0.99f).toInt() &&
-                            bounds.height() >= (screenHeight * 0.16f).toInt() &&
-                            bounds.height() < (screenHeight * 0.88f).toInt() &&
-                            kotlin.math.abs(bounds.centerX() - screenWidth / 2) <=
-                                (screenWidth * 0.20f).toInt() &&
-                            bounds.centerY() in
-                                (screenHeight * 0.20f).toInt()..
-                                (screenHeight * 0.82f).toInt()
+                        val dialogClass = MomoPopupCandidatePolicy.isDialogLikeClassName(className)
+                        val centeredOverlay = MomoPopupCandidatePolicy.isCenteredOverlay(
+                            bounds.left, bounds.top, bounds.right, bounds.bottom, screenWidth, screenHeight
+                        )
                         val nodePackageName = runCatching { node.packageName?.toString().orEmpty() }.getOrDefault("")
                         val score = if (MomoPopupCandidatePolicy.isFreedomOwnedOverlayPackage(nodePackageName)) {
                             // Freedom's own floating action button is not a Momo modal. Keep walking
@@ -487,16 +457,9 @@ internal class MomoPopupInspector(
                             }
 
                             val label = sequenceOf(text, description).firstOrNull { it.isNotBlank() }.orEmpty()
-                            val safeLabel = POPUP_SAFE_CLOSE_LABELS.any { label.equals(it, ignoreCase = true) }
-                            val safeId = viewId.substringAfterLast('/').let { id ->
-                                id.contains("close", ignoreCase = true) ||
-                                    id.contains("dismiss", ignoreCase = true) ||
-                                    id.contains("cancel", ignoreCase = true)
-                            }
-                            val dangerousLabel = POPUP_CRITICAL_CUES.any {
-                                label.contains(it, ignoreCase = true)
-                            }
-                            if (stopReason == null && (safeLabel || safeId) && !dangerousLabel && !bounds.isEmpty) {
+                            if (stopReason == null && MomoPopupCandidatePolicy.isSafeCloseControl(label, viewId) &&
+                                !bounds.isEmpty
+                            ) {
                                 activeCandidateIndexes.forEach { candidateIndex ->
                                     val candidate = candidates[candidateIndex]
                                     if (candidate.closeTarget == null && stopReason == null) {
@@ -585,15 +548,9 @@ internal class MomoPopupInspector(
             val ordered = candidates.sortedByDescending { it.score }
             for (candidate in ordered) {
                 val joinedText = candidate.texts.joinToString(" ").take(360)
-                val popupCue = candidate.texts.any { text ->
-                    POPUP_CONTENT_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-                }
-                val advertising = candidate.texts.any { text ->
-                    ADVERTISING_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-                }
-                val critical = candidate.texts.any { text ->
-                    POPUP_CRITICAL_CUES.any { cue -> text.contains(cue, ignoreCase = true) }
-                }
+                val popupCue = MomoPopupCandidatePolicy.hasPopupContentCue(candidate.texts)
+                val advertising = MomoPopupCandidatePolicy.hasAdvertisingCue(candidate.texts)
+                val critical = MomoPopupCandidatePolicy.hasCriticalCue(candidate.texts)
                 val hasModalSemantics = candidate.score >= 90
                 if (!hasModalSemantics && (!popupCue || candidate.closeTarget == null)) continue
 
@@ -681,22 +638,6 @@ internal class MomoPopupInspector(
         const val MAX_DETAIL_SCAN_NODES = 180
         const val MAX_SAFETY_CANDIDATES = 12
         const val MAX_SAFETY_TEXT_VALUES = 24
-        private val POPUP_SAFE_CLOSE_LABELS = setOf(
-            "关闭", "关闭弹窗", "关闭广告", "取消", "暂不", "暂不升级", "稍后", "稍后再说",
-            "以后再说", "知道了", "我知道了", "×", "✕", "x", "X", "Close", "close", "Dismiss", "dismiss"
-        )
-        private val POPUP_CRITICAL_CUES = setOf(
-            "权限", "授权", "允许", "同意", "隐私", "协议", "支付", "充值", "购买",
-            "删除", "注销", "退出登录", "身份验证", "安全验证", "实名认证", "确认提交",
-            "确定要", "是否删除", "是否退出", "登录", "绑定手机号", "开启定位", "开启相机"
-        )
-        private val POPUP_CONTENT_CUES = setOf(
-            "温馨提示", "系统提示", "公告", "新版本", "版本升级", "弹窗",
-            "广告", "跳过广告", "开屏", "推广", "sponsored", "advertisement", "立即下载", "立即安装"
-        )
-        private val ADVERTISING_CUES = setOf(
-            "广告", "跳过广告", "开屏", "推广", "sponsored", "advertisement", "立即下载", "立即安装"
-        )
         private val VISIBLE_LAUNCH_AD_CUES = setOf(
             "跳过广告", "开屏广告", "广告剩余", "广告即将结束", "广告倒计时"
         )

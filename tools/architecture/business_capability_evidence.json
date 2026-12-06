@@ -1742,6 +1742,7 @@
       "unknownHoldsProofWithoutAuthorizingAnyGesture"
     ],
     "MomoPopupCandidatePolicyTest": [
+      "ordinaryAndSafetyInspectionSharePopupGeometryCueAndCloseFacts",
       "recognizesOnlyTheProfileCardSlideStackAsExpectedDeck",
       "centeredCardLayersAndTheirContentAreNotCountedAsSeparatePopups",
       "multiplePreloadedCardLayersDoNotConsumeThePopupCandidateBudget",
