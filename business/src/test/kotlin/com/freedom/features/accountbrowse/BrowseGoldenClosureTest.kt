@@ -8,6 +8,8 @@ import com.freedom.features.nearbybrowse.NearbyBrowseRuntime
 import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.features.nearbybrowse.NearbyRecoverySource
+import com.freedom.features.nearbybrowse.NearbyDynamicEndReason
+import com.freedom.features.nearbybrowse.NearbyDynamicProgress
 import com.freedom.features.accountbrowse.ports.BrowseContentEvidence
 
 import com.freedom.features.accountbrowse.ports.BrowseContentCount
@@ -395,7 +397,124 @@ class BrowseGoldenClosureTest {
         assertFalse(f.runtime.ownsRecoveryWindow(unexpected))
     }
 
-    private class NearbyFixture {
+    // Same golden entry: a visit's budget is fixed, counts only observed distinct rows,
+    // survives a deferred/unknown swipe, and returns without forging a bottom marker.
+    @Test
+    fun nearbySampleBudgetAndScrollEndRemainDistinctFromNaturalBottom() {
+        for (count in listOf(6, 10, 11, 20, 30, 31, 50, 100, 1000)) {
+            val f = NearbyFixture()
+            f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+            val tap = f.step(NearbyActionKind.USER_TAP)
+            f.attachProfile(tap, count)
+            f.settle(tap)
+            val tab = f.step(NearbyActionKind.DYNAMIC_TAB)
+            val target = f.diagnostics.last { it.reason == "ACTION_SELECTION" && it.result == "DYNAMIC_TAB" }
+                .message.substringAfter("sampleTarget=").substringBefore(";").toInt()
+            when (count) {
+                in 6..10 -> assertEquals(count, target)
+                in 11..30 -> assertTrue(target in 10..minOf(20, count))
+                else -> assertTrue(target in 20..minOf(50, count))
+            }
+            f.settle(tab)
+            f.dynamicRows(listOf(0), count)
+            f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL))
+            // A repeated row, including after an unknown gesture, consumes no budget.
+            f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL), ActionDispatchFact.UNKNOWN)
+            f.noAction()
+            for (index in 1 until target) {
+                f.dynamicRows(listOf(index - 1, index), count)
+                val action = f.step(if (index == target - 1) NearbyActionKind.BACK else NearbyActionKind.DYNAMIC_SCROLL)
+                if (index == target - 1) {
+                    assertEquals(NearbyDynamicEndReason.SAMPLE_TARGET_REACHED, action.dynamicExitReason)
+                    assertFalse(action.dynamicBottom)
+                    assertTrue(action.matches(requireNotNull(f.page)))
+                    assertFalse(action.matches(requireNotNull(f.page).copy(window = f.child.copy(windowId = 99))))
+                    assertTrue(f.settle(action))
+                } else f.settle(action)
+            }
+            assertTrue(f.diagnostics.any { it.result == "NEARBY_DYNAMIC_SAMPLE_COMPLETED" })
+            assertFalse(f.diagnostics.any { it.result == "NEARBY_DYNAMIC_BOTTOM" })
+            f.list()
+            f.noAction()
+            assertTrue(f.diagnostics.any { it.result == "NEARBY_RETURN_CONFIRMED" })
+            f.step(NearbyActionKind.LIST_SCROLL)
+        }
+
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.attachProfile(tap, 100)
+        f.settle(tap)
+        f.settle(f.step(NearbyActionKind.DYNAMIC_TAB))
+        f.dynamicRows(listOf(0), 2, forward = false)
+        f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL))
+        f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL))
+        f.dynamicRows(listOf(0), 2, forward = false, loading = true)
+        f.noAction()
+        f.dynamicRows(listOf(0), 2, forward = false)
+        repeat(3) { f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL)) }
+        val back = f.step(NearbyActionKind.BACK)
+        assertEquals(NearbyDynamicEndReason.SCROLL_END_CONFIRMED, back.dynamicExitReason)
+        assertFalse(back.dynamicBottom)
+        assertTrue(back.matches(requireNotNull(f.page)))
+        f.dynamicRows(listOf(1), 2, forward = true)
+        assertFalse(back.matches(requireNotNull(f.page)))
+        f.settle(back, ActionDispatchFact.NOT_DISPATCHED)
+        f.settle(f.step(NearbyActionKind.DYNAMIC_SCROLL))
+        f.page = NearbyObservation(f.child, NearbyPage.Dynamic(f.viewport, true,
+            NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED))
+        val natural = f.step(NearbyActionKind.BACK)
+        assertTrue(natural.dynamicBottom)
+        assertEquals(NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED, natural.dynamicExitReason)
+        f.settle(natural)
+        f.list()
+        f.noAction()
+        assertTrue(f.diagnostics.any { it.result == "NEARBY_DYNAMIC_BOTTOM" })
+        assertFalse(f.diagnostics.any { it.result == "NEARBY_DYNAMIC_SCROLL_END" })
+
+        val sampledTargets = mutableSetOf<Int>()
+        repeat(12) { seed ->
+            val next = NearbyFixture(seed)
+            next.settle(next.step(NearbyActionKind.LIST_SCROLL))
+            val selected = next.step(NearbyActionKind.USER_TAP)
+            next.attachProfile(selected, 1000)
+            next.settle(selected)
+            val firstTab = next.step(NearbyActionKind.DYNAMIC_TAB)
+            val target = next.diagnostics.last { it.reason == "ACTION_SELECTION" && it.result == "DYNAMIC_TAB" }
+                .message.substringAfter("sampleTarget=").substringBefore(";").toInt()
+            sampledTargets.add(target)
+            next.settle(firstTab, ActionDispatchFact.UNKNOWN)
+            next.now += 12_001L
+            next.noAction()
+            next.settle(next.step(NearbyActionKind.DYNAMIC_TAB))
+            assertEquals(target, next.diagnostics.last { it.reason == "ACTION_SELECTION" && it.result == "DYNAMIC_TAB" }
+                .message.substringAfter("sampleTarget=").substringBefore(";").toInt())
+        }
+        assertTrue(sampledTargets.size > 1)
+
+        val edge = NearbyFixture()
+        edge.settle(edge.step(NearbyActionKind.LIST_SCROLL))
+        val edgeTap = edge.step(NearbyActionKind.USER_TAP)
+        edge.attachProfile(edgeTap, 100)
+        edge.settle(edgeTap)
+        edge.settle(edge.step(NearbyActionKind.DYNAMIC_TAB))
+        // Missing forward capability in the middle of a loaded collection is
+        // not an end, even after three physically completed swipes.
+        edge.dynamicRows(listOf(0), 100, forward = false)
+        repeat(4) { edge.settle(edge.step(NearbyActionKind.DYNAMIC_SCROLL)) }
+        edge.dynamicRows(listOf(98), 100, forward = false)
+        repeat(3) { edge.settle(edge.step(NearbyActionKind.DYNAMIC_SCROLL)) }
+        val edgeBack = edge.step(NearbyActionKind.BACK)
+        assertEquals(NearbyDynamicEndReason.SCROLL_END_CONFIRMED, edgeBack.dynamicExitReason)
+        edge.settle(edgeBack)
+        edge.list()
+        edge.noAction()
+        assertTrue(edge.diagnostics.any { it.result == "NEARBY_DYNAMIC_SCROLL_END" })
+        assertTrue(edge.diagnostics.any { it.result == "NEARBY_RETURN_CONFIRMED" })
+        assertFalse(edge.diagnostics.any { it.result == "NEARBY_DYNAMIC_BOTTOM" })
+    }
+
+    private class NearbyFixture(seed: Int = 17) {
         val viewport = ScreenRect(0, 100, 700, 1400)
         val users = listOf(ScreenRect(120, 200, 420, 310), ScreenRect(150, 400, 460, 510))
         private val source = WindowRef("com.immomo.momo", "Main", 1L, 13)
@@ -404,7 +523,7 @@ class BrowseGoldenClosureTest {
         var page: NearbyObservation? = NearbyObservation(source, NearbyPage.ListPage(viewport, users))
         var now = 100L
         val diagnostics = mutableListOf<RunDiagnosticInput>()
-        val runtime = NearbyBrowseRuntime({ page }, { now }, Random(17), diagnostics::add)
+        val runtime = NearbyBrowseRuntime({ page }, { now }, Random(seed), diagnostics::add)
         val actions = mutableListOf<NearbyAction>()
         init { runtime.start(generation) }
 
@@ -423,6 +542,14 @@ class BrowseGoldenClosureTest {
 
         fun dynamic(bottom: Boolean) {
             page = NearbyObservation(child, NearbyPage.Dynamic(viewport, bottom))
+        }
+
+        fun dynamicRows(indices: List<Int>, count: Int, forward: Boolean = true, loading: Boolean = false) {
+            val rows = indices.mapIndexed { slot, index ->
+                index to ScreenRect(0, 100 + slot * 300, 700, 400 + slot * 300)
+            }.toMap()
+            page = NearbyObservation(child, NearbyPage.Dynamic(viewport, false,
+                progress = NearbyDynamicProgress(rows, count, forward, loading, complete = true)))
         }
 
         fun step(kind: NearbyActionKind): NearbyAction {

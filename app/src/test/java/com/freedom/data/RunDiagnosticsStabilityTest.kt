@@ -3802,6 +3802,16 @@ class RunEventRollingStoreTest {
         steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM)
             BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED else it }.forEach { emit(it, nearby, 6L) }
         assertNotNull(slot(nearby))
+        for ((index, ending) in listOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END).withIndex()) {
+            val generation = 7L + index
+            emit(BusinessCycleBoundary.MAIN_READY, nearby, generation)
+            val sampled = steps.map { if (it == BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM) ending else it }
+                .map { fact(it, nearby, generation).also { row -> write(row) } }
+            assertTrue(RunEventRollingStore.confirmedCycleRows(sampled))
+            assertFalse(RunEventRollingStore.confirmedCycleRows(sampled.filterNot { it.result == ending.name }))
+            assertTrue(requireNotNull(slot(nearby)).readText().contains(ending.name))
+        }
         RunEventRollingStore.seal(directory) { JSONObject(it).getLong("sequence") }
         assertTrue(RunEventRollingStore.sources(directory).single().readText().contains("NEARBY_RETURN_CONFIRMED"))
     }

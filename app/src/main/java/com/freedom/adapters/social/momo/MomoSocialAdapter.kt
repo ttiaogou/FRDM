@@ -607,7 +607,9 @@ internal class MomoSocialAdapter(
         val observation = rootAccess.withActiveTargetRoot(::observeNearbyRoot) ?: return null
         val eligibleReturn = when (val page = observation.page) {
             is NearbyPage.Profile -> !page.selected && (page.count ?: 0) <= 5
-            is NearbyPage.Dynamic -> page.atBottom
+            // The runtime owns the visit's exit decision. Resolve the component
+            // read-only for natural, sampled and confirmed scroll-end returns.
+            is NearbyPage.Dynamic -> true
             is NearbyPage.ListPage, is NearbyPage.Recovery -> false
         }
         val target = if (eligibleReturn)

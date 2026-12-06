@@ -200,6 +200,36 @@ class MomoDynamicDetailFingerprintPolicyTest {
             MomoPageInspector.projectNearbyPage(display, dynamic + footer.copy(visible = false)))
         assertEquals(NearbyPage.Dynamic(contentBounds, false),
             MomoPageInspector.projectNearbyPage(display, dynamic + footer.copy(path = listOf(2))))
+
+        // Real anonymous post row and mutual-follow footer, with collection row positions.
+        val listNode = dynamic[dynamic.lastIndex - 1].copy(collectionRowCount = 18, canScrollForward = false)
+        val postBounds = ScreenRect(0, 200, 720, 1300)
+        val post = node(listOf(1, 0), kind = "FrameLayout", bounds = postBounds, clickable = true).copy(rowIndex = 16)
+        val postShell = node(listOf(1, 0, 0), kind = "FrameLayout", bounds = postBounds)
+        val mutualBounds = ScreenRect(0, 1300, 720, 1400)
+        val mutualRow = node(listOf(1, 1), kind = "FrameLayout", bounds = mutualBounds, clickable = true).copy(rowIndex = 17)
+        val mutualGroup = node(listOf(1, 1, 0), kind = "ViewGroup", bounds = mutualBounds)
+        val mutualText = node(listOf(1, 1, 0, 0), kind = "TextView", bounds = mutualBounds,
+            label = MomoPageInspector.nearbyNodeLabel("", "TextView", false, insidePersonalPager = true) {
+                "双向关注后可查看更多动态"
+            })
+        val personal = dynamic.dropLast(2) + listOf(listNode, post, postShell)
+        val mutual = MomoPageInspector.projectNearbyPage(display, personal + listOf(mutualRow, mutualGroup, mutualText))
+            as NearbyPage.Dynamic
+        assertTrue(mutual.atBottom)
+        assertEquals(com.freedom.features.nearbybrowse.NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED, mutual.endReason)
+        assertEquals(mapOf(16 to postBounds), mutual.progress?.rows)
+        assertEquals(false, mutual.progress?.canScrollForward)
+        assertEquals(true, mutual.progress?.complete)
+        val postText = mutualText.copy(path = listOf(1, 0, 0, 0))
+        val notFooter = MomoPageInspector.projectNearbyPage(display, personal + postText) as NearbyPage.Dynamic
+        assertFalse(notFooter.atBottom)
+        val loading = MomoPageInspector.projectNearbyPage(display, personal +
+            node(listOf(1, 1), kind = "ProgressBar", bounds = mutualBounds)) as NearbyPage.Dynamic
+        assertEquals(true, loading.progress?.loading)
+        val missingIndex = MomoPageInspector.projectNearbyPage(display,
+            personal.map { if (it.path == post.path) it.copy(rowIndex = null) else it }) as NearbyPage.Dynamic
+        assertEquals(false, missingIndex.progress?.complete)
     }
 
     @Test

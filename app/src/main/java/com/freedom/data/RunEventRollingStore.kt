@@ -624,7 +624,8 @@ internal class RunEventRollingStore(
                             BusinessCycleBoundary.BROWSE_IMAGE_VERIFIED in facts)
                 BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED -> {
                     val finish = facts.elementAtOrNull(2)
-                    finish in setOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM) &&
+                    finish in setOf(BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM,
+                         BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED, BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END) &&
                         facts.toList() == listOf(BusinessCycleBoundary.NEARBY_STARTED,
                             BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED, finish,
                             BusinessCycleBoundary.NEARBY_BACK_ADMITTED, BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED)

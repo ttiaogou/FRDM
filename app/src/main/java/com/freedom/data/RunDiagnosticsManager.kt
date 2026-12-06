@@ -2791,6 +2791,7 @@ internal class RunBusinessCycleEvidence {
                 input.component == "AiReplyObservationRuntime" && input.taskId == "AI_REPLY_RECEIVED_GREETINGS"
             BusinessCycleBoundary.NEARBY_STARTED, BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED,
             BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED, BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END,
             BusinessCycleBoundary.NEARBY_BACK_ADMITTED, BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED ->
                 input.component == "NearbyBrowseRuntime" && main == "NEARBY_BROWSE"
             else -> input.component == "AccountBrowseRuntime" && main == "ACCOUNT_BROWSE"
@@ -2863,7 +2864,9 @@ internal class RunBusinessCycleEvidence {
             BusinessCycleBoundary.PRIVATE_STARTED, BusinessCycleBoundary.BROWSE_STARTED,
             BusinessCycleBoundary.NEARBY_STARTED -> Unit
             BusinessCycleBoundary.NEARBY_USER_CLICK_COMPLETED -> advanceNearby(0)
-            BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM -> advanceNearby(1)
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SKIPPED, BusinessCycleBoundary.NEARBY_DYNAMIC_BOTTOM,
+            BusinessCycleBoundary.NEARBY_DYNAMIC_SAMPLE_COMPLETED, BusinessCycleBoundary.NEARBY_DYNAMIC_SCROLL_END ->
+                advanceNearby(1)
             BusinessCycleBoundary.NEARBY_BACK_ADMITTED -> advanceNearby(2)
             BusinessCycleBoundary.NEARBY_RETURN_CONFIRMED -> return close(completedBoundary(cycle.nearbyStep == 3))
             BusinessCycleBoundary.PRIVATE_HANDOFF -> cycle.privateHandoff = true

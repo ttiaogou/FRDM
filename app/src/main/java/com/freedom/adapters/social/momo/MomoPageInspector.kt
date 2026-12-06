@@ -2,6 +2,8 @@ package com.freedom.adapters.social.momo
 
 import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.features.nearbybrowse.NearbyListDecision
+import com.freedom.features.nearbybrowse.NearbyDynamicEndReason
+import com.freedom.features.nearbybrowse.NearbyDynamicProgress
 import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -73,7 +75,10 @@ internal class MomoPageInspector(
         val selected: Boolean,
         val clickable: Boolean,
         val scrollable: Boolean,
-        val bounds: Rect
+        val bounds: Rect,
+        val rowIndex: Int? = null,
+        val collectionRowCount: Int? = null,
+        val canScrollForward: Boolean? = null
     )
 
     private data class PageNodeScan(
@@ -150,7 +155,8 @@ internal class MomoPageInspector(
                         text = if (nearbyWindow == null)
                             read("") { node.text?.toString()?.trim().orEmpty() }
                         else nearbyNodeLabel(id, className,
-                            "pagertabcontent" in ancestors && "view_root" in ancestors) {
+                            "pagertabcontent" in ancestors && "view_root" in ancestors,
+                            insidePersonalPager = "root_layout" in ancestors && "pagertabcontent" in ancestors) {
                             read("") { node.text?.toString()?.trim().orEmpty() }
                         },
                         visible = read(false) { node.isVisibleToUser } &&
@@ -158,7 +164,24 @@ internal class MomoPageInspector(
                         selected = runCatching { node.isSelected || node.isChecked }.getOrDefault(false),
                         clickable = read(false) { node.isClickable && node.isEnabled },
                         scrollable = read(false) { node.isScrollable },
-                        bounds = Rect(bounds)
+                        bounds = Rect(bounds),
+                        rowIndex = if (nearbyWindow != null && className == "FrameLayout" &&
+                            "pagertabcontent" in ancestors) node.collectionItemInfo?.rowIndex?.takeIf { it >= 0 } else null,
+                        collectionRowCount = if (nearbyWindow != null && className == "RecyclerView")
+                            node.collectionInfo?.rowCount?.takeIf { it >= 0 } else null,
+                        // Use the existing guarded boolean-only action capability projection.
+                        canScrollForward = if (nearbyWindow != null && className == "RecyclerView") {
+                            val listNode = node
+                            val scrollCapabilities = runCatching {
+                                listNode.actionList.let { actions ->
+                                    Pair(
+                                        actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
+                                        actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+                                    )
+                                }
+                            }.getOrNull()
+                            requireNotNull(scrollCapabilities).first
+                        } else null
                     )
                     // The hidden, collapsed image comment sheet is not reading content.
                     // Keep its own fact, skip only its proven empty hidden subtree.
@@ -1200,7 +1223,7 @@ internal class MomoPageInspector(
             scan.nodes.map {
                 NearbyNode(it.path, it.id, it.className, it.text,
                     ScreenRect(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom),
-                    it.visible, it.selected, it.clickable)
+                    it.visible, it.selected, it.clickable, it.rowIndex, it.collectionRowCount, it.canScrollForward)
             }
         )
     }
@@ -1208,7 +1231,10 @@ internal class MomoPageInspector(
     internal data class NearbyNode(
         val path: List<Int>, val id: String, val kind: String, val label: String,
         val bounds: ScreenRect, val visible: Boolean = true, val selected: Boolean = false,
-        val clickable: Boolean = false
+        val clickable: Boolean = false,
+        val rowIndex: Int? = null,
+        val collectionRowCount: Int? = null,
+        val canScrollForward: Boolean? = null
     ) {
         fun below(other: NearbyNode) = path.size > other.path.size && path.take(other.path.size) == other.path
         fun childOf(other: NearbyNode) = path.size == other.path.size + 1 && below(other)
@@ -1235,12 +1261,17 @@ internal class MomoPageInspector(
 
         private val NEARBY_TEXT_IDS = setOf("tab_title", "tv_tab_title", "loading_more_text")
         private val NEARBY_UNSAFE_ENTRY_LABELS = setOf("直播", "聊天室")
+        private const val NEARBY_MUTUAL_FOLLOW_END = "双向关注后可查看更多动态"
+        private val NEARBY_LOADING_LABELS = setOf("加载中", "正在加载", "加载中…", "加载中...")
 
         // Only retain the existing structural labels or exact entry badges.
         // No nickname, description or other user text survives the nearby scan.
         internal fun nearbyNodeLabel(id: String, kind: String, insidePager: Boolean,
+                                     insidePersonalPager: Boolean = false,
                                      readText: () -> String): String = when {
             id in NEARBY_TEXT_IDS -> readText()
+            insidePersonalPager && !insidePager && kind == "TextView" ->
+                readText().takeIf { it == NEARBY_MUTUAL_FOLLOW_END || it in NEARBY_LOADING_LABELS }.orEmpty()
             insidePager && kind == "TextView" ->
                 readText().takeIf { it in NEARBY_UNSAFE_ENTRY_LABELS }.orEmpty()
             else -> ""
@@ -1332,12 +1363,55 @@ internal class MomoPageInspector(
                 it.kind == "RecyclerView" && !it.below(appBar) && it.bounds.top >= tabs.bounds.bottom
             } ?: return null
             val viewport = list.bounds.intersection(display) ?: return null
-            val atBottom = descendants(list).count { footer ->
+            val listNodes = descendants(list)
+            val directRows = listNodes.filter { it.childOf(list) }
+            val mutualEnd = listNodes.count { footer ->
+                footer.kind == "TextView" && footer.label == NEARBY_MUTUAL_FOLLOW_END &&
+                    footer.bounds.intersection(viewport) != null &&
+                    directRows.any { row ->
+                        row.kind == "FrameLayout" &&
+                            listNodes.filter { it.childOf(row) }.singleOrNull()?.let { group ->
+                                group.kind == "ViewGroup" && footer.childOf(group) &&
+                                    listNodes.count { it.childOf(group) } == 1
+                            } == true
+                    }
+            } == 1
+            val loadedEnd = listNodes.count { footer ->
                 footer.id == "loading_more_text" && footer.kind == "TextView" && footer.label == "已加载全部" &&
-                    descendants(list).any { it.childOf(list) && it.kind == "LinearLayout" && footer.childOf(it) } &&
+                    directRows.any { it.kind == "LinearLayout" && footer.childOf(it) } &&
                     footer.bounds.intersection(viewport) != null
             } == 1
-            return NearbyPage.Dynamic(viewport, atBottom)
+            val end = when {
+                mutualEnd -> NearbyDynamicEndReason.MUTUAL_FOLLOW_REQUIRED
+                loadedEnd -> NearbyDynamicEndReason.LOADED_ALL
+                else -> null
+            }
+            val progress = list.canScrollForward?.let { forward ->
+                // Real personal posts have a FrameLayout row and a nested FrameLayout;
+                // the two footer structures above are not post rows. Collection indices
+                // survive RecyclerView view recycling and are local to this visit.
+                val postRows = directRows.filter { row ->
+                    row.kind == "FrameLayout" && row.clickable &&
+                        row.bounds.intersection(viewport) != null &&
+                        listNodes.any { it.childOf(row) && it.kind == "FrameLayout" }
+                }
+                val indexedRows = postRows.mapNotNull { row ->
+                    val index = row.rowIndex?.takeIf {
+                        it >= 0 && (list.collectionRowCount == null || it < list.collectionRowCount)
+                    } ?: return@mapNotNull null
+                    row.bounds.intersection(viewport)?.let { index to it }
+                }
+                val rows = indexedRows.toMap()
+                val loading = listNodes.any { marker ->
+                    marker.bounds.intersection(viewport) != null &&
+                        postRows.none { marker == it || marker.below(it) } &&
+                        (marker.kind == "ProgressBar" || marker.label in NEARBY_LOADING_LABELS ||
+                            (marker.id == "loading_more_text" && marker.label != "已加载全部"))
+                }
+                NearbyDynamicProgress(rows, list.collectionRowCount, forward, loading,
+                    postRows.isNotEmpty() && rows.size == postRows.size)
+            }
+            return NearbyPage.Dynamic(viewport, end != null, end, progress)
         }
 
         private val decimalCount = Regex("[0-9]+")

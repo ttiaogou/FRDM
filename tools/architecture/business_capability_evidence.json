@@ -525,6 +525,7 @@
       "nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage",
       "nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit",
       "nearbyUnexpectedEntryReturnsOnlyThroughVerifiedOwnedComponent",
+      "nearbySampleBudgetAndScrollEndRemainDistinctFromNaturalBottom",
       "acceptsOnlyUniqueValidLabelAndPreservesWindowEvidence",
       "allPositionsStayWithinSequenceAndSeededPlansAreRepeatable",
       "cancellationCancelsOnlyTheActiveTaskAndIgnoresLateCallbacks",
