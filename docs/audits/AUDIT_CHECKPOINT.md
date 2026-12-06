@@ -1,5 +1,9 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-B2 中间导航归属与精确命令准入（CI_PENDING / 设备 NOT_RUN）
+- 基线 `b7a4644595c7b71e19b704b39845670a011eb3cb`，B1 CI 47631237404 SUCCESS。原 ZIP seq317/328–344/349–352 已复核：792 中间弹窗，791 真实窗口，NULL 包名窗口事件仍按原过滤，已接受目标包内容事件提供同代次窗口证据。
+- 在 InputOriginClassifier 原有限票据内一次性补证；NearbyBrowseRuntime 在实际新鲜 Profile 时消费，原 route owner 重检；普通空 Activity 不放行，仅附近已归属子页精确 pending command 复用 transactionChildWindowConfirmed。保留最终 lease/window/遮挡/返回定位、物理手势及目的地确认。原 B03、输入归属、READY 测试补正反例，G07 保留，G11 设备 VERIFY_PENDING。详见 STG §6.3；C 尚未开始。
+
 ## STG-B1 共同资料页投影（CI_PENDING；B2未完成）
 - 基线 `f5de6873181e07a04e030e7afbfbff26cf3e40a3`，CI 47629829285 SUCCESS；本轮 B1 共享结构、两条 ID 采集准入、同次根投影复用，原 B03 适配测试补真实夹具与正负例。原手势/租约/动态数量阈值不变；详见 [STG §6.2](../tasks/active/FRDM-STG-subtransaction-governance.md)。
 - G11 不返回事故仍 OPEN：真实窗口 Activity 空时 TargetAppReadinessController.evaluate/isReadyForWindow 仍阻断附近模式；B2 须完成导航因果与统一命令绑定的等效安全证明。不能仅改窗口匹配或伪造 Activity。未核销。当前 CI/设备待验；下一步继续 B2。

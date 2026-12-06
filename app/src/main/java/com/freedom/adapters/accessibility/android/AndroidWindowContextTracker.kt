@@ -15,6 +15,10 @@ internal data class PlatformActivityWindowEvidence(
     val eventGeneration: Long
 )
 
+/** Shared classification of the already supported Momo transient dialog window. */
+internal fun isMomoDialogHWindowClass(className: String): Boolean =
+    className.substringAfterLast('.') == "h" && className.contains(".dialog.", ignoreCase = true)
+
 /** Owns the current target-window Activity clue and dialog-window evidence. */
 internal class AndroidWindowContextTracker(
     private val uptimeMillis: () -> Long = { SystemClock.uptimeMillis() }
@@ -118,8 +122,7 @@ internal class AndroidWindowContextTracker(
      */
     @Synchronized
     fun observeWindowStateEvent(className: String, windowId: Int, generation: Long) {
-        val isMomoDialogH = className.substringAfterLast('.') == "h" &&
-            className.contains(".dialog.", ignoreCase = true)
+        val isMomoDialogH = isMomoDialogHWindowClass(className)
         if (isMomoDialogH && windowId >= 0) {
             dialogWindowObservation = AndroidDialogWindowObservation(className, windowId, uptimeMillis())
         } else if (isActivityWindowClassName(className)) {

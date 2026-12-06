@@ -152,6 +152,11 @@ internal class AndroidAccessibilityEventPipeline(
         if (androidEventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && className.isNotBlank()) {
             observeWindowStateEvent(className, eventForRouting.windowId, currentWindowGeneration())
         }
+        // Use the already accepted target-package stream; foreign/null-package
+        // events do not acquire business-page or navigation authority.
+        if (runMode == RunMode.NEARBY_BROWSE && eventPackage == targetPackage()) {
+            inputOriginClassifier.noteIntermediateNavigationWindow(routedTargetEvent, currentWindowGeneration())
+        }
         pageObservationCoordinator?.signal(routedTargetEvent.type)
 
         // AccountBrowse consumes all target events before log deduplication. AI click

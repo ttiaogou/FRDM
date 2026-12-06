@@ -302,6 +302,54 @@ class BrowseGoldenClosureTest {
     }
 
     @Test
+    fun nearbyIntermediateWindowCannotOwnProfileUntilExactDestinationReceiptThenUnknownCountReturns() {
+        val f = NearbyFixture()
+        f.settle(f.step(NearbyActionKind.LIST_SCROLL))
+        val tap = f.step(NearbyActionKind.USER_TAP)
+        f.settle(tap)
+        val intermediate = f.navigation(tap).copy(targetActivityClass = "dialog.h",
+            targetWindowId = 792, intermediateWindow = true)
+        f.runtime.attachNavigation(intermediate)
+        val real = f.child.copy(activityClass = "", windowId = 791)
+        val snapshot = NearbyObservation(real, NearbyPage.Profile(null, null, false),
+            returnBounds = ScreenRect(30, 60, 100, 130))
+        f.page = snapshot
+        f.noAction()
+        assertFalse(f.runtime.ownsChild(snapshot))
+        assertFalse(f.runtime.ownsRecoveryWindow(real))
+        val destination = intermediate.copy(targetActivityClass = "", targetWindowId = 791,
+            intermediateWindow = false, observedDestination = true)
+        var wakeups = 0
+        val before = f.actions.size
+        f.runtime.observe(f.generation, false, f.actions::add,
+            confirmIntermediateDestination = { _, _ -> destination.copy(sourceCommandId = "foreign") },
+            onIntermediateDestinationConfirmed = { wakeups++ })
+        assertFalse(f.runtime.ownsChild(snapshot))
+        assertEquals(0, wakeups)
+        f.runtime.observe(f.generation, false, f.actions::add,
+            confirmIntermediateDestination = { ticket, observed ->
+                assertEquals(intermediate, ticket)
+                assertEquals(snapshot, observed)
+                destination
+            }, onIntermediateDestinationConfirmed = { wakeups++ })
+        assertEquals(before, f.actions.size)
+        assertEquals(1, wakeups)
+        assertTrue(f.runtime.ownsChild(snapshot))
+        assertFalse(f.runtime.ownsChild(snapshot.copy(window = real.copy(windowId = 793))))
+        assertFalse(f.runtime.ownsChild(snapshot.copy(window = real.copy(generation = real.generation + 1))))
+        assertFalse(f.runtime.ownsRecoveryWindow(real))
+        val back = f.step(NearbyActionKind.BACK)
+        assertEquals(real, back.window)
+        f.settle(back)
+        f.list()
+        f.noAction()
+        f.step(NearbyActionKind.LIST_SCROLL)
+        assertEquals(1, f.actions.count { it.kind == NearbyActionKind.USER_TAP })
+        assertEquals(1, f.actions.count { it.kind == NearbyActionKind.BACK })
+        assertEquals(0, f.actions.count { it.kind == NearbyActionKind.DYNAMIC_TAB })
+    }
+
+    @Test
     fun nearbyTouchAndWindowChangeKeepOnlyTheOwnedVisit() {
         val f = NearbyFixture()
         f.settle(f.step(NearbyActionKind.LIST_SCROLL))

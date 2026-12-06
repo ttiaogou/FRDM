@@ -19,6 +19,7 @@ import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowsePort
 import com.freedom.features.nearbybrowse.NearbyObservation
+import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.gesture.api.GestureApi
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.logging.RunDiagnosticInput
@@ -46,7 +47,9 @@ internal class NearbyBrowseModeRuntimeAdapter(
     taskCoordinator: TaskCoordinator,
     private val currentRunGeneration: () -> Long,
     private val onLog: (String) -> Unit,
-    private val onDiagnostic: (RunDiagnosticInput) -> Unit
+    private val onDiagnostic: (RunDiagnosticInput) -> Unit,
+    private val confirmIntermediateDestination: (SelfNavigationTransition, WindowRef, Long, Long) -> SelfNavigationTransition? = { _, _, _, _ -> null },
+    private val requestOwnedPageRecheck: () -> Unit = {}
 ) : ModeRuntimePort {
     private val accessibilityGateway by lazy(LazyThreadSafetyMode.NONE, gateway)
     private val gestures by lazy(LazyThreadSafetyMode.NONE, gestures)
@@ -71,7 +74,8 @@ internal class NearbyBrowseModeRuntimeAdapter(
 
     fun permitsCommand(snapshot: NearbyObservation, commandId: String): Boolean =
         runtime.pendingAction()?.let {
-            it.id == commandId && it.run == currentRunGeneration() && canWrite() && it.matches(snapshot)
+            it.id == commandId && it.run == currentRunGeneration() && canWrite() && it.matches(snapshot) &&
+                (snapshot.page is NearbyPage.ListPage || runtime.ownsChild(snapshot))
         } == true
 
     fun attachNavigation(transition: SelfNavigationTransition) {
@@ -201,7 +205,16 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 maxWaitMs = 1_200L,
                 onObservationRequested = {
                     if (generation == currentRunGeneration() && execution.owns(NEARBY_BROWSE_TASK)) {
-                        val advanced = runtime.observe(generation, canWrite(), ::dispatch)
+                        val advanced = runtime.observe(generation, canWrite(), ::dispatch,
+                            confirmIntermediateDestination = { intermediate, snapshot ->
+                                if (generation == currentRunGeneration() &&
+                                    execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() &&
+                                    accessibilityGateway.currentGestureWindow() == snapshot.window &&
+                                    accessibilityGateway.isWindowCurrent(snapshot.window)
+                                ) confirmIntermediateDestination(intermediate, snapshot.window, generation, nowMs())
+                                else null
+                            },
+                            onIntermediateDestinationConfirmed = requestOwnedPageRecheck)
                         retryObservation.update(!advanced, keepObserving = true)
                         if (advanced && runtime.pendingAction() == null) retryObservation.update(true)
                     }

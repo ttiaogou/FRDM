@@ -464,9 +464,15 @@ internal class MomoSocialAdapter(
             }?.let { observeNearbyRoot(root, it) }
             val confirmed = snapshot != null && if (commandId != null) nearbyCommandOwner(snapshot, commandId)
                 else snapshot.page is NearbyPage.ListPage || nearbyChildOwner(snapshot)
-            return pageInspectionComponents.gestureReadinessInspector.inspect(
+            val readiness = pageInspectionComponents.gestureReadinessInspector.inspect(
                 root, currentActivity, mode, nearbyTargetConfirmed = confirmed
             )
+            // A blank Activity is not an entry-page permission. Only the exact
+            // current pending command of an already owned profile/dynamic child
+            // can use the existing bound-child readiness capability.
+            val ownedChildCommand = commandId != null && confirmed &&
+                (snapshot?.page is NearbyPage.Profile || snapshot?.page is NearbyPage.Dynamic)
+            return readiness.copy(transactionChildWindowConfirmed = readiness.ready && ownedChildCommand)
         }
         // A visible comment sheet is never a generic image action target. A bound
         // action must match the owner's pending scroll or completed visit's detail return.

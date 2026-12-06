@@ -36,7 +36,11 @@ data class SelfNavigationTransition(
     val transitionAtUptimeMs: Long,
     /** Original business command and physical source window from the dispatch ledger. */
     val sourceCommandId: String? = null,
-    val sourceWindowId: Int? = null
+    val sourceWindowId: Int? = null,
+    /** A known transient window is not a business destination. */
+    val intermediateWindow: Boolean = false,
+    /** Exact destination window observed through the original bounded navigation ticket. */
+    val observedDestination: Boolean = false
 )
 
 enum class InputOriginEvidence {
@@ -102,7 +106,11 @@ class InputOriginClassifier(
         val transitionAtUptimeMs: Long,
         val expiresAtUptimeMs: Long,
         var consumed: Boolean = false,
-        var possibleExternalTouch: Boolean = false
+        var possibleExternalTouch: Boolean = false,
+        val intermediateWindow: Boolean = false,
+        val runGeneration: Long = -1L,
+        var destinationWindowId: Int? = null,
+        var destinationAmbiguous: Boolean = false
     )
 
     private data class StrokeShape(
@@ -345,7 +353,8 @@ class InputOriginClassifier(
         targetPageGeneration: Long,
         targetWindowId: Int,
         transitionAtUptimeMs: Long,
-        runGeneration: Long = -1L
+        runGeneration: Long = -1L,
+        intermediateWindow: Boolean = false
     ) {
         if (packageName.isBlank() || targetActivityClass.isBlank()) return
         val diagnostic = synchronized(lock) {
@@ -405,7 +414,9 @@ class InputOriginClassifier(
                         targetPageGeneration = targetPageGeneration,
                         targetWindowId = targetWindowId,
                         transitionAtUptimeMs = transitionAtUptimeMs,
-                        expiresAtUptimeMs = transitionAtUptimeMs + NAVIGATION_ENTRY_TRANSITION_GRACE_MS
+                        expiresAtUptimeMs = transitionAtUptimeMs + NAVIGATION_ENTRY_TRANSITION_GRACE_MS,
+                        intermediateWindow = intermediateWindow,
+                        runGeneration = runGeneration
                     )
                     lastAttachedSelfNavigation = SelfNavigationTransition(
                         actionId = record.id,
@@ -415,9 +426,10 @@ class InputOriginClassifier(
                         targetWindowId = targetWindowId,
                         transitionAtUptimeMs = transitionAtUptimeMs,
                         sourceCommandId = record.sourceCommandId,
-                        sourceWindowId = record.windowId
+                        sourceWindowId = record.windowId,
+                        intermediateWindow = intermediateWindow
                     )
-                    "导航事务[ATTACHED]：sourceActionId=${record.id}；sourceCommandId=${record.sourceCommandId ?: "NONE"}；sourceActivity=${record.activityClass}；" +
+                    "导航事务[${if (intermediateWindow) "INTERMEDIATE" else "ATTACHED"}]：sourceActionId=${record.id}；sourceCommandId=${record.sourceCommandId ?: "NONE"}；sourceActivity=${record.activityClass}；" +
                         "sourcePageGeneration=$sourcePageGeneration；targetActivity=$targetActivityClass；" +
                         "targetPageGeneration=$targetPageGeneration；targetWindowId=$targetWindowId；" +
                         "transitionAtUptimeMs=$transitionAtUptimeMs；ticketExpiresAt=${record.navigationTransitionTicket?.expiresAtUptimeMs}"
@@ -431,6 +443,83 @@ class InputOriginClassifier(
             }
         }
         emitDiagnostic(diagnostic)
+    }
+
+    /**
+     * Accepted target-package content events supply window metadata, not page identity.
+     * Keep it inside the original ticket without extending its lifetime or inferring Activity.
+     */
+    fun noteIntermediateNavigationWindow(event: AccessibilityEventEnvelope, pageGeneration: Long) {
+        if (event.type != AccessibilityEventType.WINDOW_CONTENT_CHANGED ||
+            event.packageName.isBlank() || event.windowId < 0
+        ) return
+        synchronized(lock) {
+            pruneLocked(event.eventTimeMillis)
+            val candidates = actions.values.filter { record ->
+                val ticket = record.navigationTransitionTicket
+                ticket != null && ticket.intermediateWindow && !ticket.consumed &&
+                    !ticket.possibleExternalTouch && !record.possibleExternalTouchOverlap &&
+                    record.state in setOf(DispatchState.ACTIVE, DispatchState.FEEDBACK_PENDING, DispatchState.NAVIGATION_PENDING) &&
+                    record.packageName == event.packageName && ticket.targetPageGeneration == pageGeneration &&
+                    event.eventTimeMillis in ticket.transitionAtUptimeMs..ticket.expiresAtUptimeMs &&
+                    event.windowId != record.windowId && event.windowId != ticket.targetWindowId
+            }
+            if (candidates.size != 1) {
+                candidates.forEach { it.navigationTransitionTicket?.destinationAmbiguous = true }
+                return@synchronized
+            }
+            val ticket = requireNotNull(candidates.single().navigationTransitionTicket)
+            val previous = ticket.destinationWindowId
+            if (previous == null) ticket.destinationWindowId = event.windowId
+            else if (previous != event.windowId) ticket.destinationAmbiguous = true
+        }
+    }
+
+    /**
+     * Caller must own the original task and freshly confirm the expected destination
+     * structure on the exact active window. Consume only the original completed dispatch
+     * and its matching platform observation, never a new time-based navigation guess.
+     */
+    fun confirmIntermediateNavigationDestination(
+        intermediate: SelfNavigationTransition,
+        window: WindowRef,
+        runGeneration: Long,
+        nowUptimeMs: Long
+    ): SelfNavigationTransition? = synchronized(lock) {
+        pruneLocked(nowUptimeMs)
+        val record = actions[intermediate.actionId] ?: return@synchronized null
+        val ticket = record.navigationTransitionTicket ?: return@synchronized null
+        if (!intermediate.intermediateWindow || intermediate.observedDestination ||
+            !ticket.intermediateWindow || ticket.consumed || ticket.destinationAmbiguous ||
+            ticket.possibleExternalTouch || record.possibleExternalTouchOverlap ||
+            runGeneration < 0 || ticket.runGeneration != runGeneration ||
+            record.state !in setOf(DispatchState.FEEDBACK_PENDING, DispatchState.NAVIGATION_PENDING) ||
+            record.settledAtUptimeMs == null || record.sourceCommandId.isNullOrBlank() ||
+            record.sourceCommandId != intermediate.sourceCommandId ||
+            record.windowId != intermediate.sourceWindowId ||
+            record.pageGeneration != intermediate.sourcePageGeneration ||
+            ticket.sourcePageGeneration != intermediate.sourcePageGeneration ||
+            ticket.targetPageGeneration != intermediate.targetPageGeneration ||
+            ticket.targetWindowId != intermediate.targetWindowId ||
+            ticket.targetActivityClass != intermediate.targetActivityClass ||
+            ticket.transitionAtUptimeMs != intermediate.transitionAtUptimeMs ||
+            nowUptimeMs !in ticket.transitionAtUptimeMs..ticket.expiresAtUptimeMs ||
+            window.packageName != record.packageName || window.generation != ticket.targetPageGeneration ||
+            window.windowId < 0 || window.windowId == record.windowId ||
+            window.windowId == ticket.targetWindowId || ticket.destinationWindowId != window.windowId ||
+            actions.values.any { it.id != record.id && it.submittedAtUptimeMs >= record.submittedAtUptimeMs }
+        ) return@synchronized null
+        ticket.consumed = true
+        emitDiagnostic("导航事务[DESTINATION_OBSERVED]：sourceActionId=${record.id}；" +
+            "sourceCommandId=${record.sourceCommandId}；intermediateWindowId=${ticket.targetWindowId}；" +
+            "targetWindowId=${window.windowId}；targetPageGeneration=${window.generation}；" +
+            "targetActivity=${window.activityClass.ifBlank { "UNKNOWN" }}；runGeneration=$runGeneration")
+        intermediate.copy(
+            targetActivityClass = window.activityClass,
+            targetWindowId = window.windowId,
+            intermediateWindow = false,
+            observedDestination = true
+        )
     }
 
     /** Returns and clears the latest generic self-navigation evidence for route handling. */
@@ -549,7 +638,7 @@ class InputOriginClassifier(
                             DispatchState.FEEDBACK_PENDING,
                             DispatchState.NAVIGATION_PENDING
                         ) ||
-                        ticket.consumed || ticket.possibleExternalTouch ||
+                        ticket.consumed || ticket.possibleExternalTouch || ticket.intermediateWindow ||
                         ticket.targetPageGeneration != currentPageGeneration ||
                         ticket.targetActivityClass != currentActivityClass ||
                         ticket.targetWindowId >= 0 && event.windowId != ticket.targetWindowId ||

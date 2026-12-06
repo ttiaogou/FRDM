@@ -639,6 +639,69 @@ class InputOriginClassifierTest {
     }
 
     @Test
+    fun intermediateNavigationRequiresOneCurrentDestinationEventAndOriginalDispatch() {
+        fun setup(): Pair<InputOriginClassifier, SelfNavigationTransition> {
+            val classifier = InputOriginClassifier()
+            classifier.registerDispatchGesture("entry", TARGET_PACKAGE, ACTIVITY, 18L, 724,
+                tap(242f, 883f, GestureFeedbackIntent.NAVIGATION_ENTRY), 10_000L, sourceCommandId = "nearby-8-33")
+            classifier.settleDispatchGesture("entry", completed = true, settledAtUptimeMs = 10_100L)
+            classifier.noteActivityTransition(TARGET_PACKAGE, "com.immomo.momo.android.view.dialog.h",
+                18L, 19L, 792, 10_300L, runGeneration = 8L, intermediateWindow = true)
+            return classifier to requireNotNull(classifier.takeAttachedSelfNavigation())
+        }
+        val profile = WindowRef(TARGET_PACKAGE, "", 19L, 791)
+        val content = event(AccessibilityEventType.WINDOW_CONTENT_CHANGED, 10_500L, null, 791)
+        fun observe(c: InputOriginClassifier) = c.noteIntermediateNavigationWindow(content, 19L)
+        fun confirm(c: InputOriginClassifier, t: SelfNavigationTransition, w: WindowRef = profile,
+                    run: Long = 8L, now: Long = 11_000L) =
+            c.confirmIntermediateNavigationDestination(t, w, run, now)
+        val (classifier, intermediate) = setup()
+        assertTrue(intermediate.intermediateWindow)
+        assertNull(confirm(classifier, intermediate))
+        classifier.noteIntermediateNavigationWindow(content.copy(windowId = 724), 19L)
+        classifier.noteIntermediateNavigationWindow(content.copy(windowId = 792), 19L)
+        classifier.noteIntermediateNavigationWindow(content.copy(packageName = "foreign"), 19L)
+        classifier.noteIntermediateNavigationWindow(content, 20L)
+        assertNull(confirm(classifier, intermediate))
+        observe(classifier)
+        assertNull(confirm(classifier, intermediate, profile.copy(windowId = 790)))
+        assertNull(confirm(classifier, intermediate, profile.copy(generation = 20L)))
+        assertNull(confirm(classifier, intermediate, profile.copy(packageName = "foreign")))
+        assertNull(confirm(classifier, intermediate, run = 9L))
+        assertNull(confirm(classifier, intermediate.copy(sourceCommandId = "other")))
+        val result = requireNotNull(confirm(classifier, intermediate))
+        assertEquals("nearby-8-33", result.sourceCommandId)
+        assertEquals(724, result.sourceWindowId)
+        assertEquals(791, result.targetWindowId)
+        assertEquals("", result.targetActivityClass)
+        assertEquals(19L, result.targetPageGeneration)
+        assertTrue(result.observedDestination)
+        assertFalse(result.intermediateWindow)
+        assertNull(confirm(classifier, intermediate))
+
+        val (ambiguous, a) = setup()
+        observe(ambiguous)
+        ambiguous.noteIntermediateNavigationWindow(content.copy(windowId = 793), 19L)
+        assertNull(confirm(ambiguous, a))
+        val (touched, t) = setup()
+        observe(touched)
+        touched.classify(event(AccessibilityEventType.TOUCH_INTERACTION_START, 10_600L, null, 791), "", 19L)
+        assertNull(confirm(touched, t))
+        val (cancelled, x) = setup()
+        observe(cancelled)
+        cancelled.settleDispatchGesture("entry", completed = false, settledAtUptimeMs = 10_600L)
+        assertNull(confirm(cancelled, x))
+        val (expired, e) = setup()
+        observe(expired)
+        assertNull(confirm(expired, e, now = 12_101L))
+        val (competing, q) = setup()
+        observe(competing)
+        competing.registerDispatchGesture("other-entry", TARGET_PACKAGE, ACTIVITY, 19L, 791,
+            tap(242f, 883f, GestureFeedbackIntent.NAVIGATION_ENTRY), 10_700L)
+        assertNull(confirm(competing, q))
+    }
+
+    @Test
     fun ambiguousNavigationTicketsDoNotTurnTargetListInitializationIntoUnknown() {
         val classifier = InputOriginClassifier()
         classifier.registerDispatchGesture(

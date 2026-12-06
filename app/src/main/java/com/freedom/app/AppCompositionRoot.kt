@@ -1239,7 +1239,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             currentRunGeneration = root.runGenerationClock::current,
             onLog = addLog,
             onDiagnostic = { input -> addDiagnosticLog(input.copy(cycleOrigin =
-                diagnostics.captureBusinessCycleOrigin(input.taskId, input.requestGeneration))) }
+                diagnostics.captureBusinessCycleOrigin(input.taskId, input.requestGeneration))) },
+            confirmIntermediateDestination = inputOriginClassifier::confirmIntermediateNavigationDestination,
+            requestOwnedPageRecheck = { runSessionCoordinator.requestHeldPageObservation("NEARBY_BROWSE") }
         )
     }
 

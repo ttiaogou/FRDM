@@ -13,6 +13,7 @@ import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import com.freedom.adapters.accessibility.android.AndroidAccessibilityEventForwarder
 import com.freedom.adapters.accessibility.android.AndroidAccessibilitySubscriptionPolicy
+import com.freedom.adapters.accessibility.android.isMomoDialogHWindowClass
 import com.freedom.adapters.accessibility.android.NodeHierarchyOverlay
 import com.freedom.core.runtime.RunMode
 import com.freedom.core.accessibility.api.UnifiedAccessibilityEvent
@@ -299,7 +300,9 @@ class FreedomAccessibilityService : AccessibilityService() {
                 targetPageGeneration = accessibilityGateway.currentWindowGeneration(),
                 targetWindowId = runCatching { event.windowId }.getOrDefault(-1),
                 transitionAtUptimeMs = event.eventTime,
-                runGeneration = runSessionCoordinator.currentRunGeneration()
+                runGeneration = runSessionCoordinator.currentRunGeneration(),
+                intermediateWindow = activeMode == RunMode.NEARBY_BROWSE &&
+                    isMomoDialogHWindowClass(event.className?.toString().orEmpty())
             )
             val attachedSelfNavigation = inputOriginClassifier.takeAttachedSelfNavigation()
             // Business-facing navigation attribution now crosses the same normalized entry.

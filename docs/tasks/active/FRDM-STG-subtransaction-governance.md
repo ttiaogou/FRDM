@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：STG-B1 资料页共同投影与 ID 准入已实施（CI 待验）；STG-B2 导航归属衔接未完成；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-B1 CI SUCCESS；STG-B2 导航归属与精确命令准入已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -126,7 +126,7 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 | 阶段 | 当前状态 | 证据/变更/验证 |
 |---|---|---|
 | A | 阶段台账已登记；实现待后续阶段 | 本轮固定 HEAD e520d120e3632ddcebc65efe9f700002fd1976ee；36对象定向裁决见 §6.1；G07 RETAIN、G11 OPEN；没有生产/测试改动，不核销 |
-| B | 部分实施（B1）；B2 未完成 | B1：统一资料结构/ID 准入，新增原 B03 适配测试；G11 尚需导航关联与真实 Activity/命令绑定证明的完整方案，不能核销；CI/设备待验 |
+| B | B1 CI SUCCESS；B2 实施待验 | B1：共同结构/ID 准入；B2：原导航票据中间窗口与真实目的地分离，父事务确认、原 READY 精确命令能力；G11 不核销，当前 CI/真机待验 |
 | C | 待施工 | ID 流程共用 |
 | D | 待施工 | 迁移个人动态 |
 | E | 待施工 | 三入口实际接入 |
@@ -191,6 +191,14 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 - `MomoSocialAdapter.hasCurrentPersonalProfileStructure/isIdentityProfileActionWindow` 用共享证据替代 Activity 或 ID parser 自证。两条采集流程在使用 ID 解析结果前确认共享资料结构；最终派发、源页排斥、当前窗口/租约和回执不变。统一入口已有同次 profile 投影时直接消费，不再另取树。ID 执行流程合并仍归 C。
 - `MomoBrowsePageEvidenceProtectionTest` 原附近投影夹具补真实资料层级（原断言保留）；新增三布局、裸“动态”、无标题、背景隐藏备用结构、缺根/缺证据/错 pager、截断及动态已选的正负样本。未增加测试文件。基线 CI [47629829285](https://github.com/ttiaogou/FRDM/actions/runs/47629829285) SUCCESS；当前阶段完整 CI、Gradle/真机待验，本地环境无仓库网络/Android Gradle。
 - **B2/G11 尚未修复**：除 InputOriginClassifier 首 ticket 被 dialog.h 锁定、NearbyBrowseRuntime.matchesAttachedEntry 拒绝真实窗口外，进一步证实 `core/runtime/TargetAppReadiness.kt` 的 evaluate 在 NEARBY_BROWSE 下对空 Activity 一律 STARTING，`isReadyForWindow` 也要求非空 Activity；现有 exact-command 子窗口例外仅 AI_REPLY。故仅修 ticket 或扩大结构指纹均不足以解决实测空 Activity。B2 必须在原导航因果、页面所有权、授权链内补证，若不能取得真实 Activity，须论证原命令绑定证据可等效保护（不得把结构猜成 Activity、不得凭同包放行、不得放宽全局门禁）；复核 FreedomAccessibilityService 的 WINDOW_STATE_CHANGED 关联及真实窗口观测、外部触摸/代次、现有 dialog.h 安全路径。没有完成前不得声称返回故障修复或开始下一完整阶段；G07 RETAIN。B1 是独立提交点，不代表 B 完成。
+
+### 6.3 STG-B2 实施检查点（基线 `b7a4644595c7b71e19b704b39845670a011eb3cb`）
+
+- B1 基线 CI [47631237404](https://github.com/ttiaogou/FRDM/actions/runs/47631237404) SUCCESS。原 ZIP seq317 点击 COMPLETED；328–331 dialog.h/792 被当导航目标但非 Activity；333/338/341 NULL 包名 WINDOWS_CHANGED/791 被正常过滤；340–344 目标应用窗口791内容更新；349–352 真实资料页归属拒绝。保留原 callback 过滤，不接纳 NULL/foreign 事件为业务页。
+- InputOriginClassifier 原有有界 dispatch ticket 扩展中间窗口标识、同代次目标包内容事件窗口候选及歧义否决；只有原唯一已完成点击、源命令/源窗口/原 run/同一代次/时限/无外部触摸且无竞争动作，才能消费一次确切目的地观察。服务仅在附近模式使用已支持 dialog.h 特例，正常 AI/公共动态归属语义不变。候选不是 Activity，不改变 Activity tracker 证据。真实页面归属由 NearbyBrowseRuntime.observe 在新鲜 Profile 正向结构后消费原票据并由原 owner 更新；ownsChild 保持只读。经现有 RunSessionCoordinator.requestHeldPageObservation 唤醒原路由观察；当前窗口/租约/实际目的地依然是独立事实。
+- MomoSocialAdapter.inspectGesturePageReadiness 仅在当前已归属 profile/dynamic 子页且同一个 pending command 匹配时复用既有 transactionChildWindowConfirmed；TargetAppReadinessController.evaluate 对附近模式接受该精确命令能力（不是 Activity 伪造或普通 READY）。普通空 Activity、错任务、错误窗、遮挡、未确认页面继续拒绝；isReadyForWindow 不接受空 Activity 快照作可复用授权，原 dispatcher/最终租约与返回组件新鲜验证不变。未知 count 原规则直接 BACK；实际列表确认才完成。
+- 原 B03 golden 追加真实故障形态回放（中间票据、错误收据、route 未 READY、确认后 null count BACK、异窗/代次拒绝及实际列表）；原输入归属与 READY 测试入口追加独立正负场景。无新增/删除测试文件，无放宽原断言。新 CI 架构/Gradle/构建待验，未完成真机或代表性退化注入。设备安装 SHA 未知，不能宣称实机解决。
+- 限制：仅在同一原导航代次及原有短期票据内补证；多候选、超时、不同代次且缺独立 Activity 因果、用户触摸、缺实际资料页结构均保持受控只读，不能放宽窗口检查。G11 保留 VERIFY_PENDING；C 待施工，先检查本阶段 CI 并修复真实失败。
 
 ## 7. Codex 工作入口（直接使用）
 

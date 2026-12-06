@@ -625,6 +625,24 @@ class TargetAppReadinessTest {
     }
 
     @Test
+    fun nearbyBoundChildUsesExistingCommandReadinessWithoutGrantingReusableWindowPermit() {
+        val controller = TargetAppReadinessController(foregroundQuietPeriodMs = 0L)
+        val ordinary = readyEvidence().copy(runMode = RunMode.NEARBY_BROWSE, activityClass = "",
+            windowId = 791, pageGeneration = 19L)
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(ordinary, 100L).status)
+        val bound = ordinary.copy(transactionChildWindowConfirmed = true)
+        val ready = controller.evaluate(bound, 200L)
+        assertEquals(TargetAppReadinessStatus.READY, ready.status)
+        assertEquals("", ready.activityClass)
+        assertFalse(ready.isReadyForWindow(WindowRef(ordinary.targetPackage, "", 19L, 791), RunMode.NEARBY_BROWSE))
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(bound.copy(businessPageReady = false), 300L).status)
+        assertEquals(TargetAppReadinessStatus.BLOCKED, controller.evaluate(bound.copy(blockingReason = "overlay"), 400L).status)
+        assertEquals(TargetAppReadinessStatus.BLOCKED, controller.evaluate(bound.copy(foregroundPackage = "foreign"), 500L).status)
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(bound.copy(runMode = RunMode.ACCOUNT_BROWSE), 600L).status)
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(ordinary, 700L).status)
+    }
+
+    @Test
     fun foregroundQuietHintUsesExistingClockAndDoesNotAuthorizeOrAdvanceReadiness() {
         val controller = TargetAppReadinessController()
         assertEquals(null, controller.foregroundQuietRemainingMs(100L))

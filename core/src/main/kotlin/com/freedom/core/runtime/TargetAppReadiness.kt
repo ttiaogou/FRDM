@@ -121,8 +121,8 @@ class TargetAppReadinessController(
             !evidence.blockingReason.isNullOrBlank() ->
                 TargetAppReadinessStatus.BLOCKED to evidence.blockingReason
             evidence.activityClass.isBlank() &&
-                !(evidence.runMode == RunMode.AI_REPLY && evidence.businessPageReady &&
-                    evidence.transactionChildWindowConfirmed) ->
+                !((evidence.runMode == RunMode.AI_REPLY || evidence.runMode == RunMode.NEARBY_BROWSE) &&
+                    evidence.businessPageReady && evidence.transactionChildWindowConfirmed) ->
                 TargetAppReadinessStatus.STARTING to "当前 Activity 身份尚未确认"
             !evidence.businessPageReady ->
                 TargetAppReadinessStatus.STARTING to evidence.businessPageReason.ifBlank {

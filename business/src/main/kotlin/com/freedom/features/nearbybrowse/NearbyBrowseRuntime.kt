@@ -237,13 +237,29 @@ class NearbyBrowseRuntime(
         val source = pending?.takeIf { it.kind == NearbyActionKind.USER_TAP } ?: selectedFrom ?: return
         // Platform action ID and business command ID are distinct. The original
         // dispatch ledger, not a string convention or a matching rectangle, links them.
-        val accepted = run == source.run && transition == null && evidence.sourceCommandId == source.id &&
+        val previous = transition
+        val replacesIntermediate = previous?.let {
+            it.intermediateWindow && !evidence.intermediateWindow && childWindow == null &&
+                it.actionId == evidence.actionId && it.sourceCommandId == evidence.sourceCommandId &&
+                it.sourceWindowId == evidence.sourceWindowId &&
+                it.sourcePageGeneration == evidence.sourcePageGeneration &&
+                evidence.targetWindowId != it.targetWindowId &&
+                evidence.targetWindowId != source.window.windowId &&
+                (if (evidence.observedDestination)
+                    evidence.targetPageGeneration == it.targetPageGeneration &&
+                        evidence.transitionAtUptimeMs == it.transitionAtUptimeMs
+                else evidence.targetPageGeneration >= it.targetPageGeneration)
+        } == true
+        val accepted = run == source.run && (previous == null || replacesIntermediate) &&
+            (!evidence.observedDestination || replacesIntermediate) &&
+            evidence.sourceCommandId == source.id &&
             source.window.windowId >= 0 && evidence.sourceWindowId == source.window.windowId &&
             evidence.sourcePageGeneration == source.window.generation &&
             evidence.targetPageGeneration > source.window.generation && evidence.targetWindowId >= 0 &&
-            evidence.targetActivityClass.isNotBlank()
+            (evidence.targetActivityClass.isNotBlank() || evidence.observedDestination)
         if (accepted) transition = evidence
-        decision(source.window, source.id, "NAVIGATION_ASSOCIATION", if (accepted) "MATCHED" else "REJECTED",
+        decision(source.window, source.id, "NAVIGATION_ASSOCIATION",
+            if (!accepted) "REJECTED" else if (evidence.intermediateWindow) "INTERMEDIATE" else "MATCHED",
             "platformAction=${evidence.actionId};sourceCommand=${evidence.sourceCommandId ?: "NONE"};" +
                 "sourceWindow=${evidence.sourceWindowId ?: -1};sourceGeneration=${evidence.sourcePageGeneration};" +
                 "targetActivity=${evidence.targetActivityClass};targetWindow=${evidence.targetWindowId};" +
@@ -256,22 +272,31 @@ class NearbyBrowseRuntime(
             // A new generation of the already owned physical child window can
             // recover from an overlay/window event. Never adopt another window/activity.
             return it == window || (it.windowId >= 0 && it.packageName == window.packageName &&
-                it.windowId == window.windowId && it.activityClass.isNotBlank() &&
-                it.activityClass == window.activityClass && window.generation > it.generation)
+                it.windowId == window.windowId &&
+                ((it.activityClass.isNotBlank() && it.activityClass == window.activityClass &&
+                    window.generation > it.generation) ||
+                    (transition?.observedDestination == true && it.activityClass.isBlank() &&
+                        window.activityClass.isNotBlank() && window.generation == it.generation)))
         }
         val source = selectedFrom ?: return false
         if (window.packageName != source.window.packageName) return false
-        return (!requireEntryNavigation && window == source.window) || matchesAttachedEntry(window)
+        return (!requireEntryNavigation && transition?.intermediateWindow != true && window == source.window) ||
+            matchesAttachedEntry(window)
     }
 
     private fun matchesAttachedEntry(window: WindowRef): Boolean {
         val source = selectedFrom ?: return false
         if (run != source.run || window.packageName != source.window.packageName) return false
         return transition?.let {
-            it.sourceCommandId == source.id && it.sourceWindowId == source.window.windowId &&
+            !it.intermediateWindow && it.sourceCommandId == source.id && it.sourceWindowId == source.window.windowId &&
                 it.sourcePageGeneration == source.window.generation &&
-                it.targetWindowId == window.windowId && it.targetPageGeneration <= window.generation &&
-                it.targetActivityClass == window.activityClass
+                it.targetWindowId == window.windowId &&
+                (if (it.observedDestination) {
+                    it.targetPageGeneration == window.generation &&
+                        (it.targetActivityClass == window.activityClass ||
+                            it.targetActivityClass.isBlank() && window.activityClass.isNotBlank())
+                } else it.targetPageGeneration <= window.generation &&
+                    it.targetActivityClass == window.activityClass)
         } == true
     }
 
@@ -279,20 +304,26 @@ class NearbyBrowseRuntime(
     fun ownsRecoveryWindow(window: WindowRef): Boolean =
         childWindow == null && (phase == Phase.PROFILE ||
             (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null)) &&
-            matchesAttachedEntry(window)
+            transition?.observedDestination != true && matchesAttachedEntry(window)
 
     fun ownsChild(snapshot: NearbyObservation): Boolean {
         val page = snapshot.page
         if (page is NearbyPage.Recovery) return ownsRecoveryWindow(snapshot.window) &&
             page.source != null && page.target?.isEmpty == false && snapshot.returnBounds == page.target
         if (phase == Phase.WAIT_RETURN && returnedFrom?.recoverySource != null) return false
+        // An observed destination proves only the actual profile entry, not an
+        // unexpected recovery surface or an initially selected dynamic tab.
+        if (childWindow == null && transition?.observedDestination == true &&
+            (page !is NearbyPage.Profile || page.selected)) return false
         return run != null && phase in setOf(Phase.PROFILE, Phase.DYNAMIC, Phase.WAIT_RETURN, Phase.VERIFY_DYNAMIC) &&
             page !is NearbyPage.ListPage && matchesChild(snapshot)
     }
 
     fun observe(
         generation: Long, writeReady: Boolean,
-        dispatch: (NearbyAction) -> Unit
+        dispatch: (NearbyAction) -> Unit,
+        confirmIntermediateDestination: (SelfNavigationTransition, NearbyObservation) -> SelfNavigationTransition? = { _, _ -> null },
+        onIntermediateDestinationConfirmed: () -> Unit = {}
     ): Boolean {
         if (run != generation || pending != null) return false
         val snapshot = port.observe() ?: run {
@@ -301,6 +332,23 @@ class NearbyBrowseRuntime(
         }
         if (run != generation) return false
         val page = snapshot.page
+        // Only the parent consumes a platform receipt on a fresh positive profile
+        // observation; ownership queries remain read-only.
+        var intermediateConfirmed = false
+        if (phase == Phase.PROFILE && childWindow == null && page is NearbyPage.Profile && !page.selected) {
+            val intermediate = transition?.takeIf { it.intermediateWindow }
+            if (intermediate != null) {
+                val destination = confirmIntermediateDestination(intermediate, snapshot)
+                if (destination != null && destination.observedDestination &&
+                    destination.targetWindowId == snapshot.window.windowId &&
+                    destination.targetPageGeneration == snapshot.window.generation &&
+                    destination.targetActivityClass == snapshot.window.activityClass
+                ) {
+                    attachNavigation(destination)
+                    intermediateConfirmed = transition === destination
+                }
+            }
+        }
         if (page is NearbyPage.ListPage && phase !in setOf(Phase.LIST, Phase.SELECT)) {
             if (phase == Phase.PROFILE && childWindow == null && nowMs() <= childDeadline) return false
             if (phase == Phase.WAIT_RETURN) returnedFrom?.let {
@@ -333,6 +381,7 @@ class NearbyBrowseRuntime(
             }
             childWindow = snapshot.window
             if (page is NearbyPage.Dynamic) tabTransitionExpected = false
+            if (intermediateConfirmed) onIntermediateDestinationConfirmed()
         }
         if (!writeReady) {
             resetScrollProof()
