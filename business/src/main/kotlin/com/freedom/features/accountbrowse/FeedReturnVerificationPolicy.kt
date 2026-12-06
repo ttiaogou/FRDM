@@ -11,26 +11,16 @@ object FeedReturnVerificationPolicy {
     enum class Decision {
         WAIT,
         RESTORED,
-        PAUSE_ROOT_UNAVAILABLE,
         PAUSE_POSITION_UNCONFIRMED,
         PAUSE_NOT_FEED_PAGE
     }
 
     fun decide(
-        rootAvailable: Boolean,
         isFeedPage: Boolean,
         positionMatches: Boolean,
         positionStable: Boolean,
         deadlineReached: Boolean
     ): Decision {
-        if (!rootAvailable) {
-            return if (deadlineReached) {
-                Decision.PAUSE_ROOT_UNAVAILABLE
-            } else {
-                Decision.WAIT
-            }
-        }
-
         if (isFeedPage && positionMatches && positionStable) {
             return Decision.RESTORED
         }

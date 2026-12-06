@@ -762,7 +762,6 @@ class AccountBrowseRuntime(
         session.lastReturnedSnapshot = stability.lastSnapshot
         session.returnedStableSamples = stability.stableSamples
         return FeedReturnVerificationPolicy.decide(
-            rootAvailable = true,
             isFeedPage = isFeedList,
             positionMatches = positionMatches,
             positionStable = stability.isStable,

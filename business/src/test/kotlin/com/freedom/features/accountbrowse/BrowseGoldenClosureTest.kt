@@ -3062,19 +3062,19 @@ class FeedReturnStabilityTest {
 class FeedReturnVerificationPolicyTest {
 
     @Test
-    fun unavailableRootWaitsWhileReturnDeadlineIsPending() {
+    fun unavailableFeedReadinessWaitsWhileReturnDeadlineIsPending() {
         assertDecision(
             expected = FeedReturnVerificationPolicy.Decision.WAIT,
-            rootAvailable = false,
+            isFeedPage = false,
             deadlineReached = false
         )
     }
 
     @Test
-    fun unavailableRootPausesWhenReturnDeadlineExpires() {
+    fun unavailableFeedReadinessPausesOnlyWhenReturnDeadlineExpires() {
         assertDecision(
-            expected = FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE,
-            rootAvailable = false,
+            expected = FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
+            isFeedPage = false,
             deadlineReached = true
         )
     }
@@ -3165,7 +3165,6 @@ class FeedReturnVerificationPolicyTest {
 
     private fun assertDecision(
         expected: FeedReturnVerificationPolicy.Decision,
-        rootAvailable: Boolean = true,
         isFeedPage: Boolean = true,
         positionMatches: Boolean = false,
         positionStable: Boolean = false,
@@ -3174,7 +3173,6 @@ class FeedReturnVerificationPolicyTest {
         assertEquals(
             expected,
             FeedReturnVerificationPolicy.decide(
-                rootAvailable = rootAvailable,
                 isFeedPage = isFeedPage,
                 positionMatches = positionMatches,
                 positionStable = positionStable,
@@ -4104,13 +4102,11 @@ class AccountBrowseManualRecoveryTest {
         assertFalse(observe("detail-window", isFeed = false, positionMatches = false))
         assertEquals(0, samples)
         assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_NOT_FEED_PAGE,
-            decision.decide(true, false, false, false, deadlineReached = true))
-        assertEquals(FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE,
-            decision.decide(false, false, false, false, deadlineReached = true))
+            decision.decide(false, false, false, deadlineReached = true))
 
         assertFalse(observe("feed-window-21-list-position-4", true, true))
         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            decision.decide(true, true, true, false, deadlineReached = false))
+            decision.decide(true, true, false, deadlineReached = false))
         assertFalse(observe("feed-window-21-list-position-5", true, false))
         assertEquals(0, samples)
         assertFalse(observe("feed-window-21-list-position-4", true, true))
@@ -4118,12 +4114,12 @@ class AccountBrowseManualRecoveryTest {
         assertTrue(observe("feed-window-21-list-position-4", true, true))
         assertEquals(2, samples)
         assertEquals(FeedReturnVerificationPolicy.Decision.RESTORED,
-            decision.decide(true, true, true, true, deadlineReached = false))
+            decision.decide(true, true, true, deadlineReached = false))
         // A new HOME frame after verification is not a reusable feed-return permission.
         assertFalse(observe("messages-tab-window-22", false, false))
         assertEquals(0, samples)
         assertEquals(FeedReturnVerificationPolicy.Decision.WAIT,
-            decision.decide(true, false, false, false, deadlineReached = false))
+            decision.decide(false, false, false, deadlineReached = false))
     }
 
     private class FakeStore(var value: AccountBrowseCheckpoint?) : AccountBrowseCheckpointRepository {

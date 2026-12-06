@@ -3748,10 +3748,6 @@ internal class AndroidAccountBrowseWorkflow(
                 scheduleAccountBrowseStep(delay)
                 return
             }
-            FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE -> {
-                beginDynamicFeedRefreshRecovery("返回后持续无法读取当前页面")
-                return
-            }
             FeedReturnVerificationPolicy.Decision.PAUSE_POSITION_UNCONFIRMED -> {
                 beginDynamicFeedRefreshRecovery("已返回动态列表，但无法确认恢复到打开动态前的位置")
                 return

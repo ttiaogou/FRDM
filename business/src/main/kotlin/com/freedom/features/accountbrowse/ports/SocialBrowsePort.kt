@@ -216,13 +216,6 @@ sealed interface BrowseContentEvidence {
     ) : BrowseContentEvidence
 }
 
-data class FeedReturnEvidence(
-    val restored: Boolean,
-    val stable: Boolean,
-    val fingerprint: String,
-    val reason: String
-)
-
 /**
  * Application-owned port. A social adapter reads a bounded active-window snapshot internally,
  * then supplies platform-neutral evidence, verified screen bounds, and only the semantic locator
@@ -264,5 +257,4 @@ interface SocialBrowsePort {
     /** Content evidence never confers UI operation permission. */
     fun readBrowseContent(request: BrowseContentRequest): BrowseContentEvidence =
         BrowseContentEvidence.Unsupported
-    fun inspectFeedReturn(expectedFingerprint: String): FeedReturnEvidence
 }

@@ -683,11 +683,22 @@
 
 ## P4 批次 4：动态浏览遮挡结构事实闭环（B-20）
 
-- 状态：实现和目标业务回归通过；`git diff --check`通过。已完成差异核验，待与本检查点原子提交/推送及CI。
+- 状态：实现和目标业务回归通过；`git diff --check`通过。提交 `f9b4aa5bc6998d2d7e904d743d3122479caacfa6` 已推送，CI run `47699459433` 状态待回读。
 - 实施：`BrowsePageEvidence`增加可空`BrowsePageObstructionEvidence`，来源枚举区分同窗popup与独立dialog window，并携带可用的阻挡window ID。`MomoSocialAdapter.inspectPage`只在确实通过popup检查或观察到dialog window、且保留已有页面身份的分支产出该事实。`AccountBrowseRecoveryExecutor`及workflow现有全部遮挡分流统一消费该结构化事实。
 - 旧代码退役：彻底删除以`reason.lowercase().contains(...)`判断“页面遮挡/仅保留上下文/dialogWindowId/modal overlay/遮挡消失”的字符串分类；workflow无任何reason字符串遮挡调用或重复分类器。`reason`保留原诊断用途，安全闸门仍要求原页面置信度、身份/指纹、window/generation、实时目标与popup检查。
 - 回归迁移：保留原workflow中的安全阻断位置；原来仅用中文原因模拟遮挡的测试夹具改为真实类型事实。新增测试证明诊断文案可任意改变、包含“遮挡”也不会成为分类输入；真实结构事实会阻止详情确认并保留dialog window ID。
-- 本地验证：`:business:test --tests BrowseGoldenClosureTest`与`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --tests MomoPageObservationProtectionTest`以`--rerun-tasks`强制执行并通过（67个Gradle任务执行完成）；`verify_boundaries.py`通过、架构gesture safety unittest 23项通过、`git diff --check`通过。CI待本批提交后确认。
+- 本地验证：`:business:test --tests BrowseGoldenClosureTest`与`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --tests MomoPageObservationProtectionTest`以`--rerun-tasks`强制执行并通过（67个Gradle任务执行完成）；`verify_boundaries.py`通过、架构gesture safety unittest 23项通过、`git diff --check`通过。CI run `47699459433` 在本检查点更新时仍运行中，之后回读最终状态。
 - 变更：5个既有源/测试文件加检查点，共`+90/-38`行，无新文件；四个生产Kotlin文件+41/-31行，测试+32/-1行，检查点+17/-6行。差异已完成逐文件核验。
 - 未解决事项：B-18 ACTION_DISMISS授权冲突、B-10 Activity代次正反例证据缺口、B-11 X02 dialog close目标证据缺口、B-29受授权保护的页面指纹证据缺口均保持未核销，不由本批替代或扩大授权。
-- 下一位置：继续B-33/B-35动态返回观察旧链定向替代核验与条件退役，再做B-27/B-28/B-46媒体及图片闭环；P5后进入P6集中退化、全量回归、APK构建、最终SHA CI与真机待验收清单。
+- 下一位置：B-33/B-35已在下一批实施；后续P4定向核验B-27相册旧检查方法，再做B-28/B-46图片及弹窗闭环。P5后进入P6集中退化、全量回归、APK构建、最终SHA CI与真机待验收清单。
+
+## P4 批次 5：动态返回观察与未读根节点闭环（B-33/B-35）
+
+- 状态：本地目标回归、差异及引用核验通过；待同本检查点原子提交/推送及CI。
+- B-33定向核查：`AccountBrowseRuntime.observeFeedReturn`是唯一生产策略调用，过去固定传`rootAvailable=true`；`AndroidAccountBrowseWorkflow.checkFeedListReturned`在`obtainTargetPageOrPause(pauseWhenUnavailable=false)`无页面根时已先清空返回稳定采样、记录只读等待并重新调度，不能进入policy或授权动作。策略内的`rootAvailable=false/PAUSE_ROOT_UNAVAILABLE`分支及workflow消费因此不可达。移除该冗余入参、枚举和不可达workflow分支；无feed readiness的有效样本仍在截止时间前`WAIT`，到期后只走原`PAUSE_NOT_FEED_PAGE`受控恢复，原位置不匹配/稳定样本分支不变。
+- B-35定向核查：跟踪的Kotlin/Java/XML/AIDL/KTS/JSON完整代码引用仅有`SocialBrowsePort.inspectFeedReturn`声明与`MomoSocialAdapter`唯一override，无生产或测试caller；接口/adapter内部合同也未被其他模块消费。唯一真实返回闭环依次调用`inspectFeed`、`captureVisibleFeedSnapshot`、`scrollExecutor.isFeedPositionRestored`与`AccountBrowseRuntime.observeFeedReturn`，并独立要求连续原位置样本。删除闲置接口、`FeedReturnEvidence` DTO及重复root/指纹扫描override；不改变真实列表页+原位置匹配+连续稳定确认条件。
+- 测试迁移：保留“无feed readiness截止前等待、截止时不可认作已返回”、正常错误页拒绝及原位置连续样本确认用例；以当前可达的`unavailableFeedReadinessWaitsWhileReturnDeadlineIsPending`与`unavailableFeedReadinessPausesOnlyWhenReturnDeadlineExpires`替代旧假root分支测试，并更新业务结果证据登记，未删业务安全断言。
+- 本地验证：`:business:test --tests BrowseGoldenClosureTest --rerun-tasks`及`:app:testDebugUnitTest --tests AndroidBrowseWorkflowReturnTest --rerun-tasks`通过（67 Gradle tasks executed）；架构gesture safety unittest 23项通过；`verify_boundaries.py`、JSON语法、`git diff --check`通过。工作树检索确认`inspectFeedReturn`、`FeedReturnEvidence`、`PAUSE_ROOT_UNAVAILABLE`与`rootAvailable`在app/business实现及测试无残留。
+- 差异：7个既有文件，净`+11/-65`行，无新增文件；移除一个独立旧返回扫描override和DTO、一个不可达根状态分支及四个旧声明/参数引用；原feed位置/稳定样本路径保留。
+- 未核销阻塞：B-18 ACTION_DISMISS冲突、B-10 Activity代次正反例证据、B-11 X02 dialog关闭目标证据、B-29页面指纹证据缺口继续隔离。
+- 下一位置：P4下一批定向核对并迁移B-27相册旧检查方法；随后B-28/B-46图片及弹窗闭环。P5后执行P6集中退化、完整回归、APK构建、最终SHA CI及真机待验清单。

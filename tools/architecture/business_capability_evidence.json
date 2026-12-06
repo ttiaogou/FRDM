@@ -1319,8 +1319,8 @@
       "mismatchedPositionCannotAccumulateStableSamples"
     ],
     "FeedReturnVerificationPolicyTest": [
-      "unavailableRootWaitsWhileReturnDeadlineIsPending",
-      "unavailableRootPausesWhenReturnDeadlineExpires",
+      "unavailableFeedReadinessWaitsWhileReturnDeadlineIsPending",
+      "unavailableFeedReadinessPausesOnlyWhenReturnDeadlineExpires",
       "nonFeedPageWaitsBeforeDeadline",
       "nonFeedPagePausesAtDeadline",
       "feedPageWithUnmatchedOrEmptySnapshotWaitsBeforeDeadline",

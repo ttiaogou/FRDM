@@ -1529,33 +1529,6 @@ internal class MomoSocialAdapter(
             )
         } ?: DetailEvidence(false, false, "", "当前没有可用的陌陌活动窗口")
 
-    override fun inspectFeedReturn(expectedFingerprint: String): FeedReturnEvidence =
-        rootAccess.withActiveTargetRoot { root, window ->
-            if (window.packageName != targetPackage || window.windowId < 0 ||
-                !accessibilityGateway.isWindowCurrent(window)
-            ) return@withActiveTargetRoot FeedReturnEvidence(
-                false, false, "", "动态列表返回检查时活动窗口身份已变化"
-            )
-            val readiness = browseComponents.pageInspector.inspectMomoFeedReadiness(root)
-            val structuralFingerprint = readiness.fingerprint?.signature.orEmpty()
-            val fingerprint = if (structuralFingerprint.isNotBlank()) {
-                MomoWindowPageFingerprint.create(
-                    window = window,
-                    targetPackage = targetPackage,
-                    pageKind = "DYNAMIC_FEED",
-                    structuralSignature = structuralFingerprint
-                ).orEmpty()
-            } else ""
-            val restored = fingerprint.isNotBlank()
-            FeedReturnEvidence(
-                restored = restored,
-                stable = restored && expectedFingerprint.isNotBlank() && fingerprint == expectedFingerprint &&
-                    accessibilityGateway.isWindowCurrent(window),
-                fingerprint = fingerprint,
-                reason = if (restored) readiness.reason else "动态 Feed 尚未重新出现"
-            )
-        } ?: FeedReturnEvidence(false, false, "", "当前没有可用的陌陌活动窗口")
-
     // ---- ChatPagePort: AIReply sees only generic structure and NodeTarget locators ----
 
     /**
