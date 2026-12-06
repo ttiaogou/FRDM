@@ -408,8 +408,7 @@ EVIDENCE_OWNERS = {
         "formatUnreadAudit",
     ),
     "ReceivedGreetingsChatEvidence.kt": (
-        "matchesReceivedGreetingsChatHeader", "collectReceivedGreetingsChatWindowEvidence",
-        "verifyReceivedGreetingsChatWindowEvidence", "hasOffscreenGreetingChatLocators",
+        "hasOffscreenGreetingChatLocators",
     ),
     "ChatMessageReadEvidence.kt": (
         "matchesMessageReadWindowEvidence", "matchesPrivateMessageReadPageEvidence",
@@ -451,7 +450,8 @@ WIRING = {
         "matchesMessageReadWindowEvidence(snapshot, batch, active, expectedWindowSessionKey)",
         "privateMessagesTraversalTaskExecutor.ambiguousSessionIdentityKeys,",
         "privateMessagesTraversalTaskExecutor.attemptedSessionKeys",
-        "verifyReceivedGreetingsChatWindowEvidence(", "greetingBindingRejectReason(active)",
+        "verifyChatWindowEvidence(", "greetingBoundReadPreparationRejectReason(inspection)",
+        "greetingBindingRejectReason(active)",
         "summarize(inspection)", "logStructureEvidence(inspection)", ".map(::formatNodeEvidence)",
         "MAX_LOGGED_STRUCTURE_EVIDENCE = 256", "MAX_STRUCTURE_LOG_LINE_CHARS = 3_500",
     ),

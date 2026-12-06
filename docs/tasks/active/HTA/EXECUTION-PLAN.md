@@ -33,13 +33,13 @@ P6 = HTA-G：集中退化注入、现有架构硬检测、黄金回归、附近�
 格式：编号｜主批次｜预裁决；旧符号/范围 → 权威替代；验证。各行精确路径、固定SHA和行号在同编号原检查点；实施/退役前按第3节补当前 HEAD 的必要引用证明。下列“删除”均以范围授权、引用证明和正负等效验证为先决；整文件另授权。
 B-01｜P2（P1共性）｜MOVE：AiReplyObservationRuntime正常详情/搜索/手动接纳中的AndroidRecoveryExecutionGate.assess调用（原12处须逐个分类）→ 已授权访问、当前窗口/局部目标；移除正常链复用异常恢复门禁的分支，KEEP真正恢复和招呼主列表准入。验：缺Activity合法搜索；错窗、触摸、旧代次及恢复样本不足拒绝；未绑定不发送。
 B-02｜P2｜MOVE：AiReplyPageEvidence.chatLocatorWindow/windowSessionKey/chatSurfaceKey在普通搜索链的composer/title/绑定依赖 → 现有访问及真实消息区窗口、局部搜索策略；移除搜索专用重复绑定条件，KEEP发送和完整身份绑定。验：输入框/头像暂缺可安全搜索；不完整扫描/错会话/未决发送严格隔离；已读历史规则不变。
-B-03｜P2｜MOVE：inspectGreetingChatAdmission/greetingBindingRejectReason对路由、读取的完整绑定重复门禁 → 父访问归属、局部读取、独立严格绑定/发送；删重复admission分支，KEEP未绑定合法导航与真实恢复。验：原目标同窗暂态标题缺失可准备；错ID、换行、跨代/未确认发送不计数。
+B-03｜P2｜MOVE：inspectGreetingChatAdmission/greetingBindingRejectReason对路由、读取的完整绑定重复门禁 → 父访问归属、局部读取、独立严格绑定/发送；删重复admission分支，KEEP未绑定合法导航与真实恢复。验：原目标同窗暂态标题缺失可准备；错ID、换行、跨代/未确认发送不计数。B-03/B-09已合并完成本地实现与闭环测试，等待原子提交及批次CI，详见CHECKPOINT。
 B-04｜P1｜MOVE/REMOVE_DUP：pageSelectedPrivateStartupVerificationPending/historicalManualDetail允许无主租约详情补claim的普通启动分支 → 主列表正式准入、合法访问接纳或原强恢复；清除普通补领链及其专用状态/回调。验：直接冷启动子页、已选列表未获租约后手动详情均只读不自动返回；已获授权手动/未读/历史可进入；真正恢复保留。
 B-05｜P2｜REMOVE_DUP：MomoChatPageSignals与MomoChatPageInspection的hasStableChatDetailFingerprint重复表达 → 现有唯一结构投影，落实已批准STG-F两主两备及扫描一致性；清理重复计算/只为旧路径存在字段（须核实）。验：原结构夹具、遮挡与不完整树、同一页面结果一致；页面身份不代替联系人/发送。
 B-06｜P1｜MOVE/REMOVE_DUP：TargetAppReadiness mode例外、transactionChildWindowConfirmed、MomoSocialAdapter命令前缀/ownedNestedPage与MomoGesturePageReadinessInspector按业务重复准入 → 原主租约、合法visit、实时动作安全。逐个迁移nearby、personal visit、评论、相册、地点等，移除重复准入字段/模式/前缀分支及接线；KEEP具体真实命令/媒体目标安全、原位复核。验：四业务子页及动态返回缺Activity；未知/错包窗/遮挡/旧授权拒绝；不是扩大白名单。
 B-07｜P1｜MOVE：NearbyBrowseModeRuntimeAdapter.ownsChild/ownsRecoveryWindow混入!isTouchActive → runtime真实访问归属；触摸仅在现有动作guard及取消链；移除归属处触摸否决。验：同页触摸暂停后续接，无重复租约；用户换页/冲突不自动写。
 B-08｜P1｜实施状态：LOCAL_COMPLETE，CI_PENDING。已移除AiReplyObservationRuntime无参scheduleInitialObservation、nullable私有重载及pageSelectedStartup=false旧claim/ensureMessageWorkArea路径；选定任务唯一入口为preparePageSelectedStartup→startSelectedTaskObservation。修复选定路由等待与恢复检查点未准入时缺少被动只读探测的问题，未授予租约或写动作。fixture经明确的page-selected测试入口迁移；需要已准入前提的下游用例显式建父租约/初始化状态，冷启动负例保留。完整实际证据与统计见CHECKPOINT.md“P1 B-08”。最终验收仍需实际连接/断开、停止、冷启动、合法恢复与新提交CI；不把fixture默认当生产已证旁路。
-B-09｜P2｜条件RETIRE_UNUSED：ReceivedGreetingsChatEvidence三个转发 matchesReceivedGreetingsChatHeader/collectReceivedGreetingsChatWindowEvidence/verifyReceivedGreetingsChatWindowEvidence → AiReplyPageEvidence对应共享实现；若无独立合同迁移引用并删薄壳，KEEP hasOffscreenGreetingChatLocators。验：招呼绑定/窗口与offscreen真实语义不变。
+B-09｜P2｜条件RETIRE_UNUSED：ReceivedGreetingsChatEvidence三个转发 matchesReceivedGreetingsChatHeader/collectReceivedGreetingsChatWindowEvidence/verifyReceivedGreetingsChatWindowEvidence → AiReplyPageEvidence对应共享实现；若无独立合同迁移引用并删薄壳，KEEP hasOffscreenGreetingChatLocators。验：招呼绑定/窗口与offscreen真实语义不变。三个转发方法已迁移到共享owner并物理删除，offscreen唯一方法保留；随B-03合并批待提交/CI。
 B-10｜P3｜KEEP+MOVE：PersonalVisit.owns的Activity相关同访问代次变化条件、advanceAiPersonalVisit重复mayWrite/return门禁候选 → 已有PersonalDynamicVisit、advanceIdentityProfileCapture、submitPersonalVisitAction及当前真实导航证据；等效后清理旧条件，非重做E2。验：私聊/招呼采ID、附近不采，正确返回、未知数跳过、错窗/错访问阻断。
 B-11｜P3｜BLOCKED/冲突：submitVerifiedProfileBackNavigation的dialog.h→performVerifiedNavigationBack (X02) 与02/04规则冲突 → 有真实安全物理组件时走submitPageReturn；证据或授权缺失保持冲突登记，不扩大系统BACK、盲滑或取消现有保护。验：具体弹窗安全关闭和实际父页；无目标/敏感/未知拒绝。
 B-12｜P3｜条件RETIRE_UNUSED/REUSE：MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll与permitsIdentityProfileScroll → 现有共享资料结构、精确命令窗口/viewport，保留独立事实；迁移或删无用途旧permit。验：实际可滑范围、位移、身份采集、未派发重试与冲突。
@@ -86,11 +86,12 @@ B-51｜P5｜条件RETIRE_UNUSED：ic_floating_capture/clear/close/hierarchy/logs
 ### 滚动施工记录（2026-12-06）
 
 - 用户后续授权：独立 P0/B9 审计阶段已结束，剩余引用核查下沉至实际施工条目；保留全部原审计成果及未核销标记，不再做全仓补审或纯审计提交。详见 `CHECKPOINT.md` 最新批次。
+- 用户后续调整：以共同职责和依赖组成业务施工批次，可合并多个B编号；避免逐编号重复完整CI，以完整业务闭环为CI单位。检查点只记录实际施工、退役、验证、阻塞和下一位置，不重录既有审计。P2 B-03/B-09已按收到招呼职责合并。
 - 当前起始/完成基线及提交、CI按 `CHECKPOINT.md` 逐批记录；不得用此滚动摘要替代原计划§2—§8的保护与最终门禁。
-- P2 B-47、B-01 已提交且完整CI通过；B-02/B-05实现四路结构指纹、composer缺失时的只读搜索证据及唯一指纹投影。提交 `588a8464` 的CI发现两个 observed-detail 恢复用例被通用会话名比较误挡，正在按保留source snapshot与 binding.matches 修复，详见检查点；新SHA完整CI通过后继续B-03及P2/P3/P4/P5。标题缺失仍因会话隔离而拒绝读取，未核销为支持。P1 A-03状态及各批SHA/CI见检查点，其余B项未核销。
+- P2 B-47/B-01、B-02/B-05及其CI根因修复均已提交并通过CI；`d4f8cdaa` 对应完整CI `47689789691` SUCCESS。标题缺失仍因会话隔离而拒绝消费消息，不核销为支持。当前P2 B-03/B-09收到招呼合并批本地实现和闭环测试已通过、待提交/CI；随后继续P2剩余条目，再按依赖进入P3/P4/P5/P6。网络已确认恢复；设备NOT_RUN。
 
 ## 6. 批次验证与交付门禁（Codex 必须实际运行，不只列计划）
-开工先读实际CI workflow、Gradle任务、现有黄金入口、架构检测和原STG-H退化清单，形成一次命令表；按真实仓库脚本执行，不凭空假设任务名。每批复用直接相关测试和原架构硬检测；依赖批次完整通过再提交。不能跑的记录命令、错误、未验证影响；不弱化断言、不删有效测试、不新增大量同类文件。必要测试优先现有黄金入口/支撑文件。区分本地实际运行、远端CI与设备证据。
+开工先读实际CI workflow、Gradle任务、现有黄金入口、架构检测和原STG-H退化清单，形成一次命令表；按真实仓库脚本执行，不凭空假设任务名。以共同职责、调用链和测试依赖构成完整业务批次，多个B编号可合并；每批复用直接相关测试和原架构硬检测，完整业务闭环通过CI后提交，不对细分B编号重复串行跑完整CI。不能跑的记录命令、错误、未验证影响；不弱化断言、不删有效测试、不新增大量同类文件。必要测试优先现有黄金入口/支撑文件。区分本地实际运行、远端CI与设备证据。P6仍执行完整集中退化、全回归、APK、最终SHA CI与设备待验清单。
 共同正负矩阵：四主业务初次准入/合法手动与自动/历史；错误目标/误入；冷启动子页与未准入主列表后进入详情；真正中断恢复/停止/新代次；合法访问局部组件缺失及缺Activity可继续安全观察/动作；错包错窗、真实遮挡、用户触摸、过期回执、撤权禁止；未派发不计真实尝试，UNKNOWN不重放；发送/ID/去重/错误会话/回执不退化；三来源共享资料与个人动态、附近不采ID及未知数返回；公共动态媒体/评论/地点实际返回原位置，真实父页未确认不推进；原时间退避与事件唤醒。保留三黄金闭环及附近回归。原STG-F/G/H、BLR/PSC保护不重复重建。
 G集中退化：在可恢复的未提交工作区临时注入代表性退化（无主租约子页写入、无真实确认即计数、错误窗口派发、撤权后新空间动作、同一回执重复计数、返回未确认仍推进、已知未派发变成功、临时身份失败写永久缓存、真实触摸误判、重复旧入口复活），证明既有/更新测试真实失败，撤销注入、复跑通过，不能把退化提交；保存命令、失败证据、恢复后结果。APK构建及当前SHA全部适用CI实际状态；设备验收需真实设备版本、runID、动作/回执/父页、截图/节点树与统一导出，无法跑明确NOT_RUN，禁止将CI成功当真机成功。
 

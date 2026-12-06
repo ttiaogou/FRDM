@@ -541,26 +541,26 @@ class ReceivedGreetingsChatEvidenceTest {
 
     @Test
     fun headerComparisonKeepsTheExistingExactAndWrappedTitleRules() {
-        assertTrue(matchesReceivedGreetingsChatHeader(detail(), "某人"))
-        assertTrue(matchesReceivedGreetingsChatHeader(detail(title = "某人"), "某人"))
-        assertFalse(matchesReceivedGreetingsChatHeader(detail(title = "与另一个人对话"), "某人"))
-        assertFalse(matchesReceivedGreetingsChatHeader(detail(), null))
+        assertNotNull(chatHeaderMatchMode(detail(), "某人"))
+        assertNotNull(chatHeaderMatchMode(detail(title = "某人"), "某人"))
+        assertNull(chatHeaderMatchMode(detail(title = "与另一个人对话"), "某人"))
+        assertNull(chatHeaderMatchMode(detail(), null))
     }
 
     @Test
     fun verifiedWindowEvidenceRequiresExpectedPackagePageKindAndSameSessionWindow() {
         val snapshot = detail()
-        val observed = collectReceivedGreetingsChatWindowEvidence(snapshot)
-        val verified = verifyReceivedGreetingsChatWindowEvidence(snapshot, "com.immomo.momo", observed)
+        val observed = collectChatWindowEvidence(snapshot)
+        val verified = verifyChatWindowEvidence(snapshot, "com.immomo.momo", observed)
 
         assertNotNull(verified)
         assertEquals(snapshot.conversationIdentityKey(), verified?.chatTitleKey)
         assertEquals(windowSessionKey(snapshot), verified?.windowSessionKey)
         assertNull(
-            verifyReceivedGreetingsChatWindowEvidence(snapshot, "other.package", observed)
+            verifyChatWindowEvidence(snapshot, "other.package", observed)
         )
         assertNull(
-            verifyReceivedGreetingsChatWindowEvidence(
+            verifyChatWindowEvidence(
                 snapshot.copy(pageKind = ChatPageKind.NON_CHAT), "com.immomo.momo", observed
             )
         )
@@ -569,23 +569,23 @@ class ReceivedGreetingsChatEvidenceTest {
     @Test
     fun mismatchedOrMissingWindowAndConversationEvidenceNeverVerifies() {
         val mismatchedWindow = detail(inputGeneration = 8L)
-        val mismatchEvidence = collectReceivedGreetingsChatWindowEvidence(mismatchedWindow)
+        val mismatchEvidence = collectChatWindowEvidence(mismatchedWindow)
         assertNull(
-            verifyReceivedGreetingsChatWindowEvidence(
+            verifyChatWindowEvidence(
                 mismatchedWindow, "com.immomo.momo", mismatchEvidence
             )
         )
 
         val invalidWindow = detail(messageWindowId = -1, inputWindowId = -1)
-        val invalidEvidence = collectReceivedGreetingsChatWindowEvidence(invalidWindow)
+        val invalidEvidence = collectChatWindowEvidence(invalidWindow)
         assertNull(
-            verifyReceivedGreetingsChatWindowEvidence(invalidWindow, "com.immomo.momo", invalidEvidence)
+            verifyChatWindowEvidence(invalidWindow, "com.immomo.momo", invalidEvidence)
         )
 
         val invalidTitle = detail(title = "陌陌首页")
-        val titleEvidence = collectReceivedGreetingsChatWindowEvidence(invalidTitle)
+        val titleEvidence = collectChatWindowEvidence(invalidTitle)
         assertNull(
-            verifyReceivedGreetingsChatWindowEvidence(invalidTitle, "com.immomo.momo", titleEvidence)
+            verifyChatWindowEvidence(invalidTitle, "com.immomo.momo", titleEvidence)
         )
     }
 

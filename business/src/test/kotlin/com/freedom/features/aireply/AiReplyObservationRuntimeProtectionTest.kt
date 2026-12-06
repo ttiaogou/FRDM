@@ -8316,6 +8316,49 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
+    fun boundGreetingReadPreparationToleratesOnlyMissingHeaderOnSameVisitWindow() {
+        val scheduler = SharedRuntimeTestScheduler()
+        val logs = ArrayList<String>()
+        val port = greetingDraftTestPort().apply {
+            simulateStructureThenOcr = true
+            ocrDebugTextByRowIndex = null
+        }
+        var drafts = 0
+        val runtime = greetingRuntimeFixture(
+            scheduler, port, logs, greetingDraft = { drafts++; true }
+        )
+        val flow = activateGreetingTestFlow(runtime)
+        val ensureBinding = AiReplyObservationRuntime::class.java.getDeclaredMethod(
+            "ensureGreetingChatBinding", ChatPageSnapshot::class.java
+        ).apply { isAccessible = true }
+        assertTrue(ensureBinding.invoke(runtime, port.page) as Boolean)
+        val originalBinding = requireNotNull(flow.greetingChatBinding)
+
+        // Keep only same-window structural preparation available during a temporary
+        // header gap. The shared read-result gate still requires the full binding before
+        // any OCR, model callback, sample persistence or business completion.
+        port.page = port.page.copy(chatTitleText = null)
+        assertTrue(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertTrue(flow.greetingChatBinding === originalBinding)
+        readGreetingTestMessages(runtime, port.page)
+        assertEquals(1, port.messageReads)
+        assertEquals(0, port.ocrAsyncReadRequests)
+        assertEquals(0, drafts)
+        assertEquals(0, port.persistedChatSamples)
+        assertEquals(0, port.greetingDetailSuccessfulCompletions)
+
+        // A conflicting title or a different message-list window generation cannot
+        // borrow the existing read-preparation allowance or replace its binding.
+        port.page = port.page.copy(chatTitleText = "与Another Person对话")
+        assertFalse(ensureBinding.invoke(runtime, port.page) as Boolean)
+        port.page = chatDetailSnapshot(windowGeneration = 8L).copy(chatTitleText = null)
+        assertFalse(ensureBinding.invoke(runtime, port.page) as Boolean)
+        assertTrue(flow.greetingChatBinding === originalBinding)
+        assertEquals(0, drafts)
+        assertEquals(0, port.persistedChatSamples)
+    }
+
+    @Test
     fun receivedGreetingBindsBeforeOcrAndKeepsSameChatWhenDetailStatusTemporarilyChanges() {
         val scheduler = SharedRuntimeTestScheduler()
         val logs = ArrayList<String>()

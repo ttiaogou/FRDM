@@ -95,7 +95,7 @@
 - B-03 定向调用分类完成：`inspectGreetingChatAdmission(requireDetailReady=true)`只用于新绑定，需task/row/verified ID/display header/message+input exact same-window title及current lease，必须KEEP；`greetingBindingRejectReason`当前把这份full admission重复执行于已绑定会话的结构读取、OCR/发送回执和父路由归属。后续拟拆为：父归属/结构读取检查已有binding对象身份、visit/run、task lease、当前消息列表窗口代次及安全扫描；新绑定与所有发送、OCR终态、完成/返回仍调用完整binding比较，不减ID、行、会话目标或回执合同。原目标同窗口短暂缺少标题时只允许已有binding的只读准备，标题变化/错ID、换窗/代次、跨run/visit及未确认发送仍必须拒绝对应业务动作。该实施路线仍需新增对照回归并核验所有调用后才算通过。
 - 当前下一项施工必须先复用已有访问/绑定事实完成B-02局部搜索拆分；不得因B-02的底层完整页面指纹/Reader契约证据不足，伪造已通过或放宽未知页安全分类。其他不依赖该基础的B-03目标引用核查可继续。
 
-## P2 B-02/B-05 搜索证据与唯一指纹投影（CI_REPAIR_IN_PROGRESS；B-03仍未核销）
+## P2 B-02/B-05 搜索证据与唯一指纹投影（COMPLETED; CI_PASS）
 
 - 本批基线为 `e6813ca8bfbf2e7263842834bf491b2296b7ff4d`，分支 `PP-DEV`。定向复核沿用 STG-F 已核实的四种详情结构：标题+composer、toolbar avatar+canonical message list、canonical message list+editor gallery、layout editor位于gallery且有bottom container并具composer或emotes。现由同一个 `MomoChatDetailFingerprintPolicy` 为信号分类和inspection属性提供单一判定；页面身份不提供联系人身份或发送授权。
 - 根因修复：详情识别此前只承认标题/composer/emotes组合，导致经已授权私聊事务选中的会话在composer暂缺时被当作未知页。Inspector现在采集四条结构路径的精确ID、节点类型、可见性/有效bounds及必要祖先关系；仅在完整扫描且命中一个获准结构组合时提前结束。peer message avatar不能替代toolbar avatar，扫描不完整仍为UNKNOWN。
@@ -105,9 +105,18 @@
 - 实际改动9个既有源码/测试/结构检测文件，另更新本检查点；无新文件。差异 +211/-30 行。6个生产Kotlin文件合计 1,316,856→1,323,404 字节（+6,548）；净增为新增四路精确结构证据与搜索专用窗口证据，旧双重指纹判定已由唯一策略取代；发送/身份严格证据KEEP。B-03调用拆分尚未实施。
 - 首次提交 `588a8464afe07e06bf6d4db10fb53630241012e7` 的CI `47686660519`：架构/动作安全/资源门禁PASS，OCR/Freedom debug APK与适用签名PASS；完整Gradle任务FAIL，报告现已可下载。精确失败为 `AiReplyObservationRuntimeTest.r04dCancelledListScrollCanAdmitVerifiedDetailWithoutCompletingListRecovery` 与 `PrivateMessagesGoldenClosureTest.m01e2RecoveredCardOnlyDetailSearchesBeforeIdentityAndNeverAdmitsBusiness`。两者均因等待已授权 observed-detail 恢复/只读搜索条件未达到而超时。
 - 根因：本批将 `currentSessionHeaderMatchMode(snapshot)` 放在 `privateDetailSearchReady` 的通用入口，误要求已绑定观察详情具备 currentSessionName。该恢复路由以保留的 source snapshot 及 `binding.matches(snapshot, windowSessionKey(snapshot))` 核验准确原标题、窗口和代次；当前 session name 在“已读列表触发的观察恢复”中可以为空。此处额外检查挡住该既有合法恢复通路。
-- 当前修复：将期望显示名比较限定在无binding的selected-unread搜索及普通绑定详情路径；观察详情仅在原有来源窗口、保留会话标题、绑定/租约、同代次和身份采集/返回未挂起条件满足时进行只读结构搜索。发送、ID采集、业务准入、恢复列表核验和安全回执保持原门禁。两个原失败用例保留，作为本次根因回归。修复及本检查点已在PP-DEV本地原子提交，尚未推送/CI验证。
-- 本地验证：定向架构测试39 PASS、全量架构测试311 PASS、`verify_boundaries.py` PASS、`git diff --check` PASS。运行机没有仓库Gradle wrapper及Android SDK；临时Gradle解析本地插件依赖失败，未声称Kotlin通过。环境网络配置目前只允许CI结果存储域，`git fetch` 到 `github.com` 因CONNECT 403失败；修复提交待网络恢复后正常推送、新SHA完整CI验证。设备NOT_RUN。
-- 下一步：在保留 `productionresultssa8.blob.core.windows.net` 的同时恢复 `github.com` 与 `api.github.com` 的出站访问；随后推送已提交的PP-DEV修复、回读并等待新CI全通过，再连续实施B-03及剩余P2/P3/P4/P5批次。本段不核销B-03、标题缺失搜索、设备验收或全专项结项。
+- 根因修复提交 `d4f8cdaa05e3de8d7ba8b65c7403652641b99c3a` 已快进至远端 `PP-DEV`（父提交核验、`force:false` 更新及变更文件blob回读一致）。CI `47689789691` 完整SUCCESS：架构/动作安全/资源、六模块Gradle测试及手势/业务证据门禁、Freedom与OCR debug APK和适用签名检查均通过；CodeQL、发布按条件SKIPPED。修复中保留两个原失败用例。
+- 网络恢复后验证：`github.com` HTTP 200、`git fetch origin PP-DEV` 成功，`gh auth status`确认GitHub登录可用。此前常规Git连接被代理拒绝的问题已解除。设备仍NOT_RUN。
+- 标题缺失搜索仍因会话隔离而拒绝消费消息，不核销为支持；下一批为P2 B-03/B-09合并的收到招呼业务闭环，之后继续P2剩余项及P3—P6。
+
+## P2 B-03/B-09 收到招呼绑定读取职责合并批次（LOCAL_COMPLETE; PENDING_COMMIT）
+
+- 基线：本地/远端PP-DEV `d4f8cdaa05e3de8d7ba8b65c7403652641b99c3a`；工作区此前干净。批次只涉及收到招呼已绑定详情的访问/读取准备、其共享证据调用及相应测试/结构检测。
+- B-03：新增运行时局部只读准备判定，要求同一个已存在binding对象、同一visit/run generation、收到招呼父任务当前租约、详情目标包、准确消息列表windowId/generation及完整安全扫描；临时缺失标题可保留同窗结构读取准备，显式冲突标题、错窗口/代次、行/visit变更、旧租约、恢复中及不完整/离屏扫描拒绝。已绑定访问不会仅因严格身份证据暂时缺失而重建/替换binding。
+- OCR终态、模型/草稿、联系人身份、发送、样本持久化、完成与安全返回仍使用原 `greetingBindingRejectReason` 完整比较；标题缺失时消息读取器与严格结果门禁均不允许进入OCR或业务计数。现有错ID、换行、跨代、租约失效、未确认发送、双样本和返回保护未迁移或删除。
+- B-09：运行时与测试改用 `AiReplyPageEvidence.kt` 唯一实现的 `chatHeaderMatchMode/collectChatWindowEvidence/verifyChatWindowEvidence`；实际移除 `ReceivedGreetingsChatEvidence.kt` 的三个转发方法。反向引用扫描对旧符号零命中。该文件仅保留仍有运行时多处生产消费者的 `hasOffscreenGreetingChatLocators`，不删除整文件。共享证据正负测试直接验证唯一实现。
+- 本地验证：`AiReplyObservationRuntimeTest`（230）、`ReceivedGreetingsGoldenClosureTest`（9）、`PrivateMessagesGoldenClosureTest`（48）共287 tests PASS；新增临时标题缺失用例证明只允许同一binding及同一消息窗口的结构准备，未触发OCR/草稿/样本/完成；现存late-OCR错行、ID、标题、窗口、租约及run generation拒绝用例保留且通过。架构unittest 311 PASS，`verify_boundaries.py` PASS（18条既有advisory），`git diff --check` PASS。APK/远端CI待本合并批提交后确认；设备NOT_RUN。
+- 差异：5个代码/测试/架构文件，+113/-35行，无新增文件；生产Kotlin文件 `AiReplyObservationRuntime.kt` +3,211 bytes、`ReceivedGreetingsChatEvidence.kt` -710 bytes，合计净增2,501 bytes，用于职责分离；3个只转发方法物理删除，offscreen locator保护保留。另有2个已授权治理检查点文件更新。尚未提交，本批后续按单一业务闭环原子提交。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

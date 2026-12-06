@@ -1071,11 +1071,11 @@ class AiReplyObservationRuntime(
         val contactId = verifiedPlatformContactId(receivedGreetingsTaskFlow.currentContactIdentity())
             ?: return GreetingChatAdmission.Rejected("PLATFORM_ID_NOT_VERIFIED")
         val displayName = receivedGreetingsTaskFlow.currentDisplayName()
-        if (!matchesReceivedGreetingsChatHeader(snapshot, displayName)) {
+        if (chatHeaderMatchMode(snapshot, displayName) == null) {
             return GreetingChatAdmission.Rejected("CHAT_HEADER_MISMATCH")
         }
-        val observedWindowEvidence = collectReceivedGreetingsChatWindowEvidence(snapshot)
-        val verifiedWindowEvidence = verifyReceivedGreetingsChatWindowEvidence(
+        val observedWindowEvidence = collectChatWindowEvidence(snapshot)
+        val verifiedWindowEvidence = verifyChatWindowEvidence(
             snapshot, targetPackage(), observedWindowEvidence
         ) ?: return GreetingChatAdmission.Rejected("CHAT_WINDOW_NOT_VERIFIED")
 
@@ -1128,6 +1128,53 @@ class AiReplyObservationRuntime(
         }
     }
 
+    /**
+     * Checks only whether an already-bound greeting visit may prepare a structure read.
+     * The captured contact/header proof remains mandatory for OCR results, drafts, sends,
+     * completion and return. A temporarily absent title may keep same-window preparation
+     * alive, but a different visible title, row/visit, run, lease, generation or unsafe
+     * scan still rejects the read.
+     */
+    private fun greetingBoundReadPreparationRejectReason(
+        snapshot: ChatPageSnapshot,
+        expected: GreetingChatBinding? = receivedGreetingsTaskFlow.greetingChatBinding
+    ): String? {
+        val binding = expected ?: return "BINDING_MISSING"
+        if (!sessionRunStarted || !isAiReplyActive()) return "RUN_NOT_ACTIVE"
+        if (!receivedGreetingsTaskActive || !ownsTask(RECEIVED_GREETINGS_TASK_ID)) return "TASK_NOT_OWNED"
+        if (recoveryContext.pending) return "RECOVERY_PENDING"
+        if (binding !== receivedGreetingsTaskFlow.greetingChatBinding ||
+            binding.visitToken != messageReadCoordinator.draftVisitToken
+        ) return "READ_GENERATION_CHANGED"
+        if (binding.runGeneration != currentRunGeneration()) return "RUN_GENERATION_CHANGED"
+        if (taskCoordinator != null) {
+            val lease = taskCoordinator.currentLease()
+            if (lease == null || lease.taskId != RECEIVED_GREETINGS_TASK_ID ||
+                lease.runGeneration != currentRunGeneration() || binding.taskLease == null ||
+                lease != binding.taskLease
+            ) return "TASK_LEASE_CHANGED"
+        }
+        if (snapshot.packageName != targetPackage() ||
+            snapshot.pageKind != ChatPageKind.CHAT_DETAIL_CANDIDATE
+        ) return "CHAT_DETAIL_NOT_CONFIRMED"
+        val visibleTitle = snapshot.conversationIdentityKey()
+        if (visibleTitle != null && visibleTitle != binding.chatTitleKey) return "CHAT_HEADER_MISMATCH"
+        val messageWindow = snapshot.messageListTarget?.window ?: return "MESSAGE_LIST_WINDOW_UNAVAILABLE"
+        if (messageWindow.packageName != targetPackage() || messageWindow.windowId < 0 ||
+            messageWindow.generation <= 0L ||
+            (snapshot.windowGeneration > 0L && snapshot.windowGeneration != messageWindow.generation)
+        ) return "CHAT_WINDOW_OR_SESSION_CHANGED"
+        val expectedWindowPrefix = binding.windowSessionKey.substringBefore("|conversation=")
+        val observedWindowPrefix = "${messageWindow.packageName}|${messageWindow.windowId}|${messageWindow.generation}"
+        if (expectedWindowPrefix.isBlank() || observedWindowPrefix != expectedWindowPrefix) {
+            return "CHAT_WINDOW_OR_SESSION_CHANGED"
+        }
+        if (snapshot.nodeTreeProbeWalkIncomplete || hasOffscreenGreetingChatLocators(snapshot)) {
+            return "CHAT_SCAN_NOT_SAFE"
+        }
+        return null
+    }
+
     /** One comparison for ordinary callback validation and recovery of the original greeting.
      * The callers retain their original lease policy; comparison cannot bind a new visit. */
     private fun compareGreetingBindingEvidence(
@@ -1156,7 +1203,12 @@ class AiReplyObservationRuntime(
 
     /** The only admission-and-bind entry for a newly verified received-greeting chat. */
     private fun ensureGreetingChatBinding(snapshot: ChatPageSnapshot): Boolean {
+        if (greetingBoundReadPreparationRejectReason(snapshot) == null) return true
         if (greetingBindingRejectReason(snapshot) == null) return true
+        // A current binding is never replaced merely because its strict identity proof is
+        // temporarily unavailable. Only the verified parent workflow may establish a new
+        // binding after it has advanced to a new row/visit.
+        if (receivedGreetingsTaskFlow.greetingChatBinding != null) return false
         if (hasOffscreenGreetingChatLocators(snapshot)) {
             onLog("GREETING_CHAT_BINDING_DEFERRED reason=CHAT_LOCATORS_OFFSCREEN")
             return false
@@ -2208,7 +2260,7 @@ class AiReplyObservationRuntime(
         val activeReceivedGreetingsChatDetail =
             activeTaskId == RECEIVED_GREETINGS_TASK_ID &&
                 observation.status == ObservationStatus.CONFIRMED_PAGE &&
-                greetingBindingRejectReason(inspection) == null
+                greetingBoundReadPreparationRejectReason(inspection) == null
         // A structurally confirmed, unbound chat can belong to the current greeting's
         // identity-only recheck or its isolation step, never automatically to OCR/binding.
         val unboundGreetingDetailNavigation =
