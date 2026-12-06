@@ -5,6 +5,7 @@ import com.freedom.features.nearbybrowse.NearbyPage
 import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyRecoverySource
+import com.freedom.features.nearbybrowse.PersonalDynamicVisit
 import com.freedom.gesture.api.GestureApi
 import com.freedom.adapters.social.momo.MomoChatPageContract.unknownChatPageSnapshot
 import com.freedom.adapters.social.momo.MomoChatPageContract.receivedGreetingsListChatPagePlaceholder
@@ -148,7 +149,8 @@ internal class MomoSocialAdapter(
     private val nearbyRecoveryWindowOwner: (WindowRef) -> Boolean = { false },
     private val nearbyCommandOwner: (NearbyObservation, String) -> Boolean = { _, _ -> false },
     private val browseCommentScope: (String?, Boolean) -> ImageCommentReadinessScope? = { _, _ -> null },
-    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) }
+    private val onCycleLog: (BusinessCycleOrigin?, String) -> Unit = { _, message -> onLog(message) },
+    private val isPersonalVisitTouchActive: () -> Boolean = { false }
 ) : SocialBrowsePort, ChatPagePort, ChatMessagePort, ChatSessionManagementPort, ChatDraftInputPort,
     ChatDraftSendPort, PrivateChatFollowUpPort {
 
@@ -357,7 +359,8 @@ internal class MomoSocialAdapter(
     @Volatile private var sayHiReturnCommandId: String? = null
     private val sayHiGestureInFlight: Boolean
         get() = sayHiNonSearchGestureInFlight || receivedGreetingsEntrySearchGestureInFlight ||
-            greetingProfile.profileBackInFlight || completionBackCommandId != null
+            greetingProfile.profileBackInFlight || greetingProfile.personalVisit?.pending != null ||
+            completionBackCommandId != null
     private enum class CompletionBackStage { NONE, LIST_SUBMITTED }
     @Volatile private var completionBackStage = CompletionBackStage.NONE
     @Volatile private var completionBackCommandId: String? = null
@@ -473,6 +476,21 @@ internal class MomoSocialAdapter(
             val ownedChildCommand = commandId != null && confirmed &&
                 (snapshot?.page is NearbyPage.Profile || snapshot?.page is NearbyPage.Dynamic)
             return readiness.copy(transactionChildWindowConfirmed = readiness.ready && ownedChildCommand)
+        }
+        if (commandId?.startsWith("personal-visit-") == true) {
+            val window = accessibilityGateway.currentGestureWindow()
+            val snapshot = window?.takeIf {
+                it.packageName == targetPackage && it.activityClass == currentActivity && it.windowId == root.windowId
+            }?.let { observeNearbyRoot(root, it) }
+            val visit = currentAiPersonalVisit()
+            val confirmed = mode == RunMode.AI_REPLY && snapshot != null && visit != null &&
+                isBoundAiReplyUiOperationOwned(visit.lease) && !isPersonalVisitTouchActive() &&
+                visit.permits(snapshot, commandId, captureOcrTaskLease())
+            if (!confirmed) return TargetAppPageReadiness(false,
+                "Personal visit exact command or current source not confirmed", retryable = true)
+            return pageInspectionComponents.gestureReadinessInspector.inspect(
+                root, currentActivity, mode, personalVisitCommandConfirmed = true
+            )
         }
         // A visible comment sheet is never a generic image action target. A bound
         // action must match the owner's pending scroll or completed visit's detail return.
@@ -612,7 +630,7 @@ internal class MomoSocialAdapter(
     internal fun observeNearbyPage(): NearbyObservation? {
         val observation = rootAccess.withActiveTargetRoot(::observeNearbyRoot) ?: return null
         val eligibleReturn = when (val page = observation.page) {
-            is NearbyPage.Profile -> !page.selected && (page.count ?: 0) <= 5
+            is NearbyPage.Profile -> !page.selected
             // The runtime owns the visit's exit decision. Resolve the component
             // read-only for natural, sampled and confirmed scroll-end returns.
             is NearbyPage.Dynamic -> true
@@ -715,7 +733,8 @@ internal class MomoSocialAdapter(
             }
         }
         val receipt = GestureTerminalReceipt(action.id, ownerCurrent)
-        val request = GestureIntentRequest(action.id, intent, "附近浏览", context)
+        val request = GestureIntentRequest(action.id, intent,
+            if (action.id.startsWith("personal-visit-")) "个人动态访问" else "附近浏览", context)
         val submission = runCatching {
             gesturePolicy.execute(request, object : GestureExecutionListener {
                 override fun isDispatchTargetCurrent(commandId: String): Boolean =
@@ -810,7 +829,11 @@ internal class MomoSocialAdapter(
                                     chat.chatTitleText == privateFollowUp.target.expectedChatTitle)
                         } else chatConfirmed || cardConfirmed || (profileTransaction &&
                             chat.pageType != MomoChatPageType.CHAT_DETAIL_CANDIDATE &&
-                            (evidence.nearby as? NearbyPage.Profile)?.selected == false)
+                            (evidence.nearby?.let { page ->
+                                val visit = currentAiPersonalVisit(currentTaskId)
+                                if (visit != null) visit.owns(NearbyObservation(window, page), captureOcrTaskLease())
+                                else (page as? NearbyPage.Profile)?.selected == false
+                            } == true))
                     }
                     else -> false
                 }
@@ -1805,7 +1828,10 @@ internal class MomoSocialAdapter(
                 }
                 if (System.currentTimeMillis() - sayHiReadOnlyStageStartedAtMs > SAYHI_PROFILE_BACK_TIMEOUT_MS) {
                     if (!greetingProfile.profileBackDialogPending &&
-                        (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY || isSayHiProfileSurfacePresent())
+                        (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY || isSayHiProfileSurfacePresent() ||
+                            greetingProfile.personalVisit?.let { visit ->
+                                observeNearbyPage()?.let { visit.owns(it, captureOcrTaskLease()) }
+                            } == true)
                     ) {
                         onLog("收到招呼资料页返回超时：当前资料页仍通过 Activity 识别且无待关闭弹层；重新执行一次独立窗口/弹层安全检查")
                         return requestSayHiProfileBack()
@@ -3915,7 +3941,8 @@ internal class MomoSocialAdapter(
     }
 
     private fun inspectPendingSayHiAvatarProfile(currentActivity: String): Boolean {
-        if (sayHiReadOnlyStage == SayHiReadOnlyStage.AVATAR_TAP_PENDING || sayHiGestureInFlight) return true
+        if (sayHiReadOnlyStage == SayHiReadOnlyStage.AVATAR_TAP_PENDING ||
+            (sayHiGestureInFlight && greetingProfile.personalVisit?.pending == null)) return true
         val selected = sayHiSelectedGreeting ?: run {
             sayHiReadOnlyStage = SayHiReadOnlyStage.IDLE
             return true
@@ -4106,13 +4133,22 @@ internal class MomoSocialAdapter(
         onProfileObserved(tree)
         if (!isReadCurrent() || !accessibilityGateway.isWindowCurrent(tree.window)) return waiting
         val (readout, readDecision) = capture.readVerifiedProfile(tree.nodes)
+        fun finishVerified(result: MomoSayHiPlatformIdentityReadout): IdentityProfileReadStep {
+            // Bind the visit to the actual freshly observed profile and original
+            // task lease, not to a cached ID or the first window of navigation.
+            val lease = captureOcrTaskLease() ?: return waiting
+            if (lease.taskId != taskId || !isReadCurrent() ||
+                accessibilityGateway.currentGestureWindow() != tree.window ||
+                !capture.beginPersonalVisit(tree.window, lease, SystemClock::uptimeMillis)) return waiting
+            return IdentityProfileReadStep.Finished(result)
+        }
         when (readDecision) {
             MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.UNIQUE_ID ->
-                return IdentityProfileReadStep.Finished(readout)
+                return finishVerified(readout)
             MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.FINAL_UNVERIFIED -> {
                 onLog("IDENTITY_PROFILE_READ task=$taskId;status=${readout.status};" +
                     "scrollUnknown=${capture.profileScrollOutcomeUnknown};rawId=false;nextAction=VERIFY_ORIGINAL_RETURN")
-                return IdentityProfileReadStep.Finished(readout)
+                return finishVerified(readout)
             }
             MomoInboxIdentityCaptureState.ProfileCapture.ReadDecision.NEED_SCROLL -> Unit
         }
@@ -4131,7 +4167,7 @@ internal class MomoSocialAdapter(
                 "candidates=${decision.candidateCount};viewportUnavailable=true")
             if (ageMs < SAYHI_PROFILE_PAGE_TIMEOUT_MS) return waiting
             // Preserve explicit ambiguity; a missing viewport cannot invent a successful read.
-            return IdentityProfileReadStep.Finished(readout.copy(
+            return finishVerified(readout.copy(
                 source = "PROFILE_SCROLL_VIEWPORT_UNAVAILABLE:${decision.reason}"))
         }
         if (!isReadCurrent() || !accessibilityGateway.isWindowCurrent(tree.window)) return waiting
@@ -4209,6 +4245,9 @@ internal class MomoSocialAdapter(
             )
         }
         greetingProfile.profileReadCompleted = true
+        // Keep the identity owner in its existing profile stage until the shared
+        // personal visit actually submits a return. Never resolve/archive ID again.
+        if (greetingProfile.personalVisit != null) return requestSayHiProfileBack()
         // The returned-page observer owns completion even when the first BACK was denied.
         // Never re-run ID resolution or archive it because the return is pending.
         if (sayHiReadOnlyStage != SayHiReadOnlyStage.PROFILE_BACK_PENDING) {
@@ -4568,6 +4607,15 @@ internal class MomoSocialAdapter(
         val selected = sayHiSelectedGreeting ?: return false
         val stage = sayHiReadOnlyStage
         val generation = sayHiRunGenerationGuard.capture()
+        if (greetingProfile.personalVisit != null && greetingProfile.profileReadCompleted) {
+            return advanceAiPersonalVisit(greetingProfile, {
+                sayHiSelectedGreeting === selected && sayHiReadOnlyStage == stage &&
+                    sayHiRunGenerationGuard.isCurrent(generation)
+            }) {
+                sayHiReadOnlyStage = SayHiReadOnlyStage.PROFILE_BACK_PENDING
+                sayHiReadOnlyStageStartedAtMs = System.currentTimeMillis()
+            }
+        }
         return submitVerifiedProfileBackNavigation(
             capture = greetingProfile,
             ownerCurrent = {
@@ -4587,8 +4635,113 @@ internal class MomoSocialAdapter(
         }
     }
 
+    /** Read-only projection of the active identity owner, never another lease or route authority. */
+    private fun currentAiPersonalVisit(taskId: String? = null): MomoInboxIdentityCaptureState.ProfileCapture.PersonalVisit? {
+        val lease = captureOcrTaskLease() ?: return null
+        if (taskId != null && lease.taskId != taskId) return null
+        val inbox = sessionComponents.inboxIdentity.pendingInboxIdentityCapture?.takeIf {
+            it.profileReadCompleted && it.anchor.taskId == lease.taskId &&
+                it.stage in setOf(InboxIdentityCaptureStage.WAITING_PROFILE, InboxIdentityCaptureStage.WAITING_LIST_RETURN) &&
+                greetingIdentityChildCurrent(it.anchor)
+        }?.personalVisit
+        val greeting = greetingProfile.personalVisit?.takeIf {
+            lease.taskId == "AI_REPLY_RECEIVED_GREETINGS" && sayHiSelectedGreeting != null &&
+                greetingProfile.profileReadCompleted &&
+                sayHiReadOnlyStage in setOf(SayHiReadOnlyStage.WAITING_PROFILE, SayHiReadOnlyStage.PROFILE_BACK_PENDING)
+        }
+        return listOfNotNull(inbox, greeting).singleOrNull()?.takeIf { it.lease == lease }
+    }
+
+    /**
+     * Both AI identity parents use the same personal dynamic executor and platform
+     * action path as nearby. They retain their original destination observers and
+     * identity results. The pending slot is only for the existing visit.
+     */
+    private fun advanceAiPersonalVisit(
+        capture: MomoInboxIdentityCaptureState.ProfileCapture,
+        ownerCurrent: () -> Boolean,
+        onBackAccepted: () -> Unit
+    ): Boolean {
+        val visit = capture.personalVisit ?: return false
+        if (!capture.profileReadCompleted || capture.profileScrollInFlight || capture.profileBackInFlight) return true
+        fun current() = ownerCurrent() && capture.personalVisit === visit && currentAiPersonalVisit() === visit
+        if (!current()) return true
+        fun finish(action: NearbyAction, fact: ActionDispatchFact) {
+            if (!current() || !visit.settle(action, fact)) return
+            if (action.kind == NearbyActionKind.BACK) {
+                if (fact == ActionDispatchFact.NOT_DISPATCHED) capture.profileBackRetryGate.invalidateSamples()
+                else {
+                    capture.recordProfileBackSubmission(action.window.windowId, false, -1,
+                        MAX_SAYHI_PROFILE_BACK_ATTEMPTS, SystemClock.uptimeMillis())
+                    onBackAccepted()
+                }
+            }
+            if (fact == ActionDispatchFact.UNKNOWN || action.kind != NearbyActionKind.DYNAMIC_SCROLL) {
+                runCatching {
+                    diagnostics.recordInput(RunDiagnosticInput(
+                        eventType = "PERSONAL_VISIT_ACTION_RECEIPT",
+                        level = if (fact == ActionDispatchFact.UNKNOWN) RunLogLevel.WARN else RunLogLevel.INFO,
+                        category = RunLogCategory.NAVIGATION, component = "MomoSocialAdapter",
+                        taskId = visit.lease.taskId, requestGeneration = action.run, actionId = action.id,
+                        packageName = action.window.packageName, activityClass = action.window.activityClass,
+                        windowId = action.window.windowId, pageGeneration = action.window.generation,
+                        result = fact.name, reason = action.kind.name,
+                        message = "dynamicExit=${action.dynamicExitReason?.name ?: "NONE"};destinationPending=true"
+                    ))
+                }
+            }
+        }
+        visit.pending?.let { pending ->
+            if (SystemClock.uptimeMillis() - pending.reservedAt >= SAYHI_GESTURE_TERMINAL_TIMEOUT_MS) {
+                finish(pending.action, ActionDispatchFact.UNKNOWN)
+                runCatching { gesturePolicy.cancelActive(pending.action.id, "personal_visit_callback_timeout") }
+            }
+            return true
+        }
+        fun mayWrite() = current() && isAiReplyUiOperationOwned() &&
+            isBoundAiReplyUiOperationOwned(visit.lease) && !isPersonalVisitTouchActive()
+        val snapshot = observeNearbyPage()
+        if (snapshot == null || !visit.owns(snapshot, captureOcrTaskLease()) || !mayWrite()) {
+            visit.resetScrollProof()
+            capture.profileBackRetryGate.invalidateSamples()
+            return true
+        }
+        val action = when (val step = visit.plan(snapshot, captureOcrTaskLease()) {
+            "personal-visit-${java.util.UUID.randomUUID()}"
+        }) {
+            PersonalDynamicVisit.Step.Waiting, PersonalDynamicVisit.Step.Advanced -> return true
+            is PersonalDynamicVisit.Step.Blocked -> {
+                onLog("PERSONAL_VISIT_WAIT task=${visit.lease.taskId};reason=${step.reason};retryable=true")
+                return true
+            }
+            is PersonalDynamicVisit.Step.Dispatch -> step.action
+        }
+        val inspection = if (action.kind == NearbyActionKind.BACK) {
+            val checked = inspectProfileReturnSource(action) ?: return true
+            if (checked.dialogHPresent || checked.window != action.window) return true
+            val sourceKey = MomoWindowPageFingerprint.windowIdentity(checked.window, targetPackage,
+                if (snapshot.page is NearbyPage.Dynamic) "PROFILE_DYNAMIC_BACK" else "PROFILE_BACK")
+            val forwardFromDialog = capture.profileBackDialogWindowId >= 0 &&
+                rootAccess.isTargetWindowPresent(capture.profileBackDialogWindowId) == false
+            if (!capture.profileBackRetryGate.maySubmitProfileBack(
+                    sourceKey, SystemClock.uptimeMillis(), capture.backAttempts, MAX_SAYHI_PROFILE_BACK_ATTEMPTS,
+                    checked.window.windowId == capture.profileBackWindowId, forwardFromDialog
+                )) return true
+            checked
+        } else null
+        if (!mayWrite() || accessibilityGateway.currentGestureWindow() != action.window ||
+            !visit.reserve(action, SystemClock.uptimeMillis())) return true
+        fun pendingCurrent() = current() && visit.pending?.action == action
+        submitPersonalVisitAction(action, ::pendingCurrent, {
+            pendingCurrent() && mayWrite() &&
+                observeNearbyPage()?.let { visit.permits(it, action.id, captureOcrTaskLease()) } == true &&
+                (inspection == null || inspectProfileReturnSource(action) == inspection)
+        }) { fact -> finish(action, fact) }
+        return true
+    }
+
     /** Inspect the actual profile and popup windows, without spending a retry or dispatching. */
-    private fun inspectProfileReturnSource(): SayHiProfileBackInspection? {
+    private fun inspectProfileReturnSource(expectedAction: NearbyAction? = null): SayHiProfileBackInspection? {
         val dialogObservation = latestDialogWindowObservation()
         val inspection = rootAccess.withTargetWindowRoots { windows ->
             if (windows.isEmpty()) return@withTargetWindowRoots null
@@ -4601,12 +4754,18 @@ internal class MomoSocialAdapter(
                 TreeInspectionRequest(maxNodes = 1_800, maxDepth = 48, maxDurationMs = 1_000L,
                     textCapture = NodeTextCapture.EPHEMERAL)
             ) ?: return@withTargetWindowRoots null
-            if (profileTree.window != active.window || !isIdentityProfileActionWindow(profileTree)) {
+            val dynamicReturn = expectedAction?.let { it.dynamicExitReason != null || it.dynamicBottom } == true
+            if (dynamicReturn) {
+                if (profileTree.window != active.window || profileTree.truncated || profileTree.walkTruncated ||
+                    profileTree.depthTruncated || profileTree.timeBudgetExceeded || profileTree.stopReason != null ||
+                    observeNearbyRoot(active.root, active.window)?.let(requireNotNull(expectedAction)::matches) != true
+                ) return@withTargetWindowRoots null
+            } else if (profileTree.window != active.window || !isIdentityProfileActionWindow(profileTree)) {
                 onLog("资料页 BACK 拒绝[PROFILE_SOURCE_UNVERIFIED]：当前资料页或窗口证据不足")
                 return@withTargetWindowRoots null
             }
-            // Use the current tree, not a cached ID or an inferred Activity.
-            val profileIdVerified = MomoSayHiPlatformIdentityParser.parse(profileTree.nodes)
+            // Use current evidence, never an ID cached before the dynamic visit.
+            val profileIdVerified = !dynamicReturn && MomoSayHiPlatformIdentityParser.parse(profileTree.nodes)
                 .status == MomoSayHiPlatformIdentityStatus.CONFIRMED
 
             val dialogRoot = dialogObservation?.let { observation ->
@@ -4769,6 +4928,11 @@ internal class MomoSocialAdapter(
             sayHiReturnCommandId = null
             sayHiNonSearchGestureInFlight = false
             runCatching { gesturePolicy.cancelActive(id, "greeting_visit_retired") }
+        }
+        greetingProfile.personalVisit?.pending?.action?.id?.let { id ->
+            // Retire the visit before cancellation so its late receipt cannot change the next row.
+            greetingProfile.resetProfileCapture()
+            runCatching { gesturePolicy.cancelActive(id, "greeting_personal_visit_retired") }
         }
         sayHiSelectedGreeting = null
         sayHiSelectedContactIdentity = null
@@ -5198,6 +5362,11 @@ internal class MomoSocialAdapter(
             snapshot.pageKind != ChatPageKind.NON_CHAT ||
             !hasPendingReceivedGreetingsIdentityNavigation()
         ) return false
+        // The dynamic tab is part of the same exact identity visit, not a new business.
+        val visit = currentAiPersonalVisit("AI_REPLY_RECEIVED_GREETINGS")
+        if (visit != null && observeNearbyPage()?.let {
+                it.window.generation == snapshot.windowGeneration && visit.owns(it, captureOcrTaskLease())
+            } == true) return true
         // Fresh shared profile structure; no ID or nickname required.
         return isSayHiProfileSurfacePresent()
     }
@@ -8152,7 +8321,10 @@ internal class MomoSocialAdapter(
                     return false
                 }
                 if (ageMs > SAYHI_PROFILE_PAGE_TIMEOUT_MS &&
-                    currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY &&
+                    (currentActivity == MomoSayHiPageContract.PROFILE_ACTIVITY ||
+                        pending.personalVisit?.let { visit ->
+                            observeNearbyPage()?.let { visit.owns(it, captureOcrTaskLease()) }
+                        } == true) &&
                     confirmedTopLevel?.dynamicSignature == null &&
                     !isReceivedGreetingsListConfirmed() && restoredChat == null
                 ) {
@@ -8182,6 +8354,16 @@ internal class MomoSocialAdapter(
 
     private fun submitInboxIdentityProfileBack(pending: PendingInboxIdentityCapture): Boolean {
         val stage = pending.stage
+        if (pending.personalVisit != null && pending.profileReadCompleted) {
+            return advanceAiPersonalVisit(pending, {
+                sessionComponents.inboxIdentity.pendingInboxIdentityCapture === pending &&
+                    pending.stage == stage && greetingIdentityChildCurrent(pending.anchor)
+            }) {
+                pending.lastTransitionAtMs = System.currentTimeMillis()
+                pending.stage = InboxIdentityCaptureStage.WAITING_LIST_RETURN
+                onLog("AI 身份回接[REQUEST_WAITING]：result=NOT_PRODUCED；reason=AWAITING_VERIFIED_CHAT_RETURN")
+            }
+        }
         return submitVerifiedProfileBackNavigation(
             targetActivityClass = MomoAppDescriptor.CHAT_DETAIL_ACTIVITY_CLASS,
             capture = pending,

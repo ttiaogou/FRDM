@@ -20,6 +20,14 @@ import com.freedom.adapters.social.momo.MomoSayHiIdentityFingerprintPolicy.norma
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.AccessibilityNodeSnapshot
 import com.freedom.core.accessibility.api.WindowRef
+import com.freedom.core.accessibility.api.ActionDispatchFact
+import com.freedom.core.runtime.TaskLease
+import com.freedom.features.nearbybrowse.NearbyAction
+import com.freedom.features.nearbybrowse.NearbyActionKind
+import com.freedom.features.nearbybrowse.NearbyObservation
+import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.nearbybrowse.PersonalDynamicVisit
+import kotlin.random.Random
 import com.freedom.features.aireply.ports.ChatListCandidateSnapshot
 import com.freedom.features.aireply.ports.ChatPageSnapshot
 import com.freedom.features.aireply.ports.ContactIdentityCaptureOutcome
@@ -237,6 +245,89 @@ internal class MomoInboxIdentityCaptureState(
         data class ScrollToken(val requestId: String, val window: WindowRef)
         enum class ReadDecision { UNIQUE_ID, NEED_SCROLL, FINAL_UNVERIFIED }
 
+        /**
+         * The existing identity visitor owns one command slot and its original lease.
+         * All browsing decisions remain in PersonalDynamicVisit, not in this slot.
+         */
+        class PersonalVisit(
+            val window: WindowRef,
+            val lease: TaskLease,
+            nowMs: () -> Long,
+            random: Random
+        ) {
+            val execution = PersonalDynamicVisit(lease.runGeneration, nowMs, random)
+            private var observedWindow = window
+            data class Pending(val action: NearbyAction, val reservedAt: Long)
+            @Volatile var pending: Pending? = null
+                private set
+
+            @Synchronized
+            fun owns(snapshot: NearbyObservation, currentLease: TaskLease?): Boolean {
+                if (lease != currentLease) return false
+                val live = snapshot.window
+                if (live != observedWindow && !(observedWindow.windowId >= 0 &&
+                    live.windowId == observedWindow.windowId && live.packageName == observedWindow.packageName &&
+                    observedWindow.activityClass.isNotBlank() && live.activityClass == observedWindow.activityClass &&
+                    live.generation > observedWindow.generation && execution.stage != PersonalDynamicVisit.Stage.PROFILE)
+                ) return false
+                return when (val page = snapshot.page) {
+                    is NearbyPage.Profile -> !page.selected
+                    is NearbyPage.Dynamic -> execution.stage != PersonalDynamicVisit.Stage.PROFILE ||
+                        pending?.action?.kind == NearbyActionKind.DYNAMIC_TAB
+                    else -> false
+                }
+            }
+
+            @Synchronized
+            fun plan(snapshot: NearbyObservation, currentLease: TaskLease?, nextId: () -> String): PersonalDynamicVisit.Step {
+                if (pending != null || !owns(snapshot, currentLease)) return PersonalDynamicVisit.Step.Waiting
+                if (observedWindow != snapshot.window) {
+                    execution.resetScrollProof()
+                    observedWindow = snapshot.window
+                }
+                execution.observeOwnedSurface(snapshot.page)
+                if (execution.confirmIntermediateProfileReturn(snapshot)) return PersonalDynamicVisit.Step.Advanced
+                return execution.advanceOwned(snapshot, nextId)
+            }
+
+            @Synchronized
+            fun reserve(action: NearbyAction, nowMs: Long): Boolean {
+                if (pending != null || action.run != lease.runGeneration || action.window != observedWindow ||
+                    action.kind !in setOf(NearbyActionKind.DYNAMIC_TAB, NearbyActionKind.DYNAMIC_SCROLL, NearbyActionKind.BACK))
+                    return false
+                pending = Pending(action, nowMs)
+                return true
+            }
+
+            @Synchronized
+            fun permits(snapshot: NearbyObservation, commandId: String, currentLease: TaskLease?): Boolean =
+                owns(snapshot, currentLease) && pending?.action?.let { it.id == commandId && it.matches(snapshot) } == true
+
+            @Synchronized
+            fun settle(action: NearbyAction, fact: ActionDispatchFact): Boolean {
+                if (pending?.action != action || fact == ActionDispatchFact.ADMITTED) return false
+                if (!execution.settleOwned(action, fact)) return false
+                pending = null
+                return true
+            }
+
+            @Synchronized
+            fun resetScrollProof() = execution.resetScrollProof()
+        }
+
+        @Volatile var personalVisit: PersonalVisit? = null
+            private set
+
+        @Synchronized
+        fun beginPersonalVisit(window: WindowRef, lease: TaskLease, nowMs: () -> Long,
+                               random: Random = Random.Default): Boolean {
+            val current = personalVisit
+            if (current != null) return current.window == window && current.lease == lease
+            if (profileBackInFlight || profileScrollInFlight || window.windowId < 0) return false
+            personalVisit = PersonalVisit(window, lease, nowMs, random)
+            return true
+        }
+
         @Volatile var profileReadCompleted = false
         @Volatile var profileReadAttempts = 0
         @Volatile var avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING
@@ -245,7 +336,8 @@ internal class MomoInboxIdentityCaptureState(
 
         @Synchronized
         fun reserveProfileBack(commandId: String): Boolean {
-            if (commandId.isBlank() || activeBackCommandId != null || profileScrollInFlight) return false
+            if (commandId.isBlank() || activeBackCommandId != null || profileScrollInFlight ||
+                personalVisit?.pending != null) return false
             activeBackCommandId = commandId
             return true
         }
@@ -360,6 +452,7 @@ internal class MomoInboxIdentityCaptureState(
 
         @Synchronized
         fun resetProfileCapture() {
+            personalVisit = null
             profileReadCompleted = false
             profileReadAttempts = 0
             avatarClickState = MomoAvatarClickTransactionState.AVATAR_CLICK_PREPARING

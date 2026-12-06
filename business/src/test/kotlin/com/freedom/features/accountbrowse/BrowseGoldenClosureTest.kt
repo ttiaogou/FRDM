@@ -248,6 +248,34 @@ class BrowseGoldenClosureTest {
     }
 
     @Test
+    fun personalDynamicReturnToOriginalProfileUsesForwardExitNotAnotherTab() {
+        val window = WindowRef("com.immomo.momo", "Profile", 2L, 14)
+        val viewport = ScreenRect(0, 100, 700, 1400)
+        val profile = NearbyObservation(window, NearbyPage.Profile(6, viewport, false))
+        val dynamic = NearbyObservation(window, NearbyPage.Dynamic(viewport, true))
+        for (fact in listOf(ActionDispatchFact.COMPLETED, ActionDispatchFact.UNKNOWN)) {
+            val visit = PersonalDynamicVisit(8L, { 100L }, Random(17))
+            val tab = (visit.advanceOwned(profile) { "tab" } as PersonalDynamicVisit.Step.Dispatch).action
+            assertTrue(visit.settleOwned(tab, ActionDispatchFact.COMPLETED))
+            val back = (visit.advanceOwned(dynamic) { "dynamic-back" } as PersonalDynamicVisit.Step.Dispatch).action
+            assertTrue(visit.settleOwned(back, fact))
+            assertFalse(visit.confirmIntermediateProfileReturn(profile.copy(window = window.copy(windowId = 15))))
+            if (fact == ActionDispatchFact.UNKNOWN) {
+                assertFalse(visit.confirmIntermediateProfileReturn(profile))
+                assertEquals(PersonalDynamicVisit.Stage.WAIT_RETURN, visit.stage)
+            } else {
+                assertTrue(visit.confirmIntermediateProfileReturn(profile))
+                val exit = (visit.advanceOwned(profile) { "profile-exit" } as PersonalDynamicVisit.Step.Dispatch).action
+                assertEquals(NearbyActionKind.BACK, exit.kind)
+                assertTrue(exit.profileExitAfterDynamic)
+                assertTrue(exit.matches(profile))
+                assertFalse(exit.copy(profileExitAfterDynamic = false).matches(profile))
+                assertFalse(exit.matches(dynamic))
+            }
+        }
+    }
+
+    @Test
     fun nearbyThresholdAndFooterAreExact() {
         for (count in listOf(null, 0, 4, 5, 6, 21)) {
             val f = NearbyFixture()

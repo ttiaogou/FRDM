@@ -609,6 +609,54 @@ class MomoIdentityProfileRecoveryTest {
     }
 
     @Test
+    fun personalDynamicVisitCommandsStayBoundToOriginalIdentityCaptureAndLease() {
+        val ownership = TaskCoordinator(UiOperationOwnershipCoordinator())
+        val privateLease = requireNotNull(ownership.tryAcquire("AI_REPLY_PRIVATE_MESSAGES", 1L))
+        val capture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)
+        val win = WindowRef("com.immomo.momo", "Profile", 3L, 91)
+        val bounds = ScreenRect(0, 200, 700, 1200)
+        var now = 100L
+        assertTrue(capture.beginPersonalVisit(win, privateLease, { now }, kotlin.random.Random(7)))
+        capture.profileReadCompleted = true
+        val first = requireNotNull(capture.personalVisit)
+        val page = com.freedom.features.nearbybrowse.NearbyObservation(win,
+            com.freedom.features.nearbybrowse.NearbyPage.Profile(6, bounds, false))
+        val step = first.plan(page, privateLease) { "personal-visit-tab" }
+            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch
+        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.DYNAMIC_TAB, step.action.kind)
+        assertFalse(first.permits(page, step.action.id, privateLease))
+        assertTrue(first.reserve(step.action, now))
+        assertTrue(first.permits(page, step.action.id, privateLease))
+        assertFalse(first.permits(page, "other-command", privateLease))
+        assertFalse(first.permits(page.copy(window = win.copy(windowId = 92)), step.action.id, privateLease))
+        assertFalse(first.permits(page.copy(window = win.copy(generation = 4L)), step.action.id, privateLease))
+        assertFalse(capture.reserveProfileBack("competing-back"))
+        assertFalse(first.settle(step.action.copy(id = "late"), ActionDispatchFact.COMPLETED))
+        assertTrue(first.settle(step.action, ActionDispatchFact.COMPLETED))
+        assertFalse(first.settle(step.action, ActionDispatchFact.COMPLETED))
+        val dynamic = page.copy(page = com.freedom.features.nearbybrowse.NearbyPage.Dynamic(bounds, true))
+        val back = (first.plan(dynamic, privateLease) { "personal-visit-back" }
+            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, back.kind)
+        assertTrue(first.reserve(back, now))
+        val greetingsLease = requireNotNull(ownership.transfer(privateLease, "AI_REPLY_RECEIVED_GREETINGS"))
+        assertFalse(first.permits(dynamic, back.id, greetingsLease))
+        capture.resetProfileCapture()
+        assertNull(capture.personalVisit)
+        assertTrue(capture.beginPersonalVisit(win, greetingsLease, { now }, kotlin.random.Random(7)))
+        val second = requireNotNull(capture.personalVisit)
+        assertNotSame(first, second)
+        assertNull(second.pending)
+        assertEquals(com.freedom.features.nearbybrowse.PersonalDynamicVisit.Stage.PROFILE, second.execution.stage)
+        assertFalse(second.settle(back, ActionDispatchFact.UNKNOWN))
+        val unknown = page.copy(page = com.freedom.features.nearbybrowse.NearbyPage.Profile(null, null, false))
+        val skip = (second.plan(unknown, greetingsLease) { "personal-visit-skip" }
+            as com.freedom.features.nearbybrowse.PersonalDynamicVisit.Step.Dispatch).action
+        assertEquals(com.freedom.features.nearbybrowse.NearbyActionKind.BACK, skip.kind)
+        assertNull(second.execution.dynamicTarget)
+    }
+
+    @Test
     fun profileReturnReservationNeverConsumesAttemptOrAcceptsOldVisitCallback() {
         val privateCapture = MomoInboxIdentityCaptureState.ProfileCapture(6000L)
         val greetingCapture = MomoInboxIdentityCaptureState.ProfileCapture(5000L)

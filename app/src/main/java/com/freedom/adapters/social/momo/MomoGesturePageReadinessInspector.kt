@@ -34,7 +34,8 @@ internal class MomoGesturePageReadinessInspector(
         observedOwnedChildPage: Boolean = false,
         allowLocationReturn: Boolean = false,
         ownedBrowseCommentSheet: Boolean = false,
-        nearbyTargetConfirmed: Boolean = false
+        nearbyTargetConfirmed: Boolean = false,
+        personalVisitCommandConfirmed: Boolean = false
     ): TargetAppPageReadiness {
         val packageName = safeString { root.packageName?.toString().orEmpty() }
         if (packageName != targetPackage) {
@@ -113,6 +114,13 @@ internal class MomoGesturePageReadinessInspector(
         if (ownedBrowseCommentSheet && mode == RunMode.ACCOUNT_BROWSE &&
             currentActivity == MomoAppDescriptor.FEED_IMAGE_BROWSER_ACTIVITY_CLASS
         ) return TargetAppPageReadiness(true, "AccountBrowse: verified owned image comment sheet")
+
+        // Only the exact parent-owned personal-visit command can use this capability.
+        // All independent popup and active-window checks above still apply.
+        if (mode == RunMode.AI_REPLY && personalVisitCommandConfirmed) {
+            return TargetAppPageReadiness(true, "AI Reply: exact owned personal visit command",
+                transactionChildWindowConfirmed = true)
+        }
 
         // Explicit media capability only; never grant generic AI_REPLY album access.
         // All existing popup and independent-window checks above still apply.

@@ -1,5 +1,8 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-E2 三来源动态执行接线（CI_PENDING / 设备 NOT_RUN）
+- 基线 `a2fab2c5ab1c44b85cc252de8f9d2b6b08c7fd77`，E1 CI 47639128752 SUCCESS。原两 AI 身份访问在共同 ID 读终态后接 PersonalDynamicVisit 与 submitPersonalVisitAction，原 lease/实际窗口/唯一 pending 及原返回确认保留；附近不采 ID。动态子页精确命令复用原统一 READY 能力，普通 AI 动态页不放行；原窗口同一资料页的实际后续退出复用共同实现。原 B01/B02 支撑及 B03 增加正负用例，不改原断言。当前 CI、真机及集中退化待验；已知数量但标签不可操作的有界定位缺实际节点证据，暂保留 Blocked。详见 STG §6.7。
+
 ## STG-E1 个人动态平台动作执行共用（CI_PENDING / 设备 NOT_RUN）
 - 基线 `ceb8ce8c447e1cc2a57fd97d178bb32d6d17c5fb`，D CI 47637971835 SUCCESS。原附近动作构造/实际手势/回执迁移至现有 MomoSocialAdapter.submitPersonalVisitAction；附近实际切流，父事务与统一门禁不变。原回归/架构检测继续执行，未改原断言。E2 尚未开始接 AI 两调用方；需保留原身份与返回证明、独立访问命令及精确写权。详见 STG §6.6。
 

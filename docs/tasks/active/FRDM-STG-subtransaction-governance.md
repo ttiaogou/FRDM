@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：STG-B1/B2/C/D CI SUCCESS，真机待验；STG-E1 共用平台动作执行已实施，E2 待接入，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-B1/B2/C/D/E1 CI SUCCESS，真机待验；STG-E2 三来源动态执行接线已实施，当前 CI/真机待验；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -129,7 +129,7 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 | B | B1/B2 CI SUCCESS | 47631237404、47634370840；G11 设备待验，不核销 |
 | C | CI SUCCESS | [47636204638](https://github.com/ttiaogou/FRDM/actions/runs/47636204638)；真机/集中退化待验 |
 | D | CI SUCCESS | [47637971835](https://github.com/ttiaogou/FRDM/actions/runs/47637971835)；真机/集中退化待验 |
-| E | E1 实施，E2 待施工 | 原附近动作执行迁至 MomoSocialAdapter.submitPersonalVisitAction；E2 接 AI 原身份、访问实例、精确命令与返回证明，未完成 |
+| E | E1 CI SUCCESS；E2 实施待验 | E1 47639128752；两 AI 身份访问接入同一 PersonalDynamicVisit / submitPersonalVisitAction、原 lease 与目的地；受限未验证事项见 §6.7 |
 | F | 待施工 | 四路径与准入分层 |
 | G | 待施工 | 卡片/动态/其他门禁逐项裁决 |
 | H | 待施工 | 旧链退役及集中回归 |
@@ -219,6 +219,13 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 - D CI [47637971835](https://github.com/ttiaogou/FRDM/actions/runs/47637971835) SUCCESS。原 NearbyBrowseModeRuntimeAdapter.dispatch 内的手势构造、实际调用及终态回执迁移到既有 MomoSocialAdapter.submitPersonalVisitAction；原附近模式实际切流，AppCompositionRoot 原注入位置接线。保持原 USER_TAP/NAVIGATION_ENTRY、DYNAMIC_TAB/NAVIGATION_TAB、VerticalSwipe 的参数/设置、统一 submitNearbyReturn→submitPageReturn、最终当前窗口/目标/原命令的检查及父 settle。原附近 adapter 仍持有 run/lease/唯一 pending/触摸取消、观察与列表结果，不另建执行器或状态中心。
 - E2 尚未完成：两个 AI 入口原来读 ID 即进入返回；必须接入独立 PersonalDynamicVisit、同一访问原窗口/租约和精确 pending 命令、实际个人动态页面路由及返回原招呼列表/原聊天证明。普通 AI 模式不能泛化为个人动态写权；必须消费当前动作且保留 overlay、旧回执隔离和原 profile-return 重检。不得改变现有 dialog.h 特例或把缺失/冲突 ID 宣称已验证。E1 不声称三个业务已经接入。
 - 本次未改指纹、手势算法/参数、业务阈值、既有测试或安全断言；原 B03 与架构检查继续保护附近行为。当前 CI/设备待验，下一步 E2。
+
+### 6.7 STG-E2 三来源执行接线（基线 `a2fab2c5ab1c44b85cc252de8f9d2b6b08c7fd77`）
+
+- E1 CI [47639128752](https://github.com/ttiaogou/FRDM/actions/runs/47639128752) SUCCESS。C 的共同 ID 读取在新鲜已确认资料页的终态读取中捕获原 task lease 与窗口，在原 ProfileCapture 中建立独立 PersonalDynamicVisit 访问及唯一待执行命令。直接招呼、私聊和招呼详情补采分别沿原 owner 接入，不改变原 ID 解析、过滤、归档、冲突与缓存裁决。附近从原父任务接入，无 ID parser 或 ID 上滑调用。
+- 两 AI 调用方原返回入口在 ID 完成后委托 advanceAiPersonalVisit，使用 D 原唯一算法、E1 原 submitPersonalVisitAction。仅精确当前 pending command、原 lease、真实资料/动态源、同窗口结构、无当前触摸且通过原 READY/overlay/最终手势门禁可写；普通 AI 动态页不授予通用能力。现有 route 消费已归属动态页，原聊天/列表回归观察确认实际目的地，receipt 不代表返回/身份/回复完成。原独立 profile dialog 检查及非终态身份返回路径保留；浏览期出现遮挡仍受控等待。
+- 共同 PersonalDynamicVisit 支持实际同一原窗口内、已完成动态返回后正向观察到未选动态的资料页时的一次后续 profile BACK；不重复浏览，不以 UNKNOWN 或异窗证明前进。仍用原返回组件定位与原父确认。两 AI 的 BACK 复用原 source/popup 检查、重试门槛，动态返回使用同一共享动态投影而非 ID 自证。
+- 现有 B01/B02 支撑文件追加访问实例/精确命令/旧租约/重置/未知数量测试；B03 追加中间资料页实际后续退出及 UNKNOWN/异窗拒绝，原断言保留。当前 CI/退化及真机待验，不能核销。限制：新动态窗口缺原归属证据不允许接管；已知数量>5但动态标签不可安全点击时仍按共享 Blocked 只读重检，尚未证明 ID 上滑后标签需要额外局部搜索的实际结构/安全滚动方向；不得虚构节点或扩大写权。E2 是否可正式阶段验收需结合 CI、真机及该缺口裁决；不宣称三来源真机闭环已通过。
 
 ## 7. Codex 工作入口（直接使用）
 

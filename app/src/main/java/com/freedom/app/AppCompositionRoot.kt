@@ -849,7 +849,8 @@ internal class AccessibilityServiceDependencies internal constructor(
             browseCommentScope = { commandId, observation ->
                 accountBrowseWorkflow.imageCommentReadinessScope(commandId, observation)
             },
-            onCycleLog = ::recordCycleLog
+            onCycleLog = ::recordCycleLog,
+            isPersonalVisitTouchActive = { touchInteractionMonitor.snapshot().interactionActive }
         )
     }
     val momoSocialAdapter: MomoSocialAdapter by momoSocialAdapterDelegate
