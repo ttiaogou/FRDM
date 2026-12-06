@@ -47,12 +47,21 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
-## NB-R5 附近专项综合工程验收（CI SUCCESS / DEVICE NOT_RUN）
+## NB-R5 真机部分验收与独立退化验证（CI_PENDING）
+
+- 用户提供原 ZIP SHA-256 `166e2160069467e066b00899e4ec80262950f489f320d0bb3c59d71b4c15f0ee`；其中三次运行分别为较早附近（176事件）、公共动态（1838事件）、最新附近（1836事件）。最新 run `1796538666277-8edebf00` 169450ms，实际 7 轮启动、6 次选人、5 次点击完成、4 次 PROFILE 归属；正常闭环 seq35/74/85/96/116/117(动态3)/130/131/144/145/146。55、3922、33 三次动态选入 seq228/868/1456，分别 16/5/12 次滑动完成；不以取消、未关联返回或用户停止认定动态到底。混排候选 seq74/182 等有精确 unsafeEntryRows 数量和选区。无安装包SHA证明，不据此提升整体 DEVICE_ACCEPTED/PROTECTED。
+- 反证：seq1142→1150→1158→1161 为自身点击误入 QuickChatVideoOrderRoomActivity，无安全返回组件；1197 返回无唯一来源，不能计自动恢复。incident-1158、587、651 有精确关联截图与节点树，1161 节点有效但截图 PLATFORM_CAPTURE_UNAVAILABLE，1913 旧窗失效拒绝两类取证；其余多处缺现场，不据局部成功宣称全覆盖。底部判断用户单独优化，速聊误入及公共动态不在本次防退化施工。
+- 独立单点退化在本地隔离 Kotlin/JVM 副本实际编译运行，未推送退化生产源码；固定 HEAD `4c4303c62a86d673002a4fe60f108e9bf5d7043c`。生产 NearbyBrowseRuntime 全部非注释代码规范化长度17108/FNV1a c8a6cc11、6个既有附近测试及 fixture 10331/09f9db46；MomoPageInspector 的 NearbyNode/nearbyNodeLabel/projectNearbyPage 5022/e57ab78e、既有投影测试非 footer 前缀7345/5ab52eb7 均与远端规范化内容一致。仅替代平台/诊断传输依赖，独立执行生产业务/投影代码及原断言，不是完整 Android Gradle/CI、设备或底部识别验收。
+- M01 固定首项、M02 未知列表滚动仍选人、M03 混淆导航ID、M04 反转动态数量条件、M05 动态完成后停止、M06 提前确认返回、M07 将ADMITTED视为完成、M08 绕过READY、M09 重复派发、M10 触摸丢弃访问：原6用例基线6/6，10/10退化被拦截。M11 丢入口标签、M12 允许风险行、M13 全页黑名单、M14 排除年龄图标、M15 允许裁剪行、M16 忽略遮挡：原投影前缀基线通过，6/6退化被拦截；未修改或注入 footer 识别算法。
+- M17 保留上一轮选区、M18 未知动态滑动后退出访问：原6用例在两项退化下均6/6（SURVIVED）。既有 BrowseGoldenClosureTest.nearbyReturnAdmissionIsNotExecutionOrDestination 保留全部原断言，追加低数量返回后新一轮不同候选、进入动态55、UNKNOWN滑动后的原窗续接/新命令/连续滚动；同一基线重跑6/6，两项退化各1项断言失败，最终18/18 KILLED。独立测试范围内未发现其余幸存退化；不宣称全生产变异覆盖。
+- 仅修改现有 B03 用例、原证据映射及两份治理文档，无新增/删除文件、生产代码/底部算法不变。新完整CI待执行；NB-DEVICE-001保持VERIFY_PENDING，不核销。
+
+## NB-R5 附近专项原工程验收基线（历史 CI SUCCESS）
 
 - 初始基线 `89210c76ac3859f289d92b16e5f12a5e56de2c18`，最终生产基线 [`2a961467451bef2a983530356c17adb006237a04`](https://github.com/ttiaogou/FRDM/commit/2a961467451bef2a983530356c17adb006237a04)；R1 `6045b67`、R2 `704f6ea`、R3 `61efc91`、R4 `6c2da9f` 及 R4 架构返工 `2a96146` 共五次提交、19 个既有文件，无新增/删除文件。原三条黄金入口及 B03/B05 既有文件、规范、公共动态业务行为未重建或放宽。
 - 工程证据：[R1 47613577720](https://github.com/ttiaogou/FRDM/actions/runs/47613577720)、[R2 47614197869](https://github.com/ttiaogou/FRDM/actions/runs/47614197869)、[R3 47615235842](https://github.com/ttiaogou/FRDM/actions/runs/47615235842) SUCCESS；[R4 初次 47616716135](https://github.com/ttiaogou/FRDM/actions/runs/47616716135) 架构 4 项失败，原协调器收回生命周期判断并删除未登记诊断类型，未改检测。[最终 CI 47617704108](https://github.com/ttiaogou/FRDM/actions/runs/47617704108) SUCCESS：Group 1 307 项通过、Groups 2–3 通过、Freedom/OCR 双 APK 构建通过；CodeQL 与正式发布依 PP-DEV 条件 SKIPPED。候选产物及测试报告已上传，非正式交付。
 - R1：共用正向行识别不变，保留精确入口标志，整行排除直播/聊天室及裁剪边缘；原三份结构复算为 6/3/4 个安全候选，不等同真机。R2：原账本关联业务 commandId、平台 actionId 与来源窗，首次子窗同 Activity/窗口代次续接。R3：原统一组件返回事务处理已证实误入页面；实际直播/聊天室无已证实返回组件仍为只读恢复。R4：同一扫描数量及安全区域、导航关联、动态数量、归属、返回决策进入原观测链；故障生产窗口、代次和租约在原 ingress 复核，同触发序号关联截图/无文本节点树，缺失或过期拒绝，不借用新现场。原容量/唯一导出保留。
-- B03 原浏览入口的附近用例、原 MomoDynamicDetailFingerprintPolicyTest、InputEventObservationTest、RunSessionLifecycleProtectionTest、RunDiagnosticsStabilityTest 及既有滚动槽位测试承载自动化证据；未独立执行退化注入或真实 Android 设备测试，不据 CI 宣称 DEVICE_ACCEPTED/PROTECTED。
+- B03 原浏览入口的附近用例、原 MomoDynamicDetailFingerprintPolicyTest、InputEventObservationTest、RunSessionLifecycleProtectionTest、RunDiagnosticsStabilityTest 及既有滚动槽位测试承载自动化证据；该工程基线时独立退化及设备尚未执行，后续证据见上节；不据 CI 宣称 DEVICE_ACCEPTED/PROTECTED。
 - NB-DEVICE-001 继续 VERIFY_PENDING：用同生产基线候选 APK 检查普通/直播/聊天室混排、>5 动态进入、≤5 跳过、精确「已加载全部」后单次组件返回附近列表、暂态遮挡和触摸恢复；若实际出现故障，导出原 ZIP 核对触发序号、窗口代次、截图、节点树、选区/关联/动态决策及缺失原因。真实直播/聊天室退出需进一步节点证据，资源/时效限制仍可能拒绝取证；公共动态故障不在本次范围。不核销。
 - R5 仅治理文档更新，生产及测试源码不变；工程 CI 绑定上述实际已验证生产 SHA，而非文档更新 SHA。无需为刷新台账重复触发验收循环，后续以真机原始证据裁决。
 

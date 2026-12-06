@@ -519,6 +519,7 @@
     ],
     "BrowseGoldenClosureTest": [
       "nearbyRandomVisitAndReturnClosure",
+      "nearbyReturnAdmissionIsNotExecutionOrDestination",
       "nearbyThresholdAndFooterAreExact",
       "nearbyWriteAndReturnRemainBoundToCurrentRound",
       "nearbyUnknownEntryAndTabRecoverFromFreshOwnedPage",

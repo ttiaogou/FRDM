@@ -159,7 +159,28 @@ class BrowseGoldenClosureTest {
             f.noAction()
             assertEquals(1, f.diagnostics.count { it.result == "NEARBY_RETURN_CONFIRMED" })
             assertEquals(1, f.actions.count { it.kind == NearbyActionKind.BACK })
-            f.step(NearbyActionKind.LIST_SCROLL)
+            val nextScroll = f.step(NearbyActionKind.LIST_SCROLL)
+            if (count <= 5) {
+                // A new round must select from the new viewport, not the previous visit.
+                val nextTarget = ScreenRect(170, 600, 490, 710)
+                f.list(listOf(nextTarget))
+                assertTrue(f.settle(nextScroll))
+                val nextTap = f.step(NearbyActionKind.USER_TAP)
+                assertEquals(nextTarget, nextTap.bounds)
+                assertTrue(nextTap.id != tap.id)
+                assertTrue(f.settle(nextTap))
+                f.attachProfile(nextTap, 55)
+                assertTrue(f.settle(f.step(NearbyActionKind.DYNAMIC_TAB)))
+                f.dynamic(false)
+                val uncertain = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+                assertTrue(f.settle(uncertain, ActionDispatchFact.UNKNOWN))
+                f.noAction()
+                val resumed = f.step(NearbyActionKind.DYNAMIC_SCROLL)
+                assertTrue(resumed.id != uncertain.id)
+                assertEquals(f.child, resumed.window)
+                assertTrue(f.settle(resumed))
+                f.step(NearbyActionKind.DYNAMIC_SCROLL)
+            }
         }
     }
 
