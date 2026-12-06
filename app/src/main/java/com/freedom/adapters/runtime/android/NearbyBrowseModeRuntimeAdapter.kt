@@ -3,18 +3,9 @@ package com.freedom.adapters.runtime.android
 import com.freedom.application.runtime.EntryPageObservationRetry
 import com.freedom.core.accessibility.api.AccessibilityGateway
 import com.freedom.core.accessibility.api.ActionDispatchFact
-import com.freedom.core.accessibility.api.GestureFeedbackIntent
-import com.freedom.core.accessibility.api.GestureSubmission
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.core.accessibility.events.AccessibilityEventType
 import com.freedom.core.accessibility.events.SelfNavigationTransition
-import com.freedom.core.accessibility.gesture.GestureExecutionListener
-import com.freedom.core.accessibility.gesture.GestureExecutionResult
-import com.freedom.core.accessibility.gesture.GestureIntent
-import com.freedom.core.accessibility.gesture.GestureIntentRequest
-import com.freedom.core.accessibility.gesture.GestureTerminalReceipt
-import com.freedom.core.accessibility.gesture.VerticalSwipeDirection
-import com.freedom.core.accessibility.gesture.toGestureCoordinateContext
 import com.freedom.features.nearbybrowse.NearbyAction
 import com.freedom.features.nearbybrowse.NearbyActionKind
 import com.freedom.features.nearbybrowse.NearbyBrowsePort
@@ -38,8 +29,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
     private val port: NearbyBrowsePort,
     gateway: () -> AccessibilityGateway,
     gestures: () -> GestureApi,
-    private val submitReturn: (NearbyAction, () -> Boolean, () -> Boolean, (ActionDispatchFact) -> Unit) -> GestureSubmission,
-    private val swipeDurationMs: () -> Long,
+    private val submitVisitAction: (NearbyAction, () -> Boolean, () -> Boolean, (ActionDispatchFact) -> Unit) -> Unit,
     private val isReady: () -> Boolean,
     private val isTouchActive: () -> Boolean,
     private val nowMs: () -> Long,
@@ -125,51 +115,10 @@ internal class NearbyBrowseModeRuntimeAdapter(
             finish(ActionDispatchFact.NOT_DISPATCHED)
             return
         }
-        if (action.kind == NearbyActionKind.BACK) {
-            // Use the existing page-return transaction, including its last-moment
-            // component re-location and physical gesture terminal receipt.
-            runCatching {
-                submitReturn(action, ::current, {
-                    current() && canWrite() && port.observe()?.let(action::matches) == true
-                }, ::finish)
-            }.onFailure { finish(ActionDispatchFact.UNKNOWN) }
-            return
-        }
-        val bounds = action.bounds
-        val context = gestures.captureContext(action.window, accessibilityGateway.displayMetrics().toGestureCoordinateContext())
-        if (bounds == null || bounds.isEmpty || context == null) {
-            finish(ActionDispatchFact.NOT_DISPATCHED)
-            return
-        }
-        val intent = when (action.kind) {
-            NearbyActionKind.USER_TAP -> GestureIntent.Tap(bounds, bounds, 90L,
-                feedbackIntent = GestureFeedbackIntent.NAVIGATION_ENTRY)
-            NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
-                feedbackIntent = GestureFeedbackIntent.NAVIGATION_TAB)
-            NearbyActionKind.BACK -> return // handled by the shared return transaction above
-            else -> {
-                val duration = swipeDurationMs()
-                if (duration <= 0L) {
-                    finish(ActionDispatchFact.NOT_DISPATCHED)
-                    return
-                }
-                GestureIntent.VerticalSwipe(bounds, VerticalSwipeDirection.UP, duration)
-            }
-        }
-        val receipt = GestureTerminalReceipt(action.id, ::current)
-        val request = GestureIntentRequest(action.id, intent, "附近浏览", context)
-        val submission = runCatching {
-            gestures.execute(request, object : GestureExecutionListener {
-                override fun isDispatchTargetCurrent(commandId: String): Boolean =
-                    receipt.isPending(commandId) && canWrite() && accessibilityGateway.isWindowCurrent(action.window) &&
-                        port.observe()?.let(action::matches) == true
-
-                override fun onResult(result: GestureExecutionResult) {
-                    if (receipt.claimResult(result)) finish(result.dispatchFact)
-                }
-            })
-        }.getOrDefault(GestureSubmission.REJECTED)
-        if (receipt.claimSubmission(submission)) finish(submission.dispatchFact)
+        submitVisitAction(action, ::current, {
+            current() && canWrite() && accessibilityGateway.isWindowCurrent(action.window) &&
+                port.observe()?.let(action::matches) == true
+        }, ::finish)
     }
 
     private fun recordDispatchFault(action: NearbyAction) {

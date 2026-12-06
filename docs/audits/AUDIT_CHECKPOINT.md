@@ -1,5 +1,8 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-E1 个人动态平台动作执行共用（CI_PENDING / 设备 NOT_RUN）
+- 基线 `ceb8ce8c447e1cc2a57fd97d178bb32d6d17c5fb`，D CI 47637971835 SUCCESS。原附近动作构造/实际手势/回执迁移至现有 MomoSocialAdapter.submitPersonalVisitAction；附近实际切流，父事务与统一门禁不变。原回归/架构检测继续执行，未改原断言。E2 尚未开始接 AI 两调用方；需保留原身份与返回证明、独立访问命令及精确写权。详见 STG §6.6。
+
 ## STG-D 个人动态访问执行迁移（CI_PENDING / 设备 NOT_RUN）
 - 基线 `58ad702cc4bc49f015b2335d675588c1a2cff352`，C CI 47636204638 SUCCESS。现有 NearbyBrowseRuntime.kt 提取 PersonalDynamicVisit，原附近主事务实际切流；每访问独立采样、阶段、回执/返回等待，父保留唯一 pending、选择、导航归属、实际列表确认及诊断。原随机/阈值/无进展/互关/底部/12s 等待、手势、平台及指纹不变。原 B03 补共享实例独立性测试，原断言保留。E 尚未接入私聊/招呼。当前 CI、退化、真机待验，NB-DEVICE-001 不核销。详见 STG §6.5。
 

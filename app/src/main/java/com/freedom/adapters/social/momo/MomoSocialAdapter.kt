@@ -672,6 +672,64 @@ internal class MomoSocialAdapter(
             null -> MomoNavigationController.ReturnSource.PROFILE
         }
 
+    /**
+     * Common platform executor for a parent's exact visit command. The caller retains
+     * ownership, pending-command settlement and destination verification; this method
+     * only uses the original physical gesture channel and fresh target evidence.
+     */
+    internal fun submitPersonalVisitAction(
+        action: NearbyAction,
+        ownerCurrent: () -> Boolean,
+        sourceCurrent: () -> Boolean,
+        onResult: (ActionDispatchFact) -> Unit
+    ) {
+        if (!ownerCurrent() || !accessibilityGateway.isWindowCurrent(action.window)) {
+            onResult(ActionDispatchFact.NOT_DISPATCHED)
+            return
+        }
+        if (action.kind == NearbyActionKind.BACK) {
+            runCatching { submitNearbyReturn(action, ownerCurrent, sourceCurrent, onResult) }
+                .onFailure { if (ownerCurrent()) onResult(ActionDispatchFact.UNKNOWN) }
+            return
+        }
+        val bounds = action.bounds
+        val context = gesturePolicy.captureContext(action.window,
+            accessibilityGateway.displayMetrics().toGestureCoordinateContext())
+        if (bounds == null || bounds.isEmpty || context == null) {
+            onResult(ActionDispatchFact.NOT_DISPATCHED)
+            return
+        }
+        val intent = when (action.kind) {
+            NearbyActionKind.USER_TAP -> GestureIntent.Tap(bounds, bounds, 90L,
+                feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_ENTRY)
+            NearbyActionKind.DYNAMIC_TAB -> GestureIntent.Tap(bounds, bounds, 90L,
+                feedbackIntent = com.freedom.core.accessibility.api.GestureFeedbackIntent.NAVIGATION_TAB)
+            NearbyActionKind.BACK -> return // existing shared return transaction above
+            else -> {
+                val duration = loadFeedGestureProfile().durationMillis
+                if (duration <= 0L) {
+                    onResult(ActionDispatchFact.NOT_DISPATCHED)
+                    return
+                }
+                GestureIntent.VerticalSwipe(bounds, VerticalSwipeDirection.UP, duration)
+            }
+        }
+        val receipt = GestureTerminalReceipt(action.id, ownerCurrent)
+        val request = GestureIntentRequest(action.id, intent, "附近浏览", context)
+        val submission = runCatching {
+            gesturePolicy.execute(request, object : GestureExecutionListener {
+                override fun isDispatchTargetCurrent(commandId: String): Boolean =
+                    receipt.isPending(commandId) && ownerCurrent() &&
+                        accessibilityGateway.isWindowCurrent(action.window) && sourceCurrent()
+
+                override fun onResult(result: com.freedom.core.accessibility.gesture.GestureExecutionResult) {
+                    if (receipt.claimResult(result)) onResult(result.dispatchFact)
+                }
+            })
+        }.getOrDefault(GestureSubmission.REJECTED)
+        if (receipt.claimSubmission(submission)) onResult(submission.dispatchFact)
+    }
+
     internal fun submitNearbyReturn(
         action: NearbyAction,
         ownerCurrent: () -> Boolean,

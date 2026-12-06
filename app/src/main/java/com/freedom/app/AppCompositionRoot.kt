@@ -1227,10 +1227,9 @@ internal class AccessibilityServiceDependencies internal constructor(
             port = { momoSocialAdapter.observeNearbyPage() },
             gateway = { accessibilityGateway },
             gestures = { gesturePolicy },
-            submitReturn = { action, ownerCurrent, sourceCurrent, result ->
-                momoSocialAdapter.submitNearbyReturn(action, ownerCurrent, sourceCurrent, result)
+            submitVisitAction = { action, ownerCurrent, sourceCurrent, result ->
+                momoSocialAdapter.submitPersonalVisitAction(action, ownerCurrent, sourceCurrent, result)
             },
-            swipeDurationMs = { momoSocialAdapter.loadFeedGestureProfile().durationMillis },
             isReady = { runSessionCoordinator.isRuntimeReady(RunMode.NEARBY_BROWSE) },
             isTouchActive = { touchInteractionMonitor.snapshot().interactionActive },
             nowMs = SystemClock::uptimeMillis,
