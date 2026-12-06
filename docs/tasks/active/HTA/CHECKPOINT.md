@@ -326,3 +326,20 @@
 
 - `stabilizeConfirmedChatList` (`business/.../AiReplyPageStability.kt:11–56`) 当前只由 `MomoPageObservationCoordinator.stabilizeIncomingPageSnapshot` (`:141`) 实际生产调用；它跨短暂UNKNOWN时不拷贝旧节点，只在包/activity/window generation、message-tab锚点路径、选中bubble和当前可见RecyclerView viewport仍相等时把新样本归类为CHAT_LIST。Activity相等是当前额外条件，P1/P2可针对同一真实窗口代次与完整当下结构/viewport证明迁移，不能降为只看Activity或复用旧坐标/节点路径；单测 `BusinessMessageSessionProtectionTest.AiReplyPageStabilityTest` 约1722–1784要求错Activity/窗/锚点/视口继续拒绝，迁移正负例需保持。
 - `MomoInboxPageRecognizer` (`business/.../MomoInboxPageRecognizer.kt`) 是已读snapshot `pageKind` 到私聊流程本地四态枚举的简单只读投影，生产在 `AiReplyObservationRuntime.kt:385,2134,3067–3068,5563` 使用且无Android/抓取/租约能力；若P2要删，逐点直接消费现有 `ChatPageKind` 并保留UNKNOWN/错页分支、清理测试enum fixture，不能新增替代router。`MomoReceivedGreetingsPageRecognizer`则由runtime line402以现有Adapter `ReceivedGreetingsPageArrivalStatus` closure提供结构状态，保留read-only contract和异常转UNKNOWN，不能将人工页面状态判定迁成runtime自行扫描。二者不相互替代，也不自动授予主准入。
+
+
+### P0/B9 OCR 支撑与插件注册增量核验（2026-12-06）
+
+- `OcrPerformanceDiagnostics` / `OcrSlowCallObservation` (`ocr-plugin-api/.../OcrPerformanceDiagnostics.kt:4–80`) 是宿主 `OcrManager.kt:338–346,392,593`、插件 `OcrPluginService.kt:98–99,536–540`共享的观测格式/单次慢调用令牌；AIDL缺字段显示 `UNAVAILABLE`，series长度2048及样本数16/shape维度8有界，late callback与完成调用不会重复报慢。`app/src/test/.../OcrProtectionTest.kt:1557+`保护旧插件缺字段、非数字内容和上限。KEEP独立跨APK观测合同，不授予识别或重试准入。
+- `OcrEngineRecoveryGuard` (`ocr-plugin/.../runtime/OcrEngineRecoveryGuard.kt:9–95`) 由 `OcrPluginService.kt:343–...`与`armEngineRecoveryWatchdog`链构造；`OcrPluginRuntimeProtectionTest.kt:247+`覆盖冷载入/推理预算、硬退出、释放失败一次性升级、完成后不再升级。它与推理deadline及native清理共同保障插件进程回收；KEEP，无HTA业务准入职责。
+- `OcrPluginDiagnosticRelay` (`.../OcrPluginDiagnosticRelay.kt:15–113`) 由service、`OcrModelManager`、`OcrEngineHolder`、ORT engine通过同一`as Log`别名调用；request FD以nonblocking atomic frame写入、有界wire记录并确保journal/FD finally释放。没有日志请求则普通Android日志继续、管道失败只丢诊断，不阻塞OCR或watchdog。KEEP诊断传输与并发隔离，无重复业务存储中心。
+- `OpenCVUtils.init` (`ocr-plugin/.../OpenCVUtils.kt:16–68`) 的唯一生产调用由`OcrEngineHolder.kt:12,72`初始化native engine时触发；官方`OpenCVLoader.initLocal`失败保留ABI/native library诊断并以原因为cause抛出。只做进程内一次性OpenCV加载，不参与识别结果/业务准入。KEEP原生依赖初始化与可诊断失败。
+- `ocr-plugin/src/main/AndroidManifest.xml:12–36` 注册受`com.freedom.permission.BIND_OCR_PLUGIN`保护的exported wake Activity和OCR service；service同时声明AutoJS `org.autojs.plugin.PADDLE_OCR`及Freedom `com.freedom.ocr.action.BIND_OCR_PLUGIN`。结合宿主`PluginManager.kt:41–105,208+`的显式Freedom bind、`OcrPluginHost.kt:944+`对旧action的兼容说明及镜像AIDL检测(`verify_boundaries.py:541–556`)，属B-36真实外部合同，KEEP/BLOCKED独立移除，不能用宿主当前主要调用路径推断AutoJS旧action已退役。
+- 本组覆盖5条之前标记PARTIAL的文件，全文读取并核对生产/测试/manifest或架构引用；不改变源码、不核销整个B-36或插件面其余PARTIAL。P0全量入口数仍按463/463记载，剩余未解释项仍开放。
+
+
+### P0/B9 OCR 推理解析与检测接口全文/调用链增量（2026-12-06）
+
+- `DetectionEngine` (`ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt:25–88`) 以唯一定义同时暴露Bitmap入口和Mat入口：Paddle SDK的`OCREngine.runWithOwnedMat`传入逐图片`detMaxSideLimit`到`:105`，然后由该Mat overload调用`DetPreprocessor`→`ORTSessionManager.runDetection`→原`DBPostProcessor`。结果携带shape和分阶段耗时供`OCREngineResult`/service diagnostics。全模块未见直接测试构造DetectionEngine，覆盖目前来自`OcrPluginRuntimeProtectionTest`对单图跨检测/识别总deadline和尺寸limit、`OcrEngine`流水线；算法及两个入口职责不同，不合并/不退役。
+- `ModelConfig.parse` (`ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt:10–94`) 唯一生产caller为`OCREngine`构建时`:44`读识别模型字典。它只接受绝对普通文件或asset，统一换行，要求`PostProcess`下有`character_dict`，拒绝空字典并按YAML单/双引号规则解析、补空格字符；错误统一包装`OCRError.ConfigParseFailed`。全仓无其专属单测命中；上线风险为模型配置解析合同应在插件模型完整性测试中持续保护，当前处置KEEP、记录测试覆盖缺口，不以未发现单测为退役证据。
+- 这两文件从既有PARTIAL转为已全文核验，调用图引用检索：`rg -n 'ModelConfig\.parse|DetectionEngine\(|detMaxSideLimit' ocr-plugin/src --glob '*.kt'`；没有发现旁路实现或HTA业务授权职责。P0未完成项仍保持开放，本次未做源码或测试变更。
