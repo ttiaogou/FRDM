@@ -42,6 +42,16 @@
 
 本批仅补充 P0 审计记录；没有生产源码、测试、构建配置或规范变更。上表仅核销这四个文件的全文及直接引用范围，不减少全仓 PARTIAL/FULL_TEXT 计数，也不关闭任何 B 编号或 STG 对象。
 
+### P0/B9 文件补充核验：应用注册、Service 生命周期与只读 Activity 恢复（核验树 `a281722e70559f7cb6313e34c94d719bf6272426`）
+
+| 文件 | 当前处置 | 调用/接线/测试证据 | 保留的边界与结论 |
+|---|---|---|---|
+| `app/src/main/AndroidManifest.xml` | REVIEWED / KEEP | 逐读 Manifest。入口 Activity 为 `MainActivity`；真实无障碍服务由 `BIND_ACCESSIBILITY_SERVICE` 保护并加载 `accessibility_service_config`；`FloatingWindowHostService` 与 `MonitorKeepAliveService` 为非导出组件；FileProvider 非导出且仅授 URI；BootRecoveryReceiver 显式登记。签名级 `BIND_OCR_PLUGIN` 权限及 OCR/package/launcher visibility 查询均为实际安装/IPC 合同。 | 不存在 `FloatingRunLogWindow` 组件注册。现有权限、组件导出属性、服务和 provider 合同都不是普通冗余门禁；无 Manifest 变更授权，保留。 |
+| `app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt` | REVIEWED / KEEP；B-14 进入 P1 验证 | 完读 435 行并回读 `AppCompositionRoot` 接线。Service 事件回调仅转发给 `AndroidAccessibilityEventForwarder`；连接时注册 receiver、建立订阅并路由至 `RunSessionCoordinator`；窗口变更先记录旧窗口代次，再通知窗口/Activity证据失效、清理节点高亮，随后使 `TargetAppReadiness` 失效并提交统一导航观察；中断/销毁路径停止只读恢复、清理代次相关观测，并在 adapter/receiver teardown 前关闭路由释放租约。`addLog/addDiagnosticLog` 对未配对样本仅保留兼容 fallback，且不为日志强制初始化 Adapter。 | Service lifecycle 和事件顺序含系统安全、当前窗/坐标失效、代次及资源清理事实；B-14 的业务 readiness 与合法父子事务连续性只能在 P1 以完整调用链做 MOVE，不得删除真实窗变化或停止/销毁撤权。 |
+| `app/src/main/java/com/freedom/adapters/accessibility/android/AndroidForegroundActivityRecoveryCoordinator.kt` | REVIEWED / KEEP / REUSE | 全文与 `AppCompositionRoot.kt:531–555,598–602` 接线已核；Service 在连接、窗口变更、运行/目标变化时启动、重启或停止。`AndroidServiceLifecycleProtectionTest.kt:489–654` 的 7 个测试覆盖同窗双样本、调度器拒绝后可重试、窗口变化重置、平台事件证据、不具 Usage Access 时不恢复、断开/停止隔离旧回调及窗口转换重采样。Coordinator 仅将已证明且当前窗口/代次一致的 Activity 只读证据交给 tracker；没有 UI、动作或租约注入。 | 保留 350ms 稳定样本、350ms 窗口 settle、5s 重试及失败证据日志；Usage 权限缺失只产生 Pending 和受控重试，不伪造 Activity，也不单独裁决主业务/子业务准入。 |
+
+以上只核销三文件的正文、服务注册/接线与直接回归范围；未减少 249 FULL_TEXT/213 PARTIAL 基线计数，也未关闭 B-14。P1 尚未开始。
+
 - 接续核验：本地 `PP-DEV`、`origin/PP-DEV` 与 GitHub 远端分支均为 `26cefa0ab848cf75d49cbd1865e2e57a03991559`；工作区在本次检查前干净。该检查点提交的 CI `47659379623` 已 SUCCESS：架构/资源检查、完整 Gradle 测试及结果门禁、Freedom/OCR 两 APK 构建及适用签名检查成功；CodeQL/发布按 workflow 条件跳过。此 CI 不证明未施工的 HTA 行为或真机结果。
 - 早期候选提取使用 Unicode `\b`，会漏掉直接邻接中文的源码标识符，原 `/tmp/hta-p0-b-symbol-locations.tsv` 的60/57计数已废弃、不用于裁决。改用 ASCII 标识符边界重扫执行计划 §5，生成 `/tmp/hta-p0-b51-map-ascii.tsv`：51项均有对应记录，124个候选词在当前跟踪树逐条定位。候选含部分通用类型名称，不等同124项不同旧实现；该索引可导航定义、生产/测试及部分构建引用，含注释和类型词法命中，须逐项回读真实调用上下文。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
 - 索引已具体确认若干候选并与实际接线核对：`SocialBrowsePort.inspectFeedReturn` 只有接口 `business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt:257` 与 override `app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt:1508` 两个代码引用；目前仍须完整核对替代调用链和外部合同后才可退役。`TaskPolicy` 实际生产消费点在 `AiReplyDraftCoordinator`，两个策略和 registry 仍在生产接线；条目中拟退役成员不得外推成删除整个策略体系。`AndroidGestureDispatcher` 由 `AndroidAccessibilityGateway` 建立为实际平台实现，`GestureExecutionCoordinator` 是队列/租约事实消费方，不能只用 Runtime 测试代替平台段验证。B-08/B-15 的 adapter hook、实际 `RunSessionCoordinator` 服务连接路由及“不调用 adapter connected hook”的保护断言已在上文逐项记录。
