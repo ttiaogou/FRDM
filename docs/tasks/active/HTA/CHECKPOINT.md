@@ -773,9 +773,10 @@
 
 ## P5 批次 5：将筛选导出限制迁入唯一封存导出入口（B-45）
 
-- 状态：定向正负回归通过，待本批原子提交及CI。
+- 状态：实现与定向正负回归已提交 `fd04f2eaedc278bf6fcc3b6f868cd95236d72a9f`；完整CI run `47704131886`因架构源码断言仍指向已退役的`writeSelectedRun`而失败，已修正测试并完成312项architecture unittest；CI修正批次待原子提交、后代完整CI验证。
 - 定向核查：`RunIncidentAiExport`为internal object；`writeSelectedRun`仅有3处稳定性测试caller，没有生产或公开外部调用。唯一生产导出owner `writeSealedRun`已含Selection筛选能力。筛选导出原有source封存、run边界和external output限制属于安全合同，必须迁入剩余入口后才能移除wrapper。
 - 迁移与退役：`writeSealedRun`对canonical默认输出保留既有常规封存路径；任意筛选或自定义目录必须具有非空Selection、只选源run、sealed diagnostic manifest、输出目录在封存源外且目标尚不存在。移除旧`writeSelectedRun` wrapper，无引入第二导出器；`Selection`匹配和单一导出实现保留。
 - 测试：3处wrapper正例迁移到唯一`writeSealedRun`并继续验证筛选指针、canonical incident/timeline/文件bytes不变、外置引用准确；新增guard负例覆盖空筛选、跨run、unsealed source、源内输出、已存在目标。`:app:testDebugUnitTest --tests D02RIncidentExportTest --tests RunIncidentAiExportSelectionTest`通过，`git diff --check`通过。
 - 差异：2个既有文件，`+59/-38`行，无新增文件；移除旧wrapper及重复校验实现，唯一入口承担原安全合同。
+- CI根因修复：`tools/architecture/test_observability.py`原断言要求旧wrapper存在，与本批受测退役冲突；现改为断言唯一`writeSealedRun`承接封存源、非空筛选、源外输出和目标未存在保护，并断言旧wrapper缺席。`tools/architecture/test_ai_boundaries.py`同步将B-37接口合同收敛为实际消费的context/model合同、校验旧准入/感知/恢复伪中心不存在并验证集中上下文声明，未弱化架构门禁。
 - 下一位置：继续P5 B-37、B-41/B-43/B-44及其他可合法收敛项；随后P6集中退化、完整回归、APK构建、最终SHA CI与真机验收清单。

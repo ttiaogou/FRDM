@@ -115,12 +115,15 @@ class AiDecisionPolicyContractsBoundaryTest(unittest.TestCase):
     def test_policy_is_declarative_and_registry_returns_nullable_unknown(self):
         policy = code_only(self.sources[POLICY])
         registry = code_only(self.sources[REGISTRY])
-        for declaration in ("TaskPolicy", "TaskTriggerEvidence", "TaskPerceptionConfig",
-                            "ContextPolicy", "TaskFailure", "TaskRecoveryDirective"):
+        for declaration in ("TaskPolicy", "ContextPolicy"):
             self.assertIn(declaration, policy)
-        for function in ("evaluateTrigger", "perceptionConfig", "contextPolicy",
-                         "modelContract", "recoveryDirective"):
+        for declaration in ("TaskTriggerEvidence", "TaskPerceptionConfig", "TaskFailure",
+                            "TaskRecoveryDirective"):
+            self.assertNotIn(declaration, policy)
+        for function in ("contextPolicy", "modelContract"):
             self.assertRegex(policy, r"\bfun\s+" + function + r"\s*\(")
+        for function in ("evaluateTrigger", "perceptionConfig", "recoveryDirective"):
+            self.assertNotRegex(policy, r"\bfun\s+" + function + r"\s*\(")
         self.assertRegex(registry, r"\binterface\s+PolicyRegistry\b")
         self.assertRegex(registry, r"\bfun\s+resolve\(taskId:\s*String\):\s*TaskPolicy\?")
 
@@ -128,8 +131,11 @@ class AiReplyBusinessPoliciesBoundaryTest(unittest.TestCase):
     def test_separate_policies_declare_distinct_history_scope_but_same_model_contract(self):
         greetings = (ROOT / (POLICY_ROOT + "ReceivedGreetingsPolicy.kt")).read_text(encoding="utf-8")
         private = (ROOT / (POLICY_ROOT + "PrivateMessagesPolicy.kt")).read_text(encoding="utf-8")
-        self.assertIn("ModelContextScope.CURRENT_WINDOW_ONLY", greetings)
-        self.assertIn("ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW", private)
+        defaults = (ROOT / (POLICY_ROOT + "AiReplyTaskPolicyDefaults.kt")).read_text(encoding="utf-8")
+        self.assertIn("ContextPolicy(ModelContextScope.CURRENT_WINDOW_ONLY)", defaults)
+        self.assertIn("ContextPolicy(ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW)", defaults)
+        self.assertIn("AiReplyTaskPolicyDefaults.receivedGreetingsContext", greetings)
+        self.assertIn("AiReplyTaskPolicyDefaults.privateMessagesContext", private)
         for source in (greetings, private):
             self.assertIn(": TaskPolicy", source)
             self.assertIn("AiReplyModelContracts.currentOutput()", source)
