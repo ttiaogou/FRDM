@@ -11,14 +11,6 @@ import com.freedom.features.aireply.ai.ModelContextScope
  */
 object PrivateMessagesPolicy : TaskPolicy {
     override val taskId: String = AiDecisionTaskIds.PRIVATE_MESSAGES
-    private val context = ContextPolicy(ModelContextScope.VERIFIED_HISTORY_WITH_CURRENT_WINDOW)
-
-    override fun evaluateTrigger(evidence: TaskTriggerEvidence): TaskTriggerDecision =
-        AiReplyTaskPolicyDefaults.trigger(taskId, evidence)
-
-    override fun perceptionConfig(): TaskPerceptionConfig = AiReplyTaskPolicyDefaults.perception
-    override fun contextPolicy(): ContextPolicy = context
+    override fun contextPolicy(): ContextPolicy = AiReplyTaskPolicyDefaults.privateMessagesContext
     override fun modelContract() = AiReplyModelContracts.currentOutput()
-    override fun recoveryDirective(failure: TaskFailure): TaskRecoveryDirective =
-        AiReplyTaskPolicyDefaults.recovery(failure)
 }

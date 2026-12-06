@@ -10,14 +10,6 @@ import com.freedom.features.aireply.ai.ModelContextScope
  */
 object ReceivedGreetingsPolicy : TaskPolicy {
     override val taskId: String = AiDecisionTaskIds.RECEIVED_GREETINGS
-    private val context = ContextPolicy(ModelContextScope.CURRENT_WINDOW_ONLY)
-
-    override fun evaluateTrigger(evidence: TaskTriggerEvidence): TaskTriggerDecision =
-        AiReplyTaskPolicyDefaults.trigger(taskId, evidence)
-
-    override fun perceptionConfig(): TaskPerceptionConfig = AiReplyTaskPolicyDefaults.perception
-    override fun contextPolicy(): ContextPolicy = context
+    override fun contextPolicy(): ContextPolicy = AiReplyTaskPolicyDefaults.receivedGreetingsContext
     override fun modelContract() = AiReplyModelContracts.currentOutput()
-    override fun recoveryDirective(failure: TaskFailure): TaskRecoveryDirective =
-        AiReplyTaskPolicyDefaults.recovery(failure)
 }

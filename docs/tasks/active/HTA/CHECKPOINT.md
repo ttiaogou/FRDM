@@ -780,3 +780,21 @@
 - 差异：2个既有文件，`+59/-38`行，无新增文件；移除旧wrapper及重复校验实现，唯一入口承担原安全合同。
 - CI根因修复：`tools/architecture/test_observability.py`原断言要求旧wrapper存在，与本批受测退役冲突；现改为断言唯一`writeSealedRun`承接封存源、非空筛选、源外输出和目标未存在保护，并断言旧wrapper缺席。`tools/architecture/test_ai_boundaries.py`同步将B-37接口合同收敛为实际消费的context/model合同、校验旧准入/感知/恢复伪中心不存在并验证集中上下文声明，未弱化架构门禁。
 - 下一位置：继续P5 B-37、B-41/B-43/B-44及其他可合法收敛项；随后P6集中退化、完整回归、APK构建、最终SHA CI与真机验收清单。
+
+## P5 批次 6：退役未接线TaskPolicy准入/感知/恢复伪合同（B-37）
+
+- 状态：本地实现与定向回归完成，待原子提交、推送及后代完整CI。
+- 定向核查：`TaskPolicy`生产消费者仅取`contextPolicy`/`modelContract`；注册表和`AiReplyDraftCoordinator`均未调用`evaluateTrigger/perceptionConfig/recoveryDirective`。对应`TaskTriggerEvidence/TaskPerceptionConfig/TaskFailure/TaskRecoveryDirective`仅存在于声明、静态默认值及人工构造的自测policy。真实准入由task coordinator/租约owner完成，读取budget由runtime/port执行，恢复与发送结果由recovery transaction/发送确认owner完成。
+- 退役与复用：删除接口未接线方法、DTO/enum和仅服务这些方法的触发/感知/恢复默认算法；保留并集中已有`ContextPolicy`两个scope default，私聊/招呼策略仍只声明实际消费的context/model合同，未接入新准入或恢复owner。注册器对未知任务仍返回null。
+- 测试迁移证据：保留`AiReplyBusinessPoliciesTest`和`AiReplyPolicyRegistryTest`对真实上下文/模型合同、精确task ID的正负保护；`PrivateMessagesTaskControllerTest.privateMessageTaskRequiresAnExplicitLeaseAndCanReleaseIt`与`staleRunCannotReuseOrClaimPrivateMessageTaskLease`验证真实租约；`AiReplyDecisionAndDraftProtectionTest.recoveredUnconfirmedOrUnknownSendNeverRewritesAfterRuntimeRecreation`、`PrivateMessagesGoldenClosureTest.staleModelCallbackAfterRunResetNeverWritesOrCreatesRetryProof`与`MomoSayHiRunGenerationGuardTest.stoppingRunMakesAllPendingOldCallbacksStale`验证UNKNOWN不重写、旧回调失效且不重放。删除的人工mock policy只测其自定义实现，不赋予生产owner新职责。
+- 验证：`:business:test --tests AiReplyBusinessPoliciesTest --tests AiReplyPolicyRegistryTest --tests PrivateMessagesTaskControllerTest`通过；两个指定business旧回调/UNKNOWN发送用例通过；`:app:testDebugUnitTest --tests MomoSayHiRunGenerationGuardTest`通过；全架构 unittest 312项通过。
+- 差异：5个既有business文件，`+11/-188`行，无新增文件。实际生产仅收敛为已有context/model declarations；旧触发/恢复测试重复由权威owner合同覆盖。
+- 下一位置：P5 B-41残余string producers因缺失producer-owned eventType/level/cycle contract而记录为受限项；B-43无canonical-run sample fallback为合法独立采集证据KEEP，B-44窗口-only诊断取证已有same-run/task/window/generation/time确认与只读取证，B-39各索引/交互视图KEEP；随后P6集中退化、全量回归、APK构建、最终SHA CI与设备待验收。
+
+## P5 尚存条目处置状态（不伪报关闭）
+
+- **B-37 已提交范围见上批。** 生产registry/context/model有效合同仍在；不存在引用的人工trigger/perception/recovery算法与DTO已退出，不替换任何实际runtime owner。
+- **B-41 BLOCKED：** `RunDiagnosticsManager.recordLogWithOrigin` / `RunLogBudgetPolicy.toEvent`依赖自由文本推断eventType、component、level、category、reason/result；其消费者包括`MonitorStore.addLog`、`AppCompositionRoot.recordCycleLog`及AI context legacy string callback。当前`InputOriginClassifier`、`TouchInteractionMonitor`和部分模型/状态producer的接口只提供`String`，并不携带producer-owned event type/level/decision origin。仅将字符串包入统一固定`RunDiagnosticInput`会丢失现有警告/错误等级及来源语义；按文案重建分类又会保留旧重复推断。需Chat确认producer typed event的规范字段/level映射、run/cycle绑定方式及legacy UI展示/历史兼容的迁移范围。保留现有兼容API、原schema和所有事件；阻塞仅限其余producer迁移/旧分类退役，不影响P6或已typed producer。
+- **B-43 KEEP：** `MomoChatSessionSampleStore.beginRun`允许没有canonical diagnosticRunId的独立采集，`recordRuntimeLog`只在该有效sample且无canonical run ID时向该样本fallback；配对canonical run时拒绝重复写入。删除会使无诊断运行样本丢失其运行证据；JSON/TXT/XML历史节点树仍有各自导出合同，不以ZIP内新树格式替代。未改。
+- **B-44 KEEP/REUSE：** 现有`hasWindowOnlyTriggerEvidence`要求producer-declared typed trigger、请求代次、真实目标包、window ID、相等page/window generation及具体获批触发类型；`AppCompositionRoot`只在该evidence有效时容忍Activity缺失，并再确认run/task/当前窗口/代次/请求时限及回调上下文。仅只读取证，无动作/页面授权；旧负例继续保护错窗、换代、错action/task、缺producer evidence与UNKNOWN结果。无需重复实现。
+- **B-39 KEEP**各自单窗查询索引、多窗几何命中、层级树/UI隐藏路径；行为规则不等价，无整体替换。**B-36 KEEP/BLOCKED**既有AIDL/Manifest外部宿主兼容，缺版本支持/停用授权。**B-50 KEEP**升级配置/URI/codec合同。**B-51 BLOCKED**六个drawable的整文件删除门禁未获授权，保持资源和架构负例。**B-48 `MomoOcrTextSelector.kt`整文件删除仍BLOCKED**；不以方法级候选越过整文件授权。
