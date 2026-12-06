@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-C 第二轮 CI 返工（CI_PENDING）
+
+- 提交 `cb0c424b0909fcd8f9c307e43e90c27f386ff47f` 的 [CI 47604772971](https://github.com/ttiaogou/FRDM/actions/runs/47604772971) FAILURE；Groups 2–3 全部 SUCCESS，Group 1 为 307 项中 1 项失败，Group 4 未运行。
+- 唯一失败为资料页架构检测使用全函数首次字符串位置，误匹配 sourceKey 内 dialogHPresent 以及两分支相同的派发前校验。按预约/终态、真实 dialog.h 例外、物理返回分别限定检测范围，保留全部旧安全条件并加强分支唯一性和终态顺序。
+- 修改前用远端原源码复算新顺序，六项独立文本退化（两分支各自的复查、旧所有权、预约、目的地验证门禁、重复系统返回）均被新条件拦截；此为定向静态复算，不替代 Python unittest 或完整 CI。
+- 本轮不修改任何生产代码及业务回归用例，完整 CI 待新提交确认；设备 NOT_RUN，D/E 未准入。
+
 ## URV-C 首轮 CI 返工（CI_PENDING）
 
 - 提交 `37db611c426d46b74e36b7215e45ecb3f13b6af5` 的 [CI 47604250119](https://github.com/ttiaogou/FRDM/actions/runs/47604250119) FAILURE：架构 307 项中 3 项失败；business 1066 项中 2 项失败，Android Kotlin 编译通过，APK 发布门禁未运行。
