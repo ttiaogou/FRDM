@@ -73,18 +73,6 @@ internal object NodeBoundsHighlightOverlay {
         return true
     }
 
-    /** Displays a temporary, pass-through set of bounds. */
-    fun showAll(
-        context: Context,
-        bounds: List<ScreenRect>,
-        label: String,
-        durationMs: Long = 12_000L
-    ): Boolean = showAllInternal(context, bounds, label, durationMs)
-
-    /** Displays persistent, pass-through bounds for legacy callers. */
-    fun showAllPersistent(context: Context, bounds: List<ScreenRect>, label: String): Boolean =
-        showAllInternal(context, bounds, label, durationMs = null)
-
     /**
      * Displays the complete captured node geometry as an interactive inspector. Taps select the
      * deepest/smallest matching node; long presses open its contextual action menu.
@@ -107,28 +95,6 @@ internal object NodeBoundsHighlightOverlay {
         val view = ensureAttached(context, interactive = true) ?: return false
         mainHandler.removeCallbacks(removeRunnable)
         view.updateInteractive(capturedNodes, label)
-        return true
-    }
-
-    private fun showAllInternal(
-        context: Context,
-        bounds: List<ScreenRect>,
-        label: String,
-        durationMs: Long?
-    ): Boolean {
-        if (Looper.myLooper() != Looper.getMainLooper()) return false
-        val visibleBounds = bounds.asSequence()
-            .filterNot(ScreenRect::isEmpty)
-            .distinct()
-            .take(MAX_LAYOUT_BOUNDS)
-            .toList()
-        if (visibleBounds.isEmpty()) return false
-        val view = ensureAttached(context, interactive = false) ?: return false
-        mainHandler.removeCallbacks(removeRunnable)
-        view.updateAll(visibleBounds, label)
-        durationMs?.let { duration ->
-            mainHandler.postDelayed(removeRunnable, duration.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS))
-        }
         return true
     }
 
@@ -401,19 +367,6 @@ internal object NodeBoundsHighlightOverlay {
             selectedNode = null
             selectedBounds = bounds
             ancestors = parents.filterNot(ScreenRect::isEmpty).take(8)
-            label = description.take(96)
-            infoPanel.visibility = View.GONE
-            invalidate()
-        }
-
-        fun updateAll(bounds: List<ScreenRect>, description: String) {
-            capturedNodes = emptyList()
-            capturedSnapshots = emptyList()
-            activeWindow = null
-            selectedNode = null
-            selectedBounds = null
-            ancestors = emptyList()
-            layoutBounds = bounds
             label = description.take(96)
             infoPanel.visibility = View.GONE
             invalidate()

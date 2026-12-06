@@ -180,8 +180,8 @@ class InspectorSnapshotBoundaryTest(unittest.TestCase):
         self.assertTrue(("MIN_DURATION_MS = 500L" in overlay), "Highlight lifetime must have a minimum bound")
         self.assertTrue(("MAX_DURATION_MS = 15_000L" in overlay), "Highlight lifetime must have a maximum bound")
         self.assertTrue(("durationMs.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)" in overlay), "Scheduled removal must clamp the requested lifetime")
-        self.assertTrue(("MAX_LAYOUT_BOUNDS = 600" in overlay), "Full layout preview must cap drawn rectangles")
-        self.assertTrue(("fun showAll(" in overlay), "Legacy full layout preview remains available")
+        self.assertTrue(("MAX_LAYOUT_BOUNDS = 600" in overlay), "Interactive inspection must cap captured nodes")
+        self.assertFalse(("fun showAll(" in overlay), "Legacy non-interactive full layout preview is retired")
         self.assertTrue(("fun showInteractiveAll(" in overlay), "Persistent full layout inspection is touch-interactive")
         self.assertTrue(("if (interactive) {\n            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL" in overlay), "Interactive mode receives touches rather than setting FLAG_NOT_TOUCHABLE")
         self.assertTrue(("退出节点检查器，恢复原页面" in overlay), "Interactive inspector has an explicit restore/exit control")
@@ -237,17 +237,17 @@ class InspectorSnapshotBoundaryTest(unittest.TestCase):
         self.assertTrue(("overlay.clearNodeBoundsHighlight()" in useCase), "Failure must clear an old visualization")
         self.assertTrue(("fun snapshots(): List<AccessibilityTreeSnapshot> = latestSnapshots" in useCase), "The same detached snapshots are reused for hierarchy view")
 
-    # AccessibilityInspectorPipelineBoundaryTest#persistentBoundsOverlayIsPassThroughUntilExplicitlyCleared
-    def test_persistentBoundsOverlayIsPassThroughUntilExplicitlyCleared(self):
+    # AccessibilityInspectorPipelineBoundaryTest#legacyPersistentBoundsOverlayIsRetired
+    def test_legacyPersistentBoundsOverlayIsRetired(self):
         overlay = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt").read_text(encoding="utf-8")
         adapter = (ROOT / "app/src/main/java/com/freedom/adapters/accessibility/android/AndroidOverlayPort.kt").read_text(encoding="utf-8")
         port = (ROOT / "core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt").read_text(encoding="utf-8")
-        self.assertTrue(("fun showAllPersistent(" in overlay))
-        self.assertTrue(("showAllInternal(context, bounds, label, durationMs = null)" in overlay))
-        self.assertTrue(("durationMs?.let { duration ->" in overlay))
-        self.assertTrue(("WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE" in overlay))
-        self.assertTrue(("NodeBoundsHighlightOverlay.showAllPersistent(" in adapter))
-        self.assertTrue(("fun showPersistentNodeLayoutBounds(" in port))
+        self.assertFalse(("fun showAllPersistent(" in overlay))
+        self.assertFalse(("showAllInternal(" in overlay))
+        self.assertFalse(("NodeBoundsHighlightOverlay.showAllPersistent(" in adapter))
+        self.assertFalse(("fun showPersistentNodeLayoutBounds(" in port))
+        self.assertTrue(("overlay.showInteractiveNodeLayoutBounds(snapshots, label)" in (ROOT / "app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt").read_text(encoding="utf-8")))
+        self.assertTrue(("fun showInteractiveNodeLayoutBounds(" in port))
 
     # NodeBoundsContextMenuBoundaryTest#allNineAutoJs6ContextActionsArePresentAndConnected
     def test_allNineAutoJs6ContextActionsArePresentAndConnected(self):

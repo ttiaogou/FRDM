@@ -52,26 +52,6 @@ internal class AndroidOverlayPort(
         durationMs = durationMs
     )
 
-    override fun showNodeLayoutBounds(
-        bounds: List<ScreenRect>,
-        label: String,
-        durationMs: Long
-    ): Boolean = NodeBoundsHighlightOverlay.showAll(
-        context = context,
-        bounds = bounds,
-        label = label,
-        durationMs = durationMs
-    )
-
-    override fun showPersistentNodeLayoutBounds(
-        bounds: List<ScreenRect>,
-        label: String
-    ): Boolean = NodeBoundsHighlightOverlay.showAllPersistent(
-        context = context,
-        bounds = bounds,
-        label = label
-    )
-
     override fun showInteractiveNodeLayoutBounds(
         snapshots: List<AccessibilityTreeSnapshot>,
         label: String

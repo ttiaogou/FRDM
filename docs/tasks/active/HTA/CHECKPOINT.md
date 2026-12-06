@@ -725,11 +725,21 @@
 
 ## P4 批次 8：弹窗检测共享底层事实、保留安全投影（B-46）
 
-- 状态：共享事实迁移与目标回归通过；待同本检查点原子提交/推送及CI。
+- 状态：已提交并推送 `73c94d24b026679c1af689eb6ad6f6e6a44e6716`；Freedom CI run `47701904924` SUCCESS。
 - 共享实现：普通`inspectWithDeadline`与严格`inspectBlockingOverlay`均调用现有`MomoPopupCandidatePolicy`的唯一低层事实实现：Dialog/Popup类识别、中心遮挡几何、候选基础优先级、popup/advertising/critical cue、safe-close label/id与危险cue排除。删除Inspector内重复几何公式、重复cue表和双份关闭目标文本分类。已知招呼deck与聊天inline-card仍由原页面专用评分分支裁决。
 - 保留隔离：两个有界遍历继续产出各自已有合同，普通`PopupInspection`仍要求自身真实容器/关闭target，严格`SafetyInspectionResult`继续综合活动页上下文、完整节点读取/预算、critical/ad证据与当前候选安全目标。低层普通候选分数不会被当成安全放行或授权；权限/账号/付款等危险label仍不产生safe-close证据。未改扫描上限、deadline、深度限制、节点释放或visible launch-ad观察。
 - 测试迁移：新增`ordinaryAndSafetyInspectionSharePopupGeometryCueAndCloseFacts`保护共用class/几何/优先级/cue/关闭目标事实，并验证已知招呼deck仍对弱几何候选抑制；既有MomoPopupCandidatePolicy正负页上下文测试和未知/敏感候选保护保持。
-- 本地验证：`:app:testDebugUnitTest --tests MomoPrivateFollowUpRecoveryTest`通过；架构gesture safety unittest 23项、`verify_boundaries.py`、结果映射JSON解析、`git diff --check`通过。完整CI以本批SHA为准。
+- 本地验证：`:app:testDebugUnitTest --tests MomoPrivateFollowUpRecoveryTest`通过；架构gesture safety unittest 23项、`verify_boundaries.py`、结果映射JSON解析、`git diff --check`通过。完整CI以本批SHA为准并已通过。
 - 差异：4个既有源码/测试/治理映射文件，`+121/-85`行，无新增文件；PopupInspector重复候选事实代码删除85行，共享规则唯一落在既有candidate policy，未增加第二个识别器或安全授权中心。
 - 未核销阻塞：B-10/B-11/B-18/B-29继续按原授权/证据范围留待Chat裁决或补证；不影响P5/P6剩余合法批次。
-- 下一位置：P4业务闭环B-46完成后进入P5剩余旧接口、归档/诊断及overlay等批次；P6执行集中退化、完整回归、APK构建、最终SHA CI和待真机验收清单。
+- 下一位置：进入P5剩余业务闭环与旧实现退役批次；P6执行集中退化、完整回归、APK构建、最终SHA CI和待真机验收清单。
+
+## P5 批次 1：退役旧式整页边界叠加入口（B-40）
+
+- 状态：实现与局部验证完成，待本批原子提交及对应CI。
+- 定向核查：`OverlayPort.showNodeLayoutBounds/showPersistentNodeLayoutBounds`仅有接口声明、Android override、一个测试fake及架构测试引用，没有业务/生产caller；`NodeBoundsHighlightOverlay.showAll/showAllPersistent/showAllInternal/updateAll`仅服务该端口旧链。全仓Kotlin/Java/XML/架构引用复查确认没有反射或其它调用。
+- 迁移与退役：删除旧端口方法、Android转发、纯边界绘制入口和只被旧链触发的`updateAll`；保留`showInteractiveNodeLayoutBounds`→`showInteractiveAll`真实交互检查器、完整新鲜窗口快照、600节点上限、搜索/窗口选择/隐藏/导出与单节点短时高亮。没有改动交互窗口触摸行为、快照清理或安全边界。
+- 测试：将架构门禁从断言旧全屏pass-through方法存在，迁为断言旧符号不存在、唯一交互可视化入口仍接入use case及端口；移除fake的过期override。`python3 -m unittest tools.architecture.test_page_observation` 33项通过，`python3 tools/architecture/verify_boundaries.py`通过，`:app:testDebugUnitTest --tests GlobalNodeLayoutVisualizationUseCaseTest`通过，`git diff --check`通过。
+- 差异：5个既有文件，`+10/-96`行，无新增文件；源代码净减86行，旧方法/转发/专用渲染状态已实际退役。
+- 未验证：交互浮窗的真机权限、触摸、手动清除及窗口排序仍须人工/设备验收，NOT_RUN；本批不声称完成设备验证。
+- 下一位置：继续P5独立节点查询与任务策略批次；归档/诊断、OCR/插件兼容及P6事项按原计划处理。B-36/B-50保持KEEP，B-51仍受单文件删除授权边界约束。

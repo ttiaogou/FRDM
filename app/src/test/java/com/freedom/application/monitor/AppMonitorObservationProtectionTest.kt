@@ -314,12 +314,6 @@ class GlobalNodeLayoutVisualizationUseCaseTest {
         override fun refreshMonitor(appLabel: String, pageLabel: String) = Unit
         override fun clearGestureTrail() = Unit
         override fun showNodeBoundsHighlight(selectedBounds: ScreenRect, ancestorBounds: List<ScreenRect>, label: String, durationMs: Long) = true
-        override fun showNodeLayoutBounds(bounds: List<ScreenRect>, label: String, durationMs: Long) = true
-        override fun showPersistentNodeLayoutBounds(bounds: List<ScreenRect>, label: String): Boolean {
-            this.bounds = bounds
-            showCount++
-            return true
-        }
         override fun showInteractiveNodeLayoutBounds(
             snapshots: List<AccessibilityTreeSnapshot>,
             label: String

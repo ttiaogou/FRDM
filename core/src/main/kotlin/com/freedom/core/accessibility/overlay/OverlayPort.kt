@@ -21,19 +21,6 @@ interface OverlayPort {
         durationMs: Long = 5_000L
     ): Boolean
 
-    /** Draws a bounded set of fresh target-app node bounds over the target app without receiving touches. */
-    fun showNodeLayoutBounds(
-        bounds: List<ScreenRect>,
-        label: String,
-        durationMs: Long = 12_000L
-    ): Boolean = false
-
-    /** Draws fresh same-target-app bounds until explicitly cleared; it remains pass-through. */
-    fun showPersistentNodeLayoutBounds(
-        bounds: List<ScreenRect>,
-        label: String
-    ): Boolean = false
-
     /** Draws a persistent, touch-interactive inspector over the target app from detached snapshots. */
     fun showInteractiveNodeLayoutBounds(
         snapshots: List<AccessibilityTreeSnapshot>,
