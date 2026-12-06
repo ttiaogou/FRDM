@@ -92,7 +92,8 @@
 
 - B-02 当前边界已对照实际生产调用：`MomoChatPageInspector` 仅以完整可见标题、composer、表情控件指纹分类 `CHAT_DETAIL_CANDIDATE`，页面分类早停也依赖三者齐全；`MomoChatMessageReader.readRecentMessages` 又要求 detail 分类、有效标题及精确 canonical message-list target。普通搜索层虽复用该reader的局部消息列表扫描，但不能在这些基础不成立时取得可读消息批次。`collectChatWindowEvidence/windowSessionKey` 同时要求 message+input 同窗及标题；这些严格证据也被绑定、历史、OCR与发送路径使用。
 - B-02 本批尚未修改生产代码或声称通过：目前证据不足以仅在 runtime 放宽 `windowSessionKey` 并满足“composer/title/avatar 暂缺仍可读”的验收，因为底层统一reader和页面分类依赖仍会先拒绝。继续检查当前可复用的同窗已授权访问/详情结构证据及受影响负例；若计划范围内找不到可保持未知页/不完整扫描隔离的已授权结构入口，记录为该子项的安全证据阻塞，其他独立项目继续。
-- B-03 需沿收到招呼的`inspectGreetingChatAdmission`、`greetingBindingRejectReason`调用分类；严格新建/比较身份绑定及发送前ID、行、会话、窗口、代次和回执保持。此项仍未施工/未验证。
+- B-03 定向调用分类完成：`inspectGreetingChatAdmission(requireDetailReady=true)`只用于新绑定，需task/row/verified ID/display header/message+input exact same-window title及current lease，必须KEEP；`greetingBindingRejectReason`当前把这份full admission重复执行于已绑定会话的结构读取、OCR/发送回执和父路由归属。后续拟拆为：父归属/结构读取检查已有binding对象身份、visit/run、task lease、当前消息列表窗口代次及安全扫描；新绑定与所有发送、OCR终态、完成/返回仍调用完整binding比较，不减ID、行、会话目标或回执合同。原目标同窗口短暂缺少标题时只允许已有binding的只读准备，标题变化/错ID、换窗/代次、跨run/visit及未确认发送仍必须拒绝对应业务动作。该实施路线仍需新增对照回归并核验所有调用后才算通过。
+- 当前下一项施工必须先复用已有访问/绑定事实完成B-02局部搜索拆分；不得因B-02的底层完整页面指纹/Reader契约证据不足，伪造已通过或放宽未知页安全分类。其他不依赖该基础的B-03目标引用核查可继续。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
