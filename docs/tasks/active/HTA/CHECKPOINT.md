@@ -460,3 +460,20 @@
 
 - `AccessibilityEventFormatter.kt`全文件是Android type名称映射、已复制`AccessibilitySourceSnapshot`的坐标与能力展示、以及友好事件说明；唯一content/description只取首个非空且最多100字符。它由pipeline/forwarder显示/转发、AndroidAccountBrowseWorkflow记录全局事件和AccountBrowse适配器诊断显示使用，不能作为安全动作坐标或真实输入来源。sourceDetails明确控件bounds不是手指坐标。
 - `AndroidPageObservationProtectionTest.AccessibilityEventFormatterTest`验证来源缺失、viewId和控件能力/坐标，保留边界说明；B-34中的动作事实必须消费结构化`inputOriginDecision`与touch flags，而不要从此人类可读摘要分类。该格式化显示职责KEEP，全文和五个caller复核完成。
+
+- 检查点 `972de5809448bcfda50409dc31cc668df33cb44d` 的Freedom CI `47666907272` SUCCESS：架构/动作安全/资源、全部Gradle测试及结果检查、Freedom/OCR debug APK与适用签名均成功；CodeQL/发布条件性SKIPPED。
+
+### P0/B9 Android Node snapshot reader全文与字段/遍历证据核验（2026-12-06）
+
+- `AndroidNodeSnapshotReader`全文共358行(`app/src/main/java/com/freedom/adapters/accessibility/android/AndroidNodeSnapshotReader.kt:21–358`)，经`AndroidAccessibilityGateway`唯一实例化(约`:134`)并于`:218,272,376`对现有inspect请求快照。节点按宽度优先队列绑定path/depth/window；单字段异常进入failed evidence并用安全默认，platform/version差异列unsupported；`textCapture=NONE`不读任何文本/label并标注not-captured，EPHEMERAL是短时字段副本，不在服务端持久化。maxNodes/maxDepth/deadline和child读取异常分别产生truncation/stop reason；每个节点、被丢弃queued child及根node均在finally recycle。到达精确node budget且无剩余child不误报截断。
+- 这是唯一把Android短寿命节点投影为平台中立树证据的实现，不持有页面授权/gesture能力；未知/未采集/读失败/截断必须按真实`AccessibilityNodeCaptureEvidence`消费，不能改成空字段即确认。引用检索：`rg -n 'AndroidNodeSnapshotReader|inspectRoot\\(' app/src/main app/src/test --glob '*.kt'`。未找到该Reader的Android直接单元夹具；底层snapshot consumer与架构预算测试不等于真实平台节点release测试，此验证缺口记录至P6，不在P0制造不受支持的通过声明。
+
+### P0/B9 招呼列表快照/手势串行节律与B30 duplicate范围核验（2026-12-06）
+
+- `MomoSayHiListSnapshotRecoveryPolicy`全文及owner引用(`MomoSocialAdapter.kt:326,5800–5845,5882,6012,6453–6535`)确认：同一组件同时串行化列表快照与gesture（不得正在滑动/读树/settle期交叠），未派发gesture无settle/失败计数，已结束gesture采用可注入250–420ms settle，完整采样后清窗口重试计数；不完整列表快照按唯一window key重试且不限次数。它不是单纯retry delay函数。
+- B-30明确只有constructor `retryDelayRangesMs` 默认表重复`RecoveryScheduler`的500/1000/2000/5000/10000/30000ms；不能因消除此表而删本组件状态/串行门。`MomoReceivedGreetingsProtectionTest.MomoSayHiListSnapshotRecoveryPolicyTest`保护单读/单手势互斥、settle、window reset、变量注入、无限读重试及各既定数值；P4做方法级共享迁移时保留其测试注入合同并维持完整矩阵。
+
+### P0/B9 私聊正文/媒体类型与OCR token分类策略全文核验（2026-12-06）
+
+- `MomoChatMessageTextEvidencePolicy.kt`全文件(约220行)承担消息行内部正文候选、媒体/动态/互动卡/表情互斥分类、bubble宽度裁切及OCR token重建/visual-only UNKNOWN投影。生产consumer分布在`MomoChatMessageReader.kt:492,576,613,626,629,740,811–835,1063–1064`、`MomoChatTextContainerPolicy.kt:22`、`MomoChatRowCandidatePolicy.kt:117,156`和`MomoChatOcrCandidateMapper.kt:30`；仅作为已选消息行内部内容语义，不能提供入口页面准入。
+- B47具体：本策略的`isNonMessageUiText`规范化后对词集执行equals/startsWith/contains，UI filter只执行精确equals，Reader L811消费两者并集；合并时保留匹配模式不同，不能把词组宽匹配应用于正式正文或覆盖“图片/发送”内容。其独立文本/媒体/emoji/位置算法属于业务合同且用户要求保留。正负证据由`MomoIdentityProfileRecoveryTest.MomoChatMessageTextEvidencePolicyTest`、`OcrProtectionTest`和golden closures覆盖；不要借B47删文本类型/视觉UNKNOWN安全事实。
