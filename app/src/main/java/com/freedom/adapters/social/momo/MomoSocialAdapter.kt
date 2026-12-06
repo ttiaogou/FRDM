@@ -498,6 +498,7 @@ internal class MomoSocialAdapter(
         return pageInspectionComponents.gestureReadinessInspector.inspect(
             root, currentActivity, mode,
             activeAlbumSelectorPermit.get()?.takeIf { it.matchesCommand(commandId) },
+            ownedBrowseDetailCommandConfirmed = mode == RunMode.ACCOUNT_BROWSE && commandId != null,
             allowLocationReturn = mode == RunMode.ACCOUNT_BROWSE &&
                 (commandId == null || commandId.startsWith("accountbrowse-location-return-")) &&
                 isBrowseLocationRecoveryWindow(root.windowId)

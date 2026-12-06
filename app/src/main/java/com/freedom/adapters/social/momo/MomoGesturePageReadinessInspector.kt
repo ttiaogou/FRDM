@@ -34,6 +34,7 @@ internal class MomoGesturePageReadinessInspector(
         observedOwnedChildPage: Boolean = false,
         allowLocationReturn: Boolean = false,
         ownedBrowseCommentSheet: Boolean = false,
+        ownedBrowseDetailCommandConfirmed: Boolean = false,
         nearbyTargetConfirmed: Boolean = false,
         personalVisitCommandConfirmed: Boolean = false
     ): TargetAppPageReadiness {
@@ -203,7 +204,9 @@ internal class MomoGesturePageReadinessInspector(
                 retryable = !nearbyTargetConfirmed
             )
             RunMode.AI_REPLY -> inspectAiReplyPage(root, currentActivity)
-            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(root, currentActivity, allowLocationReturn)
+            RunMode.ACCOUNT_BROWSE -> inspectAccountBrowsePage(
+                root, currentActivity, allowLocationReturn, ownedBrowseDetailCommandConfirmed
+            )
         }
     }
 
@@ -237,7 +240,8 @@ internal class MomoGesturePageReadinessInspector(
     private fun inspectAccountBrowsePage(
         root: AccessibilityNodeInfo,
         currentActivity: String,
-        allowLocationReturn: Boolean
+        allowLocationReturn: Boolean,
+        ownedDetailCommandConfirmed: Boolean
     ): TargetAppPageReadiness {
         val feed = pageInspector.inspectMomoFeedReadiness(root)
         if (feed.fingerprint != null) return TargetAppPageReadiness(true, feed.reason)
@@ -246,7 +250,10 @@ internal class MomoGesturePageReadinessInspector(
             root = root,
             currentActivity = currentActivity
         )
-        if (detail.identityConfirmed) return TargetAppPageReadiness(true, detail.reason)
+        if (detail.identityConfirmed) return TargetAppPageReadiness(
+            true, detail.reason,
+            transactionChildWindowConfirmed = ownedDetailCommandConfirmed
+        )
         if (allowLocationReturn && pageInspector.hasLocationFeedFingerprint(root)) {
             return TargetAppPageReadiness(true, "地点动态：当前卡片访问的已关联恢复窗口；仅沿原返回流程")
         }

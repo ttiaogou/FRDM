@@ -1457,3 +1457,16 @@ class SchedulerRejectionBoundaryTest(unittest.TestCase):
             "} catch (_: Throwable) {" + rejected + "timeoutTask = scheduledTimeout" + after
         self.assertTrue(any("rejected timeout" in issue
                             for issue in guard.ocr_recovery_boundary_violations(code)))
+
+
+class NearbyOwnershipAndTouchBoundaryTest(unittest.TestCase):
+    def test_touch_pauses_actions_without_revoking_owned_child_route(self):
+        source = (ROOT / "app/src/main/java/com/freedom/adapters/runtime/android/NearbyBrowseModeRuntimeAdapter.kt").read_text(encoding="utf-8")
+        child = source.split("fun ownsChild(", 1)[1].split("fun permitsCommand(", 1)[0]
+        child_owner, recovery_owner = child.split("fun ownsRecoveryWindow(", 1)
+        self.assertIn("execution.owns(NEARBY_BROWSE_TASK) && runtime.ownsChild(snapshot)", child_owner)
+        self.assertIn("execution.owns(NEARBY_BROWSE_TASK) && runtime.ownsRecoveryWindow(window)", recovery_owner)
+        self.assertNotIn("isTouchActive()", child)
+        self.assertIn("private fun canWrite() = execution.owns(NEARBY_BROWSE_TASK) && isReady() && !isTouchActive()", source)
+        self.assertIn("if (!canWrite() || !accessibilityGateway.isWindowCurrent(action.window))", source)
+        self.assertIn("current() && canWrite() && accessibilityGateway.isWindowCurrent(action.window)", source)

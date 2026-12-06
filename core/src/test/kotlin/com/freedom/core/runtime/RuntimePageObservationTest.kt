@@ -620,7 +620,8 @@ class TargetAppReadinessTest {
         assertEquals(TargetAppReadinessStatus.BLOCKED,
             controller.evaluate(bound.copy(foregroundPackage = "other"), 500L).status)
         assertEquals(TargetAppReadinessStatus.STARTING,
-            controller.evaluate(bound.copy(runMode = RunMode.ACCOUNT_BROWSE), 600L).status)
+            controller.evaluate(bound.copy(runMode = RunMode.ACCOUNT_BROWSE,
+                transactionChildWindowConfirmed = false), 600L).status)
         assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(child, 700L).status)
     }
 
@@ -638,8 +639,25 @@ class TargetAppReadinessTest {
         assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(bound.copy(businessPageReady = false), 300L).status)
         assertEquals(TargetAppReadinessStatus.BLOCKED, controller.evaluate(bound.copy(blockingReason = "overlay"), 400L).status)
         assertEquals(TargetAppReadinessStatus.BLOCKED, controller.evaluate(bound.copy(foregroundPackage = "foreign"), 500L).status)
-        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(bound.copy(runMode = RunMode.ACCOUNT_BROWSE), 600L).status)
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(bound.copy(runMode = RunMode.ACCOUNT_BROWSE,
+            transactionChildWindowConfirmed = false), 600L).status)
         assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(ordinary, 700L).status)
+    }
+
+    @Test
+    fun accountBrowseOwnedDynamicDetailMayUseExactCommandBoundWindowWithoutActivity() {
+        val controller = TargetAppReadinessController(foregroundQuietPeriodMs = 0L)
+        val detail = readyEvidence().copy(runMode = RunMode.ACCOUNT_BROWSE, activityClass = "", windowId = 921,
+            pageGeneration = 41L)
+        assertEquals(TargetAppReadinessStatus.STARTING, controller.evaluate(detail, 100L).status)
+        val authorizedDetail = detail.copy(transactionChildWindowConfirmed = true)
+        assertEquals(TargetAppReadinessStatus.READY, controller.evaluate(authorizedDetail, 200L).status)
+        assertEquals(TargetAppReadinessStatus.STARTING,
+            controller.evaluate(authorizedDetail.copy(businessPageReady = false), 300L).status)
+        assertEquals(TargetAppReadinessStatus.BLOCKED,
+            controller.evaluate(authorizedDetail.copy(blockingReason = "overlay"), 400L).status)
+        assertEquals(TargetAppReadinessStatus.BLOCKED,
+            controller.evaluate(authorizedDetail.copy(foregroundPackage = "foreign"), 500L).status)
     }
 
     @Test

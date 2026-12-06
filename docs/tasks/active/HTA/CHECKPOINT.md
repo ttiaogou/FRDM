@@ -5,12 +5,26 @@
 - 本次资料入库前远端 HEAD：4fc25565279c3c00c385bcfc257983b956770541。仅新增专项施工文档，不改变生产代码、测试或正式规范。
 - 00、02、04、ARCHITECTURE 已在远端更新；执行以实际 HEAD 的 AGENTS.md 和现行规范为准，evidence/spec-snapshots 仅供历史追溯，禁止恢复旧规则。ARCHITECTURE 中的目标边界仍待实施验证。
 - 用户已说明原 Codex 工作区的16个未提交文件为已通过授权接口续作的 STG 遗留，不再合并；Codex 报告已备份并同步远端。重新开工仍检查工作区和实际 HEAD；不覆盖他人改动。
-- HTA-A COMPLETE；HTA-B IN_PROGRESS：固定旧基线463个生产文件首次证据覆盖；249全文待调用链，213局部待补全文与调用链，1完整核销。B-01—B-51 待最终处置；不得把候选等同于已证冗余。
-- **下一步 P0/B9**：阅读 [EXECUTION-PLAN.md](EXECUTION-PLAN.md)、[AUDIT-REGISTER.md](AUDIT-REGISTER.md)、[SOURCE-COVERAGE.txt](SOURCE-COVERAGE.txt)，依计划完成实际 HEAD 增量复核、全仓反向引用和最终裁决；达到退出条件后连续 P1—P6。
+- HTA-A COMPLETE；Chat 的 HTA-B 八轮全仓审计已完成。历史固定清单仍记载 249 个 FULL_TEXT 调用链待核、213 个 PARTIAL 未读范围待补、1 项完整核销；这些是历史未完成记录，不在本次标记为 REVIEWED/CLOSED。
+- **当前施工准入：P1 已由用户授权直接开始。** 独立 P0/B9 补审阶段和全仓退出门槛已结束；原审计证据、索引、覆盖表、51项记录及已取得的补充核查全部保留。余项核验下沉至对应 P1—P6 施工条目，须在相关代码修改/退役前定向完成。不得继续纯审计检查点提交或以审计未完成阻挡无依赖施工。
 - 继承远端 STG 已实际完成事项，按最新源码、测试、任务书与治理记录核对，不重复施工；原审计报告记录的是历史事实，不是新 HEAD 已验证事实。
-- 未进行本次 HTA 生产施工、构建或测试；原历史 CI 仅适用于对应 SHA，不能作为当前验收。
+- 当前最新已提交基线：本地/远端 `PP-DEV`=`4519493089c7473dd07f1dc41837146cfe670046`；该 SHA 的 CI `47668035759` SUCCESS，验证的是文档提交，不能作为当前源码变更验收。当前工作区含 P1 实际实现和测试改动，详见下方最新批次。
 
-## P0/B9 增量核验（IN_PROGRESS，2026-12-06）
+## P1 当前代码批次（IN_PROGRESS；基线 `4519493089c7473dd07f1dc41837146cfe670046`）
+
+- 已从 P1 直接开始；本批落点为 B-04、B-06、B-07、B-17。2026-12-06 的具体改动：
+  - B-04：移除“仅因 page-selected startup / unfinished historical session 即可从任意详情补领私聊主租约”的准入来源。现有主租约与有效持久恢复交接仍可接纳；启动标记和未完成记录本身不构成父事务授权。对应保护测试由 `r04aSelectedPrivateStartupAdmitsDetailLeaseOnlyAfterTwoFreshSamples` 迁移为 `r04aSelectedPrivateStartupCannotClaimAnUnownedDetailPage`，保留无未授权读取、无发送/手势、停止撤租等同用例断言。
+  - B-06：只在 AccountBrowse 当前动态详情结构身份确认、命令绑定检查入口及完整弹窗/独立窗口安全检查通过时，允许将无 Activity 的子窗口标记为本次事务子窗；普通观察、主列表、未知/错包/遮挡仍不能取得该标记。`TargetAppReadinessSnapshot.isReadyForWindow` 继续要求精确 Activity/window/generation，不授予可复用写权。
+  - B-07：`NearbyBrowseModeRuntimeAdapter.ownsChild/ownsRecoveryWindow` 不再把用户触摸并入路由归属判断；`canWrite`、queued action fresh-window check、触摸中断及后续动作门禁保持原样。
+  - B-17：Android 连续手势每个空间移动段前重新执行原 `canDispatch`；撤权时仍按原零距离1ms `releaseContinuedPointer` 收起既有指针，再拒绝新增空间段。未改路径几何、采样、时间参数或平台派发入口。
+- 本地已运行：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` → 310 tests PASS；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` → ARCHITECTURE CHECK PASSED（18 advisory）。定向手势/生命周期用例 → 97 tests PASS。业务/Core Gradle回归待当前环境的 CI；本环境没有 `gradle` 命令或仓库 wrapper，`./gradlew ...` 以 exit 127 失败，因此不声称 Kotlin/Gradle 已通过。真机续段派发仍 P6 NOT_RUN。
+- 本批旧代码状态：B-04 已移除两个“无父租约即可成为 eligible”授权来源（`pageSelectedPrivateStartupVerificationPending`、`historicalManualDetail`；其余恢复/历史状态用于原上下文保持仍保留），B-07 已退役归属判断中的两个触摸否决；B-17 旧的仅首段检查分支已被每空间段同等/更强检查替换。没有删除整文件、接口、默认配置或手势算法。
+- 远端 SHA / CI：待验证、待提交。工作区差异需经完整diff和差异检查后才可提交；当前批次仍有待处理的回归/编译验证。
+- 未核销/待后续：B-08/B-15 服务hook及启动旧链、B-16 旧重载及fixture迁移、B-22/B-26/B-32其他恢复职责与调用边界；B-11 X02 保持既有授权冲突登记；设备验证NOT_RUN。全局249 FULL_TEXT/213 PARTIAL 仍为历史待核记录，不计入已审。
+
+## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
+
+> 2026-12-06 用户后续指令将本节状态调整为 **ENDED_AS_INDEPENDENT_STAGE; AUDIT_ITEMS_RETAINED**。本节下方历史证据继续有效；未完成项不核销，仅供对应代码施工前定向使用。
 
 - 开工复核：`origin` 为 `https://github.com/ttiaogou/FRDM.git`；本地/远端 `PP-DEV` 均为 `d81fe086b2905d9fa3077a86ff40ff077b5f0d7f`，tree `1ad280d2b0afa9e2dc5ab3cb09cf41fb918d2aa6`，工作区干净。该 SHA 相对固定 B 审计基线 `30616947bb73f702b29b846e86dbda107c700cdb` 的差异为 34 个施工/规范文档文件；未发现生产源码、测试、构建或 CI 文件变化，故这些固定基线源码结论可作为候选证据继续复用，仍须对当前调用链逐项核对。
 - 当前正式规范：本 HEAD 的 AGENTS.md、00—15 分片、ARCHITECTURE、持续治理规则、业务回归保护及治理四件套已读取。00/02/04 与 ARCHITECTURE 在当前分支已更新；以其现行内容为准，历史快照不作为权威。施工文档列明的四份规则修订不再是未入库前置阻塞。
@@ -26,10 +40,10 @@
 - B-37：`TaskPolicy` 被 `AiReplyDraftCoordinator` 生产消费；生产策略 registry 仍注册私聊/招呼策略。当前生产调用方式须按具体 `TaskPolicy` 成员核对，不能删除整个策略体系；`evaluateTrigger/perceptionConfig/recoveryDirective` 的显式调用目前仅见策略测试，作为方法级退役候选，保留真实使用的 `contextPolicy/modelContract` 及 registry。
 - B-48—51：`MomoOcrVisualSymbolGuard.reconcile`、`MomoOcrTextSelector.selectPrimary` 当前调用存在于有效 OCR 回归测试；主 OCR 路径用 `reconcileWithTokens`。对 `reconcile` 可在等效迁移测试后移除旧包装；`MomoOcrTextSelector.kt` 是整个 selector 文件，未经单独整文件删除授权前保持 BLOCKED/不得伪报退役。`OcrPluginInstaller.downloadLatestPluginApk()`/`DEFAULT_PLUGIN_PACKAGE` 当前只有声明，主 UI 使用 `downloadPluginApk(packageName)`，但测试/兼容合同尚待精确确认。六个 `ic_floating_*.xml` 的代码/XML 搜索没有运行时引用；仓库唯一 `getIdentifier()` 是 `FreedomUi.kt` 查 Android 的 `alertTitle`，不是这些资源。仍须核对 manifest/资源别名、主题和实际构建打包；资源逐文件删除受单独整文件授权约束。B-36 的 AIDL/Manifest 是已登记宿主/插件合同，默认 KEEP；B-50 的配置/URI/codec 迁移属数据兼容，默认 KEEP，须保留升级回归。
 - 本次 checkpoint 提交 `79ab2a133e4eec9080b5702526bfd00f99e99a3d` 的 Freedom CI `47658456735` 已 SUCCESS：架构、六个既有测试任务、两 APK 及适用签名检查成功，CodeQL/发布按条件跳过。远端 PP-DEV 已包含该 SHA；该 CI 不验证下述尚未实施的 HTA 代码。
-- B9 尚未退出：249 个 FULL_TEXT 项的调用链、213 个 PARTIAL 项的正文/必要调用链、B-01—51 逐项实际生产/测试/外部合同引用映射仍待完成。不得据此开始宣称 P0 完成或提交 P1 的授权边界变更。当前尚无 HTA 生产源码修改、旧符号退役或业务测试结果。
-- 下一步：基于固定清单与当前树增量完成 51 项符号引用索引、关键新旧入口/注册/测试引用及每文件实质处置；达到 B9 退出标准后才准入 P1。命令证据：`git diff --name-status 30616947bb73f702b29b846e86dbda107c700cdb..HEAD`、`git ls-files`、`gh run view 47657028610 --repo ttiaogou/FRDM --json status,conclusion,jobs`、上述两个本地 Python 命令。
+- 当时状态记录：249 个 FULL_TEXT 项的调用链、213 个 PARTIAL 项正文/调用链、B-01—51 的部分caller/合同/测试映射未闭合；这些记录不因施工准入调整而核销，须由相关实施条目在改动前补证。该次检查时尚无 HTA 生产源码修改；后续 P1 状态以本检查点后续条目为准。
+- 当前施工调度：已停止 P0 全仓补审。直接进入 P1；优先处理计划 §4 中已授权的执行权/页面就绪边界。每个具体修改前核对受影响调用者和保护测试，迁移与旧符号退役同批，完整验证后更新检查点和原子提交。
 
-## P0/B9 全仓候选符号反查增量（IN_PROGRESS，2026-12-06）
+## P0/B9 历史候选符号反查增量（保留未核销状态，2026-12-06）
 
 ### P0/B9 文件补充核验：观测与校准展示（核验树 `a281722e70559f7cb6313e34c94d719bf6272426`）
 
@@ -50,13 +64,13 @@
 | `app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt` | REVIEWED / KEEP；B-14 进入 P1 验证 | 完读 435 行并回读 `AppCompositionRoot` 接线。Service 事件回调仅转发给 `AndroidAccessibilityEventForwarder`；连接时注册 receiver、建立订阅并路由至 `RunSessionCoordinator`；窗口变更先记录旧窗口代次，再通知窗口/Activity证据失效、清理节点高亮，随后使 `TargetAppReadiness` 失效并提交统一导航观察；中断/销毁路径停止只读恢复、清理代次相关观测，并在 adapter/receiver teardown 前关闭路由释放租约。`addLog/addDiagnosticLog` 对未配对样本仅保留兼容 fallback，且不为日志强制初始化 Adapter。 | Service lifecycle 和事件顺序含系统安全、当前窗/坐标失效、代次及资源清理事实；B-14 的业务 readiness 与合法父子事务连续性只能在 P1 以完整调用链做 MOVE，不得删除真实窗变化或停止/销毁撤权。 |
 | `app/src/main/java/com/freedom/adapters/accessibility/android/AndroidForegroundActivityRecoveryCoordinator.kt` | REVIEWED / KEEP / REUSE | 全文与 `AppCompositionRoot.kt:531–555,598–602` 接线已核；Service 在连接、窗口变更、运行/目标变化时启动、重启或停止。`AndroidServiceLifecycleProtectionTest.kt:489–654` 的 7 个测试覆盖同窗双样本、调度器拒绝后可重试、窗口变化重置、平台事件证据、不具 Usage Access 时不恢复、断开/停止隔离旧回调及窗口转换重采样。Coordinator 仅将已证明且当前窗口/代次一致的 Activity 只读证据交给 tracker；没有 UI、动作或租约注入。 | 保留 350ms 稳定样本、350ms 窗口 settle、5s 重试及失败证据日志；Usage 权限缺失只产生 Pending 和受控重试，不伪造 Activity，也不单独裁决主业务/子业务准入。 |
 
-以上只核销三文件的正文、服务注册/接线与直接回归范围；未减少 249 FULL_TEXT/213 PARTIAL 基线计数，也未关闭 B-14。P1 尚未开始。
+以上只核销三文件的正文、服务注册/接线与直接回归范围；未减少 249 FULL_TEXT/213 PARTIAL 基线计数，也未关闭 B-14。记录时 P1 尚未开始；随后施工准入已按用户最新指令调整。
 
 - 接续核验：本地 `PP-DEV`、`origin/PP-DEV` 与 GitHub 远端分支均为 `26cefa0ab848cf75d49cbd1865e2e57a03991559`；工作区在本次检查前干净。该检查点提交的 CI `47659379623` 已 SUCCESS：架构/资源检查、完整 Gradle 测试及结果门禁、Freedom/OCR 两 APK 构建及适用签名检查成功；CodeQL/发布按 workflow 条件跳过。此 CI 不证明未施工的 HTA 行为或真机结果。
 - 早期候选提取使用 Unicode `\b`，会漏掉直接邻接中文的源码标识符，原 `/tmp/hta-p0-b-symbol-locations.tsv` 的60/57计数已废弃、不用于裁决。改用 ASCII 标识符边界重扫执行计划 §5，生成 `/tmp/hta-p0-b51-map-ascii.tsv`：51项均有对应记录，124个候选词在当前跟踪树逐条定位。候选含部分通用类型名称，不等同124项不同旧实现；该索引可导航定义、生产/测试及部分构建引用，含注释和类型词法命中，须逐项回读真实调用上下文。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
 - 索引已具体确认若干候选并与实际接线核对：`SocialBrowsePort.inspectFeedReturn` 只有接口 `business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt:257` 与 override `app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt:1508` 两个代码引用；目前仍须完整核对替代调用链和外部合同后才可退役。`TaskPolicy` 实际生产消费点在 `AiReplyDraftCoordinator`，两个策略和 registry 仍在生产接线；条目中拟退役成员不得外推成删除整个策略体系。`AndroidGestureDispatcher` 由 `AndroidAccessibilityGateway` 建立为实际平台实现，`GestureExecutionCoordinator` 是队列/租约事实消费方，不能只用 Runtime 测试代替平台段验证。B-08/B-15 的 adapter hook、实际 `RunSessionCoordinator` 服务连接路由及“不调用 adapter connected hook”的保护断言已在上文逐项记录。
 - B-23 的接口和真实生产消费者复核仍按实际接口类型处理：消息阶段接口由 `ChatMessageReadCoordinator` 消费；三参数发送确认回调由 `AiReplyDraftCoordinator` → `ChatDraftSendPort` 消费，不能按执行计划中的旧名误删 `ChatDraftInputPort`。B-27 旧方法虽有测试使用，仍需在等效迁移并保留错误窗口/重复项/截断树/选择数/目标新鲜性保护后再处置。B-36/B-50 继续保留IPC/数据兼容边界；B-48 选择器整文件和 B-51 每个 drawable 都受单独整文件删除门禁，当前未删除。
-- 本轮没有生产、测试、构建或规范修改；没有删除符号、没有改变任何门禁。P0 仍未达退出条件：463 个文件中 249 个 FULL_TEXT 项仍缺必要调用/职责闭环、213 个 PARTIAL 项仍缺全文或必要引用、51 项的每条旧符号与所有 caller/替代宿主/兼容合同/正负证据尚未全部组成可核销闭环。36个STG对象及ST-G01—11现已逐项映射到HTA批次，但均未因此核销。不得开始 P1。下一步按同一树索引的符号调用图及逐文件清单分组回读剩余生产/测试/注册调用链，逐项补齐具体处置和证据，再核验 P0 退出门槛。
+- 历史状态：当时未完成的逐文件语义/caller闭环及 B/STG 逐项核销保持未完成。后续用户已结束独立 P0 阶段；这些缺口不阻止 P1，具体改动前仍须针对性补证。不得将阶段结束描述为审计完成或把候选符号视作已证冗余。
 - 全量词法符号索引已生成于临时路径 `/tmp/hta-p0-reverse-symbol-index.jsonl.gz`，覆盖当前跟踪的519个 Kotlin/Java/AIDL/XML/KTS/Gradle文件，索引30,207个标识符、23,079个生产/接口/配置声明及其代码引用位置，压缩体积3,977,064字节；同时保留 HTA 条目候选引用表 `/tmp/hta-p0-b-target-references.tsv`。该索引是固定当前树的一次性反查输入，不提交仓库。它提供逐词法声明/引用定位，不是Kotlin编译器解析结果；仍需逐符号回读解决同名重载、扩展函数/别名、动态字符串、反射、生成/构建与外部合同语义。不能按索引零命中裁定退役。
 - 按索引核对了 B-51 的资源测试与构建治理引用：六个 `ic_floating_*.xml` 无生产资源调用，但 `tools/architecture/test_observability.py:831`、`test_lifecycle_recovery.py:1265–1276` 对菜单不再使用这些资源有显式断言，`pp_r00_freeze.json` 仍登记文件身份。它们因整文件删除需单独授权而暂 KEEP/BLOCKED，不得称为已删除；这些架构负例不赋予运行时职责。Workflow `android-build.yml` 的实际门禁为边界 unittest 与 `verify_boundaries.py`、business/core/gesture-core/gesture-runtime/app/ocr-plugin 六个测试任务及结果门禁、Freedom/OCR 两APK构建/适用签名检查；`gesture-android` 没有独立Gradle test source set，不能把 coordinator 测试等同真实平台段测试。
 - 进度检查点提交 `61f687b0852cbdb734de59c8d48e204841cb86bc` 已推送到 `PP-DEV`，远端回读一致；Freedom CI `47659994350` SUCCESS（架构/资源、六个Gradle测试及结果门禁、两APK构建和适用签名均成功；CodeQL/发布按条件跳过）。该只含检查点文档的CI不证明源码审查退出、HTA行为或真机。
@@ -135,7 +149,7 @@
 - B-41 增量核验：`MonitorStore.addLog`仍在 `MonitorStore.kt:378` 对未类型化历史日志调用 `RunDiagnosticsManager.recordLog`，后者 `RunDiagnosticsManager.kt:466–472` 调用 `RunLogBudgetPolicy.toEvent`；有结构化来源的producer则经 `recordInput/recordTypedInput` (`RunDiagnosticsManager.kt:518–532,617–661`)。所以 `recordLogWithOrigin/toEvent` 仍有生产兼容消费者，不可直接删；P5按producer迁移结构输入后再重查，保留历史schema v1和 `LogTextFormatter` 展示。诊断reason文案不应反向成为新业务控制输入。
 - 最新映射提交 `634382912ebd758f88eace05fbadad2a9ebf1e1c` 已推送且远端回读一致；Freedom CI `47660571901` SUCCESS，架构/资源、六个测试任务/结果门禁、两APK及适用签名成功，CodeQL/发布按条件跳过。此CI验证当前提交，不改变P0审计未完成结论。
 
-### B-01—B-51 当前处置目的地矩阵（P0仍待最终证据闭环）
+### B-01—B-51 历史处置目的地矩阵（未核销项按施工条目补证）
 
 这里把执行计划 §5 的预裁决与第1—8轮逐项材料转成当前施工目的地；相应基线行号见 `evidence/B1-checkpoint.txt` 至 `B8-checkpoint.txt`，当前标识符位置索引见 `/tmp/hta-p0-b51-map-ascii.tsv`。此表是按当前代码/旧证据建立的工作裁决，不代表任何代码已退役；标“条件”或“阻塞”表示要在指定批次满足先决证据，不能把候选作删除授权。
 
@@ -209,7 +223,7 @@
 - **B-08/B-15 引用闭环（生产链与测试引用分开）**：当前源码 `ModeRuntimePort.onAccessibilityServiceConnected` 的生产 override 为 AI、AccountBrowse、Nearby 三 adapter；唯一生产服务连接入口为 `AppCompositionRoot.connectRuntime -> RunSessionCoordinator.onAccessibilityServiceConnected`，其路由只重观察/选择页面，未调用上述 adapter hook。`RunSessionCoordinator`仍在真正断连时调用当前runtime的 `onAccessibilityServiceDisconnected`，不能随旧连接hook一起删。AI hook中的唯一生产 `scheduleInitialObservation()` 调用不可达；该无参函数在 `AiReplyObservationRuntimeProtectionTest`、`PrivateMessagesGoldenClosureTest`、`ReceivedGreetingsGoldenClosureTest` 等测试多次直接调用。AccountBrowse/Nearby的重连接逻辑还各自包含旧租约续接；当前 `onRunStarted` 页面选择链和持久恢复入口另有有效调用。结论：hook、AI无参入口及专属 `awaitingServiceReconnect/restoreRecoveryAfterServiceReconnect` 只能在P1先将测试fixture迁移到已接线页面选择入口、并证明停止/检查点/冷启动/真实恢复及断连保护后同批退役；保留统一断连清理、RunSessionCoordinator实际入口、当前page-selected启动及恢复实现。检索：`git grep -n -E 'scheduleInitialObservation|onAccessibilityServiceConnected|onAccessibilityServiceDisconnected|pageSelectedStartup|ensureMessageWorkArea' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`；接线在 `AppCompositionRoot.kt:1418`、协调器 `RunSessionCoordinator.kt:592–617`，结果保护 `RunSessionLifecycleProtectionTest.kt:193–230`。
 - **B-09 精确裁决**：`ReceivedGreetingsChatEvidence.kt` 的三个函数 `matchesReceivedGreetingsChatHeader`、`collectReceivedGreetingsChatWindowEvidence`、`verifyReceivedGreetingsChatWindowEvidence` 均是委托给 `AiReplyPageEvidence.kt` 中 `chatHeaderMatchMode/collectChatWindowEvidence/verifyChatWindowEvidence` 的薄层；唯一生产consumer为 `AiReplyObservationRuntime.inspectGreetingChatAdmission` (`:1104–1109`)，三组实际负例/正例位于 `ReceivedGreetingsGoldenClosureTest.kt:485–588`。P2可迁移该runtime调用与测试到共享owner，实际删除三个转发函数；不得删除整文件或把unique `hasOffscreenGreetingChatLocators`（同文件另有runtime多处生产调用、明确延迟离屏locators admission，保护路径及树完整性）一并删除。必须原样保留wrong package/window/session/title拒绝和offscreen延迟断言；现阶段尚未退役。
 - **B-16/B-17 执行链核验**：全仓唯一平台 `GestureExecutionPort` 实现为 `gesture/gesture-android/.../AndroidGestureDispatcher.kt`，经 `AndroidAccessibilityGateway` 接入；`GestureExecutionCoordinator` 在原有command/lease边界向5参数入口传递精确 command ID 与`canDispatch`。接口仍有2/3/4/5参数默认重载，2–4参默认实现会降级/丢失commandId；生产使用5参由Android override接收，测试fake数量需在P1迁移前逐一核。Android平台实现：连续手势仅index=0调用`canDispatch`；后续`dispatchSegment(index+1)`在前段完成callback中直接派发，未重验撤权；`releaseContinuedPointer`通过零距离1ms、`willContinue=false`的实际平台stroke闭合仍按下的pointer，是保护所需动作，不得因canDispatch拒绝而省略释放。`gesture-android`模块 `build.gradle.kts`只选入4个Android主源码、无test sourceSet；CI没有该模块JUnit任务，Runtime mock测试不能冒充真实平台链验证。P1需保留算法/轨迹/时间/释放，建立执行期拒绝后“只释放、不新增空间移动”的等效可执行验证；若当前测试环境不能构造平台手势回调，明示设备待验，不用假测试声称已覆盖平台实现。
-- 本轮仅更新检查点，无生产/测试源码变更、无符号退役。P0仍未达§3 B9退出条件；继续针对全部463条覆盖逐文件关闭213 PARTIAL与249 caller-pending，并逐项闭合B01–51引用/处置矩阵。不得进入P1或将本增量冒充全仓审计完成。
+- 【历史记录，已由用户后续调度指令取代】当时本轮仅更新检查点，曾记录 P0/B9 未达旧退出条件并要求继续全仓补审。该退出条件现已结束为独立阶段；未完成的463条文件调用核查、213 PARTIAL 与249 FULL_TEXT记录继续保持未核销，并依当前执行计划下沉至相关施工条目；本历史句不再限制 P1。
 
 ### P0/B9 接续增量：B01 逐调用分类与 B49 公共调用边界（2026-12-06）
 

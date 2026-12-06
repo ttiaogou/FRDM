@@ -251,8 +251,15 @@ class AndroidGestureDispatcher(
                 if (previousStroke != null) releaseContinuedPointer(previousStroke, index - 1)
                 return false
             }
+            // Revalidate the exact command before every spatial segment. A page/window
+            // transition or revoked task lease can happen while Android is completing the
+            // preceding segment. If a pointer is retained, close it in place without moving
+            // it; never submit the next segment after the guard fails.
+            if (!runCatching(canDispatch).getOrDefault(false)) {
+                if (previousStroke != null) releaseContinuedPointer(previousStroke, index - 1)
+                return false
+            }
             if (index == 0) {
-                if (!runCatching(canDispatch).getOrDefault(false)) return false
                 reportPlatformDispatch()
             }
             val accepted = runCatching {

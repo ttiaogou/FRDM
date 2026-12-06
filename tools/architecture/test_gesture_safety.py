@@ -331,6 +331,21 @@ class HistoricalGestureArchitectureBoundaryTest(unittest.TestCase):
         self.assertTrue(("dispatchSegment(index + 1, androidStroke)" in dispatcher), "All continuation segments must be owned by the centralized Android dispatcher")
         self.assertTrue(("if (terminalDelivered) return" in dispatcher), "One logical continued gesture must settle the registered input action once")
 
+    def test_android_continuation_rechecks_authorization_and_only_releases_retained_pointer(self):
+        dispatcher = (ROOT / "gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt").read_text(encoding="utf-8")
+        segment = dispatcher.split("fun dispatchSegment(", 1)[1].split("\n        val firstAccepted = dispatchSegment", 1)[0]
+        guard = segment.index("if (!runCatching(canDispatch).getOrDefault(false))")
+        release = segment.index("releaseContinuedPointer(previousStroke, index - 1)", guard)
+        reject = segment.index("return false", release)
+        platform = segment.index("service.dispatchGesture(description", reject)
+        self.assertLess(guard, release, "A revoked command with a retained pointer must take the stationary release path")
+        self.assertLess(release, reject, "Continuation rejection must release before returning")
+        self.assertLess(reject, platform, "A rejected continuation must not reach Android spatial dispatch")
+        release_body = dispatcher.split("fun releaseContinuedPointer(", 1)[1].split("fun dispatchSegment(", 1)[0]
+        self.assertIn("AndroidGesturePathFactory.create(listOf(GesturePathCommand.MoveTo(it)))", release_body)
+        self.assertIn("previousStroke.continueStroke(releasePath, 0L, 1L, false)", release_body)
+        self.assertIn("service.dispatchGesture(releaseDescription", release_body)
+
 class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
     _roots = ("app/src/main/java", "business/src/main/kotlin", "core/src/main/kotlin",
               "gesture/gesture-api/src/main/kotlin", "gesture/gesture-core/src/main/kotlin",
@@ -523,6 +538,7 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         self.assertFalse([p for p in files if re.search(r"\binterface\s+(?:GesturePolicyPort|InterruptibleGesturePolicyPort)\b", self.source(p))])
         self.assertFalse([p for p in self.files("features") if re.search(r"\b(?:GestureCommand|GestureSpec|GestureExecutor|ValidatedGestureRequest|ApprovedGestureCommand|GestureGeometryPolicy)\b", self.source(p))])
 
+
     # ArchitectureBoundaryTest#androidPlatformGestureDispatchIsConfinedToOneAdapter
     def test_androidPlatformGestureDispatchIsConfinedToOneAdapter(self):
         files = self.files()
@@ -569,3 +585,16 @@ class HistoricalGestureAccessBoundaryTest(unittest.TestCase):
         ai = self.source("business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt")
         self.assertIn("gesturePolicy.cancelActive(interruptedGestureRequestId,", ai)
         self.assertIsNone(re.search(r"gesturePolicy\s+as\s+", ai))
+
+    def test_only_command_bound_confirmed_dynamic_detail_sets_child_readiness(self):
+        adapter = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt").read_text(encoding="utf-8")
+        inspector = (ROOT / "app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt").read_text(encoding="utf-8")
+        readiness = (ROOT / "core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt").read_text(encoding="utf-8")
+        route = adapter.split("activeAlbumSelectorPermit.get()?.takeIf", 1)[1].split("// One short-lived exact-command", 1)[0]
+        self.assertIn("ownedBrowseDetailCommandConfirmed = mode == RunMode.ACCOUNT_BROWSE && commandId != null", route)
+        self.assertIn("ownedBrowseDetailCommandConfirmed: Boolean = false", inspector)
+        detail = inspector.split("if (detail.identityConfirmed) return TargetAppPageReadiness(", 1)[1].split("if (allowLocationReturn", 1)[0]
+        self.assertIn("transactionChildWindowConfirmed = ownedDetailCommandConfirmed", detail)
+        self.assertNotIn("currentActivity.isNotBlank()", detail)
+        self.assertIn("!(evidence.businessPageReady && evidence.transactionChildWindowConfirmed)", readiness)
+        self.assertIn("!evidence.blockingReason.isNullOrBlank()", readiness)

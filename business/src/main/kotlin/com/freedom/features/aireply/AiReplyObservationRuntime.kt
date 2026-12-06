@@ -4099,7 +4099,10 @@ class AiReplyObservationRuntime(
                     privateListRecoveryReasonAfterObservedDetail != null))
         val historicalManualDetail = observedDetailSupported &&
             privateMessagesTraversalTaskExecutor.currentUnfinishedSession() != null
-        val eligible = (pendingListRecovery || historicalManualDetail || pageSelectedPrivateStartupVerificationPending || alreadyOwnedIdleList) &&
+        // Startup selection or an unfinished historical row cannot by itself claim
+        // the parent task from an arbitrary detail page. Only the existing live lease
+        // or an independently verified durable recovery handoff may own this child.
+        val eligible = (pendingListRecovery || alreadyOwnedIdleList) &&
             sessionRunStarted && isAiReplyActive() && !receivedGreetingsTaskActive &&
             !receivedGreetingsOwnershipRecheckPending && !awaitingNormalInboxAfterGreetingsReturn &&
             (pendingListRecovery || (!recoveryContext.pending && !pageRecoveryVerificationGate.messageListRecoveryVerificationPending)) &&

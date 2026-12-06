@@ -57,10 +57,10 @@ internal class NearbyBrowseModeRuntimeAdapter(
     private fun canWrite() = execution.owns(NEARBY_BROWSE_TASK) && isReady() && !isTouchActive()
 
     fun ownsChild(snapshot: NearbyObservation) =
-        execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() && runtime.ownsChild(snapshot)
+        execution.owns(NEARBY_BROWSE_TASK) && runtime.ownsChild(snapshot)
 
     fun ownsRecoveryWindow(window: WindowRef): Boolean =
-        execution.owns(NEARBY_BROWSE_TASK) && !isTouchActive() && runtime.ownsRecoveryWindow(window)
+        execution.owns(NEARBY_BROWSE_TASK) && runtime.ownsRecoveryWindow(window)
 
     fun permitsCommand(snapshot: NearbyObservation, commandId: String): Boolean =
         runtime.pendingAction()?.let {

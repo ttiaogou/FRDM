@@ -3937,7 +3937,7 @@ class AiReplyObservationRuntimeTest {
     }
 
     @Test
-    fun r04aSelectedPrivateStartupAdmitsDetailLeaseOnlyAfterTwoFreshSamples() {
+    fun r04aSelectedPrivateStartupCannotClaimAnUnownedDetailPage() {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
@@ -3976,28 +3976,19 @@ class AiReplyObservationRuntimeTest {
             pageSelectedStartup = true
         )
 
-        // Observation without a selected startup must never claim a detail lease.
+        // Selecting the parent task does not authorize a cold-start child page.
         runtime.requestPageRouteObservation()
         assertNull(tasks.currentLease())
         assertTrue(runtime.preparePageSelectedStartup("AI_REPLY_PRIVATE_MESSAGES"))
         runtime.requestPageRouteObservation()
-        runUntilShortestDelay(scheduler, 20) { logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT") } }
+        repeat(20) { if (scheduler.pendingCount() > 0) scheduler.runNextShortestDelay() }
         assertNull(tasks.currentLease())
-        assertTrue(logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_WAIT") &&
-            it.contains("detailReason=") })
-
         readinessAllowed = true
-        runUntilShortestDelay(scheduler, 20) { logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_VERIFYING") } }
-        assertNull(tasks.currentLease())
-        // A changed window cannot reuse the first confirmation sample.
         port.page = chatDetailSnapshot(2L)
         runtime.schedule(event(AccessibilityEventType.WINDOW_STATE_CHANGED))
-        runUntilShortestDelay(scheduler, 20) {
-            logs.count { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_VERIFYING") } >= 2
-        }
+        repeat(20) { if (scheduler.pendingCount() > 0) scheduler.runNextShortestDelay() }
         assertNull(tasks.currentLease())
-        runUntilShortestDelay(scheduler, 20) { tasks.activeTaskId() == "AI_REPLY_PRIVATE_MESSAGES" }
-        assertTrue(logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_RESTORED") })
+        assertFalse(logs.any { it.contains("PRIVATE_STARTUP_DETAIL_OWNERSHIP_RESTORED") })
         assertTrue(submitted.isEmpty())
         assertEquals(0, port.messageReads)
         assertEquals(0, port.messageWorkAreaEntryAttempts)
