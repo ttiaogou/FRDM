@@ -799,7 +799,7 @@
 - **B-44 KEEP/REUSE：** 现有`hasWindowOnlyTriggerEvidence`要求producer-declared typed trigger、请求代次、真实目标包、window ID、相等page/window generation及具体获批触发类型；`AppCompositionRoot`只在该evidence有效时容忍Activity缺失，并再确认run/task/当前窗口/代次/请求时限及回调上下文。仅只读取证，无动作/页面授权；旧负例继续保护错窗、换代、错action/task、缺producer evidence与UNKNOWN结果。无需重复实现。
 - **B-39 KEEP**各自单窗查询索引、多窗几何命中、层级树/UI隐藏路径；行为规则不等价，无整体替换。**B-36 KEEP/BLOCKED**既有AIDL/Manifest外部宿主兼容，缺版本支持/停用授权。**B-50 KEEP**升级配置/URI/codec合同。**B-51 BLOCKED**六个drawable的整文件删除门禁未获授权，保持资源和架构负例。**B-48 `MomoOcrTextSelector.kt`整文件删除仍BLOCKED**；不以方法级候选越过整文件授权。
 
-## P6 集中退化、完整回归与最终交付（LOCAL_PASS；FINAL_SHA_CI_PENDING）
+## P6 集中退化、完整回归与最终交付（LOCAL_PASS；P6_SHA_CI_PASS）
 
 - 施工基线：仓库 `ttiaogou/FRDM`，分支 `PP-DEV`，P5-B37 提交 `7a4be5faa41de0aba2573983df3e607a9e80cf82`；P6 不改生产实现，只补齐一项既有安全测试的观察式身份采集夹具，并修正已退役 B-37 合同对应的业务证据索引。工作区未包含故障注入变更。
 - B-04 用例 `AiReplyObservationRuntimeTest.r04aSelectedPrivateStartupCannotClaimAnUnownedDetailPage` 原夹具未启用 `observedDetailIdentityEnabled`，使测试未进入该项观察式详情准入链；现启用该既有 adapter 能力后基线通过。临时将 `AiReplyObservationRuntime.kt` 中 `eligible` 父租约/恢复交接前置改成无条件 true，用例在无租约断言处失败；源文件已回读恢复。
@@ -817,6 +817,6 @@
   10. 在 `TaskPolicy` 恢复旧 `evaluateTrigger()` 接口 → `python3 -m unittest tools.architecture.test_ai_boundaries` FAIL。
 - P6 当前实际差异：3个既有文件，`+24/-9`行，无新增/删除文件；生产源码零改动。内容仅为既有观察式准入测试夹具启用、B-37过期行为证据映射退役与本检查点。
 - 故障注入恢复后的完整本地命令通过：`gradle :business:test :core:test :gesture-core:test :gesture-runtime:test :app:testDebugUnitTest :ocr-plugin:testDebugUnitTest :app:assembleDebug :ocr-plugin:assembleDebug --no-daemon`，BUILD SUCCESSFUL，146 tasks。`verify_business_results.py` PASS（290份当前报告、13组能力）；architecture unittest PASS（312）；`verify_boundaries.py` PASS（18条既有 advisory）；`git diff --check` PASS。两项 debug APK：Freedom SHA-256 `de680ca68436477e40036619d79a6fed3c79a038b2a139dad140cf86db488304`；OCR plugin SHA-256 `514f13ac884195de605e0e10525082db0d42e9e97dcd1ff5c86295aef48b14b5`。
-- 本次检查点提交后的完整 Freedom CI 尚待新 SHA 验证。旧 SHA 的 Group 3 失败已由上列证据映射修正；不将旧失败冒充通过。真机验证 `NOT_RUN`：Momo 页面实际节点/权限/转场及设备手势、撤权后 Android 连续指针释放、系统 OCR 安装/签名/网络、浮窗权限和真实触摸回执。
+- P6提交 `566c9c51244864ddac85cfc6dfddbde8522e4173` 的 Freedom CI `47707620117` 完整 SUCCESS：架构/动作安全/资源、全部模块测试、Gesture Core 与业务证据门禁、Freedom/OCR APK 构建及适用签名检查均通过；CodeQL与发布因workflow条件跳过。旧 SHA 的 Group 3 失败已由上列证据映射修正。真机验证 `NOT_RUN`：Momo 页面实际节点/权限/转场及设备手势、撤权后 Android 连续指针释放、系统 OCR 安装/签名/网络、浮窗权限和真实触摸回执。
 - 未核销范围继续有效：B-10/B-11(X02)/B-18/B-29 按既有证据/授权冲突记录；B-41 仍缺 producer-owned event type/level/cycle 合同裁决；B-36、B-48 选择器整文件、B-51 资源整文件删除仍受既有兼容或整文件授权门禁；B-39/B-43/B-44/B-50 按前批 KEEP/REUSE 处置。无真机、外部兼容授权或文档缺口未被本地测试与 CI 核销。
-- 下一步：仅核验本批差异和分支仍为 `PP-DEV`，原子提交本 P6 测试夹具、证据清单及检查点；等待该最终 SHA 完整 CI 完成，失败时依根因修复并重验；最终回读远端目标分支与检查点。
+- 最终回读：本地与远端 `PP-DEV` 均为 `566c9c51244864ddac85cfc6dfddbde8522e4173`，工作区干净；三项变更已从目标分支回读，JSON可解析、检查点UTF-8完整。P6代码/证据最终SHA CI已通过；本段本次结果回写提交后仍需跟踪其CI，不把本地或父提交CI当作新SHA证据。
