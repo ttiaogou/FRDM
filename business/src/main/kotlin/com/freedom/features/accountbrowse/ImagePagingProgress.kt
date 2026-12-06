@@ -92,10 +92,10 @@ data class ImageCommentReadingProgress(
     val dispatched: Boolean = false,
     val completed: Boolean = false,
     val deadlineAt: Long = 0L,
-    val closedSamples: Int = 0
+    val closedSamples: Int = 0,
+    // A visit-bound authorization, renewed for each actual return attempt.
+    val returnCommandId: String = "accountbrowse-detail-comment-return-$openCommandId"
 ) {
-    // A visit-bound authorization for the parent's normal BACK, not a separate sheet-close transaction.
-    val returnCommandId: String get() = "accountbrowse-detail-comment-return-$openCommandId"
     val ownsReturn: Boolean get() = stage == ImageCommentReadingStage.DONE && dispatched && completed
 
     fun matches(content: BrowseContentEvidence.Image): Boolean {

@@ -358,7 +358,14 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertNotIn("NavigationTransactionPolicy.submitBack", comment)
         self.assertNotIn("NavigationTransactionPolicy.submitBack", back)
         self.assertEqual(back.count("submitPageReturn(target, commandId"), 1)
-        self.assertIn("val commandId = comment?.returnCommandId", back)
+        self.assertIn("accountBrowseRuntime.reserveImageCommentReturnCommand(comment)", back)
+        finish = back.split("private fun finishDetailReturn(", 1)[1].split("private fun dispatchBrowseReturn(", 1)[0]
+        self.assertNotIn("clearDetailReading()", finish)
+        retry = workflow.split("private fun retryUnconfirmedDetailReturn(", 1)[1].split("private fun checkFeedListReturned(", 1)[0]
+        self.assertLess(retry.index("currentObservedContentWindow(page)"), retry.index("dispatchBrowseReturn(page, window)"))
+        self.assertLess(retry.index("REQUIRED_STABLE_PAGE_SAMPLES"), retry.index("dispatchBrowseReturn(page, window)"))
+        self.assertIn("freshOwnedImageComment(page, comment)", retry)
+        self.assertNotIn("performGlobalAction(", retry)
         self.assertIn("it.request.window == window && it.request.fingerprint == page.fingerprint", back)
         self.assertNotIn("commentSheetRoundTripVerified", workflow)
         self.assertNotIn("isImageCommentCandidate()", workflow)

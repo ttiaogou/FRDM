@@ -446,12 +446,24 @@ class AccountBrowseRuntime(
 
     fun imageCommentProgress(): ImageCommentReadingProgress? = sessionStateOwner.snapshot().imageReading?.comment
 
+    /** Reserve a fresh command on the existing visit, including a verified same-source retry. */
+    fun reserveImageCommentReturnCommand(comment: ImageCommentReadingProgress): String? {
+        if (!comment.ownsReturn || !canExecuteAutomaticStep() ||
+            phase !in setOf(AccountBrowsePhase.DETAIL_DWELL, AccountBrowsePhase.WAIT_FOR_LIST_RETURN)
+        ) return null
+        val id = "accountbrowse-detail-comment-return-${comment.openCommandId}-${java.util.UUID.randomUUID()}"
+        updateImageComment { if (it == comment) it.copy(returnCommandId = id) else it }
+        return id.takeIf { imageCommentProgress()?.returnCommandId == it }
+    }
+
     /** Observation may identify an actually dispatched opening, never authorize a write.
      * Action readiness is available only for the exact pending scroll or the original detail return. */
     fun imageCommentReadinessScope(commandId: String?, observation: Boolean): ImageCommentReadinessScope? {
         val snapshot = sessionStateOwner.snapshot()
         val comment = snapshot.imageReading?.comment ?: return null
-        if (!isSessionEnabled() || isTouchActive() || phase != AccountBrowsePhase.DETAIL_DWELL ||
+        val returnVerification = phase == AccountBrowsePhase.WAIT_FOR_LIST_RETURN && comment.ownsReturn
+        if (!isSessionEnabled() || isTouchActive() ||
+            (phase != AccountBrowsePhase.DETAIL_DWELL && !returnVerification) ||
             comment.request.runGeneration != currentRunGeneration() || !comment.dispatched ||
             comment.stage !in setOf(ImageCommentReadingStage.OPENING, ImageCommentReadingStage.READING,
                 ImageCommentReadingStage.DONE)) return null

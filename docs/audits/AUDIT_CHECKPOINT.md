@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-E 复核返工：详情返回终态与目的地分离（CI_PENDING）
+
+- 复核基线 `3188d983683d2fa9e790ee575842bdb7a29a3f6a`，[URV-D CI 47606195976](https://github.com/ttiaogou/FRDM/actions/runs/47606195976) SUCCESS；不是本轮修改的验收证据。
+- 缺口：详情物理手势终态后过早清除图片评论访问，若仍在原详情，失去 owned sheet 准入并转刷新恢复。保留访问至目的地确认；原窗口/指纹、原列表快照、原评论结构连续双样本、无未授权遮挡、原自动操作门禁均成立才重定位组件；每次新命令 ID，终态后旧命令无写权。无需第二次系统 BACK，不重读、不重新打开评论，不提前确认返回或滚动。原 B03 入口增加完成但原页未离开后复核、重试及旧命令负例；保留正常单击返回路径。
+- D 已移除 CARD_SUBMITTED 及卡片第二次系统返回；LIST_SUBMITTED 仍作为实际招呼列表返回事实和异常卡片诊断，不是冗余第二层。X01/X02 保留证据边界。
+- 本次远端原子提交；新 CI、独立退化与设备 NOT_RUN，URV-E 尚未完整验收。地点返回终态后卡片归属保留、全链剩余核验待继续，不宣称全部闭环。
+
 ## URV-D 招呼列表交接与附近浏览返回（CI_PENDING）
 
 - 基线 `d7bd8693028e23e409f26491de8b77cb1ff6391e`，URV-C [47605338311](https://github.com/ttiaogou/FRDM/actions/runs/47605338311) SUCCESS，架构、业务及双 APK 构建通过。按 PP-DEV 条件 CodeQL/发布 SKIPPED，真机 NOT_RUN。

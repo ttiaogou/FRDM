@@ -1155,7 +1155,10 @@ internal class AndroidAccountBrowseWorkflow(
     }
 
     private fun submitNavigationBack(page: BrowsePageEvidence) {
-        val window = currentObservedContentWindow(page) ?: return
+        val window = currentObservedContentWindow(page) ?: run {
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return
+        }
         val beforeActivity = page.activityClass
         dispatchBrowseReturn(page, window) { fact ->
             finishNavigationBack(page.fingerprint, beforeActivity, fact)
@@ -2780,9 +2783,7 @@ internal class AndroidAccountBrowseWorkflow(
     internal fun imageCommentReadinessScope(commandId: String?, observation: Boolean): ImageCommentReadinessScope? {
         if (!isMonitoringRunning() || !isBrowseModeActive() || isGlobalTouchActive() ||
             accountBrowseSession.touchActive) return null
-        if (!observation && commandId != null &&
-            commandId != activeBrowseGestureRequestId &&
-            commandId != accountBrowseRuntime.imageCommentProgress()?.returnCommandId) return null
+        if (!observation && (commandId == null || commandId != activeBrowseGestureRequestId)) return null
         return accountBrowseRuntime.imageCommentReadinessScope(commandId, observation)
     }
 
@@ -3191,7 +3192,10 @@ internal class AndroidAccountBrowseWorkflow(
     private fun finishDetailReturn(preBackPage: BrowsePageEvidence, fact: ActionDispatchFact) {
         // Record the actual confirmed BACK source, not an Activity remembered before a page change.
         accountBrowseSession.detailActivityClass = preBackPage.activityClass
-        accountBrowseRuntime.clearDetailReading()
+        // Gesture completion is not destination proof. Retain the original visit and
+        // owned comment sheet until the observed destination actually changes.
+        accountBrowseSession.lastStableFingerprint = ""
+        accountBrowseSession.stableSamples = 0
         accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_LIST_RETURN
         accountBrowseSession.returnedStableSamples = 0
         accountBrowseSession.lastReturnedSnapshot = ""
@@ -3227,7 +3231,12 @@ internal class AndroidAccountBrowseWorkflow(
         }
         val prefix = if (source == MomoNavigationController.ReturnSource.LOCATION)
             "accountbrowse-location-return-" else "accountbrowse-detail-return-"
-        val commandId = comment?.returnCommandId ?: "$prefix${System.nanoTime()}"
+        val commandId = if (comment != null) {
+            accountBrowseRuntime.reserveImageCommentReturnCommand(comment) ?: run {
+                scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+                return
+            }
+        } else "$prefix${System.nanoTime()}"
         val expectedPhase = accountBrowsePhase
         val generation = currentRunGeneration()
         val epoch = browseCallbackEpoch
@@ -3513,13 +3522,81 @@ internal class AndroidAccountBrowseWorkflow(
         }
     }
 
+    private fun resetReturnSourceSamples() {
+        accountBrowseSession.lastStableFingerprint = ""
+        accountBrowseSession.stableSamples = 0
+    }
+
+    /** A completed/no-op return may be retried only from the exact retained source.
+     * Never replay the old command or reopen/re-read the completed visit. */
+    private fun retryUnconfirmedDetailReturn(page: BrowsePageEvidence): Boolean {
+        val window = currentObservedContentWindow(page)
+        if (window == null || page.fingerprint != accountBrowseSession.detailFingerprint ||
+            accountBrowseSession.sourceFingerprint.isBlank() || accountBrowseSession.sourceSnapshot.isBlank() ||
+            System.currentTimeMillis() < accountBrowseSession.deadlineAt
+        ) {
+            resetReturnSourceSamples()
+            return false
+        }
+        accountBrowseSession.returnedStableSamples = 0
+        accountBrowseSession.lastReturnedSnapshot = ""
+        val comment = accountBrowseRuntime.imageCommentProgress()
+        val safeSource = if (page.pageKind == BrowsePageKind.IMAGE_VIEWER && comment?.ownsReturn == true) {
+            val fresh = freshOwnedImageComment(page, comment)
+            fresh != null && (fresh.overlay == ImageCommentOverlay.CLOSED || comment.sheetConfirmed(fresh))
+        } else socialBrowsePort.inspectPopup() == null &&
+            (page.pageKind != BrowsePageKind.IMAGE_VIEWER || !socialBrowsePort.hasImageNavigationObstruction(page))
+        if (!safeSource || !accountBrowseRuntime.canExecuteAutomaticStep() ||
+            accountBrowseSession.touchActive || isGlobalTouchActive()
+        ) {
+            resetReturnSourceSamples()
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return true
+        }
+        if (accountBrowseSession.lastStableFingerprint == page.fingerprint) {
+            accountBrowseSession.stableSamples++
+        } else {
+            accountBrowseSession.lastStableFingerprint = page.fingerprint
+            accountBrowseSession.stableSamples = 1
+        }
+        if (accountBrowseSession.stableSamples < REQUIRED_STABLE_PAGE_SAMPLES) {
+            scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            return true
+        }
+        resetReturnSourceSamples()
+        // Each retry gets its own bounded verification interval even if the target
+        // is temporarily unavailable or the gesture is refused before dispatch.
+        accountBrowseSession.deadlineAt = System.currentTimeMillis() + LIST_RETURN_TIMEOUT_MS
+        runCatching {
+            onDiagnosticLog(com.freedom.core.logging.RunDiagnosticInput(
+                eventType = "BROWSE_RETURN_SOURCE_RECONFIRMED",
+                level = com.freedom.core.logging.RunLogLevel.WARN,
+                category = com.freedom.core.logging.RunLogCategory.NAVIGATION,
+                component = "AccountBrowse", message = "返回目标未确认；原详情连续复核成立",
+                taskId = "ACCOUNT_BROWSE", requestGeneration = currentRunGeneration(),
+                packageName = window.packageName, activityClass = window.activityClass,
+                windowId = window.windowId, windowGeneration = window.generation,
+                actionId = comment?.takeIf { it.ownsReturn }?.returnCommandId,
+                currentState = accountBrowsePhase.name, result = "RETRY",
+                reason = "RETURN_DESTINATION_NOT_CONFIRMED"
+            ))
+        }
+        dispatchBrowseReturn(page, window) { fact ->
+            if (fact == ActionDispatchFact.NOT_DISPATCHED) scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)
+            else finishDetailReturn(page, fact)
+        }
+        return true
+    }
+
     private fun checkFeedListReturned() {
+        if (activeBrowseGestureRequestId != null || accountBrowseSession.gestureInFlight) return
         val cycleOrigin = runCatching {
             captureCycleOrigin("ACCOUNT_BROWSE", currentRunGeneration())
         }.getOrNull()
         fun log(message: String) { runCatching { onCycleLog(cycleOrigin, message) } }
         val page = obtainTargetPageOrPause(pauseWhenUnavailable = false)
         if (page == null) {
+            resetReturnSourceSamples()
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
             log("返回后的活动窗口暂时不可读取；保留原动态详情/列表导航上下文，等待新鲜节点树，不发送额外 BACK 或点击")
@@ -3527,6 +3604,7 @@ internal class AndroidAccountBrowseWorkflow(
             return
         }
         if (isRetainedObstructionEvidence(page.reason)) {
+            resetReturnSourceSamples()
             log("动态详情返回后检测到临时遮挡；仅保留上一页面上下文，不认定已经返回列表，等待遮挡消失后重新确认")
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
@@ -3539,9 +3617,11 @@ internal class AndroidAccountBrowseWorkflow(
         ) {
             accountBrowseSession.returnedStableSamples = 0
             accountBrowseSession.lastReturnedSnapshot = ""
+            resetReturnSourceSamples()
             awaitContentPageEvidence(page, "BACK 后页面尚未确认；保留原列表位置，不重复 BACK")
             return
         }
+        if (retryUnconfirmedDetailReturn(page)) return
         // BACK from either media viewer may expose the ordinary parent detail.
         // Reuse the original detail admission instead of issuing a second blind BACK.
         val lateContentArrival = accountBrowseSession.detailFingerprint.isBlank() &&
@@ -3560,6 +3640,7 @@ internal class AndroidAccountBrowseWorkflow(
             accountBrowseSession.lastReturnedSnapshot = ""
             accountBrowseSession.returnMismatchLogged = false
             accountBrowseSession.imagePagingProgress = null
+            accountBrowseRuntime.clearDetailReading()
             accountBrowseSession.deadlineAt = System.currentTimeMillis() + DETAIL_LOAD_TIMEOUT_MS
             accountBrowsePhase = AccountBrowsePhase.WAIT_FOR_DETAIL_LOAD
             log("动态浏览阶段续接[CONTENT_LOAD]：返回验证期间重新识别动态内容；mediaParent=${mediaReturnedToDetail}；进入原有详情载入验证，不重复 BACK")
@@ -3577,6 +3658,7 @@ internal class AndroidAccountBrowseWorkflow(
         )
         when (decision) {
             FeedReturnVerificationPolicy.Decision.RESTORED -> {
+                accountBrowseRuntime.clearDetailReading()
                 accountBrowseRuntime.clearCardEntryEvidence()
                 accountBrowseSession.detailActivityClass = ""
                 accountBrowseSession.detailFingerprint = ""

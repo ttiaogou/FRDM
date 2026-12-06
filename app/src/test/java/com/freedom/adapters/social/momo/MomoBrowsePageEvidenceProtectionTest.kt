@@ -606,6 +606,7 @@ class AndroidBrowseWorkflowReturnTest {
     @Test
     fun ownedImageCommentsScrollToEndThenUseSingleDetailBack() {
         verifyWorkflowReturn(openImageCard = true, readImageComments = true)
+        verifyWorkflowReturn(openImageCard = true, readImageComments = true, firstReturnStaysOnSource = true)
     }
 
     @Test
@@ -675,7 +676,8 @@ class AndroidBrowseWorkflowReturnTest {
         heatArrivesAfterPlanning: Boolean = false,
         parseVisibleDetail: Boolean = false,
         missingAuxWindowDuringContent: Boolean = false,
-        samePhysicalWindow: Boolean = false
+        samePhysicalWindow: Boolean = false,
+        firstReturnStaysOnSource: Boolean = false
     ) {
         val pkg = "com.immomo.momo"
         val feedWindow = WindowRef(pkg, "MainActivity", 2L, 22)
@@ -730,6 +732,7 @@ class AndroidBrowseWorkflowReturnTest {
         val scheduledDelays = mutableListOf<Long>()
         val requests = mutableListOf<GestureIntentRequest>()
         val actions = mutableListOf<MomoNavigationController.ReturnSource>()
+        val returnCommands = mutableListOf<String>()
         val callbacks = mutableListOf<() -> Unit>()
         val pendingCardTerminals = mutableListOf<() -> Unit>()
         val diagnostics = mutableListOf<com.freedom.core.logging.RunDiagnosticInput>()
@@ -996,6 +999,7 @@ class AndroidBrowseWorkflowReturnTest {
                 assertEquals(if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
                     else MomoNavigationController.ReturnSource.DETAIL, target.source)
                 actions += target.source
+                returnCommands += command
                 if (readImageComments && overlayState == ImageCommentOverlay.OPEN) {
                     val scope = requireNotNull(workflow.imageCommentReadinessScope(command, false))
                     assertTrue(scope.comment.ownsReturn)
@@ -1005,9 +1009,14 @@ class AndroidBrowseWorkflowReturnTest {
                     assertNull(workflow.imageCommentReadinessScope(null, false))
                     assertEquals(if (commentBodyUnavailable) 0 else commentScreens - 1, commentScreen)
                     assertEquals(2, imageIndex)
-                    overlayState = ImageCommentOverlay.CLOSED
+                    returnCommands.dropLast(1).forEach {
+                        assertNull(workflow.imageCommentReadinessScope(it, false))
+                    }
                 }
-                page = feed
+                if (!firstReturnStaysOnSource || actions.size > 1) {
+                    overlayState = ImageCommentOverlay.CLOSED
+                    page = feed
+                }
                 terminal(com.freedom.core.accessibility.api.ActionDispatchFact.COMPLETED)
                 GestureSubmission.ACCEPTED
             }
@@ -1267,8 +1276,28 @@ class AndroidBrowseWorkflowReturnTest {
             assertFalse(requests.any { it.id.startsWith("accountbrowse-detail-comment-open-") })
         }
         if (singleImage) assertEquals(0, imageObstructionReads)
-        val expectedBacks = listOf(if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
-            else MomoNavigationController.ReturnSource.DETAIL)
+        if (firstReturnStaysOnSource) {
+            assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
+            assertEquals(detail, page)
+            assertEquals(1, actions.size)
+            assertNotNull(workflow.imageCommentReadinessScope(null, true))
+            assertNull(workflow.imageCommentReadinessScope(returnCommands.single(), false))
+            step()
+            assertEquals(1, actions.size)
+            runtime.session.deadlineAt = 0L
+            step() // First fresh same-source sample is not permission to return again.
+            assertEquals(1, actions.size)
+            step() // Second fresh sample uses a new visualized return command.
+            assertEquals(2, actions.size)
+            assertEquals(2, returnCommands.toSet().size)
+            assertEquals(feed, page)
+            assertEquals(1, imageVisits.size)
+            assertEquals(1, requests.count { it.id.startsWith("accountbrowse-detail-comment-open-") })
+        }
+        val expectedBacks = List(if (firstReturnStaysOnSource) 2 else 1) {
+            if (openImageCard) MomoNavigationController.ReturnSource.IMAGE
+            else MomoNavigationController.ReturnSource.DETAIL
+        }
         assertEquals(AccountBrowsePhase.WAIT_FOR_LIST_RETURN, workflow.phase)
         assertEquals(expectedBacks, actions)
         if (bottomNoMotion) {
