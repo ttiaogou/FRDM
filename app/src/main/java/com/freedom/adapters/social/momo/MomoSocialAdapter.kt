@@ -5273,9 +5273,6 @@ internal class MomoSocialAdapter(
         }
     }
 
-    /** The card remains an entry surface, never an authorized second return step. */
-    override fun isReceivedGreetingsCompletionReturnIntermediate(): Boolean = false
-
     override fun receivedGreetingsCompletionReturnSourceFingerprint(): String? {
         receivedGreetingsListWindowIdentity()?.let { return it }
         if (completionBackStage == CompletionBackStage.LIST_SUBMITTED) {

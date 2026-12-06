@@ -2092,14 +2092,6 @@ class AiReplyObservationRuntime(
             pageObservationCoordinator.lastPageInspection = inspection
             return
         }
-        // The production component return goes directly to inbox. Legacy ports
-        // may expose a read-only intermediate proof; it never grants a second action.
-        val verifiedGreetingsReturnIntermediate = hasPendingGreetingsReturnIntent() &&
-            ownsTask(RECEIVED_GREETINGS_TASK_ID) &&
-            !isSendConfirmationPending() && !isConversationDraftPending() &&
-            observation.status == ObservationStatus.CONFIRMED_PAGE &&
-            inspection.packageName == targetPackage() && inspection.pageKind == ChatPageKind.NON_CHAT &&
-            receivedGreetingsTaskFlow.isCompletionReturnIntermediate()
         val activeTaskId = taskOwnership.activeTaskId()
         val activeRouteId = recoveryRouteIdForTask(activeTaskId)
         // Route recovery is allowed to suppress PAGE_ROUTE_CHANGED only when the
@@ -2370,7 +2362,7 @@ class AiReplyObservationRuntime(
         val shouldCreateRouteRecovery = sessionRunStarted && activeTaskId != null &&
             !verifiedEntrySource && !recoveryContext.pending && selfInitiatedTransition == null &&
             !openingPrivateSessionDetail && !activePrivateChatDetail && !privateIdentityReturnTransition && !receivedGreetingsWorkflowTransition &&
-            !verifiedGreetingsInboxReturn && !verifiedGreetingsReturnIntermediate &&
+            !verifiedGreetingsInboxReturn &&
             previous != null && matchedRouteId != activeRouteId &&
             pageIdentityChanged(previous, inspection)
         // The submitted send belongs to its original conversation, not to the

@@ -280,10 +280,7 @@ interface ChatPagePort {
         else if (!sourceCurrent()) ReceivedGreetingsBackResult.SOURCE_UNVERIFIED
         else returnFromReceivedGreetingsForPriorityCheck()
 
-    /** Read-only proof of the intermediate greeting card reached by a submitted list BACK. */
-    fun isReceivedGreetingsCompletionReturnIntermediate(): Boolean = false
-
-    /** Current verified list/card source for recovery of the task-handoff BACK transaction. */
+    /** Current verified list source for recovery of the task-handoff return. */
     fun receivedGreetingsCompletionReturnSourceFingerprint(): String? = null
 
     /** Breaks stale retry samples on a missing window or user interaction; retains submission state. */

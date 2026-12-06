@@ -370,7 +370,9 @@ class BrowsePageEvidenceBoundaryTest(unittest.TestCase):
         self.assertNotIn("clearCardEntryEvidence()", location_finish)
         verify_return = workflow.split("private fun checkFeedListReturned()", 1)[1]
         self.assertLess(verify_return.index("page.locationWindow?.let(accountBrowseRuntime::isLocationRecoveryWindow)"), verify_return.index("else recoverUnexpectedLocation(page)"))
-        self.assertLess(verify_return.index("FeedReturnVerificationPolicy.Decision.RESTORED"), verify_return.index("accountBrowseRuntime.clearDetailReading()"))
+        restored = verify_return.split("FeedReturnVerificationPolicy.Decision.RESTORED ->", 1)[1].split("FeedReturnVerificationPolicy.Decision.PAUSE_ROOT_UNAVAILABLE", 1)[0]
+        self.assertLess(restored.index("accountBrowseRuntime.clearDetailReading()"), restored.index("AccountBrowsePhase.WAIT_FOR_LIST_SCROLL"))
+        self.assertLess(restored.index("accountBrowseRuntime.clearCardEntryEvidence()"), restored.index("AccountBrowsePhase.WAIT_FOR_LIST_SCROLL"))
         self.assertIn("it.request.window == window && it.request.fingerprint == page.fingerprint", back)
         self.assertNotIn("commentSheetRoundTripVerified", workflow)
         self.assertNotIn("isImageCommentCandidate()", workflow)

@@ -201,10 +201,6 @@ internal class ReceivedGreetingsTaskFlowController(
         )
     }
 
-    fun isCompletionReturnIntermediate(): Boolean =
-        lifecycle.awaitingNormalInboxAfterReturn && lifecycle.returnRequested &&
-            executor.isCompletionReturnIntermediate()
-
     fun confirmCompletionReturn(): Boolean {
         if (!lifecycle.awaitingNormalInboxAfterReturn || !lifecycle.ownsTask()) return false
         if (lifecycle.inboxConfirmed) return true

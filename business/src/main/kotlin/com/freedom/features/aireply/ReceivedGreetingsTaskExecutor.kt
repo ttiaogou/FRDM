@@ -207,9 +207,6 @@ internal class ReceivedGreetingsTaskExecutor(
         }.getOrDefault(ReceivedGreetingsBackResult.REJECTED)
     }
 
-    fun isCompletionReturnIntermediate(): Boolean =
-        runCatching { pagePort.isReceivedGreetingsCompletionReturnIntermediate() }.getOrDefault(false)
-
     fun confirmCompletionReturn(preserveTraversal: Boolean = false): Boolean {
         if (!ownsTask()) return false
         return runCatching { pagePort.confirmReceivedGreetingsCompletionReturn(preserveTraversal) }.getOrDefault(false)
