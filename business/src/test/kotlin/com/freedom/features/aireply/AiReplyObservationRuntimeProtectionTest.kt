@@ -3934,6 +3934,7 @@ class AiReplyObservationRuntimeTest {
         val scheduler = SharedRuntimeTestScheduler()
         val port = FakeChatPort().apply {
             verifiedMessageWorkAreaNavigationSupported = true
+            observedDetailIdentityEnabled = true
             receivedGreetingsWorkflowEnabled = true
             sessionRunEnabled = true
             manualGreetingsArrivalStatus = ReceivedGreetingsPageArrivalStatus.NOT_TARGET

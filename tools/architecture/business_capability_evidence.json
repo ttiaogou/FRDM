@@ -141,7 +141,6 @@
       "AiReplyBusinessPoliciesTest",
       "AiReplyPolicyRegistryTest",
       "ConversationFilterPolicyTest",
-      "TaskPolicyContractTest",
       "ChatPageSnapshotFingerprintTest",
       "ChatPageSnapshotNavigationStructureTest",
       "ChatSessionManagementPolicyTest",
@@ -195,7 +194,7 @@
       "ChatMessageReadCoordinatorTest",
       "VisibleDraftFlowTest",
       "AiReplyBusinessPoliciesTest",
-      "TaskPolicyContractTest"
+      "AiReplyPolicyRegistryTest"
     ],
     "browse": [
       "BrowseGoldenClosureTest",
@@ -3288,11 +3287,9 @@
       "verifiedTextWithUnknownDirectionIsNotAiInputEligible"
     ],
     "AiReplyBusinessPoliciesTest": [
-      "bothStrategiesAreDeclarativeAndFailClosedOnWrongTaskOrMissingLease",
       "privateMessagesOnlyPreloadForARealPlatformVerifiedContact",
       "privateMessagesPreserveVerifiedHistoryOrCurrentWindowFallback",
       "receivedGreetingsCannotUseHistoryEvenWithAPlatformVerifiedIdentity",
-      "recoveryDirectivesNeverAuthorizeBlindSendOrReuseOfStaleCallback",
       "taskIdentityAndModelContractMatchTheExistingBusinessOwners"
     ],
     "AiReplyPolicyRegistryTest": [
@@ -3307,11 +3304,6 @@
       "oneMinuteAndDisabledFilters",
       "profileEvidenceFillsOnlyMissingFieldsAndCombinedPolicyStaysInclusive",
       "threeHourThresholdIsInclusiveAndIndependentOfOtherConditions"
-    ],
-    "TaskPolicyContractTest": [
-      "perceptionLimitsAndTaskIdentityRequireValidValues",
-      "policyExpressesIndependentContextAndAdvisoryRecovery",
-      "unknownTaskDoesNotImplicitlyResolveToGreetings"
     ],
     "ChatPageSnapshotFingerprintTest": [
       "chatDetailCannotProduceWindowIdentityWithoutCurrentWindowId",
