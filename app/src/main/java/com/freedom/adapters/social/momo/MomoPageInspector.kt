@@ -1,6 +1,7 @@
 package com.freedom.adapters.social.momo
 
 import com.freedom.features.nearbybrowse.NearbyPage
+import com.freedom.features.nearbybrowse.NearbyListDecision
 import android.content.Context
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
@@ -1264,6 +1265,10 @@ internal class MomoPageInspector(
                         homeNodes.any { it.id == "view_root" && it.below(pager) && candidate.below(it) }
                 } ?: return null
                 val viewport = list.bounds.intersection(pager.bounds)?.intersection(display) ?: return null
+                var positiveRows = 0
+                var unsafeEntryRows = 0
+                var clippedRows = 0
+                var noSafeTargetRows = 0
                 val targets = descendants(list).filter { it.childOf(list) && it.kind == "FrameLayout" && it.clickable }
                     .mapNotNull { row ->
                         val shell = descendants(row).singleOrNull {
@@ -1280,10 +1285,16 @@ internal class MomoPageInspector(
                         // User recognition above is unchanged. A live/room badge makes the
                         // entire recognized row an unsafe navigation target, not just the badge.
                         // Viewport-edge rows may hide such a badge in clipped descendants.
-                        if (row.bounds.top <= viewport.top || row.bounds.bottom >= viewport.bottom ||
-                            nodes.any { it.below(row) && it.kind == "TextView" &&
-                                it.label in NEARBY_UNSAFE_ENTRY_LABELS }
-                        ) return@mapNotNull null
+                        positiveRows++
+                        if (nodes.any { it.below(row) && it.kind == "TextView" &&
+                                it.label in NEARBY_UNSAFE_ENTRY_LABELS }) {
+                            unsafeEntryRows++
+                            return@mapNotNull null
+                        }
+                        if (row.bounds.top <= viewport.top || row.bounds.bottom >= viewport.bottom) {
+                            clippedRows++
+                            return@mapNotNull null
+                        }
 
                         // Ordinary age/gender icons and independent media are not entry badges.
                         // Choose one actual non-clickable text region, not the whole info block.
@@ -1297,8 +1308,10 @@ internal class MomoPageInspector(
                                     }
                             }
                             .maxByOrNull { it.width.toLong() * it.height }
+                            .also { if (it == null) noSafeTargetRows++ }
                     }
-                return NearbyPage.ListPage(viewport, targets)
+                return NearbyPage.ListPage(viewport, targets,
+                    NearbyListDecision(positiveRows, unsafeEntryRows, clippedRows, noSafeTargetRows))
             }
             val appBar = visible.singleOrNull { it.id == "appbar_layout" } ?: return null
             val tabs = descendants(appBar).singleOrNull { it.id == "tabs" } ?: return null

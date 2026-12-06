@@ -110,11 +110,25 @@ class BrowseGoldenClosureTest {
         f.noAction()
         assertEquals(NearbyActionKind.LIST_SCROLL, f.step(NearbyActionKind.LIST_SCROLL).kind)
         assertEquals(1, f.actions.count { it.kind == NearbyActionKind.USER_TAP })
+        val decisions = f.diagnostics.filter { it.eventType == "NEARBY_DECISION" }
+        val chosen = decisions.single { it.actionId == tap.id && it.reason == "ACTION_SELECTION" }
+        assertEquals(first.id, chosen.traceId)
+        assertEquals(tap.window.generation, chosen.pageGeneration)
+        assertTrue(chosen.message.contains("safeCandidates=2"))
+        assertTrue(chosen.message.contains("target="))
+        assertTrue(decisions.any { it.actionId == tap.id && it.reason == "NAVIGATION_ASSOCIATION" &&
+            it.result == "MATCHED" && it.message.contains("platformAction=freedom-dispatch-") })
+        assertTrue(decisions.any { it.actionId == tab.id && it.reason == "ACTION_SELECTION" &&
+            it.message.contains("dynamicCount=21") })
+        assertTrue(decisions.any { it.actionId == back.id && it.reason == "RETURN_DESTINATION" &&
+            it.result == "LIST_CONFIRMED" })
 
         val empty = NearbyFixture()
         empty.settle(empty.step(NearbyActionKind.LIST_SCROLL))
         empty.list(emptyList())
         empty.noAction()
+        assertTrue(empty.diagnostics.any { it.eventType == "NEARBY_DECISION" &&
+            it.result == "NO_SAFE_CANDIDATE" && it.message.contains("safeCandidates=0") })
         empty.step(NearbyActionKind.LIST_SCROLL)
     }
 

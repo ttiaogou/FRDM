@@ -98,10 +98,33 @@ object RunIncidentEvidencePolicy {
                 event.requestGeneration, event.traceId) &&
             event.level == RunLogLevel.WARN && event.result in browseAdmissionFaultResults
 
+    private val nearbyFaultTypes = setOf("NEARBY_PAGE_ROUTE_UNKNOWN", "NEARBY_ACTION_OUTCOME_UNKNOWN",
+        "NEARBY_RECOVERY_RETURN_UNAVAILABLE", "NEARBY_DECISION_BLOCKED")
+
+    private fun nearbyFaultIdentity(component: String, eventType: String, taskId: String?): Boolean =
+        component == "NearbyBrowseRuntime" && eventType in nearbyFaultTypes && taskId == "NEARBY_BROWSE"
+
+    fun isNearbyPageFaultTrigger(input: RunDiagnosticInput): Boolean =
+        nearbyFaultIdentity(input.component, input.eventType, input.taskId) &&
+            input.level == RunLogLevel.WARN
+
+    fun isNearbyPageFaultTrigger(event: RunDiagnosticEvent): Boolean =
+        event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
+            nearbyFaultIdentity(event.component, event.eventType, event.taskId) &&
+            event.level == RunLogLevel.WARN
+
+    /** Both admission owners must retain the actual producer window, not a later replacement. */
+    fun verifyNearbyPageFaultWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
+        if (isNearbyPageFaultTrigger(input) && input.requestGeneration != null &&
+            input.evidenceMissingReason == null) verifySuppliedPageFaultWindow(input, window) else input
+
     /** The producer's actual scan/failure window must still match at owned ingress.
      * Never acquire a replacement window for a missing/stale scan. */
     fun verifyBrowseAdmissionWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
-        if (isBrowseAdmissionTrigger(input) && window.windowId >= 0 && window.generation >= 0L &&
+        if (isBrowseAdmissionTrigger(input)) verifySuppliedPageFaultWindow(input, window) else input
+
+    private fun verifySuppliedPageFaultWindow(input: RunDiagnosticInput, window: WindowRef): RunDiagnosticInput =
+        if (window.windowId >= 0 && window.generation >= 0L &&
             window.packageName.isNotBlank() && window.packageName != "UNKNOWN" &&
             input.windowId == window.windowId && input.pageGeneration == window.generation &&
             input.windowGeneration == window.generation && input.packageName == window.packageName &&
@@ -126,7 +149,8 @@ object RunIncidentEvidencePolicy {
      * The Android registration must independently check the live run and lease.
      */
     fun isPageFaultIngressCandidate(input: RunDiagnosticInput): Boolean =
-        !isBrowseAdmissionTrigger(input) && input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
+        !isBrowseAdmissionTrigger(input) && !isNearbyPageFaultTrigger(input) &&
+            input.level in setOf(RunLogLevel.WARN, RunLogLevel.ERROR, RunLogLevel.FATAL) &&
             input.category in pageFaultCategories &&
             input.component !in setOf("AiModel", "AiSend", "OcrManager", "OcrPlugin", "ChatOcrEvidence",
                 "AiReplyMessageRead", "AiTextSendAdmission", "UnifiedRecovery") &&
@@ -169,6 +193,7 @@ object RunIncidentEvidencePolicy {
         (!isMessageReadBlocked(event) || event.inputOriginEvidence == "FAULT_AT_TRIGGER") &&
             (!isTextSendDispatchBlocked(event) || hasTextSendTriggerWindowEvidence(event)) &&
             (!isBrowseAdmissionTrigger(event) || hasOwnedBrowseAdmissionEvidence(event)) &&
+            (!isNearbyPageFaultTrigger(event) || hasOwnedPageFaultIngressEvidence(event)) &&
             event.severitySource == RunLogSeveritySource.PRODUCER_DECLARED &&
             !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
             (event.windowId ?: -1) >= 0 && (event.pageGeneration ?: -1L) >= 0L &&
@@ -233,6 +258,9 @@ object RunIncidentEvidencePolicy {
                 event.requestId == trace && event.actionId == trace -> "EXPORT"
             isBrowseAdmissionIdentity(event.component, event.eventType, event.taskId,
                 event.requestGeneration, trace) -> "BROWSE_CARD_ADMISSION"
+            event.component == "NearbyBrowseRuntime" && task == "NEARBY_BROWSE" &&
+                event.requestGeneration != null && trace.startsWith("nearby-route:${event.requestGeneration}:") &&
+                event.eventType in setOf("NEARBY_PAGE_ROUTE_UNKNOWN", "NEARBY_ROUTE_RECOGNIZED") -> "NEARBY_ROUTE"
             event.component == "UnifiedRecovery" && event.eventType.startsWith("RECOVERY_TRANSACTION_") -> "RECOVERY"
             event.component == "AiModel" && event.eventType.startsWith("MODEL_") &&
                 event.requestGeneration != null -> "MODEL"
@@ -260,6 +288,11 @@ object RunIncidentEvidencePolicy {
             else event.reason.takeIf { family.startsWith("EVENT:") })
     }
 
+    private fun hasPhysicalRouteObservation(event: RunDiagnosticEvent): Boolean =
+        !event.packageName.isNullOrBlank() && event.packageName != "UNKNOWN" &&
+            (event.windowId ?: -1) >= 0 && event.pageGeneration != null &&
+            event.pageGeneration == event.windowGeneration
+
     /** A matching key is necessary but not sufficient: require an authoritative terminal event. */
     fun outcome(event: RunDiagnosticEvent, key: TransactionKey): Outcome? {
         if (transactionKey(event) != key) return null
@@ -276,6 +309,10 @@ object RunIncidentEvidencePolicy {
                 event.result == "INTERRUPTED" && event.level == RunLogLevel.INFO -> Outcome.INTERRUPTED
                 else -> null
             }
+            "NEARBY_ROUTE" -> if (event.eventType == "NEARBY_ROUTE_RECOGNIZED" &&
+                event.level == RunLogLevel.INFO && event.result == "ROUTE_RECOGNIZED" &&
+                event.reason == "FRESH_ROUTE_CONFIRMED" && hasPhysicalRouteObservation(event))
+                Outcome.RESOLVED else null
             "RECOVERY" -> when {
                 event.eventType == "RECOVERY_TRANSACTION_RESOLVED" && event.result == "ACTIVE" -> Outcome.RESOLVED
                 event.eventType == "RECOVERY_TRANSACTION_INTERRUPTED" && event.result == "STOPPED_BY_USER" -> Outcome.INTERRUPTED

@@ -389,6 +389,8 @@ internal class AccessibilityServiceDependencies internal constructor(
                     }
                     val generation = runSessionCoordinator.currentRunGeneration()
                     val currentTaskId = runSessionCoordinator.currentPageRuntimeSession()?.taskId
+                    val nearbyObservationWindow = if (currentTaskId == "NEARBY_BROWSE")
+                        accessibilityGateway.currentGestureWindow() else null
                     // Capture the original exact owner/window before the nested-page read.
                     // A later route recovery or lease replacement is a different notification.
                     val privateChildRoute = runSessionCoordinator.currentWriteRoute()?.takeIf {
@@ -453,7 +455,28 @@ internal class AccessibilityServiceDependencies internal constructor(
                         val reason = if (stillUnclassified && !ownedNestedPage &&
                             session == runSessionCoordinator.currentPageRuntimeSession())
                             "PAGE_ROUTE_UNCLASSIFIED" else null
-                        momoSocialAdapter.captureAnomalyPage(session.taskId, generation, reason)
+                        if (session.taskId == "NEARBY_BROWSE") {
+                            val live = runSessionCoordinator.currentPageRuntimeSession()
+                            val exact = nearbyObservationWindow?.takeIf {
+                                accessibilityGateway.isWindowCurrent(it)
+                            }
+                            if (live != null && live.taskId == session.taskId && live.runGeneration == generation) {
+                                val unknown = !recognized && !ownedNestedPage &&
+                                    live.lifecycle == com.freedom.core.runtime.PageRuntimeLifecycle.UNCLASSIFIED
+                                if (unknown || (recognized || ownedNestedPage) &&
+                                    live.lifecycle == com.freedom.core.runtime.PageRuntimeLifecycle.READY) {
+                                    nearbyBrowseRuntimeAdapter.recordRouteObservation(generation,
+                                        live.routeRevision, unknown, exact)
+                                }
+                                // Nearby takes only an actual admitted trigger, never an
+                                // unlinked snapshot just because the route is unknown.
+                                val runId = diagnostics.activeRunId()
+                                val sequence = if (runId != null && exact != null)
+                                    diagnostics.matchingPageAnomalySequence(runId, session.taskId, exact) else null
+                                if (sequence != null) momoSocialAdapter.captureAnomalyPage(session.taskId,
+                                    generation, "INCIDENT_TRIGGER", expectedTriggerSequence = sequence)
+                            }
+                        } else momoSocialAdapter.captureAnomalyPage(session.taskId, generation, reason)
                     }
                     // Explicitly wake the existing business observer after route reconciliation.
                     // This also covers a quiet chat with no further accessibility events.

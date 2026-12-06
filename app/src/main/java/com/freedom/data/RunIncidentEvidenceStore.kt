@@ -359,6 +359,8 @@ internal class RunIncidentEvidenceStore(
                         RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(previous.trigger)) &&
                     (!RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(previous.trigger) ||
                         RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(previous.trigger)) &&
+                    (!RunIncidentEvidencePolicy.isNearbyPageFaultTrigger(previous.trigger) ||
+                        RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(previous.trigger)) &&
                     previous.trigger.packageName == snapshot.window.packageName &&
                     ((!previous.trigger.activityClass.isNullOrBlank() &&
                         previous.trigger.activityClass == snapshot.window.activityClass) ||
@@ -1149,7 +1151,9 @@ internal class RunIncidentEvidenceStore(
         if ((RunIncidentEvidencePolicy.isTextSendDispatchBlocked(event) &&
                 !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(event)) ||
             (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(event) &&
-                !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event))) {
+                !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(event)) ||
+            (RunIncidentEvidencePolicy.isNearbyPageFaultTrigger(event) &&
+                !RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(event))) {
             writeTicketStatus(ticket, "CAPTURE_FAILED", "TRIGGER_WINDOW_NOT_CURRENT")
             return
         }
@@ -1699,7 +1703,9 @@ internal class RunIncidentEvidenceStore(
                 (RunIncidentEvidencePolicy.isTextSendDispatchBlocked(trigger) &&
                     !RunIncidentEvidencePolicy.hasTextSendTriggerWindowEvidence(trigger)) ||
                     (RunIncidentEvidencePolicy.isBrowseAdmissionTrigger(trigger) &&
-                        !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(trigger)) ->
+                        !RunIncidentEvidencePolicy.hasOwnedBrowseAdmissionEvidence(trigger)) ||
+                    (RunIncidentEvidencePolicy.isNearbyPageFaultTrigger(trigger) &&
+                        !RunIncidentEvidencePolicy.hasOwnedPageFaultIngressEvidence(trigger)) ->
                     "TRIGGER_WINDOW_NOT_CURRENT"
                 capture.key?.family == "OCR" && missingReasons.containsKey(capture.transaction.lastTriggerSequence) ->
                     safeCode(missingReasons.getValue(capture.transaction.lastTriggerSequence))

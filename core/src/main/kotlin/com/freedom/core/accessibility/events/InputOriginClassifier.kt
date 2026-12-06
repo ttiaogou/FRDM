@@ -262,6 +262,7 @@ class InputOriginClassifier(
         }
         emitDiagnostic(
             "输入来源账本[REGISTERED]：actionId=$actionId；接口=AccessibilityService.dispatchGesture；" +
+                "sourceCommandId=${record.sourceCommandId ?: "NONE"}；" +
                 "package=$packageName；activity=${activityClass.ifBlank { "UNKNOWN" }}；" +
                 "pageGeneration=$pageGeneration；windowId=$windowId；" +
                 "submittedAtUptimeMs=$submittedAtUptimeMs；" +
@@ -416,7 +417,7 @@ class InputOriginClassifier(
                         sourceCommandId = record.sourceCommandId,
                         sourceWindowId = record.windowId
                     )
-                    "导航事务[ATTACHED]：sourceActionId=${record.id}；sourceActivity=${record.activityClass}；" +
+                    "导航事务[ATTACHED]：sourceActionId=${record.id}；sourceCommandId=${record.sourceCommandId ?: "NONE"}；sourceActivity=${record.activityClass}；" +
                         "sourcePageGeneration=$sourcePageGeneration；targetActivity=$targetActivityClass；" +
                         "targetPageGeneration=$targetPageGeneration；targetWindowId=$targetWindowId；" +
                         "transitionAtUptimeMs=$transitionAtUptimeMs；ticketExpiresAt=${record.navigationTransitionTicket?.expiresAtUptimeMs}"

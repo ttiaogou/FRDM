@@ -3204,6 +3204,77 @@ class RunDiagnosticsStabilityTest {
         verifyBrowseAdmissionIncident("CONTINUATION_FAILED", "CARD_RESCAN_SCHEDULE_REJECTED")
     }
 
+    @Test fun nearbyFaultEvidenceUsesSameTriggerAndRejectsReplacementWindow() {
+        val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
+        val window = com.freedom.core.accessibility.api.WindowRef("example", "", 2L, 1)
+        val input = com.freedom.core.logging.RunDiagnosticInput(
+            eventType = "NEARBY_PAGE_ROUTE_UNKNOWN", level = RunLogLevel.WARN,
+            category = RunLogCategory.NAVIGATION, component = "NearbyBrowseRuntime",
+            message = "route unclassified", taskId = "NEARBY_BROWSE", requestGeneration = 7L,
+            traceId = "nearby-route:7:3", actionId = "nearby-7-11", result = "UNKNOWN",
+            reason = "PAGE_ROUTE_UNCLASSIFIED", packageName = window.packageName,
+            activityClass = window.activityClass, windowId = window.windowId,
+            pageGeneration = window.generation, windowGeneration = window.generation)
+        assertTrue(policy.isNearbyPageFaultTrigger(input))
+        assertFalse(policy.isPageFaultIngressCandidate(input))
+        assertEquals(input, policy.verifyNearbyPageFaultWindow(input, window.copy(generation = 3L)))
+        val missing = input.copy(windowId = null, packageName = null, activityClass = null,
+            pageGeneration = null, windowGeneration = null)
+        assertFalse(policy.isPageFaultIngressCandidate(missing))
+        assertEquals(missing, policy.verifyNearbyPageFaultWindow(missing, window))
+        val scoped = policy.verifyNearbyPageFaultWindow(input, window).toEvent("run", 1L, 100L, 1L)
+        assertTrue(policy.hasOwnedPageFaultIngressEvidence(scoped))
+        assertTrue(policy.hasPhysicalTriggerWindow(scoped))
+        assertTrue(policy.hasWindowOnlyTriggerEvidence(scoped))
+        val directory = temporary.newFolder("nearby-fault", "run")
+        val captures = mutableListOf<Long>()
+        val store = RunIncidentEvidenceStore(directory, RunDiagnosticEventJsonCodec::encode,
+            captureScreenshot = { captures.add(it.sequence); byteArrayOf(1, 2, 3) },
+            submitScreenshot = { it.run(); true })
+        store.observe(scoped, emptyList())
+        store.drainScreenshot()
+        val node = com.freedom.core.accessibility.api.AccessibilityNodeSnapshot(
+            path = com.freedom.core.accessibility.api.NodePath(emptyList()),
+            className = "ExampleView", viewId = "example:id/root", text = null,
+            contentDescription = null, bounds = com.freedom.core.accessibility.api.ScreenRect(0, 0, 10, 10),
+            visible = true, enabled = true, checkable = false, checked = false,
+            clickable = false, longClickable = false, scrollable = false, editable = false,
+            selected = false, focused = false, childCount = 0, packageName = "example", windowId = 1)
+        val snapshot = com.freedom.core.accessibility.api.AccessibilityTreeSnapshot(
+            window = window, nodes = listOf(node), visitedNodeCount = 1, truncated = false, capturedAtEpochMs = 101L)
+        assertTrue(store.recordPageEvidence("NEARBY_BROWSE", 7L, "FAULT", snapshot, 1L))
+        val evidence = JSONObject(RunIncidentEvidenceStore.pageEvidenceFiles(directory).single().readText())
+            .getJSONObject("evidence")
+        assertEquals("incident-1", evidence.getString("incidentId"))
+        assertEquals(1L, evidence.getLong("triggerSequence"))
+        assertEquals("POST_TRIGGER", evidence.getString("phase"))
+        assertEquals("TRIGGER_WINDOW_MATCHED_ACTIVITY_UNAVAILABLE", captureStatus(directory, 1L).getString("contextStatus"))
+        val terminal = input.copy(eventType = "NEARBY_ROUTE_RECOGNIZED", level = RunLogLevel.INFO,
+            result = "ROUTE_RECOGNIZED", reason = "FRESH_ROUTE_CONFIRMED").toEvent("run", 2L, 102L, 2L)
+        val key = requireNotNull(policy.transactionKey(scoped))
+        assertNull(policy.outcome(terminal.copy(requestGeneration = 8L), key))
+        assertNull(policy.outcome(terminal.copy(windowId = null), key))
+        assertEquals(policy.outcome(terminal, key), com.freedom.core.logging.RunIncidentEvidencePolicy.Outcome.RESOLVED)
+        store.observe(terminal, emptyList())
+        val stale = input.copy(traceId = "nearby-route:7:4",
+            evidenceMissingReason = "TRIGGER_WINDOW_NOT_CURRENT").toEvent("run", 3L, 103L, 3L)
+        assertFalse(policy.hasPhysicalTriggerWindow(stale))
+        store.observe(stale, emptyList())
+        store.drainScreenshot()
+        assertEquals(listOf(1L), captures)
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", captureStatus(directory, 3L).getString("reason"))
+        store.finish()
+        store.writeNodeEvidenceStatuses(emptyMap())
+        assertEquals("TRIGGER_WINDOW_NOT_CURRENT", JSONObject(File(directory,
+            "incidents/incident-3/node_tree_status.json").readText()).getString("reason"))
+        assertEquals(1L, store.stats.resolved)
+        File(directory, "events.jsonl").writeText(listOf(scoped, terminal, stale)
+            .joinToString("\n", transform = RunDiagnosticEventJsonCodec::encode) + "\n")
+        RunIncidentAiExport.writeSealedRun(directory, "run", 100L, 200L, "NEARBY_BROWSE", "STOPPED")
+        assertTrue(File(directory, "ai_evidence/manifest.json").isFile)
+        assertTrue(File(directory, "ai_evidence/incident_index.jsonl").readText().contains("incident-1"))
+    }
+
     private fun verifyBrowseAdmissionIncident(faultResult: String, faultReason: String) {
         val policy = com.freedom.core.logging.RunIncidentEvidencePolicy
         val window = com.freedom.core.accessibility.api.WindowRef("example", "ExampleActivity", 2L, 1)

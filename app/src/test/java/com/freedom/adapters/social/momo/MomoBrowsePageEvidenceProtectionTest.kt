@@ -162,13 +162,15 @@ class MomoDynamicDetailFingerprintPolicyTest {
             translated(actualInfo + liveMedia + liveEntry + liveBadge, 1, 400) +
             translated(roomInfo + avatar + roomBadge, 2, 800) + bottomNavigation) as NearbyPage.ListPage
         assertEquals(listOf(description), mixed.userTargets)
+        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(3, 2, 0, 0), mixed.decision)
         // The platform clips bounds to the visible list, so absence of a badge in
         // a boundary row cannot establish safety even when some text is visible.
         val clipped = actualInfo.map { item ->
             if (item.path == row) item.copy(bounds = ScreenRect(0, 100, 720, 600)) else item
         }
-        assertTrue((MomoPageInspector.projectNearbyPage(display, list + clipped) as NearbyPage.ListPage)
-            .userTargets.isEmpty())
+        val clippedPage = MomoPageInspector.projectNearbyPage(display, list + clipped) as NearbyPage.ListPage
+        assertTrue(clippedPage.userTargets.isEmpty())
+        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(1, 0, 1, 0), clippedPage.decision)
 
         val partialCover = node(listOf(8), bounds = description, clickable = true)
         val covered = MomoPageInspector.projectNearbyPage(display, list + actualInfo + partialCover) as NearbyPage.ListPage
@@ -176,6 +178,7 @@ class MomoDynamicDetailFingerprintPolicyTest {
         val fullyCovered = MomoPageInspector.projectNearbyPage(display, list + actualInfo +
             node(listOf(8), bounds = userArea, clickable = true)) as NearbyPage.ListPage
         assertTrue(fullyCovered.userTargets.isEmpty())
+        assertEquals(com.freedom.features.nearbybrowse.NearbyListDecision(1, 0, 0, 1), fullyCovered.decision)
         assertNull(MomoPageInspector.projectNearbyPage(display, list + users +
             node(listOf(8), "bg_click_intercept_view")))
         val tabBounds = ScreenRect(0, 80, 240, 190)

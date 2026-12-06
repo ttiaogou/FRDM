@@ -47,6 +47,13 @@
 - 基线 `d0ae22b916c2d8ceb5ae972d23fcafef001dec69`。生产引用闭合确认动态详情/地点/恢复、聊天/资料页/招呼交接、附近及拦截设置入口。平台 BACK 保留底层 API；弹窗 ACTION_DISMISS 在现有独立处置链，X01/X02 保留原执行路径，X03/X04 延期。
 - 现有 MomoNavigationController 负责 T01–T08 的只读组件证据，MomoSocialAdapter 复用现有 GestureApi 和一次性终态收据。目前业务调用仍保持原行为，URV-B 首先消费图片及动态返回组件。后续还需独立目的地验证及真机验收。
 
+## NB-R4 附近故障现场及决策证据
+
+- 基线 `61efc91086695ef2bd2712d538763d1a1676e638`，R3 CI [47615235842](https://github.com/ttiaogou/FRDM/actions/runs/47615235842) SUCCESS。
+- OBS-F01：原附近投影仅输出同一有界扫描的数量与坐标，不留存个人文本；原 Runtime 记录选择/无候选、关联 ID、子页归属、阈值/到底及返回事实；原派发账本记录原 commandId 与实际平台 actionId。正常记录依原滚动容量，不建独立日志。
+- 原统一入口在首次实际 UNCLASSIFIED 时发出同轮路由异常；原统一观测 ingress 对附近明确故障的生产者窗口、当前代次及租约再次核验，原节点树/截图 worker 与 writer 沿精确触发序号取证。缺失、过期或换窗明确拒绝，不将后续页面冒充原现场；未分类重复观察按同一路由/窗口合并，真实路由重新确认不等于业务完成。
+- 原 B03/B05 测试补证混排统计、决策链、同一触发截图/节点树、缺失窗口及过期拒绝、准确终态和唯一导出。无新增文件、无手势/公共动态业务改动；CI_PENDING、真机 NOT_RUN。R5 综合验收待施工，NB-DEVICE-001 不核销。
+
 ## NB-R3 附近误入恢复闭环
 
 - 基线 `704f6ea6c17696e7fcddf94c9533d88d5bbbc1b0`，R2 CI [47614197869](https://github.com/ttiaogou/FRDM/actions/runs/47614197869) SUCCESS。

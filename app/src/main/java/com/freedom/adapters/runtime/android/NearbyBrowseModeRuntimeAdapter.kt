@@ -22,7 +22,6 @@ import com.freedom.features.nearbybrowse.NearbyObservation
 import com.freedom.gesture.api.GestureApi
 import com.freedom.core.accessibility.events.AccessibilityEventEnvelope
 import com.freedom.core.logging.RunDiagnosticInput
-import com.freedom.core.logging.RunIncidentEvidencePolicy
 import com.freedom.core.logging.RunLogCategory
 import com.freedom.core.logging.RunLogLevel
 import com.freedom.core.runtime.ModeRuntimePort
@@ -54,6 +53,9 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override val mode = RunMode.NEARBY_BROWSE
     private val execution = TaskExecutionController(taskCoordinator, currentRunGeneration, onLog)
     private var subscription: PageObservationSubscription? = null
+    // Bounded diagnostic-only route episode; never grants page ownership.
+    private data class RouteFault(val generation: Long, val revision: Long, val window: WindowRef?)
+    private var routeFault: RouteFault? = null
     private val runtime = NearbyBrowseRuntime(port, nowMs, onDiagnostic = onDiagnostic)
     private val retryObservation = EntryPageObservationRetry(
         observation::scheduleReadOnlyObservation, currentRunGeneration,
@@ -78,6 +80,34 @@ internal class NearbyBrowseModeRuntimeAdapter(
     }
 
     fun isGestureBusy() = runtime.pendingAction() != null
+
+    /** Called only after the original route owner reconciles a live observation. */
+    fun recordRouteObservation(generation: Long, revision: Long, unknown: Boolean, window: WindowRef?) {
+        if (generation != currentRunGeneration() || !execution.owns(NEARBY_BROWSE_TASK)) return
+        val previous = routeFault
+        val exactWindow = window?.takeIf(accessibilityGateway::isWindowCurrent)
+        val episode = if (unknown) RouteFault(generation, revision, exactWindow) else
+            previous?.takeIf { it.generation == generation && it.revision == revision } ?: return
+        if (unknown && previous == episode) return
+        if (!unknown && exactWindow == null) return
+        routeFault = if (unknown) episode else null
+        runCatching {
+            onDiagnostic(RunDiagnosticInput(
+                eventType = if (unknown) "NEARBY_PAGE_ROUTE_UNKNOWN" else "NEARBY_ROUTE_RECOGNIZED",
+                level = if (unknown) RunLogLevel.WARN else RunLogLevel.INFO,
+                category = RunLogCategory.NAVIGATION, component = "NearbyBrowseRuntime",
+                message = if (unknown) "附近路由未确认；保留只读重检" else "附近路由重新确认；非业务完成证明",
+                taskId = NEARBY_BROWSE_TASK, requestGeneration = generation,
+                traceId = "nearby-route:$generation:$revision", actionId = runtime.diagnosticActionId(),
+                currentState = runtime.diagnostics(), result = if (unknown) "UNKNOWN" else "ROUTE_RECOGNIZED",
+                reason = if (unknown) "PAGE_ROUTE_UNCLASSIFIED" else "FRESH_ROUTE_CONFIRMED",
+                packageName = exactWindow?.packageName, activityClass = exactWindow?.activityClass,
+                windowId = exactWindow?.windowId, pageGeneration = exactWindow?.generation,
+                windowGeneration = exactWindow?.generation,
+                evidenceMissingReason = if (exactWindow == null) "TRIGGER_WINDOW_NOT_CURRENT" else null
+            ))
+        }
+    }
 
     private fun dispatch(action: NearbyAction) {
         fun current() = action.run == currentRunGeneration() && execution.owns(NEARBY_BROWSE_TASK) &&
@@ -148,13 +178,14 @@ internal class NearbyBrowseModeRuntimeAdapter(
                 traceId = action.id, currentState = runtime.diagnostics(), result = "UNKNOWN", reason = action.kind.name
             )
             val exactWindow = accessibilityGateway.isWindowCurrent(action.window)
-            onDiagnostic(if (exactWindow) RunIncidentEvidencePolicy.attachPageFaultIngressWindow(trigger, action.window)
-                else trigger.copy(
-                    packageName = action.window.packageName, activityClass = action.window.activityClass,
-                    windowId = action.window.windowId, pageGeneration = action.window.generation,
-                    windowGeneration = action.window.generation,
-                    evidenceMissingReason = "TRIGGER_WINDOW_NOT_CURRENT"
-                ))
+            // The shared diagnostic ingress independently checks the producer's
+            // exact window and live lease; never attach a later foreground scene.
+            onDiagnostic(trigger.copy(
+                packageName = action.window.packageName, activityClass = action.window.activityClass,
+                windowId = action.window.windowId, pageGeneration = action.window.generation,
+                windowGeneration = action.window.generation,
+                evidenceMissingReason = if (exactWindow) null else "TRIGGER_WINDOW_NOT_CURRENT"
+            ))
         }
     }
 
@@ -193,6 +224,7 @@ internal class NearbyBrowseModeRuntimeAdapter(
     override fun onRunStopped(reason: String) {
         subscription?.close()
         subscription = null
+        routeFault = null
         retryObservation.cancel()
         val action = runtime.pendingAction()
         runtime.stop()

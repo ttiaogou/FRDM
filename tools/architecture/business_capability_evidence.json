@@ -550,6 +550,7 @@
       "target_mismatch_is_not_authorized_for_dynamic_recovery"
     ],
     "RunDiagnosticsStabilityTest": [
+      "nearbyFaultEvidenceUsesSameTriggerAndRejectsReplacementWindow",
       "admittedProcessRowsRollWithConfirmedCyclesAndIncompleteCandidatesKeepOldSlot",
       "boundedCaptureAndUnrelatedNormalEventNeverBecomeBusinessRecoveryProof",
       "cycleSlotPublicationFailureAndOversizedCandidateNeverClaimReplacement",
