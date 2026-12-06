@@ -477,3 +477,21 @@
 
 - `MomoChatMessageTextEvidencePolicy.kt`全文件(约220行)承担消息行内部正文候选、媒体/动态/互动卡/表情互斥分类、bubble宽度裁切及OCR token重建/visual-only UNKNOWN投影。生产consumer分布在`MomoChatMessageReader.kt:492,576,613,626,629,740,811–835,1063–1064`、`MomoChatTextContainerPolicy.kt:22`、`MomoChatRowCandidatePolicy.kt:117,156`和`MomoChatOcrCandidateMapper.kt:30`；仅作为已选消息行内部内容语义，不能提供入口页面准入。
 - B47具体：本策略的`isNonMessageUiText`规范化后对词集执行equals/startsWith/contains，UI filter只执行精确equals，Reader L811消费两者并集；合并时保留匹配模式不同，不能把词组宽匹配应用于正式正文或覆盖“图片/发送”内容。其独立文本/媒体/emoji/位置算法属于业务合同且用户要求保留。正负证据由`MomoIdentityProfileRecoveryTest.MomoChatMessageTextEvidencePolicyTest`、`OcrProtectionTest`和golden closures覆盖；不要借B47删文本类型/视觉UNKNOWN安全事实。
+
+- 检查点 `731a0678da5d024b937250bb571992369156f6fc` 的Freedom CI `47667219063` SUCCESS：架构/动作安全/资源、完整Gradle测试与结果门禁、Freedom/OCR debug APK和适用签名全部成功；CodeQL与发布条件性SKIPPED。
+
+### P0/B9 招呼入口安全target策略全文/调用链核验（2026-12-06）
+
+- `MomoReceivedGreetingsEntryTapPolicy` (`app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryTapPolicy.kt:23–144`) 独立核对收到招呼主列表label，而非招呼详情页的`MomoSayHiCardListTapPolicy`。生产`MomoSocialAdapter.kt:2235,2325,2780`在窗口检查后重复验证现树双样本稳定、准确标签路径和clickable parent、屏幕containment及拒绝/通过/接受负例；全宽列表row合法，only oversized tall row拒绝，按label精确tap bounds交给现有gesture safety。
+- `MomoReceivedGreetingsProtectionTest`入口测试`:395–444,1506–1603`覆盖唯一/缺失/重复标签、控件、禁用、屏外/过高父级、危险按钮、不同window/时序/位置和正例。此为已确认主入口的局部动作目标安全，不是多余的业务准入owner；P2整合不得扩大到所有列表文本或删除实时双采样/动作授权。
+
+### P0/B9 Android event pipeline全文及唯一业务entry/去重顺序核验（2026-12-06）
+
+- `AndroidAccessibilityEventPipeline`全文 (`app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt`) 唯一归一化/事件路由owner，所有目标业务与独立全局触摸统一进`UnifiedAccessibilityEntry`，无第二dispatch callbacks。Service仍负责生命周期/run权限和窗口转换前的代次通知；global touch在API边界不读event.source/text/description，先经GLOBAL_TOUCH路由，AccountBrowse/Nearby加`inputOriginDecision`交唯一entry、AI丢弃、无active mode只记录read-only。目标route前更新同window Activity evidence与page observer；Activity发布先于可见日志dedup。
+- AccountBrowse全部目标事件在log dedup前送统一入口并写一次log，再手动fallback；AI点击在dedup前保留短期source evidence，但非click仍维持原log后page observation，不走动作决策；AI正文在normalization不采集/日志。Nearby导航只在目标包事件更新InputOriginClassifier临时transition。其他/null包事件不获业务/导航authority。
+- `AndroidPageObservationProtectionTest.AndroidAccessibilityEventPipelineTest` (L77+)覆盖Browse pre-dedup唯一entry、AI click/source双事件/非click顺序、AI touch不pause/转发、window Activity update先于dedup、重连后fresh event、未知runtime redaction、payload不持久化、不会误用gesture反馈等。该文件此前PARTIAL_B2，本轮全文与唯一消费链复核；B34保留未知/全局手指源不可推断、日志格式非控制事实，不能因为测试已有而删有效断言。
+
+### P0/B9 有界手势时间采样器全文/调用链核验（2026-12-06）
+
+- `core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTimeDistributionPolicy.kt` 是手势等待分布唯一shared sampler：只接受合法bounded uniform/truncated-normal/truncated-lognormal profile，禁用返回0，采样超界最多拒绝64次后FAIL，不将invalid sample clamp到边界制造概率尖峰；Box–Muller轨迹与统计分布原样保留。
+- `GestureDynamicsPolicy.kt:208,299`是算法生产调用，`GestureDynamicsPolicyTest.kt:514–539,631–636`覆盖确定性seed、边界失败、disabled零值与最长上界；该策略是业务前手势节律/算法合同，不是HTA授权层。用户明确要求保留，KEEP，不修改算法或节律。
