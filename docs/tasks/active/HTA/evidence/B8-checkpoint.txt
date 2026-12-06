@@ -1,0 +1,28 @@
+# HTA-B 第八轮：剩余首次源码审阅、外围旧链候选及下一阶段核销入口
+状态 IN_PROGRESS。仓库 ttiaogou/FRDM，唯一分支 PP-DEV，HEAD 30616947bb73f702b29b846e86dbda107c700cdb，tree 7765fc51e1d5d2be859b1ac825a390ac4974929b。开始/结束授权接口核对一致。基线CI 47640696030 SUCCESS（继承，不代表本轮新测试）。本轮实际读取上一轮清单/检查点及原施工任务书；读取固定HEAD AGENTS.md、00、12规则，继承之前已读分片。四份目标规范尚未入库，不能提前改动权威门禁。只读，未修改生产/规范/测试/仓库，未删文件、无提交、无新CI/APK/真机。无本地仓库工作区，不能声称git status已核实。
+
+## 1 覆盖清点及证据等级
+第七轮PENDING=103全部从固定SHA获取源码正文或局部摘录。本轮首次覆盖103（全文52、局部51），另6个已审阅文件有实际调用/范围补查，其他只做定向符号查找不计新增正文。总计463/463，100%首次源码证据；PENDING=0。全文待调用链249，局部待全文/调用链213，完整核销1。已校验463条路径、37355字符、FNV-1a32 b818240c。每文件证据见新清单。局部是声明、实际片段或定向引用，不得冒充全文阅读或全仓引用证明。旧台账B-01—45继承。
+
+## 2 本轮新增处置记录
+### B-46 普通弹窗扫描与动作安全扫描并存（REMOVE_DUP/REUSE候选，HTA-D/E/F）
+app/src/main/java/com/freedom/adapters/social/momo/MomoPopupInspector.kt L60–130：inspect→inspectWithDeadline，独立遍历节点、dismissable/dialog/centeredOverlay候选计分，子节点读取异常有fallback，有限预算。L324–366、420–465：inspectBlockingOverlay使用独立有界队列、字段读取失败事实、同类几何与候选判定，调用MomoPopupCandidatePolicy的聊天内联卡片、招呼卡片deck、Freedom悬浮窗区分；L178–180与L594–596两条路径均以POPUP_CRITICAL_CUES判关键弹窗。实际调用：MomoSocialAdapter.kt L992、1146–1148、1171普通浏览和外窗检查用browseComponents.popupInspector.inspect；MomoGesturePageReadinessInspector.kt L45–50调用inspectBlockingOverlay进入动作安全。二者不是同一个方法，均为现行调用，不是死代码；判定语义不完全等价。共性几何、读取事实、关键类型与候选规则可统一由现有Inspector/Policy所有，关闭目标定位/安全确认各自消费权威事实；不可将普通探测结果直接升格安全允许，也不可删除敏感/未知弹窗保护、完整性与真实目标复查。结合B-18/19，证明共享事实与局部安全处置不会互相阻断后移除旧重复判断；不新增扫描器、门禁、状态中心，不改原指纹、坐标、节律。需完整比对两个函数与所有caller，测试聊天内联卡、招呼deck、真实敏感遮挡及预算不完整。未证真机故障。
+### B-47 消息非正文UI文本规则两份实现实际同时消费（REMOVE_DUP/REUSE候选，HTA-E/F）
+MomoChatUiTextFilter.kt全文17行：normalize(trim/lowercase/同一标点正则)，精确set命中，含“通过敲敲向你打招呼”。MomoChatMessageTextEvidencePolicy.kt L27–55、183–224：同一规范化与高度重叠词表，但使用equals/startsWith/contains，且词表不含上述敲敲项。MomoChatMessageReader.kt L613/629使用TextEvidencePolicy描述/结构规则，L811同一非正式正文条件同时调用两个isNonMessageUiText；MomoChatMessageOcrProcessor.kt L1093及MomoChatOcrCandidateMapper.kt L16–52仅在bodyOwnershipConfirmed为false使用精确过滤。结论：重复规范化、词表维护和双判断实际可达，非完全等价；不可直接将宽规则用于已确认正文/OCR，或把精确匹配放宽成contains。应保留原调用场景的结果，在原权威宿主统一公共规范化/词表及明确的不同匹配合同，移除同一事实重复定义/薄壳；仅证明等效时实施，不擅改消息分类指纹/识别算法。必要正负用例：正式正文含“图片/发送”等真实对话不得误滤，未知正文UI通知/敲敲不得作为模型消息；确认输入/发送/联系人安全不变。
+### B-48 OCR旧字符串入口及旧双识别器选择器（RETIRE_UNUSED候选，HTA-F）
+MomoOcrVisualSymbolGuard.kt L138–174：reconcile返回reconcileWithTokens(...).text，注释说明legacy渲染；MomoChatMessageOcrProcessor.kt L829主链实际使用reconcileWithTokens，保留类型化视觉证据。MomoOcrTextSelector.kt全文12行：selectPrimary中文优先/Latin fallback；当前定向反查OCR processor、reader、TextEvidencePolicy、MomoSocialAdapter、Components、MainActivity、CompositionRoot未见该对象或旧reconcile直接生产消费。只证明这些已核对范围，非全仓无调用。若全仓确认无生产/SDK合同，则删除旧字符串包装及无用选择器符号，整文件删除单列授权；有真实消费者迁移或说明保留。保持原OCR算法、字形证据、隐私、纯符号和未知标记安全规则，不为退役改识别结果。保留历史归档字段兼容，非同一问题。
+### B-49 OCR安装默认包装入口（RETIRE_UNUSED候选，HTA-F）
+OcrPluginInstaller.kt L97、137：downloadLatestPluginApk()仅委托downloadPluginApk(DEFAULT_PLUGIN_PACKAGE)。MainActivity.kt L1545当前真实UI按packageName调用downloadPluginApk(packageName)。待全仓反查旧包装及其专用常量、测试/公开SDK兼容义务，证明无用途才退役。不删系统安装/用户确认、HTTPS、签名/摘要校验、FileProvider最小路径、插件IPC合同。与B-36分开裁决。
+### B-50 历史设置迁移不是旧业务执行链（KEEP / 兼容期限待裁决，HTA-F）
+RunModePreferences.kt全文21行，仅LegacyRunModeMigration.removeObsoleteSelection移除旧keep_account_mode_enabled和ai_reply_mode_enabled，不读取解释旧值，不授写权。TaskLaunchParametersStore.kt声明/片段L17、55–77：旧测试设置清理、无序StringSet图片URI迁移、在线选项迁移。EncryptedAiModelConfigurationRepository.kt旧codec解码、AiReplyPersonalizationStore旧值读取与历史升级相关。裁决：不能按旧代码一概删除；若仍承担升级兼容，KEEP，反查各调用者及支持版本。若要停止旧版本升级支持，需明确授权与迁移验证；不能因为旧代码退役丢失用户数据或改变默认配置。此项非缺陷，记录防误删边界。
+### B-51 浮窗旧图标资源（RETIRE_UNUSED候选，HTA-F）
+app/src/main/res/drawable/ic_floating_capture.xml、ic_floating_clear.xml、ic_floating_close.xml、ic_floating_hierarchy.xml、ic_floating_logs.xml、ic_floating_more.xml完整正文均为纯矢量。对MainActivity、MonitorOverlay、MonitorOverlayMenuViewFactory、FloatingRunLogWindow等指定R.drawable符号反查未见直接使用；仍须检查其余Kotlin、XML、manifest、资源别名、动态getIdentifier及打包引用，不得直接认定资源无用。保留当前主菜单/人工检查功能、导出、图标主题；确证无引用后才提出整文件退役授权。本项优先级低，不因几KB静态资源偏离核心旧运行链。
+
+## 3 继承及明确保留
+- MomoWindowPageFingerprint.kt全文48行：sameMomoWindowGeneration比较packageName/windowId/generation；create要求真实目标包、有效窗口ID、pageKind和结构签名，Activity不在身份键中；MomoSocialAdapter.kt L779–789实际用于招呼/公共动态/附近等入口，L967起构建浏览页面指纹。此为现有可复用权威事实，HTA-D不得造第二套页面认证。页面真实结构、目标、代次、安全校验仍保留，不能以窗口身份键直接授权任意动作。关联B-05/06/14/22。
+- MomoAvatarClickTransactionState.kt全文79行；MomoSocialAdapterComponents.kt L333/458/617–624实际保存及验证迁移；MomoSocialAdapter.kt L2991、3415–3421、7938–7999等私聊与招呼真实调用。不是废弃状态枚举，不要重建头像状态机；回执与进入资料页实际结果分离。已有B-01—13及STG身份共享成果继承。
+- AI网络：AiHttpTransportSupport共同HTTP有界执行/HTTPS要求；两供应商不同请求/响应合同应保留，未证明可合并为一个；AiReplyDecisionEngine云端同意、真实文本、输出危险内容保护不可退役。配置、用户筛选、图片资源、OCR复核、加密与迁移、SDK/AIDL/Parcelable/能力键均有独立职责。没有证明两份IPC可直接删除，B-36保持BLOCKED候选。保留插件校验、原生资源释放、数据隔离。
+- UI图标样式/用户主动设置及检查器不是主业务准入；没有独立业务写权。B-40/B-43继续核查旧链，不把人工节点布局导出误认为故障ZIP旁路。文件清单的N/A主授权并非已完成引用核销。
+
+## 4 B剩余工作：从首次覆盖转入处置闭环，不再重复初审
+B-01—51并非51个已证实缺陷；同根因合并为施工批次；明确B-50是保留裁决，B-48/49/51是候选。按原任务书B退出标准，仍有213个PARTIAL需补完整正文与必要caller/callee，249个FULL_TEXT需补必要调用和处置，1个已核销。不得用覆盖率100%宣布B完成。下一轮从B-01—51旧符号及权威入口反查索引开始，先验证用户强调的旧代码可达性，优先B-08/16/23/27/33/35/37/40/45/48/49及所有旧门禁、状态、恢复旁路。以固定SHA全仓一次性源文件引用索引为首选；若只能通过授权接口，按模块分批缓存引用结果和真实读取范围，不能把关键词扫描当语义审阅，也不能无限重复初审同文件。资源/配置等非核心文件可按原N/A/KEEP标准在核实实际职责、引用及必要合同后核销，无须追求与本任务无关的逐函数重构。所有退役候选逐项标注旧符号、实际引用、新宿主/无用途证明、兼容/注册/测试、处理边界及负向验收。不能获取完整源码索引时，准确记录BLOCKED及已完成处置，禁止宣称全仓无引用。C/D实际改动仍须核对正式规范及B退出条件。待用户更新规范、或分支新提交时先对照HEAD增量复核。最新完整ZIP可以交给下一对话，不需重复前八轮。

@@ -1,0 +1,75 @@
+# HTA-A — 第一步施工检查点：基线冻结、全仓盘点与首批根因核验
+状态：A 的只读基线与盘点、首批根因核验 COMPLETE；全仓语义审计 HTA-B 尚未完成（待启动）。
+日期：2026-12-06；仓库 ttiaogou/FRDM；分支 PP-DEV。
+实际冻结 SHA：30616947bb73f702b29b846e86dbda107c700cdb
+实际 tree：7765fc51e1d5d2be859b1ac825a390ac4974929b
+最新提交：feat(stg): connect AI identity visits to shared personal dynamics execution
+固定提交：https://github.com/ttiaogou/FRDM/commit/30616947bb73f702b29b846e86dbda107c700cdb
+结束时再次查询 PP-DEV：HEAD 与冻结 SHA 一致；本轮未产生仓库写入或提交。
+实际 CI：https://github.com/ttiaogou/FRDM/actions/runs/47640696030 ，Freedom CI completed/success，head_sha 等于冻结 SHA。此为已有 CI，不是本轮执行的测试。
+环境：通过授权 GitHub 只读接口冻结源码；没有可验证的本地仓库工作区，未声称本地无未提交修改。没有设备执行通道。正式代码施工前核对工作区、远端分支、授权及正式规范入库状态。
+
+## 1. 规范、现有专项与并发提交
+- 已重读本地四份修订稿全文，SHA-256 已记录于任务书。尚未入库；现行 AGENTS、00/02/04 与上轮读取版本未变（compare 证据），本轮补读 01、03、05–15 全部分片、业务回归保护及治理政策；读取 STG 检查点、BLR/PSC 相关进度、职责归属表/审计台账/核销索引相关内容。治理文档未逐条重审所有非本专项事项；B 在相关调用点补充核验，正式写入前完整遵循 AGENTS。
+- 规范确认：原 00 已有子任务继承父任务操作权，02 仍有泛化“页面指纹决定启动与推进”，04 仅物理手势、串行/结果闭环。新原则以修订稿为目标，不得通过擅自更改规范放行生产门禁。
+- 上次规范整理基线 a2fab2c5ab1c44b85cc252de8f9d2b6b08c7fd77 → 当前 HEAD：ahead=1, behind=0。实际改动十个路径：五个生产文件（MomoGesturePageReadinessInspector、MomoSocialAdapter、MomoSocialAdapterComponents、AppCompositionRoot、NearbyBrowseRuntime）、两个测试文件（MomoIdentityProfileRecoveryTest、BrowseGoldenClosureTest）、三个治理文档（AUDIT_CHECKPOINT、RESPONSIBILITY_MAP、STG 任务书）。原规范无差异。该提交为 STG-E2 三来源动态执行接线，CI 已实际成功，设备/退化验证未完成。
+- 授权链此前核验基线 58ad702cc4bc49f015b2335d675588c1a2cff352 → 当前 HEAD：ahead=3, behind=0；变更文件集中在 NearbyBrowseModeRuntimeAdapter、MomoGesturePageReadinessInspector、MomoSocialAdapter、MomoSocialAdapterComponents、AppCompositionRoot、NearbyBrowseRuntime、测试及治理文档。TaskCoordinator、UiOperationOwnershipCoordinator、TaskExecutionController、UiWriteAuthorization、RunSessionCoordinator、GesturePolicyPipeline、GestureExecutionCoordinator、GestureRuntimeFactory、PageObservationCoordinator、AccountBrowseModeRuntimeAdapter、TargetAppReadiness、Gateway、Dispatcher、AndroidAccountBrowseWorkflow、AiReplyObservationRuntime 未改变；其中部分当前已直接复查。未变更的事实可直接继承，不能冒充完整全文件审计。
+- 原 STG-A 的36对象处置表及 B1/B2/C/D/E1/E2成果继续有效；STG-F/G/H 尚未完成。新专项 B 继承36对象并扩大覆盖全仓，C/D治理授权地基，E完成旧F/G及E2增量复核，F/G完成旧H清理/验证。不重做 BLR/PSC；保留停止撤权、恢复、真实结果确认等已验收保护。
+- 现行治理政策规定只读审计不改治理文件；本次检查点以下载件保存。待正式写入施工获授权时并入现有任务/治理记录，不另造长期台账或重复问题编号。
+
+## 2. 全仓盘点实际结果
+递归 Git tree 未截断（truncated=false），704个 blob；/src/main/ 下按生产源码/配置扩展名筛选 463 项：436 Kotlin、0 Java、6 AIDL、21 XML；版本控制内未发现其他目录下非测试的 Kotlin/Java/AIDL/C/C++/Rust 源。463 条路径单独保存为《FRDM-HTA-A-生产文件覆盖清单.txt》，已核验排序路径数量、唯一性、字符数37355、FNV-1a32=b818240c，与远端一致。
+模块                  Kotlin    其他计入项    小计
+app                     216       20             236
+business                120        0             120
+core                     59        0              59
+gesture/gesture-android   4        1               5
+gesture/gesture-api       3        0               3
+gesture/gesture-core      4        0               4
+gesture/gesture-runtime   9        0               9
+ocr-plugin-api            7        4              11
+ocr-plugin               14        2              16
+合计                    436       27             463
+实际读 settings.gradle.kts L18–23 及九模块 build.gradle.kts 中 sourceSets、模块依赖和注册根，确认物理九模块。core 历史 GesturePolicyPort.kt 在文件范围内但明确排除编译（core/build.gradle.kts L8–20），另六个旧排除路径无实际 core 文件。OCR 模块另有固定 SDK rev dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf、20个生成源码接线（ocr-plugin/build.gradle.kts L79–105、L304–305），不属于受版本控制463项；生成入口已核对，外部 SDK 内容未读取，B 按项目边界核查相关调用/构建，不做无关第三方 SDK 重构。app manifest 确认 FreedomApplication/MainActivity/唯一 FreedomAccessibilityService、FloatingWindowHostService、MonitorKeepAliveService、BootRecoveryReceiver 及 OCR 权限；OCR 插件 manifest 确认 OcrPluginWakeActivity、OcrPluginService。实际运行行为、反射/IPC、资源和完整构建规则仍在 B 语义审计。
+初始覆盖标记：8 PARTIAL_CURRENT、9 PARTIAL_INHERITED、4 PARTIAL_ENTRY、442 PENDING；REVIEWED=0（严格按全文件及必要上下游核验口径）。这些计数不否定已有原 STG 事实，只表示本次全仓语义审计还没有完成。不得将463条盘点写成463个已完成审计或已清理文件。
+
+## 3. 首批问题裁决（当前固定源码，暂用 A 条目编号；正式台账合并原稳定编号，不重复登记）
+### A-01 已确认：主任务租约唯一，应保留；并不是子事务没有获取第二套租约（KEEP）
+core/src/main/kotlin/com/freedom/core/runtime/TaskCoordinator.kt L7–12, L55–95, L100–125：TaskLease 包含 taskId/runGeneration/revision/UiOperationLease；唯一 activeLease，代次推进撤销旧权，tryAcquire 对同一有效任务幂等，transfer/release/isCurrent/withCurrentLease 管理精确权威租约。
+同目录 UiOperationOwnershipCoordinator.kt L21–58：单一独占 UI 权；TaskExecutionController.kt L34–78：既有业务 controller claim 复用该租约，无独立子事务租约。
+gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt L40–66：实际捕获 currentLease 并绑定新鲜窗口/坐标/运行代次；GestureExecutionCoordinator.kt L289–339, L886–906：排队后复核原执行上下文、目标与租约，持有原 TaskCoordinator 原子边界。
+core/.../runtime/UiWriteAuthorization.kt L34–70：校验同一任务、模式、READY 路由和精确租约；最终校验/派发的原子屏障必须保留。仅在证明同事实重复业务决策时收敛，不取消异步期间必要安全复核。原 OWN-04/06/07 接续 HTA-C/D。
+
+### A-02 已确认：目标应用 READY 再裁决 Activity；普通动态合法返回被拒（MOVE/REMOVE_DUP 候选，HTA-D 优先）
+core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt L119–137：活动窗口及真实阻塞原因检查后，activityClass.isBlank 且未满足 AI_REPLY/NEARBY_BROWSE 的已绑定子窗口条件便 STARTING；ACCOUNT_BROWSE 不在例外内。之后还判断 businessPageReady。此为目标应用/业务页面 READY，非 RunSessionCoordinator 的主任务 READY。
+app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt L457–503：附近子页使用已拥有命令/子页证据，E2 personal-visit- 前缀分支使用精确 visit/lease/source/pending 证据；ACCOUNT_BROWSE 常规详情仍走一般 inspector，仅评论、地点恢复等原分支另处理。不能为了消除前缀分支直接删除它携带的精确安全事实；需提取为既有权威语义并等效验证后退役。
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt L643–650、L692–697、L753–759：原 UiWriteAuthorization 写权边界后，仍检查 TargetAppReadiness；childWindowConfirmed 依赖 command-bound readiness，缺 Activity 时另请求只读恢复。
+gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt L109–127、L180–188：PAGE_NOT_READY 返回 DEFERRED_NOT_READY 发生在实际 service.dispatchGesture 之前。
+真实故障复核：原 ZIP “最后点击，疑似未派发手势.zip” 的 recent-display.txt 本轮重新读取，14条浏览详情返回 NOT_DISPATCHED，首条17:44:41.017，末条17:44:55.349；17:44:40.919 READ_ONLY Activity 恢复请求；40.940 READY→STARTING，mode ACCOUNT_BROWSE, activity UNKNOWN, window158, pageGeneration48；40.959 APP_NOT_READY；40.980 PAGE_NOT_READY；41.090 USAGE_ACCESS_NOT_GRANTED。EXPORT-MANIFEST.txt 证实末次运行1796549361619-d19cdeea未封存、本次未打包，缺完整事故现场。仅记录脱敏结构及因果。真实故障路径和最新源码拒绝条件一致；APK SHA 未知，不宣称同版本设备复现。
+裁决：不扩大业务模式或前缀豁免；统一准入与动作安全，当前真实窗口/页面/目标/租约证据不可削弱；只有等效安全覆盖证明后移除旧重复裁决。HTA-D 与 C 依赖时原子实施。
+
+### A-03 已确认：页面归属与动作就绪耦合，可能错误阻断主任务路由（MOVE，HTA-C/D）
+MomoSocialAdapter.kt L770–803：inspectUnifiedEntryPage 的 ACCOUNT_BROWSE ownedNestedPage 由 inspectObservedBrowseCommentReadiness?.ready ?: inspectGesturePageReadiness(...).ready 参与裁决，混合“仍属于该主业务”与“当前动作可执行”。
+app/src/main/java/com/freedom/app/AppCompositionRoot.kt L397–450、L486–498：观察消费 nestedProof，调用 reconcileUnclassifiedPage；另有对已拥有私聊子页 readiness 恢复通知链。
+app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt L68–78、L273–296、L332–354：有效 READY 路由需匹配原租约；ownedPageVerified=false 时进入 UNKNOWN_WRITE_HOLD，只读观察；true 后尝试恢复路由。暂态动作条件不足不应等同未知归属，但真正 UNKNOWN 的写入限制必须保留。此证据证明耦合，不证明该次动态事故一定发生过租约释放（日志直接阻断是 A-02）。
+裁决：由既有权威事务归属结果维护主业务生命周期，动作条件由子事务/执行层各自承担；不建第二套 READY 状态，不取消未知页面安全隔离。逐业务审核正反调用链后裁决旧分支。
+
+### A-04 已确认：动态返回持续未派发固定轮询，不能解决持续不可用条件（MOVE/REUSE，HTA-D/E3）
+app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt L3158–3206、L3226 起、L3776：详情返回核对本次指纹/窗口，统一返回动作提交；NOT_DISPATCHED 后 scheduleAccountBrowseStep(PAGE_STATE_POLL_MS)，常量300ms，未进入真实列表返回确认。相同文件 L1169–1174、L2635–2639、L3600–3604 还有同类未派发续接候选。真实14次记录与持续 Activity 门禁一致；不是盲目沿用旧坐标，也不能把未派发当作已派发/失败回执。
+裁决：保留新鲜目标复核和正常快速观察，持续安全条件不成立时由既有统一恢复/退避所有者重检并被新事件唤醒，不用重复提交代替条件恢复；只在完整 caller/callee 核验后调整相应分支。复用 BLR 已有活性保护，不新建调度。
+
+### A-05 已确认：私聊正常手动/历史接纳与恢复条件混合；冷启动旁路风险待查（原 ST-G05/F，MOVE，HTA-B/E1）
+business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt L4078–4226：handlePrivateStartupDetailOwnership 将 pendingListRecovery、historicalManualDetail、pageSelectedPrivateStartupVerificationPending、alreadyOwnedIdleList 作为 eligibility 的候选来源；仍受 sessionRunStarted/isAiReplyActive 等条件约束。verified 要求 messageListCount>0、editableInputCount>0、完整节点、恢复 route、身份窗口等，再执行 AndroidRecoveryExecutionGate，双样本、再次 readiness 与必要 claim。正常已授权手动或历史访问可能被后续局部能力反向阻断。
+不据此断言冷启动一定能绕过：historicalManualDetail 是否在无当次主业务准入时可到达，仍须查启动路由、sessionRunStarted、isAiReplyActive、claimTaskOwnership 及持久恢复链。源注释明确 residual cold detail 不应是独立任务；保留并用负例证明其行为。不能机械删除所有双样本/身份/恢复门禁。
+同文件 L6696–6721：privateDetailSearchEligible/Ready 把局部消息搜索与 AndroidRecoveryExecutionGate/readiness 耦合，是待按实际 caller 区分正常与异常的候选；L1077起 inspectGreetingChatAdmission 的读/绑定/写/回调消费者继承 ST-G06，B 核查全链；不直接认定全部条件都是冗余。
+裁决：已授权正常会话详情由父事务接纳并保持授权，子事务依真实页面结构及局部目标执行；搜索/采集不要求消息区、输入或已绑定身份同时成立，但发送仍必须验证目标身份与安全输入等；真实中断恢复仍执行原十步。冷启动子页保持只读，不自动返回。验证程序/用户点击、历史、误入、错会话、冷启动和重连分别独立。
+
+### A-06 已确认：E2 增量共用三来源个人动态，仍需统一语义及旧实现反向核验（继承 ST-G01/02/07/11）
+当前提交确有共用执行接线差异及 CI 成功；不是全仓共享完成证明。MomoSocialAdapter.kt L480–495 的 personal-visit- 条件包含原 visit、实际 source、原租约及触摸/命令安全。HTA-B 核验全部三来源、MomoSocialAdapterComponents、NearbyBrowseRuntime、各业务返回与父事务结果；HTA-D 消除不必要的特许业务门禁，HTA-E2 保留实际共享执行和必要安全事实，HTA-F 清理确认的旧链。附近不采 ID、未知数量直接返回、已知数量标签不可操作的原阻塞均保留。不得删除尚未证明冗余的旧实现或重做已共享部分。
+
+## 4. 本轮实际完成和未完成
+完成：任务书、冻结基线/CI、远端文件树与九模块实际根、逐文件覆盖清单完整性校验、STG 已有成果继承、首批共性门禁和私聊路径核验、原故障日志14次复核、结束 HEAD 复核。A 为只读施工，没有修改任何仓库文件、没有删除任何生产代码、没有新增测试、没有提交、没有重新运行 CI/Gradle/APK 或设备测试，也没有核销任何审计问题。旧代码具体退役候选及可达性证明属于 B/F，不能仅凭模式前缀、方法名、文件体量或历史排除项认定可删除。
+未完成：B 全仓逐文件完整语义审计、所有子事务授权及旧代码台账、C–G 实施与验收；四份规范尚未入库是 C/D 改变权威门禁前置限制。若后续用户明确授权同步规范，必须在当前 HEAD 核对原稿差异并以独立规范批次处理。当前无需为只读 B 等待规范入库。
+
+## 5. 下一对话的唯一接续点
+下一步 HTA-B。打开《FRDM-HTA-施工任务书.txt》和《FRDM-HTA-A-生产文件覆盖清单.txt》，检查 PP-DEV 实际 HEAD 与冻结 SHA 的差异；若无变化，不重新执行 A，也不要重复审计上述已经确认的局部事实。按原任务书 B 的全仓覆盖和旧代码处置标准逐模块推进，优先补齐所有共性入口/路由/授权、私聊及招呼和动态/附近四主业务完整链，然后覆盖剩余模块。每完成可追溯批次更新清单行和问题台账；确认无执行旁路及同事实重复所有权；所有 463 个生产文件（以及实际新增/变更、构建与注册边界）必须具备明确审计结果，不允许仅按已知故障列项。待 B 裁决及正式规范核对完成，再开始 C/D 实际代码治理。不能以本检查点替代后续施工。

@@ -1,0 +1,470 @@
+# HTA-B 第六轮累计生产文件覆盖清单
+仓库 ttiaogou/FRDM | PP-DEV | HEAD 30616947bb73f702b29b846e86dbda107c700cdb | tree 7765fc51e1d5d2be859b1ac825a390ac4974929b
+固定463条；436 Kotlin、6 AIDL、21 XML。路径字符=37355；FNV-1a32=b818240c。
+第六轮首次取得53个文件源码证据（完整正文23，局部30），另6个既有文件做定向反查。累计299/463，PENDING=164。状态：FULL_TEXT_B2_CALLERS_PENDING=21; FULL_TEXT_B3_CALLERS_PENDING=35; FULL_TEXT_B4_CALLERS_PENDING=26; FULL_TEXT_B5_CALLERS_PENDING=46; FULL_TEXT_B6_CALLERS_PENDING=23; FULL_TEXT_B_CALLERS_PENDING=18; PARTIAL_B=20; PARTIAL_B2=13; PARTIAL_B3=27; PARTIAL_B4=21; PARTIAL_B5=15; PARTIAL_B6=30; PARTIAL_ENTRY=3; PENDING=164; REVIEWED_B=1。
+FULL_TEXT_B6_CALLERS_PENDING表示本轮完整正文已展示，反查/最终处置未完；PARTIAL_B6为实际摘录。完整核销仍1个。非全仓反向引用证明。
+字段：序号 | 状态 | 实际路径 | 证据/处置/剩余任务
+
+001 | PARTIAL_ENTRY | app/src/main/AndroidManifest.xml | 本轮注册/构建入口定向盘点；完整关联待 B
+002 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl | 第五轮：完整14行，blob与plugin端一致；B-36兼容合同，未证明可退役。
+003 | PENDING | app/src/main/java/com/freedom/MainActivity.kt | 已纳入全仓清单；尚未完成本专项语义审计
+004 | PARTIAL_B2 | app/src/main/java/com/freedom/accessibility/FreedomAccessibilityService.kt | 第二轮：L69–86,155–322及中断销毁摘录；窗口变化使目标READY失效、独立触摸监测及平台事件统一入口；B-14，保留真实窗口代次失效。
+005 | PARTIAL_B2 | app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationController.kt | 第二轮：226行关键校准方法摘录；仅内部页面共享GestureApi；KEEP独立校准契约，完整生命周期待核。
+006 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/accessibility/gesture/GestureCalibrationHost.kt | 第二轮：完整30行；校准窄接口，无直接平台派发；KEEP。
+007 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventFormatter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+008 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccessibilityEventPipelinePort.kt | 第二轮：完整13行；有/无runtime分别进入同一事件管线；KEEP，默认空实现引用待核。
+009 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseGesturePortAdapter.kt | 第二轮：完整28行；薄委托到共享GestureApi；KEEP模块依赖边界，非重复算法，引用待核。
+010 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseNavigationExecutor.kt | 第二轮：完整62行；仅生成窗口绑定语义tap，独立边界相交验证；KEEP，归属/结果由业务负责。
+011 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowsePopupExecutor.kt | 第二轮：完整48行；系统dismiss优先、物理目标在另一决策；B-18/19；保留敏感弹窗禁止、真实目标和尝试上限。
+012 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseRecoveryExecutor.kt | 第二轮：完整20行；isRetainedObstructionEvidence解析reason字符串，B-20；迁移既有结构化证据后退役。
+013 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AccountBrowseScrollExecutor.kt | 第二轮：完整49行；语义滑动与返回位置匹配，无事务状态；KEEP，不改手势及节律。
+014 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventForwarder.kt | 第二轮：完整153行；回调过滤在节点访问之前，触摸元数据独立处理，过滤外窗仅唤醒；KEEP。
+015 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventNormalizer.kt | 第二轮：完整169行；短生命周期不可变事件，目标应用文本仅按includeText输出；无独立准入，KEEP。
+016 | PARTIAL_B2 | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityEventPipeline.kt | 第二轮：L54–263；无runtime仍只读signal；Activity证据先于日志去重；触摸AI/浏览分发差异与独立监测；KEEP，后续完整声明与调用。
+017 | PARTIAL_B2 | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityGateway.kt | 本轮固定 SHA 定向源码核验；全文件/调用链待 B；第二轮：L203–210,404–519,522起、570–692,790–846,906–948；B-16/18/19及系统动作X02；真实目标/租约/语义动作核对保留。
+018 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilityServiceRecoveryCoordinator.kt | 第二轮：完整102行；服务连接协调现有运行意图，启动悬浮窗及keepalive，开机不强制启动服务；KEEP，B-15上游。
+019 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccessibilitySubscriptionPolicy.kt | 第二轮：完整82行；运行中全局触摸兼容订阅+回调目标包名过滤；KEEP；不改订阅默认配置。
+020 | PARTIAL_B5 | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidAccountBrowseWorkflow.kt | B本轮：A-04继承；本轮全文词法候选扫描，无单次出现的private fun；全语义及持续重试消费待核。；第二轮：L474–484,648起至831,858–889,1168–1175,1211–1228及其他恢复摘录；B-18/19/20，保留原返回与重检。；第四轮：增量L3610–3730；实际目标缺失只读等待，父feed位置确认/媒体父详情续接；B-33 root分支候选。；第五轮：补L440–595、3440–3540及实际label赋值/分类器接线；B-34实际控制流，B-35旧接口当前该链未调用；保留返回、恢复安全。
+021 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidDisplayContextTracker.kt | 已纳入全仓清单；尚未完成本专项语义审计
+022 | PARTIAL_B | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidForegroundActivityRecoveryCoordinator.kt | B本轮：L24–121摘录；只读双样本350ms、重检5000ms；KEEP真实缺失证据恢复；不得主导业务准入。
+023 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorLogPresenter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+024 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidMonitorPreviewScheduler.kt | 已纳入全仓清单；尚未完成本专项语义审计
+025 | PARTIAL_B6 | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidNodeSnapshotReader.kt | 第六轮：L1–120实际源码，读取边界/预算、字段失败事实及EPHEMERAL文本，保留，后续全文。
+026 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidOverlayPort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+027 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidScreenshotCaptureCoordinator.kt | 已纳入全仓清单；尚未完成本专项语义审计
+028 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidServiceReceiverRegistry.kt | 已纳入全仓清单；尚未完成本专项语义审计
+029 | PARTIAL_B | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidUsageActivityEvidenceReader.kt | B本轮：L88–133及177起；Usage权限不足返回Pending，KEEP证据语义，不作为已授权合法子页的必然准入前置。
+030 | PARTIAL_B | app/src/main/java/com/freedom/adapters/accessibility/android/AndroidWindowContextTracker.kt | B本轮：L44–90摘录；Activity绑定按window/generation，KEEP真实证据，禁止伪造跨窗继承。
+031 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/FloatingRunLogWindow.kt | 已纳入全仓清单；尚未完成本专项语义审计
+032 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/FloatingWindowHostService.kt | 已纳入全仓清单；尚未完成本专项语义审计
+033 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/InspectorSearchBarView.kt | 已纳入全仓清单；尚未完成本专项语义审计
+034 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlay.kt | 已纳入全仓清单；尚未完成本专项语义审计
+035 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/MonitorOverlayMenuViewFactory.kt | 已纳入全仓清单；尚未完成本专项语义审计
+036 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/NodeBoundsHighlightOverlay.kt | 已纳入全仓清单；尚未完成本专项语义审计
+037 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/NodeHierarchyOverlay.kt | 已纳入全仓清单；尚未完成本专项语义审计
+038 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/NodeLayoutSnapshotExporter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+039 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/ObservationOverlayVisibilityState.kt | 第六轮：完整正文；overlay观察隐藏引用计数与幂等close，资源租约不同于UI业务租约，不合并。
+040 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/ObservationVisibilityLeaseRegistry.kt | 第六轮：完整正文；overlay观察隐藏引用计数与幂等close，资源租约不同于UI业务租约，不合并。
+041 | PENDING | app/src/main/java/com/freedom/adapters/accessibility/android/ScreenshotCaptureThrottle.kt | 已纳入全仓清单；尚未完成本专项语义审计
+042 | PENDING | app/src/main/java/com/freedom/adapters/ai/AiHttpTransportSupport.kt | 已纳入全仓清单；尚未完成本专项语义审计
+043 | PENDING | app/src/main/java/com/freedom/adapters/ai/DeepSeekAiModelTransport.kt | 已纳入全仓清单；尚未完成本专项语义审计
+044 | PENDING | app/src/main/java/com/freedom/adapters/ai/OpenAiCompatibleAiModelTransport.kt | 已纳入全仓清单；尚未完成本专项语义审计
+045 | PENDING | app/src/main/java/com/freedom/adapters/android/AndroidAppLabelResolver.kt | 已纳入全仓清单；尚未完成本专项语义审计
+046 | PENDING | app/src/main/java/com/freedom/adapters/android/MonitorActions.kt | 已纳入全仓清单；尚未完成本专项语义审计
+047 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationHost.kt | 第二轮：完整61行；captureGestureContext限定Freedom包，execute委托GestureApi；KEEP。
+048 | PENDING | app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationPresentationAdapter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+049 | PENDING | app/src/main/java/com/freedom/adapters/android/gestures/GestureTuning.kt | 已纳入全仓清单；尚未完成本专项语义审计
+050 | PENDING | app/src/main/java/com/freedom/adapters/android/gestures/MomoGesturePolicySettingsProvider.kt | 已纳入全仓清单；尚未完成本专项语义审计
+051 | PARTIAL_B2 | app/src/main/java/com/freedom/adapters/runtime/android/AccountBrowseModeRuntimeAdapter.kt | 上一轮 58ad702 授权相关核验；比较差异确认文件未变；全文件/调用链待 B；第二轮：L24–51,67–104,151–158；当前page-selected启动与独立重连接口并存，B-15，真实恢复保留。
+052 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/runtime/android/AiReplyModeRuntimeAdapter.kt | B本轮：全文件；onRunStarted调用preparePageSelectedStartup；服务重连scheduleInitialObservation无参兼容入口仍存在，B-08候选；需验证真实协调器可达性。；第二轮：继承第一轮129行全文；本轮L19–37,74–106,113–119反查，B-08/B-15，需继续全仓接口调用。
+053 | PENDING | app/src/main/java/com/freedom/adapters/runtime/android/HandlerTaskScheduler.kt | 已纳入全仓清单；尚未完成本专项语义审计
+054 | PARTIAL_B2 | app/src/main/java/com/freedom/adapters/runtime/android/NearbyBrowseModeRuntimeAdapter.kt | B本轮：L48–68、dispatch、onRunStarted；B-07 归属混入触摸，MOVE动作暂停；精确命令/lease保留。；第二轮：本轮L144–149,196–203；重连hook为空，主入口onRunStarted，B-15；继承B-07。
+055 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/AccountBrowseAndroidModels.kt | 已纳入全仓清单；尚未完成本专项语义审计
+056 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumArrivalInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：31行全文；精确相册壳锚点，无独立准入；Adapter L7290与ReadinessInspector L162调用，KEEP局部页面证据。
+057 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumDirectoryInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：121行方法摘录；isNewDirectoryWindow、resolveFreedomName与旧isConfirmed/resolveFreedom并存；B-27，实际新路径有调用。
+058 | FULL_TEXT_B_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumGesturePermit.kt | B本轮：全文件；短时命令/原事务/窗口与实时目标，B-06 KEEP动作安全事实，去除重复准入时不得删安全绑定。
+059 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAlbumSelectorInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：51行全文；inspect局部唯一selector/可点击祖先，resolve旧参数型入口候选；B-27，保留现行实时目标证据。
+060 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAlternativeFingerprintPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+061 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAppDescriptor.kt | 已纳入全仓清单；尚未完成本专项语义审计
+062 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoAvatarClickTransactionState.kt | 已纳入全仓清单；尚未完成本专项语义审计
+063 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionExtractor.kt | 已纳入全仓清单；尚未完成本专项语义审计
+064 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatListSessionPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+065 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageDirectionPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+066 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageOcrProcessor.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：1156行关键方法摘录；PROCESS_BATCH_ADMISSION、retainOcrReadValidity、实际worker退出释放；KEEP资源及旧帧失效，待逐段完整审阅。
+067 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReadStatusPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：32行全文；OCR失败/部分成功与结构状态独立；KEEP，不因未读文字自动扩大许可。
+068 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageReader.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：1262行，L109–167正文及方法摘录；Activity不否定结构，但pageKind/title和精确消息列表目标检查；B-21，KEEP正确窗口、目标和消息方向。
+069 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatMessageTextEvidencePolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+070 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatNodeDiagnosticPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+071 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatNodeTreeDiagnosticInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计
+072 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatOcrCandidateMapper.kt | 已纳入全仓清单；尚未完成本专项语义审计
+073 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatOcrResult.kt | 已纳入全仓清单；尚未完成本专项语义审计
+074 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoChatPageInspector.kt | B本轮：L34及L548附近摘录；ST-G04继承，待完整早停/信号采集/分类/区域刷新。
+075 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoChatPageModels.kt | B本轮：L110–155、250–288；B-05/ST-G04 两个相同TITLE_COMPOSER_EMOTES，REMOVE_DUP且按已授权四路径变更。
+076 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatRowCandidatePolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+077 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleDataMapper.kt | 已纳入全仓清单；尚未完成本专项语义审计
+078 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleImageStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+079 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleMetadataStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+080 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleNodeTreeStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+081 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSampleSessionListStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+082 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatSessionSampleStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+083 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatTextContainerPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+084 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoChatUiTextFilter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+085 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoCompletionBackRetryGate.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：64行全文；实际提交后settle+新鲜来源双样本，dialog消失向前推进区别重放；KEEP真实未知结果/原来源安全。
+086 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoConversationFilterEvidenceParser.kt | 已纳入全仓清单；尚未完成本专项语义审计
+087 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoDraftInputController.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：51行全文；写前文本保护、focus后重新定位、不复用node；MomoDraftTransactionController L34–69实际调用；KEEP。
+088 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoDraftTransactionController.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：304行，L34–167正文及方法索引；发送重复Activity equality，B-25；真实原lease、输入文字、当前按钮/窗口复核保留。
+089 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicCardSelector.kt | 第四轮：293行关键方法；安全区、真实普通卡片结构和完整性，KEEP原选择/坐标算法。
+090 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoDynamicDetailFingerprintPolicy.kt | 第四轮：177行关键方法；普通详情结构备选、videoMatchedPath硬性videoActivityMatches，B-29只核验不擅改指纹。
+091 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoFeedGestureController.kt | 已纳入全仓清单；尚未完成本专项语义审计
+092 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoFreedomAlbumInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：120行方法摘录；ownedSelectionTarget/ownedUnselectedTarget/ownedSendTarget和旧inspect并存；B-27；KEEP零选择/单选择/真实现场证明。
+093 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoGesturePageReadinessInspector.kt | B本轮：L29–208全文范围，L210–272摘录；B-06 各业务许可/状态分支；保留遮挡、包、节点完整性。；第三轮：补L159–170相册普通观察/精确命令permit；B-27、B-06共同治理。
+094 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoIdentityVerificationResult.kt | 第四轮：全43行；VERIFIED/RETRYABLE/CONFLICT/USER_STOPPED；仅冲突/停止终态；继承STG缓存修复。
+095 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoImageEntryPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：29行全文；resolveOwned唯一可见点击图像入口，resolve另要求parentId；B-27旧入口待反查。
+096 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendEvidenceInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：370行，L104–112,131–139,281–289及方法摘录；发送确认要求非空Activity，B-28，真实附加消息/原lease/成功失败状态必须保留。
+097 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoImageSendTransactionController.kt | B本轮：L12–193摘录；局部发送结果/选择/未知结果核验，KEEP；余下步骤及安全许可待核。；第三轮：补L24–30,185–191摘录；同一child的相册阶段及重检，B-27/28调用链继续核。
+098 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionRecoveryPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：50行全文；reconcile现场状态，admissionStatus用regex重解释CANCELLED；实际消费见B-24，迁移统一动作事实。
+099 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoInterceptionTransactionController.kt | B本轮：L11–179摘录；局部拦截行/状态/弹窗/真实返回，KEEP；全动作及回执待核。；第三轮：补L101–106,154–161,179起摘录；原child状态与实时页reconcile；B-24，完整正文待核。
+100 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoMessageTabAnchorResolver.kt | 已纳入全仓清单；尚未完成本专项语义审计
+101 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoNavigationController.kt | B本轮：L141–223结构返回定位及几何摘要；KEEP实时源组件，STG/URV回归；完整caller待核。
+102 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoNodeReadFallbacks.kt | 第六轮：完整正文；低层读fallback及仅归档优先级，不授业务权限；保留现有异常范围和诊断。
+103 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoNodeTreeCapturePriorityPolicy.kt | 第六轮：完整正文；低层读fallback及仅归档优先级，不授业务权限；保留现有异常范围和诊断。
+104 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrCropGeometry.kt | 已纳入全仓清单；尚未完成本专项语义审计
+105 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrQualityPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+106 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrSampleMetrics.kt | 已纳入全仓清单；尚未完成本专项语义审计
+107 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrTextProjector.kt | 已纳入全仓清单；尚未完成本专项语义审计
+108 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrTextSelector.kt | 已纳入全仓清单；尚未完成本专项语义审计
+109 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoOcrVisualSymbolGuard.kt | 已纳入全仓清单；尚未完成本专项语义审计
+110 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoPageIdentityMemory.kt | 第四轮：全68行；6秒同包同窗同代次遮挡身份记忆，明确不授写权；KEEP B-20使用结构化事实候选，实际接线待查。
+111 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoPageInspector.kt | B本轮：L1291–1356共同资料投影，裸动态标签可匹配，count独立；ST-G07 KEEP，附近不采ID；详情/其它投影待核。；第四轮：增量L1031–1035；videoMatchedPath实际videoActivityMatches生产者；B-29。
+112 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoPopupCandidatePolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+113 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoPopupInspector.kt | 已纳入全仓清单；尚未完成本专项语义审计
+114 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoPopupSafetyRetryPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+115 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoPopupScanDepthPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+116 | PARTIAL_B3 | app/src/main/java/com/freedom/adapters/social/momo/MomoPrivateFollowUpController.kt | B本轮：L20–131摘录；持有父租约/原目标与子事务独立stage，KEEP；B-06/11与图片、拦截后续待核。；第三轮：补L77–87,152–192,194–338完整；父owner、checkpoint、ticket、status回执实际消费；B-24，保留未知结果及防重。
+117 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsAdmissionDiagnostic.kt | 第四轮：全38行；最终启动与恢复preflight复用同一诊断门禁；主业务列表准入允许保留，字符串readOnlyStage待类型核验。
+118 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryPositionMemory.kt | 第四轮：287行关键声明；入口方向和视口历史归主列表搜索；不授予子事务租约；全文/调用者待查。
+119 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntrySearchController.kt | 第四轮：240行关键方法；真实搜索代次、请求ID、共享RecoveryScheduler节律，重试双样本；保留位移/旧回执保护。
+120 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoReceivedGreetingsEntryTapPolicy.kt | 第四轮：全144行；唯一标签、可点击祖先、禁止危险兄弟控件、双树位置匹配；Activity同树证据比较不等于独立业务准入，待调用边界确认。
+121 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAccessibilityInspector.kt | 第四轮：687行声明及L175–210；完整树结构及确认过的同窗子树识别共享，B-29 card实际classify调用，保留树不完整保护。
+122 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiActiveCardResolver.kt | 第四轮：全58行；前景唯一最大有效卡片、拒绝平局/不完整；KEEP真实目标选择，不改阈值。
+123 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAutonomousBrowseController.kt | 第四轮：129行关键方法；滚动节律、未派发、实际边界与finished；KEEP业务遍历与结果。
+124 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiAvatarTargetPolicy.kt | 第四轮：270行关键方法；会话头像与列表头像/行安全矩形，KEEP真实控件与禁点区域，旧调用反查待补。
+125 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiCardListTapPolicy.kt | B本轮：L23–94真实结构及双样本目标校验；ST-G03继承，B-13；保留安全目标，去除重复Activity/整页稳定需等效证明。
+126 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiIdentityFingerprintPolicy.kt | 第四轮：全116行；精确row hash、昵称重查不传递ID、明确冲突；KEEP，哈希共性候选待引用确认。
+127 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListReturnConfirmationPolicy.kt | 第四轮：全51行；同窗间隔双样本用于返回验证，真实目的页与安全重试KEEP；正常主业务准入不重新执行。
+128 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListSnapshotCoordinator.kt | 第四轮：全131行；精确generation/lease及pending只读观察，新根、settle、降级完整扫描；KEEP资源/回调隔离。
+129 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiListSnapshotRecoveryPolicy.kt | 第四轮：全139行；B-30重复500/1000/2000/5000/10000/30000退避表；保留快照与手势互斥、原settle和不消耗未派发动作次数。
+130 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationEvidenceInspector.kt | B本轮：L15–274声明/日志/结构摘要；区分诊断与权威导航证据，待真实caller。
+131 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNavigationFlowController.kt | 第四轮：346行关键声明及L15–108,143–221；实际卡片进列表与手动列表双样本区分，KEEP入口、实际导航及冷启动限制；B-29。
+132 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiNicknameClickHitPolicy.kt | 第四轮：全70行；独立功能拒绝、真实命中证据；KEEP；是否仍有正常生产引用待证。
+133 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiPlatformIdentityParser.kt | 第四轮：全117行；显式ID标签/结构，缺失和冲突分别返回；KEEP不伪造ID。
+134 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfile.kt | 第四轮：250行摘要及L67–104；B-29 卡片分类必须CARD_ACTIVITY+结构，列表结构独立；资料解析未全文核查。
+135 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileDeferredRetryGate.kt | B本轮：L26–103摘要；回执分类、未派发可重试、窗口关联，KEEP；待全部调用者。
+136 | PARTIAL_B | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileScrollPolicy.kt | B本轮：L15–91及声明摘要；B-12 两种permit，旧permitsPendingProfileScroll候选，须全仓查引用及替代证明；几何不改。
+137 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRowClickHitPolicy.kt | 第四轮：134行关键方法；命中事实和目的身份分离；KEEP原冲突/独立身份复核，不视为重复准入。
+138 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiRunGenerationGuard.kt | 第四轮：全15行；Adapter局部异步代次，KEEP旧回调隔离；尚未证明与主runGeneration同语义或可删除。
+139 | FULL_TEXT_B_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTapReadinessPolicy.kt | B本轮：全文件36行；新鲜性/窗口/几何决策，KEEP独立动作条件，不是业务准入。
+140 | FULL_TEXT_B4_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalCheckpointStore.kt | 第四轮：全91行；跨层数据映射及安全目标三次预算；KEEP持久契约；重复DTO仅候选，不以字段相同删除边界。
+141 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiTraversalState.kt | 第四轮：559行声明及L310–460；B-31 reason前缀裁决safe target预算；保留processed/deferred和未知结果/重观察、变更证据再激活。
+142 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoSendControlEligibility.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：46行全文；精确发送控件与文本状态；KEEP不因按钮缺失推断草稿为空；旧label候选与既有安全合同待反查，不改变目标。
+143 | PARTIAL_B5 | app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt | B本轮：L457–503(A),770–860,3943–4080,4082起摘要,4638–4755,4836–4940,8110–8240；B-05/06/07/10/11/12；全文件私有方法词法初筛无单次出现；其余范围待核。；第三轮：补L6783–6819,6898–6974,7064–7066,7090–7174,7245–7317,7335–7341,7468–7474,7513–7520,8052–8056,9112–9225及方法摘录；B-23/24/25/27/28实际调用。；第四轮：增量L259–264,323–332,3503–3507,3851–3857,5569–5610,5652–5685,7656起；B-30/31实际接线；LIST_SUBMITTED唯一，异常卡片只读；不得重做已退役CARD_SUBMITTED。；第五轮：补L1320起、1508–1534旧inspectFeedReturn及当前content接口；B-35候选。
+144 | PARTIAL_B4 | app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapterComponents.kt | B本轮：L252–318及ProfileCapture相关摘录；B-10 E2共享执行，AI窗口代次扩展依赖已知Activity，条件风险；余下状态及调用者待核。；第四轮：增量L545–615,784–819；临时身份失败清缓存，冲突/停止才写failed；继承STG，不重复施工。
+145 | PENDING | app/src/main/java/com/freedom/adapters/social/momo/MomoWindowPageFingerprint.kt | 已纳入全仓清单；尚未完成本专项语义审计
+146 | FULL_TEXT_B3_CALLERS_PENDING | app/src/main/java/com/freedom/adapters/social/momo/OcrBatchAdmissionGate.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：37行全文；进程单批次资源租约、close幂等、失效不可恢复；KEEP独立资源安全非业务写租约。
+147 | PARTIAL_B5 | app/src/main/java/com/freedom/app/AppCompositionRoot.kt | B本轮：L123–141 四个主列表注册，L350–435、846–848、920、965、1141–1146、1234；B-04冷启动主链、B-07附近接线；其余接线待核。；第二轮：L779–804,1289–1346,1384–1395,1415–1425及触摸monitor摘录；本轮验证事件、校准、共享gesture与重连接线。；第三轮：补L916–921,959–965实际input/send/read port均绑定MomoSocialAdapter；B-23生产接线。；第五轮：补L100–235、1179–1206，四主路由、独立恢复仓库与共享manager实际注入；KEEP，无新增主授权。；第六轮补查：L179,927,1015–1070实际策略注册及context选择；B-37。
+148 | PENDING | app/src/main/java/com/freedom/app/FreedomApplication.kt | 已纳入全仓清单；尚未完成本专项语义审计
+149 | PENDING | app/src/main/java/com/freedom/application/TaskLaunchParameters.kt | 已纳入全仓清单；尚未完成本专项语义审计
+150 | PENDING | app/src/main/java/com/freedom/application/monitor/AccessibilityTreePreviewUseCase.kt | 已纳入全仓清单；尚未完成本专项语义审计
+151 | PENDING | app/src/main/java/com/freedom/application/monitor/GlobalNodeLayoutVisualizationUseCase.kt | 已纳入全仓清单；尚未完成本专项语义审计
+152 | PENDING | app/src/main/java/com/freedom/application/ports/AiModelCloudConsentSettings.kt | 已纳入全仓清单；尚未完成本专项语义审计
+153 | PENDING | app/src/main/java/com/freedom/application/ports/AppLabelResolver.kt | 已纳入全仓清单；尚未完成本专项语义审计
+154 | PENDING | app/src/main/java/com/freedom/application/ports/GestureCalibrationPresentationPort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+155 | PENDING | app/src/main/java/com/freedom/application/ports/GestureSettingsRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+156 | PENDING | app/src/main/java/com/freedom/application/ports/ImagePoolResourcePort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+157 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/application/ports/MonitorControlRepository.kt | 第二轮：完整52行；RunStateRepository与监控显示合同；KEEP，不混同业务租约。
+158 | PENDING | app/src/main/java/com/freedom/application/ports/MonitorDataPorts.kt | 已纳入全仓清单；尚未完成本专项语义审计
+159 | PENDING | app/src/main/java/com/freedom/application/ports/OcrReviewRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+160 | PENDING | app/src/main/java/com/freedom/application/ports/RunDiagnosticsPort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+161 | PENDING | app/src/main/java/com/freedom/application/ports/SessionSampleArchivePort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+162 | PENDING | app/src/main/java/com/freedom/application/ports/TaskLaunchParametersRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+163 | FULL_TEXT_B_CALLERS_PENDING | app/src/main/java/com/freedom/application/runtime/EntryPageObservationRetry.kt | B本轮：全文件；复用RecoveryScheduler只读退避、token与取消，KEEP既有公共恢复宿主；所有注册待核。
+164 | FULL_TEXT_B2_CALLERS_PENDING | app/src/main/java/com/freedom/application/runtime/RunSessionCommandUseCase.kt | 第二轮：完整40行；用户启动/停止只修改持久运行意图，未直接选业务或授予租约；KEEP；UI反向入口待核。
+165 | PARTIAL_B2 | app/src/main/java/com/freedom/application/runtime/RunSessionCoordinator.kt | B本轮：L273–296(A),317–355,428–448,563–622,625–700；仅路由READY不授予独立写权，B-04/05，保留UNKNOWN真实写入隔离。；第二轮：L190–260,700–824及全文件连接/启动符号摘录；新旧重连调用者区别B-15；清理与运行代次保留。
+166 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/data/AccountBrowseCheckpointDataStore.kt | 第五轮：完整51行，24h快照保存与失效；业务值非执行授权，KEEP持久合同。
+167 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/data/ContactMessageLedgerDataStore.kt | 第六轮：完整80行；私聊确认账本，commit失败不推进；旧混合preferences迁移不等于死代码，保留数据保护。
+168 | PENDING | app/src/main/java/com/freedom/data/ImagePoolMediaStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+169 | PENDING | app/src/main/java/com/freedom/data/MonitorSnapshotRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+170 | PARTIAL_B2 | app/src/main/java/com/freedom/data/MonitorStore.kt | 第二轮：L80–110,177–265及启动/停止撤权摘录；KEEP持久运行授权、失败关闭及旧版本升级迁移，非重复主业务准入。
+171 | PARTIAL_B2 | app/src/main/java/com/freedom/data/MonitorStoreRepository.kt | 第二轮：118行中运行意图与日志委托摘录；KEEP，完整显示/持久化待核。
+172 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/data/OcrPluginSettingsStore.kt | 第五轮：完整25行，按包持久启用，KEEP原默认。
+173 | PENDING | app/src/main/java/com/freedom/data/OcrReviewStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+174 | PARTIAL_B4 | app/src/main/java/com/freedom/data/PrivateMessagesTraversalCheckpointDataStore.kt | 第四轮：130行摘要及L50–119；业务记忆变化commit失败拒绝、普通视口apply、空conversation只允许未确认tap；KEEP原序列化及持久化。
+175 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/data/RecoveryScheduleDataStore.kt | 第五轮：完整94行，独立preferences名和序列化版本，损坏清除、commit失败日志；KEEP，持久失败非本轮已证故障，不擅改。
+176 | PENDING | app/src/main/java/com/freedom/data/RunDiagnosticEventJsonCodec.kt | 已纳入全仓清单；尚未完成本专项语义审计
+177 | PENDING | app/src/main/java/com/freedom/data/RunDiagnosticReportFormatter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+178 | PENDING | app/src/main/java/com/freedom/data/RunDiagnosticsManager.kt | 已纳入全仓清单；尚未完成本专项语义审计
+179 | PENDING | app/src/main/java/com/freedom/data/RunEventRollingStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+180 | PENDING | app/src/main/java/com/freedom/data/RunIncidentAiExport.kt | 已纳入全仓清单；尚未完成本专项语义审计
+181 | PENDING | app/src/main/java/com/freedom/data/RunIncidentEvidenceStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+182 | PENDING | app/src/main/java/com/freedom/data/RunIncidentHistoryStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+183 | PENDING | app/src/main/java/com/freedom/data/RunModePreferences.kt | 已纳入全仓清单；尚未完成本专项语义审计
+184 | PENDING | app/src/main/java/com/freedom/data/SharedPreferencesAiModelCloudConsent.kt | 已纳入全仓清单；尚未完成本专项语义审计
+185 | PENDING | app/src/main/java/com/freedom/data/SharedPreferencesGestureSettingsRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+186 | PENDING | app/src/main/java/com/freedom/data/TaskLaunchParametersStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+187 | PENDING | app/src/main/java/com/freedom/data/ai/AiReplyPersonalizationStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+188 | PENDING | app/src/main/java/com/freedom/data/ai/EncryptedAiModelConfigurationRepository.kt | 已纳入全仓清单；尚未完成本专项语义审计
+189 | PARTIAL_B6 | app/src/main/java/com/freedom/data/database/AndroidKeystoreConversationStoreCipher.kt | 第六轮：数据实现声明/状态迁移、锁与加密/迁移摘录；保留发送持久化、独立分段账本与迁移兼容；全文和调用待核。
+190 | PARTIAL_B6 | app/src/main/java/com/freedom/data/database/LocalConversationRepository.kt | 第六轮：数据实现声明/状态迁移、锁与加密/迁移摘录；保留发送持久化、独立分段账本与迁移兼容；全文和调用待核。
+191 | PARTIAL_B6 | app/src/main/java/com/freedom/data/database/LocalReplySegmentTaskRepository.kt | 第六轮：数据实现声明/状态迁移、锁与加密/迁移摘录；保留发送持久化、独立分段账本与迁移兼容；全文和调用待核。
+192 | PARTIAL_B6 | app/src/main/java/com/freedom/data/database/LocalReplyTaskRepository.kt | 第六轮：数据实现声明/状态迁移、锁与加密/迁移摘录；保留发送持久化、独立分段账本与迁移兼容；全文和调用待核。
+193 | PENDING | app/src/main/java/com/freedom/data/samples/MomoChatSampleArchiveDataStore.kt | 已纳入全仓清单；尚未完成本专项语义审计
+194 | PENDING | app/src/main/java/com/freedom/data/samples/MomoChatSampleArchivePackager.kt | 已纳入全仓清单；尚未完成本专项语义审计
+195 | PENDING | app/src/main/java/com/freedom/data/samples/SessionSampleArchiveIntegrity.kt | 已纳入全仓清单；尚未完成本专项语义审计
+196 | PENDING | app/src/main/java/com/freedom/data/samples/SessionSampleArchiveRecovery.kt | 已纳入全仓清单；尚未完成本专项语义审计
+197 | PARTIAL_B6 | app/src/main/java/com/freedom/data/social/momo/MomoSayHiTraversalCheckpointDataStore.kt | 第六轮：数据实现声明/状态迁移、锁与加密/迁移摘录；保留发送持久化、独立分段账本与迁移兼容；全文和调用待核。
+198 | FULL_TEXT_B6_CALLERS_PENDING | app/src/main/java/com/freedom/data/social/momo/ReceivedGreetingsSendReturnDataStore.kt | 第六轮：完整59行；独立发送/返回凭据，坏数据拒绝覆盖，commit先于返回。KEEP。
+199 | PARTIAL_B5 | app/src/main/java/com/freedom/ocr/OcrLifecycleStateMachine.kt | 第五轮：263行状态/故障与恢复动作方法摘录；OCR资源恢复非主业务准入，KEEP待全文审阅。
+200 | PARTIAL_B5 | app/src/main/java/com/freedom/ocr/OcrManager.kt | 第五轮：1053行关键方法及L30–65,95–153,200–242；独占资源、请求失效、Host实例与协议；KEEP，B-36旧协议反查。
+201 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/ocr/OcrPluginDiagnosticChannel.kt | 第五轮：完整120行，管道诊断上限和关闭；仅诊断、协议终止标记，不是UI状态，KEEP。
+202 | PARTIAL_B5 | app/src/main/java/com/freedom/ocr/OcrPluginHost.kt | 第五轮：1143行关键方法及L89–145、IOcrPlugin绑定声明；可信插件选择、独立连接生命周期；KEEP，B-36。
+203 | PENDING | app/src/main/java/com/freedom/ocr/OcrPluginInstaller.kt | 已纳入全仓清单；尚未完成本专项语义审计
+204 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/ocr/OcrPluginSelection.kt | 第五轮：完整43行，插件元数据选择、默认优先级；KEEP算法。
+205 | FULL_TEXT_B5_CALLERS_PENDING | app/src/main/java/com/freedom/ocr/PluginManager.kt | 第五轮：连续L1–216完整；旧IOcrPluginService独立连接和合同验证，B-36候选，未证明无调用者。
+206 | PENDING | app/src/main/java/com/freedom/stability/BootRecoveryReceiver.kt | 已纳入全仓清单；尚未完成本专项语义审计
+207 | PENDING | app/src/main/java/com/freedom/stability/KeepAliveStartGate.kt | 已纳入全仓清单；尚未完成本专项语义审计
+208 | PENDING | app/src/main/java/com/freedom/stability/MonitorKeepAliveService.kt | 已纳入全仓清单；尚未完成本专项语义审计
+209 | PENDING | app/src/main/java/com/freedom/ui/calibration/GestureCalibrationUiController.kt | 已纳入全仓清单；尚未完成本专项语义审计
+210 | PENDING | app/src/main/java/com/freedom/ui/config/AiModelConfigurationScreen.kt | 已纳入全仓清单；尚未完成本专项语义审计
+211 | PENDING | app/src/main/java/com/freedom/ui/config/ConfigPanel.kt | 已纳入全仓清单；尚未完成本专项语义审计
+212 | PENDING | app/src/main/java/com/freedom/ui/config/ConfigurationHome.kt | 已纳入全仓清单；尚未完成本专项语义审计
+213 | PENDING | app/src/main/java/com/freedom/ui/config/PersonalizationScreen.kt | 已纳入全仓清单；尚未完成本专项语义审计
+214 | PENDING | app/src/main/java/com/freedom/ui/config/TargetAppEditor.kt | 已纳入全仓清单；尚未完成本专项语义审计
+215 | PENDING | app/src/main/java/com/freedom/ui/logs/LogRecordsDialog.kt | 已纳入全仓清单；尚未完成本专项语义审计
+216 | PENDING | app/src/main/java/com/freedom/ui/logs/LogTextFormatter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+217 | PENDING | app/src/main/java/com/freedom/ui/logs/SessionSampleArchiveManager.kt | 已纳入全仓清单；尚未完成本专项语义审计
+218 | PENDING | app/src/main/java/com/freedom/ui/theme/FreedomUi.kt | 已纳入全仓清单；尚未完成本专项语义审计
+219 | PENDING | app/src/main/res/drawable/bg_freedom_dialog.xml | 已纳入全仓清单；尚未完成本专项语义审计
+220 | PENDING | app/src/main/res/drawable/ic_floating_capture.xml | 已纳入全仓清单；尚未完成本专项语义审计
+221 | PENDING | app/src/main/res/drawable/ic_floating_clear.xml | 已纳入全仓清单；尚未完成本专项语义审计
+222 | PENDING | app/src/main/res/drawable/ic_floating_close.xml | 已纳入全仓清单；尚未完成本专项语义审计
+223 | PENDING | app/src/main/res/drawable/ic_floating_export.xml | 已纳入全仓清单；尚未完成本专项语义审计
+224 | PENDING | app/src/main/res/drawable/ic_floating_hierarchy.xml | 已纳入全仓清单；尚未完成本专项语义审计
+225 | PENDING | app/src/main/res/drawable/ic_floating_launcher.xml | 已纳入全仓清单；尚未完成本专项语义审计
+226 | PENDING | app/src/main/res/drawable/ic_floating_logs.xml | 已纳入全仓清单；尚未完成本专项语义审计
+227 | PENDING | app/src/main/res/drawable/ic_floating_more.xml | 已纳入全仓清单；尚未完成本专项语义审计
+228 | PENDING | app/src/main/res/drawable/ic_floating_visualizer.xml | 已纳入全仓清单；尚未完成本专项语义审计
+229 | PENDING | app/src/main/res/drawable/ic_freedom.xml | 已纳入全仓清单；尚未完成本专项语义审计
+230 | PENDING | app/src/main/res/drawable/ic_run_history.xml | 已纳入全仓清单；尚未完成本专项语义审计
+231 | PENDING | app/src/main/res/drawable/ic_run_start.xml | 已纳入全仓清单；尚未完成本专项语义审计
+232 | PENDING | app/src/main/res/drawable/ic_run_stop.xml | 已纳入全仓清单；尚未完成本专项语义审计
+233 | PENDING | app/src/main/res/values/strings.xml | 已纳入全仓清单；尚未完成本专项语义审计
+234 | PENDING | app/src/main/res/values/styles.xml | 已纳入全仓清单；尚未完成本专项语义审计
+235 | PARTIAL_ENTRY | app/src/main/res/xml/accessibility_service_config.xml | 本轮注册/构建入口定向盘点；完整关联待 B
+236 | PENDING | app/src/main/res/xml/ocr_plugin_file_paths.xml | 已纳入全仓清单；尚未完成本专项语义审计
+237 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEventClassifier.kt | 第五轮：完整217行；实际workflow L3480起调用；动作label contains与阶段窗口用于控制分支，B-34；保留真实触摸、账本及未知来源只读复核。
+238 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionEvidenceClassifier.kt | 第五轮：完整179行；诊断category和触摸origin字符串参与workflow控制，B-34；不把日志当授权或来源证明。
+239 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseInteractionPolicy.kt | 第五轮：完整19行；Runtime L957、1286调用，真正恢复ACTIVE/触摸安全检查KEEP，正常子页不反复触发恢复。
+240 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseModels.kt | 第五轮：完整23行，阶段枚举非租约。KEEP，旧阶段引用待核。
+241 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRecoveryCheckpointAdapter.kt | 第四轮：全40行；业务检查点映射真实feed与游标，不授写权；KEEP。
+242 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseRuntime.kt | B本轮：本轮全文词法初筛、L1281摘录；A浏览链继承，未完成全文件语义核验。；第四轮：增量L748–775；真实返回位置和样本由Feature owner更新；B-33旧rootUnavailable候选。；第五轮：补L1–230、957、1286；正常phase和恢复状态，DynamicPageRecovery注入共享manager；B-34/35调用链。
+243 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseScheduler.kt | 第四轮：全82行；单待办step与token，独立回调生命周期，KEEP；B-30不将正常节律纳入恢复表。
+244 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseSessionState.kt | 第五轮：501行声明及字段/投影摘录；session owner和port投影非第二份状态，B-34文字字段迁移，旧字段反查待办。
+245 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseStateMachine.kt | 第四轮：全23行；唯一phase持有者，无UI/调度；KEEP。
+246 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/AccountBrowseTask.kt | 第四轮：全43行；任务激活边界，phase委托runtime；KEEP暂不把不同生命周期当重复状态。
+247 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/DetailDwellScrollPolicy.kt | 第五轮：完整102行；2秒初始化过滤、阅读tier、单屏时钟和pending scroll事实；KEEP算法节律，B-34来源证据核验。
+248 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicFeedRecoveryRouteAdapter.kt | 第四轮：全28行；包+feed+adapterFingerprint用于恢复路由；KEEP；与主入口语义区分。
+249 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicFeedRecoveryStartupScrollPolicy.kt | 第五轮：完整28行，实际classifier委托到DynamicTabStartupScrollPolicy，KEEP现有共享逻辑，薄壳是否必要待反查。
+250 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicPageRecovery.kt | 第四轮：343行摘要及L222–290；共用dispatcher/scheduler，真实UNKNOWN和feed verify；B-32正常与异常边界待补；不得取消恢复检查点。；第五轮：补L24–46、144–154两lane独立目的，保留恢复checkpoint与UNKNOWN的独立语义，B-32深化。
+251 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/DynamicTabStartupScrollPolicy.kt | 第五轮：完整27行，2秒窗口、触摸否决；KEEP不变算法/参数。
+252 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/FeedPositionMatcher.kt | 第五轮：完整46行，原快照匹配数、比例和不完整快照防放宽；KEEP实际返回位置判断。
+253 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/FeedRefreshVerificationPolicy.kt | 第五轮：完整43行，刷新需重载证据及稳定样本，有限刷新尝试；KEEP业务恢复，不当新准入。
+254 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnStability.kt | 第四轮：全35行；实际feed、位置匹配、连续样本；AccountBrowseRuntime L748–763调用，KEEP真实目的结果。
+255 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/FeedReturnVerificationPolicy.kt | 第四轮：全47行；实际结果确认；Runtime L764 rootAvailable=true，B-33旧rootUnavailable分支待反查，禁止因候选而改变未知页面等待。
+256 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ImageBrowsePlanningPolicy.kt | 第五轮：完整91行，图片阅读tier、方向和有界翻页数量；计划非授权，KEEP算法。
+257 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ImagePagingProgress.kt | 第五轮：完整136行，当前visit、图片索引实际变化、回执和评论overlay局部条件；KEEP局部状态，B-06/10关联许可待反查。
+258 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseCheckpoint.kt | 第五轮：完整23行，持久化值非租约，KEEP旧字段直到迁移证明。
+259 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ports/AccountBrowseGesturePort.kt | 第五轮：完整7行，GestureApi窄类型，KEEP模块边界，非旁路。
+260 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ports/ImageIndexReadResult.kt | 第五轮：完整64行，索引/页指纹/窗证据分离，缺失、歧义与无效独立；KEEP。
+261 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt | 第五轮：完整259行，BrowsePageEvidence.reason为文字、typed content/unknown/overlay现有证据；B-20/34、B-35 inspectFeedReturn候选；保留端口结构与安全事实。
+262 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/aireply/AiReplyObservationRuntime.kt | B本轮：B-01/02/03/04/05/06；L1077–1210,1950–2055,2210–2255,4078–4508(分段),4524–4540,5036–5038,5199–5450(分段),5680–5745,6550–6618,6696–6793；其余1万余行仍需按实际链审阅。；第三轮：补L385–402,434–446,565–585,747–748,1871–1878,2134,2691–2698,3067–3069,3521–3547,4150–4200,5563,6559–6575,6761–6766；B-21/22/23/26真实接线与条件。；第四轮：增量L2668–2674,2749–2767,2820起,4182–4188,9231–9259；B-32真实恢复双轨计数/共享proof，非首次子页授予；已有B-04。；第五轮：补L546–550主恢复dispatcher注入process manager；B-32安全边界。；第六轮补查：全文词法反查指定TaskPolicy符号未匹配，非完整语义；B-37。
+263 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageDiagnostics.kt | 已纳入全仓清单；尚未完成本专项语义审计
+264 | PARTIAL_B | business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageEvidence.kt | B本轮：L89–176全文范围；B-02 chatLocatorWindow同时要求消息/输入，windowSessionKey还要求标题，MOVE局部准备不必依赖输入框；绑定与发送保持严格。
+265 | PARTIAL_B | business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageObservationSemantics.kt | B本轮：L30–111 摘录；同窗部分详情观察分类，KEEP真UNKNOWN保护；与B-02/05核对。
+266 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageReadCoordinator.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：76行全文；raw snapshot与语义分类分开、observationGeneration；Runtime L747–748实际调用；KEEP唯一原始读取边界。
+267 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/AiReplyPageStability.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：56行全文；stabilizeConfirmedChatList仅同窗同代次/新鲜anchor及viewport证据下保留CHAT_LIST；Activity相等仍是条件，B-22；保留真实导航结构。
+268 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/AiReplySessionTraversalCoordinator.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：43行方法摘录；transient/nextDelay/reset共享退避；完整正文及调用待补，不推断重复。
+269 | PARTIAL_B | business/src/main/kotlin/com/freedom/features/aireply/AiReplyStartupReadinessCoordinator.kt | B本轮：467行，开头至runProbe 摘录；真实主入口启动保护KEEP，正常子事务不得重走；待余下启动/超时/手势分支。
+270 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt | B本轮：全文件225行；L39起真实配额/回执/交接状态，L205起委托TaskExecutionController；KEEP，不因薄委托删整类。
+271 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/AndroidRecoveryExecutionGate.kt | B本轮：全文件52行；L19–47 强制READY/Activity双证据、包/窗口/代次；B-01 MOVE 正常调用，KEEP真正恢复；调用点11组待逐项分类。
+272 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ChatDetailRecoveryRouteAdapter.kt | B本轮：全文件23行；非primary的详情恢复路由，仅匹配语义，KEEP；不能成为初次业务入口。
+273 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadCoordinator.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：562行，L278–369,377–507及方法索引；结构/OCR single-flight、超时/代次；B-23；KEEP资源和异步失效。；第六轮补查：本轮全文词法反查TaskPolicy指定符号未匹配；B-37。
+274 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ChatMessageReadEvidence.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：121行全文；结构/批次/windowSessionKey与发送基线投影；KEEP新鲜批次、UNKNOWN与verified empty区分；B-21需查局部搜索调用是否误用发送上下文。
+275 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/CheckpointVerificationWiring.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：53行全文；只构造共享恢复状态机/dispatcher及结构证据，不持活动状态；KEEP共享实现及分lane。
+276 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/CrossTaskGreetingsHandoffRetryGate.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：52行全文；仅失败交接证据key及共享RecoveryScheduler退避；KEEP跨独立主任务真实交接，非子事务重新准入。
+277 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/MessageListCheckpointVerification.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：210行关键声明/observe、lane及reject摘录；原故障消除与双样本、shared manager；KEEP真实恢复，审计全部lane调用未完。
+278 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/MessageListRecoveryRouteAdapter.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：20行全文；CHAT_LIST及空adapterFingerprint、持久checkpoint回调；Runtime L565–583注册；KEEP恢复注册合同。
+279 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/MomoInboxPageRecognizer.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：31行全文；仅映射ChatPageKind；Runtime L385,2134,3067–3069,5563调用；B-22薄转发候选，勿删除真实页面投影。
+280 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/MomoPageObservationCoordinator.kt | B本轮：全文件185行；观察订阅与取消/显式定时token，历史快照仅比较；KEEP；完整调用及旧句柄待查。；第三轮：补L55及139–145实际watcher/stabilize调用；B-22。
+281 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/MomoReceivedGreetingsPageRecognizer.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：15行全文；回调+异常映射UNKNOWN；Runtime L386–402调用；薄转发候选，保留异常语义。
+282 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/PageRecoveryVerificationGate.kt | B本轮：全文件59行；按route双样本和恢复证明，KEEP真正恢复，正常路径调用待MOVE。
+283 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/PrivateDetailMessageSearchPolicy.kt | B本轮：全文件42行；空消息证据与安全viewport、拒绝截断与OCR不确定，KEEP；B-01/02不改变搜索算法。
+284 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/PrivateMessageCandidateEvidence.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：91行全文；未读/合格行/冲突证据与诊断投影，不持租约；KEEP业务目标资格和既有未读边界。
+285 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesRecoveryCheckpointAdapter.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：41行全文；检查CHAT_LIST、phase、cursor；不将attempted当completed；KEEP真实恢复独立业务事实。
+286 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskController.kt | B本轮：全文件27行；主任务ID及委托claim/owns/release，B-04；KEEP现有任务所有者，不按薄类机械删除。
+287 | PARTIAL_B | business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTaskExecutor.kt | B本轮：L75、193–224、244–281；预派发前持久记录及目标重检，KEEP；自动未读/历史两路径全方法待核。
+288 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/aireply/PrivateMessagesTraversalTaskExecutor.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：2354行方法/条件摘录；L204–219绑定、L728起观察访问、L845–1028历史与返回、L1321起历史下行；保留原历史任务语义；全方法正文待补。；第四轮：增量L360起,846起,863起,L1324–1382；历史债务在普通未读闭环之后补查、物理底部确认且持久化先于退役；KEEP原历史业务。；第六轮补查：本轮全文词法反查TaskPolicy指定符号未匹配；B-37。
+289 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsChatEvidence.kt | B本轮：全文件35行；3个共享证据转发及独立offscreen检查，B-09薄壳候选，不能直接删除。
+290 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsCheckpointVerification.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：187行关键声明/observe、lane及reject/defer摘录；独立真实恢复绑定与双样本；KEEP，普通子页不得误用。
+291 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsPageArrivalWatcher.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：114行全文；共享只读调度，稳定采样和watchdog；MomoPageObservationCoordinator L55起接线；KEEP只读唤醒与真实主入口稳定性。
+292 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRecoveryCheckpointAdapter.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：43行全文；NON_CHAT及owner提供phase、processedRowKeys；KEEP检查点适配。
+293 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsRecoveryRouteAdapter.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：18行全文；非空adapterFingerprint匹配、任务限定由共享registry/Runtime提供；B-26待验证输入来源，不擅改指纹。
+294 | FULL_TEXT_B_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskController.kt | B本轮：全文件89行；独立交接/返回生命周期，KEEP，不能以手势完成替代实际inbox确认。
+295 | PARTIAL_B | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskExecutor.kt | B本轮：L59–157摘录；adapter事实与父任务决定分层，KEEP真实返回/ownership，待完整caller。
+296 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/aireply/ReceivedGreetingsTaskFlowController.kt | B本轮：本轮全文词法初筛；原STG父子结果及配额契约继承，待实际全链。；第四轮：增量L204–208,243–266；主业务handoff必须确认真实返回、保留旧遍历状态。；第六轮补查：本轮全文词法反查TaskPolicy指定符号未匹配；B-37。
+297 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiDecisionGateway.kt | 第五轮：完整92行，模型数据合同无UI、页面或租约；KEEP分离业务判断、模型决策与执行。
+298 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelCallDiagnostics.kt | 第五轮：454行类/方法摘录；诊断trace绑定request/generation/task，非业务状态；KEEP，全文待审。
+299 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelConfiguration.kt | 第五轮：完整145行，配置校验、HTTPS、密钥保护；KEEP不改模型默认配置。
+300 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelPrivacy.kt | 第五轮：完整29行，默认拒绝云授权及PII脱敏；KEEP，不属重复UI准入。
+301 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiModelProvider.kt | 第五轮：完整125行，最终云同意和脱敏、响应失败分类；KEEP授权非UI租约，不删除二次检查。
+302 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionEngine.kt | 已纳入全仓清单；尚未完成本专项语义审计
+303 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDecisionJsonParser.kt | 已纳入全仓清单；尚未完成本专项语义审计
+304 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyDraftCoordinator.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：3730行，L532–625全文及持久claim、回调、模型方法摘录；模型前输入目标检查B-25关联，KEEP同一会话/授权/同意/去重/发送证明，完整流程待补。；第六轮补查：L121,511,521,549,553,1079,1277,1363,1480,1554等：策略实际context/model消费及两种分段；B-37。
+305 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/AiReplyPersonalization.kt | 已纳入全仓清单；尚未完成本专项语义审计
+306 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/aireply/ai/AiSafeConversationText.kt | 第五轮：171行函数/规则摘录，真实OCR投影、远端输出保护；KEEP安全数据边界，全文待核。
+307 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/ConversationContextManager.kt | 第五轮：完整148行，平台验证联系人精确会话及缺失记录补写；KEEP身份/历史安全和去重，补写重复风险需反查实际存储所有者。
+308 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/DraftHistoryMerger.kt | 第五轮：完整70行，已验证历史/本地平台联系人、旧指纹锚点兼容；KEEP历史语义，不把兼容数据当死代码。
+309 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/DraftSegments.kt | 第六轮：完整正文；两种分段分别处理字素输入和模型换行消息，实际DraftCoordinator消费，保留原算法/节律。
+310 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/EngineBackedAiDecisionGateway.kt | 第五轮：完整33行，单模型引擎、严格合同；KEEP。
+311 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyMessageSegments.kt | 第六轮：完整正文；两种分段分别处理字素输入和模型换行消息，实际DraftCoordinator消费，保留原算法/节律。
+312 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/ai/ReplySegmentTask.kt | 第六轮：128行声明/转移摘录；分段独立发送账本，原子写读回及实际状态迁移保留，默认接口消费者待反查。
+313 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ai/ReplyTaskRepository.kt | 第五轮：完整118行，持久状态、原任务来源、readback和旧COMPLETED；KEEP发送去重状态迁移，持久兼容不删。
+314 | PARTIAL_B5 | business/src/main/kotlin/com/freedom/features/aireply/ai/VisibleDraftContext.kt | 第五轮：249行类型与局部函数摘录；结构/OCR证据及可见回复目标；KEEP发送和模型上下文安全，全文待核。
+315 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/application/message/ChatMessageParser.kt | 已纳入全仓清单；尚未完成本专项语义审计
+316 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/domain/contact/ContactMessageLedgerRepository.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+317 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/domain/contact/TemporaryContactMessageLedger.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+318 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessage.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+319 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageIdentity.kt | 第六轮：完整正文；消息逻辑身份不含OCR文本，OCR token证据非授权，旧不确定标记不能作为已验证文本；KEEP。
+320 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/domain/message/ChatMessageObservationIndex.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+321 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrContentToken.kt | 第六轮：完整正文；消息逻辑身份不含OCR文本，OCR token证据非授权，旧不确定标记不能作为已验证文本；KEEP。
+322 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrTextProjection.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+323 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/domain/message/OcrUncertaintyMarkers.kt | 第六轮：完整正文；消息逻辑身份不含OCR文本，OCR token证据非授权，旧不确定标记不能作为已验证文本；KEEP。
+324 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyPolicyRegistry.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+325 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/AiReplyTaskPolicyDefaults.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+326 | PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/ConversationFilterPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+327 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/PolicyRegistry.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+328 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/PrivateMessagesPolicy.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+329 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/ReceivedGreetingsPolicy.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+330 | FULL_TEXT_B6_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/policy/TaskPolicy.kt | 第六轮：完整正文；B-37。实际策略注册、上下文/model合同保留，evaluateTrigger/perceptionConfig/recoveryDirective等预留链在已核主链未消费，待全仓反查。
+331 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatDraftInputPort.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：75行全文；原lease、会话、节点目标；输入和发送能力分离；二参send兼容默认丢终态回调，B-23条件退役；KEEP发送目标/草稿保护。
+332 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatMessagePort.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：79行全文；结构读取默认回退OCR异步接口，若未override存在阶段混用；兼容重载可能忽略current predicate；B-23生产Momo已覆盖，反查调用者。
+333 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPagePort.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：292行合同摘录；多种默认能力及专属证据方法；旧兼容入口反查候选，KEEP实际身份/返回证明。
+334 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatPageSnapshot.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：518行关键windowIdentityKey L317–338、结构key L394–496摘录；Activity诊断，输入优先window fallback；B-21，区分局部能力。
+335 | PARTIAL_B6 | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPolicy.kt | 第六轮：消息、身份、观察、OCR投影及业务账本声明/关键方法摘录；保留身份、去重、证据质量及真实发送确认；旧兼容/默认值待核。
+336 | PARTIAL_B3 | business/src/main/kotlin/com/freedom/features/aireply/ports/ChatSessionManagementPort.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：261行，L68–88完整sourceWindow，其他方法摘录；同时要求输入与消息window及title，B-21；默认能力反查B-23。
+337 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/MomoSayHiTraversalCheckpointRepository.kt | 第四轮：全32行；已处理/deferred哈希记录，KEEP数据契约。
+338 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateChatFollowUpPort.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：31行全文；父绑定、beforeStep持久化、只读观察、终态及READY唤醒；KEEP合法数据安全，不等于逐步主业务重新准入。
+339 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/PrivateMessagesTraversalCheckpointRepository.kt | 第四轮：全68行；unfinishedSessions与TERMINAL_RETURN_PENDING，旧序列化键保留，KEEP持久化契约。
+340 | FULL_TEXT_B3_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/aireply/ports/ReceivedGreetingsSendReturnJournal.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：60行全文；SEND_CONFIRMED与RETURN_VERIFIED分离，重复发送阻断、持久化失败不推进，KEEP。
+341 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactHistoryResolver.kt | 第四轮：全124行；历史查询及visit/run/task/window单次缓存，KEEP隐私和上下文隔离；昵称查找与授权不同。
+342 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentity.kt | 第四轮：全38行；平台/昵称/未知分离与reusedFromNickname来源；KEEP身份约束。
+343 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/conversation/domain/contact/ContactIdentityManager.kt | 第四轮：161行关键声明及L25–150；resolveSnapshot缺ID/不唯一不制造ID，私聊唯一昵称复用已有验证记录，KEEP已批准行为及冲突阻断，非业务准入。
+344 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/conversation/domain/message/ConversationMessageRecord.kt | 第五轮：完整44行，消息数据和存储结果；不持有UI权限，KEEP。
+345 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/conversation/ports/ConversationRepository.kt | 第五轮：完整47行，账号/联系人/精确会话读取与默认拒绝；KEEP隐私，默认兼容调用待核。
+346 | PARTIAL_B2 | business/src/main/kotlin/com/freedom/features/gesture/GestureChoreographyRunner.kt | 第二轮：360行主要序列、上下文、完成前缀和结果摘录；通过共享GestureApi，不单独平台派发；KEEP，完整回调与caller待核。
+347 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/nearbybrowse/NearbyBrowseRuntime.kt | B本轮：L115–333摘录、L495–590、L653起；B-07/10；父子共享PersonalDynamicVisit；待全访问、手动进入及返回分支。；第四轮：增量L95–98,214–220,489–503,540–547,602–617；原动态数量未知按0，已识别资料页直接return；KEEP原阈值/来源；真机未验。
+348 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpoint.kt | 第四轮：全68行；值对象、真实恢复来源、新鲜代次证据，无节点/坐标；KEEP。
+349 | FULL_TEXT_B4_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpointAdapter.kt | 第四轮：全38行；映射已确认页面证据，不授权或调度；KEEP。
+350 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryCheckpointVerificationCoordinator.kt | 第五轮：完整134行，恢复检查点、严格递增新观察代次、匹配包/页/指纹/代次/身份；ResumeReady与completeResume分离。KEEP权威恢复证明；B-32消费证明，禁止正常子页套恢复。
+351 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/recovery/RecoveryContext.kt | 第四轮：228行摘要及L149–192；共享proof acknowledge与旧observeTarget计数并存；B-32需区分独立证据和重复判断。
+352 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryEventDispatcher.kt | 第五轮：完整138行；manager存在时拒绝未绑定事件，隔离过期identity；无manager隔离fixture分支，实际AI/浏览注入已核；旧默认可达性待反查。KEEP事件防串线。
+353 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduleRepository.kt | 第五轮：完整21行，值快照端口，各任务独立，持久计划不是写权。KEEP。
+354 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/recovery/RecoveryScheduler.kt | B本轮：L1–200；仅当前恢复事务与只读观察，触摸调整观察而非授权；KEEP，B-07复用语义；剩余文件及消费待核。；第四轮：增量L240–259权威共享退避；B-30对比招呼独立默认表；保持数值不变。
+355 | FULL_TEXT_B5_CALLERS_PENDING | business/src/main/kotlin/com/freedom/features/recovery/RecoveryTransactionState.kt | 第五轮：完整185行，恢复reducer及identity envelope，双样本、触摸不改变恢复任务状态、用户STOP才终态；KEEP真实恢复，与B-32区分。
+356 | PARTIAL_B4 | business/src/main/kotlin/com/freedom/features/recovery/UnifiedRecoveryTransactionManager.kt | 第四轮：312行关键声明；task/lane/run/checkpoint/observation identity与过期拒绝；KEEP真正恢复事件权威所有者。
+357 | PARTIAL_B5 | core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityGateway.kt | 第五轮：538行类型/接口/结果事实摘录；ActionDispatchFact、semantic非触摸动作、WindowRef和旧默认，KEEP真实动作事实，兼容引用待核。
+358 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/api/AccessibilityTreeLimits.kt | 第五轮：完整8行，共享扫描上限，KEEP不改默认配置。
+359 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/api/NodeIdentityFingerprint.kt | 第五轮：完整95行，进程HMAC及同窗定位，不是持久联系人身份；KEEP真实目标安全。
+360 | FULL_TEXT_B2_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/api/UnifiedAccessibilityEntry.kt | 第二轮：完整29行；仅四类平台中立通知及accept；AppCompositionRoot L1291–1314已证实生产接线；KEEP。
+361 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeCaptureSource.kt | 已纳入全仓清单；尚未完成本专项语义审计
+362 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeDumpFormatter.kt | 已纳入全仓清单；尚未完成本专项语义审计
+363 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeInspectorValidationReport.kt | 已纳入全仓清单；尚未完成本专项语义审计
+364 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/diagnostics/NodeSelectorDiagnosticsBuffer.kt | 已纳入全仓清单；尚未完成本专项语义审计
+365 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/event/AccessibilityEventPolicy.kt | 第五轮：完整69行，事件元数据/结构/已知聊天区观察区分；KEEP只读职责。
+366 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/events/AccessibilityEventEnvelope.kt | 第五轮：完整105行，标准事件、来源decision与页面代次；KEEP B-34消费权威证据。
+367 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/events/DefaultAccessibilityEventRoutePolicy.kt | 第五轮：完整38行，触摸先于包过滤、日志去重不丢业务事件；KEEP。
+368 | PARTIAL_B | core/src/main/kotlin/com/freedom/core/accessibility/events/InputOriginClassifier.kt | B本轮：L349–521、588起摘要；原中间窗口导航ticket与触摸歧义检查，KEEP，不凭坐标或字符串猜归属；余下分支待核。
+369 | FULL_TEXT_B5_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/events/TouchInteractionMonitor.kt | 第五轮：完整121行，触摸边界只提供可观测事实，不认定actor；KEEP，B-07/34。
+370 | FULL_TEXT_B3_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCoordinateRegion.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：21行全文；有限坐标及边界contains；KEEP独立几何事实。
+371 | PARTIAL_B3 | core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsContracts.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：172行合同及验证方法摘录；纯几何/运动设置，无改动；完整正文待查。
+372 | REVIEWED_B | core/src/main/kotlin/com/freedom/core/accessibility/gesture/GesturePolicyPort.kt | B本轮：全文件仅注释无声明；core/build.gradle.kts L8–20排除，ARCHITECTURE历史保护说明；KEEP_HISTORY，非活动旧实现；不删除文件。
+373 | PARTIAL_B3 | core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTimeDistributionPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：111行方法/合同摘录；共享等待采样，KEEP节律，完整正文待查。
+374 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/inspector/AccessibilityHierarchyTree.kt | 第六轮：层级检查器和搜索方法摘录，B-39：路径索引/树形展示/筛选重叠候选，先查不同语义与UI消费者。
+375 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/inspector/InspectorSearch.kt | 第六轮：层级检查器和搜索方法摘录，B-39：路径索引/树形展示/筛选重叠候选，先查不同语义与UI消费者。
+376 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeCodeSnippetGenerator.kt | 已纳入全仓清单；尚未完成本专项语义审计
+377 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorOperations.kt | 第六轮：完整正文；多窗hit-test和交互检查器选择/隐藏操作，B-39：与其他只读索引区分，不以相似方法名删。
+378 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/inspector/NodeInspectorVisibilitySession.kt | 已纳入全仓清单；尚未完成本专项语义审计
+379 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPlacement.kt | 已纳入全仓清单；尚未完成本专项语义审计
+380 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/FloatingButtonPosition.kt | 已纳入全仓清单；尚未完成本专项语义审计
+381 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHighlightPlan.kt | 已纳入全仓清单；尚未完成本专项语义审计
+382 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/NodeBoundsHitTester.kt | 第六轮：完整正文；多窗hit-test和交互检查器选择/隐藏操作，B-39：与其他只读索引区分，不以相似方法名删。
+383 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/OverlayPort.kt | 已纳入全仓清单；尚未完成本专项语义审计
+384 | PENDING | core/src/main/kotlin/com/freedom/core/accessibility/overlay/RadialMenuGeometry.kt | 已纳入全仓清单；尚未完成本专项语义审计
+385 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/AccessibilityCapabilityProfile.kt | 第六轮：节点检索/能力/候选/解析关键方法摘录；保留预算、唯一定位、字段捕获、窗口代次等，非业务准入；待全文与调用。
+386 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/query/AccessibilityNodeInspectionIndex.kt | 第六轮：完整61行；只读检查器索引，单窗命中；与NodeBoundsHitTester多窗次序语义不同，不能直接合并；B-39候选复核。
+387 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeLocatorCandidateBuilder.kt | 第六轮：节点检索/能力/候选/解析关键方法摘录；保留预算、唯一定位、字段捕获、窗口代次等，非业务准入；待全文与调用。
+388 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeQueryBudget.kt | 第六轮：完整正文；离线有界查询、结构差分、无文本的UI过滤，KEEP。
+389 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelector.kt | 第六轮：B-38：NodeSelector L59–99及142–236两套逐字段匹配，NodeTreeIndex L192–277实际匹配消费，Explainer L34–98消费criteria；保留捕获字段、预算、截断及anyOf/noneOf语义，不改算法；完整引用待查。
+390 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelectorExplainer.kt | 第六轮：B-38：NodeSelector L59–99及142–236两套逐字段匹配，NodeTreeIndex L192–277实际匹配消费，Explainer L34–98消费criteria；保留捕获字段、预算、截断及anyOf/noneOf语义，不改算法；完整引用待查。
+391 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelectorSnippetFormatter.kt | 第六轮：节点检索/能力/候选/解析关键方法摘录；保留预算、唯一定位、字段捕获、窗口代次等，非业务准入；待全文与调用。
+392 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTargetResolver.kt | 第六轮：节点检索/能力/候选/解析关键方法摘录；保留预算、唯一定位、字段捕获、窗口代次等，非业务准入；待全文与调用。
+393 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeDelta.kt | 第六轮：完整正文；离线有界查询、结构差分、无文本的UI过滤，KEEP。
+394 | FULL_TEXT_B6_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeFilterIndex.kt | 第六轮：完整正文；离线有界查询、结构差分、无文本的UI过滤，KEEP。
+395 | PARTIAL_B6 | core/src/main/kotlin/com/freedom/core/accessibility/query/NodeTreeIndex.kt | 第六轮：B-38：NodeSelector L59–99及142–236两套逐字段匹配，NodeTreeIndex L192–277实际匹配消费，Explainer L34–98消费criteria；保留捕获字段、预算、截断及anyOf/noneOf语义，不改算法；完整引用待查。
+396 | PENDING | core/src/main/kotlin/com/freedom/core/logging/NodeTreeCaptureBudgetPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+397 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticAnalyzer.kt | 已纳入全仓清单；尚未完成本专项语义审计
+398 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticHistoryAnalyzer.kt | 已纳入全仓清单；尚未完成本专项语义审计
+399 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunDiagnosticsModels.kt | 已纳入全仓清单；尚未完成本专项语义审计
+400 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunIncidentClassificationPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+401 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunIncidentEvidencePolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+402 | PENDING | core/src/main/kotlin/com/freedom/core/logging/RunLogBudgetPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计
+403 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/BusinessTaskSwitchEvent.kt | B本轮：全文件22行；仅不透明任务ID、交接原因与序号；KEEP 事件契约，待交接全部调用者核验。
+404 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/EventAssistedDebouncer.kt | B本轮：全文件76行；signal/cancel、代次与同步回调句柄保护；KEEP 观察合并，不发写权；待全调用者。
+405 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/ModeRuntimePort.kt | B本轮：全文件49行；启动、暂停、事件、恢复通知及默认方法；KEEP 契约，默认实现可达性待查。
+406 | FULL_TEXT_B3_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/PageFingerprintRouter.kt | B本轮：L4–121 声明与路由匹配摘录；观察和恢复注册分离，KEEP；待完整注册/默认路由引用。；第三轮：全文；独立只读router与task-scoped恢复registry，后者按allowedTaskIds；KEEP，B-26核对输入，不改指纹。
+407 | FULL_TEXT_B3_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/PageObservationCoordinator.kt | B本轮：L12–166 摘录及A继承；观察、注册、只读调度，KEEP；待所有订阅与销毁。；第三轮：全文；唯一注册、只读调度、事件coalesce；KEEP，B-26恢复匹配与首次入口分开。
+408 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/RunMode.kt | B本轮：全文件18行；三个运行模式不等于四个主任务，KEEP；模式序列化调用待核。
+409 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/RunStatePorts.kt | B本轮：全文件22行；用户运行意图与诊断接口独立，KEEP；持久实现及停止入口待核。
+410 | PARTIAL_B | core/src/main/kotlin/com/freedom/core/runtime/TargetAppReadiness.kt | B本轮：L53、100–137 等；A-02重复准入、模式白名单，HTA-D MOVE/REMOVE_DUP，保留真实环境安全条件。
+411 | PARTIAL_B | core/src/main/kotlin/com/freedom/core/runtime/TaskCoordinator.kt | B本轮：全文件曾于A前读取，本轮 L55–150及原子屏障核验；A-01 KEEP，待全仓租约获取/转移/释放调用点。
+412 | PARTIAL_B | core/src/main/kotlin/com/freedom/core/runtime/TaskExecutionController.kt | B本轮：L20–137 摘录；唯一租约委托，null fixture 分支待全构造点证明，KEEP/BLOCKED。
+413 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/TaskScheduler.kt | B本轮：全文件12行；受控调度/取消契约，KEEP；待全部实现及注册。
+414 | FULL_TEXT_B_CALLERS_PENDING | core/src/main/kotlin/com/freedom/core/runtime/UiOperationOwnershipCoordinator.kt | B本轮：全文件70行；独占权、代次和版本，KEEP；待所有外部创建/调用点。
+415 | PARTIAL_B | core/src/main/kotlin/com/freedom/core/runtime/UiWriteAuthorization.kt | B本轮：L34–86；原子最终写屏障、scope 与路由，KEEP；与A-03路由修正联动；待全部scope消费者。
+416 | PARTIAL_ENTRY | gesture/gesture-android/src/main/AndroidManifest.xml | 本轮注册/构建入口定向盘点；完整关联待 B
+417 | PARTIAL_B2 | gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureDispatcher.kt | 本轮固定 SHA 定向源码核验；全文件/调用链待 B；第二轮：L45–285实际派发及后续连续段；B-16/B-17；真实平台回执、路径及取消边界保留；全文件与回归待核。
+418 | FULL_TEXT_B3_CALLERS_PENDING | gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGesturePathFactory.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：35行全文；MoveTo/LineTo/CubicTo转换，不含业务许可；Dispatcher实际调用；KEEP唯一平台路径构造。
+419 | FULL_TEXT_B3_CALLERS_PENDING | gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/AndroidGestureVisualizer.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：28行全文；转发show及终态至GestureTrailOverlay；KEEP可视化安全，不是第二执行通道。
+420 | PARTIAL_B3 | gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/GestureTrailOverlay.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：482行方法、窗口flags、命令ID相关摘录；非交互可视化、旧回执按ID；KEEP，生命周期正文待核。
+421 | PARTIAL_B3 | gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureIntent.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：150行类型/窗口/租约合同摘录；KEEP语义意图与运行上下文，完整正文待核。
+422 | FULL_TEXT_B3_CALLERS_PENDING | gesture/gesture-api/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureTypes.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：62行全文；ActionDispatchFact映射、exact command terminal receipt；B-24缺显式pre-platform CANCELLED事实，KEEP终态保守语义。
+423 | FULL_TEXT_B2_CALLERS_PENDING | gesture/gesture-api/src/main/kotlin/com/freedom/gesture/api/GestureApi.kt | 第二轮：完整36行；唯一公开captureContext/execute/cancelActive；KEEP，ACCEPTED仅接纳不等于派发。
+424 | PARTIAL_B3 | gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureDynamicsPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：739行方法/惯性/生成步骤摘录；KEEP运动算法，不属于业务授权；尚未完整阅读。
+425 | PARTIAL_B3 | gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureGeometryPolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：676行方法及安全显示区域摘录；KEEP几何安全，尚未完整阅读。
+426 | FULL_TEXT_B3_CALLERS_PENDING | gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipeConfig.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：41行全文；纯水平几何参数及有效性，KEEP不调整手势。
+427 | PARTIAL_B3 | gesture/gesture-core/src/main/kotlin/com/freedom/core/accessibility/gesture/HorizontalSwipePolicy.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：137行方法及单连续轨迹摘录；KEEP，完整正文待核。
+428 | PARTIAL_B3 | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureCommandCompiler.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：437行方法及INTERNAL_CALIBRATION/几何调用摘录；KEEP唯一编译器，待核完整正文。
+429 | PARTIAL_B3 | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureExecutionCoordinator.kt | 上一轮 58ad702 授权相关核验；比较差异确认文件未变；全文件/调用链待 B；第二轮：L262–372及cancelActive/onPageTransition/settleFromPlatform摘录；真实原租约原子派发、取消后排空；B-17跨连续段风险待测试。；第三轮：补L289–294,340–345,588–595,613–617及633–639回执原因构造；B-24，B-17仍未闭合；保留串行取消和真实派发。
+430 | PARTIAL_B2 | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyManager.kt | 第二轮：287行中策略、参数校验函数摘录；独立手势策略，KEEP，算法参数不变。
+431 | FULL_TEXT_B2_CALLERS_PENDING | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyPipeline.kt | 上一轮 58ad702 授权相关核验；比较差异确认文件未变；全文件/调用链待 B；第二轮：L1–180完整正文（闭合类）；六阶段校验与捕获原租约；KEEP；同窗辅助Activity条件不扩大为业务准入。
+432 | PARTIAL_B2 | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GesturePolicyValidator.kt | 第二轮：392行中请求、命令、边界、时序、路径验证摘录；KEEP真实安全，非业务准入。
+433 | FULL_TEXT_B2_CALLERS_PENDING | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureRuntimeFactory.kt | 上一轮 58ad702 授权相关核验；比较差异确认文件未变；全文件/调用链待 B；第二轮：完整108行；原pipeline+coordinator唯一组合，生产绑定真实租约及window校验；KEEP；默认fixture接线待核。
+434 | FULL_TEXT_B2_CALLERS_PENDING | gesture/gesture-runtime/src/main/kotlin/com/freedom/application/gesture/GestureValidationTypes.kt | 第二轮：完整61行；私有构造验证/审批token和runtime-only executor；KEEP，不新增平行权限。
+435 | FULL_TEXT_B2_CALLERS_PENDING | gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/api/GestureExecutionPort.kt | 第二轮：完整42行；旧默认重载将ACCEPTED回报平台尝试；生产五参数覆盖链已证实，B-16候选，测试及所有caller待核。
+436 | FULL_TEXT_B3_CALLERS_PENDING | gesture/gesture-runtime/src/main/kotlin/com/freedom/core/accessibility/gesture/GestureCommand.kt | 已纳入全仓清单；尚未完成本专项语义审计；第三轮：58行全文；Runtime内部构造、defensive immutable路径、坐标上下文/lease与可视化contract；KEEP。
+437 | PENDING | ocr-plugin-api/src/main/aidl/org/autojs/plugin/common/api/PluginInfo.aidl | 已纳入全仓清单；尚未完成本专项语义审计
+438 | FULL_TEXT_B5_CALLERS_PENDING | ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/IOcrPlugin.aidl | 第五轮：完整14行，当前metadata/识别接口，KEEP。
+439 | PENDING | ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/OcrOptions.aidl | 已纳入全仓清单；尚未完成本专项语义审计
+440 | PENDING | ocr-plugin-api/src/main/aidl/org/autojs/plugin/paddle/ocr/api/OcrResult.aidl | 已纳入全仓清单；尚未完成本专项语义审计
+441 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/common/api/PluginCapabilityKeys.kt | 已纳入全仓清单；尚未完成本专项语义审计
+442 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/common/api/PluginInfo.kt | 已纳入全仓清单；尚未完成本专项语义审计
+443 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPerformanceDiagnostics.kt | 已纳入全仓清单；尚未完成本专项语义审计
+444 | FULL_TEXT_B5_CALLERS_PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPluginContract.kt | 第五轮：完整59行，版本/尺寸/预算/协议错误信号；KEEP外部IPC稳定性，不把协议约定当普通日志。
+445 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/OcrPluginDiagnosticWire.kt | 已纳入全仓清单；尚未完成本专项语义审计
+446 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/PaddleOcrOptionExtraKeys.kt | 已纳入全仓清单；尚未完成本专项语义审计
+447 | PENDING | ocr-plugin-api/src/main/java/org/autojs/plugin/paddle/ocr/api/PaddleOcrPluginCapabilityKeys.kt | 已纳入全仓清单；尚未完成本专项语义审计
+448 | FULL_TEXT_B5_CALLERS_PENDING | ocr-plugin/src/main/AndroidManifest.xml | 本轮注册/构建入口定向盘点；完整关联待 B；第五轮：完整manifest，签名权限保护的服务同时注册新版和旧版action，B-36外部兼容边界。
+449 | FULL_TEXT_B5_CALLERS_PENDING | ocr-plugin/src/main/aidl/com/freedom/ocr/ipc/IOcrPluginService.aidl | 第五轮：完整14行，blob 0de273f5fe0ddc8c247b10cdae5ba94fbd246f02与app一致；独立APK编译合同，不能直接消重。
+450 | PARTIAL_B5 | ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginService.kt | 第五轮：608行关键方法和L140–240；legacyBinder与autoJsBinder均可从onBind到达；B-36兼容候选，保留资源保护。
+451 | PENDING | ocr-plugin/src/main/java/com/freedom/ocr/plugin/OcrPluginWakeActivity.kt | 已纳入全仓清单；尚未完成本专项语义审计
+452 | PENDING | ocr-plugin/src/main/java/com/freedom/ocr/plugin/model/OcrModelManager.kt | 已纳入全仓清单；尚未完成本专项语义审计
+453 | PARTIAL_B6 | ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineHolder.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+454 | PARTIAL_B6 | ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrEngineRecoveryGuard.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+455 | PARTIAL_B6 | ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrImageFdDecoder.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+456 | PARTIAL_B6 | ocr-plugin/src/main/java/com/freedom/ocr/plugin/runtime/OcrPluginDiagnosticRelay.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+457 | PARTIAL_B6 | ocr-plugin/src/main/java/com/paddle/ocr/PaddleOCR.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+458 | PENDING | ocr-plugin/src/main/java/com/paddle/ocr/engine/DetectionEngine.kt | 已纳入全仓清单；尚未完成本专项语义审计
+459 | PARTIAL_B6 | ocr-plugin/src/main/java/com/paddle/ocr/engine/OCREngine.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+460 | PARTIAL_B6 | ocr-plugin/src/main/java/com/paddle/ocr/engine/ORTSessionManager.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+461 | PARTIAL_B6 | ocr-plugin/src/main/java/com/paddle/ocr/engine/OcrInferenceDeadline.kt | 第六轮：资源管理、native超时/终止、解码预算/诊断、SDK overload关键源码摘录；资源生命周期不同于业务授权；旧SDK入口/IPC兼容待反查（B-36），原算法/资源保护不改。
+462 | PENDING | ocr-plugin/src/main/java/com/paddle/ocr/model/ModelConfig.kt | 已纳入全仓清单；尚未完成本专项语义审计
+463 | PENDING | ocr-plugin/src/main/java/com/paddle/ocr/util/OpenCVUtils.kt | 已纳入全仓清单；尚未完成本专项语义审计

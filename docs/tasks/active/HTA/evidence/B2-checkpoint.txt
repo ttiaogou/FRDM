@@ -1,0 +1,58 @@
+# HTA-B 第二轮 — 统一事件入口、运行生命周期、执行通道、浏览局部恢复
+状态：IN_PROGRESS。第一轮B-01至B-13及A阶段事实继续有效；本轮是增量审计，未实施生产修改，未进入C。仓库 ttiaogou/FRDM；分支 PP-DEV；固定 HEAD 30616947bb73f702b29b846e86dbda107c700cdb；tree 7765fc51e1d5d2be859b1ac825a390ac4974929b。开工和本轮末次查询均为该SHA。读取任务书、第一轮检查点、累计覆盖清单，重新核验AGENTS.md及00/04现行分片，继承不变基线上的其余适用规范。四份用户已敲定修订稿仍未入库，不擅自变更现有权威门禁。基线CI仍继承47640696030 SUCCESS；本轮没有新CI、构建、真机验证或提交。
+
+## 1. 覆盖与方法
+在37个文件增加实际源码/调用链证据，其中26个首次由PENDING转出，11个在先前证据基础上补查。21个文件本轮完整正文（或继承已读取全文并新增反向接线证据），16个仅关键范围/摘录，均保留必要全语义/反向调用未闭合状态。全仓463条不变：PENDING=368；PARTIAL_B2=16；FULL_TEXT_B2_CALLERS_PENDING=21；PARTIAL_B=34；FULL_TEXT_B_CALLERS_PENDING=19；PARTIAL_ENTRY=4；REVIEWED_B=1。累计95条已具至少某种实际审阅/入口证据，其中仅1条已满足本专项完整核验，94条尚需补足。不将读取全文误计为完成语义及调用链审计。
+累计覆盖清单：FRDM-HTA-B-第二轮生产文件覆盖清单.txt。全部路径逐一保留；463唯一，37355字符，FNV-1a32=b818240c，与A/B1一致。受限于当前环境无可验证的本地仓库，仍以GitHub固定SHA接口分批审计；GitHub普通代码搜索仅支持默认分支，未用来证明PP-DEV无引用。不得以未命中词法搜索证明代码不可达。本轮没有重新执行此前已完成的A盘点。
+
+## 2. 实际已验证的生产路径与保留裁决
+源码证据均以 https://github.com/ttiaogou/FRDM/blob/30616947bb73f702b29b846e86dbda107c700cdb/ 加文件路径和#L行号核验。下文路径中的A=app/src/main/java/com/freedom/adapters/accessibility/android/；G=gesture/gesture-runtime/src/main/kotlin/com/freedom/；D=gesture/gesture-android/src/main/kotlin/com/freedom/adapters/accessibility/android/；S=app/src/main/java/com/freedom/accessibility/；R=app/src/main/java/com/freedom/application/runtime/；M=app/src/main/java/com/freedom/adapters/runtime/android/；C=app/src/main/java/com/freedom/app/AppCompositionRoot.kt。
+2.1 用户运行意图：R/RunSessionCommandUseCase.kt 全40行，requestStart只setRunRequested(true)，requestStop清除并报告实际持久化结果；MonitorControlRepository extends RunStateRepository；app/src/main/java/com/freedom/data/MonitorStoreRepository.kt L30–33委托MonitorStore。MonitorStore.kt L80–110,177–265：持久化仅用户运行意图、撤权fence先于preference、启动失败回滚，旧mode key仅升级迁移，不从磁盘恢复页面路由。KEEP，既有独立持久化/诊断启动/停止安全，不是重复业务授权。旧升级迁移不能仅因名称legacy删除。
+2.2 事件：S/FreedomAccessibilityService.kt L262–264 -> A/AndroidAccessibilityEventForwarder.kt（全文153行） -> A/AndroidAccessibilityEventPipeline.kt L54–263 -> core/src/main/kotlin/com/freedom/core/accessibility/api/UnifiedAccessibilityEntry.kt（全文29行） -> C L1291–1314 -> R/RunSessionCoordinator.kt L700–824 -> 当前runtime。没有活跃业务也能通过processWithoutRuntime与PageObservationCoordinator.signal进行只读观察。A/AndroidAccessibilitySubscriptionPolicy.kt全文82行，目标包过滤在节点读取前；外包名window回调仅触发只读唤醒，不作为目标业务证据。A/AndroidAccessibilityEventNormalizer.kt全文169行，对短生命周期事件归一化，includeText控制向事件输出原始文本；全局触摸在pipeline独立无node读取。AccountBrowse和Nearby消费global touch，AI不通过这一分发决定任务，Service L75–77独立TouchInteractionMonitor记录仍存在，C L853、1172、1204、1235实际供多个子事务消费。KEEP唯一事件入口、平台上下文、真实触摸安全和去重；不因AI缺global touch分发断言AI无任何触摸保护。各业务实际触摸策略完整语义待后续核对。
+2.3 手势：gesture/gesture-api/src/main/kotlin/com/freedom/gesture/api/GestureApi.kt 全36行；C L779–804唯一共享runtime接线，明确传入TaskCoordinator、运行代次、Gateway当前窗口和实时坐标上下文；G/application/gesture/GestureRuntimeFactory.kt 全108行将原Pipeline和Coordinator组装。GesturePolicyPipeline.kt 六阶段：validateRequest→execution context→策略→compile→validateAndApprove→Coordinator；GestureValidationTypes.kt 全61行封装runtime内部审批能力；GesturePolicyManager和GesturePolicyValidator部分已读，算法、边界、时间、坐标安全保留。Coordinator L262–372原租约withCurrentLease原子包裹实际提交，canDispatch复核当前执行、原context、目标和取消；Gateway L643–679转发至AndroidGestureDispatcher；后者L76–247先构建有效路径、检查readiness、最后canDispatch及真实平台回执。KEEP唯一执行通路、异步复核、几何和轨迹、回执/取消排空。不以父子授权自治取消这些事实检查；平台ACCEPTED与实际派发及最终业务完成分别建模。
+2.4 内部校准：S/gesture/GestureCalibrationHost.kt 全30行，Controller关键方法；app/src/main/java/com/freedom/adapters/android/gestures/AndroidGestureCalibrationHost.kt 全61行，captureGestureContext限定Freedom自身包，execute委托共享GestureApi；C L1384–1395实际接线；Gateway L643–651及Dispatcher L100附近检查内部校准前台包，作为用户独立功能，不属于主业务冷启动子页写权例外。KEEP现有独立校准边界、手势及用户安全。未完整核验校准Controller全部异步生命周期及构造调用，后续继续。
+2.5 浏览公共适配：A/AccountBrowseGesturePortAdapter.kt 全28行，纯委托保护模块边界；A/AccountBrowseNavigationExecutor.kt 全62行，只创建窗口与坐标绑定语义tap；A/AccountBrowseScrollExecutor.kt 全49行，只生成语义滑动、匹配返回位置及既有等待间隔。KEEP，不因薄委托或名字executor误判为第二套手势算法/业务状态机。business/src/main/kotlin/com/freedom/features/gesture/GestureChoreographyRunner.kt L17–68及序列/上下文/结果摘录，阶段独立由共享GestureApi验证，已完成前缀后失败不能当作未执行；KEEP，完整回调待补查。
+
+## 3. 本轮问题、旧代码处置及验证边界
+编号B-14至B-20是本次专项定位编号，非独立永久治理编号。与B-06、B-08、B-11等重合的原稳定编号优先继承，不能重复登记。以下区分已证实静态事实、推论风险、旧代码候选，不冒充真机故障。
+
+### B-14：全局目标READY对每次窗口事件失效（深化B-06，HTA-D）
+S/FreedomAccessibilityService.kt L266–282：窗口变化推进windowGeneration、invalidateRecoveredActivity、触发只读activity恢复，清理旧可视化/节点证据，再targetAppReadinessController.invalidate，文案明确要求重新确认目标应用和业务页面。L319–321通知手势runtime页面变化。A/AndroidAccessibilityEventPipeline.kt L150–171在可见日志去重前发布Activity线索并唤醒观察；不是业务授权。A阶段普通动态NOT_DISPATCHED及B-06已经证明全局TargetAppReadiness混入业务准入，所以这条窗口生命周期链扩大了重复判定的影响。注意失效旧窗口/坐标、过期命令、Activity证据本身是必要安全事实；invalidate TargetAppReadiness不等同撤销主TaskLease，不能说任何窗口变化就一定丢租约。
+裁决：KEEP真实窗口代次、事件/触摸/回调隔离、旧坐标失效；MOVE主业务准入与已授权子页实际动作安全的职责；避免窗口变更使已合法访问的子事务重新申请主准入。仅当真实归属不明/安全冲突时保持只读。验证原父租约正常详情及图片切换、真实离开/窗口错误/旧命令/代次变化负例。不得改窗口跟踪逻辑去伪造Activity；不改现有订阅配置。
+
+### B-15：旧服务重连入口与当前页面选择启动并存（深化B-08，HTA-B/F）
+生产接线：A/AndroidAccessibilityServiceRecoveryCoordinator.kt 全102行，onServiceConnected调用host.connectRuntime；C L1418 实际实现为runSessionCoordinator.onAccessibilityServiceConnected()；R/RunSessionCoordinator.kt L592–603只重新协调运行意图并触发页面观察；L625–700通过页面选择调用runtime.onRunStarted；L190–230断开时保存进度/推进代次/清理旧route。全文件符号核对未见RunSessionCoordinator调用ModeRuntimePort.onAccessibilityServiceConnected，不能把同名协调器方法当成旧runtime hook的实际调用。
+M/AiReplyModeRuntimeAdapter.kt L26–37新路径通过preparePageSelectedStartup(taskId,resumeInterruptedRun)，L74–99旧hook使用无参scheduleInitialObservation及旧检查点重载；L101–106断开保存进度；M/AccountBrowseModeRuntimeAdapter.kt L31–49新路径恢复检查点，L86–95旧hook可直接beginRun/claim/startIfIdle，L97–104断开；M/NearbyBrowseModeRuntimeAdapter.kt L196旧hook为空。ModeRuntimePort旧hook仍在合同内。当前已查主生产接线不调用旧hook，仍需全仓构造/方法引用、其他注入或测试入口的反向证据才能确认可达性及删除范围。未证明旧hook在真实冷启动执行或形成旁路。
+裁决：RETIRE_UNUSED候选；保留新的页面选择入口、有效断点、显式停止及重连隔离。确认全部调用者后，同批迁移旧fixture或恢复消费者、删除无效hook及仅服务旧hook的分支，不留两套启动资格，不删除独立恢复证据和有效测试。验证冷启动停留子页无操作；合法主入口恢复且无旧租约复活；真实断开/重连仍能恢复原进度。
+
+### B-16：平台手势SPI的默认兼容重载存在回执语义差异（HTA-D/F，条件退役）
+G/core/accessibility/api/GestureExecutionPort.kt 全42行：三参默认重载先dispatchGesture(spec,listener)，仅当返回ACCEPTED时执行onPlatformDispatch；四参和五参默认回退前者，最后一个也可能丢掉commandId。与公开GestureApi约定ACCEPTED只是队列接纳不同，且实际平台尝试可被平台拒绝。生产当前真实调用链已核实：Coordinator L301–337调用五参；Gateway L670–679覆盖五参；Dispatcher L61–74覆盖五参并在实际平台调用前reportPlatformDispatch，L175–193真实反馈。故该默认回退并非已证实的本次真机故障；不可把生产实际正确回执链误报为ACCEPTED后才派发。
+裁决：KEEP五参真实平台调用/命令标识/目标guard；旧重载及默认推断仅列RETIRE_UNUSED候选，查所有生产、测试实现/调用及兼容需求，迁移所有消费者并证明退化拦截才清理。禁止弱化回执判定、将DEFERRED当成功或UNKNOWN当未执行。验证首段未派发、平台拒绝、接受后回调丢失、已执行前缀、完成与取消。
+
+### B-17：连续手势的后续平台段没有使用同一canDispatch边界（独立动作安全风险，HTA-D/G）
+D/AndroidGestureDispatcher.kt L196–285：连续轨迹按onCompleted串接dispatchSegment(index+1,androidStroke)。L253–257仅在index==0调用canDispatch及reportPlatformDispatch，后续轨迹段直接调用平台；releaseContinuedPointer使用无新增空间位移的专用释放。G/application/gesture/GestureExecutionCoordinator.kt L301–337的原租约withCurrentLease只包裹首次调用；L488–519取消已提交动作后等待platform drain；L576–624页面变化对已提交动作设置取消等待；L653起终态消费。静态可确认后续段没有再次经过首次canDispatch路径，且首段锁不跨异步回调；还需核对完整Coordinator、Android实际触摸/取消行为及现有安全测试，才能裁决是否形成用户停止或租约变更后仍提交空间移动的实际退化。不能把同一逻辑手势的后续段机械当作全新业务，也不能为了收敛授权而改变轨迹算法。
+裁决：BLOCKED待保护测试和原算法契约核对；原串行/原授权/真实取消仍保留，需明确已开始物理动作的取消排空与后续移动的边界，保留必要的安全释放指针。若现有测试已保护该场景须引用，不重复建测试；否则在原B04/A06入口集中验证取消、旧代次、窗口变化、正常连续动作和准确回执。不在B擅自改变手势算法、参数或断言。
+
+### B-18：普通READY可能阻断本应解除遮挡的弹窗动作（深化B-06/B-11，HTA-D/E）
+A/AccountBrowsePopupExecutor.kt 全48行：Critical/Wait/NoSafeAction/AttemptsExhausted均独立处理；安全dismiss优先于明确物理关闭组件。A/AndroidAccountBrowseWorkflow.kt L648起 handleMomoPopup，L732–754 SystemDismiss经Gateway.performNodeAction(DISMISS)；L756起CoordinateTap经统一GestureApi。A/AndroidAccessibilityGateway.kt L442–449语义动作先check BROWSE_NODE_ACTION及inspectAutonomousDispatchReadiness，L503–509再从live根复查；D/AndroidGestureDispatcher.kt L109–127对物理动作也查普通/绑定readiness。继承B-06：MomoGesturePageReadinessInspector先检查blocking overlay/独立窗口/完整扫描，再判业务ready。若当前需关闭的确切非敏感弹窗正是同一普通动作门禁认为的blocking overlay，合法关闭动作会被拒绝，形成结构性循环风险；尚无当前设备同一弹窗实际发生这一分支的证据。并非所有可关闭弹窗都一定是blocking overlay。真实独立窗口冲突、敏感弹窗不可误关。X02特殊系统BACK与规范冲突仍独立处理。
+裁决：MOVE/REUSE到现有公共安全与子事务局部处置责任；区分一般导航与明确授权的非敏感弹窗实际安全处置，不允许未知弹窗盲点、系统级导航旁路或通用豁免。保留权限/账号/支付/删除/协议/确认等现有保护及真实关闭组件/窗口/目标校验；检查与04物理唯一通道的语义ACTION_DISMISS冲突边界，未经授权不改变已有安全例外。验证：具体已知非敏感弹窗若可安全处置则真实关闭后才续接原事务；敏感、未知、错窗、授权失效均禁止；不耗尽未派发次数，不要求用户确认才能恢复本可自动恢复的任务。
+
+### B-19：弹窗动作结果丢失未派发事实及关闭目标的候选回退（HTA-E/F，静态事实）
+A/AndroidAccountBrowseWorkflow.kt L738–743只消费ActionResult.performed布尔值，丢弃accepted/reason；Gateway L442–449返回未授权/未就绪的accepted=false,performed=false。L732–734仅从Decision.CoordinateTap提取关闭bounds；若PopupExecutor同时发现dismiss和实际关闭控件，SystemDismiss优先且物理候选不随其返回，dismiss失败不会进入L756物理分支。L827–831末尾将未成功计入popupActionAttempts；因此被前置门禁拒绝未派发也能消耗次数。与物理tap的deferBeforeDispatch（L777–787）明确refundUndispatchedAttempt对比，语义不一致。不要在实际提交结果不明时新增盲目自动重试或回退；必须确认同一现场新鲜证据。
+裁决：MOVE/REUSE现有ActionDispatchFact或等效权威结果解释，保留实际尝试/未派发/未知的区别；按已有局部事务确认关闭结果，尝试额度只在契约定义的真实尝试时消耗。若有明确物理关闭目标，只有未派发已证明、目标仍有效且当前动作已结束才考虑既有合法物理路径，不能把未知当未派发。旧只消费performed及错误计数路径待退役。原敏感弹窗限制、次数、节律和原目标不改。验证前置拒绝不消耗、结果未知不重复执行、正常真实关闭后确认、真正失败按原预算、不可安全关闭继续受控观察。
+
+### B-20：遮挡恢复通过原因字符串决定业务行为（HTA-D/E/F，已证实职责依赖）
+A/AccountBrowseRecoveryExecutor.kt 全20行，isRetainedObstructionEvidence对reason.lowercase()查找“页面遮挡”“仅保留页面上下文”“dialogwindowid”“modal overlay”“遮挡消失”；isConfirmedDetailPage以confidence>=80+动态内容+字符串否定判断。A/AndroidAccountBrowseWorkflow.kt L474–484恢复观察、L858–889导航恢复、L1211–1228返回确认、L1282–1292启动等待、L1439–1448及L1635–1647动态列表条件均消费该判断。现有reason文案兼任控制状态，存在文字变化导致错误判断风险。未完成BrowsePageEvidence所有构造者及现有结构化字段审计，不提前设计另一个状态所有者或删除有效判断。
+裁决：MOVE至现有页面/遮挡证据权威生产者和类型化合同，调用者只消费明确证据；先核对BrowsePageEvidence、PageInspector、PopupEvidence所有真实分支及兼容需求，保留原信心阈值、指纹及同窗短期上下文边界。迁移后删除字符串门禁和薄转发，日志继续用于观测、不再用于业务裁决。验证相同权威状态但文案变化不影响流程，真实遮挡/消失/未知/错窗仍按原安全处置。
+
+## 4. 旧代码处置增量
+- B-15 旧ModeRuntimePort连接hook、AI无参启动入口、浏览旧重连claim：重点反向证明候选；已有现行接线证据，未完成全仓引用和测试迁移，不能删除。
+- B-16 旧GestureExecutionPort默认重载：当前五参生产通路已证明；旧caller/fixture反向待核，候选退役。
+- B-19 popup布尔值结果和未派发消耗预算：已定位实质差异；统一结果语义后删除旧分支。
+- B-20 reason字符串恢复门禁：有直接生产调用，不是死代码；需先迁移权威结构化事实再实际退役。
+- B-14/B-18全局READY混入局部动作条件：沿用B-06的既定收敛和安全等效证明；不新增平行安全/授权中心或按业务白名单继续补洞。
+- B-17连续段：独立安全风险待核，不做无依据的旧代码删除；保护原手势路径及安全释放。
+- KEEP用户运行意图持久化/升级迁移、统一事件入口、触摸安全、实际平台回执、共享执行与合法模块适配。不将单纯薄委托当作重复执行；不将合法异步复核当作重复业务准入。
+
+## 5. 下轮准确接续任务
+固定SHA未变时直接使用第二轮累计覆盖清单、第一轮与第二轮检查点。禁止重复B-01至B-20已证实的片段或重做A。下一轮优先读取尚未审阅的gesture API数据合同、CommandCompiler、gesture-core全部4文件、AndroidGesturePathFactory/Visualizer/TrailOverlay、核心手势合同和事件/触摸/窗口/节点安全；继续核对完整Dispatcher/Coordinator未读范围及所有SPI调用者，补齐B-15/16/17反向证据。对纯几何/轨迹/可视化模块明确实际N/A或KEEP及调用边界，不修改算法。然后接续私聊和招呼真实子事务（特别是消息读取/草稿/发送/历史任务、返回、身份补采、媒体、拦截），浏览其余执行和所有NOT_DISPATCHED消费者、B-20证据生产端、附近手动/误入和恢复；继续原B1 §5全仓剩余模块。按PENDING及PARTIAL/FULL_TEXT未闭合范围推进，完整读后才标REVIEWED/N/A，查调用者后才裁决旧链实际可退役。正式改变权威门禁前核对四份规范入库及任务授权。当前仍有368个PENDING和94个未闭合的非PENDING项目，不得宣布B退出。无构建或真机条件不得伪报验证成功。

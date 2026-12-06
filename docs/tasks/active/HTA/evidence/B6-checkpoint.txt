@@ -1,0 +1,25 @@
+# HTA-B 第六轮：旧实现、策略预留、数据账本、外围节点查询与OCR资源
+状态 IN_PROGRESS。仓库 ttiaogou/FRDM；PP-DEV；HEAD 30616947bb73f702b29b846e86dbda107c700cdb；tree 7765fc51e1d5d2be859b1ac825a390ac4974929b。开工/结束授权接口核实一致。实际读取第五轮资料包对应任务书、检查点、覆盖清单及当前AGENTS。遵守此前已读规范及原施工范围。只读，不改仓库、生产代码、规范、测试，不删除，不提交，不执行新CI/APK/真机。
+
+## 1 覆盖和证据边界
+本轮53个此前PENDING文件实际获取并输出源码证据，另6个已审文件定向反查；合计59个不同文件的新增证据。完整/局部以第六轮覆盖清单为准。累计299/463（64.6%），164尚未初审；完整核销仍1，其余298已初审但全文/调用/处置未完。固定路径37355字符，FNV-1a32 b818240c。未完整克隆或构建全仓反向引用索引；未把词法搜索无匹配当作全仓无生产调用。原有B-01—36全部继承，不重复确认已知问题。
+
+## 2 体积量化（用户新增关注：重构后代码越来越大）
+直接读取同仓Git tree：当前436个src/main Kotlin/Java生产文件，6,218,419字节（源码原始blob大小，不是APK大小）。模块字节 app 3,567,046；business 1,866,635；core 388,095；gesture-android 36,819；gesture-api 9,603；gesture-core 76,986；gesture-runtime 126,868；ocr-plugin-api 12,343；ocr-plugin 134,024。前一固定SHA 99f94985f9f5b773bb96fd6ead60462d5287a255（tree 4732d50b3fdda7842174932341fcc4f26cb9539d）同口径436个、6,198,939字节；compare HEAD ahead4 behind0，15变更文件，6生产Kotlin/Java，增加863行、删除509行、净增354，无新增/删除生产Kotlin/Java文件，净增19,480字节。两个tree均未截断。不能外推全部重构历史、APK增长或把这些新增行都定为废代码。最大文件：AiReplyObservationRuntime.kt 700,514字节；MomoSocialAdapter.kt 551,862；AiReplyDraftCoordinator.kt 221,092；AndroidAccountBrowseWorkflow.kt 219,364；RunDiagnosticsManager.kt 158,636；MainActivity.kt 147,364。前两个共1,252,376字节，占约20.1%。大小仅用于优先级，不以行数或文件数判断冗余。HTA-F须实际列出退役符号、迁移调用方及删除证据，交付同口径净增删、模块大小变化、旧链剩余引用/明确保留原因；不强制任意减少比例、不为缩小体积破坏行为和安全。整文件删除按原任务书另列授权申请。构建及APK体积需真实测试才可报告。
+
+## 3 新处置记录（B-37—39，原B-01—36继承）
+### B-37 P0策略预留接口和当前主链并存（RETIRE_UNUSED候选，HTA-C/E/F）
+business/src/main/kotlin/com/freedom/features/aireply/policy/{TaskPolicy,AiReplyTaskPolicyDefaults,AiReplyPolicyRegistry,PolicyRegistry,PrivateMessagesPolicy,ReceivedGreetingsPolicy}.kt完整正文。TaskPolicy定义evaluateTrigger、perceptionConfig、contextPolicy、modelContract、recoveryDirective；AiReplyTaskPolicyDefaults明确perception仅镜像现有10条限额，未接线；trigger组合pageConfirmed/taskLeaseCurrent/recoveryPending，recovery为advisory；二策略转发到同一默认实现。固定SHA实际消费：AppCompositionRoot.kt L179,927注册，L1015–1070使用contextPolicy.verifiedHistoryIdentity/selectHistory；AiReplyDraftCoordinator.kt L511/521/549/553使用resolve/context，L1079 modelContract。对上述两文件、AiReplyObservationRuntime、ChatMessageReadCoordinator、PrivateMessagesTraversalTaskExecutor、ReceivedGreetingsTaskFlowController全文词法反查指定符号，未发现evaluateTrigger/perceptionConfig/recoveryDirective实际调用。仅六个主要调用文件，不是全仓反查。保留真实使用的上下文区分、未知任务fail-closed及模型输出合同；不要把未使用trigger接入为新业务门禁，不新增策略中心。全仓反查构造/函数引用/测试/反射/接线，若无实际必要调用或兼容合同，删除未用接口、两个override、默认函数和仅其所需DTO/enum；保留当前权威任务/恢复/消息限额，不改算法和安全；测试保护有替代证据才调整，整文件删除另行批准。若存在其他真实消费者，按实际用途区分KEEP/MOVE/REMOVE_DUP。任务书不预授权改规范。
+### B-38 节点选择器生产匹配与诊断解释重复（REMOVE_DUP候选，外围，HTA-F需范围核对）
+core/src/main/kotlin/com/freedom/core/accessibility/query/NodeSelector.kt L59–99 matches直接逐字段检查；L142–236 criteria另构造同类字段条件，包含viewId/class/text/visible/enabled/checked、捕获字段证明、bounds/depth及anyOf/noneOf。NodeTreeIndex.kt L192–277实际query调用selector.matches；NodeSelectorExplainer.kt L34–98构造selector.criteria并逐项统计匹配和累计命中。不是废弃的无调用方法，而是匹配规则定义重复，具有语义漂移风险。保留诊断解释功能；若范围允许，使用既有选择器单一条件定义，同时保留匹配短路、诊断逐项结果、预算、字段证据与隐私、截断、组合条件；先建立等价证明及性能保护，不借专项改变节点匹配/指纹算法。尚未证明所有字段完全等价、无需新性能成本。外围非直接授权改动需按原任务书裁决范围，不擅自施工。
+### B-39 外围节点索引与检查器重复候选（KEEP/REUSE待核，暂不删除）
+AccessibilityNodeInspectionIndex.kt完整61行：单快照路径/父子/祖先，点命中按最小面积、深度、drawingOrder；NodeTreeIndex.kt局部：同窗快照byPath、childrenOf/ancestorsOf、query/target/diff；AccessibilityHierarchyTree.kt局部：树形展示展开状态与路径查询；NodeBoundsHitTester.kt完整34行：跨窗候选按面积、深度、windowOrder、windowId决胜；NodeInspectorOperations.kt完整49行：当前窗口选中节点、同bounds与隐藏集合。它们的路径/父子和矩形命中存在重复候选，但单窗/多窗排序与展示职责不同，不能仅按相似名称删除。后续核实UI消费、共享基础查询可能性和性能；必要独立语义保留；无用薄转发/旧实现证实后列退役。InspectorSearch、NodeTreeFilterIndex分别有属性/区域搜索和只索引结构字段的UI过滤，未证实可合并。外围治理若超出HTA授权只登记。
+
+## 4 数据/OCR/节点安全保留裁决
+- DraftSegments与ReplyMessageSegments分别字素输入节奏及换行消息分段；AiReplyDraftCoordinator L1277,1363,1480,1554证实实际调用，不合并算法。ReplySegmentTask、LocalReplyTaskRepository、LocalReplySegmentTaskRepository状态机/原子写读回和独立分段持久化保留；待反查默认接口/旧序列化字段，不把历史数据兼容当作死代码。ContactMessageLedgerDataStore、ReceivedGreetingsSendReturnDataStore完整正文显示私聊计数和招呼独立发送返回账本有不同业务语义，保存真实凭据与失败保护。前者清退旧混合preferences属于既有迁移，不能凭当前代码已替换而删掉升级保障。LocalConversationRepository/AndroidKeystoreConversationStoreCipher旧格式迁移与加密保留，全文及实际消费待核。
+- 消息逻辑身份、观察质量、OcrContentToken/OcrTextProjection/OcrUncertaintyMarkers均不授写权，保留消息身份/发送去重/内容证据、未知标记不当模型输入。ChatSessionManagementPolicy局部体现列表位置与历史补偿证据，保留真实边界。
+- AndroidNodeSnapshotReader L1–120有预算与真实字段失败区分；NodeTargetResolver仍验证同窗、代次、完整树、唯一匹配。NodeQueryBudget、NodeTreeDelta保留原约束。MomoNodeReadFallbacks为共享低层读取，MomoNodeTreeCapturePriorityPolicy仅归档分类，不是业务门禁。ObservationOverlayVisibilityState与LeaseRegistry负责观察隐藏计数及幂等释放，不是任务UI租约，不能错误合并。
+- OCR OcrEngineHolder/RecoveryGuard/InferenceDeadline/ORTSessionManager/OCREngine/PaddleOCR局部源码：资源复用、native隔离、独立硬退出、单图软硬期限、旧SDK重载。资源安全独立于主业务准入，保留现有参数、取消、释放及旧IPC/SDK兼容（B-36），不得为清理降低保护。OcrImageFdDecoder及DiagnosticRelay保留有界解码与诊断文件描述符关闭。旧公开SDK/连接方法只能在明确全仓及外部兼容义务后裁决。
+
+## 5 接续
+B-01—39为累积记录，不等于39个已证故障。下轮从164个PENDING文件继续，重点剩余Momo外围适配/OCR、平台监控/截图/观测导出、UI/配置、剩余模型、插件API和清单资源。特别核验外围旧接口、未接线方法、重复索引/扫描、重复诊断与真实UI功能；B-37优先反查。待所有初审结束，对298个未核销文件按调用链补全文及最终处置；优先获取经授权固定SHA完整源码，避免碎片化反查。如果源码获取仍只能分批，不冒充全仓证明。HTA-B未达退出标准，不进入C；四份新规范未入库，继续只读。新对话上传本轮最新完整ZIP，核对PP-DEV HEAD及增量变更，继承前六轮，不重新A或重复原证据。
