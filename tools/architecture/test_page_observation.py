@@ -709,7 +709,7 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
                                 "ReadDecision.UNIQUE_ID", "profileScrollAttempted || profileScrollOutcomeUnknown",
                                 "ReadDecision.FINAL_UNVERIFIED", "ReadDecision.NEED_SCROLL"))
         admission = self.section(capture, "fun mayAttemptProfileScroll(", "fun settleProfileScroll(")
-        self.assertIn("!profileReadCompleted && !profileScrollInFlight && !profileScrollAttempted", admission)
+        self.assertIn("!profileReadCompleted && !profileBackInFlight && !profileScrollInFlight && !profileScrollAttempted", admission)
         self.assertIn("!profileScrollOutcomeUnknown && profileDeferredRetryGate.mayAttempt(window, nowUptimeMs)", admission)
         self.ordered(admission, ("if (requestId.isBlank() || !mayAttemptProfileScroll(window, nowUptimeMs)) return false", "activeScroll = ScrollToken(requestId, window)"))
         settlement = self.section(capture, "fun settleProfileScroll(", "fun retireProfileScroll(")
@@ -777,7 +777,15 @@ class ProfileIdentityScrollSettlementBoundaryTest(unittest.TestCase):
         self.ordered(scan, ("restoredTitle == anchorTitle", "completePendingInboxIdentityBinding("))
         self.assertIn("MomoSayHiProfileScrollPolicy.resolveIdentityViewport(", scroll)
         self.assert_scroll_settlement(adapter, gate, scroll, "pending")
-        back = self.section(adapter, "private fun submitVerifiedProfileBackNavigation(", "private fun selectedContactId(")
+        source = self.section(adapter, "private fun inspectProfileReturnSource(", "private fun submitVerifiedProfileBackNavigation(")
         for token in ("!isIdentityProfileActionWindow(profileTree)", "!safety.complete || !safety.blockingReason.isNullOrBlank()",
                       "!accessibilityGateway.isWindowCurrent(inspection.window)"):
-            self.assertIn(token, back)
+            self.assertIn(token, source)
+        back = self.section(adapter, "private fun submitVerifiedProfileBackNavigation(", "private fun selectedContactId(")
+        self.ordered(back, ("if (!mayWrite()) return false", "val inspection = inspectProfileReturnSource()",
+                            "retryGate.maySubmitProfileBack(", "capture.reserveProfileBack(id)",
+                            "capture.finishProfileBack(id)", "if (!ownerCurrent()) return",
+                            "capture.recordProfileBackSubmission(", "if (inspection.dialogHPresent)",
+                            "mayWrite() && inspectProfileReturnSource() == inspection",
+                            "accessibilityGateway.performVerifiedNavigationBack(",
+                            "submitPageReturn(requireNotNull(target)", "mayWrite() && inspectProfileReturnSource() == inspection"))

@@ -1,5 +1,12 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## URV-C 首轮 CI 返工（CI_PENDING）
+
+- 提交 `37db611c426d46b74e36b7215e45ecb3f13b6af5` 的 [CI 47604250119](https://github.com/ttiaogou/FRDM/actions/runs/47604250119) FAILURE：架构 307 项中 3 项失败；business 1066 项中 2 项失败，Android Kotlin 编译通过，APK 发布门禁未运行。
+- 私聊旧同步终态被额外调度一轮导致原回归观察到执行事实未消费；恢复同线程同步终态交付，异步回调仍走原 scheduler，ADMITTED 不消费且终态原子去重。原两项失败业务测试不修改。
+- L10 门禁跟随招呼异步调用链，保留发送事实与最终样本持久化先于返回的约束，新增回调所有权与重复终态退化断言；资料页门禁检查迁移后的实际只读安全检查以及派发前复查，增加滚动/返回互斥断言。未削弱旧保护。
+- 本次返工仅依实际新提交 CI 验收，设备 NOT_RUN。D/E 未准入。
+
 ## URV-C 工程验证检查点（CI_PENDING）
 
 - 基线 `37218e67fb49b5648c5b90bffcd52f8f537d0cbb`，URV-B CI [47573360773](https://github.com/ttiaogou/FRDM/actions/runs/47573360773) SUCCESS。

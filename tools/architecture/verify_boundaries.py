@@ -2614,7 +2614,16 @@ def ocr_recovery_boundary_violations(code_by_path: dict[str, str]) -> list[str]:
           "greetingBindingRejectReason(snapshot, confirmed.binding)", "if (!confirmed.sendJournalSaved)",
           "persistReceivedGreetingConfirmedSend(confirmed.confirmationId)", "if (!recorded)",
           "return", "confirmed.sendJournalSaved = true", "if (!confirmed.finalSampleSaved)",
-          "confirmed.finalSampleSaved = true", "receivedGreetingsTaskFlow.completeDetailInspection(true)")
+          "confirmed.finalSampleSaved = true", "submitGreetingDetailReturn(",
+          "receivedGreetingsTaskFlow.completeDetailInspection(true, owner, source, result)",
+          "if (returned)", "invalidatePendingMessageRead()", "scheduleFullInspectionAfter(")
+    order(runtime, "fun submitGreetingDetailReturn(", "fun completeConfirmedGreetingSend(",
+          "pendingGreetingDetailReturnBinding === binding", "fun ownerCurrent()",
+          "binding.runGeneration == currentRunGeneration()", "binding.visitToken == messageReadCoordinator.draftVisitToken",
+          "fun sourceCurrent()", "!isSendConfirmationPending()", "!isSendControlRecoveryPending()",
+          "fun deliver(", "pendingGreetingDetailReturnBinding !== binding",
+          "if (ownerCurrent()) onResult(result)", "fun settle(", "callbackReceived.compareAndSet(false, true)",
+          "request(::ownerCurrent, ::sourceCurrent, ::settle)")
     order(runtime, "fun handleSendConfirmationResult(", "fun handleMessageReadBatch(",
           "val sendConfirmationId = transaction.finalSendConfirmationId", "sendConfirmationId.isNullOrBlank()",
           "recordSuccessfulSend(sendConfirmationId)", "countUpdate.status == ContactSendRecordStatus.PERSISTENCE_FAILED",

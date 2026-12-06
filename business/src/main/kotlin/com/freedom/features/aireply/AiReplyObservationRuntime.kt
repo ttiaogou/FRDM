@@ -9994,31 +9994,45 @@ class AiReplyObservationRuntime(
             visit == messageReadCoordinator.draftVisitToken && sourceKey == currentSessionWindowKey &&
             canPerformPrivateMessagesUiAction() && !userInteractionActive && !isSendConfirmationPending() &&
             !isSendControlRecoveryPending() && !runCatching { isConversationDraftPending() }.getOrDefault(true)
-        fun settle(receipt: GlobalActionEvidence) {
-            if (receipt.fact == ActionDispatchFact.ADMITTED || !ownerCurrent()) return
-            val scheduled = runCatching {
-                scheduler.schedule(0L) {
-                    if (!ownerCurrent()) return@schedule
-                    activeSessionGestureRequestId = null
-                    if (!isAiReplyActive() || !sessionRunStarted ||
-                        sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST ||
-                        visit != messageReadCoordinator.draftVisitToken || sourceKey != currentSessionWindowKey
-                    ) return@schedule
-                    if (!canPerformPrivateMessagesUiAction()) {
-                        recoverRetryablePrivateList("PRIVATE_RETURN_CALLBACK_LEASE_LOST")
-                        return@schedule
-                    }
-                    onResult(receipt)
-                }
+        val terminalClaimed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callingThread = Thread.currentThread()
+        var submitting = true
+        fun deliver(receipt: GlobalActionEvidence) {
+            if (!ownerCurrent()) return
+            activeSessionGestureRequestId = null
+            if (!isAiReplyActive() || !sessionRunStarted ||
+                sessionManagerState != SessionManagerState.RETURNING_TO_SESSION_LIST ||
+                visit != messageReadCoordinator.draftVisitToken || sourceKey != currentSessionWindowKey
+            ) return
+            if (!canPerformPrivateMessagesUiAction()) {
+                recoverRetryablePrivateList("PRIVATE_RETURN_CALLBACK_LEASE_LOST")
+                return
             }
+            onResult(receipt)
+        }
+        fun settle(receipt: GlobalActionEvidence) {
+            if (receipt.fact == ActionDispatchFact.ADMITTED || !ownerCurrent() ||
+                !terminalClaimed.compareAndSet(false, true)
+            ) return
+            // A terminal delivered inline on the owner thread already has the correct
+            // ordering. Only a genuinely asynchronous callback needs to be marshalled.
+            if (Thread.currentThread() === callingThread && submitting) {
+                deliver(receipt)
+                return
+            }
+            val scheduled = runCatching { scheduler.schedule(0L) { deliver(receipt) } }
             if (scheduled.isFailure && ownerCurrent()) {
                 activeSessionGestureRequestId = null
                 recoverRetryablePrivateList("PRIVATE_RETURN_CALLBACK_SCHEDULER_UNAVAILABLE")
             }
         }
-        runCatching {
-            chatSessionManagementPort.navigateBackToSessionList(id, ::ownerCurrent, ::sourceCurrent, ::settle)
-        }.onFailure { settle(GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "CHAT_RETURN_PORT_EXCEPTION")) }
+        try {
+            runCatching {
+                chatSessionManagementPort.navigateBackToSessionList(id, ::ownerCurrent, ::sourceCurrent, ::settle)
+            }.onFailure { settle(GlobalActionEvidence(ActionDispatchFact.UNKNOWN, "CHAT_RETURN_PORT_EXCEPTION")) }
+        } finally {
+            submitting = false
+        }
     }
 
     private fun scheduleConfirmedPrivateReturnVerification(
