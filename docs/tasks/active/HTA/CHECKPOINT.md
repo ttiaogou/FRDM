@@ -400,8 +400,36 @@
 - `AiReplyPageDiagnostics.kt` 全文为纯格式化：`AiReplyObservationRuntime.kt:3232`只在观察状态/页面key变化时调用`summarize`，`:11267–11289`对结构证据逐项格式化并按预算分块。摘要只输出计数、几何/结构属性与页面识别类别；chat-list文本仅统计可读来源与数量，不输出名称/预览；节点详情不序列化节点文本、description或联系人数据。节点树探针显式标为只读且不参与消息读取。
 - `AiReplyObservationRuntimeProtectionTest.kt:10008–10020`保护截断、chunk数/每段长度、路径/层级/结构标记及敏感正文sentinel不输出。`formatNodeEvidence`由runtime一次引用，不是未用可删除符号。处置KEEP诊断与隐私过滤；不得将日志字段作为业务裁决事实或扩展日志持久化。
 
+- 检查点 `ed3e2d0a94c6e2b608c32a86df4302a2fc631b4f` 的Freedom CI `47666380591`已SUCCESS；架构/动作安全/资源、完整Gradle测试/业务结果门禁、Freedom/OCR APK和适用签名检查通过，CodeQL及发布条件性SKIPPED。
+
 ### P0/B9 运行诊断端口全文与B41 legacy/typed ingress所有权核验（2026-12-06）
 
 - `RunDiagnosticsPort` (`app/src/main/java/com/freedom/application/ports/RunDiagnosticsPort.kt:11–105`) 是应用面唯一抽象；实际单一production owner `RunDiagnosticsManager` 通过`AppCompositionRoot.kt:154`注入。端口涵盖同一run的typed记录/异常、原run callback、sealed export、既有OCR screenshot/tree及独立OCR test证据，端口默认no-op保障轻量fixture/非生产实现，不表示生产sink缺失。
 - B-41相关：legacy string通过`RunDiagnosticsManager.recordLogWithOrigin`脱敏、`RunLogBudgetPolicy.toEvent`兼容分类与统一sequence/dedup后进入相同store；typed入口`recordInput/recordInputForRun`通过`recordTypedInput`保持caller既定dedup admission。`recordLogForRun/recordLogForCycle`拒绝迟到回调借用新run；`AppCompositionRoot.kt:320,878–879`是受源cycle/run绑定的legacy消费者。没有发现额外独立运行时log中心，也不能在P5前删除历史schema/展示formatter或旧输入兼容。旧文本分类迁移需逐producer迁移及一致性测试，尚未实施。
 - 该端口此前PARTIAL_B7全文现已核验；`RunDiagnosticsManager`全生命周期与消费者仍有其他覆盖条目，不能据这一接口全文宣布B-41或全部诊断治理完成。未改端口或治理规范。
+
+### P0/B9 招呼资料滑动退避门与真实派发事实核验（2026-12-06）
+
+- `MomoSayHiProfileDeferredRetryGate` (`app/src/main/java/com/freedom/adapters/social/momo/MomoSayHiProfileDeferredRetryGate.kt:25–98`) 由单一`MomoSocialAdapterComponents.ProfileCapture`持有 (`MomoSocialAdapterComponents.kt:358,796`)；adapter实际启动/完成分支消费`:8451,8459`。它不授权初次动作、不拥有真实滑动预算，只把明确`ActionDispatchFact.NOT_DISPATCHED`按请求ID/精确window身份存为run-volatile退避；COMPLETED清空，UNKNOWN不重试、不重置。callback缺失由`GestureSubmission.reconcilePlatformAttempt`归类，不能假定一定未派发。尝试必须等fresh完整资料页和current window，当前跨窗口代次重置，重复同request不会虚增。
+- `MomoIdentityProfileRecoveryTest`和`MomoReceivedGreetingsProtectionTest`覆盖deferred/完成/未知结果、same-window节律、去重及终态; 与`MomoSayHiListSnapshotRecoveryPolicy`的列表采样恢复不同，这是两个不同事务/失败事实，不能把局部退避状态合并删除。B-30只去掉招呼列表的默认数值重复后继续使用共享`RecoveryScheduler`，保留这一实际未派发retry安全事实。
+
+### P0/B9 招呼详情返回控件与头像row tap几何全文核验（2026-12-06）
+
+- `MomoSayHiCardListTapPolicy`精确限定NewSayHiCardActivity唯一可点击`close_container`里的“列表”文本并返回text bounds；生产adapter在`MomoSocialAdapter.kt:2390,2506`对窗口/路径/边界作双样本重核后才通过现有手势派发，单独处理资料详情返回。测试`:2965+`覆盖缺失/重复/不可点、错Activity、屏外、移位/旧采样/错窗/截断等拒绝与稳定正例。
+- `MomoSayHiTapReadinessPolicy`是另一个头像/列表行目标的几何可用性投影，由`MomoSocialAdapter.sayHiTapReadiness` (:3924+)消费：fresh、package及current window缺失则REACQUIRE；可见target或preferred rect不在display才NEEDS_SCROLL；只判断几何边界，不授权点击。测试`:4291+`保护失效快照/窗口及所需scroll情况。两者目标控制、交易阶段与owner不同，不合并成泛用tap门禁。
+- B-13只可在已授权事务内逐处迁移被重复的完整Activity/卡片owner判断；不得删掉唯一列表文字/准确tap bounds/双样本与fresh window/gesture检查，也不得把头像触控滚动可见性误当页面准入。本文为完整源码与测试caller核查，尚不执行P2/P3迁移。
+
+### P0/B9 正文与UI提示过滤调用交叉核验（2026-12-06）
+
+- `MomoChatUiTextFilter`完整清单是规范化后精确相等的Momo非消息UI文本；生产用于OCR候选映射仅拒绝未经结构归属确认的文本(`MomoChatOcrCandidateMapper.kt:29`)，而`MomoChatMessageReader.kt:811`会与`MomoChatMessageTextEvidencePolicy.isNonMessageUiText`合并判定。后者另维护系统消息匹配及更宽的结构词组匹配：B47只能共享规范化实现，但须保留精确提示词与较宽系统/噪音分类的差异，不允许contains“图片/发送”等词过滤正式已确认正文。
+- `MomoIdentityProfileRecoveryTest`的filter用例`:3189–3217`覆盖提示词、标点空格归一以及正式正文含“关注/发送图片”仍不是UI文字；OCR正文正反例在`OcrProtectionTest`与`MomoIdentityProfileRecoveryTest.MomoChatMessageTextEvidencePolicyTest`。这是正文内容安全过滤链，KEEP不同证据的分支，并行阈值不视为重复。
+
+### P0/B9 浮窗宿主Service生命周期全文核验（2026-12-06）
+
+- `FloatingWindowHostService` (`app/src/main/java/com/freedom/adapters/accessibility/android/FloatingWindowHostService.kt:13–67`) manifest注册为非exported、not stopWithTask；`MonitorOverlay.show/setHostActivityVisible`启动时检查用户偏好及overlay授权后调用idempotent `ensureStarted`，service重建回调由MonitorOverlay重新挂接launcher/menu，销毁时依附件状态恢复或停用并schedule sticky restart。当前始终有`MonitorOverlay`生产caller，`test_lifecycle_recovery.py:962–978`覆盖host service、START_STICKY、registered manifest与destroy fallback。
+- 保留独立宿主生命周期及MonitorOverlay既有窗口/权限归属；它不持有HTA业务写授权或第二套观察service，不可因浮窗是辅助工具移除服务。全文核验，不改浮窗默认/权限或生命周期。
+
+### P0/B9 手势设置提供者与执行链参数所有权核验（2026-12-06）
+
+- `MomoGesturePolicySettingsProvider` (`app/src/main/java/com/freedom/adapters/android/gestures/MomoGesturePolicySettingsProvider.kt:17–78`) 在`AppCompositionRoot.kt:792+`作为现存唯一`GestureRuntime` settings provider接线。它只提供用户保存的curve/frequency及已裁定motion/pause/pre-dispatch参数，不生成坐标或gesture path；默认频率通过`GestureTuning.currentFrequencyHz`加载并按现存最大ratio夹紧。P1不得修改这组默认参数、时间节律、几何、采样/校准数据或算法；只迁移业务owner之外的准入检查。
+- `GestureDynamicsPolicyTest`及`GestureRuntimeProtectionTest`的既有profile/分布/serial-dispatch测试覆盖动量配置、延迟期间保留队列槽与撤权；该文件没有单独provider fixture，应用CI会编译组装真实接线。保持实际公共runtime和唯一provider，不添加第二settings或gesture API。
