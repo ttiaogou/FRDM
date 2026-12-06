@@ -736,10 +736,19 @@
 
 ## P5 批次 1：退役旧式整页边界叠加入口（B-40）
 
-- 状态：实现与局部验证完成，待本批原子提交及对应CI。
+- 状态：已提交并推送 `2f9c9dfcefb1879c3913b5fcf875f935d2c28f61`；Freedom CI run `47702429815` 尚在运行。
 - 定向核查：`OverlayPort.showNodeLayoutBounds/showPersistentNodeLayoutBounds`仅有接口声明、Android override、一个测试fake及架构测试引用，没有业务/生产caller；`NodeBoundsHighlightOverlay.showAll/showAllPersistent/showAllInternal/updateAll`仅服务该端口旧链。全仓Kotlin/Java/XML/架构引用复查确认没有反射或其它调用。
 - 迁移与退役：删除旧端口方法、Android转发、纯边界绘制入口和只被旧链触发的`updateAll`；保留`showInteractiveNodeLayoutBounds`→`showInteractiveAll`真实交互检查器、完整新鲜窗口快照、600节点上限、搜索/窗口选择/隐藏/导出与单节点短时高亮。没有改动交互窗口触摸行为、快照清理或安全边界。
 - 测试：将架构门禁从断言旧全屏pass-through方法存在，迁为断言旧符号不存在、唯一交互可视化入口仍接入use case及端口；移除fake的过期override。`python3 -m unittest tools.architecture.test_page_observation` 33项通过，`python3 tools/architecture/verify_boundaries.py`通过，`:app:testDebugUnitTest --tests GlobalNodeLayoutVisualizationUseCaseTest`通过，`git diff --check`通过。
 - 差异：5个既有文件，`+10/-96`行，无新增文件；源代码净减86行，旧方法/转发/专用渲染状态已实际退役。
 - 未验证：交互浮窗的真机权限、触摸、手动清除及窗口排序仍须人工/设备验收，NOT_RUN；本批不声称完成设备验证。
 - 下一位置：继续P5独立节点查询与任务策略批次；归档/诊断、OCR/插件兼容及P6事项按原计划处理。B-36/B-50保持KEEP，B-51仍受单文件删除授权边界约束。
+
+## P5 批次 2：OCR typed projection与插件安装入口治理（B-48/B-49）
+
+- 状态：本地施工及目标测试通过，待本批原子提交、推送及CI。
+- B-48定向核查：全仓生产路径仅使用`MomoOcrVisualSymbolGuard.reconcileWithTokens`；旧`reconcile`字符串投影只由OcrProtectionTest调用。删除生产包装方法；测试文件加入局部`reconcileText`辅助函数，仍调用唯一生产typed算法的`.text`投影，保留所有原文本正反断言。既有typed-token断言继续验证PLACEHOLDER/UNKNOWN/AMBIGUOUS种类、来源、状态与几何证据。`MomoOcrTextSelector.selectPrimary`仍只有策略测试且整文件删除不在现有授权中，按原检查点精确KEEP/BLOCKED；未删测试或伪称退役，也未改变OCR选择行为。
+- B-49定向核查：`OcrPluginInstaller.downloadLatestPluginApk()`与`DEFAULT_PLUGIN_PACKAGE`全项目生产/测试/资源引用仅为各自声明；实际`MainActivity`唯一安装调用使用用户/插件目录确定的`downloadPluginApk(packageName)`。同批删除无消费者的无参wrapper与专用常量；保留HTTPs下载、重定向/大小门限、SHA-256、包名/版本/签名校验、缓存原子替换、系统安装确认、FileProvider及用户授权流程。
+- 验证：`:app:testDebugUnitTest --tests OcrProtectionTest`通过；`python3 tools/architecture/verify_boundaries.py`与`git diff --check`通过；检索确认两个旧生产符号无残留。未运行真实网络下载及系统安装/签名设备验收，保持NOT_RUN。
+- 差异：3个既有代码/测试文件，`+19/-22`行，无新增文件；删除旧String facade 3行、installer facade/默认包常量2行，保留OCR算法及安装安全链。
+- 下一位置：继续P5 NodeSelector和TaskPolicy闭环；随后处理归档、诊断与事件来源、受阻/兼容 KEEP 项，再执行P6集中退化、全量回归、APK构建、最终SHA CI和真机验收清单。

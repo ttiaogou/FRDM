@@ -17,12 +17,14 @@ import com.freedom.data.OcrReviewStore
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import com.freedom.core.accessibility.api.ScreenRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import com.freedom.adapters.social.momo.*
+
 import com.freedom.features.aireply.domain.message.MessageContentQuality
 import com.freedom.features.aireply.domain.message.OcrContentRect
 import com.freedom.features.aireply.domain.message.OcrContentKind
@@ -57,6 +59,9 @@ import com.freedom.adapters.social.momo.MomoChatOcrDisposition
 import com.freedom.adapters.social.momo.MomoChatOcrResult
 import org.autojs.plugin.common.api.PluginCapabilityKeys
 import org.autojs.plugin.paddle.ocr.api.PaddleOcrPluginCapabilityKeys
+
+private fun reconcileText(lines: List<OcrVisualLine>, colorRegions: List<OcrVisualRect>): String =
+    MomoOcrVisualSymbolGuard.reconcileWithTokens(lines, colorRegions).text
 
 class OcrProtectionTest {
 
@@ -1201,7 +1206,7 @@ class OcrProtectionTest {
                 )
             )
 
-            val result = MomoOcrVisualSymbolGuard.reconcile(
+            val result = reconcileText(
                 lines = listOf(line),
                 colorRegions = listOf(OcrVisualRect(57, 2, 71, 20))
             )
@@ -1219,7 +1224,7 @@ class OcrProtectionTest {
             )
             assertEquals(
                 "你好${MomoOcrVisualSymbolGuard.UNCERTAIN_TEXT_SYMBOL}真的！",
-                MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList())
+                reconcileText(listOf(line), emptyList())
             )
         }
 
@@ -1231,7 +1236,7 @@ class OcrProtectionTest {
             )
             assertEquals(
                 "${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a",
-                MomoOcrVisualSymbolGuard.reconcile(
+                reconcileText(
                     listOf(line),
                     listOf(OcrVisualRect(30, 2, 50, 22))
                 )
@@ -2659,7 +2664,7 @@ class MomoOcrTokenStructureTest {
         val line = OcrVisualLine("在吗a", bounds, emptyList())
         val result = MomoOcrVisualSymbolGuard.reconcileWithTokens(listOf(line), listOf(region))
         assertEquals("${MomoOcrVisualSymbolGuard.UNCERTAIN_SYMBOL_ONLY} 在吗a", result.text)
-        assertEquals(result.text, MomoOcrVisualSymbolGuard.reconcile(listOf(line), listOf(region)))
+        assertEquals(result.text, reconcileText(listOf(line), listOf(region)))
         assertEquals(listOf(OcrContentKind.PLACEHOLDER, OcrContentKind.TEXT), result.tokens.map { it.kind })
         assertEquals(OcrTokenSource.VISUAL_GUARD, result.tokens[0].source)
         assertEquals(OcrContentRect(25, 2, 44, 25), result.tokens[0].symbolBounds)
@@ -2777,7 +2782,7 @@ class MomoOcrVisualSymbolGuardTest {
 
         assertEquals(
             MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
-            MomoOcrVisualSymbolGuard.reconcile(
+            reconcileText(
                 listOf(line),
                 listOf(OcrVisualRect(7, 1, 30, 22))
             )
@@ -2797,7 +2802,7 @@ class MomoOcrVisualSymbolGuardTest {
         )
         assertEquals(
             "在吗${MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL}",
-            MomoOcrVisualSymbolGuard.reconcile(
+            reconcileText(
                 listOf(line),
                 listOf(OcrVisualRect(37, 1, 74, 22))
             )
@@ -2813,7 +2818,7 @@ class MomoOcrVisualSymbolGuardTest {
         )
         assertEquals(
             "你好😊",
-            MomoOcrVisualSymbolGuard.reconcile(listOf(line), listOf(OcrVisualRect(35, 3, 55, 22)))
+            reconcileText(listOf(line), listOf(OcrVisualRect(35, 3, 55, 22)))
         )
     }
 
@@ -2825,7 +2830,7 @@ class MomoOcrVisualSymbolGuardTest {
             symbols = listOf(OcrVisualSymbol("e", OcrVisualRect(25, 3, 34, 19), 0.95f))
         )
 
-        assertEquals("love you", MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList()))
+        assertEquals("love you", reconcileText(listOf(line), emptyList()))
     }
 
     @Test
@@ -2838,7 +2843,7 @@ class MomoOcrVisualSymbolGuardTest {
 
         assertEquals(
             "嗨😊",
-            MomoOcrVisualSymbolGuard.reconcile(
+            reconcileText(
                 listOf(line),
                 listOf(OcrVisualRect(21, 3, 41, 22))
             )
@@ -2858,7 +2863,7 @@ class MomoOcrVisualSymbolGuardTest {
             )
         )
 
-        val result = MomoOcrVisualSymbolGuard.reconcile(
+        val result = reconcileText(
             listOf(line),
             listOf(OcrVisualRect(38, 3, 55, 21))
         )
@@ -2873,7 +2878,7 @@ class MomoOcrVisualSymbolGuardTest {
             bounds = OcrVisualRect(0, 0, 60, 24),
             symbols = listOf(OcrVisualSymbol("😊", OcrVisualRect(34, 2, 56, 23), 0.21f))
         )
-        assertEquals("你好😊", MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList()))
+        assertEquals("你好😊", reconcileText(listOf(line), emptyList()))
     }
 
     @Test
@@ -2883,7 +2888,7 @@ class MomoOcrVisualSymbolGuardTest {
             bounds = OcrVisualRect(0, 0, 100, 24),
             symbols = listOf(OcrVisualSymbol("？", OcrVisualRect(32, 2, 44, 22), 0.9f))
         )
-        assertEquals("你好？真的！", MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList()))
+        assertEquals("你好？真的！", reconcileText(listOf(line), emptyList()))
     }
 
 
@@ -2899,7 +2904,7 @@ class MomoOcrVisualSymbolGuardTest {
             symbols = listOf(OcrVisualSymbol("？", OcrVisualRect(32, 2, 44, 22), 0f))
         )
         for ((scenario, line) in listOf("high confidence" to highConfidence, "unavailable confidence" to unavailableConfidence)) {
-            assertEquals(scenario, "你好？", MomoOcrVisualSymbolGuard.reconcile(listOf(line), emptyList()))
+            assertEquals(scenario, "你好？", reconcileText(listOf(line), emptyList()))
         }
     }
 
@@ -2931,7 +2936,7 @@ class MomoOcrVisualSymbolGuardTest {
     fun emojiOnlyBubbleProducesMarkerInsteadOfBeingReportedAsEmptyText() {
         assertEquals(
             MomoOcrVisualSymbolGuard.UNKNOWN_VISUAL_SYMBOL,
-            MomoOcrVisualSymbolGuard.reconcile(
+            reconcileText(
                 lines = emptyList(),
                 colorRegions = listOf(OcrVisualRect(4, 4, 28, 28))
             )

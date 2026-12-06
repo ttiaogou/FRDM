@@ -139,10 +139,6 @@ internal object MomoOcrVisualSymbolGuard {
         return mergeNearbyRegions(regions)
     }
 
-    /** Preserve exact legacy OCR rendering while collecting typed evidence. */
-    fun reconcile(lines: List<OcrVisualLine>, colorRegions: List<OcrVisualRect>): String =
-        reconcileWithTokens(lines, colorRegions).text
-
     fun reconcileWithTokens(
         lines: List<OcrVisualLine>,
         colorRegions: List<OcrVisualRect>

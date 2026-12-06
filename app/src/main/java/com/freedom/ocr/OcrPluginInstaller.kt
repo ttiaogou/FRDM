@@ -133,9 +133,6 @@ class OcrPluginInstaller(context: Context) {
         }
     }
 
-    /** Backward-compatible convenience for the first Freedom PP-OCR plugin. */
-    fun downloadLatestPluginApk(): DownloadedOcrPluginApk = downloadPluginApk(DEFAULT_PLUGIN_PACKAGE)
-
     /** Starts Android's package installer. Invoke from an Activity's main thread. */
     fun requestSystemInstall(activity: Activity, downloaded: DownloadedOcrPluginApk): OcrPluginInstallAction {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
@@ -346,7 +343,6 @@ class OcrPluginInstaller(context: Context) {
     private fun safeFileName(value: String): String = value.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     companion object {
-        const val DEFAULT_PLUGIN_PACKAGE = "com.freedom.ocr.plugin"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val CATALOG_CACHE_NAME = "ocr-plugin-catalog.json"
         private const val CONNECT_TIMEOUT_MS = 20_000
