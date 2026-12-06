@@ -1,5 +1,10 @@
 # AUDIT_CHECKPOINT — PP 当前治理检查点
 
+## STG-A 接手、准入裁决与最新故障（实现未开始）
+- 仓库 ttiaogou/FRDM / PP-DEV；接手基线 `e520d120e3632ddcebc65efe9f700002fd1976ee`（仅原 STG 文档提交，未见 Codex A/B/C 生产提交）。[专项施工任务与36对象处置表](../tasks/active/FRDM-STG-subtransaction-governance.md) §6.1 是当前阶段检查点。
+- G07 用户裁决保持未知/无数字/0–5 直接返回；新增 G11 对应现有 NB-DEVICE-001 中间窗口误关联事故。已复核原 ZIP seq328/329、349–352 与 InputOriginClassifier、NearbyBrowseRuntime、AppCompositionRoot、统一写权调用链。B 优先修复归属衔接及资料共同投影。禁止放宽最终授权。
+- 本阶段只改任务文档、NB-DEVICE-001 及本检查点；未改生产、测试、规范或其他任务；静态证据/入口核对完成，Gradle、CI、真机 NOT_RUN，未核销任何事项。原未结事项（含 URV、BLR、PSC）继续有效。下一步 STG-B；独立阶段完成后及时提交，不保留未闭环半成品。
+
 ## URV-E 复核返工：详情返回终态与目的地分离（CI_PENDING）
 
 - 复核基线 `3188d983683d2fa9e790ee575842bdb7a29a3f6a`，[URV-D CI 47606195976](https://github.com/ttiaogou/FRDM/actions/runs/47606195976) SUCCESS；不是本轮修改的验收证据。

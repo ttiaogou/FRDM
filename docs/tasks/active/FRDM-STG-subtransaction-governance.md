@@ -1,6 +1,6 @@
 # STG — 全业务子事务准入、职责唯一与共享实现专项
 
-> 状态：待施工；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
+> 状态：STG-A 已登记阶段检查点；STG-B 起待施工；执行分支：PP-DEV；审计证据基线：68d53f134b6c7e703c3795bb1e9563d25f342d9e；日期：2026-12-06。
 > 本任务包含第一批全仓子事务专项审计及后续真机节点树复核的全部已识别问题，不是仅修资料页。任务书中的阶段、编号和候选接口是施工组织，不是新增架构层、状态中心或生产 API 的授权。
 > 用户裁决：主事务负责决策与授权，子事务负责执行与结果反馈。治理并非取消安全机制，而是消除重复安全所有权及额外业务阻断点，并消除重复生产代码。私聊、收到的招呼、附近的人必须共用个人资料页与现有个人动态浏览实现；前两者采集 ID，附近的人不采集 ID。
 
@@ -10,7 +10,7 @@
 - 完整阅读 AGENTS.md、docs/agent/parts/00-架构冻结与强制约束.md，以及本任务对应的 02、03、04、05、06、07、09、10、11、13、14、15；涉及 01、08、12 时补读相应规则。读 docs/audits/ARCHITECTURE-GOVERNANCE-POLICY.md、BUSINESS-REGRESSION-PROTECTION-POLICY.md、RESPONSIBILITY_MAP.md、AUDIT_REGISTER.md、AUDIT_CHECKPOINT.md、AUDIT_CLOSED_INDEX.md。遵守原规则，禁止修改规范绕过检测。读取 active 下 BLR/PSC 任务检查点，避免并行改动同一职责或回退其已验收成果；不得另行施工其范围。
 - 授权范围：本任务明确列出的子事务门禁所有权与流程收敛；个人资料页、ID采集、个人动态浏览共性迁移及三个调用方接入；聊天详情主备指纹改造；有等效证明的重复方法、分支、旧入口退役；直接相关测试、观测、治理台账。允许在现有模块依赖与权威宿主内提取必要共性，不授权重建架构、新增平行管理器、全局状态机或调度中心；新增文件必须有必要性和路径说明。禁止擅自删除文件、检测或有效测试；需删除整个文件时单列申请，不能让未接入旧实现继续作为运行旁路。
 - 不修改无关页面指纹、手势算法及参数、坐标扰动、滑动轨迹、输入节律、默认配置、持久化契约、消息去重、发送安全断言、统一入口及原有恢复规则。已有采集阈值和动态抽样算法不变（用户明确要求 ID 缺失时一次实际有效上滑后重读；核对现有重试语义，未派发不消耗次数，父任务后续允许重试，不把一次采集缺失变成永久失败）。不以测试通过为由降低安全断言。
-- 任务按 A→H 连续施工，不等待逐阶段批准；遇真正架构/授权冲突记录阻塞项及可选修法，保留安全机制，继续不依赖该阻塞的项。不开新的大范围研究，不重复已确认的审计；只进行一次当前基线定位及必要正反调用链核验。完成后统一 diff、测试、构建、治理记录及原子提交；若无法执行 CI/真机，如实列待验，不伪造核销。
+- 任务按 A→H 连续施工，不等待逐阶段批准；遇真正架构/授权冲突记录阻塞项及可选修法，保留安全机制，继续不依赖该阻塞的项。不开新的大范围研究，不重复已确认的审计；只进行一次当前基线定位及必要正反调用链核验。各独立阶段完成后做相应 diff、验证、治理记录及阶段原子提交；不得提交解除门禁但尚未闭环的半成品；最后 H 统一综合验收。此为用户接手施工时的分阶段保存要求；若无法执行 CI/真机，如实列待验，不伪造核销。
 
 ## 2. 共用契约（每阶段强制）
 
@@ -40,9 +40,10 @@
 | ST-G04 P0 | M/MomoChatPageModels.kt L132–140、267–274：重复 hasStableChatDetailFingerprint，唯一 TITLE_COMPOSER_EMOTES AND 路径；MomoChatPageInspector L121–178、361–413：发送词过宽，早停只看原三锚点；MomoAlternativeFingerprintPolicy 已有 OR 能力。 | F：两主两备独立结构指纹；底部不依赖昵称/头像/消息条数/已读内容；分类、readiness、binding 共用判定，不新增识别器；采集与发送局部安全分离。 |
 | ST-G05 P1 | B/aireply/AiReplyObservationRuntime.kt handlePrivateStartupDetailOwnership L4078–4225：启动/恢复接管耦合 route、节点数、消息列表、editable、touch、Android readiness 和 recovery 双样本。非所有正常私聊入口。 | F：页面/主事务接管与局部读取、输入 readiness 分层；正常归属不被消息/输入可用性阻塞；未知启动恢复仍保留必要双样本、归属/身份及租约证明；不能凭空接管任意聊天。 |
 | ST-G06 P1 | 同文件 inspectGreetingChatAdmission L1077–1187，DETAIL_READY、source row、verified ID、header、current window、lease；ReceivedGreetingsChatEvidence、hasOffscreenGreetingChatLocators，回调二次 admission。是职责耦合候选，尚未证明所有条件阻塞读取。 | F：追踪采集、绑定、发送及回调各消费者；采集前不要求绑定完成；新绑定/发送保留 verified ID、原始目标及来源证据，已绑定回调校验同 session/代次；去除对同事实重复获取及无关 readiness。 |
-| ST-G07 P1 | B/nearbybrowse/NearbyBrowseRuntime.kt observe L366–409：(page.count ?: 0)>5；UNKNOWN 被当 0。M/MomoPageInspector L1281–1395 解析资料/动态。 | B/D/E：三调用方共用 count/入口读取；未知按现有有限观察/恢复策略重读，超限明确返回未确认，不伪造零或浏览成功。保留 >5 才浏览。 |
+| ST-G07 RETAIN | 用户最新裁决：B/nearbybrowse/NearbyBrowseRuntime.kt observe L366–409 的 (page.count ?: 0)>5 是正确业务规则。M/MomoPageInspector.projectNearbyPage 用 tv_tab_title + startsWith("动态") 定位，数字独立解析；裸“动态”可匹配，count=null。 | B/D/E：保留原决策，三调用方共用；已确认资料页的未知/无数字/0–5 直接返回，不为可选浏览重复重读、等待或恢复。观测仍保留真实 count=UNKNOWN/未显示，不伪造实际0或浏览成功。 |
 | ST-G08 P1 | A/AndroidAccountBrowseWorkflow.kt checkDetailPageLoaded L2536–2597：普通/图片/视频详情正常点击后仍要求 REQUIRED_STABLE_PAGE_SAMPLES；这是父工作流门禁而非子自证。 | G：正常已授权进入在一次权威、真实的目标页结构证据与当前窗口成立后开始相应子操作；仅有点击完成不够；异常恢复仍按原规则稳定验证；内容未加载只等待对应局部能力。 |
 | ST-G09 P2 | A/AndroidAccountBrowseWorkflow.kt L2656–2732；M/MomoSocialAdapter.kt readImageCommentStructure、readBrowseContent L1301–1374：内容读取、窗口和 fingerprint 重查，普通详情遮挡记忆；B/AccountBrowseRuntime.kt L218–342：部分内容可评分，不能证明移动/结束/滑动安全。 | G：同一观察事实由权威投影消费，不重复认证；新鲜窗口、局部读取有效性、部分数据语义、实际滚动/结束证明保留。 |
+| ST-G11 P0 | NB-DEVICE-001 新增真实不返回事故：见 §4.4；InputOriginClassifier.noteActivityTransition 的第一过渡关联，AppCompositionRoot 转发 NearbyBrowseModeRuntimeAdapter.attachNavigation，NearbyBrowseRuntime.attachNavigation/matchesAttachedEntry/ownsChild 以唯一 ticket 的窗口与 Activity 为硬匹配；真实资料页不匹配而 UNCLASSIFIED。 | B 优先修复现有导航关联和父归属衔接，E 共享子事务消费权威结果，G 核查同类真实入口。不得放宽最终窗口/租约/指纹、不得凭同包或裸组件接管其他目标。 |
 | ST-G10 P2 | M/MomoSocialAdapter.kt L818–828 图片 Activity/内容可见性耦合；MomoGesturePageReadinessInspector L253–257；MomoDynamicDetailFingerprintPolicy L136–177：普通已有三条结构路径、视频全屏媒体及顶部/发布证据。 | G：区分页面身份、加载、操作区域；普通/图片/视频子事务共用必要准入语义，不统一为宽松 Activity-only；没有实证的专属指纹不改，列待真机。 |
 
 补充线索：M/MomoInterceptionTransactionController L63–128 已体现父事务拥有联系人、子事务依据当前 setting_layout_harass/拦截消息弹窗/状态执行；MomoPrivateFollowUpController、MomoImageSendTransactionController L197–280 有相册/目录/Freedom/选择/发送确认及重试流程；必须纳入 A 的门禁台账，但不预设其安全检查冗余。AiReplyPageStability 是 inbox 暂态分类保留，不是所有聊天详情稳定门禁。Nearby 列表安全选择、直播/房间/裁剪排除及误入房间的历史证据说明正确点击不能代替实际到页验证。
@@ -74,10 +75,16 @@
 ### 4.3 招呼入口卡片
 入口卡片(1).json 219 节点，view_container→close_container(LinearLayout，clickable=true、enabled=true、visible=true，区域 [538,97,690,169])→TextView 文案“列表”。子事务定位唯一明确目标；新鲜节点范围和祖先关系、实际目标窗口及父任务授权成立即交统一点击通道，不再要求多轮整体稳定；若目标缺失/歧义/裁剪/遮挡等按已有暂缓与恢复。点击后确认招呼列表而不是只确认回执。返回私聊沿实际直接返回流程，不凭假定卡片宿主页新增返回阶段。
 
+
+### 4.4 附近资料页无数字且不返回（ST-G11；复用现有 NB-DEVICE-001）
+用户提供 `不返回故障-742.zip` 和补充照片。重新读取实际 events.jsonl：seq328 NAVIGATION ATTACHED 将源 command=nearby-8-33（来源 window724、generation18）关联 dialog.h window792/generation19；seq329 MATCHED；seq331 classIsActivity=false / CLASS_NOT_TRACKED；seq349 在真实 window791、activityClass 空、generation19，CHILD_OWNERSHIP_NOT_CONFIRMED（navigationAttached=true、childOwned=false，phase PROFILE、pending NONE）；seq350 PAGE_UNCLASSIFIED、351 UNKNOWN_WRITE_HOLD、352 PAGE_ROUTE_UNCLASSIFIED。现场 incident-352 有截图和无文本节点树；照片显示动态标签存在但无数字。源码及事件均证明阻断在数量决策之前，安装 APK SHA 未确认，不声称精确同版本复现。不得将事故错误归因于 null count。
+权威路径：InputOriginClassifier.noteActivityTransition（341 起）从唯一已派发 NAVIGATION_ENTRY 动作关联短期票据，AppCompositionRoot（1299–1307）转发 attachedSelfNavigation，NearbyBrowseModeRuntimeAdapter.attachNavigation（77）→ NearbyBrowseRuntime.attachNavigation（236）锁定首张 transition；matchesAttachedEntry（267）精确匹配目标窗口/Activity；ownsChild（284）→ observe（315）拒绝进入 Phase.PROFILE 决策（366–385）。AppCompositionRoot（846–848）又将 ownsChild/ownsRecoveryWindow/permitsCommand 注入 adapter 路由与动作门禁，单纯修改 observe 的 if 不能修复。
+B 阶段修复要求：保留真实派发因果/源命令、源窗口代次、当前 run/lease、有限关联窗口及外部触摸隔离；在现有权威导航/页面观察链中区分中间窗口事实与最终目标到达事实。中间 dialog.h 或缺 Activity 不能永久占用目标关联；通过现有新鲜目标结构与可信同一导航因果补证/确认真正资料页，并由原 owner 更新一次归属，正常 route/READY 随之可推进。若缺可靠因果，只读重检或既有恢复，不凭同包/时间邻近/任意资料页认领。需复核 InputOriginClassifier 是否有通用因果追踪可复用及现有 dialog.h 特例，不能为附近改坏其他导航或新建票据中心。最终执行门禁不变，真正到页后 count=null 直接 BACK，通过统一组件返回及实际列表确认。测试覆盖原始故障因果、无数字/0–5 返回、实际新窗口正确补证、无因果/外部触摸/异窗异代次拒绝、误入房间与返回失败不计成功；复用 B03、MomoBrowsePageEvidenceProtectionTest 与现有授权测试。设备未验收。
+
 ## 5. 连续施工阶段（有明确输入、动作、完成条件）
 
 ### STG-A — 一次性基线与全范围门禁台账
-接收上述 10 项，不重做整轮审计。仅核对当前代码、已变更门禁、正反调用、现有公共能力/权威宿主、相关测试入口及规则冲突。第一批扫描覆盖 app/business/core/gesture/ocr-plugin-api/ocr-plugin 的 436 Kotlin/Java 生产文件目录，但未逐方法完整裁决，不能冒称已证明全仓可删。补齐下列 36 个功能治理对象（功能分类，不要求新增 36 个类/事务）。每个对象记录真实入口→门禁→动作→回执→结果消费者、事实、所有者、正常/恢复路径、裁决、等效证明；没有实际独立事务的合并到真实宿主，标注原因，不漏项。
+接收上述第一批 10 项与 ST-G11 最新故障，不重做整轮审计。仅核对当前代码、已变更门禁、正反调用、现有公共能力/权威宿主、相关测试入口及规则冲突。第一批扫描覆盖 app/business/core/gesture/ocr-plugin-api/ocr-plugin 的 436 Kotlin/Java 生产文件目录，但未逐方法完整裁决，不能冒称已证明全仓可删。补齐下列 36 个功能治理对象（功能分类，不要求新增 36 个类/事务）。每个对象记录真实入口→门禁→动作→回执→结果消费者、事实、所有者、正常/恢复路径、裁决、等效证明；没有实际独立事务的合并到真实宿主，标注原因，不漏项。
 - 私聊 01 聊天详情、02 头像、03 资料页、04 历史搜索、05 OCR、06 文字回复、07 图片发送、08 图片重试、09 消息拦截、10 返回。
 - 招呼 11 入口搜索、12 卡片、13 头像、14 资料页、15 对话详情、16 ID 补采、17 OCR、18 回复、19 返回招呼列表、20 退出至私聊。
 - 附近的人 21 资料页、22 个人动态、23 返回、24 误入恢复。
@@ -86,17 +93,17 @@
 产出：现有任务文档检查点中的简明门禁处置表（不另建重复台账），关联原审计编号；发现独立必要门禁标 KEEP，不为追求 100% 删除率移除。以源代码调用证据确认修复路径再进入 B。
 
 ### STG-B — 三资料页共用结构投影与节点定位（G01/G02/G07）
-复用现有 MomoPageInspector、MomoSocialAdapter、MomoGesturePageReadinessInspector 的权威页面分类/动作门禁，统一 profile surface 结构、tab/count/当前 viewport/返回组件及实际页面结果，基于第4节证据，不新增并行识别器。isIdentityProfileActionWindow 改为消费已经确认的资料页结构及父任务有效授权，不再通过 parser 结果认证自己；局部 ID 解析不能否决已确认证据，Activity 不是单一充分/必要证据。保留非目标页面排斥、当前窗口/代次、安全动作区。未知 count 独立状态，不把 null 转为0；只读重读有界、明确结果。测试三样本同一识别/定位；ID 缺失/隐藏仍是资料页；错页、窗口变化、不完整证据仍拒绝写。
+复用现有 MomoPageInspector、MomoSocialAdapter、MomoGesturePageReadinessInspector 的权威页面分类/动作门禁，统一 profile surface 结构、tab/count/当前 viewport/返回组件及实际页面结果，基于第4节证据，不新增并行识别器。isIdentityProfileActionWindow 改为消费已经确认的资料页结构及父任务有效授权，不再通过 parser 结果认证自己；局部 ID 解析不能否决已确认证据，Activity 不是单一充分/必要证据。保留非目标页面排斥、当前窗口/代次、安全动作区。数量未知保留真实观测语义，但业务决策按原 (count ?: 0) > 5，未知/无数字直接返回，不附加重读门禁。先解决 §4.4 导航归属衔接（ST-G11），不把动态标签或数字当作子事务二次认证；具体技术路径见 A 台账。测试三样本同一识别/定位；ID 缺失/隐藏仍是资料页；错页、窗口变化、不完整证据仍拒绝写。
 
 ### STG-C — 私聊/招呼 ID 采集唯一实现（G01/G02）
 从两条 inspectPending.../dispatch... 中提取到现有合法宿主的一个共享采集执行流程：有效访问→当前树解析→CONFIRMED 输出；MISSING 查找实时合法垂直 viewport→一次实际有效上滑→重新采集新树→输出确认/缺失/歧义/取消。MomoSayHiPlatformIdentityParser、MomoSayHiProfileScrollPolicy.resolveIdentityViewport、MomoSayHiProfileDeferredRetryGate、executeIdentityProfileScroll、原有回执与 profile 返回能力复用，不复制、不另造 parser/gesture policy。已提交等待终态，DEFERRED_NOT_READY/未派发不计次数；真实失败按既有有限重试/恢复处理，不把 gesture request 当已滑动。父事务保留身份验证与缓存语义，缺失/暂态失败不得污染永久失败缓存或阻断下一次合法采集，冲突仍阻断错误回复。ID 结果与浏览结果分开；取消/冲突/失去授权停止后续写，普通缺失按主事务现行裁决决定是否继续浏览。测试两个入口均走同一执行体，状态/租约/回执隔离，延迟、缺失、冲突、窗口变化安全。
 
 ### STG-D — 迁移现有个人动态浏览能力（G07）
 唯一算法来源 B/nearbybrowse/NearbyBrowseRuntime.kt：Phase.PROFILE、sampleTarget(count)、sampledRows、observeDynamicProgress、resetScrollProof、stalledDynamicPage、settle、NearbyDynamicEndReason、WAIT_RETURN；配套 MomoPageInspector 的动态列表投影与入口识别。从当前附近人宿主收敛实际浏览执行（动态入口、抽样、进度、滑动回执、无进展、已加载全量、互关限制、抽样结束、返回）到现有架构允许的唯一共性宿主；不让私聊启动整个 NearbyBrowseRuntime，不复制算法、条件、状态机。附近列表遍历、安全选人、附近专属计数仍归附近主任务。
-保持 count>5 进入，0–5 不进入；未知显式有界重读并反馈，抽样函数/阈值、真实 row 去重、实际滚动与结束证明、加载/不完整数据、互关限制、无进展和手势参数沿用；不浏览公共动态替代个人动态，不新增互动、发送或点赞。每次 profile visit 独立进度、样本集合、检查点、租约；禁止共享可变字段导致用户串线。先对附近既有行为证明等效，再接其他业务。
+保持 count>5 进入，未知/无数字/0–5 直接返回；诊断保留真实未知并反馈，不新增等待，抽样函数/阈值、真实 row 去重、实际滚动与结束证明、加载/不完整数据、互关限制、无进展和手势参数沿用；不浏览公共动态替代个人动态，不新增互动、发送或点赞。每次 profile visit 独立进度、样本集合、检查点、租约；禁止共享可变字段导致用户串线。先对附近既有行为证明等效，再接其他业务。
 
 ### STG-E — 三主事务接入统一个人资料页（G01/G02/G07）
-概念契约（按现有类型表达，不强制新建类）：父任务提供访问上下文/租约、collectIdentity、browsePersonalDynamics、原始返回目标；子事务返回 identityOutcome、dynamicOutcome、navigationOutcome（以及必要动作事实）。私聊 collectIdentity=true，招呼 true，附近 false；三者 browsePersonalDynamics=true，动态数规则共享。三者调用同一资料读取、可选采集、动态浏览及返回执行体；附近不触发 ID parser/ID 滑动。资料页执行顺序：确认已授权到页→可选 ID 采集→当前资料状态读动态数→若>5实时定位动态标签（ID 上滑后用新树，不复用旧 bounds）→浏览→按实际栈从个人动态返回/离开资料页→确认调用方指定的实际目标。若标签因滑动不可见，沿现有安全节点搜索/滚动策略有界定位，不新增手势算法；不为找动态标签重复开资料页。返回目标由私聊/招呼/附近调用现场决定，不写死为附近列表，也不新增全局 BACK。未返回目标不能报告完整闭环；保持既有父任务计数、绑定和回复语义，不因浏览成功代替回复/身份确认；不把浏览失败伪装成成功，父任务依已有错误分类裁决。
+概念契约（按现有类型表达，不强制新建类）：父任务提供访问上下文/租约、collectIdentity、browsePersonalDynamics、原始返回目标；子事务返回 identityOutcome、dynamicOutcome、navigationOutcome（以及必要动作事实）。私聊 collectIdentity=true，招呼 true，附近 false；三者 browsePersonalDynamics=true，动态数规则共享。三者调用同一资料读取、可选采集、动态浏览及返回执行体；附近不触发 ID parser/ID 滑动。资料页执行顺序：确认已授权到页→可选 ID 采集→当前资料状态读动态数（未知/无数字/0–5直接返回）→若>5实时定位动态标签（ID 上滑后用新树，不复用旧 bounds）→浏览→按实际栈从个人动态返回/离开资料页→确认调用方指定的实际目标。仅在已知 count>5 且标签因滑动不可见时，沿现有安全节点搜索/滚动策略有界定位，不新增手势算法；不为找动态标签重复开资料页。返回目标由私聊/招呼/附近调用现场决定，不写死为附近列表，也不新增全局 BACK。未返回目标不能报告完整闭环；保持既有父任务计数、绑定和回复语义，不因浏览成功代替回复/身份确认；不把浏览失败伪装成成功，父任务依已有错误分类裁决。
 验收：3 种来源同一真实执行链；私聊和招呼完成采集后接动态，附近跳过 ID；count=1/5/6/未知、可见/不可见 ID、互关限制、实际返回失败及迟到回执、用户停止/代次切换、身份冲突均覆盖；不能为减少代码引入第二套授权或导航。
 
 ### STG-F — 聊天详情主备指纹与职责分离（G04/G05/G06）
@@ -110,7 +117,7 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 
 ### STG-H — 旧实现退役、集中回归与交付
 从三个入口实际追踪至唯一资料页执行体、唯一 ID 采集及 parser、唯一动态数量/入口/抽样/滚动/终态、唯一返回执行通道、唯一聊天详情指纹。扫描旧方法调用和不可达候选，证明无平行旁路；删除本次已授权且证明冗余的方法/分支，不删除文件，不能用兼容壳保留第二套算法。对新增抽象/类/文件列职责及理由，拒绝无实质共用的 wrapper；对真实不同父任务决策保留独立实现，不按行数减量硬合并。完整 diff 检查，执行原架构硬检测、现有相关回归、APK 构建，优先在已有黄金入口和相关测试补充场景，不无限新增测试文件，不删除/放宽断言。CI 使用提交对应 SHA，不能引用旧绿灯。
-集中退化验证（临时注入必须恢复且不提交）：旧 ID 自证门槛回归、ID 不见即不识别、正常卡片双采样阻塞、顶部遮挡后所有指纹失效、已绑定与未知身份混淆、正常动态强制恢复双样本、count 未知当0、附近误采ID、三调用方任一绕过共享体、已提交未回执重复动作、迟到回调串线、实际返回失败仍推进、未确认发送却计数。证明已有/新增有效测试能阻断代表性退化；不得为验证而破坏原门禁。测试覆盖不等于设备证明；真机至少记录三资料入口、ID 缺失上滑后的动态入口、顶部通知/卡片压缩聊天、普通/图片/视频进入与返回、招呼卡片直接进入列表，及私聊/招呼/浏览原黄金闭环。必须实际反馈哪些验证无法执行。
+集中退化验证（临时注入必须恢复且不提交）：旧 ID 自证门槛回归、ID 不见即不识别、正常卡片双采样阻塞、顶部遮挡后所有指纹失效、已绑定与未知身份混淆、正常动态强制恢复双样本、count 未知却等待/错误进入浏览/不能直接返回、附近误采ID、三调用方任一绕过共享体、已提交未回执重复动作、迟到回调串线、实际返回失败仍推进、未确认发送却计数。证明已有/新增有效测试能阻断代表性退化；不得为验证而破坏原门禁。测试覆盖不等于设备证明；真机至少记录三资料入口、ID 缺失上滑后的动态入口、顶部通知/卡片压缩聊天、普通/图片/视频进入与返回、招呼卡片直接进入列表，及私聊/招呼/浏览原黄金闭环。必须实际反馈哪些验证无法执行。
 故障证据按统一观测：STG 编号、父/子事务关联、门禁所有者、遮挡/窗口/代次、理由、真实回执、实际返回、失败点截图和节点树（现有统一导出）。严禁记录原始用户 ID、昵称或聊天内容到公共文档/日志。
 治理四件套按现有规范仅更新实际相关行、沿用已有稳定审计编号（ST-Gxx 为本文映射，已有登记不重复编号）、检查点及待验证状态；仅有代码或单测不等于已核销，待设备验证必须留待办。不改规范、不覆写 BLR/PSC 任务书，不擅自删除本任务书。
 
@@ -118,7 +125,7 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 
 | 阶段 | 当前状态 | 证据/变更/验证 |
 |---|---|---|
-| A | 待施工 | 审计已知10项、36功能对象；基线见页首 |
+| A | 阶段台账已登记；实现待后续阶段 | 本轮固定 HEAD e520d120e3632ddcebc65efe9f700002fd1976ee；36对象定向裁决见 §6.1；G07 RETAIN、G11 OPEN；没有生产/测试改动，不核销 |
 | B | 待施工 | 资料页共同结构及独立 ID 门禁 |
 | C | 待施工 | ID 流程共用 |
 | D | 待施工 | 迁移个人动态 |
@@ -127,9 +134,57 @@ handlePrivateStartupDetailOwnership：区分正常已知父任务进入、冷启
 | G | 待施工 | 卡片/动态/其他门禁逐项裁决 |
 | H | 待施工 | 旧链退役及集中回归 |
 
+
+### 6.1 STG-A 基线接手及36对象门禁裁决（2026-12-06）
+
+远端接手 SHA `e520d120e3632ddcebc65efe9f700002fd1976ee` 与原审计 SHA 的差异仅任务书，未见 Codex A/B/C 提交；无法访问其未提交工作区，不假定已修改。目录树未截断，436 Kotlin/Java 生产文件。核对 AGENTS、00/02/03/04/05/06/07/09/10/11/13/14/15、治理政策及相关既有 OWN、NB/URV/R10/BLR/PSC 记录；后续涉及其他分片按需补读。现有 OWN-04/05/06/07/08 分别保留路由/观察/租约/写权/恢复；OWN-09/10/11/13/14/16/23/33 为相关业务/平台 owner。URV 已清除 CARD_SUBMITTED 旁路，原 LIST_SUBMITTED 和实际返回确认保留；BLR 已有有界调度与异步终态保障，PSC 已有生命周期及历史槽隔离，均禁止回退。台账是定向门禁处置及施工映射，不是全仓逐方法验证或删除证明；KEEP 表示明确保护契约，REUSE/MOVE/REMOVE_DUP 表示后续实施裁决，移除须满足等效证据；有条件项标 BLOCKED/待核对，不能凭方法名删除。以下测试入口为已存在的落点，未执行，不标 PASS。
+
+简称：S=MomoSocialAdapter；R=AiReplyObservationRuntime；P=PrivateMessagesTraversalTaskExecutor；G=ReceivedGreetingsTaskFlowController；N=NearbyBrowseRuntime；NA=NearbyBrowseModeRuntimeAdapter；W=AndroidAccountBrowseWorkflow；BR=AccountBrowseRuntime；Nav=MomoNavigationController；U=UiWriteAuthorization；GC=GestureExecutionCoordinator。共性最终门禁（36）及实际结果确认适用全部动作，恢复（35）不等于正常准入。真实各调用点以当前源码为准。
+
+| ID / 对象 | 入口→门禁/动作→结果消费者（固定源码锚点） | 权威/裁决及后续证明 |
+|---|---|---|
+| 01 私聊详情 | R.handlePrivateStartupDetailOwnership/handleObservedPrivateDetail/admitObservedPrivateBusiness → S.inspectCurrentChatDetailFingerprint/MomoChatPageInspector → R/P.bindVerifiedDetail | OWN-05/09/16；MOVE 页面确认与局部消息、输入能力分离，REUSE 四路径；未知接管及旧会话隔离 KEEP；F，G04/G05 |
+| 02 私聊头像 | S.requestContactIdentityCapture→inspectPendingInboxIdentityCapture→executeIdentityGesture→observeContactIdentityCapture；P.beginIdentityReturn/reconcileIdentityReturn | OWN-13/09；KEEP 新鲜同目标头像、唯一安全区域、回执/身份；MOVE 采集早于绑定，G01/F；不擅换顶部头像，跨目标负例 |
+| 03 私聊资料 | S.inspectPendingInboxIdentityCapture→dispatchInboxProfileIdentityScroll→executeIdentityProfileScroll→submitInboxIdentityProfileBack→observeContactIdentityCapture | OWN-13/23；REUSE/MOVE 公共资料投影、ID、浏览与返回；G01/G02/G11，B/C/E；原回执和冲突保留 |
+| 04 历史搜索 | R.trySearchUnreadPrivateDetail→privateDetailSearchEligible/Ready→ChatMessageReadCoordinator.readFreshStructureForSearch→isPrivateDetailSearchResultCurrent；P 历史重定位/边界/还债 | OWN-09/14/16；MOVE 局部搜索不依赖回复准入；KEEP 真实方向、未读/已读边界、检查点、底部证据、访问隔离；F/G，不改遍历算法 |
+| 05 私聊 OCR | R→ChatMessageReadCoordinator.request/requestOcr→MomoChatMessageReader.readRecentMessages/applyOcrResults→MomoChatMessageOcrProcessor.recognize→批次回调 | OWN-14；REUSE 与17同批次执行，KEEP 请求/visit/窗口、方向/质量、资源、迟到拒绝；身份门禁仅作用绑定/发送；G，未证实额外 OCR 重复准入，不删 |
+| 06 私聊文字 | R/B01 已绑定读→MomoDraftInputController.writeDraft/verifyDraft→S.sendDraft/submitBoundTextSend→R.handleSendConfirmationResult/finishConfirmedPrivateSend | OWN-07/09/16；KEEP 真实身份、去重、逐段输入、发送控件、收据唯一和计数；REUSE 页面判定但不撤回发送防错；F/G |
+| 07 私聊图片 | MomoPrivateFollowUpController.observe→MomoImageSendTransactionController.observe→S.sendFreedomImage→verifyPrivateImageSend/inspectImageSendResult→原 follow-up | OWN-19/23；REUSE 已有相册阶段/ownedSelectionTarget/ownedSendTarget，KEEP 选图/目录/唯一目标/实际发送；R10-002 仍待设备验，G |
+| 08 图片重试 | MomoImageSendTransactionController.reconcilePreSendSource/verifyPrivateImageSend→MomoPrivateFollowUpController.settle/observe→原重试/结束 | OWN-19；KEEP 未知结果先核验、已有有限重试及收据；不因同调用名称移除，G/B01 |
+| 09 消息拦截 | MomoPrivateFollowUpController→MomoInterceptionTransactionController.observeInterceptionPage/observe→S.interceptionReturnedToChat | OWN-20/23；KEEP 同任务窗口、setting_layout_harass/弹窗与真实开关、返回原会话；REUSE 局部投影；R10-001 原用户名依赖已退役，不恢复；G |
+| 10 私聊返回 | R.submitPrivateReturn/reconcileConfirmedPrivateReturn→S.submitChatActivityReturn/submitPageReturn→Nav.returnTarget→P.completeVerifiedReturn | OWN-09/23；REUSE 统一返回，KEEP 源组件实时复核、预约/终态、实际列表/未完任务；G，URV 不回退 |
+| 11 招呼入口搜索 | G.beginNavigationTask/performInitialIdleStep→S.performReceivedGreetingsEntrySearchStep→MomoReceivedGreetingsEntrySearchController.mayDispatch/observeAfterGesture→S.inspectReceivedGreetingsTapTarget | OWN-10/23；KEEP 主列表目标、viewport/搜索代次、实际动作；REUSE 共用当前投影，G，L10-002 恢复需另保留 |
+| 12 招呼卡片 | S.performReceivedGreetingsIdleStep→inspectSayHiCardListTapTarget/observeStableCardTarget/dispatchSayHiCardListTap→receivedGreetingsEntryCardNavigationEvidence→G 页面到达 | OWN-10/23；REMOVE_DUP 仅同事实多轮准入，KEEP close_container+列表及当前授权、实际列表；G03/G |
+| 13 招呼头像 | S.processReceivedGreetingRows→dispatchSayHiReadOnlyAvatarTap/sayHiTapReadiness→inspectPendingSayHiAvatarProfile→原遍历账本 | OWN-10/13；REUSE 实时目标采集共性，KEEP 行归属/歧义及动作回执；C/G，不把昵称当 ID |
+| 14 招呼资料 | S.inspectPendingSayHiAvatarProfile→dispatchSayHiProfileIdentityScroll→executeIdentityProfileScroll→requestSayHiProfileBack/submitVerifiedProfileBackNavigation→原招呼账本 | OWN-13/23；REUSE 同03，MOVE parser 从页面准入移除；B/C/E，G01/G02 |
+| 15 招呼详情 | S.dispatchSayHiReadOnlyRowTap→greetingDetailNavigationVerified/greetingDetailHeaderMatches→R.inspectGreetingChatAdmission/G.replaceGreetingVisit | OWN-10/16；MOVE 阅读、绑定、发送分层，REUSE 四指纹，KEEP 来源、verified ID 与 lease；F/G06 |
+| 16 招呼补采 ID | S.canStartGreetingDetailIdentityRecheck/startGreetingDetailIdentityRecheck→greetingIdentityChildCurrent→finishGreetingDetailIdentityRecheck | OWN-13/10；REUSE C 采集执行，KEEP 原访问/目标/冲突及迟到隔离，补采不创建独立授权；C/E |
+| 17 招呼 OCR | G/R 当前读取→ChatMessageReadCoordinator.requestOcr→MomoChatMessageReader/MomoChatMessageOcrProcessor→R 当前招呼批次 | OWN-14/10；REUSE 同05，KEEP 任务/visit隔离及内容方向/质量；G |
+| 18 招呼回复 | R.inspectGreetingChatAdmission→S.submitBoundTextSend→R.completeConfirmedGreetingSend/G.retainConfirmedGreetingSend→persistReceivedGreetingConfirmedSend | OWN-10/12/16；REUSE 页面/写入共性，KEEP verified ID、唯一发送确认、持久化、计数；F/G |
+| 19 返回招呼列表 | R.submitGreetingDetailReturn→S.submitGreetingChatReturn/submitPageReturn→Nav→G.completeDetailInspection/原返回核验 | OWN-10/23；REUSE 返回执行，KEEP 发/不发真实终态、实际列表和原账本；G，URV |
+| 20 招呼退至私聊 | G.returnForPriorityCheck/confirmCompletionReturn→R.requestGreetingsReturn/handleGreetingsReturnResult→S.returnFromReceivedGreetingsForPriorityCheck/confirmReceivedGreetingsCompletionReturn | OWN-10/12/16；KEEP 实际列表直接返回 inbox、LIST_SUBMITTED、独立恢复/交接；REUSE Nav；禁止恢复 CARD_SUBMITTED；G |
+| 21 附近资料 | NA.attachNavigation→N.attachNavigation/matchesAttachedEntry/ownsChild→S.observeNearbyPage/MomoPageInspector.projectNearbyPage→N.Phase.PROFILE | OWN-04/05/06/07/33；MOVE 中间窗口关联与实际目标确认到权威父/导航链，REUSE 资料投影；G11/B；KEEP G07 null→BACK，禁止再等数量 |
+| 22 个人动态 | N.Phase.PROFILE→DYNAMIC_TAB→observeDynamicProgress/sampleTarget→settle→动态终态→WAIT_RETURN | OWN-33；REUSE/MOVE 真正浏览实现为唯一合法共享宿主；D/E，原阈值/抽样/行证据及回执 KEEP |
+| 23 附近返回 | N.observe BACK→NA.dispatch→S.submitNearbyReturn→Nav→N.settle/WAIT_RETURN→实际 ListPage | OWN-33/23；REUSE 统一返回；KEEP 原 child 与命令/窗口复核、实际返回后计完成；B/E/G，G11 |
+| 24 附近误入恢复 | N.ownsRecoveryWindow/ownsChild→NA.ownsRecoveryWindow→S.observeNearbyPage/submitNearbyReturn→实际列表 | OWN-08/33；KEEP 确认的特例返回区域、真实同次因果；无返回组件只读，不凭 profile 指纹接管视频房；G11/B/G |
+| 25 公共动态详情 | W.checkDetailPageLoaded→BR.beginDetailReading/advanceDetailReading→W.dispatchDetailScroll→BR.settleDetailScroll | OWN-11/05；MOVE 正常到页与恢复双样本分离；REUSE 既有普通三指纹；KEEP 新鲜 viewport/进度/回执；G08/G09 |
+| 26 图片 | W.checkDetailPageLoaded→S.confirmedImageBrowserIdentity/readImageIndex/readBrowseContent→W.readImagePosition/返回及父详情恢复→BR | OWN-11/23；MOVE 加载与页身份分层，KEEP 真实图片位置/移动/遮挡及返回；G08/G10；未证实独立专属替代指纹，不宽松放行 |
+| 27 视频 | W.checkDetailPageLoaded→MomoDynamicDetailFingerprintPolicy/平台 readBrowseContent→W.returnFromDetailPage→BR | OWN-11/23；MOVE 正常恢复分层，KEEP 真实视频结构、动作/实际返回，G08/G10 |
+| 28 评论 | W.maybeOpenImageComments/freshOwnedImageComment→BR.beginImageCommentOpen/acceptImageCommentOpen→W.advanceImageCommentVisit→BR.finishImageCommentReading/observeImageCommentClosed | OWN-11；KEEP owned sheet、热度、回执及真实关闭/父返回；REUSE 当前投影，不按部分内容推断结束；G/URV-E |
+| 29 丰富度 | S.readBrowseContent/readImageCommentStructure→BR.advanceDetailReading/readScreen/recordAdaptiveReading→W.dispatchDetailScroll | OWN-11/23；REUSE 权威同次投影；KEEP 部分内容仅允许原评分，不证明移动/结束/滑动；G09/G |
+| 30 位置恢复 | W.beginDynamicNavigationRecovery/finishLocationReturn→BR.attachCardNavigation/isLocationRecoveryWindow/observeRecoveryPage→W.resumeFeedReturnIfConfirmed | OWN-08/11；KEEP 原卡片归属、位置、实际列表与恢复双样本；REUSE 导航事实；G，URV-E/BLR 保护 |
+| 31 动态返回 | W.returnFromDetailPage/dispatchBrowseReturn→统一组件与回执→W.finishDetailReturn/checkFeedListReturned→BR.observeFeedReturn | OWN-11/23；REUSE Nav/统一通道；KEEP 原页未离开时访问仍在、真实列表/原位置，不提前清除评论或完成；G/URV-E |
+| 32 弹窗 | S.inspectPopup/inspectExternalPopup→MomoPopupInspector/MomoPopupCandidatePolicy→W.handleMomoPopup/AccountBrowsePopupExecutor→原恢复/父任务 | OWN-23/08；KEEP 安全遮挡、明确目标、用户接管；REUSE 现有 popup 事实；G，未证明全部弹窗检查重复 |
+| 33 导航 | InputOriginClassifier.noteActivityTransition→AppCompositionRoot 转发→对应父 owner；S.submitPageReturn/Nav.returnTarget→GC→业务目的地确认 | OWN-04/07/23/33；MOVE G11 最终归属，REUSE 同一导航；KEEP 因果、窗口、实际终态与真实目标，禁止全局 BACK；B/G |
+| 34 节点复核 | S.inspectGesturePageReadiness→MomoGesturePageReadinessInspector.inspect→GC dispatchPreparedExecution 与 U.permitsBound→当前 owner | OWN-05/07/23；REUSE 同次权威事实，KEEP 最终执行前新鲜节点/当前窗口/合法区域；不是删除临近派发复核；B/F/G |
+| 35 恢复 | RunSessionCoordinator.reconcileUnclassifiedPage→UnifiedRecoveryTransactionManager.dispatch→RecoveryCheckpointVerificationCoordinator.observe→现有业务恢复 owner | OWN-04/08；KEEP 双样本、检查点、退避、代次、唤醒；MOVE 仅正常进入不得错误套用恢复；F/G |
+| 36 手势 | TaskCoordinator.isCurrent / U.permitsBound→GC.execute/dispatchPreparedExecution→settleFromPlatform/GestureTerminalReceipt→原业务 settle | OWN-06/07 与既有手势 owner；KEEP 唯一物理通道、授权、串行、实时范围、取消/超时、一次终态；不得以收敛削弱；全阶段 |
+
+验证落点（复用，不新造入口）：B01 PrivateMessagesGoldenClosureTest、B02 ReceivedGreetingsGoldenClosureTest、B03 BrowseGoldenClosureTest；app MomoIdentityProfileRecoveryTest、MomoPageObservationProtectionTest、MomoReceivedGreetingsProtectionTest、MomoPrivateFollowUpRecoveryTest、MomoBrowsePageEvidenceProtectionTest；business AiReplyObservationRuntimeProtectionTest、BusinessRecoveryAdmissionProtectionTest、BusinessRecoveryProtectionTest；GestureRuntimeProtectionTest；tools/architecture/test_entry_authorization.py、test_responsibility_ownership.py、test_lifecycle_recovery.py、verify_boundaries.py。A 仅静态路径、故障证据和既有测试入口映射，未运行 Gradle/CI/真机。后续 B 优先落实 G11 和共同资料投影；C/D/E 共享执行、F/G 治理剩余门禁、H 验证实际唯一性。未证明可删除的判断保留，后续若有独立证据再裁决。没有生产状态或职责变更，不修改职责表或核销索引。
+
 每阶段完成后更新同一表，记录真实文件/方法、裁决、验证状态、下一阶段，不反复重审已核验项。中断从最后未完成处续接，先核实 HEAD 和工作区，不重复提交。允许继续无依赖工作，任何 BLOCKED 项不得伪标完成；若用户授权或安全规范冲突，不擅改规范。
-最终交付：基线和最终 SHA、实际修改/新增文件和原因、ST-G01…10 每项修复路径及证据、36 对象裁决覆盖、唯一实现调用图和旧入口无引用证据、KEEP 的安全门禁清单、测试/退化/构建/CI/真机逐项结果及未验证、已知风险、治理记录。核销以真实证据为准，不以施工表打勾代替。单次原子提交；提交后从 PP-DEV 实际 HEAD 重新读取变更文件，核对完整 UTF-8 和 diff、无意外变更。若 CI 在提交后才运行，报告实际状态，不声称通过。
+最终交付：基线和最终 SHA、实际修改/新增文件和原因、ST-G01…11 每项修复路径及证据、36 对象裁决覆盖、唯一实现调用图和旧入口无引用证据、KEEP 的安全门禁清单、测试/退化/构建/CI/真机逐项结果及未验证、已知风险、治理记录。核销以真实证据为准，不以施工表打勾代替。独立阶段原子提交并在 H 综合验收；提交后从 PP-DEV 实际 HEAD 重新读取变更文件，核对完整 UTF-8 和 diff、无意外变更。若 CI 在提交后才运行，报告实际状态，不声称通过。
 
 ## 7. Codex 工作入口（直接使用）
 
-在 ttiaogou/FRDM 的 PP-DEV 分支执行 docs/tasks/active/FRDM-STG-subtransaction-governance.md。先按 AGENTS.md 确认 repo/branch/HEAD/干净工作区、必读规范和现有治理记录；严格按 STG-A 至 H 连续施工，所有第一批审计项 ST-G01 至 G10 及 36 个功能对象必须明确处置。优先复用现有权威宿主与调用链；三资料页、ID 采集、个人动态浏览必须真实共享，不创建平行代码。正常准入与恢复安全分离，保持现有动作授权、身份、手势、真实结果、去重与计数安全；不得修改无关算法、配置、规范、测试断言。不得停在分析/方案或单一阶段，不需逐阶段确认；只有实际安全/授权冲突才记录阻塞，继续独立阶段。按文档原地维护检查点，完成统一 diff、架构门禁、黄金闭环、退化验证、APK 构建和单次原子提交，报告真实 CI 与真机状态。不要自动关闭未验证项。不要修改其他分支或其他专项文档。
+在 ttiaogou/FRDM 的 PP-DEV 分支执行 docs/tasks/active/FRDM-STG-subtransaction-governance.md。先按 AGENTS.md 确认 repo/branch/HEAD/干净工作区、必读规范和现有治理记录；严格按 STG-A 至 H 连续施工，所有第一批及补充审计项 ST-G01 至 G11 及 36 个功能对象必须明确处置。优先复用现有权威宿主与调用链；三资料页、ID 采集、个人动态浏览必须真实共享，不创建平行代码。正常准入与恢复安全分离，保持现有动作授权、身份、手势、真实结果、去重与计数安全；不得修改无关算法、配置、规范、测试断言。不得停在分析/方案或单一阶段，不需逐阶段确认；只有实际安全/授权冲突才记录阻塞，继续独立阶段。按文档原地维护检查点，完成统一 diff、架构门禁、黄金闭环、退化验证、APK 构建和独立阶段原子提交，报告真实 CI 与真机状态。不要自动关闭未验证项。不要修改其他分支或其他专项文档。
