@@ -1712,7 +1712,7 @@ class PrivateMessagesGoldenClosureTest {
                 val submissions = mutableListOf<String>()
                 lateinit var f: Fixture
                 f = Fixture(object : ChatDraftSendPort {
-                    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                         submissions += expectedText
                         f.text = ""
                         return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -1849,7 +1849,7 @@ class PrivateMessagesGoldenClosureTest {
             val segments = SegmentLedger()
             lateinit var f: Fixture
             f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     submissions += expectedText
                     f.text = ""
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -1886,7 +1886,7 @@ class PrivateMessagesGoldenClosureTest {
             // A rejected durable preparation cannot become a draft or send.
             val rejectedLedger = TaskLedger().apply { rejectModelCompleted = true }
             val blocked = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     submissions += expectedText
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -2073,7 +2073,7 @@ class PrivateMessagesGoldenClosureTest {
             val segments = SegmentLedger()
             lateinit var f: Fixture
             f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     f.text = ""
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -2109,7 +2109,7 @@ class PrivateMessagesGoldenClosureTest {
             val sent = mutableListOf<String>()
             lateinit var f: Fixture
             f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     sent += expectedText
                     f.text = ""
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -2725,7 +2725,7 @@ internal object GoldenRuntimeFailureInjections {
                 chooseRandomInt = { min, _ -> min }, replyTaskRepository = requestRepository,
                 replySegmentTaskRepository = segmentRepository, captureTaskLease = tasks::currentLease,
                 sendPort = object : ChatDraftSendPort {
-                    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                         assertTrue(writeAllowed())
                         assertEquals(originalLease, target.taskLease)
                         assertEquals(secondText, expectedText)
@@ -3386,23 +3386,19 @@ internal object GoldenRuntimeFailureInjections {
                         }
                     },
                     sendPort = object : ChatDraftSendPort {
-                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
-                            onGestureResult: (GestureExecutionResult) -> Unit): ChatDraftInputResult {
-                            if (scenario !in setOf("SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED"))
-                                return sendDraft(target, expectedText)
-                            assertEquals(lease, target.taskLease)
-                            assertTrue(ready)
-                            assertEquals(answer, expectedText)
-                            assertEquals(answer, composer)
-                            sendCalls++
-                            if (sendCalls == 1) firstGestureResult = onGestureResult
-                            else if (sendCalls == 2) secondGestureResult = onGestureResult
-                            else error("unexpected extra send")
-                            return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED,
-                                awaitsTerminalGestureResult = true)
-                        }
-
-                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
+                            if (scenario in setOf("SEND_ASYNC_DEFERRED", "SEND_ASYNC_UNKNOWN", "SEND_ASYNC_STOPPED")) {
+                                assertEquals(lease, target.taskLease)
+                                assertTrue(ready)
+                                assertEquals(answer, expectedText)
+                                assertEquals(answer, composer)
+                                sendCalls++
+                                if (sendCalls == 1) firstGestureResult = onGestureResult
+                                else if (sendCalls == 2) secondGestureResult = onGestureResult
+                                else error("unexpected extra send")
+                                return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED,
+                                    awaitsTerminalGestureResult = true)
+                            }
                             assertEquals(lease, target.taskLease)
                             assertTrue(ready)
                             val expectedSegment = if (multiSegment && sendCalls >= 2) secondAnswer else answer
@@ -5778,6 +5774,17 @@ internal object GoldenRuntimeFailureInjections {
                 nodeTreeProbeWalkTruncated = false,
                 nodeTreeProbeEvidenceTruncated = true
             )
+            val noComposer = overflow.copy(inputFieldTarget = null)
+            assertEquals(
+                overflow.messageListTarget?.window,
+                ObservedPrivateChatIdentityTarget(noComposer, 0L, "visit").sourceWindow()
+            )
+            val wrongComposerWindow = overflow.copy(
+                inputFieldTarget = NodeTarget(
+                    WindowRef("com.immomo.momo", "ChatActivity", 5L, 1), NodePath(listOf(1, 3))
+                )
+            )
+            assertNull(ObservedPrivateChatIdentityTarget(wrongComposerWindow, 0L, "visit").sourceWindow())
             val incomplete = overflow.copy(
                 nodeTreeProbeWalkTruncated = true, nodeTreeProbeWalkStopReason = "TIME_BUDGET"
             )
@@ -5911,7 +5918,7 @@ internal object GoldenRuntimeFailureInjections {
                     }, AiModelCloudConsent { true }) },
                     backgroundExecutor = Executor { it.run() }, nowMillis = { 1L }, chooseRandomInt = { min, _ -> min },
                     sendPort = object : ChatDraftSendPort {
-                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                        override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                             assertEquals(lease, target.taskLease)
                             assertTrue(ready)
                             assertEquals(answer, expectedText)
@@ -6618,19 +6625,19 @@ internal object GoldenRuntimeFailureInjections {
             var deferNextOcrRead = false
             var deferNextOcrAdmission = false
             var invalidateNextOcrRead = false
-            private var deferredOcrRead: Pair<ChatPageSnapshot, (ChatMessageBatch) -> Unit>? = null
+            private var deferredOcrRead: Triple<ChatPageSnapshot, () -> Boolean, (ChatMessageBatch) -> Unit>? = null
             fun completeDeferredOcrRead() {
                 val pending = requireNotNull(deferredOcrRead)
                 deferredOcrRead = null
-                pending.second(readRecentMessages(pending.first, 10))
+                if (pending.second()) pending.third(readRecentMessages(pending.first, 10))
             }
             var deferNextStructureRead = false
-            private var deferredStructureRead: Pair<ChatPageSnapshot, (ChatMessageBatch) -> Unit>? = null
+            private var deferredStructureRead: Triple<ChatPageSnapshot, () -> Boolean, (ChatMessageBatch) -> Unit>? = null
             fun hasDeferredStructureRead() = deferredStructureRead != null
             fun completeDeferredStructureRead() {
                 val pending = requireNotNull(deferredStructureRead)
                 deferredStructureRead = null
-                pending.second(readRecentMessages(pending.first, 20))
+                if (pending.second()) pending.third(readRecentMessages(pending.first, 20))
             }
             var lastMessageLimit = 0
             var lastMessagePage: ChatPageSnapshot? = null
@@ -7002,7 +7009,7 @@ internal object GoldenRuntimeFailureInjections {
             ) {
                 if (deferNextStructureRead) {
                     deferNextStructureRead = false
-                    deferredStructureRead = page to onResult
+                    deferredStructureRead = Triple(page, { true }, onResult)
                 } else if (simulateStructureThenOcr) {
                     // Emulate Momo's pre-identity structure phase: OCR targets exist,
                     // but the screenshot/recognizer must not be invoked yet.
@@ -7013,7 +7020,16 @@ internal object GoldenRuntimeFailureInjections {
                         ocrDebugTextByRowIndex = null
                     ))
                 } else {
-                    super<ChatMessagePort>.readRecentMessagesStructureAsync(page, limit, onResult)
+                    onResult(readRecentMessages(page, limit).copy(
+                        ocrAttempted = false,
+                        ocrAttemptedTargetCount = 0,
+                        ocrRecognizedTargetCount = 0,
+                        ocrFailedTargetCount = 0,
+                        ocrSampleTextByRowIndex = emptyMap(),
+                        ocrDebugTextByRowIndex = null,
+                        ocrTokensByRowIndex = emptyMap(),
+                        ocrTextProjectionsByRowIndex = emptyMap()
+                    ))
                 }
             }
 
@@ -7021,7 +7037,15 @@ internal object GoldenRuntimeFailureInjections {
                 page: ChatPageSnapshot,
                 limit: Int,
                 onResult: (ChatMessageBatch) -> Unit
+            ) = readRecentMessagesWithValidity(page, limit, { true }, onResult)
+
+            private fun readRecentMessagesWithValidity(
+                page: ChatPageSnapshot,
+                limit: Int,
+                isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
             ) {
+                if (!isRequestCurrent()) return
                 ocrAsyncReadRequests++
                 if (invalidateNextOcrRead) {
                     invalidateNextOcrRead = false
@@ -7041,10 +7065,29 @@ internal object GoldenRuntimeFailureInjections {
                     ))
                 } else if (deferNextOcrRead) {
                     deferNextOcrRead = false
-                    deferredOcrRead = page to onResult
+                    deferredOcrRead = Triple(page, isRequestCurrent, onResult)
                 } else {
                     onResult(readRecentMessages(page, limit))
                 }
+            }
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                readRecentMessagesWithValidity(page, limit, isRequestCurrent, onResult)
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot,
+                limit: Int,
+                isRequestCurrent: () -> Boolean,
+                confirmedBaselineObservationId: String?,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                if (isRequestCurrent()) readRecentMessagesAsync(page, limit, isRequestCurrent, onResult)
             }
 
             override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch {

@@ -154,6 +154,22 @@ class GreetingsEntryNavigationTest(unittest.TestCase):
         self.assertRegex(mask_kotlin_non_code(adapter),
                          r"\boverride\s+fun\s+receivedGreetingsRecoveryFingerprint\s*\(\s*\)\s*:\s*String\s*\?\s*=\s*receivedGreetingsListWindowIdentity\s*\(\s*\)")
 
+    def test_greeting_card_target_and_two_sample_stability_have_single_owner(self):
+        adapter = (ROOT / ADAPTER).read_text(encoding="utf-8")
+        inspect = adapter[adapter.index("    private fun inspectSayHiCardListTapTarget("):
+                          adapter.index("    private fun logSayHiCardListTapSkip(")]
+        dispatch = adapter[adapter.index("    private fun dispatchSayHiCardListTap("):
+                           adapter.index("    private fun inspectSayHiCardListTapTarget(")]
+        self.assertIn("MomoSayHiCardListTapPolicy.evaluate(", inspect)
+        self.assertIn("accessibilityGateway.isWindowCurrent(tree.window)", inspect)
+        self.assertNotIn("tree.truncated", inspect)
+        self.assertNotIn("tree.window.activityClass", inspect)
+        self.assertNotIn("expectedWindow", inspect)
+        self.assertIn("MomoSayHiCardListTapPolicy.hasStableTargetPosition(", dispatch)
+        self.assertIn("SAYHI_CARD_LIST_PRE_TAP_MAX_SNAPSHOT_AGE_MS", dispatch)
+        self.assertIn("gesturePolicy.captureContext(", dispatch)
+        self.assertIn("markCardListTapSubmitted()", dispatch)
+
     def test_l10c_quota_receipt_and_handoff_preserve_original_authorities(self):
         runtime = (ROOT / RUNTIME).read_text(encoding="utf-8")
         owner = (ROOT / "business/src/main/kotlin/com/freedom/features/aireply/AiReplyTaskOwnership.kt").read_text(encoding="utf-8")

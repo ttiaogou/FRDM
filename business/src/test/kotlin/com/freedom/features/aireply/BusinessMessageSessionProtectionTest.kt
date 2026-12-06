@@ -171,6 +171,15 @@ internal class SharedTestMessagePort : ChatMessagePort {
         ocrReuseInvalidations++
     }
 
+    override fun readRecentMessagesStructureAsync(
+        page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
+    ) {
+        requestedSnapshots += page
+        if (throwOnRead) throw IllegalStateException("test adapter failure")
+        val immediate = synchronousResult
+        if (immediate != null) onResult(immediate) else pendingCallback = onResult
+    }
+
     var sendProofReads = 0
     var workerAdmission: (() -> Boolean)? = null
     var confirmedBaselineObservationId: String? = null
@@ -180,7 +189,8 @@ internal class SharedTestMessagePort : ChatMessagePort {
         confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
     ) {
         this.confirmedBaselineObservationId = confirmedBaselineObservationId
-        readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
+        sendProofReads++
+        if (isRequestCurrent()) readRecentMessagesAsync(page, limit, isRequestCurrent, onResult)
     }
 
     override fun readRecentMessagesAsync(
@@ -188,21 +198,6 @@ internal class SharedTestMessagePort : ChatMessagePort {
         onResult: (ChatMessageBatch) -> Unit
     ) {
         workerAdmission = isRequestCurrent
-        readRecentMessagesAsync(page, limit, onResult)
-    }
-
-    override fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
-        onResult: (ChatMessageBatch) -> Unit
-    ) {
-        workerAdmission = isRequestCurrent
-        readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
-    }
-
-    override fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
-    ) {
-        sendProofReads++
         readRecentMessagesAsync(page, limit, onResult)
     }
 

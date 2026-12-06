@@ -20,27 +20,7 @@ interface ChatMessagePort {
         page: ChatPageSnapshot,
         limit: Int = 10,
         onResult: (ChatMessageBatch) -> Unit
-    ) {
-        // Compatibility bridge for existing adapters/tests. Adapters that have a real
-        // structure-only phase must override this method; Momo does so and never starts OCR
-        // here. Keeping the bridge async preserves callback, timeout and stale-result semantics.
-        readRecentMessagesAsync(page, limit, onResult)
-    }
-
-    /** Send-proof read: adapters may reuse unchanged incoming image recognition, never outgoing proof. */
-    fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot,
-        limit: Int = 10,
-        onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesAsync(page, limit, onResult)
-
-    /** Same send-proof read, with the owning read transaction's thread-safe validity predicate. */
-    fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot,
-        limit: Int,
-        isRequestCurrent: () -> Boolean,
-        onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesForSendConfirmationAsync(page, limit, onResult)
+    )
 
     /**
      * Only preparation of a later segment may reuse outgoing recognition from the exact
@@ -53,7 +33,7 @@ interface ChatMessagePort {
         isRequestCurrent: () -> Boolean,
         confirmedBaselineObservationId: String?,
         onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, onResult)
+    )
 
     /**
      * Async extension for adapters that need a screenshot or an on-device recognizer. The default
@@ -74,5 +54,5 @@ interface ChatMessagePort {
         limit: Int,
         isRequestCurrent: () -> Boolean,
         onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesAsync(page, limit, onResult)
+    )
 }

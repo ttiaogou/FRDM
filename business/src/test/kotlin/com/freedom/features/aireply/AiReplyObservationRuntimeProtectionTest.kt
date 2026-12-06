@@ -4039,7 +4039,8 @@ class AiReplyObservationRuntimeTest {
         val target = requireNotNull(port.observedDetailTarget)
         assertEquals(port.page.messageListTarget?.window, target.sourceWindow())
         assertTrue(target.snapshot.chatListCandidates.isEmpty())
-        assertNull(target.copy(snapshot = target.snapshot.copy(inputFieldTarget = null)).sourceWindow())
+        assertEquals(port.page.messageListTarget?.window,
+            target.copy(snapshot = target.snapshot.copy(inputFieldTarget = null)).sourceWindow())
         assertNull(target.copy(snapshot = target.snapshot.copy(pageKind = ChatPageKind.CHAT_LIST)).sourceWindow())
         assertEquals(0, port.messageReads)
         assertEquals(0, draftCalls)
@@ -10438,18 +10439,13 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        startPrivateRunFixture(runtime)
-        scheduler.runNext()
-
+        val batch = port.readRecentMessages(port.page, 10)
+        logTemporaryOcrResults(runtime, batch)
         val ocrLogs = logs.filter { it.contains("OCR 识别结果[临时人工校验/仅本地]") }
         assertEquals(1, ocrLogs.size)
         assertTrue(ocrLogs.single().contains("方向=对方"))
         assertTrue(ocrLogs.single().contains("人工校验\\n收到的消息\\tOK"))
-        assertTrue(logs.any { it.contains("调试版 OCR 结果已按临时人工校验策略单独记录") })
-
-        // A repeated observation of the same OCR payload must not flood the local log buffer.
-        runtime.schedule(event(AccessibilityEventType.VIEW_TEXT_CHANGED))
-        scheduler.runNext()
+        logTemporaryOcrResults(runtime, batch)
         assertEquals(1, logs.count { it.contains("OCR 识别结果[临时人工校验/仅本地]") })
     }
 
@@ -10463,14 +10459,34 @@ class AiReplyObservationRuntimeTest {
         val logs = ArrayList<String>()
         val runtime = runtime(scheduler, port, logs::add)
 
-        startPrivateRunFixture(runtime)
-        scheduler.runNext()
-
+        logTemporaryOcrResults(runtime, port.readRecentMessages(port.page, 10))
         val ocrLogs = logs.filter { it.contains("OCR 识别结果[临时人工校验/仅本地]") }
         assertEquals(1, ocrLogs.size)
         assertTrue(ocrLogs.single().contains("状态=空结果"))
         assertTrue(ocrLogs.single().contains("[未识别到文字]"))
         assertTrue(ocrLogs.single().contains("正文区域="))
+    }
+
+    @Test
+    fun unboundPrivateChatDefersOcrDebugTextUntilIdentityIsConfirmed() {
+        val scheduler = SharedRuntimeTestScheduler()
+        val port = FakeChatPort().apply {
+            page = chatDetailSnapshot()
+            ocrDebugTextByRowIndex = mapOf(1 to "人工校验正文")
+        }
+        val logs = ArrayList<String>()
+        val runtime = runtime(scheduler, port, logs::add)
+        startPrivateRunFixture(runtime)
+        scheduler.runNext()
+        assertEquals(0, port.ocrAsyncReadRequests)
+        assertTrue(logs.none { it.contains("OCR 识别结果[临时人工校验/仅本地]") })
+        assertTrue(logs.none { it.contains("人工校验正文") })
+    }
+
+    private fun logTemporaryOcrResults(runtime: AiReplyObservationRuntime, batch: ChatMessageBatch) {
+        AiReplyObservationRuntime::class.java.getDeclaredMethod(
+            "logTemporaryOcrResults", ChatMessageBatch::class.java
+        ).apply { isAccessible = true }.invoke(runtime, batch)
     }
 
     @Test
@@ -11933,7 +11949,16 @@ class AiReplyObservationRuntimeTest {
                     ocrTextProjectionsByRowIndex = emptyMap()
                 ))
             } else {
-                super<ChatMessagePort>.readRecentMessagesStructureAsync(page, limit, onResult)
+                val structural = readRecentMessages(page, limit).copy(
+                    ocrAttempted = false,
+                    ocrAttemptedTargetCount = 0,
+                    ocrRecognizedTargetCount = 0,
+                    ocrFailedTargetCount = 0,
+                    ocrDebugTextByRowIndex = null,
+                    ocrTokensByRowIndex = emptyMap(),
+                    ocrTextProjectionsByRowIndex = emptyMap()
+                )
+                onResult(structural)
             }
         }
 
@@ -11965,6 +11990,25 @@ class AiReplyObservationRuntimeTest {
             } else {
                 onResult(readRecentMessages(page, limit))
             }
+        }
+
+        override fun readRecentMessagesAsync(
+            page: ChatPageSnapshot,
+            limit: Int,
+            isRequestCurrent: () -> Boolean,
+            onResult: (ChatMessageBatch) -> Unit
+        ) {
+            if (isRequestCurrent()) readRecentMessagesAsync(page, limit, onResult)
+        }
+
+        override fun readRecentMessagesForSendConfirmationAsync(
+            page: ChatPageSnapshot,
+            limit: Int,
+            isRequestCurrent: () -> Boolean,
+            confirmedBaselineObservationId: String?,
+            onResult: (ChatMessageBatch) -> Unit
+        ) {
+            if (isRequestCurrent()) readRecentMessagesAsync(page, limit, isRequestCurrent, onResult)
         }
 
         override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch {
@@ -12056,7 +12100,9 @@ class AiReplyObservationRuntimeTest {
             set(value) { delegate.ocrDebugTextByRowIndex = value }
         private data class PendingRead(
             val snapshot: ChatPageSnapshot,
-            val onResult: (ChatMessageBatch) -> Unit
+            val isRequestCurrent: () -> Boolean,
+            val onResult: (ChatMessageBatch) -> Unit,
+            val read: () -> ChatMessageBatch
         )
         private val pendingReads = ArrayList<PendingRead>()
         val asyncReadRequests: Int get() = pendingReads.size
@@ -12085,17 +12131,52 @@ class AiReplyObservationRuntimeTest {
         override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
             delegate.readRecentMessages(page, limit)
 
+        override fun readRecentMessagesStructureAsync(
+            page: ChatPageSnapshot,
+            limit: Int,
+            onResult: (ChatMessageBatch) -> Unit
+        ) {
+            pendingReads += PendingRead(page, { true }, onResult, {
+                var result: ChatMessageBatch? = null
+                delegate.readRecentMessagesStructureAsync(page, limit) { result = it }
+                requireNotNull(result)
+            })
+        }
+
         override fun readRecentMessagesAsync(
             page: ChatPageSnapshot,
             limit: Int,
             onResult: (ChatMessageBatch) -> Unit
         ) {
-            pendingReads += PendingRead(page, onResult)
+            pendingReads += PendingRead(page, { true }, onResult) { delegate.readRecentMessages(page, limit) }
+        }
+
+        override fun readRecentMessagesAsync(
+            page: ChatPageSnapshot,
+            limit: Int,
+            isRequestCurrent: () -> Boolean,
+            onResult: (ChatMessageBatch) -> Unit
+        ) {
+            if (isRequestCurrent()) pendingReads += PendingRead(page, isRequestCurrent, onResult) {
+                delegate.readRecentMessages(page, limit)
+            }
+        }
+
+        override fun readRecentMessagesForSendConfirmationAsync(
+            page: ChatPageSnapshot,
+            limit: Int,
+            isRequestCurrent: () -> Boolean,
+            confirmedBaselineObservationId: String?,
+            onResult: (ChatMessageBatch) -> Unit
+        ) {
+            delegate.readRecentMessagesForSendConfirmationAsync(
+                page, limit, isRequestCurrent, confirmedBaselineObservationId
+            ) { result -> if (isRequestCurrent()) onResult(result) }
         }
 
         fun completeRead(index: Int = pendingReads.lastIndex) {
             val pending = pendingReads.getOrNull(index) ?: error("No deferred message read at index=$index")
-            pending.onResult(delegate.readRecentMessages(pending.snapshot, 10))
+            if (pending.isRequestCurrent()) pending.onResult(pending.read())
         }
     }
 

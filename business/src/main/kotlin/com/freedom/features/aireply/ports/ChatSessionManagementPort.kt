@@ -74,12 +74,13 @@ data class ObservedPrivateChatIdentityTarget(
 ) {
     fun sourceWindow(): WindowRef? {
         val message = snapshot.messageListTarget?.window ?: return null
-        val input = snapshot.inputFieldTarget?.window ?: return null
+        val windowIdentity = snapshot.windowIdentityKey() ?: return null
+        val messageWindowIdentity = "${message.packageName}|windowId=${message.windowId}|generation=${message.generation}"
         return message.takeIf {
             runGeneration >= 0L && visitToken.isNotBlank() &&
                 snapshot.pageKind == ChatPageKind.CHAT_DETAIL_CANDIDATE &&
                 snapshot.packageName.isNotBlank() && snapshot.packageName == message.packageName &&
-                message == input && snapshot.windowIdentityKey() != null &&
+                message.windowId >= 0 && windowIdentity == messageWindowIdentity &&
                 snapshot.conversationIdentityKey() != null && !snapshot.nodeTreeProbeWalkIncomplete
         }
     }

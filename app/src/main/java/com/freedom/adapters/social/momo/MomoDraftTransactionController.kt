@@ -87,9 +87,6 @@ internal class MomoDraftTransactionController(
         } ?: false
     }
 
-    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
-        sendDraft(target, expectedText) {}
-
     override fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
@@ -100,9 +97,6 @@ internal class MomoDraftTransactionController(
         }
         if (!isCurrentDraftTarget(target)) {
             return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "CHAT_IDENTITY_CONFLICT")
-        }
-        if (target.packageName != targetPackage || activityClass() != target.activityClass) {
-            return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "CHAT_CONTEXT_CHANGED")
         }
         return try {
             // Use the target application's root so an auxiliary dialog/card window does not

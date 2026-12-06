@@ -109,14 +109,27 @@
 - 网络恢复后验证：`github.com` HTTP 200、`git fetch origin PP-DEV` 成功，`gh auth status`确认GitHub登录可用。此前常规Git连接被代理拒绝的问题已解除。设备仍NOT_RUN。
 - 标题缺失搜索仍因会话隔离而拒绝消费消息，不核销为支持；下一批为P2 B-03/B-09合并的收到招呼业务闭环，之后继续P2剩余项及P3—P6。
 
-## P2 B-03/B-09 收到招呼绑定读取职责合并批次（LOCAL_COMPLETE; PENDING_COMMIT）
+## P2 B-03/B-09 收到招呼绑定读取职责合并批次（COMMITTED; CI_PASS）
 
 - 基线：本地/远端PP-DEV `d4f8cdaa05e3de8d7ba8b65c7403652641b99c3a`；工作区此前干净。批次只涉及收到招呼已绑定详情的访问/读取准备、其共享证据调用及相应测试/结构检测。
 - B-03：新增运行时局部只读准备判定，要求同一个已存在binding对象、同一visit/run generation、收到招呼父任务当前租约、详情目标包、准确消息列表windowId/generation及完整安全扫描；临时缺失标题可保留同窗结构读取准备，显式冲突标题、错窗口/代次、行/visit变更、旧租约、恢复中及不完整/离屏扫描拒绝。已绑定访问不会仅因严格身份证据暂时缺失而重建/替换binding。
 - OCR终态、模型/草稿、联系人身份、发送、样本持久化、完成与安全返回仍使用原 `greetingBindingRejectReason` 完整比较；标题缺失时消息读取器与严格结果门禁均不允许进入OCR或业务计数。现有错ID、换行、跨代、租约失效、未确认发送、双样本和返回保护未迁移或删除。
 - B-09：运行时与测试改用 `AiReplyPageEvidence.kt` 唯一实现的 `chatHeaderMatchMode/collectChatWindowEvidence/verifyChatWindowEvidence`；实际移除 `ReceivedGreetingsChatEvidence.kt` 的三个转发方法。反向引用扫描对旧符号零命中。该文件仅保留仍有运行时多处生产消费者的 `hasOffscreenGreetingChatLocators`，不删除整文件。共享证据正负测试直接验证唯一实现。
-- 本地验证：`AiReplyObservationRuntimeTest`（230）、`ReceivedGreetingsGoldenClosureTest`（9）、`PrivateMessagesGoldenClosureTest`（48）共287 tests PASS；新增临时标题缺失用例证明只允许同一binding及同一消息窗口的结构准备，未触发OCR/草稿/样本/完成；现存late-OCR错行、ID、标题、窗口、租约及run generation拒绝用例保留且通过。架构unittest 311 PASS，`verify_boundaries.py` PASS（18条既有advisory），`git diff --check` PASS。APK/远端CI待本合并批提交后确认；设备NOT_RUN。
-- 差异：5个代码/测试/架构文件，+113/-35行，无新增文件；生产Kotlin文件 `AiReplyObservationRuntime.kt` +3,211 bytes、`ReceivedGreetingsChatEvidence.kt` -710 bytes，合计净增2,501 bytes，用于职责分离；3个只转发方法物理删除，offscreen locator保护保留。另有2个已授权治理检查点文件更新。尚未提交，本批后续按单一业务闭环原子提交。
+- 本地验证：`AiReplyObservationRuntimeTest`（230）、`ReceivedGreetingsGoldenClosureTest`（9）、`PrivateMessagesGoldenClosureTest`（48）共287 tests PASS；新增临时标题缺失用例证明只允许同一binding及同一消息窗口的结构准备，未触发OCR/草稿/样本/完成；现存late-OCR错行、ID、标题、窗口、租约及run generation拒绝用例保留且通过。架构unittest 311 PASS，`verify_boundaries.py` PASS（18条既有advisory），`git diff --check` PASS。APK与完整远端CI验证见提交记录；设备NOT_RUN。
+- 差异：5个代码/测试/架构文件，+113/-35行，无新增文件；生产Kotlin文件 `AiReplyObservationRuntime.kt` +3,211 bytes、`ReceivedGreetingsChatEvidence.kt` -710 bytes，合计净增2,501 bytes，用于职责分离；3个只转发方法物理删除，offscreen locator保护保留。另有2个已授权治理检查点文件更新，均与该批一并提交。
+- 原子提交并正常推送：`56388ce4831255219bbf5f63f41d0f0ca9f6db2a`。提交后本地HEAD、远端 `PP-DEV` 与七个目标文件回读一致，工作区干净。GitHub CI `47691934458` 完整SUCCESS：架构/动作安全/资源、六模块测试与手势/业务证据门禁、Freedom与OCR debug APK及适用签名均通过；CodeQL与发布按条件SKIPPED。设备NOT_RUN。
+
+## P2 私聊身份/发送与招呼卡片完整职责批次（COMMITTED; CI_PENDING）
+
+- 基线：`56388ce4831255219bbf5f63f41d0f0ca9f6db2a`，分支 `PP-DEV`；开始时工作区只含本批实施中差异，远端快进状态已核对。批次按私聊身份观察、消息/OCR/发送回执合同和招呼卡片入口调用链合并，覆盖 B-13/B-21/B-23/B-25；B-29 的页面指纹主体保持到 P4 按既有保护裁决处置。
+- B-13：适配器不再重复裁决卡片页Activity、树截断及双样本window/windowId；`MomoSayHiCardListTapPolicy.evaluate` 是结构/Activity/标签唯一owner。适配器仍检查window current；双样本目标路径/位置/矩形、扫描完整性、快照年龄、gesture context和提交前事务检查保留。架构测试新增单owner/保护项断言；既有错Activity、截断、缺失/重复标签、移动目标、换window及过期目标测试保留。
+- B-21：`ObservedPrivateChatIdentityTarget.sourceWindow` 可从完整同窗消息列表读取来源，不再要求输入框必有；仍按 `windowIdentityKey()` 对照消息窗、包/windowId/generation、detail身份、conversation、run/visit和完整树。缺输入框正例及已提供但错窗的输入目标负例新增；身份源不创建草稿/发送绑定。
+- B-23：`ChatMessagePort` 的结构读回退、丢请求有效性predicate的异步重载、丢 `confirmedBaselineObservationId` 的发送确认重载已从接口删除并改为显式实现合同；Momo仅保留真实结构读、predicate-aware异步读及5参数发送proof。`ChatDraftSendPort` 两参数兼容口和默认丢terminal callback的三参数桥接物理删除；`MomoSocialAdapter`/`MomoDraftTransactionController` 两参数转发物理删除，测试fake迁到带终态callback入口。结构fixture现独立返回无OCR执行结果但保留OCR目标几何；延迟OCR在交付时再次检查请求有效性，发送confirmation fake保留有效性predicate与baseline ID。已核查无生产双参数sendDraft和旧send-proof重载引用。
+- B-25：删去 `sendDraft` 中 `isCurrentDraftTarget` 后立即重复的同步包名/Activity判断；`isCurrentDraftTarget` 仍验证相同页面目标包、Activity、window和conversation title，根节点读取、异步执行/聚焦后复核及实际派发前安全复核均保留。
+- 测试适配保留业务断言：OCR调试logger独立正向单测继续验证正文转义/方向/去重和空结果；新增未绑定私聊不得发起OCR/不得记录OCR正文的门禁测试。此前依赖结构读兼容桥的deferred fake迁为显式结构与OCR分阶段回调；错误窗口、超时、重复回调、迟到结果、发送UNKNOWN及终态回执断言均保留。
+- 本地验证：`:business:test` 全量 1,074 tests PASS；`:app:testDebugUnitTest --tests MomoReceivedGreetingsProtectionTest --tests MomoIdentityProfileRecoveryTest` PASS（招呼卡片/身份保护）；`python3 -m unittest tools.architecture.test_entry_authorization` 41 tests PASS；`git diff --check` PASS。全量app/六模块CI及APK尚待本批提交后CI。设备NOT_RUN。
+- 改动文件共13个（生产5、测试6、治理2），无新增/删除文件。生产Kotlin实际差异 `+16/-73` 行、净 `-57` 行，五文件总字节由588,776降至585,822（净 `-2,954` 字节）；整体提交 `+288/-188` 行。生产退役包含ChatMessagePort的4个兼容/丢失合同默认桥接实现及2个旧send-proof重载、ChatDraftSendPort两参数抽象入口和Momo的2个两参数转发；另外迁移52处旧测试fake签名。单owner集中保留目标检查、必要fresh-window/dispatch时复核及发送/身份保护，未以代码净删替代安全核验。
+- 文件：`MomoDraftTransactionController.kt`、`MomoSocialAdapter.kt`、`RunDiagnosticsStabilityTest.kt`、`ChatDraftInputPort.kt`、`ChatMessagePort.kt`、`ChatSessionManagementPort.kt`、`AiReplyObservationRuntimeProtectionTest.kt`、`BusinessMessageSessionProtectionTest.kt`、`PrivateMessagesGoldenClosureTest.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`CHECKPOINT.md`、`EXECUTION-PLAN.md`、`test_entry_authorization.py`。原子提交 `d96776d41e542f3dee7a799a677d905d3f147b8b`，从 `56388ce4` 创建，当前仅待正常推送及该SHA完整CI。下一步跟踪CI同时准备P3关联业务代码；B-29保持未核销并进入P4。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 

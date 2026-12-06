@@ -4527,7 +4527,7 @@ class AiModelFailureDiagnosticsTest {
             backgroundExecutor = Executor { it.run() }, nowMillis = { 100L },
             chooseRandomInt = { min, _ -> min },
             sendPort = object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     if (text != expectedText) return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED)
                     sentTexts += expectedText
                     text = ""

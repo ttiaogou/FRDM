@@ -2397,10 +2397,7 @@ internal class MomoSocialAdapter(
             logSayHiCardListTapSkip(reason)
             return
         }
-        val latest = inspectSayHiCardListTapTarget(
-            expectedWindow = first.tree.window,
-            expectedWindowId = first.tree.windowId
-        )
+        val latest = inspectSayHiCardListTapTarget()
         if (latest !is SayHiCardListTapInspection.Ready) {
             val reason = (latest as SayHiCardListTapInspection.Rejected).reason
             logSayHiCardListTapSkip(reason)
@@ -2497,29 +2494,13 @@ internal class MomoSocialAdapter(
         }
     }
 
-    private fun inspectSayHiCardListTapTarget(
-        expectedWindow: WindowRef? = null,
-        expectedWindowId: Int? = null
-    ): SayHiCardListTapInspection {
+    private fun inspectSayHiCardListTapTarget(): SayHiCardListTapInspection {
         val tree = accessibilityGateway.inspectActiveWindow(
             TreeInspectionRequest(
                 maxNodes = NAVIGATION_EVIDENCE_MAX_NODES,
                 textCapture = NodeTextCapture.EPHEMERAL
             )
         ) ?: return SayHiCardListTapInspection.Rejected("ACTIVE_WINDOW_TREE_UNAVAILABLE")
-        if (tree.truncated) return SayHiCardListTapInspection.Rejected("ACCESSIBILITY_TREE_TRUNCATED")
-        if (tree.window.packageName != targetPackage ||
-            tree.window.activityClass != MomoSayHiPageContract.CARD_ACTIVITY
-        ) return SayHiCardListTapInspection.Rejected("PACKAGE_OR_ACTIVITY_MISMATCH")
-        if (expectedWindow != null && tree.window != expectedWindow) {
-            return SayHiCardListTapInspection.Rejected("WINDOW_CHANGED_BETWEEN_SNAPSHOTS")
-        }
-        if (expectedWindowId != null && tree.windowId != expectedWindowId) {
-            return SayHiCardListTapInspection.Rejected("WINDOW_ID_CHANGED_BETWEEN_SNAPSHOTS")
-        }
-        if (!accessibilityGateway.isWindowCurrent(tree.window)) {
-            return SayHiCardListTapInspection.Rejected("WINDOW_NOT_CURRENT")
-        }
         val metrics = runCatching { accessibilityGateway.displayMetrics() }.getOrNull()
             ?: return SayHiCardListTapInspection.Rejected("DISPLAY_METRICS_UNAVAILABLE")
         val decision = MomoSayHiCardListTapPolicy.evaluate(
@@ -2528,7 +2509,11 @@ internal class MomoSocialAdapter(
             screenHeight = metrics.heightPixels
         )
         return when (decision) {
-            is MomoSayHiCardListTapDecision.Ready -> SayHiCardListTapInspection.Ready(tree, metrics, decision)
+            is MomoSayHiCardListTapDecision.Ready -> {
+                if (!accessibilityGateway.isWindowCurrent(tree.window)) {
+                    SayHiCardListTapInspection.Rejected("WINDOW_NOT_CURRENT")
+                } else SayHiCardListTapInspection.Ready(tree, metrics, decision)
+            }
             is MomoSayHiCardListTapDecision.Rejected -> SayHiCardListTapInspection.Rejected(decision.reason)
         }
     }
@@ -7529,9 +7514,6 @@ internal class MomoSocialAdapter(
         observeInterception = interceptionTransaction::observe
     )
 
-    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
-        sendDraft(target, expectedText) {}
-
     override fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
@@ -9157,19 +9139,6 @@ internal class MomoSocialAdapter(
         isRequestCurrent: () -> Boolean,
         onResult: (ChatMessageBatch) -> Unit
     ) = readRecentMessagesWithOcr(page, limit, false, isRequestCurrent, null, onResult)
-
-    override fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot,
-        limit: Int,
-        onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesForSendConfirmationAsync(page, limit, { true }, onResult)
-
-    override fun readRecentMessagesForSendConfirmationAsync(
-        page: ChatPageSnapshot,
-        limit: Int,
-        isRequestCurrent: () -> Boolean,
-        onResult: (ChatMessageBatch) -> Unit
-    ) = readRecentMessagesForSendConfirmationAsync(page, limit, isRequestCurrent, null, onResult)
 
     override fun readRecentMessagesForSendConfirmationAsync(
         page: ChatPageSnapshot,

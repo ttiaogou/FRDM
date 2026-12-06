@@ -68,7 +68,7 @@ private class Input : ChatDraftInputPort {
 
 private class Send : ChatDraftSendPort {
     var calls = 0
-    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+    override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
         calls++
         return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
     }
@@ -1899,6 +1899,24 @@ class M01CDraftRecoveryTest {
         val port = object : ChatMessagePort {
             override fun readRecentMessages(page: ChatPageSnapshot, limit: Int): ChatMessageBatch =
                 error("pure stability test must not read or operate UI")
+
+            override fun readRecentMessagesStructureAsync(
+                page: ChatPageSnapshot, limit: Int, onResult: (ChatMessageBatch) -> Unit
+            ) = onResult(readRecentMessages(page, limit))
+
+            override fun readRecentMessagesAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                onResult: (ChatMessageBatch) -> Unit
+            ) {
+                if (isRequestCurrent()) onResult(readRecentMessages(page, limit))
+            }
+
+            override fun readRecentMessagesForSendConfirmationAsync(
+                page: ChatPageSnapshot, limit: Int, isRequestCurrent: () -> Boolean,
+                confirmedBaselineObservationId: String?, onResult: (ChatMessageBatch) -> Unit
+            ) {
+                if (isRequestCurrent()) onResult(readRecentMessages(page, limit))
+            }
         }
         val coordinator = ChatMessageReadCoordinator(scheduler, port, { true }, { null },
             { _, _, _ -> false }, { false }, { _, _, _ -> }, {}, {})
@@ -2120,7 +2138,7 @@ class VisibleDraftContextTest {
 class VisibleDraftFlowTest {
     private fun submittedSendPort(onSubmitted: () -> Unit = {}): ChatDraftSendPort =
         object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 onSubmitted()
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -2404,7 +2422,7 @@ class VisibleDraftFlowTest {
         for (taskId in listOf(AiDecisionTaskIds.PRIVATE_MESSAGES, AiDecisionTaskIds.RECEIVED_GREETINGS)) {
             var sent = 0
             val f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     sent++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -2672,7 +2690,7 @@ class VisibleDraftFlowTest {
         for (taskId in listOf(AiDecisionTaskIds.RECEIVED_GREETINGS, AiDecisionTaskIds.PRIVATE_MESSAGES)) {
             var sent = 0
             val f = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     sent++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -3061,7 +3079,7 @@ class VisibleDraftFlowTest {
             val tasks = TaskLedger()
             var initialSends = 0
             val first = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     initialSends++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -3086,7 +3104,7 @@ class VisibleDraftFlowTest {
 
             var repeatedSends = 0
             val restored = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     repeatedSends++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -3149,8 +3167,6 @@ class VisibleDraftFlowTest {
         var completed: (() -> Unit)? = null
         var submitted = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
-                ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
                                    onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 submitted++
@@ -3274,7 +3290,7 @@ class VisibleDraftFlowTest {
         val submitted = mutableListOf<String>()
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 submitted += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -3486,7 +3502,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit) =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
         }, segments, tasks)
         assertTrue(first.coordinator.generateVisibleDraft(first.batch, first.snapshot))
@@ -3495,7 +3511,7 @@ class VisibleDraftFlowTest {
         first.coordinator.resetForRuntimeReset()
         var replayed = 0
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 replayed++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -3618,7 +3634,7 @@ class VisibleDraftFlowTest {
         var sends = 0
         val tasks = TaskLedger()
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -3668,7 +3684,7 @@ class VisibleDraftFlowTest {
     @Test fun repeatedVerifiedFocusRejectionNeverLoopsOrResends() {
         var sends = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -3718,7 +3734,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 attempts++
                 return if (!buttonReady) ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
                 else ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -3751,7 +3767,7 @@ class VisibleDraftFlowTest {
     @Test fun changedComposerIsNeverOverwrittenOrSentDuringPendingRecovery() {
         var attempts = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 attempts++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
             }
@@ -3776,7 +3792,7 @@ class VisibleDraftFlowTest {
         val segments = SegmentLedger()
         val tasks = TaskLedger()
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 firstAttempts++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
             }
@@ -3789,7 +3805,7 @@ class VisibleDraftFlowTest {
 
         var resumedAttempts = 0
         val second = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 resumedAttempts++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -3811,7 +3827,7 @@ class VisibleDraftFlowTest {
         var secondReady = false
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 if (expectedText == "第二" && !secondReady) {
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
                 }
@@ -3856,7 +3872,7 @@ class VisibleDraftFlowTest {
         val sentTexts = mutableListOf<String>()
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sentTexts += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -3924,7 +3940,7 @@ class VisibleDraftFlowTest {
         val sentTexts = mutableListOf<String>()
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sentTexts += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -3964,7 +3980,7 @@ class VisibleDraftFlowTest {
         lateinit var f: Fixture
         val sentTexts = mutableListOf<String>()
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sentTexts += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -3999,7 +4015,7 @@ class VisibleDraftFlowTest {
         val sentTexts = mutableListOf<String>()
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sentTexts += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -4039,7 +4055,7 @@ class VisibleDraftFlowTest {
         val sentTexts = mutableListOf<String>()
         lateinit var f: Fixture
         f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sentTexts += expectedText
                 f.text = ""
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
@@ -4110,7 +4126,7 @@ class VisibleDraftFlowTest {
         val tasks = TaskLedger()
         var firstAttempts = 0
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 firstAttempts++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_CONTROL_NOT_FOUND, "SEND_CONTROL_NOT_READY")
             }
@@ -4123,7 +4139,7 @@ class VisibleDraftFlowTest {
 
         var attempted = false
         val second = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 attempted = true
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4160,8 +4176,6 @@ class VisibleDraftFlowTest {
         lateinit var completed: () -> Unit
         val ledger = SegmentLedger()
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
-                error("Completion-capable send port must be used")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
                 onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends++
@@ -4194,8 +4208,6 @@ class VisibleDraftFlowTest {
     @Test fun platformCompletionAfterRuntimeResetCannotRequestObservation() {
         lateinit var completed: () -> Unit
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
-                error("Completion-capable send port must be used")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
                 onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 completed = { onGestureResult(com.freedom.core.accessibility.gesture.GestureExecutionResult(
@@ -4215,7 +4227,7 @@ class VisibleDraftFlowTest {
 
     @Test fun returnGateOpensOnlyAfterNewOutgoingBubbleConfirmsSend() {
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit) =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
         })
         assertTrue(f.coordinator.generateVisibleDraft(f.batch, f.snapshot))
@@ -4237,8 +4249,6 @@ class VisibleDraftFlowTest {
         var submitted = 0
         lateinit var completed: () -> Unit
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
-                error("completion capable send port required")
             override fun sendDraft(target: ChatDraftInputTarget, expectedText: String,
                 onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 submitted++
@@ -4286,7 +4296,7 @@ class VisibleDraftFlowTest {
 
         var replayed = 0
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 replayed++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4325,7 +4335,7 @@ class VisibleDraftFlowTest {
             val tasks = TaskLedger()
             var submitted = 0
             val first = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     submitted++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -4349,7 +4359,7 @@ class VisibleDraftFlowTest {
 
             var replayed = 0
             val restored = Fixture(object : ChatDraftSendPort {
-                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+                override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                     replayed++
                     return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
                 }
@@ -4395,7 +4405,7 @@ class VisibleDraftFlowTest {
             ChatMessageType.TEXT, "你好呀", ScreenRect(0, 0, 100, 9),
             DirectionEvidence.LAYOUT_ID_AND_HIERARCHY, MessageContentQuality.VERIFIED)
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String) =
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit) =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
         }, segments, tasks)
         val initial = first.batch.copy(messages = first.batch.messages + listOf(old))
@@ -4407,7 +4417,7 @@ class VisibleDraftFlowTest {
 
         var repeated = 0
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 repeated++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4458,7 +4468,7 @@ class VisibleDraftFlowTest {
         val tasks = TaskLedger()
         val sends = mutableListOf<String>()
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends.add(expectedText)
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4471,7 +4481,7 @@ class VisibleDraftFlowTest {
         first.coordinator.resetForRuntimeReset()
 
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends.add(expectedText)
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4523,7 +4533,7 @@ class VisibleDraftFlowTest {
         }
         var sends = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 sends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4584,7 +4594,7 @@ class VisibleDraftFlowTest {
 
     @Test fun modelWaitAndSubmittedSendNeverProducePreSendFailureEvent() {
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
         }, SegmentLedger(), TaskLedger())
         f.modelOutput = """{"action":"WAIT","reason":"SAFETY","draft":null}"""
@@ -4593,7 +4603,7 @@ class VisibleDraftFlowTest {
         assertEquals(0, f.preSendFailures.size)
         // A distinct request is used for the sending example.
         val sending = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult =
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult =
                 ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
         }, SegmentLedger(), TaskLedger())
         assertTrue(sending.coordinator.generateVisibleDraft(sending.batch, sending.snapshot))
@@ -4610,7 +4620,7 @@ class VisibleDraftFlowTest {
         val tasks = TaskLedger()
         var originalSends = 0
         val first = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 originalSends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4624,7 +4634,7 @@ class VisibleDraftFlowTest {
 
         var replayed = 0
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 replayed++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4669,7 +4679,7 @@ class VisibleDraftFlowTest {
         first.coordinator.resetForRuntimeReset()
         var resent = 0
         val restored = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 resent++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4788,7 +4798,7 @@ class VisibleDraftFlowTest {
     @Test fun conservativeFallbackOnlyCreatesSendPendingAfterPlatformAcceptsSend() {
         var acceptedSends = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 acceptedSends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_SUBMITTED)
             }
@@ -4805,7 +4815,7 @@ class VisibleDraftFlowTest {
     @Test fun conservativeFallbackSendRejectionDoesNotCreateConfirmedReplyFact() {
         var attemptedSends = 0
         val f = Fixture(object : ChatDraftSendPort {
-            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult {
+            override fun sendDraft(target: ChatDraftInputTarget, expectedText: String, @Suppress("UNUSED_PARAMETER") onGestureResult: (com.freedom.core.accessibility.gesture.GestureExecutionResult) -> Unit): ChatDraftInputResult {
                 attemptedSends++
                 return ChatDraftInputResult(ChatDraftInputStatus.SEND_PRECONDITION_FAILED, "TEST_REJECTED")
             }

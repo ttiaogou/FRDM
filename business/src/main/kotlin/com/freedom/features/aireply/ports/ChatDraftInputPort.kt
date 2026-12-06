@@ -62,13 +62,12 @@ interface ChatDraftInputPort {
 
 /** Sends only a freshly validated, unchanged draft through the shared screen-gesture channel. */
 interface ChatDraftSendPort {
-    fun sendDraft(target: ChatDraftInputTarget, expectedText: String): ChatDraftInputResult
-
     /** Terminal action evidence distinguishes definite non-dispatch from possible dispatch.
-     * It never proves a sent message. A queued result must set awaitsTerminalGestureResult. */
+     * It never proves a sent message. A queued result must set awaitsTerminalGestureResult.
+     * Every implementation must accept and handle the callback explicitly. */
     fun sendDraft(
         target: ChatDraftInputTarget,
         expectedText: String,
         onGestureResult: (GestureExecutionResult) -> Unit
-    ): ChatDraftInputResult = sendDraft(target, expectedText)
+    ): ChatDraftInputResult
 }
