@@ -32,10 +32,10 @@
 ## P0/B9 全仓候选符号反查增量（IN_PROGRESS，2026-12-06）
 
 - 接续核验：本地 `PP-DEV`、`origin/PP-DEV` 与 GitHub 远端分支均为 `26cefa0ab848cf75d49cbd1865e2e57a03991559`；工作区在本次检查前干净。该检查点提交的 CI `47659379623` 已 SUCCESS：架构/资源检查、完整 Gradle 测试及结果门禁、Freedom/OCR 两 APK 构建及适用签名检查成功；CodeQL/发布按 workflow 条件跳过。此 CI 不证明未施工的 HTA 行为或真机结果。
-- 按执行计划 §5 从 51 项条目提取了 60 个代码标识候选，在当前所有 Git 跟踪 Kotlin/Java/AIDL/XML/KTS/Gradle 文件中建立一次性词法反查表（临时证据 `/tmp/hta-p0-b-symbol-locations.tsv` 与 `/tmp/hta-p0-plan-identifiers.txt`，未纳入仓库）。57 个候选有源码引用。此索引可定位定义、生产/测试及部分构建引用，包含注释/类型等词法命中；必须逐个回读真实声明和调用上下文，不能把零命中或文本计数当作无引用证明。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
+- 早期候选提取使用 Unicode `\b`，会漏掉直接邻接中文的源码标识符，原 `/tmp/hta-p0-b-symbol-locations.tsv` 的60/57计数已废弃、不用于裁决。改用 ASCII 标识符边界重扫执行计划 §5，生成 `/tmp/hta-p0-b51-map-ascii.tsv`：51项均有对应记录，124个候选词在当前跟踪树逐条定位。候选含部分通用类型名称，不等同124项不同旧实现；该索引可导航定义、生产/测试及部分构建引用，含注释和类型词法命中，须逐项回读真实调用上下文。常用复核命令：`git grep -n -w '<symbol>' HEAD -- '*.kt' '*.java' '*.xml' '*.aidl' '*.kts'`，随后核对 import/alias、override、函数引用、构造/DI、Manifest/AIDL/XML、测试 fixture、字符串/序列化和 Gradle sourceSets。
 - 索引已具体确认若干候选并与实际接线核对：`SocialBrowsePort.inspectFeedReturn` 只有接口 `business/src/main/kotlin/com/freedom/features/accountbrowse/ports/SocialBrowsePort.kt:257` 与 override `app/src/main/java/com/freedom/adapters/social/momo/MomoSocialAdapter.kt:1508` 两个代码引用；目前仍须完整核对替代调用链和外部合同后才可退役。`TaskPolicy` 实际生产消费点在 `AiReplyDraftCoordinator`，两个策略和 registry 仍在生产接线；条目中拟退役成员不得外推成删除整个策略体系。`AndroidGestureDispatcher` 由 `AndroidAccessibilityGateway` 建立为实际平台实现，`GestureExecutionCoordinator` 是队列/租约事实消费方，不能只用 Runtime 测试代替平台段验证。B-08/B-15 的 adapter hook、实际 `RunSessionCoordinator` 服务连接路由及“不调用 adapter connected hook”的保护断言已在上文逐项记录。
 - B-23 的接口和真实生产消费者复核仍按实际接口类型处理：消息阶段接口由 `ChatMessageReadCoordinator` 消费；三参数发送确认回调由 `AiReplyDraftCoordinator` → `ChatDraftSendPort` 消费，不能按执行计划中的旧名误删 `ChatDraftInputPort`。B-27 旧方法虽有测试使用，仍需在等效迁移并保留错误窗口/重复项/截断树/选择数/目标新鲜性保护后再处置。B-36/B-50 继续保留IPC/数据兼容边界；B-48 选择器整文件和 B-51 每个 drawable 都受单独整文件删除门禁，当前未删除。
-- 本轮没有生产、测试、构建或规范修改；没有删除符号、没有改变任何门禁。P0 仍未达退出条件：463 个文件中 249 个 FULL_TEXT 项仍缺必要调用/职责闭环、213 个 PARTIAL 项仍缺全文或必要引用、51 项的每条旧符号与所有 caller/替代宿主/兼容合同/正负证据尚未全部组成可核销闭环。不得开始 P1。下一步按同一树索引的符号调用图及逐文件清单分组回读剩余生产/测试/注册调用链，逐项补齐具体处置和证据，再核验 P0 退出门槛。
+- 本轮没有生产、测试、构建或规范修改；没有删除符号、没有改变任何门禁。P0 仍未达退出条件：463 个文件中 249 个 FULL_TEXT 项仍缺必要调用/职责闭环、213 个 PARTIAL 项仍缺全文或必要引用、51 项的每条旧符号与所有 caller/替代宿主/兼容合同/正负证据尚未全部组成可核销闭环。36个STG对象及ST-G01—11现已逐项映射到HTA批次，但均未因此核销。不得开始 P1。下一步按同一树索引的符号调用图及逐文件清单分组回读剩余生产/测试/注册调用链，逐项补齐具体处置和证据，再核验 P0 退出门槛。
 - 全量词法符号索引已生成于临时路径 `/tmp/hta-p0-reverse-symbol-index.jsonl.gz`，覆盖当前跟踪的519个 Kotlin/Java/AIDL/XML/KTS/Gradle文件，索引30,207个标识符、23,079个生产/接口/配置声明及其代码引用位置，压缩体积3,977,064字节；同时保留 HTA 条目候选引用表 `/tmp/hta-p0-b-target-references.tsv`。该索引是固定当前树的一次性反查输入，不提交仓库。它提供逐词法声明/引用定位，不是Kotlin编译器解析结果；仍需逐符号回读解决同名重载、扩展函数/别名、动态字符串、反射、生成/构建与外部合同语义。不能按索引零命中裁定退役。
 - 按索引核对了 B-51 的资源测试与构建治理引用：六个 `ic_floating_*.xml` 无生产资源调用，但 `tools/architecture/test_observability.py:831`、`test_lifecycle_recovery.py:1265–1276` 对菜单不再使用这些资源有显式断言，`pp_r00_freeze.json` 仍登记文件身份。它们因整文件删除需单独授权而暂 KEEP/BLOCKED，不得称为已删除；这些架构负例不赋予运行时职责。Workflow `android-build.yml` 的实际门禁为边界 unittest 与 `verify_boundaries.py`、business/core/gesture-core/gesture-runtime/app/ocr-plugin 六个测试任务及结果门禁、Freedom/OCR 两APK构建/适用签名检查；`gesture-android` 没有独立Gradle test source set，不能把 coordinator 测试等同真实平台段测试。
 - 进度检查点提交 `61f687b0852cbdb734de59c8d48e204841cb86bc` 已推送到 `PP-DEV`，远端回读一致；Freedom CI `47659994350` SUCCESS（架构/资源、六个Gradle测试及结果门禁、两APK构建和适用签名均成功；CodeQL/发布按条件跳过）。该只含检查点文档的CI不证明源码审查退出、HTA行为或真机。
@@ -83,5 +83,29 @@
 | 35 恢复 | P1/P5 | 正常/恢复准入边界 P1；剩余旧链复核 P5 |
 | 36 手势 | P1/P4/P6 | 执行安全 P1；子事务消费 P4；集中退化/设备验收 P6 |
 
-状态仍为“已映射、未逐项核销”。P0 后续还需给每项补实际当前 callers、权威宿主、保留的安全事实、迁移或BLOCKED条件及测试依据，并将 ST-G01—11 与 HTA B-01—51/施工批次建立逐项对应。
+状态仍为“已映射、未逐项核销”。P0 后续还需给每项补实际当前 callers、权威宿主、保留的安全事实、迁移或BLOCKED条件及测试依据；ST-G01—11 与36对象的批次映射已列在本检查点，但尚未通过逐项语义和测试核验。
+
+### ST-G01—G11 → HTA 编号/批次映射（仅映射，不核销）
+
+| STG问题 | HTA编号与批次映射 |
+|---|---|
+| ST-G01 资料页识别/ID自证门槛 | B-01/B-10/B-12；P1/P2/P3 |
+| ST-G02 资料ID采集平行执行链 | B-10/B-12；P3 |
+| ST-G03 招呼入口卡片重复准入 | B-13；P2 |
+| ST-G04 聊天详情重复指纹 | B-05；P2 |
+| ST-G05 私聊正常接管与局部readiness耦合 | B-01/B-04；P1/P2 |
+| ST-G06 招呼阅读/身份绑定/回调耦合 | B-02/B-03/B-09；P2 |
+| ST-G07 附近动态数量未知按原规则返回 | B-10；P3（KEEP原规则） |
+| ST-G08 正常动态子页被异常恢复稳定样本阻断 | B-06/B-29；P1/P4 |
+| ST-G09 读取、窗口与内容评分职责混合 | B-20/B-28/B-34；P4 |
+| ST-G10 普通/图片/视频局部身份与Activity耦合 | B-06/B-29；P1/P4 |
+| ST-G11 附近入口导航ticket/Activity匹配脱节 | B-07/B-14/B-26；P1/P3 |
+
+编号映射从 STG 与 HTA 执行计划原条目建立，尚未替代当前调用链回读、逐项最终处置或验收。若回读发现责任归属与映射不符，更新实际证据和映射，不改稳定编号。
+
+### B-38 / B-42 当前树调用链增量（均待施工/退役验收）
+
+- B-38 `NodeSelector.matches` 实际搜索消费者为 `NodeTreeIndex.kt:249` 与 `NodeLocatorCandidateBuilder.kt:97,213`；诊断消费者 `NodeSelectorExplainer.kt:43` 经 `NodeSelector.criteria()` 收集逐条件 matched/cumulative/near-miss，而 `MomoSayHiAccessibilityInspector.kt:214` 以该结果输出只读诊断。`matches` 是短路布尔路径，`criteria` 是需完整逐条件计数的诊断路径，不是纯重复可直接删一份。测试 `NodeQueryProtectionTest.kt:399–417` 对常见捕获/未捕获文本保护两者等价；仍需覆盖所有字段、anyOf/noneOf、短路/查询预算及诊断统计，P5只能抽取共享逐字段谓词且保留各自遍历/输出合同，不合并diagnostic scan与生产查找。
+- B-42 `MomoChatSampleArchiveDataStore.packageVerifiedArchive` 唯一正常封存生产接线到 `MomoChatSampleArchivePackager.packageVerifiedArchive`；同一DataStore的 `recoverPendingRuns` 到 `SessionSampleArchiveRecovery.recoverPendingRuns` 是异常恢复生产接线。两个 writer 都进行manifest目录校验、磁盘空间检查、递归写ZIP及封存完整性核验，但生命周期不同：正常路径直接发布目标ZIP并失败删除；恢复路径写临时ZIP、备份/原子替换、重验后才删原目录并清owner marker，还处理先前已发布archive与活动run。结论为 P5 复用底层目录写入/校验事实候选，保留各自事务外壳、owner marker、备份/恢复及原始目录清理次序，不删除两个有效入口。现有 `RunDiagnosticsStabilityTest.kt` 的 `SessionSampleArchiveIntegrityTest` 与 `SessionSampleArchiveRecoveryTest` 验证共享manifest/完整性、旧进程、近期unowned、已发布ZIP和恢复清理；正常`packageVerifiedArchive`直接成功闭环覆盖仍须确认。
+- 最新映射提交 `634382912ebd758f88eace05fbadad2a9ebf1e1c` 已推送且远端回读一致；Freedom CI `47660571901` SUCCESS，架构/资源、六个测试任务/结果门禁、两APK及适用签名成功，CodeQL/发布按条件跳过。此CI验证当前提交，不改变P0审计未完成结论。
 - 本文件为专项滚动接续入口，不替代 docs/audits 下治理四件套；实际施工时按现行治理规则更新权威台账，避免另立长期平行账本。
