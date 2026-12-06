@@ -1,13 +1,10 @@
 package com.freedom.data.samples
 
-import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /**
  * Recovers unfinished sample-run directories left by a process death. A small owner marker
@@ -188,19 +185,12 @@ internal object SessionSampleArchiveRecovery {
         val sourceBytes = snapshot.files.sumOf { it.sizeBytes } + snapshot.manifestSizeBytes
         check(sourceBytes <= runsDirectory.usableSpace) { "SAMPLE_RECOVERY_SEAL_SPACE_UNAVAILABLE" }
         try {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(temporaryZip))).use { output ->
-            directory.walkTopDown().filter(File::isFile).forEach { file ->
-                val entryName = file.relativeTo(directory).invariantSeparatorsPath
-                output.putNextEntry(ZipEntry(entryName))
-                file.inputStream().use { it.copyTo(output) }
-                output.closeEntry()
+            SessionSampleArchiveIntegrity.writeDirectoryZip(directory, temporaryZip)
+            check(temporaryZip.isFile && temporaryZip.length() > 0L) { "恢复 ZIP 为空" }
+            val temporaryVerification = SessionSampleArchiveIntegrity.verifyZip(temporaryZip, snapshot)
+            check(temporaryVerification.valid) {
+                "恢复 ZIP 完整性检查失败：${temporaryVerification.errors.joinToString("；")}"
             }
-        }
-        check(temporaryZip.isFile && temporaryZip.length() > 0L) { "恢复 ZIP 为空" }
-        val temporaryVerification = SessionSampleArchiveIntegrity.verifyZip(temporaryZip, snapshot)
-        check(temporaryVerification.valid) {
-            "恢复 ZIP 完整性检查失败：${temporaryVerification.errors.joinToString("；")}"
-        }
 
         val backup = File(runsDirectory, "$runId.previous.bak")
         if (backup.exists() && !backup.delete()) error("无法清理旧 ZIP 备份")

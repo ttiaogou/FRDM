@@ -1,11 +1,14 @@
 package com.freedom.data.samples
 
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /**
  * Builds and verifies the file-level inventory for one sealed AI observation run.
@@ -35,6 +38,19 @@ internal object SessionSampleArchiveIntegrity {
         val checkedFileCount: Int,
         val errors: List<String>
     )
+
+    /** Shared deterministic file walk used by normal sealing and interrupted-run recovery. */
+    fun writeDirectoryZip(runDirectory: File, destination: File) {
+        require(runDirectory.isDirectory) { "采集目录不存在" }
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(destination))).use { output ->
+            runDirectory.walkTopDown().filter(File::isFile).forEach { file ->
+                val entryName = file.relativeTo(runDirectory).invariantSeparatorsPath
+                output.putNextEntry(ZipEntry(entryName))
+                file.inputStream().use { it.copyTo(output) }
+                output.closeEntry()
+            }
+        }
+    }
 
     fun writeManifest(
         runDirectory: File,

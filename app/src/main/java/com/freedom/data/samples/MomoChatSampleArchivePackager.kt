@@ -1,10 +1,6 @@
 package com.freedom.data.samples
 
-import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 /** Seals a completed sample directory into a manifest-verified ZIP archive. */
 internal object MomoChatSampleArchivePackager {
@@ -31,19 +27,12 @@ internal object MomoChatSampleArchivePackager {
         check(sourceBytes <= runDirectory.parentFile.usableSpace) { "SAMPLE_SEAL_SPACE_UNAVAILABLE" }
         var committed = false
         try {
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(zip))).use { output ->
-            runDirectory.walkTopDown().filter(File::isFile).forEach { file ->
-                val entryName = file.relativeTo(runDirectory).invariantSeparatorsPath
-                output.putNextEntry(ZipEntry(entryName))
-                file.inputStream().use { it.copyTo(output) }
-                output.closeEntry()
+            SessionSampleArchiveIntegrity.writeDirectoryZip(runDirectory, zip)
+            check(zip.isFile && zip.length() > 0L) { "样本 ZIP 为空" }
+            val zipVerification = SessionSampleArchiveIntegrity.verifyZip(zip, snapshot)
+            check(zipVerification.valid) {
+                "采集 ZIP 完整性检查失败：${zipVerification.errors.joinToString("；")}"
             }
-        }
-        check(zip.isFile && zip.length() > 0L) { "样本 ZIP 为空" }
-        val zipVerification = SessionSampleArchiveIntegrity.verifyZip(zip, snapshot)
-        check(zipVerification.valid) {
-            "采集 ZIP 完整性检查失败：${zipVerification.errors.joinToString("；")}"
-        }
             committed = true
             return zip
         } finally {

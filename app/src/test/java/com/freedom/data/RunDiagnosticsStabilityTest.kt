@@ -23,6 +23,7 @@ import com.freedom.core.accessibility.api.NodeTextCapture
 import com.freedom.core.accessibility.api.ScreenRect
 import com.freedom.core.accessibility.api.WindowRef
 import com.freedom.data.samples.SessionSampleArchiveIntegrity
+import com.freedom.data.samples.MomoChatSampleArchivePackager
 import java.nio.file.Files
 import org.junit.Assert.assertFalse
 import com.freedom.adapters.social.momo.*
@@ -4652,6 +4653,32 @@ class MomoReceivedGreetingsAdmissionDiagnosticTest {
 
 class SessionSampleArchiveIntegrityTest {
     @Test
+    fun normalPackagerPublishesAReadBackVerifiedZipAndRetainsItsSourceDirectory() {
+        val root = Files.createTempDirectory("freedom-normal-sample-seal").toFile()
+        try {
+            val run = File(root, "run-normal").apply { mkdirs() }
+            File(run, "run.jsonl").writeText("{\"event\":\"run_finished\"}\n")
+            File(run, "run_manifest.json").writeText("{\"schemaVersion\":3}")
+
+            val archive = MomoChatSampleArchivePackager.packageVerifiedArchive(
+                runDirectory = run,
+                finishedAtEpochMs = 1_234L,
+                warnings = emptyList()
+            )
+
+            assertTrue(archive.isFile)
+            assertTrue(run.isDirectory)
+            assertTrue(SessionSampleArchiveIntegrity.verifyZipAgainstEmbeddedManifest(archive).valid)
+            ZipFile(archive).use { zip ->
+                assertNotNull(zip.getEntry("run.jsonl"))
+                assertNotNull(zip.getEntry(SessionSampleArchiveIntegrity.MANIFEST_NAME))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun writesCoverageAndHashesThenVerifiesDirectoryAndZip() {
         val root = Files.createTempDirectory("freedom-archive-integrity").toFile()
         try {
@@ -4677,14 +4704,7 @@ class SessionSampleArchiveIntegrityTest {
             assertEquals(4, snapshot.files.size)
 
             val zip = File(root, "run-1.zip")
-            ZipOutputStream(zip.outputStream()).use { output ->
-                run.walkTopDown().filter(File::isFile).forEach { file ->
-                    val name = file.relativeTo(run).invariantSeparatorsPath
-                    output.putNextEntry(ZipEntry(name))
-                    file.inputStream().use { it.copyTo(output) }
-                    output.closeEntry()
-                }
-            }
+            SessionSampleArchiveIntegrity.writeDirectoryZip(run, zip)
             assertTrue(SessionSampleArchiveIntegrity.verifyZip(zip, snapshot).valid)
             assertTrue(SessionSampleArchiveIntegrity.verifyZipAgainstEmbeddedManifest(zip).valid)
 
@@ -4848,14 +4868,7 @@ class SessionSampleArchiveRecoveryTest {
             val run = createRun(runs, runId)
             val snapshot = SessionSampleArchiveIntegrity.writeManifest(run, runId, 4_000L, emptyList())
             val zip = File(runs, "$runId.zip")
-            java.util.zip.ZipOutputStream(zip.outputStream()).use { output ->
-                run.walkTopDown().filter(File::isFile).forEach { file ->
-                    val name = file.relativeTo(run).invariantSeparatorsPath
-                    output.putNextEntry(java.util.zip.ZipEntry(name))
-                    file.inputStream().use { it.copyTo(output) }
-                    output.closeEntry()
-                }
-            }
+            SessionSampleArchiveIntegrity.writeDirectoryZip(run, zip)
             assertTrue(SessionSampleArchiveIntegrity.verifyZipAgainstEmbeddedManifest(zip).valid)
             File(runs, ".$runId.active.json").writeText(
                 "{\"runId\":\"$runId\",\"ownerProcessToken\":\"dead-process-token\"}"

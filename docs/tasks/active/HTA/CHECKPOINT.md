@@ -755,9 +755,18 @@
 
 ## P5 批次 3：共享节点选择字段谓词、保留双执行合同（B-38）
 
-- 状态：实现、完整`:core:test`及边界检测通过，待本批原子提交及对应CI。
+- 状态：已提交并推送 `7a8c9a5f75725bad21380141993191c62d4be872`；`:core:test`及边界检测通过，提交SHA对应完整CI待确认。
 - 定向核查：生产短路查找由`NodeTreeIndex`、`NodeLocatorCandidateBuilder`消费；完整逐字段matched/cumulative/near-miss诊断由`NodeSelectorExplainer`消费，经`criteria()`生成。二者遍历、预算、输出与短路/统计语义有意不同，未合并诊断与查询执行器。
 - 共享与保护：在既有`NodeSelector`中将所有原子字段比较收敛为单一内联谓词，`matches`仍以原字段顺序`&&`短路；`criteria()`保留原字段标签、顺序、完整逐条件计数和anyOf/noneOf诊断。内联谓词避免增加逐节点函数调用和匹配期对象分配，不改变selector规范、查询预算或结果顺序。
 - 测试：新增表驱动合同覆盖所有字段（含新增平台属性、bounds/depth/childCount）以及anyOf/noneOf，逐项比较生产短路路径和诊断谓词结果；既有未捕获/读取失败字段负例、anyOf/noneOf、预算和步骤统计保护保留。`:core:test`通过，`verify_boundaries.py`和`git diff --check`通过。
 - 差异：2个既有core文件，源码与测试合计`+203/-118`行；新增1个完整字段等价测试，无新增文件。净行数增加来自唯一谓词定义与全字段回归，不是新增筛选行为；两个生产消费者保持原执行合同。
-- 下一位置：继续P5 archive封存闭环B-42；随后处理B-37/41/43/44/45与既定KEEP/BLOCKED项，再进入P6。
+- 下一位置：B-42归档封存闭环已在工作区完成；随后处理B-37/41/43/44/45与既定KEEP/BLOCKED项，再进入P6。
+
+## P5 批次 4：共享归档ZIP写入底层事实，保留封存与恢复事务（B-42）
+
+- 状态：正常封存及恢复目标测试通过，待本批原子提交及对应CI。
+- 定向核查：正常`MomoChatSampleArchivePackager.packageVerifiedArchive`和恢复`SessionSampleArchiveRecovery.sealInterruptedDirectory`存在重复逐文件ZipOutputStream遍历/写入及完整性回读；分别由DataStore正常结束路径和启动恢复路径消费。两者生命周期不同，不能合并业务封装。
+- 迁移：将唯一ZIP目录遍历/写入事实放入既有`SessionSampleArchiveIntegrity.writeDirectoryZip`。两个owner仍分别负责manifest创建/验证、空间预算、目标/临时ZIP清理、恢复标记/事件、临时ZIP回读、损坏旧档备份、原子替换与rollback、最终回读、源目录及owner marker删除。校验失败或恢复异常时源目录保留合同未变。
+- 测试：新增正常`MomoChatSampleArchivePackager`闭环，验证最终ZIP嵌入清单可读回且源目录保留；完整性和恢复样本测试改用共享ZIP writer，篡改负例仍由独立构造损坏ZIP验证。现有中断恢复、活动owner、近期unowned、损坏档备份/回滚、最终校验及失败不清源断言保留。`:app:testDebugUnitTest --tests SessionSampleArchiveIntegrityTest --tests SessionSampleArchiveRecoveryTest`通过，`git diff --check`通过。
+- 差异：4个既有文件`+55/-47`行，无新增文件；删除两处重复ZipOutputStream遍历，新增一个共享无状态writer和正常路径回读测试，没有共享任何生命周期状态。
+- 下一位置：继续P5任务策略剩余无权威归属的候选裁决与诊断/事件条目，然后进入P6集中退化、全量回归、APK构建、最终SHA CI及真机待验清单。
