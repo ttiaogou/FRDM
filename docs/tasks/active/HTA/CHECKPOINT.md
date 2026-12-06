@@ -60,6 +60,15 @@
 - 实际提交差异：8文件，+74/-76行；含3个生产Kotlin文件、1个runtime测试、2个架构检测/结构测试和2个治理记录文件。生产Kotlin合计77,433→74,993字节（-2,440），未新增生产文件。旧代码退役清单：`GestureExecutionPort` 2/3/4参数入口及3/4参数默认转发REMOVED；Gateway/Android dispatcher各3个兼容重载REMOVED；唯一5参数入口与平台dispatcher保留。无手势算法、release逻辑或生产安全门禁删除。
 - 下一步：继续P1剩余B-14/B-22/B-26/B-32等适用项；本批设备验收不核销。
 
+## P2 B-47 共享文本归一化（IN_PROGRESS；基线 `3a924abb2599decc64787a334d1d7ade1ec61b97`）
+
+- 已定向核验 B-47 生产调用：`MomoChatMessageReader.kt:811` 对 `MomoChatUiTextFilter` 精确标签匹配和 `MomoChatMessageTextEvidencePolicy` 宽泛证据匹配使用 OR；formal body 安全分支在 `MomoChatMessageTextEvidencePolicy.kt:190`。二者有意保留不同匹配语义，不把 Reader 双路或 contains 升格为正文通用过滤。
+- 本批修改：两处原各自构造相同归一化正则，现共用 `MomoChatUiTextFilter.normalizeUiText`；重复词表由正文证据策略引用权威公共词表。精确 Filter 的额外“通过敲敲向你打招呼”保留为独立精确词项，不污染宽泛词表。测试新增归一化一致性、exact/broad差异、敲敲标签差异及 formal body“发送/图片”正文保护。
+- 旧代码处置：重复正则与重复 common词表 `REMOVED`；两种匹配模式、Reader双消费和正式正文保护 `KEEP`（分别承担 UI 精确标签清理与宽泛结构噪声分类）。无需新增生产文件；Reader 第811行未改。
+- 本地验证：`python3 -m unittest discover -s tools/architecture -p 'test_*.py'` PASS（311）；`python3 tools/architecture/verify_boundaries.py --root . --show-advisories` PASS。`git diff --check` PASS。Kotlin定向测试及 Gradle app tests 未运行：仓库无 `gradlew`，环境未安装 `gradle` 且 `ANDROID_HOME/ANDROID_SDK_ROOT` 未配置。单独运行 `verify_business_results.py` 因不存在本地Gradle结果XML而按门禁设计报告未执行 suites；这不是测试通过证据。提交后的CI负责完整六模块测试及APK构建。
+- 变更统计（代码部分、提交前）：2个生产Kotlin文件与1个既有测试文件，+34/-12行；未新增/删除文件。生产变更仅在 Momo adapter 内共享一个归一化实现和 common词集，没有跨模块职责变化。
+- 下一步：完成本批 diff/编码回读，原子提交到 PP-DEV，正常推送并等待此SHA完整CI；随后连续进入 P2剩余B-01/02/03/05/09/13/21/23/25/29及其必要闭环。
+
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
 > 2026-12-06 用户后续指令将本节状态调整为 **ENDED_AS_INDEPENDENT_STAGE; AUDIT_ITEMS_RETAINED**。本节下方历史证据继续有效；未完成项不核销，仅供对应代码施工前定向使用。

@@ -83,6 +83,12 @@ B-49｜P5｜条件RETIRE_UNUSED：OcrPluginInstaller.downloadLatestPluginApk及�
 B-50｜P5｜KEEP：LegacyRunModeMigration.removeObsoleteSelection、TaskLaunchParametersStore旧设置/URI迁移、EncryptedAiModelConfigurationRepository旧codec、旧个性化值读取 → 当前升级合同，除非明确停止旧版本兼容授权不删。验：旧配置升级、用户数据/默认值与持久安全不变。
 B-51｜P5｜条件RETIRE_UNUSED：ic_floating_capture/clear/close/hierarchy/logs/more.xml → 现行浮窗资源；查R.drawable、XML别名、manifest、动态getIdentifier、打包/主题；无引用后列整文件删除授权，不因小资源偏离主链。验：实际菜单、人工检查、导出、图标主题不变。
 
+### 滚动施工记录（2026-12-06）
+
+- 用户后续授权：独立 P0/B9 审计阶段已结束，剩余引用核查下沉至实际施工条目；保留全部原审计成果及未核销标记，不再做全仓补审或纯审计提交。详见 `CHECKPOINT.md` 最新批次。
+- 当前起始/完成基线及提交、CI按 `CHECKPOINT.md` 逐批记录；不得用此滚动摘要替代原计划§2—§8的保护与最终门禁。
+- P2 B-47 本地已实施为共享 `MomoChatUiTextFilter.normalizeUiText` 和公共 common词集，精确额外词项与宽泛过滤合同分离；Reader双路保留，formal body含“发送/图片”保护测试增加。当前提交及完整CI状态见检查点，其他P2事项未核销。
+
 ## 6. 批次验证与交付门禁（Codex 必须实际运行，不只列计划）
 开工先读实际CI workflow、Gradle任务、现有黄金入口、架构检测和原STG-H退化清单，形成一次命令表；按真实仓库脚本执行，不凭空假设任务名。每批复用直接相关测试和原架构硬检测；依赖批次完整通过再提交。不能跑的记录命令、错误、未验证影响；不弱化断言、不删有效测试、不新增大量同类文件。必要测试优先现有黄金入口/支撑文件。区分本地实际运行、远端CI与设备证据。
 共同正负矩阵：四主业务初次准入/合法手动与自动/历史；错误目标/误入；冷启动子页与未准入主列表后进入详情；真正中断恢复/停止/新代次；合法访问局部组件缺失及缺Activity可继续安全观察/动作；错包错窗、真实遮挡、用户触摸、过期回执、撤权禁止；未派发不计真实尝试，UNKNOWN不重放；发送/ID/去重/错误会话/回执不退化；三来源共享资料与个人动态、附近不采ID及未知数返回；公共动态媒体/评论/地点实际返回原位置，真实父页未确认不推进；原时间退避与事件唤醒。保留三黄金闭环及附近回归。原STG-F/G/H、BLR/PSC保护不重复重建。

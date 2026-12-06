@@ -46,11 +46,7 @@ internal object MomoChatMessageTextEvidencePolicy {
     private val TIME_LABEL = Regex("^(?:[01]?\\d|2[0-3]):[0-5]\\d$")
     private val DATE_LABEL = Regex("^(?:今天|昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天]|\\d{1,2}月\\d{1,2}日)$")
     private val SYSTEM_TEXT_HINTS = listOf("撤回了一条消息", "你们已经成为好友", "消息发送失败")
-    private val NON_MESSAGE_UI_TEXT = setOf(
-        "是否关注对方", "关注后可以订阅对方动态", "通过随机匹配向你打招呼",
-        "来自在线推荐", "关注", "已关注", "取消关注", "发送", "语音", "图片",
-        "更多", "表情", "拍摄", "按住说话"
-    )
+    private val NON_MESSAGE_UI_TEXT = MomoChatUiTextFilter.COMMON_NON_MESSAGE_UI_TEXT
 
     fun resolveBubbleBounds(evidence: MomoChatTextEvidence, listBounds: ScreenRect): ScreenRect? {
         val candidates = evidence.ancestorBounds.filter { bounds ->
@@ -211,8 +207,7 @@ internal object MomoChatMessageTextEvidencePolicy {
         DATE_LABEL.matches(value.trim())
 
     fun isNonMessageUiText(value: String): Boolean {
-        val normalized = value.trim().lowercase()
-            .replace(Regex("[\\s\\p{Punct}，。！？、：；（）【】《》“”‘’·…]+"), "")
+        val normalized = MomoChatUiTextFilter.normalizeUiText(value)
         return NON_MESSAGE_UI_TEXT.any { hint ->
             normalized == hint || normalized.startsWith(hint) || normalized.contains(hint)
         }

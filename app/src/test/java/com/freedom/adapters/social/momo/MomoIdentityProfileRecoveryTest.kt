@@ -2987,6 +2987,30 @@ class MomoChatMessageReadStatusPolicyTest {
 
 class MomoChatMessageTextEvidencePolicyTest {
     @Test
+    fun sharedUiNormalizationKeepsExactAndBroadContractsSeparate() {
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("发送，"))
+        assertTrue(MomoChatMessageTextEvidencePolicy.isNonMessageUiText("发送，"))
+        assertFalse(MomoChatUiTextFilter.isNonMessageUiText("提示：发送"))
+        assertTrue(MomoChatMessageTextEvidencePolicy.isNonMessageUiText("提示：发送"))
+        assertTrue(MomoChatUiTextFilter.isNonMessageUiText("通过敲敲向你打招呼。"))
+        assertFalse(MomoChatMessageTextEvidencePolicy.isNonMessageUiText("通过敲敲向你打招呼。"))
+
+        assertTrue(MomoChatMessageTextEvidencePolicy.isLikelyMessageDescription(
+            description = "我今天发送了一张图片",
+            viewId = "message_text",
+            className = "android.widget.TextView",
+            clickable = false,
+            childCount = 0,
+            formalBody = true
+        ))
+        assertFalse(MomoChatMessageTextEvidencePolicy.isIgnoredStructuralText(
+            text = "我今天发送了一张图片",
+            viewId = "message_text",
+            formalBody = true
+        ))
+    }
+
+    @Test
     fun dynamicCardIsSeparatedFromInteractiveCard() {
         assertEquals(
             ChatMessageType.DYNAMIC_CARD,
