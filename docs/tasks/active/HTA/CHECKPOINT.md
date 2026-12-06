@@ -119,7 +119,7 @@
 - 差异：5个代码/测试/架构文件，+113/-35行，无新增文件；生产Kotlin文件 `AiReplyObservationRuntime.kt` +3,211 bytes、`ReceivedGreetingsChatEvidence.kt` -710 bytes，合计净增2,501 bytes，用于职责分离；3个只转发方法物理删除，offscreen locator保护保留。另有2个已授权治理检查点文件更新，均与该批一并提交。
 - 原子提交并正常推送：`56388ce4831255219bbf5f63f41d0f0ca9f6db2a`。提交后本地HEAD、远端 `PP-DEV` 与七个目标文件回读一致，工作区干净。GitHub CI `47691934458` 完整SUCCESS：架构/动作安全/资源、六模块测试与手势/业务证据门禁、Freedom与OCR debug APK及适用签名均通过；CodeQL与发布按条件SKIPPED。设备NOT_RUN。
 
-## P2 私聊身份/发送与招呼卡片完整职责批次（COMMITTED; CI_PENDING）
+## P2 私聊身份/发送与招呼卡片完整职责批次（COMMITTED; CI_PASS）
 
 - 基线：`56388ce4831255219bbf5f63f41d0f0ca9f6db2a`，分支 `PP-DEV`；开始时工作区只含本批实施中差异，远端快进状态已核对。批次按私聊身份观察、消息/OCR/发送回执合同和招呼卡片入口调用链合并，覆盖 B-13/B-21/B-23/B-25；B-29 的页面指纹主体保持到 P4 按既有保护裁决处置。
 - B-13：适配器不再重复裁决卡片页Activity、树截断及双样本window/windowId；`MomoSayHiCardListTapPolicy.evaluate` 是结构/Activity/标签唯一owner。适配器仍检查window current；双样本目标路径/位置/矩形、扫描完整性、快照年龄、gesture context和提交前事务检查保留。架构测试新增单owner/保护项断言；既有错Activity、截断、缺失/重复标签、移动目标、换window及过期目标测试保留。
@@ -129,7 +129,17 @@
 - 测试适配保留业务断言：OCR调试logger独立正向单测继续验证正文转义/方向/去重和空结果；新增未绑定私聊不得发起OCR/不得记录OCR正文的门禁测试。此前依赖结构读兼容桥的deferred fake迁为显式结构与OCR分阶段回调；错误窗口、超时、重复回调、迟到结果、发送UNKNOWN及终态回执断言均保留。
 - 本地验证：`:business:test` 全量 1,074 tests PASS；`:app:testDebugUnitTest --tests MomoReceivedGreetingsProtectionTest --tests MomoIdentityProfileRecoveryTest` PASS（招呼卡片/身份保护）；`python3 -m unittest tools.architecture.test_entry_authorization` 41 tests PASS；`git diff --check` PASS。全量app/六模块CI及APK尚待本批提交后CI。设备NOT_RUN。
 - 改动文件共13个（生产5、测试6、治理2），无新增/删除文件。生产Kotlin实际差异 `+16/-73` 行、净 `-57` 行，五文件总字节由588,776降至585,822（净 `-2,954` 字节）；整体提交 `+288/-188` 行。生产退役包含ChatMessagePort的4个兼容/丢失合同默认桥接实现及2个旧send-proof重载、ChatDraftSendPort两参数抽象入口和Momo的2个两参数转发；另外迁移52处旧测试fake签名。单owner集中保留目标检查、必要fresh-window/dispatch时复核及发送/身份保护，未以代码净删替代安全核验。
-- 文件：`MomoDraftTransactionController.kt`、`MomoSocialAdapter.kt`、`RunDiagnosticsStabilityTest.kt`、`ChatDraftInputPort.kt`、`ChatMessagePort.kt`、`ChatSessionManagementPort.kt`、`AiReplyObservationRuntimeProtectionTest.kt`、`BusinessMessageSessionProtectionTest.kt`、`PrivateMessagesGoldenClosureTest.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`CHECKPOINT.md`、`EXECUTION-PLAN.md`、`test_entry_authorization.py`。原子提交 `d96776d41e542f3dee7a799a677d905d3f147b8b`，从 `56388ce4` 创建，当前仅待正常推送及该SHA完整CI。下一步跟踪CI同时准备P3关联业务代码；B-29保持未核销并进入P4。
+- 文件：`MomoDraftTransactionController.kt`、`MomoSocialAdapter.kt`、`RunDiagnosticsStabilityTest.kt`、`ChatDraftInputPort.kt`、`ChatMessagePort.kt`、`ChatSessionManagementPort.kt`、`AiReplyObservationRuntimeProtectionTest.kt`、`BusinessMessageSessionProtectionTest.kt`、`PrivateMessagesGoldenClosureTest.kt`、`AiReplyDecisionAndDraftProtectionTest.kt`、`CHECKPOINT.md`、`EXECUTION-PLAN.md`、`test_entry_authorization.py`。原子提交 `22127581c2bc62ce2771b1aa2c07545b8f094a42`，从 `56388ce4` 创建并正常推送；远端`PP-DEV`回读一致。完整CI `47695423885` SUCCESS：架构/动作安全、六模块测试及业务证据门禁、Freedom/OCR debug APK及适用签名通过；CodeQL与发布按条件SKIPPED。下一批继续P3；B-29保持未核销并进入P4。
+
+## P3 共享资料页滑动许可收敛（COMMITTED; CI_PENDING；B-10 有证据门槛；B-11 X02 阻塞）
+
+- 本批基线：`22127581c2bc62ce2771b1aa2c07545b8f094a42`。定向复核实际实现确认私聊/收到招呼的身份事务通过同一个 `MomoInboxIdentityCaptureState.ProfileCapture.PersonalVisit` 包含现成 `PersonalDynamicVisit`；附近父任务直接使用同一个 `PersonalDynamicVisit`。本批不重建访问能力或改变附近未知动态数/不采ID规则。
+- B-12 实际退役：删除 `MomoSayHiProfileScrollPolicy.permitsPendingProfileScroll`、`matchesProfileSurface` 与仅供它使用的五个 `PROFILE_SURFACE_IDS`；此前只有测试调用、生产无调用。资料滑动唯一许可仍是 `permitsIdentityProfileScroll`，核实其AI_REPLY模式、当前身份事务pending、有效且完全相同的活动/交易windowId，以及 `MomoGesturePageReadinessInspector` 的当前完整资料树、安全viewport、触摸/任务及派发前复核。旧测试已迁移为该唯一许可的通过/错window/无pending/负window/wrong-mode矩阵；B-12两处五锚点旧fixture均完成处置，反查旧符号零引用。
+- B-10 分处置：现有 `PersonalDynamicVisit` 单实现和三个来源共享已证实，无需新增或迁移重复执行器。保留 `PersonalVisit.owns` (`MomoSocialAdapterComponents.kt:265–273`) 对同包/windowId、Activity、代次和阶段的条件，以及 `advanceAiPersonalVisit` 的多时点门禁。要放宽“generation前进但同windowId不同Activity仍属原访问”，当前缺少合法动态子页Activity变化时其导航ticket与窗口结构相符的正证据；已有 `personalDynamicVisitCommandsStayBoundToOriginalIdentityCaptureAndLease` 覆盖错lease/windowId/generation，但未覆盖合法/错误同窗Activity差异。移除会允许跨页误接，同样保持会在真实Activity变化时暂停访问。需Chat补充：合法Profile→Dynamic实树/同窗代次/ticket正例及同windowId非目标Activity负例，并裁决哪一项是原访问身份；在此之前B-10该Activity条件BLOCKED，其他shared-visit实现复用已保留。
+- B-10 同方法内初次准入、reserve前和平台dispatch前的 `current()/mayWrite()` 是不同时间点重查任务lease、UI写授权、用户触摸、window与exact pending action；这不是同一快照的重复裁决，本批KEEP。实际采ID/返回及附近不采ID/数量未知跳过仍分别由原业务父事务和shared visit推进。
+- B-11 延续 X02 BLOCKED：`submitVerifiedProfileBackNavigation` 在 `dialog.h` 存在时走系统BACK，与现行02/04规范冲突；现有证据只证明弹窗窗口存在与安全重验，没有该弹窗真实可点击关闭控件的精确节点/bounds/可派发结果。无此证据不得盲点、盲滑、拓宽BACK允许范围；需具体弹窗节点树及合法 `submitPageReturn` 关闭动作的真实派发/目的页证据，或由Chat按正式规范授权解决。该阻塞不影响B-12已完成或后续独立P4/P5。
+- 本地验证：`:app:testDebugUnitTest --tests MomoReceivedGreetingsProtectionTest --tests MomoIdentityProfileRecoveryTest` PASS（44 tests）；`:business:test --tests BrowseGoldenClosureTest` PASS（36 tests）；旧permit符号全仓app/src反查零命中；`git diff --check`、41项architecture unittest和`verify_boundaries.py` PASS。设备NOT_RUN；本批远端CI待推送后跟踪。
+- 当前差异：生产 `MomoSayHiProfileScrollPolicy.kt` 删除20行；`MomoReceivedGreetingsProtectionTest.kt` 迁移测试 `+12/-55` 行；两份代码文件合计 `+12/-75` 行、零新增/删除文件。原子提交 `a5595ab6071144aa05d354b0320f117e1e96cf94`，从 `22127581` 创建；待正常推送及完整CI。下一步跟踪CI同时进入P4，继续保留B-10/B-11精确阻塞登记并处理其余不依赖事项。
 
 ## P0/B9 增量核验（ENDED_AS_INDEPENDENT_STAGE，2026-12-06）
 
